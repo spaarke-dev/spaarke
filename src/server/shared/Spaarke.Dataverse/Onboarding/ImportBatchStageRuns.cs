@@ -57,6 +57,48 @@ public sealed record ImportBatchLastStageRun(Guid RunId, int Attempt, int Status
 /// <param name="Code"><see cref="ImportBatchStageRuns.RunsUnclearCode"/> when the last run cannot be told, otherwise null.</param>
 public sealed record ImportBatchStageRunHistory(ImportBatchLastStageRun? Run, string? Code);
 
+/// <summary>A stage run of a batch that has not ended, as <see cref="ImportBatchStageRuns.ReadBatchRunsAsync"/> read it. A value the row did not
+/// give is null.</summary>
+public sealed record ImportBatchOpenRun(
+    Guid RunId, Guid BatchId, string? Stage, int? Status, DateTime? CreatedOn, DateTime? StartedOn, string? RowVersion);
+
+/// <summary>The runs of a batch (<see cref="ImportBatchStageRuns.ReadBatchRunsAsync"/>).</summary>
+/// <param name="Code"><see cref="ImportBatchStageRuns.RunsUnclearCode"/> when they cannot be told; everything else is then empty.</param>
+/// <param name="Count">How many runs the batch has, of every stage.</param>
+/// <param name="Open">Each run that is not Completed or Failed, also one whose stage or status is not known.</param>
+/// <param name="Latest">The last run of each stage of <see cref="ImportBatchStageStarts.Stages"/> that has one.</param>
+public sealed record ImportBatchRuns(
+    string? Code, int Count, IReadOnlyList<ImportBatchOpenRun> Open, IReadOnlyDictionary<string, ImportBatchLastStageRun> Latest)
+{
+    /// <summary>Whether the last extract, map or validate run is Failed. What stands on the batch is then older than the last try to replace it, so
+    /// no approval or load passes over it.</summary>
+    public bool EndsInAFailedRun =>
+        EndsFailed(ImportBatchStageRuns.ExtractStage) || EndsFailed(ImportBatchStageRuns.MapStage) || EndsFailed(ImportBatchStageRuns.ValidateStage);
+
+    /// <summary>Whether the last extract or map run is Failed. A match confirmation asks this one: a validation that found matches to confirm
+    /// ends as Failed itself, and one that was closed left no pairs.</summary>
+    public bool EndsInAFailedExtractOrMap => EndsFailed(ImportBatchStageRuns.ExtractStage) || EndsFailed(ImportBatchStageRuns.MapStage);
+
+    private bool EndsFailed(string stage) => Latest.TryGetValue(stage, out var last) && last.Status == ImportBatchStageRuns.StatusFailed;
+
+    /// <summary>Whether the batch may get one more run: with more runs than <see cref="ImportBatchStageRuns.MaxRunsPerStage"/> no read of them is
+    /// clear any more, and nothing could change that.</summary>
+    public bool MayAddRun => Code is null && Count < ImportBatchStageRuns.MaxRunsPerStage;
+}
+
+/// <summary>What closing a run whose start failed came to (<see cref="ImportBatchStageRuns.CloseUnstartedAsync"/>).</summary>
+public enum ImportBatchRunClose
+{
+    /// <summary>The run is Failed and was never adopted: no execution can take it any more.</summary>
+    Closed,
+
+    /// <summary>An execution adopted the run: the start did work.</summary>
+    Adopted,
+
+    /// <summary>Neither is known.</summary>
+    NotClosed,
+}
+
 /// <summary>How a stage run ended (<see cref="ImportBatchStageRuns.CompleteAsync"/>).</summary>
 public enum ImportBatchStageRunOutcome
 {
@@ -120,7 +162,12 @@ public partial class ImportBatchStageRuns
     /// <summary>The stable code of a stage whose last run cannot be told from its run rows (ADR-019).</summary>
     public const string RunsUnclearCode = "ONBOARDING_STAGE_RUNS_UNCLEAR";
 
-    /// <summary>The most runs of one stage of one batch that <see cref="ReadLatestAsync"/> reads.</summary>
+    /// <summary>The last run of a stage that the call builds on is Failed (<see cref="ImportBatchRuns.EndsInAFailedRun"/>): that stage is started
+    /// again first.</summary>
+    public const string LastRunFailedCode = "ONBOARDING_LAST_STAGE_RUN_FAILED";
+
+    /// <summary>The most runs that one read takes: of one stage (<see cref="ReadLatestAsync"/>), or of the whole batch
+    /// (<see cref="ReadBatchRunsAsync"/>).</summary>
     public const int MaxRunsPerStage = 500;
 
     /// <summary><c>sprk_status</c> Pending (0): a Queued run.</summary>
@@ -168,8 +215,34 @@ public partial class ImportBatchStageRuns
     /// </summary>
     public const string SignalClaimKeyPrefix = "onb-sig:";
 
-    /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote.</summary>
+    /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote and, when it blocked, of its
+    /// report.</summary>
     public const string ResultColumn = "sprk_result";
+
+    /// <summary>The code of a run whose write to the batch was answered as lost, so nothing was started. The answer can follow a write that
+    /// did land, so no reader takes the code as proof of what the batch holds.</summary>
+    public const string BatchNotChangedCode = "ONBOARDING_STAGE_RUN_BATCH_NOT_CHANGED";
+
+    /// <summary>The code of a validation that wrote its report, which blocks: the batch stays Staged.</summary>
+    public const string ValidationBlockedCode = "ONBOARDING_VALIDATION_BLOCKED";
+
+    /// <summary>The code of a run whose execution could not be started.</summary>
+    public const string StartFailedCode = "ONBOARDING_STAGE_START_FAILED";
+
+    /// <summary>The code of a run that no execution took in time.</summary>
+    public const string NeverStartedCode = "ONBOARDING_STAGE_RUN_NEVER_STARTED";
+
+    /// <summary>The code of a run whose execution ended without ending it.</summary>
+    public const string ExecutionEndedCode = "ONBOARDING_STAGE_EXECUTION_ENDED";
+
+    /// <summary>The code of a run whose execution is not to be found and can no longer be running.</summary>
+    public const string ExecutionNotFoundCode = "ONBOARDING_STAGE_EXECUTION_NOT_FOUND";
+
+    /// <summary>The stage that copies the source rows.</summary>
+    public const string ExtractStage = "extract";
+
+    /// <summary>The stage that describes the copied rows.</summary>
+    public const string ProfileStage = "profile";
 
     /// <summary>The stage that maps the rows.</summary>
     public const string MapStage = "map";
@@ -178,7 +251,9 @@ public partial class ImportBatchStageRuns
     public const string ValidateStage = "validate";
 
     private const string PairsProperty = "pairs";
+    private const string BlockedReportProperty = "blockedReport";
     private const string StartedColumn = "sprk_starteddate";
+    private const string CreatedOnColumn = "createdon";
     private const string CompletedColumn = "sprk_completeddate";
     private const string ErrorCodeColumn = "sprk_errorcode";
     private const string RowVersionColumn = "versionnumber";
@@ -305,13 +380,26 @@ public partial class ImportBatchStageRuns
             return new ImportBatchStageRunHistory(null, null);
         }
 
+        return LastOf(rows, batchId, stage) is { } last ? new ImportBatchStageRunHistory(last, null) : Unclear();
+
+        ImportBatchStageRunHistory Unclear()
+        {
+            _logger.LogWarning("Stage runs of batch {BatchId}: the last run of stage {Stage} is unclear ({Rows} rows)", batchId, stage, page.Entities.Count);
+            return new ImportBatchStageRunHistory(null, RunsUnclearCode);
+        }
+    }
+
+    /// <summary>The run with the highest attempt number among all <paramref name="rows"/> of one stage; null when a row fits no attempt from 1 to
+    /// their count, or the last one has no status.</summary>
+    private static ImportBatchLastStageRun? LastOf(IReadOnlyCollection<Entity> rows, Guid batchId, string stage)
+    {
         var attempts = Enumerable.Range(1, rows.Count).ToDictionary(attempt => RunIdFor(batchId, stage, attempt));
         Entity? last = null;
         foreach (var row in rows)
         {
             if (!attempts.Remove(row.Id, out var attempt))
             {
-                return Unclear();
+                return null;
             }
 
             if (attempt == rows.Count)
@@ -321,14 +409,166 @@ public partial class ImportBatchStageRuns
         }
 
         return last?.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value is { } status
-            ? new ImportBatchStageRunHistory(new ImportBatchLastStageRun(last.Id, rows.Count, status), null)
-            : Unclear();
+            ? new ImportBatchLastStageRun(last.Id, rows.Count, status) : null;
+    }
 
-        ImportBatchStageRunHistory Unclear()
+    /// <summary>
+    /// Every run of the batch in one read, over all stages; signal claims are left out. Unclear (<see cref="RunsUnclearCode"/>): more than
+    /// <see cref="MaxRunsPerStage"/> rows, a page the server cut, or a stage of <see cref="ImportBatchStageStarts.Stages"/> whose last run
+    /// <see cref="ReadLatestAsync"/> could not tell. A read fault propagates.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing: <see cref="ReadLatestAsync"/>. Extension: it reads one stage and only its last
+    /// run. Cost of doing nothing: a start would not see a run of another stage that is still open.</remarks>
+    public virtual async Task<ImportBatchRuns> ReadBatchRunsAsync(Guid batchId, CancellationToken ct)
+    {
+        if (batchId == Guid.Empty)
         {
-            _logger.LogWarning("Stage runs of batch {BatchId}: the last run of stage {Stage} is unclear ({Rows} rows)", batchId, stage, page.Entities.Count);
-            return new ImportBatchStageRunHistory(null, RunsUnclearCode);
+            throw new ArgumentException("A stage run belongs to a batch.", nameof(batchId));
         }
+
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(StatusColumn, IdempotencyKeyColumn, StageColumn, StartedColumn, CreatedOnColumn, RowVersionColumn),
+            TopCount = MaxRunsPerStage + 1, // one more, to notice an overflow
+        };
+        query.Criteria.AddCondition(BatchColumn, ConditionOperator.Equal, batchId);
+        query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, JobType);
+        query.Criteria.AddFilter(NotASignalClaimFilter());
+
+        var page = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var rows = page.Entities.Where(row => !IsSignalClaim(row)).ToList();
+        var latest = new Dictionary<string, ImportBatchLastStageRun>(StringComparer.Ordinal);
+        var isClear = !page.MoreRecords && rows.Count <= MaxRunsPerStage;
+        foreach (var stage in isClear ? ImportBatchStageStarts.Stages : [])
+        {
+            var own = rows.Where(row => string.Equals(row.GetAttributeValue<string>(StageColumn), stage, StringComparison.Ordinal)).ToList();
+            if (own.Count == 0)
+            {
+                continue;
+            }
+
+            if (LastOf(own, batchId, stage) is not { } last)
+            {
+                isClear = false;
+                break;
+            }
+
+            latest[stage] = last;
+        }
+
+        if (!isClear)
+        {
+            _logger.LogWarning("Stage runs of batch {BatchId} are unclear ({Rows} rows)", batchId, page.Entities.Count);
+            return new ImportBatchRuns(RunsUnclearCode, 0, [], new Dictionary<string, ImportBatchLastStageRun>());
+        }
+
+        var open = rows
+            .Where(row => row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value is not (StatusCompleted or StatusFailed))
+            .Select(row => new ImportBatchOpenRun(
+                row.Id, batchId, row.GetAttributeValue<string>(StageColumn), row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value,
+                row.GetAttributeValue<DateTime?>(CreatedOnColumn), row.GetAttributeValue<DateTime?>(StartedColumn), RowVersionOf(row)))
+            .ToList();
+        return new ImportBatchRuns(null, rows.Count, open, latest);
+    }
+
+    /// <summary>
+    /// Closes an open run as Failed with <paramref name="failureCode"/>, conditioned on the row version <paramref name="run"/> was read with:
+    /// one that showed it Queued and not started, or Running. An execution adopts a run only while it is Queued, so a run that was closed while
+    /// Queued never starts work. That a Running one has no execution left is for the caller to know.
+    /// </summary>
+    /// <returns>False, and nothing is changed, for a run of a stage that <see cref="ImportBatchStageStarts.Stages"/> does not name, for every
+    /// other state, and when the row changed since it was read.</returns>
+    /// <remarks>
+    /// <para>The onboarding job never calls it. Enforced by: <c>StageStartCallerGuardTests</c>.</para>
+    /// <para>Component justification (CLAUDE.md §11): Existing: <see cref="CompleteAsync"/>. Extension: it is the job's, for a run it adopted
+    /// itself; it reads the row anew and so would close a run that changed after the caller judged it. Cost of doing nothing: a run whose
+    /// execution is gone blocks its batch for good.</para>
+    /// </remarks>
+    public virtual async Task<bool> CloseOpenAsync(ImportBatchOpenRun run, string failureCode, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ValidateFailureCode(failureCode);
+        if (run.Stage is null || !ImportBatchStageStarts.Stages.Contains(run.Stage, StringComparer.Ordinal)
+            || !(run is { Status: StatusQueued, StartedOn: null } or { Status: StatusRunning })
+            || string.IsNullOrWhiteSpace(run.RowVersion))
+        {
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId} was not closed: its state does not allow it", run.RunId, run.BatchId);
+            return false;
+        }
+
+        return await TryCloseAsync(run.RunId, run.BatchId, run.RowVersion, failureCode, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Closes a run that was created for a start that did not happen, unless an execution has adopted it meanwhile. It reads the row, and reads
+    /// it once more when the write is lost: a run found Failed without a start is closed, whoever closed it. A fault propagates.
+    /// </summary>
+    /// <remarks>Only the request that created the run may call it: a request that was given a run that was there already owns nothing to close,
+    /// because another request may be starting it. The onboarding job never calls it. Enforced by: <c>StageStartCallerGuardTests</c>.</remarks>
+    public virtual async Task<ImportBatchRunClose> CloseUnstartedAsync(Guid runId, Guid batchId, string failureCode, CancellationToken ct)
+    {
+        ValidateFailureCode(failureCode);
+        for (var read = 1; read <= 2; read++)
+        {
+            var row = runId == Guid.Empty || batchId == Guid.Empty ? null : await ReadRunAsync(runId, ct).ConfigureAwait(false);
+            if (row is null
+                || row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != JobType
+                || row.GetAttributeValue<EntityReference>(BatchColumn)?.Id != batchId)
+            {
+                return ImportBatchRunClose.NotClosed;
+            }
+
+            var wasStarted = row.GetAttributeValue<DateTime?>(StartedColumn) is not null;
+            switch (row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value)
+            {
+                case StatusRunning or StatusCompleted:
+                case StatusFailed when wasStarted:
+                    return ImportBatchRunClose.Adopted;
+                case StatusFailed:
+                    return ImportBatchRunClose.Closed;
+                case StatusQueued when !wasStarted && RowVersionOf(row) is { Length: > 0 } rowVersion:
+                    if (await TryCloseAsync(runId, batchId, rowVersion, failureCode, ct).ConfigureAwait(false))
+                    {
+                        return ImportBatchRunClose.Closed;
+                    }
+
+                    break;
+                default:
+                    return ImportBatchRunClose.NotClosed;
+            }
+        }
+
+        return ImportBatchRunClose.NotClosed;
+    }
+
+    private static void ValidateFailureCode(string? failureCode)
+    {
+        if (string.IsNullOrWhiteSpace(failureCode) || failureCode.Length > MaxFailureCodeLength)
+        {
+            throw new ArgumentException($"A failed stage needs a stable failure code of 1 to {MaxFailureCodeLength} characters.", nameof(failureCode));
+        }
+    }
+
+    private async Task<bool> TryCloseAsync(Guid runId, Guid batchId, string rowVersion, string failureCode, CancellationToken ct)
+    {
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [StatusColumn] = new OptionSetValue(StatusFailed),
+            [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
+            [ErrorCodeColumn] = failureCode,
+        };
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, rowVersion, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation("Stage run {RunId} of batch {BatchId} was not closed: it changed since it was read", runId, batchId);
+            return false;
+        }
+
+        _logger.LogInformation("Stage run {RunId} of batch {BatchId}: closed ({FailureCode})", runId, batchId, failureCode);
+        return true;
     }
 
     /// <summary>
@@ -418,10 +658,7 @@ public partial class ImportBatchStageRuns
 
         if (outcome == ImportBatchStageRunOutcome.Failed)
         {
-            if (string.IsNullOrWhiteSpace(failureCode) || failureCode.Length > MaxFailureCodeLength)
-            {
-                throw new ArgumentException($"A failed stage needs a stable failure code of 1 to {MaxFailureCodeLength} characters.", nameof(failureCode));
-            }
+            ValidateFailureCode(failureCode);
         }
         else if (failureCode is not null)
         {
@@ -470,14 +707,26 @@ public partial class ImportBatchStageRuns
     /// <see cref="CompleteAsync"/> does.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="sha256"/> is no hash.</exception>
-    public virtual async Task<ImportBatchStageRunResult> NotePairsFileAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct)
+    public virtual Task<ImportBatchStageRunResult> NotePairsFileAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct) =>
+        NoteAsync(runId, batchId, PairsProperty, sha256, ct);
+
+    /// <summary>
+    /// Notes on the running validation the hash of its report, which blocks. The batch holds the hash of a report that does not, and only of
+    /// that. The note is for showing the report to a person: no approval reads it (ArchTest). Beside <see cref="NotePairsFileAsync"/>, whose
+    /// conditions it has; each keeps the other's note.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="sha256"/> is no hash.</exception>
+    public virtual Task<ImportBatchStageRunResult> NoteBlockedReportAsync(Guid runId, Guid batchId, string sha256, CancellationToken ct) =>
+        NoteAsync(runId, batchId, BlockedReportProperty, sha256, ct);
+
+    private async Task<ImportBatchStageRunResult> NoteAsync(Guid runId, Guid batchId, string property, string sha256, CancellationToken ct)
     {
         if (!MatchPairs.IsHash(sha256))
         {
             throw new ArgumentException("A hash is 64 lower-case hex characters.", nameof(sha256));
         }
 
-        var row = runId == Guid.Empty || batchId == Guid.Empty ? null : await ReadRunAsync(runId, ct).ConfigureAwait(false);
+        var row = runId == Guid.Empty || batchId == Guid.Empty ? null : await ReadRunAsync(runId, ct, [.. ReadColumns, ResultColumn]).ConfigureAwait(false);
         if (row is null
             || row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != JobType
             || row.GetAttributeValue<EntityReference>(BatchColumn)?.Id != batchId
@@ -485,21 +734,27 @@ public partial class ImportBatchStageRuns
             || row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value != StatusRunning
             || RowVersionOf(row) is not { Length: > 0 } rowVersion)
         {
-            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: no such running validation; its pairs file was not noted", runId, batchId);
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: no such running validation; its {Note} hash was not noted", runId, batchId, property);
             return new ImportBatchStageRunResult(false, NotRunningCode, null);
         }
 
-        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        var notes = new SortedDictionary<string, string>(StringComparer.Ordinal) { [property] = sha256 };
+        foreach (var other in new[] { PairsProperty, BlockedReportProperty }.Where(other => other != property))
         {
-            [ResultColumn] = JsonSerializer.Serialize(new Dictionary<string, string> { [PairsProperty] = sha256 }),
-        };
+            if (NotedOn(row, other) is { } kept)
+            {
+                notes[other] = kept;
+            }
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal) { [ResultColumn] = JsonSerializer.Serialize(notes) };
         try
         {
             await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, rowVersion, write, ct).ConfigureAwait(false);
         }
         catch (System.Data.DBConcurrencyException)
         {
-            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: it changed since it was read; its pairs file was not noted", runId, batchId);
+            _logger.LogWarning("Stage run {RunId} of batch {BatchId}: it changed since it was read; its {Note} hash was not noted", runId, batchId, property);
             return new ImportBatchStageRunResult(false, NotRunningCode, null);
         }
 
@@ -521,13 +776,32 @@ public partial class ImportBatchStageRuns
             return null;
         }
 
+        return NotedOn(row, PairsProperty) is { } pairs ? new ImportBatchPairsFile(map.RunId, pairs) : null;
+    }
+
+    /// <summary>
+    /// The hash of the report that the validation <paramref name="runId"/> noted, or null: it is no Failed validation of the batch with
+    /// <see cref="ValidationBlockedCode"/>, or it noted none. That it is the batch's last one is for the caller to know. A read fault
+    /// propagates.
+    /// </summary>
+    public virtual async Task<string?> ReadBlockedReportHashAsync(Guid runId, Guid batchId, CancellationToken ct) =>
+        await ReadRunAsync(runId, ct, [.. ReadColumns, ErrorCodeColumn, ResultColumn]).ConfigureAwait(false) is { } row
+        && row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value == JobType
+        && row.GetAttributeValue<EntityReference>(BatchColumn)?.Id == batchId
+        && string.Equals(row.GetAttributeValue<string>(StageColumn), ValidateStage, StringComparison.Ordinal)
+        && row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value == StatusFailed
+        && string.Equals(row.GetAttributeValue<string>(ErrorCodeColumn), ValidationBlockedCode, StringComparison.Ordinal)
+            ? NotedOn(row, BlockedReportProperty) : null;
+
+    /// <summary>The hash that a run's row notes under <paramref name="property"/>, or null.</summary>
+    private static string? NotedOn(Entity row, string property)
+    {
         try
         {
             using var result = JsonDocument.Parse(row.GetAttributeValue<string>(ResultColumn) ?? "null");
             return result.RootElement.ValueKind == JsonValueKind.Object
-                && result.RootElement.TryGetProperty(PairsProperty, out var pairs) && pairs.ValueKind == JsonValueKind.String
-                && MatchPairs.IsHash(pairs.GetString())
-                ? new ImportBatchPairsFile(map.RunId, pairs.GetString()!) : null;
+                && result.RootElement.TryGetProperty(property, out var hash) && hash.ValueKind == JsonValueKind.String
+                && MatchPairs.IsHash(hash.GetString()) ? hash.GetString() : null;
         }
         catch (JsonException)
         {

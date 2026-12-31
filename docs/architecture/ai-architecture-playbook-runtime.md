@@ -124,6 +124,8 @@ R4's `/narrate` endpoint passes empty `DocumentIds[]` because daily-briefing has
 | NodeBased | **Handled correctly.** Node executors consume `context.Document` (may be null) or `context.Parameters` — none dereference `DocumentIds[0]` directly. | Working as designed. |
 | Legacy (pre R4 hotfix) | **IndexOutOfRangeException** at `AnalysisOrchestrationService.cs:730` (`request.DocumentIds[0]`). | Closed by R4 hotfix at `:720-728` (commit `64784a3ba`) — returns operator-actionable error chunk before reaching `[0]`. |
 
+**A run with a document (#5051)**: the two entries that authorize the documents as the caller, `POST /api/ai/playbooks/{id}/execute` and the Copilot start (`DetachedPlaybookRunner`), set `PlaybookRunRequest.LoadDocument`. The engine then loads the text of the run's one document after the run has started, only when an active node reads it (`PlaybookDocumentNeed`: AI Analysis, or Deliver To Index from the document). Several documents for such a playbook are refused with 400 `playbook.single-document-required`. Any other entry passes `Document` itself or runs without one.
+
 **Defense-in-depth gap**: `AnalysisOrchestrationService.cs:117` (the action-based analysis branch in `ExecuteAnalysisAsync`) also indexes `DocumentIds[0]` unguarded. That path is reachable only when `PlaybookId is null AND DocumentIds.Length == 0`, which the endpoint contract for `/api/ai/analysis/*` is supposed to prevent. Treat this as a known follow-up.
 
 `AiAnalysisNodeExecutor.cs:1089` and `DeclineToFindNode.cs:150` both have proper guards. `QueryDataverseNodeExecutor`, `LookupUserMembershipNodeExecutor`, and `CreateNotificationNodeExecutor` use null-safe `Parameters?.TryGetValue` and `FirstOrDefault` patterns.

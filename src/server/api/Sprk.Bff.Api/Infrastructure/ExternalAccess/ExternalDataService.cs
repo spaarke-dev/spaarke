@@ -1027,6 +1027,9 @@ public class ExternalDataService
         /// <summary>The document does not exist, or could not be read.</summary>
         public static readonly DocumentScopeRead Absent = new(null, null, default);
 
+        /// <summary>The document's file is an email (.eml), which the portal gives through <see cref="PortalEmailFile"/>.</summary>
+        public bool IsEmailFile { get; init; } = PortalEmailFile.IsEmailName(DocumentName);
+
         public void Deconstruct(out Guid? parentId, out string? documentName)
         {
             parentId = ParentId;
@@ -1348,7 +1351,7 @@ public class ExternalDataService
         DocumentParentKind parentKind, Guid documentId, CancellationToken ct = default)
     {
         var binding = GetDocumentParentBinding(parentKind);
-        var columns = new[] { "sprk_documentname", binding.LookupValueAttribute }
+        var columns = new[] { "sprk_documentname", "sprk_filename", ExternalDocumentNarrowing.EmailArchiveField, binding.LookupValueAttribute }
             .Concat(DocumentRootLinks.SelectColumns)
             .Concat(ExternalMultiRootRule.LiveParentSelect(DocumentTable)) // task 187
             .Concat(ExternalDocumentNarrowing.SelectColumns) // task 188: what the document narrowing reads
@@ -1362,10 +1365,19 @@ public class ExternalDataService
         var row = await GetSingleAsync<Dictionary<string, JsonElement>>(url, ct);
         if (row is null) return DocumentScopeRead.Absent;
 
-        var name = row.TryGetValue("sprk_documentname", out var n) && n.ValueKind == JsonValueKind.String
-            ? n.GetString()
-            : null;
-        return new DocumentScopeRead(GuidValue(row, binding.LookupValueAttribute), name, DocumentRootLinks.From(row));
+        string? Text(string column) =>
+            row.TryGetValue(column, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        var name = Text("sprk_documentname");
+        return new DocumentScopeRead(GuidValue(row, binding.LookupValueAttribute), name, DocumentRootLinks.From(row))
+        {
+            // An archived email's display name often has no extension, so the flag and the stored file's name count too. A flag that was
+            // not returned at all is not a "no" (an explicit null is).
+            IsEmailFile = !row.TryGetValue(ExternalDocumentNarrowing.EmailArchiveField, out var archive)
+                || archive.ValueKind == JsonValueKind.True
+                || PortalEmailFile.IsEmailName(name)
+                || PortalEmailFile.IsEmailName(Text("sprk_filename")),
+        };
     }
 
     /// <summary>

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What the rules engine judges a right by, read from Dataverse as the application (spaarke-rules-engine-r1, task 414c): the facts of a right, the
+       judgement of its renewal history and its reinstatement records. Used by the BFF. It asks nothing as a person: a caller has decided who may ask
+       before it calls in here. References Spaarke.Rules and Spaarke.Dataverse only: no BFF, no AI, no Graph, no ASP.NET Core.
+       Conventions follow src/server/shared/Spaarke.Rules (net10.0, nullable, warnings as errors). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>Spaarke.Rules.Data</AssemblyName>
+    <RootNamespace>Spaarke.Rules.Data</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- No package of its own: what it needs comes with the two libraries. -->
+    <ProjectReference Include="..\Spaarke.Rules\Spaarke.Rules.csproj" />
+    <ProjectReference Include="..\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The types stay internal, as they were in the BFF. -->
+    <InternalsVisibleTo Include="Sprk.Bff.Api" />
+    <InternalsVisibleTo Include="Sprk.Bff.Api.Tests" />
+    <InternalsVisibleTo Include="Spaarke.ArchTests" />
+    <!-- The assembly the mocks of the BFF tests are made in, as in the BFF. -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
+  </ItemGroup>
+
+</Project>

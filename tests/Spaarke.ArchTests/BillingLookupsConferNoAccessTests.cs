@@ -127,6 +127,11 @@ public sealed class BillingLookupsConferNoAccessTests
             }
         }
 
+        // The reads that say what created a row are in the library.
+        foreach (var path in RulesDataLibrary.SourceFiles())
+            files[SourceScan.Relative(path)] = SourceScan.CodeText(File.ReadAllLines(path));
+
+        Assert.Contains(files.Keys, f => RulesDataLibrary.IsSource(f) && f.EndsWith("ApplicationUserRow.cs", StringComparison.Ordinal));
         Assert.True(files.Count > 50, $"only {files.Count} files scanned; the guard would be vacuous.");
 
         var found = BillingLookupsIn(files);
@@ -147,6 +152,7 @@ public sealed class BillingLookupsConferNoAccessTests
             "}",
         });
 
+        Assert.NotEmpty(BillingLookupsIn(new Dictionary<string, string> { [RulesDataLibrary.Folder + "ApplicationUserRow.cs"] = planted }));
         var found = BillingLookupsIn(new Dictionary<string, string> { ["Grants.cs"] = planted });
 
         Assert.Equal(new[] { "Grants.cs:3: sprk_billingfirm", "Grants.cs:4: sprk_BillingResponsible" }, found);

@@ -123,18 +123,18 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         }
 
         var first = workbook.Rows(sheet, ct).FirstOrDefault();
-        return first is null ? [] : HeaderNames(first, Where(fileName, sheet));
+        return first is null ? [] : HeaderNames(first, Where(fileName, sheet), new SourceNames { Files = [fileName], Sets = [sheet] });
     }
 
-    private static IReadOnlyList<string> HeaderNames(ExcelRow row, string where)
+    private static IReadOnlyList<string> HeaderNames(ExcelRow row, string where, SourceNames source)
     {
         if (row.Cells.Values.Any(cell => cell.ErrorCode is not null))
         {
-            throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The header of {where} holds a cell that cannot be read.");
+            throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The header of {where} holds a cell that cannot be read.", source);
         }
 
         List<string> names = [.. Enumerable.Range(1, row.Cells.Keys.Last()).Select(column => row.Cells.GetValueOrDefault(column).Text ?? "")];
-        SourceChecks.Header(names, where);
+        SourceChecks.Header(names, where, source);
         return names;
     }
 
@@ -149,7 +149,7 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
         {
             if (columns is null)
             {
-                columns = HeaderNames(row, Where(part.FileName, part.Set));
+                columns = HeaderNames(row, Where(part.FileName, part.Set), new SourceNames { Files = [part.FileName], Sets = [part.Set] });
                 continue;
             }
 

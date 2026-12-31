@@ -57,6 +57,7 @@ public class IpNewWritePathsTests
         { "sprk_ipright", IpBaseDateRule.BaseDateColumns.First() },
         { "sprk_ipright", IpFamilyValues.Column },
         { "sprk_ipright", IpKeyChangePerson.Column },
+        { "sprk_ipright", "sprk_priorityclaim" },
         { "sprk_ipright", IpRenewalPeriodWriter.NextRenewalDateColumn },
         { "sprk_iprenewal", IpFamilyInvariant.StampColumn },
         { "sprk_iprenewal", IpRenewalPeriodWriter.OfficeZoneColumn },

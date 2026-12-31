@@ -576,4 +576,19 @@ public sealed class DataverseUpdateRecordHandlerTests : TypedToolHandlerTestFixt
         result.Success.Should().BeTrue();
         AssertTelemetryRespectsAdr015(sensitiveValue);
     }
+
+    [Theory(DisplayName = "update_record: the chat tables are refused before any request")]
+    [InlineData("sprk_aichatmessage")]
+    [InlineData("SPRK_AIChatSummary")]
+    public async Task AChatTable_IsRefusedWithoutARequest(string table)
+    {
+        var ctx = BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { tablename = table, recordId = Guid.NewGuid(), item = new { sprk_name = "x" } }));
+
+        CreateHandler().ValidateChat(ctx, BuildUpdateTool()).Errors.Should().Equal(ToolExcludedTables.RefusalMessage);
+        var result = await CreateHandler().ExecuteChatAsync(ctx, BuildUpdateTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().BeEmpty();
+    }
 }

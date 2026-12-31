@@ -1,34 +1,31 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-30
+> **Last Updated**: 2026-12-31
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4972 (9480c4d9ca, slice 10a of 034; uac-r2 agreed at 17b9f9f074, has the landed SHA; Release coordinator told) |
-| **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10b (job half). Built, reviewed, complete run done; the PR is open. Design: `notes/034-validation-design.md`, "Slice 10"; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
-| **Next action** | 1. uac-r2's AGREE on the 10b PR at the full SHA (guard line for `MatchConfirmations`, `rulesDecidedAtLoad`, the question about the contact state in the `match` answer; until then `people` blocks a contact tied by a key); 2. CI clean, Router verdict "pass"; 3. merge, send uac-r2 the landed SHA; 4. close task 034; 5. 042 with 043. |
-| **Re-check** | Done: the 4 findings are fixed (362b805264) and the fix diff was checked without a finding. |
+| **Branch** | `work/spaarke-data-onboarding-r1-baseline` (worktree `C:\code_files\spaarke-wt-onboarding-041-baseline`): part C2, the baseline pass, last part of 041. Docs branch `work/spaarke-data-onboarding-r1`. Merged: PR #5090, #5092, #5110, #5120 (part B, e2a60d2f2c), #5114 (part C1, 8ebd0689bb). |
+| **Active** | Task 012 amendment plus 041 (Don't Monitor flag, Baselined). Plan and agreed rules: `notes/041-signals-baseline.md` (it overrules the two POMLs). Private rulings: shared notes `uac-r2-onboarding-041-dontmonitor-2026-12-31-PRIVATE.md`. Three PRs: A scripts plus write refusal, B export after the dev apply, C BFF reader. The PC is under load: few heavy test runs. |
+| **Next action** | 1. C2: PR open with Auto-fix; complete run on the merged head (`run-c2.ps1`, logs `tc2`); full SHA to ontology-r1 and uac-r2; merge when both agree and every check is green (before it, test with the newest master when guards changed there; tell the Release coordinator). 2. After dev build 127 with #5114 (the coordinator tells): worklist configuration row again (owner's go), then the measured times (one trigger, one on-demand run) to ontology-r1, then the live check with our own marked test record (owner's go). No record on dev is flagged before that build. 3. Before 045 (shared note `onboarding-041c-ontology-r1-rulings-2026-12-31.md`, fourth answer): codes compare by the match column's text, match columns in the stored policy, tell rules-engine-r1; catch-up run after a skipped nightly; `SignalBaseline.MaxDuration` of 2 hours against the largest import; register `SignalBaseline`. 4. Remove worktrees `C:\code_files\spaarke-wt-onboarding-041-devstep` (permission denied before; all merged) and, after the merge, the baseline one, with the safe script. Then 043; storage-account rights per environment before the first approval. |
+| **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
-| **Uncommitted** | Nothing after the commit that holds this checkpoint. |
+| **Uncommitted** | See `git status` (part C). |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
-| **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
+| **Open owner questions** | The DEV step of 041 (asked by uac-r2). Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
-## Slice 10b, steps in order
+## For later tasks
 
-1. DONE: `MatchSides` (facts of both sides, exact or null), `MatchConfirmations` (pairs, question, file), `DedupeCheck` (a pass that finds the pairs, then the report), `TableDescriptor.NameColumns`, `ParentRecords.TargetOf` and `InvariantCheck.RecordsNamed` (shared).
-2. DONE: `PutPairsFileAsync`, `ValidationCheckResult.PairsFile`, `ValidateStage` stores the file and notes its hash; a hash that cannot be noted ends the run.
-3. DONE: `PersonQuestion.Match`; `ApproverLines` (`forTheApprover`; `rulesDecidedAtLoad` is a ninth line beside the eight of the note: tell uac-r2); golden report rewritten.
-4 to 6. DONE: tests, guard line for `MatchConfirmations` (goes to uac-r2 with the PR), guide, design note.
-7. Merge master in, one Opus pass, complete run (`run-034i.ps1`, `size-034i.ps1`), PR, full SHA to uac-r2.
+- From 034 (uac-r2, 2026-12-30): the contact state in the `match` answer is a slice of its own, shape to uac-r2 before code; until then `people` blocks a contact tied by a key only. The load asks and judges the matches again itself and takes nothing over from the validation. Any other question from `MatchConfirmations` than `PersonQuestion.Match` goes to uac-r2.
+- After 042 and 043: 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
 
-After slice 10: 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
+- For 4f and 037 (ip-module-r1, 2026-12-31, PR #5024, bd57b61692): a row of a stamped table that is created directly runs `CoreAncestorAfterWriteRestamp.RestampAfterCreateAsync` after the create (`DirectCreateRestampGuardTests`). Take master in before touching `DecisionRecordWriter.cs`.
 
 ## State
 
-- **Last complete run, at ca8dba868d (slice 10b):** ArchTests 5336, BFF 95435 (five load failures, pass alone; one is #1088), job 2592 (76 skipped), Spe 431, BFF integration 428, control plane 5656. After it only a test helper changed. **DEV:** build 114 (cd08965c20) has #4972. Tell the Release coordinator before the first match confirmation on DEV.
+- **Last complete run, at 2c309e7ec1 (041 part A):** ArchTests 5579, BFF 97944 (6 load time-outs, pass alone), job 2652 (84 skipped, no Azurite), Spe 431, BFF integration 428, control plane 5665. **DEV:** build 122 (5b3e41f0cd) since 2026-12-31 08:10Z; the Release coordinator knows a build with #5090 is safe without the column. Tell the Release coordinator before the first match confirmation on DEV.
 - **Migration role on DEV:** the plan has one privilege more than the role (dry run 2026-12-29). The step needs the owner's yes through uac-r2, asked when needed, with a fresh dry run and the hash of `config/onboarding-migration-role.json`.
 - **For 037 (uac-r2, 2026-12-30):** both environment checks again just before the first write, refused on anything but "passed"; the limits of the automations' fingerprint go back to uac-r2 with the slice that does the first write; each later pass (037, 061, 062) is a line in `LoadWriters` with a proof of its sends.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.
@@ -39,7 +36,7 @@ After slice 10: 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the interm
 - **Slice 4f:** send uac-r2 the email-document shape first; `DocumentLinkFields` must gain the two IP links; the IP tables' batch lookup is `sprk_importbatchid`, elsewhere `sprk_importbatch`. Judge every `not-a-consumer` line that names slice 4f again (`IpWizardRunCompletionJobHandler`, `OdpPollerJob`: it watches rights by office and type, so migrated ones too).
 - **Schema in an environment:** nothing may rely on the new columns until SpaarkeMaster 1.6.0.0 is imported there (release owner: provisioning-r1).
 - **SpaarkeMaster after 1.6.0.0:** 049's export (`sprk_loadedby` and the rest are not in the source yet) and Restrict on delete go into ONE later version, so a stamp needs one import (provisioning-r1, 2026-12-26). No customer batch is loaded before that version is imported.
-- **Still to write:** 012's Don't Monitor section (with 043 and 041).
+- **Script issue #5087:** two older points in the same schema scripts.
 - **Owner's go still needed for:** 049's live step (after 042 and 031 on DEV), 047 what-if and deploy, the roles of 021, the app role `Onboarding.OwnerAnswers`, every further DEV change.
 - Pester runs in pwsh with 3.4.0. ArchTests take turns on this PC.
 
@@ -54,7 +51,6 @@ After slice 10: 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the interm
 
 ## Follow-ups to report
 - #4266 (filed): the duplicate-id create fault is logged as Error.
-- scripts/README.md (in PR #3963) still says eight landing tables.
 - The 062 resync must cover the batch's projects, contacts and invoices too.
 - The InvoiceAttachmentClassification producer (intake task 042) must not queue batch rows.
 - The ADR-002 PR #4312 cites the contract note, which arrives with this branch.

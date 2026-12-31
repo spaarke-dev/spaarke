@@ -155,10 +155,18 @@ public sealed class ChatHistoryManager
         // even though it does extend how long the underlying request handler keeps running.
         var isFirstOfPerson =
             message.Role == ChatMessageRole.User && session.Messages.All(m => m.Role != ChatMessageRole.User);
+        // The title comes from the first message that was answered. It can become the name of a record, which prompts
+        // carry, so until then the session has a fixed title.
+        var isFirstAnswered = message is { Role: ChatMessageRole.User, Unanswered: false }
+            && session.Messages.All(m => m.Role != ChatMessageRole.User || m.Unanswered);
         string? title = null;
-        if (isFirstOfPerson && string.IsNullOrWhiteSpace(session.Title))
+        if (isFirstAnswered && HasNoOwnTitle(session))
         {
             title = await GenerateSessionTitleAsync(message.Content, ct);
+        }
+        else if (isFirstOfPerson && message.Unanswered)
+        {
+            title = UntitledSession;
         }
 
         // 2. Append the message to the session as it is stored now, with everything that was saved to it while the
@@ -169,7 +177,7 @@ public sealed class ChatHistoryManager
         {
             Messages = updatedMessages.AsReadOnly(),
             LastActivity = DateTimeOffset.UtcNow,
-            Title = string.IsNullOrWhiteSpace(stored.Title) ? title ?? stored.Title : stored.Title,
+            Title = HasNoOwnTitle(stored) ? title ?? stored.Title : stored.Title,
         };
 
         // 3. Refresh the Redis hot cache with the updated session.
@@ -230,6 +238,11 @@ public sealed class ChatHistoryManager
     // user message -> NEVER a bare timestamp. Because this method only ever runs at the
     // session's first user message (see the AddMessageAsync call site), the deterministic
     // fallback is ALWAYS available — a bare timestamp is structurally unreachable here.
+
+    private const string UntitledSession = "New conversation";
+
+    private static bool HasNoOwnTitle(ChatSession session) =>
+        string.IsNullOrWhiteSpace(session.Title) || session.Title == UntitledSession;
 
     /// <summary>
     /// Produces the FR-D4 stored session title for a brand-new session from its first user
@@ -300,7 +313,7 @@ public sealed class ChatHistoryManager
         if (string.IsNullOrWhiteSpace(oneLine))
         {
             // Defensive only — SendMessageAsync always supplies non-empty request.Message.
-            return "New conversation";
+            return UntitledSession;
         }
 
         return TextTruncation.TruncateSurrogateSafe(oneLine, TitleMaxLength);
@@ -391,7 +404,8 @@ public sealed class ChatHistoryManager
         // Phase 1: Placeholder summary — real LLM summarisation added in AIPL-054.
         // The summary condenses older messages to free context for newer messages.
         var olderMessages = session.Messages
-            .Take(session.Messages.Count - 5) // Keep last 5 in full; summarise the rest
+            .ForModel()
+            .SkipLast(5) // Keep last 5 in full; summarise the rest
             .Select(m => $"[{m.Role}]: {m.Content[..Math.Min(100, m.Content.Length)]}...")
             .ToList();
 

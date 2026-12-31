@@ -577,7 +577,21 @@ public static class ProcedureEndpoints
         var jobId = Guid.NewGuid();
         var pendingKey = BillingRuleDraftJobHandler.PendingKeyFor(versionId);
         var pendingOwner = BillingRuleDraftJobHandler.PendingOwnerFor(jobId);
-        if (!await locks.TryAcquireProcessingLockAsync(pendingKey, pendingOwner, BillingRuleDraftJobHandler.PendingKeyDuration, ct))
+        bool pendingTaken;
+        try
+        {
+            // Taken for minutes and renewed below to its full length: a take that landed without its answer has no job behind it, and nobody
+            // else could release it.
+            pendingTaken = await locks.TryAcquireProcessingLockAsync(pendingKey, pendingOwner, RedraftLockDuration, ct);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            logger.LogWarning(ex, "Procedure Version {ProcedureVersionId}: the drafting state could not be recorded; nothing was queued ({ReasonCode})",
+                versionId, CodeDraftingStateUnknown);
+            return DraftingStateUnknown("The drafting state could not be recorded. Nothing was queued; try again shortly.");
+        }
+
+        if (!pendingTaken)
         {
             logger.LogWarning("Procedure Version {ProcedureVersionId}: a drafting run is already queued; the draft was refused", versionId);
             return DraftingInProgress("Rules are already being drafted for this Procedure Version. Nothing was changed; try again when that run has finished.");
@@ -586,8 +600,7 @@ public static class ProcedureEndpoints
         var queued = false;
         try
         {
-            // The acquire answers "taken" on a cache fault (fail open); the renewal reads the key back and fails closed, so a key that was
-            // never written cannot leave publish blind to the queued run.
+            // The renewal reads the key back, so a key the store lost cannot leave publish blind to the queued run.
             if (!await locks.RenewProcessingLockAsync(pendingKey, pendingOwner, BillingRuleDraftJobHandler.PendingKeyDuration, ct))
             {
                 logger.LogWarning("Procedure Version {ProcedureVersionId}: the drafting state could not be recorded; nothing was queued ({ReasonCode})",
@@ -608,8 +621,7 @@ public static class ProcedureEndpoints
 
             try
             {
-                // The acquire answers "taken" on a cache fault (fail open), so two simultaneous /draft calls could both pass it; read it back
-                // as publish does. A read-back that is not confirmed (another owner now holds the key, or the store faulted) is not told apart
+                // Read it back as publish does. A read-back that is not confirmed (another owner now holds the key, or the store faulted) is not told apart
                 // here, so it answers publish's mapping: 503 CodeDraftingStateUnknown, nothing queued; the finally blocks release both keys.
                 if (!await locks.RenewProcessingLockAsync(lockKey, lockOwner, RedraftLockDuration, ct))
                 {
@@ -634,6 +646,13 @@ public static class ProcedureEndpoints
             {
                 await locks.ReleaseProcessingLockAsync(lockKey, lockOwner, CancellationToken.None);
             }
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // Only the run lock's take above can throw it: nothing was read about the drafts, changed or queued.
+            logger.LogWarning(ex, "Procedure Version {ProcedureVersionId}: the drafting run lock could not be asked for; nothing was queued ({ReasonCode})",
+                versionId, CodeDraftingStateUnknown);
+            return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was queued; try again shortly.");
         }
         finally
         {
@@ -696,9 +715,9 @@ public static class ProcedureEndpoints
     /// authorized caller can hear the 409 or the 503. In this order (ontology-r1 condition A, uac-r2 condition 4): take the run lock
     /// (<see cref="BillingRuleDraftJobHandler.LockKeyFor"/>, this publish's own owner) FIRST, then read the pending key
     /// (<see cref="BillingRuleDraftJobHandler.PendingKeyFor"/>) without taking it (<see cref="IIdempotencyService.IsProcessingLockHeldAsync"/>).
-    /// Either held: 409 <see cref="CodeDraftingInProgress"/>, nothing written. The acquire answers "taken" on a cache fault (fail open), so it
-    /// is read back with <see cref="IIdempotencyService.RenewProcessingLockAsync"/>, which fails closed; that not confirmed, or the pending
-    /// read faulting, is 503 <see cref="CodeDraftingStateUnknown"/>, nothing written. The run lock is held through the publish write and released (owner-checked,
+    /// Either held: 409 <see cref="CodeDraftingInProgress"/>, nothing written. The run lock is read back with
+    /// <see cref="IIdempotencyService.RenewProcessingLockAsync"/>; the take or the pending read getting no answer, or the read-back not
+    /// confirmed, is 503 <see cref="CodeDraftingStateUnknown"/>, nothing written. The run lock is held through the publish write and released (owner-checked,
     /// never on the request's token) on every exit path. Before any of that, the version must be under this Procedure (review of c904322c37):
     /// a version that is not is the service's uniform 404 with no lock taken, so a caller with publish rights on one Procedure can never hold
     /// (or hear about) the run lock of another Procedure's version. Membership never changes, so the read opens no time-of-check gap.
@@ -766,6 +785,13 @@ public static class ProcedureEndpoints
             }
 
             return Map(published, http);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // Only the run lock's take above can throw it: nothing was published.
+            logger.LogWarning(ex, "Procedure Version {ProcedureVersionId}: the drafting run lock could not be asked for; the publish was refused ({ReasonCode})",
+                versionId, CodeDraftingStateUnknown);
+            return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was published; try again shortly.");
         }
         finally
         {

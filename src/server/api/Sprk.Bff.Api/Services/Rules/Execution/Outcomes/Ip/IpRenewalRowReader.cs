@@ -96,6 +96,38 @@ internal readonly record struct IpRenewalRowRead(
     internal bool HasRuleKey { get; init; }
 }
 
+/// <summary>One renewal row at a period's own id, as the daily check needs it (task 405l).</summary>
+/// <param name="Id">The row's id.</param>
+/// <param name="Period">The period the id encodes, whatever the row says.</param>
+/// <param name="PeriodsCovered">How many periods it covers, as stored; null: not stored.</param>
+/// <param name="Trusted">It is this application's own row of this right and period, by the check of every other reader here.</param>
+/// <param name="Outcome">What it holds; null for a value this build does not know.</param>
+/// <param name="DueDate">Its due date; null: none.</param>
+internal readonly record struct IpRenewalPeriodRow(Guid Id, int Period, int? PeriodsCovered, bool Trusted, RenewalPeriodOutcome? Outcome, DateOnly? DueDate)
+{
+    /// <summary>The outcome column's own value; null: none. <see cref="Outcome"/> says an abandonment and a lapse of some rows that hold none.</summary>
+    public long? StoredOutcome { get; init; }
+
+    /// <summary>The rule the row was raised by; null when the column is empty. Any text counts as one, as for <see cref="IpRenewalRowRead.HasRuleKey"/>.</summary>
+    public string? RuleKey { get; init; }
+
+    /// <summary>That rule's version, as stored.</summary>
+    public string? RuleVersion { get; init; }
+
+    /// <summary>The row holds an office zone id, valid or not.</summary>
+    public bool HasOfficeZone { get; init; }
+
+    /// <summary>The row holds an office zone id that is not one the engine knows.</summary>
+    public bool OfficeZoneInvalid { get; init; }
+}
+
+/// <summary>A right's renewal rows, from one read (task 405l; <see cref="IpRenewalRowReader.ReadForCheckAsync"/>).</summary>
+/// <param name="Own">What <see cref="IpRenewalRowReader.ReadRightAsync"/> gives: the trusted rows, each at its period.</param>
+/// <param name="AtPeriods">Every row at a period's own id of the right as a whole, trusted or not, by period.</param>
+/// <param name="OfDesignItems">How many rows of the right are a design item's. They are in neither list.</param>
+internal sealed record IpRenewalRightRows(
+    IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> Own, IReadOnlyList<IpRenewalPeriodRow> AtPeriods, int OfDesignItems);
+
 /// <summary>
 /// The engine's one read of IP's own renewal row of exactly one right and period (task 405b; uac-r2 items 3 and 6, 2026-12-22): how that period ended is
 /// what its row says, never what the right's last paid or last recorded period says, because a later period can be paid while this one was abandoned.
@@ -149,7 +181,7 @@ internal static class IpRenewalRowReader
                 return new IpRenewalRowRead(IpRenewalRowState.Untrusted);
 
             var zoneId = row.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn);
-            var zone = EngineEventColumns.ZoneIdProblem(zoneId) is null ? PinnedTimeZoneData.Zones.GetZoneOrNull(zoneId!) : null;
+            var zone = ZoneOf(zoneId);
             return new IpRenewalRowRead(
                 IpRenewalRowState.Found, row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn)?.Value,
                 PaidOn: row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.PaidOnColumn) is { } paidOn ? DateOnly.FromDateTime(paidOn) : null,
@@ -167,6 +199,9 @@ internal static class IpRenewalRowReader
         }
     }
 
+    /// <summary>The zone a stored id names; null for none, and for one that is not valid.</summary>
+    private static DateTimeZone? ZoneOf(string? zoneId) => EngineEventColumns.ZoneIdProblem(zoneId) is null ? PinnedTimeZoneData.Zones.GetZoneOrNull(zoneId!) : null;
+
     /// <summary>
     /// The renewal rows of the right that are this application's own, active and inactive, each at its period (<see cref="OwnPeriodOf"/>): those IP's own facts
     /// count, and those whose outcome this build does not know. A fault is thrown, and so are an answer that is not whole and an unknown application identity.
@@ -179,6 +214,53 @@ internal static class IpRenewalRowReader
         var app = await ApplicationIdAsync(dataverse, ct).ConfigureAwait(false);
         return rows.Select(RowOf).Select(r => (Period: OwnPeriodOf(r, rightId, app), Row: r))
             .Where(r => r.Period is not null).Select(r => (r.Period!.Value, r.Row)).ToList();
+    }
+
+    /// <summary>
+    /// The right's renewal rows for the daily check, active and inactive, from one query (task 405l): the trusted ones as <see cref="ReadRightAsync"/> gives them, every row at a
+    /// period's own id with its due date and whether it is trusted, whatever right it names now, and how many are a design item's. A fault is thrown, and so are an answer
+    /// that is not whole and an unknown application identity.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="ReadRightAsync"/>, which leaves out the rows that are not trusted and gives no due date. (2) Extension: its
+    /// callers count what it gives, so it stays as it is; this shares its query, its check and its reading of a row. (3) Cost of doing nothing: the check could not show a
+    /// period's id that is taken, or a due date that differs.
+    /// </remarks>
+    internal static async Task<IpRenewalRightRows> ReadForCheckAsync(IGenericEntityService dataverse, Guid rightId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        var stored = await IpRenewalHistorySource.ReadRowsAsync(dataverse, [rightId], CheckColumns, ct).ConfigureAwait(false);
+        var app = await ApplicationIdAsync(dataverse, ct).ConfigureAwait(false);
+        var periods = IpRenewalPeriodRules.PeriodsById(rightId, designItemId: null);
+        var own = new List<(int Period, IpRenewalDecisionRow Row)>();
+        var atPeriods = new List<IpRenewalPeriodRow>();
+        var ofDesignItems = 0;
+        foreach (var entity in stored)
+        {
+            var row = RowOf(entity);
+            var trusted = OwnPeriodOf(row, rightId, app);
+            if (trusted is { } period)
+                own.Add((period, row));
+            if (periods.TryGetValue(row.Id, out var at))
+            {
+                var zoneId = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn);
+                atPeriods.Add(new IpRenewalPeriodRow(row.Id, at, row.PeriodsCovered, trusted == at, OutcomeOf(row),
+                    entity.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn) is { } due ? DateOnly.FromDateTime(due) : null)
+                {
+                    StoredOutcome = row.Outcome,
+                    RuleKey = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.RuleRefColumn) is { Length: > 0 } rule ? rule : null,
+                    RuleVersion = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.RuleVersionColumn),
+                    HasOfficeZone = !string.IsNullOrEmpty(zoneId),
+                    OfficeZoneInvalid = !string.IsNullOrEmpty(zoneId) && ZoneOf(zoneId) is null,
+                });
+            }
+            else if (row.DesignItemId is not null)
+            {
+                ofDesignItems++;
+            }
+        }
+
+        return new IpRenewalRightRows(own, [.. atPeriods.OrderBy(r => r.Period)], ofDesignItems);
     }
 
     /// <summary>
@@ -240,7 +322,7 @@ internal static class IpRenewalRowReader
         IpLastingReinstatement answer;
         try
         {
-            answer = (await reinstatements.ReadAsync([rightId], reinstatements.NewIdentities(), ct).ConfigureAwait(false))[rightId];
+            answer = (await reinstatements.ReadAsync([rightId], reinstatements.NewIdentities(), IpReinstatementReader.EveryRecord, ct).ConfigureAwait(false))[rightId];
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -344,6 +426,10 @@ internal static class IpRenewalRowReader
         IpRenewalPeriodWriter.PeriodsCoveredColumn, IpRenewalDecisionRules.OutcomeColumn, IpRenewalDecisionRules.PaidOnColumn,
         IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn, IpRenewalDecisionRules.PipelineColumn,
         IpRenewalDecisionRules.DecidedOnColumn, IpRenewalDecisionRules.DecidedByColumn).Columns;
+
+    /// <summary>The columns of <see cref="ReadForCheckAsync"/>: those of <see cref="RowOf"/>, the due date, the rule and the office zone, who changed the row last and its version.</summary>
+    private static readonly IReadOnlyList<string> CheckColumns = [.. RowColumns, .. new ColumnSet(IpRenewalPeriodWriter.DueDateColumn,
+        IpRenewalPeriodWriter.RuleRefColumn, IpRenewalPeriodWriter.RuleVersionColumn, IpRenewalPeriodWriter.OfficeZoneColumn, IpRenewalPeriodWriter.ModifiedByColumn, IpRenewalPeriodWriter.ModifiedOnBehalfByColumn, IpRenewalPeriodWriter.VersionColumn).Columns];
 
     private static IpRenewalDecisionRow RowOf(Entity row) => new()
     {

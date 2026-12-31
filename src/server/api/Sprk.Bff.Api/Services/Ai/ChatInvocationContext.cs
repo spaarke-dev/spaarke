@@ -86,6 +86,12 @@ public record ChatInvocationContext : ToolInvocationContextBase
     public string? ToolArgumentsJson { get; init; }
 
     /// <summary>
+    /// For a call that the person confirmed: the record that the conversation was about when the call was proposed
+    /// (<see cref="Models.Ai.Chat.PendingInvocation.ConversationRecord"/>). Null for a call that runs in its own turn.
+    /// </summary>
+    public string? ConfirmedForRecord { get; init; }
+
+    /// <summary>
     /// Optional matter / workspace scope id for tenant-isolated routing within chat.
     /// Deterministic id only (no user content). Null when chat invocation is not
     /// matter-scoped.

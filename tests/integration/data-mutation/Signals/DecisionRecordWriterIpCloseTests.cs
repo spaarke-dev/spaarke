@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
@@ -21,7 +22,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 /// read); <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> creates it in ONE transaction with the right's version-conditional update.
 /// The writer's Dataverse doubles are <see cref="DecisionRecordWriterTests.Harness"/>'s. KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
-public sealed class DecisionRecordWriterIpCloseTests
+public sealed partial class DecisionRecordWriterIpCloseTests
 {
     private static readonly Guid RightId = Guid.Parse("023c4000-0000-4000-8000-0000000000a1");
     private static readonly Guid FamilyId = Guid.Parse("023c4000-0000-4000-8000-0000000000f1");
@@ -32,7 +33,7 @@ public sealed class DecisionRecordWriterIpCloseTests
     private static readonly Guid RightType = Guid.Parse("023c4000-0000-4000-8000-0000000000b2");
     private const string Version = "1234567";
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(CoreAncestorAfterWriteRestamp? restamp = null)
     {
         var h = new DecisionRecordWriterTests.Harness();
         // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
@@ -52,6 +53,8 @@ public sealed class DecisionRecordWriterIpCloseTests
             ["sprk_ipfamily"] = FamilyType,
             ["sprk_ipright"] = RightType,
         };
+        // The writer's read of its own record after a refused transaction: nothing is stored unless a test says so.
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
         var coreAncestors = new CoreAncestorResolver(
             h.Entities.Object,
             (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
@@ -62,7 +65,8 @@ public sealed class DecisionRecordWriterIpCloseTests
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing,
+            restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         return (h, writer);
     }
 
@@ -200,6 +204,49 @@ public sealed class DecisionRecordWriterIpCloseTests
 
         ex.Reason.Should().Be(reason);
         h.Created.Should().BeEmpty("a transaction that faults writes neither the right's close nor the record");
+    }
+
+    // ── #4980: after a duplicate or a moved version, this close's stored record decides ───────────────────────────────────────────
+
+    private const int VersionMoved = unchecked((int)0x80060882), RecordIdTaken = unchecked((int)0x80040237);
+
+    private static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code }, "Test fault");
+
+    [Theory]
+    [InlineData("sprk_confirmedby", RecordIdTaken, DecisionRecordRefusalReason.IpCloseAlreadyRecorded)]
+    [InlineData("sprk_actioncode", VersionMoved, DecisionRecordRefusalReason.IpCloseRightChanged)]
+    public async Task Commit_ARecordThatNamesNoDeciderOrNoAction_IsNeverProvenStored(string column, int fault, string reason)
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        record.Create.Attributes.Remove(column);
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(Fault(fault));
+        // A read without the missing condition would find a row.
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
+
+        (await writer.Invoking(w => w.CommitIpCloseAsync(record, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(reason);
+        h.Entities.Verify(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Commit_TheStoredRecordIsReadWithoutTheRequestsToken()
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        using var request = new CancellationTokenSource();
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((_, _) => request.Cancel())
+            .ThrowsAsync(Fault(VersionMoved));
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
+            });
+
+        await writer.Awaiting(_ => writer.CommitIpCloseAsync(record, RightUpdate(), request.Token)).Should().NotThrowAsync();
     }
 
     [Theory]

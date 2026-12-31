@@ -60,6 +60,9 @@ public class DecisionActionExecutorsTests
         /// <summary>Task 240: every GET throws this (a read that timed out or faulted).</summary>
         public Exception? GetThrows { get; set; }
 
+        /// <summary>The status a read with no prepared answer gets.</summary>
+        public int GetMissStatus { get; set; } = 404;
+
         public FakeUserClient OnGet(string prefix, object body)
         {
             _gets.Add((prefix, DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(body))));
@@ -71,7 +74,7 @@ public class DecisionActionExecutorsTests
             Gets.Add(relativePath);
             if (GetThrows is not null) throw GetThrows;
             var hit = _gets.FirstOrDefault(g => relativePath.StartsWith(g.Prefix, StringComparison.Ordinal));
-            return Task.FromResult(hit.Prefix is null ? DataverseUserResponse.Fail(404, "not_found", "no") : hit.Response);
+            return Task.FromResult(hit.Prefix is null ? DataverseUserResponse.Fail(GetMissStatus, "not_found", "no") : hit.Response);
         }
 
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, CancellationToken cancellationToken)
@@ -94,8 +97,9 @@ public class DecisionActionExecutorsTests
     }
 
     /// <summary>The probe: reports <paramref name="rights"/> on every record.</summary>
+    /// <remarks><paramref name="notAnswered"/> (#5004): the entity set, <see cref="PrivilegeQuestion"/> or <see cref="IdentityQuestion"/>, whose question gets no answer.</remarks>
     private static Mock<CallerRecordAccessProbe> Probe(
-        AccessRights rights, Guid? userId = null, bool createPrivilege = true, Func<string, AccessRights>? bySet = null)
+        AccessRights rights, Guid? userId = null, bool createPrivilege = true, Func<string, AccessRights>? bySet = null, string? notAnswered = null)
     {
         var probe = new Mock<CallerRecordAccessProbe>(
             new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!)
@@ -106,9 +110,26 @@ public class DecisionActionExecutorsTests
             .ReturnsAsync(userId ?? CallerUserId);
         probe.Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(createPrivilege);
+        // #5028: the three-state form of the caller's identity; the plain question's null is "nobody" here.
+        probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string? token, CancellationToken ct) => notAnswered == IdentityQuestion ? CallerIdentityAnswer.NotAnswered
+                : await probe.Object.GetCallerSystemUserIdAsync(token, ct) is { } id ? CallerIdentityAnswer.Known(id) : CallerIdentityAnswer.Nobody);
+        // The forms the executors ask; each answers from the plain question above, so a test that counts or overrides those still decides.
+        probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string? token, string set, Guid id, CancellationToken ct) =>
+                set == notAnswered ? (AccessRights?)null : await probe.Object.GetCallerRightsAsync(token, set, id, ct));
+        probe.Setup(p => p.CallerPrivilegeAnswerAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string? token, string privilege, CancellationToken ct) =>
+                notAnswered == PrivilegeQuestion ? CallerPrivilegeAnswer.Faulted
+                : await probe.Object.CallerHoldsPrivilegeAsync(token, privilege, ct) ? CallerPrivilegeAnswer.Held : CallerPrivilegeAnswer.NotHeld);
         return probe;
     }
 
+    private const string PrivilegeQuestion = "(privilege)";
+
+    /// <summary>#5028: "who is the caller", as the unanswered question.</summary>
+    private const string IdentityQuestion = "(identity)";
     private const AccessRights CanWrite = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
     private const AccessRights CanCreate = AccessRights.Read | AccessRights.AppendTo;
     private const AccessRights ReadOnly = AccessRights.Read;
@@ -165,7 +186,15 @@ public class DecisionActionExecutorsTests
         DecisionRecordRef? subject = null,
         DecisionCoreRecord? core = null,
         Guid? matter = null) =>
-        new(new DefaultHttpContext(), SignalId, subject, core, matter ?? MatterId, parameters);
+        new(CallerRequest(), SignalId, subject, core, matter ?? MatterId, parameters);
+
+    /// <summary>A request with a caller token: without one the rights checks refuse before they ask (#5004).</summary>
+    private static DefaultHttpContext CallerRequest()
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Headers.Authorization = "Bearer caller-token";
+        return http;
+    }
 
     private static Mock<DecisionRouteCores> Cores() => new() { CallBase = false };
 
@@ -1188,6 +1217,104 @@ public class DecisionActionExecutorsTests
         await AssertPreflightRefusesWithoutWriting(
             new AssignTaskExecutor(Probe(CanCreate, bySet: set => set == "sprk_eventtype_refs" ? ReadOnly : CanCreate).Object, noTaskType.Cores.Object, Entities()),
             Request(parameters, null, MatterCore), noTaskType, DecisionActionReasons.NotAuthorized);
+    }
+
+    // -- #5004: a rights question Dataverse did not answer is "could not be checked" (503), never "not authorized" (403) ---
+
+    [Theory]
+    [InlineData(PrivilegeQuestion)]
+    [InlineData("sprk_matters")]
+    [InlineData("contacts")]
+    [InlineData("sprk_eventtype_refs")]
+    public async Task I5004_AssignTask_WhoseRightsQuestionIsNotAnswered_CouldNotBeChecked_AndWritesNothing(string question)
+    {
+        var parameters = new Dictionary<string, string?> { ["assignee"] = ContactId.ToString("D"), ["description"] = "t" };
+        var spy = new Spy();
+        await AssertNotAnswered(new AssignTaskExecutor(Probe(CanCreate, notAnswered: question).Object, spy.Cores.Object, Entities()),
+            Request(parameters, null, MatterCore), spy);
+    }
+
+    /// <summary>Only Dataverse's 403 or 404 says the budget is not there; a read it did not answer is "could not be checked".</summary>
+    [Theory]
+    [InlineData(404, true)]
+    [InlineData(403, true)]
+    [InlineData(429, false)]
+    [InlineData(503, false)]
+    [InlineData(0, false)]
+    public async Task ReviseBudget_WhoseBudgetReadFails_IsNotFoundOnlyWhenDataverseSaysSo_AndWritesNothing(int status, bool notFound)
+    {
+        var spy = new Spy { User = new FakeUserClient { GetMissStatus = status } };
+        var executor = new ReviseBudgetExecutor(Probe(CanWrite).Object, spy.User, spy.Writer.Build(), Owner().Object,
+            new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance);
+
+        if (!notFound)
+            await executor.Awaiting(e => e.PreflightAsync(Request(ReviseParams()), CancellationToken.None)).Should().ThrowAsync<HttpRequestException>();
+        var outcome = await executor.ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
+
+        outcome.Status.Should().Be(DecisionActionStatus.Refused);
+        outcome.ReasonCode.Should().Be(notFound ? DecisionActionReasons.NotFound : DecisionCommitReasons.StepFailed);
+        spy.Writes.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("sprk_budgets")]
+    [InlineData(IdentityQuestion)]
+    public async Task I5004_ReviseBudget_WhoseRightsOrIdentityQuestionIsNotAnswered_CouldNotBeChecked_AndWritesNothing(string question)
+    {
+        var spy = new Spy { User = BudgetUser(MatterId) };
+        await AssertNotAnswered(new ReviseBudgetExecutor(Probe(CanWrite, notAnswered: question).Object, spy.User, spy.Writer.Build(), Owner().Object,
+            new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance), Request(ReviseParams()), spy);
+    }
+
+    [Theory]
+    [InlineData("sprk_events")]
+    [InlineData("contacts")]
+    public async Task I5004_Reassign_WhoseRightsQuestionIsNotAnswered_CouldNotBeChecked_AndWritesNothing(string question)
+    {
+        var spy = new Spy { User = OpenEventUser() };
+        await AssertNotAnswered(new ReassignExecutor(Probe(CanWrite, notAnswered: question).Object, spy.User, spy.Cores.Object),
+            Request(new() { ["assignee"] = ContactId.ToString("D") }, EventItem), spy);
+    }
+
+    [Fact]
+    public async Task I5004_SendEmail_WhoseRightsQuestionIsNotAnswered_CouldNotBeChecked_NeverMayHaveBeenSent()
+    {
+        var spy = new Spy();
+        await AssertNotAnswered(new SendEmailExecutor(Probe(CanCreate, notAnswered: "sprk_matters").Object, spy.User, spy.Cores.Object),
+            Request(Message("a@b.example"), null, new DecisionCoreRecord("sprk_matter", MatterId)), spy);
+    }
+
+    [Fact]
+    public async Task I5004_ARightsQuestionThatTimesOut_IsNotAnswered_ButTheCallersOwnCancellationStillEndsTheRequest()
+    {
+        var probe = Probe(CanWrite);
+        probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("the HTTP client timed out"));
+        var http = CallerRequest();
+        Task<bool?> Ask(CancellationToken ct) => DecisionExec.CallerHoldsOrUnknownAsync(probe.Object, http, "sprk_budgets", BudgetId, "write", ct);
+
+        (await Ask(CancellationToken.None)).Should().BeNull();
+
+        using var gone = new CancellationTokenSource();
+        await gone.CancelAsync();
+        await FluentActions.Awaiting(() => Ask(gone.Token)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    /// <summary>The preflight throws (the commit route answers that 503, nothing done) and the execute refuses as a check fault (503 too).
+    /// Without a caller token there is nothing to ask again with: that stays the ordinary refusal.</summary>
+    private static async Task AssertNotAnswered(IDecisionActionExecutor executor, DecisionActionRequest request, Spy spy)
+    {
+        request.Http.Request.Headers.Remove("Authorization");
+        await AssertPreflightRefusesWithoutWriting(executor, request, spy, DecisionActionReasons.NotAuthorized);
+
+        request.Http.Request.Headers.Authorization = "Bearer caller-token";
+        await executor.Awaiting(e => e.PreflightAsync(request, CancellationToken.None)).Should().ThrowAsync<CallerCheckNotAnsweredException>();
+        var executed = await executor.ExecuteAsync(request, CancellationToken.None);
+        executed.Status.Should().Be(DecisionActionStatus.Refused);
+        executed.ReasonCode.Should().Be(DecisionCommitReasons.StepFailed);
+        executed.Detail.Should().Be(DecisionExec.CheckFaultDetail);
+        executed.PossiblyWritten.Should().BeEmpty();
+        spy.Writes.Should().Be(0);
     }
 
     // ---------------------------------------------------------------------------------------------------------------

@@ -222,7 +222,8 @@
     IpRightStatus and IpRightLastChangedBy only: the application (client) id of the Ontology writer's Dataverse application user,
     the second identity that writes these columns, through its own profile. Required with -Apply and -Verify. IpRightBaseDates needs it
     with -Verify, and IpRightTypeAndParent with -Apply and -Verify: the one identity that the two questions about every reader leave out, by
-    its id. It writes no column of these two targets.
+    its id. It writes no column of these two targets. IpRightStatus asks it whether it reads the columns, as every other user, and leaves it
+    out of the question about the reserved business units only.
 
 .PARAMETER BffStoppedDuringApply
     IP targets only: the operator's statement that the BFF is stopped while -Apply runs. -Apply needs it unless every BFF application
@@ -237,6 +238,12 @@
 .PARAMETER Verify
     Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply. IP targets also: 3 when there is no
     gap, but an IP role has no holder to ask, or an Entra group team has it (the help of scripts/Set-IpFieldSecurity.ps1).
+    IpRightStatus, IpRightBaseDates and IpRightTypeAndParent also ask about every enabled user: everyone who can read a right reads the
+    target's columns, and nobody of a reserved business unit can read a right, except the Ontology writer. The platform's own Support User
+    account (access mode 3, no application id, no Entra object id) is not asked about the columns; it is asked about the reserved business
+    units. A FAIL on either question is
+    exit code 1, also while an IP role has no holder; exit code 3 never covers it. When -Verify runs, and what it has to answer before and
+    right after the first IP role is given: the help of scripts/Set-IpFieldSecurity.ps1, WHEN.
 
 .PARAMETER ListSystemAdministrators
     Every target: print the NAMES of the System Administrator role holders (users and teams) in the informational
@@ -400,10 +407,11 @@ $Targets = @{
         Notice = 'nobody can set a renewal instruction in this environment until the typed instruction path (task 064c) ships; the owner''s go for this target must say so'
     }
     IpRightStatus = @{
-        Pairs = @(Get-IpPair 'IpRightStatus'); What = 'the right''s stage, lifecycle and closed reason'; NeedsOntologyWriter = $true; InPackage = $true
+        Pairs = @(Get-IpPair 'IpRightStatus'); What = 'the right''s stage, lifecycle and closed reason'; NeedsOntologyWriter = $true; InPackage = $true; ReadersOf = 'sprk_ipright'
         Confirm = @{ Switch = 'BffStageChangeWritesAsApp'; Build = 'whose stage change checks as the person and writes the stage, lifecycle and closed reason as the application (7be44e7caf or later)' }
     }
-    # ReadersOf = -Verify asks two more questions, about every enabled user who has Read on that table by any role.
+    # ReadersOf = -Verify asks two more questions, about every enabled user who has Read on that table by any role. With NeedsOntologyWriter the
+    # Ontology writer is asked the first one, too, and is left out of the second one only; without it, it is left out of both.
     # ReadBeforeApply = -Apply needs the proof, per column, that the BFF's application reads it (p12), and the Ontology writer's id.
     # OnlyAppWrites = the reference table whose rows only System Administrators, the named application users and application users with the platform's own
     # roles (below) may create, change or delete.
@@ -550,7 +558,7 @@ function Get-DvPrivilege([string]$TableName, [string[]]$Kinds) {
     }
 }
 function Get-DvEnabledUser {
-    $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,accessmode,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
+    $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,azureactivedirectoryobjectid,accessmode,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
     if ($people.Count -eq 0) { throw 'no enabled user was read' }
     if (@($people | Where-Object { -not $_.systemuserid -or -not $_._businessunitid_value }).Count -gt 0) { throw 'a user was read without an id or a business unit' }
     $people
@@ -562,6 +570,13 @@ function Get-DvAccountKind($Account) {
     if ($null -eq $application) { return 'Unknown' }
     if ($application.Value) { $id = [Guid]::Empty; return $(if ([Guid]::TryParse("$($application.Value)", [ref]$id) -and $id -ne [Guid]::Empty) { 'Application' } else { 'Unknown' }) }
     if ($Account.accessmode -in 0, 1, 2) { 'Person' } else { 'Unknown' }
+}
+# Access mode 3 is Dataverse's "Support User", an account of the platform's own that no team's profile reaches. All three facts must have been read.
+function Test-DvPlatformSupportUser($Account) {
+    $mode = $Account.PSObject.Properties['accessmode']
+    $application = $Account.PSObject.Properties['applicationid']
+    $entra = $Account.PSObject.Properties['azureactivedirectoryobjectid']
+    $null -ne $mode -and "$($mode.Value)" -eq '3' -and $null -ne $application -and $null -eq $application.Value -and $null -ne $entra -and $null -eq $entra.Value
 }
 # Which of the platform's own roles a ROOT role is; nothing for any other role. System Customizer by its role template id, the same in every
 # environment (learn.microsoft.com/power-apps/developer/data-platform/security-roles). That list has no id for the other two: they are known by the
@@ -1642,7 +1657,9 @@ if ($IsIpTarget -and $Verify) {
     if ($TargetSpec.ReadersOf) {
         # Two questions about EVERY enabled user, whatever role, own or through a team, gives the Read: (1) who can read the table reads each
         # secured column; (2) nobody of a reserved unit can read the table. The Ontology writer is left out by its exact id, never by its unit:
-        # its code uses none of the target's columns. Enforced by: OntologyWriterBaseDateGuardTests.
+        # of (2) always; of (1) only where its code uses none of the target's columns (enforced by: OntologyWriterBaseDateGuardTests). Where it
+        # writes them (NeedsOntologyWriter) its own profile gives it Read, so (1) is asked of it, too.
+        # The platform's own Support User account (Test-DvPlatformSupportUser) is not asked (1); it is asked (2).
         # The platform answers per user. An answer that cannot be read is a FAIL; its error text is not printed: it can hold an id.
         $readTable = $TargetSpec.ReadersOf
         Write-Host "`nEvery enabled user with Read on $readTable (RetrieveUserSetOfPrivilegesByNames)"
@@ -1656,15 +1673,19 @@ if ($IsIpTarget -and $Verify) {
         $reservedIds = @($defaultTeamSplit.ReservedUnits | ForEach-Object { $_.BusinessUnitId } | Where-Object { $_ })
         if ($readPrivilege) { Test-DvReservedGroupTeam $readTable $readPrivilege $reservedIds }
         if ($people.Count -gt 0) {
-            $readers = 0; $reservedReaders = 0; $unread = 0; $leftOut = 0
+            # $leftOut: how often the Ontology writer was among them.
+            $readers = 0; $reservedReaders = 0; $unread = 0; $leftOut = 0; $supportLeftOut = 0
+            $asksWriter = [bool]$TargetSpec.NeedsOntologyWriter
             $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
             foreach ($person in $people) {
                 $id = "$($person.systemuserid)"
-                if ($ontologyWriterUser -and $id -eq "$($ontologyWriterUser.systemuserid)") { $leftOut++; continue }
+                $isWriter = $ontologyWriterUser -and $id -eq "$($ontologyWriterUser.systemuserid)"
+                if ($isWriter) { $leftOut++; if (-not $asksWriter) { continue } }
                 try {
                     if (@(Get-DvHeldPrivilege $id $privilege).Count -eq 0) { continue }
+                    if (-not $isWriter -and "$($person._businessunitid_value)" -in $reservedIds) { $reservedReaders++ }
+                    if (Test-DvPlatformSupportUser $person) { $supportLeftOut++; continue }
                     $readers++
-                    if ("$($person._businessunitid_value)" -in $reservedIds) { $reservedReaders++ }
                     # As above, a System Administrator reads every column.
                     $isAdmin = $null -ne $admins -and $admins.ContainsKey($id)
                     $readable = if ($isAdmin) { @() } else { @(Get-DvReadableColumn $id) }
@@ -1673,8 +1694,10 @@ if ($IsIpTarget -and $Verify) {
             }
             # While an answer is missing, only what is wrong is reported below: an OK would claim an answer for everyone.
             $complete = $readers -gt 0 -and -not $unread -and (-not $ontologyWriterUser -or $leftOut -eq 1)
-            if ($leftOut -eq 1) { Report 'INFO' "1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId. It does not use $(@($TargetSpec.Pairs | Sort-Object) -join ' or '): its code neither reads nor writes them" }
+            if ($leftOut -eq 1 -and $asksWriter) { Report 'INFO' "1 account was left out of the question about the reserved business units, and of no other: the Ontology writer, named by -OntologyWriterApplicationId. It writes $(@($TargetSpec.Pairs | Sort-Object) -join ', '), so it needs Read on them through its own profile: like every other user with Read on $readTable it counts in the question about the columns" }
+            elseif ($leftOut -eq 1) { Report 'INFO' "1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId. It does not use $(@($TargetSpec.Pairs | Sort-Object) -join ' or '): its code neither reads nor writes them" }
             elseif ($ontologyWriterUser) { Report 'FAIL' "the Ontology writer is $leftOut time(s) among the enabled users that were read, not once, so neither question about every user is proved" }
+            if ($supportLeftOut) { Report 'INFO' "$supportLeftOut account$(if ($supportLeftOut -eq 1) { ' was' } else { 's were' }) left out of the question about the columns, and of no other: the platform's own Support User account (access mode 3, no application id, no Entra object id) is not asked about the columns" }
             if ($unread) { Report 'FAIL' "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so neither question about every user is proved" }
             # The BFF's own user has Read, so "nobody" is a wrong answer, not a good one.
             if ($readers -eq 0) { Report 'FAIL' "no enabled user has Read on $readTable by any role, so neither question about every user is proved" }

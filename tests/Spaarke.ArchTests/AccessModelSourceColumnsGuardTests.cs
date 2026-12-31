@@ -71,7 +71,7 @@ public class AccessModelSourceColumnsGuardTests
     [
         "accessmode", "adx_identity_logonenabled", "adx_identity_passwordhash", "applicationid", "azureactivedirectoryobjectid",
         "businessunitid", "domainname", "internalemailaddress", "isdisabled", "parentsystemuserid", "positionid", "sprk_accessinheritance",
-        "sprk_accesspermission", "sprk_accesspermissiongrant", "sprk_documentfilingpending", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash",
+        "sprk_accesspermission", "sprk_accesspermissiongrant", "sprk_documentfilingpending", "sprk_dontmonitor", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash",
         "sprk_externalinvitedemailhash", "sprk_externalinvitedon", "sprk_externalinvitedtenantid", "sprk_externalobjectid",
         "sprk_externalobjectidkey", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
         "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_homeobjectidkey", "sprk_hometenantid", "sprk_hometenantidkey",

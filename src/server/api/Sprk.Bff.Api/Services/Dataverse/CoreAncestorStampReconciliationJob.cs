@@ -53,7 +53,7 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 ///
 /// <para><b>Writes are on by default</b> (the owner wants stamps fresh within minutes). For a dry run set
 /// <see cref="WritesEnabledConfigKey"/> to <c>false</c>: the job then reports every stale row (with its before / after
-/// state) and writes nothing. An unparseable value is report-only too. The admin <c>disable</c> endpoint stops it
+/// state), says so (<see cref="WritesOffNote"/>) and writes nothing. An unparseable value is report-only too. The admin <c>disable</c> endpoint stops it
 /// (ADR-036).</para>
 ///
 /// <para><b>Report-only tables</b> (ontology task 144, uac-r2's "report-only first"): the tables in
@@ -81,6 +81,9 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
     /// <summary>Ontology task 144: tables the job reports but never writes (comma-separated). Absent = <see cref="DefaultReportOnlyTables"/>;
     /// empty = none.</summary>
     internal const string ReportOnlyTablesConfigKey = "CoreAncestor:StampReconciliation:ReportOnlyTables";
+
+    /// <summary>What a run whose writes are off says in its report and its log.</summary>
+    internal const string WritesOffNote = "writes are off, nothing is repaired";
 
     /// <summary>Report-only until the owner turns them on (uac-r2 condition on task 144).</summary>
     internal static readonly IReadOnlyList<string> DefaultReportOnlyTables = ["sprk_signal", "sprk_decisionrecord"];
@@ -261,6 +264,11 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                         string.Join(",", reportOnlyTables.Order(StringComparer.Ordinal)), context.CorrelationId);
                 }
             }
+            else
+            {
+                _logger.LogInformation("{Prefix} {Note}. stale={Stale} correlationId={CorrelationId}",
+                    LogPrefix, WritesOffNote, counts.Stale, context.CorrelationId);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -317,6 +325,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     status,
                     mode = writesEnabled ? "write" : "report-only",
                     writesEnabled,
+                    note = writesEnabled ? null : WritesOffNote,
                     reportOnlyTables = reportOnlyTables.Order(StringComparer.Ordinal).ToArray(),
                     counts.ReportedOnly,
                     attempt = context.Attempt,
@@ -581,7 +590,22 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             return;
         }
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(claimKey, RepairClaimDuration, ct).ConfigureAwait(false))
+        var claimOwner = context.RunId.ToString("N");
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(claimKey, claimOwner, RepairClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException)
+        {
+            // #4300: not "held": the claims' store gave no answer, and the next row would wait for the same. The row counts as failed, and the
+            // run stops here and ends as an error; a later run finds the row stale again (after a truncated scan,
+            // once the scan has come round to it).
+            counts.RepairFailures++;
+            throw;
+        }
+
+        if (!claimed)
         {
             counts.ClaimHeld++;
             return;
@@ -590,7 +614,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         var completed = false;
         try
         {
-            // Check again UNDER the claim: the claim is check-then-set and fails open (#984).
+            // Check again UNDER the claim: another run may have finished this row between the first check and the claim.
             if (await idempotency.IsEventProcessedAsync(markerKey, ct).ConfigureAwait(false))
             {
                 counts.AlreadyApplied++;
@@ -630,7 +654,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                         .ConfigureAwait(false);
                 }
 
-                await idempotency.ReleaseProcessingLockAsync(claimKey, CancellationToken.None).ConfigureAwait(false);
+                await idempotency.ReleaseProcessingLockAsync(claimKey, claimOwner, CancellationToken.None).ConfigureAwait(false);
             }
             // The marker and the claim are advisory: a write that stuck is never undone because they did not.
             catch (Exception ex)

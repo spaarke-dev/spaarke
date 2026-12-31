@@ -25,6 +25,10 @@ public enum IpFactsChangeKind
     /// <summary>The base date of the right's creating Action, while neither date of the right changed.</summary>
     [JsonStringEnumMemberName("ACTION_DATE")]
     ActionDate,
+
+    /// <summary>The family (<c>sprk_familyid</c>). The request says that it changed, never from which family or to which.</summary>
+    [JsonStringEnumMemberName("FAMILY")]
+    Family,
 }
 
 /// <summary>A right the engine refused, or that could not get the corrected date: its id and the code. No text.</summary>
@@ -34,7 +38,8 @@ public sealed record IpRefusedRight(Guid RightId, string Code);
 /// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
 /// <param name="After">The last right the pass came to; null before the first one.</param>
 /// <param name="NotAllCopied">True when the pass left a right without the corrected date, when a right that others take the date from got it too short a time
-/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>), or when a younger correction of the same right was or may have been open; null otherwise.</param>
+/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>), when a younger correction of the same right was or may have been open, or when the setting of the copy was
+/// off and a right waits for the date; null otherwise.</param>
 /// <param name="NotAllAnswered">True when the pass went past a right the engine did not answer for; null otherwise.</param>
 public sealed record IpFactsPlace(
     [property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null, bool? NotAllAnswered = null)
@@ -58,11 +63,12 @@ public sealed record IpFactsPlace(
 /// <param name="Refused">The rights refused in the last pass, at most <see cref="MaxRefused"/>; null when there are none.</param>
 /// <param name="MoreRefused">True when more rights were refused than <paramref name="Refused"/> holds; null otherwise.</param>
 /// <param name="LastPassOn">When the last complete pass started, where the next one waits for some time after that: the row is old
-/// (<see cref="IpFactsChangedJob.RareAfter"/>), or the engine did not answer for every right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any
-/// other row, while a pass is under way, and once the row is closed.</param>
+/// (<see cref="IpFactsChangedJob.RareAfter"/>), only the setting of the copy holds it back (<see cref="WaitsForSetting"/>), or the engine did not answer for every
+/// right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any other row, while a pass is under way, and once the row is closed.</param>
 /// <param name="NotCopied">The rights that the last kept copy found and that could not get the date, with the reason's code, at most
-/// <see cref="MaxNotCopied"/>; the log has all of them. Null when there are none, once the row is closed, and in a row that was stored before this member
-/// existed.</param>
+/// <see cref="MaxNotCopied"/>. The log has each right that was tried and did not get the date; for those that wait for the setting it has their count and the first 20
+/// ids. The code <see cref="IpPctFilingDateCorrection.SettingOffCode"/> is there for all of them or for none: only while nothing but the setting holds the copy back.
+/// Null when there are none, once the row is closed, and in a row that was stored before this member existed.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
@@ -81,10 +87,20 @@ public sealed record IpFactsChange(
     public const int MaxNotCopied = 100;
 
     /// <summary>Whether the engine is told about every right that descends from the changed one too: with another filing date, parent or filing type. With another
-    /// entry date or Action date only, it is told about the changed right alone.</summary>
+    /// entry date, Action date or family only, it is told about the changed right alone: the rights filed under it keep the family they have.</summary>
     [JsonIgnore]
     public bool ReachesDescendants =>
         Kinds.Any(k => k is IpFactsChangeKind.FilingDate or IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType);
+
+    /// <summary>The copy found rights that would get the date if its setting were on, and nothing else was left over.</summary>
+    internal bool CopyWaitsForSetting =>
+        NotCopied is { Count: > 0 } rights && rights.All(r => r.Code == IpPctFilingDateCorrection.SettingOffCode);
+
+    /// <summary>Only the setting of the copy holds the row back: the engine answered for every right in a pass that could have closed the row otherwise.</summary>
+    internal bool WaitsForSetting => Place is null && CopyWaitsForSetting;
+
+    /// <summary>The change without the rights that wait for the setting of the copy: something else holds the row back too.</summary>
+    internal IpFactsChange WithoutSettingCode() => CopyWaitsForSetting ? this with { NotCopied = null } : this;
 
     /// <summary>The change with one more refused right, or, when it holds as many as it may, with the mark that there are more.</summary>
     public IpFactsChange WithRefused(Guid rightId, string code) =>

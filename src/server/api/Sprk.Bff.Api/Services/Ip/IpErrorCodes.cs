@@ -60,6 +60,12 @@ public static class IpErrorCodes
     /// <summary>A right would be filed under itself or under a right that is filed below it. 400.</summary>
     public const string ParentNotPossible = IpRefusalCodes.ParentNotPossible;
 
+    /// <summary>A right would leave the family that names it as its first filing right. Nothing was written. 409.</summary>
+    public const string FirstFilingOfFamily = IpRefusalCodes.FirstFilingOfFamily;
+
+    /// <summary>The right chosen as a family's first filing right belongs to another family; said only of a right the person can read. Nothing was written. 400.</summary>
+    public const string FirstFilingOtherFamily = IpRefusalCodes.FirstFilingOtherFamily;
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = IpRefusalCodes.SecondParent;
 

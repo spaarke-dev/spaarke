@@ -429,8 +429,8 @@ public partial class IpEndpointsContractTests
         caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
-        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.Append);
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
         var writer = new DecisionRecordWriterTests.Harness();
@@ -499,10 +499,13 @@ public partial class IpEndpointsContractTests
         caller.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490001L };
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
-        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.Append);
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        var onRenewals = new RenewalRowRights();
+        onRenewals.On(application);
+        onRenewals.On(probe);
         application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
         // The right has no statement that a period was closed by mistake.
         application.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
@@ -569,11 +572,14 @@ public partial class IpEndpointsContractTests
         caller.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490001L };
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
-        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.Append);
         // The application finds no renewal and no earlier record of this reinstatement.
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        var onRenewals = new RenewalRowRights();
+        onRenewals.On(application);
+        onRenewals.On(probe);
         application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
         application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
@@ -645,8 +651,8 @@ public partial class IpEndpointsContractTests
         caller.Rows[$"sprk_ipclosedreason_refs({notFiled:D})"] = new() { ["sprk_code"] = "NOT_FILED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490003L };
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
-        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.Append);
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
         application.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", Right, "7", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -709,7 +715,7 @@ public partial class IpEndpointsContractTests
     /// stage or the closed reason, gets ONE answer over HTTP: the same status, code and body, on a routine move and on a non-routine close.
     /// </summary>
     [Fact]
-    public async Task ChangeIpStage_DeniedUnknownAndFaulted_AreOneAnswer_OnBothBranches()
+    public async Task ChangeIpStage_ARefusalIsOne403_AndNoAnswerOne503_OnBothBranches()
     {
         Guid stage = Guid.NewGuid(), closed = Guid.NewGuid(), abandoned = Guid.NewGuid(), office = Guid.NewGuid(), type = Guid.NewGuid(), me = Guid.NewGuid();
         const long patent = 100000000, pending = 659490001, closedLifecycle = 659490003;
@@ -737,8 +743,8 @@ public partial class IpEndpointsContractTests
 
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
-        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .Returns(() => faults ? throw new HttpRequestException("transport") : Task.FromResult<IReadOnlyList<AccessRights?>>([answer]));
+        probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns(() => faults ? throw new HttpRequestException("transport") : Task.FromResult(answer));
         var application = new Mock<IGenericEntityService>(MockBehavior.Loose);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
 
@@ -758,24 +764,27 @@ public partial class IpEndpointsContractTests
             return $"{(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType} {string.Join(" | ", shown)}";
         }
 
-        var answers = new List<string>();
+        var refused = new List<string>();
+        var unanswered = new List<string>();
         foreach (var body in new object[] { new { sprk_stageid = stage }, new { sprk_stageid = closed, sprk_closedreasonid = abandoned } })
         {
             (faults, answer) = (false, AccessRights.Read);
-            answers.Add(await Answer(body)); // denied
+            refused.Add(await Answer(body)); // denied
             answer = null;
-            answers.Add(await Answer(body)); // unknown
+            unanswered.Add(await Answer(body)); // unknown
             faults = true;
-            answers.Add(await Answer(body)); // faulted
+            unanswered.Add(await Answer(body)); // faulted
             (faults, answer) = (false, AccessRights.Read | AccessRights.Write | AccessRights.Append);
             caller.NoAppendToPrivilege.Add("sprk_ipstage_ref");
-            answers.Add(await Answer(body)); // no AppendTo on the stage
+            refused.Add(await Answer(body)); // no AppendTo on the stage
             caller.NoAppendToPrivilege.Clear();
         }
 
-        answers.Distinct().Should().ContainSingle("nothing in the answer says which it was").Which.Should()
+        refused.Distinct().Should().ContainSingle("nothing in the answer says which it was").Which.Should()
             .StartWith("403 application/problem+json").And.Contain($"errorCode={RecordCreationRefusal.DeniedCode}")
             .And.Contain("detail=Your permission to make this change could not be confirmed, so nothing was changed.");
+        unanswered.Distinct().Should().ContainSingle("a question without an answer is one fault").Which.Should()
+            .StartWith("503 application/problem+json").And.Contain($"errorCode={RecordCreationRefusal.UpstreamCode}");
         application.Verify(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(),
             It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()), Times.Never);
     }

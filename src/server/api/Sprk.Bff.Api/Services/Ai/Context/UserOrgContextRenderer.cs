@@ -10,6 +10,7 @@
 // ever reaches the User fragment, never AgentToolFilterContext / grounding / dispatch.
 
 using System.Text;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Context;
 
@@ -41,12 +42,12 @@ public static class UserOrgContextRenderer
 
         if (!string.IsNullOrWhiteSpace(context.BusinessUnitName))
         {
-            sb.Append("\n- Business Unit: ").Append(context.BusinessUnitName!.Trim());
+            sb.Append("\n- Business Unit: ").Append(ModelFileName.Of(context.BusinessUnitName));
         }
 
         if (context.TeamNames.Count > 0)
         {
-            sb.Append("\n- Teams: ").Append(string.Join(", ", context.TeamNames));
+            sb.Append("\n- Teams: ").Append(string.Join(", ", context.TeamNames.Select(ModelFileName.Of)));
         }
 
         return sb.ToString();

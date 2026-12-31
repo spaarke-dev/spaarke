@@ -403,6 +403,32 @@ describe('Approve', () => {
     expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
   });
 
+  it('#5028: an add refused because the caller could not be checked leaves the form open; after a send that may be saved the lock stays', async () => {
+    const NOT_CHECKED = 'Your user could not be checked right now, so this request did nothing. Try again.';
+    const notChecked = () => failed<never>(problem(503, 'ebilling.decision.check_unavailable', { detail: NOT_CHECKED }));
+    const decision = mockDecisionApi();
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    await fillAdjustment(d);
+    decision.addAdjustment.mockResolvedValueOnce(notChecked());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    expect(await within(d).findByTestId('adjustment-error')).toHaveTextContent(NOT_CHECKED);
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    expect(within(d).getByLabelText('Adjustment value')).toBeEnabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
+
+    decision.addAdjustment.mockResolvedValueOnce(failed(problem(503, 'ebilling.decision.unavailable')));
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat'));
+    decision.addAdjustment.mockResolvedValueOnce(notChecked());
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('adjustment-error')).toHaveTextContent(NOT_CHECKED));
+    expect(within(d).getByLabelText('Adjustment value')).toBeDisabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat');
+    expect(new Set(decision.addAdjustment.mock.calls.map(c => c[1].adjustmentId)).size).toBe(1);
+  });
+
   it('#4351: a Repeat whose rights check got no answer keeps the lock and the id; a definite 403 releases the form', async () => {
     const decision = mockDecisionApi();
     renderDecisions(clean(), decision);
@@ -1056,6 +1082,68 @@ describe('the blocked-submission view', () => {
     press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
     expect(decision.overrideBlocked.mock.calls[1]).toEqual(decision.overrideBlocked.mock.calls[0]);
+  });
+
+  it('on 503 ebilling.blocked.check_unavailable (refused before anything was written, #4351) says so and locks nothing', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked.mockResolvedValueOnce(
+      failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: 'Your permission could not be checked. Nothing was changed. Try again.' }))
+    );
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+
+    const error = await within(dialog).findByTestId('blocked-error');
+    expect(error).toHaveTextContent('Nothing was changed. Try again.');
+    expect(error).not.toHaveTextContent('saved in part');
+    // The form stays open for a changed reason: this was not a decision whose text the server may have kept.
+    expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Another reason' } });
+    press(dialog, 'Override');
+    await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
+  });
+
+  // #5004: the server's words when an attempt that wrote nothing may follow one that saved a part.
+  const EARLIER_ATTEMPT =
+    'Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again.';
+
+  it('#5004: an Override locked as saved in part keeps its lock when the repeat is answered check_unavailable, and shows the server text', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.unavailable', { detail: 'The decision could not be completed right now.' })))
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: EARLIER_ATTEMPT })));
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+    await waitFor(() => expect(within(dialog).getByLabelText('Reason')).toHaveAttribute('readonly'));
+
+    press(dialog, 'Override');
+    await waitFor(() => expect(within(dialog).getByTestId('blocked-error')).toHaveTextContent(EARLIER_ATTEMPT));
+    expect(within(dialog).getByLabelText('Reason')).toHaveAttribute('readonly');
+    expect(within(dialog).getByTestId('blocked-note-locked')).toBeInTheDocument();
+    press(dialog, 'Override');
+    await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(3));
+    expect(decision.overrideBlocked.mock.calls[2]).toEqual(decision.overrideBlocked.mock.calls[0]);
+  });
+
+  it('#5004: an unlocked form answered check_unavailable with the earlier-attempt text shows it and stays open for editing', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked.mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: EARLIER_ATTEMPT })));
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+
+    const error = await within(dialog).findByTestId('blocked-error');
+    expect(error).toHaveTextContent(EARLIER_ATTEMPT);
+    expect(error).not.toHaveTextContent('saved in part');
+    expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
+    expect(within(dialog).queryByTestId('blocked-note-locked')).not.toBeInTheDocument();
   });
 });
 

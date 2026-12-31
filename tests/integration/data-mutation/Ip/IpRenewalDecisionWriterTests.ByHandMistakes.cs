@@ -673,10 +673,10 @@ public sealed partial class IpRenewalDecisionWriterTests
         var seen = Row.RowVersion;
         await SendTrueOutcome(statement, truth, seen);
         var (raises, reads) = (_engine.Raises.Count, 0);
-        // Only the reader of statements asks for all the rows of a right here. It is asked by the route, by W5, and before the raise.
+        // Only the reader of statements reads all the rows of a right here. It is asked by the route, by W5, and before the raise.
         _beforeRead = q =>
         {
-            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && ++reads == 3)
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && !RenewalRowRights.IsWhichRows(q) && ++reads == 3)
                 throw new TimeoutException("scripted");
         };
 
@@ -1123,11 +1123,11 @@ public sealed partial class IpRenewalDecisionWriterTests
         var writer = OverTheStoredRecords().Writer;
 
         var viaOrdinary = await writer.RecordCorrectedOutcomeAsync(
-            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, administrators.RecordId, Why, Row.RowVersion), default);
+            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, administrators.RecordId, Why, Row.RowVersion), MayWrite, default);
         var viaAdministrators = await writer.RecordOutcomeOfUntrustedStatementAsync(
-            IpRenewalDecisionInput.ForUntrustedStatement(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), default);
+            IpRenewalDecisionInput.ForUntrustedStatement(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), MayWrite, default);
         var ofTheOrdinaryKind = await writer.RecordCorrectedOutcomeAsync(
-            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), default);
+            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), MayWrite, default);
 
         viaOrdinary.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
         viaAdministrators.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);

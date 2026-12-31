@@ -1271,6 +1271,102 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
     }
 
     // =====================================================================
+    // The portal gives an archived email without its blind-copy line
+    // =====================================================================
+
+    private const string StoredMail =
+        "From: a@example.com\r\nTo: to@example.com\r\nCc: cc@example.com\r\nBCC: hidden@example.com,\r\n\thidden2@example.com\r\n"
+        + "Subject: s\r\n\r\nBcc: stays in the body\r\n";
+
+    private const string GivenMail =
+        "From: a@example.com\r\nTo: to@example.com\r\nCc: cc@example.com\r\nSubject: s\r\n\r\nBcc: stays in the body\r\n";
+
+    private Guid SeedMail(string segment, string name, string content, bool archive)
+    {
+        _fixture.Principal = CollaborateOn(segment, RecordA);
+        var item = $"item-{Guid.NewGuid():N}";
+        _fixture.StoreItem("b!c", item, System.Text.Encoding.Latin1.GetBytes(content));
+        var id = _fixture.Data.Seed(KindOf(segment), RecordA, name, "b!c", item);
+        if (archive)
+            _fixture.Data.EmailArchives[id] = true;
+        return id;
+    }
+
+    [Theory]
+    [MemberData(nameof(AllParents))]
+    public async Task AnArchivedEmail_IsGivenWithoutItsBlindCopyLine_AndWithoutALength(string segment)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        foreach (var (name, archive) in new[] { ("Archived: s", true), ("s_20260101.EML", false) })
+        {
+            var id = SeedMail(segment, name, StoredMail, archive);
+            using var response = await client.GetAsync(
+                $"/api/v1/external/{segment}/{RecordA}/documents/{id}/content", HttpCompletionOption.ResponseHeadersRead);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            response.Content.Headers.Contains("Content-Length").Should().BeFalse("no size of the stored file goes out");
+            response.Headers.ETag.Should().BeNull();
+            response.Content.Headers.ContentDisposition!.DispositionType.Should().Be("attachment");
+            (await response.Content.ReadAsStringAsync()).Should().Be(GivenMail);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AllParents))]
+    public async Task AnEmailWhoseHeaderCannotBeRead_IsNotGiven_AndAnotherFileIsUnchanged(string segment)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        var unreadable = SeedMail(segment, "s.eml", "To: to@example.com\r\nno field\r\nBcc: hidden@example.com\r\n\r\nbody", archive: true);
+        using var refused = await client.GetAsync($"/api/v1/external/{segment}/{RecordA}/documents/{unreadable}/content");
+        refused.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await refused.Content.ReadAsStringAsync()).Should().Contain("Document content is not available.").And.NotContain("hidden");
+
+        var other = SeedMail(segment, "notes.txt", StoredMail, archive: false);
+        (await client.GetStringAsync($"/api/v1/external/{segment}/{RecordA}/documents/{other}/content")).Should().Be(StoredMail);
+    }
+
+    [Theory]
+    [MemberData(nameof(AllParents))]
+    public async Task AnEmailsVersions_AreListedWithoutASize_AndAnotherFilesWithIt(string segment)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        foreach (var (name, archive, size) in new (string, bool, long?)[] { ("Archived: s", true, null), ("s.EML", false, null), ("notes.txt", false, 1234L) })
+        {
+            var id = SeedMail(segment, name, StoredMail, archive);
+            var listed = await client.GetFromJsonAsync<ExternalDocumentVersionsResponse>($"/api/v1/external/{segment}/{RecordA}/documents/{id}/versions");
+
+            var version = listed!.Versions.Should().ContainSingle().Subject;
+            version.FileSizeBytes.Should().Be(size, name);
+            version.VersionId.Should().Be("1.0");
+            version.VersionLabel.Should().Be("1.0");
+            version.CreatedAt.Should().Be(DateTimeOffset.UnixEpoch.ToString("o"));
+        }
+    }
+
+    [Theory]
+    [InlineData("Archived: s", "email-1.pdf", true, true)]
+    [InlineData("brief", "brief.eml", false, true)] // the stored file's name
+    [InlineData("brief.eml", null, null, true)] // the display name
+    [InlineData("brief.pdf", "brief.pdf", false, false)]
+    [InlineData("brief.pdf", "brief.pdf", null, false)]
+    public async Task DocumentParentRead_KnowsAnEmailFile_ByItsFlagOrEitherName(string name, string? fileName, bool? archive, bool expected)
+    {
+        var row = new Dictionary<string, object?>
+        {
+            ["sprk_documentname"] = name,
+            ["sprk_filename"] = fileName,
+            ["sprk_isemailarchive"] = archive,
+        };
+        (await NewService(new DataverseRowHandler(row)).GetDocumentParentAndNameAsync(ExternalDataService.DocumentParentKind.Matter, Guid.NewGuid()))
+            .IsEmailFile.Should().Be(expected);
+
+        // A flag the answer does not carry is not a "no".
+        row.Remove("sprk_isemailarchive");
+        (await NewService(new DataverseRowHandler(row)).GetDocumentParentAndNameAsync(ExternalDataService.DocumentParentKind.Matter, Guid.NewGuid()))
+            .IsEmailFile.Should().BeTrue();
+    }
+
+    // =====================================================================
     // AC 4: a document of another record is not downloadable through this route
     // =====================================================================
 
@@ -2553,6 +2649,8 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                         Downloads.Enqueue((drive, item));
                         return Task.FromResult<Stream?>(_spe.TryGetValue(item, out var stored) ? new MemoryStream(stored) : new MemoryStream());
                     });
+                files.Setup(f => f.ListFileVersionsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new List<VersionInfoDto> { new("1.0", null, DateTimeOffset.UnixEpoch, 1234) });
                 services.RemoveAll<ISpeFileOperations>();
                 services.AddSingleton(files.Object);
 
@@ -2981,8 +3079,14 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
             var row = Documents.SingleOrDefault(d => d.Id == documentId);
             return Task.FromResult(row is null
                 ? DocumentScopeRead.Absent
-                : new DocumentScopeRead(ParentOf(row, parentKind), row.Name, NoLinks));
+                : new DocumentScopeRead(ParentOf(row, parentKind), row.Name, NoLinks)
+                {
+                    IsEmailFile = EmailArchives.ContainsKey(documentId) || PortalEmailFile.IsEmailName(row.Name),
+                });
         }
+
+        /// <summary>The documents flagged as an archived email (<c>sprk_isemailarchive</c>), as the real read answers it.</summary>
+        public ConcurrentDictionary<Guid, bool> EmailArchives { get; } = new();
 
         /// <summary>
         /// Task 130-0 fix round 3: the roots of a document read that selected every invoice link column and found none set (an explicit

@@ -53,12 +53,14 @@ describe('parseWorklistResponse', () => {
             routeItem('a', 'Do', { workType: 'chaseResponse', pastDueWording: 'late', resolutionType: 100000004 }),
             routeItem('b', 'Do', { workType: 'bogus', resolutionType: 100000000 }),
             routeItem('c', 'Do', { resolutionType: 7 }),
+            routeItem('d', 'Do', { resolutionType: 100000005 }),
           ]),
         ]
       ),
       'closedToday'
     );
-    const [a, b, c] = data.Do[0].items;
+    const [a, b, c, d] = data.Do[0].items;
+    expect(d.resolutionType).toBe('Baselined');
     expect(a).toMatchObject({ workType: 'chaseResponse', pastDueWording: 'late', resolutionType: 'PolicyRetired' });
     // An unknown work type is not guessed at (the lane filters put it under Other), nor is an unknown resolution.
     expect(b).toMatchObject({ workType: null, pastDueWording: 'overdue', resolutionType: 'Acted' });
@@ -252,6 +254,9 @@ describe('closed and suppressed text', () => {
     expect(closedLineText(item({ resolutionType: 'Superseded' }), 'closedToday', TODAY)).toBe('Superseded');
     expect(closedLineText(item({ resolutionType: 'PolicyRetired' }), 'closedToday', TODAY)).toBe(
       'Closed - rule retired'
+    );
+    expect(closedLineText(item({ resolutionType: 'Baselined' }), 'closedToday', TODAY)).toBe(
+      'Closed - before monitoring'
     );
     const day = new Date('2026-10-02T12:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     expect(

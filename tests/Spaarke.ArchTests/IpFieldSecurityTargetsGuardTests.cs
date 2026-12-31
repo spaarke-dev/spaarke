@@ -102,9 +102,12 @@ public class IpFieldSecurityTargetsGuardTests
     private const string AfterWriterOnly = "Written by the renewal writer only. It joins IpRenewalRow once it is writer-only in RecordTableRules and its sign-off is given.";
     private const string Compared = "Derived from the stage; a change compares it with the caller's own read, so it stays readable to the caller (IpKeyChangePerson).";
 
+    private const string PersonsOwnWrite = "Chosen in the person's own write of the family (IpKeyFieldChange), which needs the person's Update on the column.";
+
     /// <summary>The writer-only columns of the targets' tables that no target secures, each with the reason.</summary>
     internal static readonly IReadOnlyDictionary<string, string> NotSecured = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["sprk_ipfamily.sprk_firstfilingrightid"] = PersonsOwnWrite,
         ["sprk_ipfamily.sprk_importbatchid"] = Landing,
         ["sprk_ipfamily.sprk_referencenumberalias"] = ReferenceNumber,
         ["sprk_ipfamily.sprk_referencenumbernorm"] = InKey,

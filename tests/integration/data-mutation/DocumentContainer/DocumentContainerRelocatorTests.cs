@@ -400,14 +400,6 @@ public class DocumentContainerRelocatorTests
             public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
                 => Task.CompletedTask;
 
-            public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
-            {
-                lock (_gate)
-                {
-                    return Fault is not null ? Task.FromException<bool>(Fault) : Task.FromResult(Held.Add(eventId));
-                }
-            }
-
             public Task<bool> TryAcquireProcessingLockAsync(
                 string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
             {
@@ -438,17 +430,6 @@ public class DocumentContainerRelocatorTests
                         (FailRenewalsFrom is not { } from || Renewals < from)
                         && Held.Contains(eventId)
                         && _owners.TryGetValue(eventId, out var owner) && owner == ownerId);
-                }
-            }
-
-            public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
-            {
-                lock (_gate)
-                {
-                    Held.Remove(eventId);
-                    _owners.Remove(eventId);
-                    Released.Add(eventId);
-                    return Task.CompletedTask;
                 }
             }
 
@@ -2514,9 +2495,6 @@ public class DocumentContainerRelocatorTests
     // Owner round 54 item 2 — the relocation lock lasts as long as the move; a lost lock stops the move
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-    /// <summary>The lock store's key of a document's relocation lock (<c>IdempotencyService</c>'s lock key).</summary>
-    private static string StoredLockKey(Guid documentId) => "idempotency:lock:" + DocumentContainerRelocator.RelocationLockKey(documentId);
-
     /// <summary>Waits (bounded) for something a background continuation does; false when it did not happen in time.</summary>
     private static async Task<bool> EventuallyAsync(Func<bool> condition)
     {
@@ -2531,16 +2509,16 @@ public class DocumentContainerRelocatorTests
     [Fact]
     public async Task ASecondRelocator_CannotStartAMove_WhileTheFirstStillHoldsItsRenewedLock()
     {
-        // Two BFF instances share the lock store (the REAL IdempotencyService over one cache). The first move pauses in its
+        // Two BFF instances share the lock store (the REAL IdempotencyService over one Redis). The first move pauses in its
         // replay for longer than one lock duration; its heartbeat renews the lock, so a second relocation of the same
         // document (a Make Secure retry, the migration pass) is refused all along — and the first then completes.
         var world = Environment();
         world.Rows[("sprk_document", DocumentId)] = Doc(matter: SecureMatter, drive: CustomerAContainer, item: Item);
         var rig = new Rig(world);
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 5, 9, 0, 0, TimeSpan.Zero));
-        var store = new ExpiringCache(time);
-        var first = rig.NewRelocator(locks: new IdempotencyService(store, NullLogger<IdempotencyService>.Instance, time), time: time);
-        var second = rig.NewRelocator(locks: new IdempotencyService(store, NullLogger<IdempotencyService>.Instance, time), time: time);
+        var redis = new LockRedis(time);
+        var first = rig.NewRelocator(locks: redis.NewInstance(), time: time);
+        var second = rig.NewRelocator(locks: redis.NewInstance(), time: time);
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.BeforeDownload = async (_, _) =>
@@ -2556,12 +2534,12 @@ public class DocumentContainerRelocatorTests
             var moving = Task.Run(() => first.RelocateIfMisplacedAsync(
                 DocumentId, apply: true, RelocationPurpose.MakeSecure, expectedTargetContainer: SecureContainer));
             await paused.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            var writesAtTake = store.WritesOf(StoredLockKey(DocumentId)); // the take and its confirmation
+            var renewalsAtTake = redis.Sent(LockRedis.Replace); // its confirmation
             for (var minute = 1; minute <= 12; minute++)
             {
                 time.Advance(TimeSpan.FromMinutes(1));
-                var due = writesAtTake + minute / 2; // one renewal per 2-minute heartbeat
-                await EventuallyAsync(() => store.WritesOf(StoredLockKey(DocumentId)) >= due);
+                var due = renewalsAtTake + minute / 2; // one renewal per 2-minute heartbeat
+                await EventuallyAsync(() => redis.Sent(LockRedis.Replace) >= due);
             }
 
             var refused = await second.RelocateIfMisplacedAsync(
@@ -2576,7 +2554,7 @@ public class DocumentContainerRelocatorTests
             var moved = await moving.WaitAsync(TimeSpan.FromSeconds(30));
             moved.State.Should().Be(RelocationState.Relocated);
             rig.Copies.Should().ContainSingle();
-            store.Holds(StoredLockKey(DocumentId)).Should().BeFalse("the first move released its lock when it finished");
+            redis.LockOf(DocumentContainerRelocator.RelocationLockKey(DocumentId)).Should().BeNull("the first move released its lock when it finished");
         }
         finally
         {
@@ -2737,9 +2715,6 @@ public class DocumentContainerRelocatorTests
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
-            => Task.FromResult(true);
-
         public Task<bool> TryAcquireProcessingLockAsync(
             string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
@@ -2748,7 +2723,7 @@ public class DocumentContainerRelocatorTests
             string eventId, string ownerId, TimeSpan lockDuration, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     [Fact]
@@ -2791,15 +2766,14 @@ public class DocumentContainerRelocatorTests
     }
 
     [Fact]
-    public async Task ALockStoreThatAnswersTakenWithoutHoldingTheLock_RunsNothing()
+    public async Task ALockStoreThatGivesNoAnswer_RunsNothing()
     {
-        // The real IdempotencyService fails OPEN when its cache faults (#984): its acquire answers "taken" though nothing
-        // is stored. A relocation reads its lock back before anything runs — not ours, so nothing moves (fail closed).
+        // The real IdempotencyService throws ProcessingLockUnavailableException when its store gives no answer (#4300). Whether another
+        // relocation runs is then unknown, so nothing moves (fail closed).
         var world = Environment();
         world.Rows[("sprk_document", DocumentId)] = Doc(matter: SecureMatter, drive: CustomerAContainer, item: Item);
         var rig = new Rig(world);
-        var store = new ExpiringCache(TimeProvider.System) { Fault = new TimeoutException("Redis unavailable") };
-        var relocator = rig.NewRelocator(locks: new IdempotencyService(store, NullLogger<IdempotencyService>.Instance));
+        var relocator = rig.NewRelocator(locks: new LockRedis { Down = true }.NewInstance());
 
         var outcome = await relocator.RelocateIfMisplacedAsync(DocumentId, apply: true, RelocationPurpose.MakeSecure);
 

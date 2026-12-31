@@ -63,7 +63,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// only with Read on all they are judged from: the table (asked first, whether or not there are rows), every row, every field-secured column that is used and
 /// every reinstatement record (asked before the record is checked). One "no" and the history is one that cannot be read
 /// (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for any other question, and within one question it wins over a "no". The table and the columns are
-/// asked once for a read or a batch (<see cref="PersonRights"/>), the records of one read at most
+/// asked once for a read or a batch (<see cref="IpRenewalReadRights"/>), the records of one read at most
 /// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> at once. <c>dates.nextRenewal</c> of the document's right goes with the right's own renewal facts, not
 /// with its parent's: a person has it only when that history can be read and they may read the column. A background run is not asked.</para>
 /// <para><b>Logs</b> carry ids, counts and codes only (NFR-04, ADR-015); never a number, a title or a name.</para>
@@ -79,23 +79,12 @@ internal sealed class IpFactSource : IIpFactSource
     internal const string FamilyEntitySet = "sprk_ipfamilies";
 
     private const string RightTable = IpFamilyInvariant.RightTable;
-    private const string RightIdColumn = "sprk_iprightid";
+    private const string RightIdColumn = IpFactRows.RightIdColumn;
     private const string FamilyTable = IpFamilyInvariant.FamilyTable;
     private const int InChunk = 200;
 
-    private static readonly string[] RightColumns =
-    [
-        "sprk_familyid", "sprk_parentrightid", "sprk_filingtypeid", "sprk_officeid", "sprk_stageid", "sprk_closedreasonid", "sprk_lifecycle",
-        "sprk_filingdate", "sprk_publicationdate", "sprk_grantdate", "sprk_allowancedate", "sprk_nationalphaseentrydate", "sprk_registrationdate",
-        "sprk_designationdate", "sprk_expirydate", IpRenewalPeriodWriter.NextRenewalDateColumn, "sprk_entitysize", "sprk_markform", "sprk_kindofmark",
-        "sprk_languagecode", "sprk_claimscount", "sprk_applicationnumbernorm", "sprk_publicationnumbernorm", "sprk_registrationnumbernorm",
-        "sprk_internationalnumbernorm", "sprk_identitynumbernorm", "sprk_identitydiscriminator", "sprk_annuityproviderid",
-        "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_filingbatchid", "sprk_targetfilingdate",
-        "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope",
-    ];
-
     /// <summary>The renewal columns read: the shared ones the history is judged by (<see cref="IpRenewalHistorySource.Columns"/>), and the paid date.</summary>
-    internal static readonly string[] RenewalColumns = [.. IpRenewalHistorySource.Columns, "sprk_paidon"];
+    internal static readonly IReadOnlyList<string> RenewalColumns = IpFactRows.RenewalColumns;
 
     private readonly IGenericEntityService _entities;
     private readonly CallerRecordAccessProbe _probe;
@@ -236,20 +225,18 @@ internal sealed class IpFactSource : IIpFactSource
     /// <see cref="IpFactAccessUnansweredException"/>, so a single read refuses whole (its callers catch it) and a batch fails whole.
     /// </summary>
     private async Task<bool> MayReadAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
-        await AnswerAsync(systemUserId, entitySet, recordId, ct).ConfigureAwait(false) is { } answered
+        await _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(systemUserId, entitySet, recordId, ct).ConfigureAwait(false) is { } answered
             ? answered.HasFlag(AccessRights.Read)
             : throw new IpFactAccessUnansweredException(entitySet, recordId);
 
-    /// <summary>The named person's rights on a record, as the application asks it; null is NO ANSWER (never read as "none" where the two differ).</summary>
-    private Task<AccessRights?> AnswerAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
-        _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(systemUserId, entitySet, recordId, ct);
-
     /// <summary>A person, and the questions about them that are the same for every right of one read or batch.</summary>
-    /// <param name="Id">The person's <c>systemuserid</c>.</param>
-    /// <param name="RenewalTable">Whether they hold Read on the renewal table.</param>
-    /// <param name="RenewalColumns">Whether they may read every renewal column the history is judged from.</param>
+    /// <param name="Renewals">Their rights on the renewal rows.</param>
     /// <param name="NextRenewalDate">Whether they may read the right's next renewal date.</param>
-    private sealed record PersonRights(Guid Id, OneAnswer RenewalTable, OneAnswer RenewalColumns, OneAnswer NextRenewalDate);
+    private sealed record PersonRights(IpRenewalReadRights Renewals, OneAnswer NextRenewalDate)
+    {
+        /// <summary>The person's <c>systemuserid</c>.</summary>
+        internal Guid Id => Renewals.Person;
+    }
 
     /// <summary>A question that is asked when it is needed, and once: its answer is kept, "no answer" included, which throws every time as in
     /// <see cref="MayReadAsync"/>. What the question itself throws (the caller's cancellation) is not kept. For one read or batch, never at the same time.</summary>
@@ -272,44 +259,10 @@ internal sealed class IpFactSource : IIpFactSource
         }
     }
 
-    private PersonRights RightsOf(Guid person) => new(person,
-        new OneAnswer(IpRenewalHistorySource.EntitySet, ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, IpRenewalHistorySource.ReadPrivilege, ct)),
-        new OneAnswer(IpRenewalHistorySource.EntitySet, ct =>
-            OrNoAnswerAsync(IpRenewalHistorySource.EntitySet, IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RenewalColumns, ct), ct)),
-        new OneAnswer(RightEntitySet, ct =>
-            OrNoAnswerAsync(RightEntitySet, IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RightTable, [IpRenewalPeriodWriter.NextRenewalDateColumn], ct), ct)));
-
-    /// <summary>The <paramref name="answer"/> about columns of <paramref name="entitySet"/>, null for no answer.</summary>
-    private async Task<bool?> OrNoAnswerAsync(string entitySet, Task<bool> answer, CancellationToken ct)
+    private PersonRights RightsOf(Guid person)
     {
-        try
-        {
-            return await answer.ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("IP facts: no answer about the columns | EntitySet: {EntitySet} | ExceptionType: {ExceptionType}", entitySet, ex.GetType().Name);
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// The keys of <paramref name="recordsOf"/> whose every record the person may read, in their order. Each record is asked once, a few at a time, and all are
-    /// answered before anything is decided, so the order of the answers changes nothing. No answer about any of them throws, as in <see cref="MayReadAsync"/>.
-    /// </summary>
-    private async Task<List<Guid>> WithReadOnAllAsync(
-        Guid person, string entitySet, IReadOnlyList<Guid> owners, IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> recordsOf, CancellationToken ct)
-    {
-        var records = owners.SelectMany(o => recordsOf[o]).Distinct().ToList();
-        var answers = new AccessRights?[records.Count];
-        await Parallel.ForEachAsync(Enumerable.Range(0, records.Count),
-            new ParallelOptions { MaxDegreeOfParallelism = CallerRecordAccessProbe.MaxConcurrentRecordLookups, CancellationToken = ct },
-            async (i, token) => answers[i] = await AnswerAsync(person, entitySet, records[i], token).ConfigureAwait(false)).ConfigureAwait(false);
-        if (Array.IndexOf(answers, null) is var unanswered and >= 0)
-            throw new IpFactAccessUnansweredException(entitySet, records[unanswered]);
-
-        var readable = records.Where((_, i) => answers[i]!.Value.HasFlag(AccessRights.Read)).ToHashSet();
-        return owners.Where(o => recordsOf[o].All(readable.Contains)).ToList();
+        var renewals = new IpRenewalReadRights(person, _probe, _entities, RenewalColumns, _logger, "IP facts");
+        return new PersonRights(renewals, renewals.ColumnsOf(RightEntitySet, RightTable, [IpRenewalPeriodWriter.NextRenewalDateColumn]));
     }
 
     // ── The read ────────────────────────────────────────────────────────────────────────────────
@@ -318,10 +271,10 @@ internal sealed class IpFactSource : IIpFactSource
         Guid rightId, Instant asOf, PersonRights? reader, ApplicationRecordIdentities identities, CancellationToken ct)
     {
         var userSystemUserId = reader?.Id;
-        var subjectRow = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, [rightId], ct).ConfigureAwait(false)).FirstOrDefault();
+        var subjectRow = (await ByIdsAsync(RightTable, RightIdColumn, IpFactRows.RightColumns, [rightId], ct).ConfigureAwait(false)).FirstOrDefault();
         if (subjectRow is null)
             return IpFactReadResult.NotFound;
-        var subject = RightOf(subjectRow);
+        var subject = IpFactRows.RightOf(subjectRow);
 
         // A user sees a related right (an ancestor, a child or designation, the other end of a link), in this family or another, only when
         // the person may read THAT right: reading the subject and its family says nothing about a sibling whose inherited share was removed.
@@ -352,7 +305,7 @@ internal sealed class IpFactSource : IIpFactSource
                     readable.Add(id);
             }
 
-            var rows = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, readable, ct).ConfigureAwait(false)).ToDictionary(e => e.Id);
+            var rows = (await ByIdsAsync(RightTable, RightIdColumn, IpFactRows.RightColumns, readable, ct).ConfigureAwait(false)).ToDictionary(e => e.Id);
             return readable.Where(rows.ContainsKey).Select(id => rows[id]).ToList();
         }
 
@@ -367,120 +320,88 @@ internal sealed class IpFactSource : IIpFactSource
         var rights = new Dictionary<Guid, IpFactRight> { [subject.Id] = subject };
         IpFactRight? parent = null;
         var nextParent = subject.ParentId;
-        for (var depth = 0; depth < 25 && nextParent is { } pid && !rights.ContainsKey(pid); depth++)
+        for (var read = 0; IpFactAssembly.NextAncestor(rights, nextParent, read) is { } pid; read++)
         {
             if (!await MayShowIdAsync(pid).ConfigureAwait(false))
                 break; // the chain ends where the person cannot read: nothing of it, and nothing above it, is shown
-            var row = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, [pid], ct).ConfigureAwait(false)).FirstOrDefault();
+            var row = (await ByIdsAsync(RightTable, RightIdColumn, IpFactRows.RightColumns, [pid], ct).ConfigureAwait(false)).FirstOrDefault();
             if (row is null)
                 break;
-            var ancestor = RightOf(row);
+            var ancestor = IpFactRows.RightOf(row);
             rights[ancestor.Id] = ancestor;
             parent ??= ancestor;
             nextParent = ancestor.ParentId;
         }
 
         // Children (the designations of an international registration). For a person the query gives the ids only; the rows they may read come after.
-        var childRows = await WhereAsync(RightTable, userSystemUserId is null ? RightColumns : [RightIdColumn],
+        var childRows = await WhereAsync(RightTable, userSystemUserId is null ? IpFactRows.RightColumns : [RightIdColumn],
             q => q.Criteria.AddCondition("sprk_parentrightid", ConditionOperator.Equal, rightId), ct).ConfigureAwait(false);
         if (userSystemUserId is not null)
             childRows = await ReadableRowsAsync(childRows.Select(c => c.Id)).ConfigureAwait(false);
-        var children = childRows.Select(RightOf).ToList();
+        var children = childRows.Select(IpFactRows.RightOf).ToList();
 
         // Links: from the subject or its parent (the parent's own priority claims), and into the subject.
-        var linkOwners = new List<Guid> { subject.Id };
-        if (parent is not null)
-            linkOwners.Add(parent.Id);
-        var linkRows = await WhereAsync("sprk_iprightlink",
-            ["sprk_fromrightid", "sprk_torightid", "sprk_linktypeid", "sprk_claimed", "sprk_outsideofficeid", "sprk_outsidenumbernorm", "sprk_outsidedate"],
+        var owners = IpFactAssembly.Owners(subject, parent);
+        var linkRows = await WhereAsync(IpFactRows.LinkTable, IpFactRows.LinkColumns,
             q =>
             {
                 var either = new FilterExpression(LogicalOperator.Or);
-                either.AddCondition("sprk_fromrightid", ConditionOperator.In, linkOwners.Cast<object>().ToArray());
+                either.AddCondition("sprk_fromrightid", ConditionOperator.In, owners.Cast<object>().ToArray());
                 either.AddCondition("sprk_torightid", ConditionOperator.Equal, rightId);
                 q.Criteria.AddFilter(either);
             }, ct).ConfigureAwait(false);
-        var links = linkRows.Select(LinkOf).ToList();
+        var links = linkRows.Select(IpFactRows.LinkOf).ToList();
 
         // The other ends of the links: those this reader may read.
-        var needed = links.SelectMany(l => new[] { l.FromRightId, l.ToRightId }).OfType<Guid>().Where(i => !rights.ContainsKey(i)).Distinct().ToList();
-        foreach (var row in await ReadableRowsAsync(needed).ConfigureAwait(false))
-            rights[row.Id] = RightOf(row);
+        foreach (var row in await ReadableRowsAsync(IpFactAssembly.OtherEnds(links, rights)).ConfigureAwait(false))
+            rights[row.Id] = IpFactRows.RightOf(row);
 
         // A user sees a link only when the right at its other end was read for them (each end asked once, whatever its family).
         if (userSystemUserId is not null)
             links = links.Where(l => IsVisible(subject, l, rights)).ToList();
 
         // Reference rows.
-        var allRights = rights.Values.Concat(children).ToList();
-        var filingTypes = await FilingTypesAsync(allRights.Select(r => r.FilingTypeId), ct).ConfigureAwait(false);
+        var references = IpFactAssembly.ReferencesOf(rights.Values, children, links);
+        var filingTypes = await FilingTypesAsync(references.FilingTypes, ct).ConfigureAwait(false);
         var filingDateParents = await FilingDateParentsAsync(rights, filingTypes, MayShowIdAsync, ct).ConfigureAwait(false);
-        var officeIds = allRights.Select(r => r.OfficeId).Concat(links.Select(l => l.OutsideOfficeId));
-        var offices = (await ByIdsAsync("sprk_countryregion_ref", "sprk_countryregion_refid",
-            ["sprk_st3code", "sprk_officekind", "sprk_oneclassperapplication", "sprk_onedesignperapplication", "sprk_maxclasses", "sprk_treatypct",
-                "sprk_treatyepc", "sprk_treatyup", "sprk_treatymadrid", "sprk_treatyhague", "sprk_treatyparis", "sprk_treatyeu"],
-            officeIds, ct).ConfigureAwait(false))
-            .Select(e => new IpFactOffice(e.Id, Str(e, "sprk_st3code"), Opt(e, "sprk_officekind"),
-                IpFactCodes.Treaties(Flag(e, "sprk_treatypct"), Flag(e, "sprk_treatyepc"), Flag(e, "sprk_treatyup"), Flag(e, "sprk_treatymadrid"),
-                    Flag(e, "sprk_treatyhague"), Flag(e, "sprk_treatyparis"), Flag(e, "sprk_treatyeu")),
-                Flag(e, "sprk_oneclassperapplication"), Int(e, "sprk_maxclasses"), Flag(e, "sprk_onedesignperapplication"))).ToDictionary(r => r.Id);
-        var stages = (await ByIdsAsync("sprk_ipstage_ref", "sprk_ipstage_refid",
-            ["sprk_code", "sprk_lifecycle", "sprk_st27state", "sprk_contentversion"], allRights.Select(r => r.StageId), ct).ConfigureAwait(false))
-            .Select(e => new IpFactStage(e.Id, Str(e, "sprk_code"), Opt(e, "sprk_lifecycle"), Opt(e, "sprk_st27state"), Str(e, "sprk_contentversion")))
-            .ToDictionary(r => r.Id);
-        var closedReasons = (await ByIdsAsync("sprk_ipclosedreason_ref", "sprk_ipclosedreason_refid",
-            ["sprk_code", "sprk_continuedinlaterfilings", "sprk_st27state", "sprk_contentversion"], allRights.Select(r => r.ClosedReasonId), ct).ConfigureAwait(false))
-            .Select(e => new IpFactClosedReason(e.Id, Str(e, "sprk_code"), e.GetAttributeValue<bool?>("sprk_continuedinlaterfilings"),
-                Opt(e, "sprk_st27state"), Str(e, "sprk_contentversion"))).ToDictionary(r => r.Id);
-        var linkTypes = (await ByIdsAsync("sprk_iplinktype_ref", "sprk_iplinktype_refid",
-            ["sprk_code", "sprk_affectsterm", "sprk_affectsfilingdeadline", "sprk_inheritsdatesfromparent", "sprk_renewalhandledatparent",
-                "sprk_contentversion"], links.Select(l => l.LinkTypeId), ct).ConfigureAwait(false))
-            .Select(e => new IpFactLinkType(e.Id, Str(e, "sprk_code"), Flag(e, "sprk_affectsterm"), Flag(e, "sprk_affectsfilingdeadline"),
-                Flag(e, "sprk_inheritsdatesfromparent"), Flag(e, "sprk_renewalhandledatparent"), Str(e, "sprk_contentversion"))).ToDictionary(r => r.Id);
+        var offices = (await ByIdsAsync(IpFactRows.OfficeTable, IpFactRows.OfficeIdColumn, IpFactRows.OfficeColumns, references.Offices, ct).ConfigureAwait(false))
+            .Select(IpFactRows.OfficeOf).ToDictionary(r => r.Id);
+        var stages = (await ByIdsAsync(IpFactRows.StageTable, IpFactRows.StageIdColumn, IpFactRows.StageColumns, references.Stages, ct).ConfigureAwait(false))
+            .Select(IpFactRows.StageOf).ToDictionary(r => r.Id);
+        var closedReasons = (await ByIdsAsync(IpFactRows.ClosedReasonTable, IpFactRows.ClosedReasonIdColumn, IpFactRows.ClosedReasonColumns,
+            references.ClosedReasons, ct).ConfigureAwait(false))
+            .Select(IpFactRows.ClosedReasonOf).ToDictionary(r => r.Id);
+        var linkTypes = (await ByIdsAsync(IpFactRows.LinkTypeTable, IpFactRows.LinkTypeIdColumn, IpFactRows.LinkTypeColumns, references.LinkTypes, ct).ConfigureAwait(false))
+            .Select(IpFactRows.LinkTypeOf).ToDictionary(r => r.Id);
 
         // The family, the type-specific rows, the renewal rows and the party rows.
         var families = subject.FamilyId is { } familyId
             ? new[] { await ReadFamilyAsync(familyId, ct).ConfigureAwait(false) }
-                .Select(e => new IpFactFamily(e.Id, Opt(e, "sprk_iptype"), Ref(e, "sprk_firstfilingrightid"), Date(e, "sprk_earliestprioritydate"),
-                    Ref(e, "sprk_clientid"), Opt(e, "sprk_renewalinstruction"), Int(e, "sprk_renewalinstructionfromperiod"),
-                    Date(e, "sprk_renewalservicestartdate"), Opt(e, "sprk_renewalscope"))).ToDictionary(r => r.Id)
+                .Select(IpFactRows.FamilyOf).ToDictionary(r => r.Id)
             : new Dictionary<Guid, IpFactFamily>();
 
-        var classes = (await WhereAsync("sprk_iptrademarkclass",
-            ["sprk_niceclass", "sprk_niceedition", "sprk_filingbasis", "sprk_status", "sprk_firstusedate", "sprk_firstuseincommercedate"],
+        var classes = (await WhereAsync(IpFactRows.ClassTable, IpFactRows.ClassColumns,
             q => q.Criteria.AddCondition("sprk_rightid", ConditionOperator.Equal, rightId), ct).ConfigureAwait(false))
-            .Select(e => new IpFactClass(e.Id, Int(e, "sprk_niceclass"), Str(e, "sprk_niceedition"), Opt(e, "sprk_filingbasis"), Opt(e, "sprk_status"),
-                Date(e, "sprk_firstusedate"), Date(e, "sprk_firstuseincommercedate"))).ToList();
-        var designItems = (await WhereAsync("sprk_ipdesignitem", ["sprk_itemnumber", "sprk_locarnoclass", "sprk_status"],
+            .Select(IpFactRows.ClassOf).ToList();
+        var designItems = (await WhereAsync(IpFactRows.DesignItemTable, IpFactRows.DesignItemColumns,
             q => q.Criteria.AddCondition("sprk_rightid", ConditionOperator.Equal, rightId), ct).ConfigureAwait(false))
-            .Select(e => new IpFactDesignItem(e.Id, Int(e, "sprk_itemnumber"), Str(e, "sprk_locarnoclass"), Opt(e, "sprk_status"))).ToList();
+            .Select(IpFactRows.DesignItemOf).ToList();
 
-        var renewalOwners = new List<Guid> { subject.Id };
-        if (parent is not null)
-            renewalOwners.Add(parent.Id);
-
-        // The rights of these whose history is judged. For a person: those with Read on all of it (class remarks), the table asked before a row is read.
-        var judged = reader is not null && !await reader.RenewalTable.GetAsync(ct).ConfigureAwait(false) ? [] : renewalOwners;
+        // The rights of the owners whose history is judged. For a person: those with Read on all of it (class remarks), the table asked before a row is read.
+        var judged = reader is not null && !await reader.Renewals.Table.GetAsync(ct).ConfigureAwait(false) ? [] : owners;
 
         // The judgement W3 enforces (IpRenewalHistory), over the same rows and columns. An unknown application identity or creator fails the
         // read: it is no answer about the history.
         var applicationIdentity = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var renewals = (judged.Count == 0 ? [] : await IpRenewalHistorySource.ReadRowsAsync(_entities, judged, RenewalColumns, ct).ConfigureAwait(false))
-            .Select(e => new IpFactRenewal(Ref(e, "sprk_rightid"), Int(e, "sprk_periodnumber"), Opt(e, "sprk_outcome"), Date(e, "sprk_paidon"),
-                Int(e, "sprk_periodscovered"))
-            {
-                Id = e.Id,
-                DesignItemId = Ref(e, "sprk_designitemid"),
-                CreatedBy = Ref(e, "createdby"),
-                CreatedOnBehalfBy = Ref(e, "createdonbehalfby"),
-            })
+            .Select(IpFactRows.RenewalOf)
             .ToList();
         if (reader is not null)
         {
             // Then every row and every column. The rows of a history that is not judged go no further: nothing of them can fail or change the document.
             var rowsOf = judged.ToDictionary(r => r, r => (IReadOnlyList<Guid>)IpRenewalHistory.RowsOf(renewals, r).Select(row => row.Id).ToList());
-            judged = await WithReadOnAllAsync(reader.Id, IpRenewalHistorySource.EntitySet, judged, rowsOf, ct).ConfigureAwait(false);
-            if (judged.Count > 0 && !await reader.RenewalColumns.GetAsync(ct).ConfigureAwait(false))
+            judged = await reader.Renewals.WithReadOnAllAsync(IpRenewalReadRights.EntitySet, judged, rowsOf, ct).ConfigureAwait(false);
+            if (judged.Count > 0 && !await reader.Renewals.Columns.GetAsync(ct).ConfigureAwait(false))
                 judged = [];
             var kept = judged.SelectMany(r => rowsOf[r]).ToHashSet();
             renewals = renewals.Where(row => kept.Contains(row.Id)).ToList();
@@ -492,18 +413,16 @@ internal sealed class IpFactSource : IIpFactSource
         // is checked, and the records of a right with one they may not read are not checked.
         var reinstatements = judged.Count == 0
             ? new Dictionary<Guid, IpLastingReinstatement>()
-            : await _reinstatements.ReadAsync(judged, identities, ct, reader is null
-                ? null
-                : async recordsOf => await WithReadOnAllAsync(reader.Id, SignalReadService.DecisionRecordEntitySet, judged, recordsOf, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            : await _reinstatements.ReadAsync(judged, identities, reader is null
+                ? IpReinstatementReader.EveryRecord
+                : async recordsOf => await reader.Renewals.WithReadOnAllAsync(SignalReadService.DecisionRecordEntitySet, judged, recordsOf, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         foreach (var (owner, reinstatement) in reinstatements)
             IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
         if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
             throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.", new IpReinstatementUnreadException());
 
         // A right without an answer here has a history the person may not read in full.
-        var histories = renewalOwners.ToDictionary(r => r, r => reinstatements.ContainsKey(r)
-            ? IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod)
-            : IpRenewalHistory.Withheld<IpFactRenewal>());
+        var histories = IpFactAssembly.JudgeHistories(owners, renewals, applicationIdentity, creators, reinstatements);
         foreach (var (owner, history) in histories)
         {
             if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)
@@ -514,14 +433,7 @@ internal sealed class IpFactSource : IIpFactSource
         var nextRenewalUnavailable = reader is not null
             && (histories[subject.Id] is not IpRenewalJudgedHistory<IpFactRenewal>.Readable || !await reader.NextRenewalDate.GetAsync(ct).ConfigureAwait(false));
 
-        IReadOnlyList<IpPartyRules.OwnershipRow> familyOwners = [];
-        IReadOnlyList<IpPartyRules.OwnershipRow> rightOwners = [];
-        var ownershipColumns = new[]
-        {
-            "sprk_familyid", "sprk_rightid", "sprk_organizationid", "sprk_contactid", "sprk_ownershiprole", "sprk_sharepercent", "sprk_fromdate",
-            "sprk_todate", "sprk_recordedatofficedate", "sprk_inheritedfromfamily",
-        };
-        var ownershipRows = await WhereAsync("sprk_ipownership", ownershipColumns, q =>
+        var ownershipRows = await WhereAsync(IpFactRows.OwnershipTable, IpFactRows.OwnershipColumns, q =>
         {
             var either = new FilterExpression(LogicalOperator.Or);
             either.AddCondition("sprk_rightid", ConditionOperator.Equal, rightId);
@@ -529,35 +441,16 @@ internal sealed class IpFactSource : IIpFactSource
                 either.AddCondition("sprk_familyid", ConditionOperator.Equal, fid);
             q.Criteria.AddFilter(either);
         }, ct).ConfigureAwait(false);
-        var ownership = ownershipRows.Select(OwnershipOf).ToList();
-        rightOwners = ownership.Where(o => o.RightId == rightId).ToList();
-        familyOwners = ownership.Where(o => o.RightId is null && o.FamilyId is not null && o.FamilyId == subject.FamilyId).ToList();
+        var ownership = ownershipRows.Select(IpFactRows.OwnershipOf).ToList();
 
         var linksPending = await LinksPendingAsync(subject, ct).ConfigureAwait(false);
 
-        var world = new IpFactWorld
-        {
-            Subject = subject,
-            ReadAsApplication = userSystemUserId is null,
-            Rights = rights,
-            FilingDateParents = filingDateParents,
-            Children = children,
-            Families = families,
-            FilingTypes = filingTypes,
-            Offices = offices,
-            Stages = stages,
-            ClosedReasons = closedReasons,
-            LinkTypes = linkTypes,
-            Links = links,
-            Classes = classes,
-            DesignItems = designItems,
-            RenewalHistories = histories,
-            NextRenewalUnavailable = nextRenewalUnavailable,
-            Reinstatements = renewalOwners.ToDictionary(r => r, r => reinstatements.GetValueOrDefault(r) ?? new IpLastingReinstatement.None()),
-            FamilyOwnership = familyOwners,
-            RightOwnership = rightOwners,
-            LinksPending = linksPending,
-        };
+        var world = IpFactAssembly.World(
+            subject,
+            readAsApplication: userSystemUserId is null,
+            rights, children, filingDateParents, families, filingTypes, offices, stages, closedReasons, linkTypes, links, classes, designItems, histories,
+            nextRenewalUnavailable,
+            reinstatements, ownership, linksPending);
 
         _logger.LogInformation(
             "IP facts read | RightId: {RightId} | Caller: {CallerKind} | Links: {Links} | Classes: {Classes} | DesignItems: {DesignItems} | LinksPending: {LinksPending}",
@@ -604,10 +497,10 @@ internal sealed class IpFactSource : IIpFactSource
     /// </summary>
     private async Task<bool> LinksPendingAsync(IpFactRight subject, CancellationToken ct)
     {
-        if (!Guid.TryParse(subject.FilingBatchId, out var runId) || runId == Guid.Empty)
+        if (IpFactAssembly.WizardRunIdOf(subject) is not { } runId)
             return false;
         var run = await _runs.FindAsync(runId, ct).ConfigureAwait(false);
-        return run is not null && run.FamilyId == subject.FamilyId && run.Status != IpWizardRunStatus.Completed;
+        return run is not null && IpFactAssembly.LinksPending(subject, run.FamilyId, run.Status == IpWizardRunStatus.Completed);
     }
 
     /// <summary>
@@ -632,10 +525,7 @@ internal sealed class IpFactSource : IIpFactSource
         Dictionary<Guid, IpFactRight> rights, Dictionary<Guid, IpFactFilingType> filingTypes, Func<Guid, Task<bool>> mayShow, CancellationToken ct)
     {
         var ids = new List<Guid>();
-        foreach (var id in rights.Values
-                     .Where(r => r.FilingDate is not null && r.FilingTypeId is { } typeId
-                                 && IpInternationalFilingDate.OriginOf(filingTypes.GetValueOrDefault(typeId)?.Route) != IpFilingDateOrigin.Own)
-                     .Select(r => r.ParentId).OfType<Guid>().Where(id => !rights.ContainsKey(id)).Distinct().ToList())
+        foreach (var id in IpFactAssembly.FilingDateParentIds(rights, filingTypes))
         {
             if (await mayShow(id).ConfigureAwait(false))
                 ids.Add(id);
@@ -643,18 +533,15 @@ internal sealed class IpFactSource : IIpFactSource
 
         if (ids.Count == 0)
             return IpFactFilingDateParents.None;
-        var parents = (await ByIdsAsync(RightTable, RightIdColumn, ["sprk_filingtypeid", "sprk_filingdate"], ids, ct).ConfigureAwait(false))
-            .Select(RightOf).ToDictionary(r => r.Id);
-        var types = await FilingTypesAsync(
-            parents.Values.Select(r => r.FilingTypeId).Where(t => t is { } id && !filingTypes.ContainsKey(id)), ct).ConfigureAwait(false);
+        var parents = (await ByIdsAsync(RightTable, RightIdColumn, IpFactRows.FilingDateParentColumns, ids, ct).ConfigureAwait(false))
+            .Select(IpFactRows.RightOf).ToDictionary(r => r.Id);
+        var types = await FilingTypesAsync(IpFactAssembly.MissingFilingTypes(parents.Values, filingTypes), ct).ConfigureAwait(false);
         return new IpFactFilingDateParents(parents, types);
     }
 
-    private async Task<Dictionary<Guid, IpFactFilingType>> FilingTypesAsync(IEnumerable<Guid?> ids, CancellationToken ct) =>
-        (await ByIdsAsync("sprk_ipfilingtype_ref", "sprk_ipfilingtype_refid",
-            ["sprk_code", "sprk_route", "sprk_filingkind", "sprk_subtype", "sprk_iptype", "sprk_contentversion"], ids, ct).ConfigureAwait(false))
-        .Select(e => new IpFactFilingType(e.Id, Str(e, "sprk_code"), Opt(e, "sprk_route"), Opt(e, "sprk_filingkind"), Opt(e, "sprk_subtype"),
-            Opt(e, "sprk_iptype"), Str(e, "sprk_contentversion"))).ToDictionary(r => r.Id);
+    private async Task<Dictionary<Guid, IpFactFilingType>> FilingTypesAsync(IEnumerable<Guid> ids, CancellationToken ct) =>
+        (await ByIdsAsync(IpFactRows.FilingTypeTable, IpFactRows.FilingTypeIdColumn, IpFactRows.FilingTypeColumns, ids, ct).ConfigureAwait(false))
+        .Select(IpFactRows.FilingTypeOf).ToDictionary(r => r.Id);
 
     /// <summary>
     /// The row of the family the right names. A family that cannot be read now is <see cref="IpFamilyUnreadException"/>, never "the right has no family"
@@ -665,9 +552,7 @@ internal sealed class IpFactSource : IIpFactSource
         List<Entity> rows;
         try
         {
-            rows = await ByIdsAsync(FamilyTable, "sprk_ipfamilyid",
-                ["sprk_iptype", "sprk_firstfilingrightid", "sprk_earliestprioritydate", "sprk_clientid", "sprk_renewalinstruction",
-                    "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope"], [familyId], ct).ConfigureAwait(false);
+            rows = await ByIdsAsync(FamilyTable, IpFactRows.FamilyIdColumn, IpFactRows.FamilyColumns, [familyId], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -678,17 +563,13 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     private async Task<List<Entity>> ByIdsAsync(
-        string table, string idColumn, string[] columns, IEnumerable<Guid?> ids, CancellationToken ct) =>
-        await ByIdsAsync(table, idColumn, columns, ids.OfType<Guid>(), ct).ConfigureAwait(false);
-
-    private async Task<List<Entity>> ByIdsAsync(
-        string table, string idColumn, string[] columns, IEnumerable<Guid> ids, CancellationToken ct)
+        string table, string idColumn, IReadOnlyList<string> columns, IEnumerable<Guid> ids, CancellationToken ct)
     {
         var distinct = ids.Where(i => i != Guid.Empty).Distinct().ToList();
         var found = new List<Entity>();
         foreach (var chunk in distinct.Chunk(InChunk))
         {
-            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
+            var query = new QueryExpression(table) { ColumnSet = new ColumnSet([.. columns]) };
             query.Criteria.AddCondition(idColumn, ConditionOperator.In, chunk.Cast<object>().ToArray());
             found.AddRange(await RunAsync(query, ct).ConfigureAwait(false));
         }
@@ -696,81 +577,15 @@ internal sealed class IpFactSource : IIpFactSource
         return found;
     }
 
-    private async Task<List<Entity>> WhereAsync(string table, string[] columns, Action<QueryExpression> filter, CancellationToken ct)
+    private async Task<List<Entity>> WhereAsync(string table, IReadOnlyList<string> columns, Action<QueryExpression> filter, CancellationToken ct)
     {
-        var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
+        var query = new QueryExpression(table) { ColumnSet = new ColumnSet([.. columns]) };
         filter(query);
         return await RunAsync(query, ct).ConfigureAwait(false);
     }
 
     private async Task<List<Entity>> RunAsync(QueryExpression query, CancellationToken ct) =>
         (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.ToList() ?? [];
-
-    // ── Entity to row ───────────────────────────────────────────────────────────────────────────
-
-    private static IpFactRight RightOf(Entity e) => new()
-    {
-        Id = e.Id,
-        FamilyId = Ref(e, "sprk_familyid"),
-        ParentId = Ref(e, "sprk_parentrightid"),
-        FilingTypeId = Ref(e, "sprk_filingtypeid"),
-        OfficeId = Ref(e, "sprk_officeid"),
-        StageId = Ref(e, "sprk_stageid"),
-        ClosedReasonId = Ref(e, "sprk_closedreasonid"),
-        Lifecycle = Opt(e, "sprk_lifecycle"),
-        FilingDate = Date(e, "sprk_filingdate"),
-        PublicationDate = Date(e, "sprk_publicationdate"),
-        GrantDate = Date(e, "sprk_grantdate"),
-        AllowanceDate = Date(e, "sprk_allowancedate"),
-        NationalPhaseEntryDate = Date(e, "sprk_nationalphaseentrydate"),
-        RegistrationDate = Date(e, "sprk_registrationdate"),
-        DesignationDate = Date(e, "sprk_designationdate"),
-        ExpiryDate = Date(e, "sprk_expirydate"),
-        NextRenewalDate = Date(e, IpRenewalPeriodWriter.NextRenewalDateColumn),
-        EntitySize = Opt(e, "sprk_entitysize"),
-        MarkForm = Opt(e, "sprk_markform"),
-        KindOfMark = Opt(e, "sprk_kindofmark"),
-        Language = Str(e, "sprk_languagecode"),
-        ClaimsCount = Int(e, "sprk_claimscount"),
-        ApplicationNumberNorm = Str(e, "sprk_applicationnumbernorm"),
-        PublicationNumberNorm = Str(e, "sprk_publicationnumbernorm"),
-        RegistrationNumberNorm = Str(e, "sprk_registrationnumbernorm"),
-        InternationalNumberNorm = Str(e, "sprk_internationalnumbernorm"),
-        IdentityNumberNorm = Str(e, "sprk_identitynumbernorm"),
-        IdentityDiscriminator = Str(e, "sprk_identitydiscriminator"),
-        AnnuityProviderId = Ref(e, "sprk_annuityproviderid"),
-        ApprovedByUserId = Ref(e, "sprk_approvedbyuserid"),
-        ApprovedByContactId = Ref(e, "sprk_approvedbycontactid"),
-        ApprovedOn = Date(e, "sprk_approvedtofileon"),
-        FilingBatchId = Str(e, "sprk_filingbatchid"),
-        TargetFilingDate = Date(e, "sprk_targetfilingdate"),
-        RenewalInstruction = Opt(e, "sprk_renewalinstruction"),
-        RenewalInstructionFromPeriod = Int(e, "sprk_renewalinstructionfromperiod"),
-        RenewalServiceStartDate = Date(e, "sprk_renewalservicestartdate"),
-        RenewalScope = Opt(e, "sprk_renewalscope"),
-    };
-
-    private static IpFactLink LinkOf(Entity e) => new(
-        e.Id, Ref(e, "sprk_fromrightid"), Ref(e, "sprk_torightid"), Ref(e, "sprk_linktypeid"), e.GetAttributeValue<bool?>("sprk_claimed") ?? false,
-        Ref(e, "sprk_outsideofficeid"), Str(e, "sprk_outsidenumbernorm"), Date(e, "sprk_outsidedate"));
-
-    private static IpPartyRules.OwnershipRow OwnershipOf(Entity e) => new(
-        e.Id, Ref(e, "sprk_organizationid"), Ref(e, "sprk_contactid"), Opt(e, "sprk_ownershiprole"), e.GetAttributeValue<decimal?>("sprk_sharepercent"),
-        Date(e, "sprk_fromdate"), Date(e, "sprk_todate"), Date(e, "sprk_recordedatofficedate"), Ref(e, "sprk_familyid"), Ref(e, "sprk_rightid"),
-        e.GetAttributeValue<bool?>("sprk_inheritedfromfamily") ?? false);
-
-    private static Guid? Ref(Entity e, string column) => e.GetAttributeValue<EntityReference>(column)?.Id is { } id && id != Guid.Empty ? id : null;
-
-    private static long? Opt(Entity e, string column) => e.GetAttributeValue<OptionSetValue>(column)?.Value;
-
-    private static DateOnly? Date(Entity e, string column) =>
-        e.GetAttributeValue<DateTime?>(column) is { } value ? DateOnly.FromDateTime(value) : null;
-
-    private static string? Str(Entity e, string column) => e.GetAttributeValue<string>(column);
-
-    private static int? Int(Entity e, string column) => e.GetAttributeValue<int?>(column);
-
-    private static bool Flag(Entity e, string column) => e.GetAttributeValue<bool?>(column) ?? false;
 }
 
 /// <summary>One readable right's document in a batch answer (no count, no placeholder for a right that was left out).</summary>

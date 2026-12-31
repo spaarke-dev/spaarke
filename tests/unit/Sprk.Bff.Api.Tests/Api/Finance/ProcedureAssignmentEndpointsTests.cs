@@ -845,12 +845,26 @@ public sealed class ProcedureAssignmentEndpointsTests
     public async Task EveryCreateRoute_AnUnresolvedDecider_Is403_BeforeTheService(string url, string _)
     {
         await using var host = await Host.StartAsync();
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.Client.SendAsync(Post(url));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeDeciderUnresolved, "the 403 shape every Forbidden uses");
+        host.NoWrites();
+    }
+
+    [Theory(DisplayName = "#5028: a procedure assignment whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is written")]
+    [MemberData(nameof(AllRoutes))]
+    public async Task EveryCreateRoute_ADeciderNotAnswered_Is503_BeforeTheService(string url, string _)
+    {
+        await using var host = await Host.StartAsync();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.Client.SendAsync(Post(url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeReadFailed);
         host.NoWrites();
     }
 
@@ -860,7 +874,7 @@ public sealed class ProcedureAssignmentEndpointsTests
     {
         await using var host = await Host.StartAsync();
         StoredRowOverrides(host, new OverrideSubject(PolicySet, PolicyId));
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.Client.SendAsync(Send(method, url));
 
@@ -868,6 +882,28 @@ public sealed class ProcedureAssignmentEndpointsTests
         {
             response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeDeciderUnresolved, "the 403 shape every Forbidden uses");
+            host.NoWrites();
+        }
+        else
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK, "must-not-fire: the read-only preview names no decider");
+        }
+    }
+
+    [Theory(DisplayName = "#5028: a procedure removal whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is written")]
+    [MemberData(nameof(RemovalRoutes))]
+    public async Task EveryRemovalRoute_ADeciderNotAnswered_Is503_BeforeTheService(string method, string url, string _)
+    {
+        await using var host = await Host.StartAsync();
+        StoredRowOverrides(host, new OverrideSubject(PolicySet, PolicyId));
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.Client.SendAsync(Send(method, url));
+
+        if (method == "DELETE")
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeReadFailed);
             host.NoWrites();
         }
         else

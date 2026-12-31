@@ -35,6 +35,15 @@ public enum MatchCallOutcome
     /// <summary>The batch's last validation left no pairs for its last map run, or not those that the request names.</summary>
     Changed,
 
+    /// <summary>The batch's last extract or map run is Failed.</summary>
+    LastRunFailed,
+
+    /// <summary>A run of the batch is waiting or running.</summary>
+    RunOpen,
+
+    /// <summary>The batch's runs cannot be told.</summary>
+    RunsUnclear,
+
     /// <summary>Who created or staged the batch is not known.</summary>
     StagerUnknown,
 
@@ -260,10 +269,8 @@ public class MatchConfirmationService(
     private async Task<Opened> OpenAsync(
         Guid batchId, bool isWhole, Guid person, ClaimsPrincipal? principal, string? bearerToken, CancellationToken ct)
     {
-        var caller = await CallerExternality.ClassifyCallerAsync(principal, callers, identities, ct).ConfigureAwait(false);
-        if (caller.IsExternal || caller.SystemUserId != person
-            || !await ImportBatchPeople.CallerMayReadAsync(probe, bearerToken, batchId, ct).ConfigureAwait(false)
-            || await batches.ReadAsync(batchId, [ImportBatchStore.CreatedByPersonColumn], ct).ConfigureAwait(false) is not { } batch)
+        if (await ImportBatchPeople.OpenForAsync(new(batches, probe, callers, identities), batchId, person, principal, bearerToken, ct)
+                .ConfigureAwait(false) is not { } batch)
         {
             logger.LogInformation("Import batch {BatchId}: its pairs are refused to {PersonId}, who is external or may not read it", batchId, person);
             return new Opened(MatchCallOutcome.NotFound);
@@ -277,6 +284,23 @@ public class MatchConfirmationService(
         if (batch.Status != ImportBatchStatus.Staged)
         {
             return new Opened(MatchCallOutcome.WrongState);
+        }
+
+        // Task 042: a stage that failed, or whose start did, replaces what the pairs were made of; it is not passed over.
+        var stageRuns = await runs.ReadBatchRunsAsync(batchId, ct).ConfigureAwait(false);
+        if (stageRuns.Code is not null)
+        {
+            return new Opened(MatchCallOutcome.RunsUnclear);
+        }
+
+        if (stageRuns.Open.Count > 0)
+        {
+            return new Opened(MatchCallOutcome.RunOpen);
+        }
+
+        if (stageRuns.EndsInAFailedExtractOrMap)
+        {
+            return new Opened(MatchCallOutcome.LastRunFailed);
         }
 
         if (await runs.ReadPairsFileAsync(batchId, ct).ConfigureAwait(false) is not { } noted)

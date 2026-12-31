@@ -43,10 +43,28 @@ public static class RecordColumnSets
 
     /// <summary>
     /// The columns a caller may never name on a secure root (matter, project, work assignment): its SPE container, the secure
-    /// business unit it is isolated in, and its Access Permission (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
+    /// business unit it is isolated in, its Access Permission, and its Don't Monitor flag (<see cref="MonitoringFlagColumn"/>)
+    /// (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
     /// </summary>
     public static readonly FrozenSet<string> RootServerOwnedColumns = Of(
-        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", MonitoringFlagColumn);
+
+    /// <summary>
+    /// A record's Don't Monitor flag (data-onboarding task 041), on ten tables: matter, project, communication, event, to-do, work
+    /// assignment, invoice, service request, budget and budget revision. It is refused in a create's payload and as a field-mapping
+    /// target (<c>RecordTableRule.TableServerOwnedColumns</c>), and in every generic update, as the application or as the person
+    /// (<c>RecordTableRule.WriterOnlyColumns</c>). A refusal list only: a column on it need not exist in the environment, so
+    /// nothing may read or select a column because it is on one of these lists. Signal evaluation reads it by its own list
+    /// (<c>SignalGuardTerms</c>), after proving that it can.
+    /// <c>scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag</c> creates and field-secures it.
+    /// </summary>
+    public const string MonitoringFlagColumn = "sprk_dontmonitor";
+
+    /// <summary>
+    /// The Don't Monitor flag (<see cref="MonitoringFlagColumn"/>) as a set: the list entry of a table that has no other column on that
+    /// list. Declared before <see cref="R1TableColumnPolicies"/>, which reads it: static initialisers run in textual order.
+    /// </summary>
+    public static readonly FrozenSet<string> MonitoringFlagOnly = Of(MonitoringFlagColumn);
 
     /// <summary>
     /// A document's access record (<c>AccessInheritance.Column</c>): the BFF writes it, never a caller or a mapping rule
@@ -264,11 +282,11 @@ public static class RecordColumnSets
         new Dictionary<string, TableColumnPolicy>(StringComparer.OrdinalIgnoreCase)
         {
             ["contact"] = TableColumnPolicy.None,
-            ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, FrozenSet<string>.Empty),
-            ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, FrozenSet<string>.Empty),
-            ["sprk_event"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),
+            ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, MonitoringFlagOnly),
+            ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, MonitoringFlagOnly),
+            ["sprk_event"] = new(MonitoringFlagOnly, EventNumberColumn, Of([.. EventWriterOnlyColumns, MonitoringFlagColumn])),
             ["sprk_communication"] = new(
-                Of(CommunicationAccessRecordColumn), null, Of(CommunicationAccessRecordColumn)),
+                Of(CommunicationAccessRecordColumn, MonitoringFlagColumn), null, Of(CommunicationAccessRecordColumn, MonitoringFlagColumn)),
             ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 

@@ -16,11 +16,13 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// eBilling flag (<c>RequireEbillingEnabled</c>, ADR-018): the flag never replaces authorization. The override additionally needs the caller's
 /// Dataverse table privilege <see cref="EbillingOverridePrivilege.PrivilegeName"/>, which the SERVICE asks on every call
 /// (<see cref="SubmissionOverrideService.OverrideAsync"/>): a filter's denial is the generic
-/// <c>sdap.access.deny.insufficient_privilege</c>, and the acceptance criterion is a stable <c>ebilling.override.not_permitted</c> that also
-/// covers a privilege probe that faults. Return needs only the rights on the submission (D-73). Both decisions resolve the open Signals on
+/// <c>sdap.access.deny.insufficient_privilege</c>, and the acceptance criterion is a stable <c>ebilling.override.not_permitted</c>.
+/// A privilege check Dataverse did not answer is 503 <c>ebilling.blocked.check_unavailable</c>, never a missing right (#4351).
+/// Return needs only the rights on the submission (D-73). Both decisions resolve the open Signals on
 /// the invoice and its lines (D-122), closed by the app-identity writer, so when there are any the service also asks, as the caller, for
 /// AppendTo on the invoice's core record and Write on each Signal's subject: 403 <c>ebilling.blocked.not_authorized</c> without them, nothing
-/// written.</para>
+/// written. Rights Dataverse did not answer are 503 <c>ebilling.blocked.check_unavailable</c>, or <c>ebilling.blocked.unavailable</c> when an
+/// earlier attempt of the decision saved a part (#5004).</para>
 /// <para><b>Inputs.</b> The submission id is the route; the body fields are <c>reason</c> (required) and <c>note</c> (optional; task 095f-2c: it is checked before anything is read, and a refused note is a coded 400). The decider is the authenticated caller, and the
 /// invoice, the findings and the decision id are all derived server-side; none comes from the request.</para>
 /// <para><b>Responses.</b> 200 with <see cref="BlockedDecisionResponse"/> (a repeat is 200 with <c>alreadyDecided</c> and writes nothing); refusals
@@ -34,7 +36,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// Override or Return that was recorded but did not finish, exactly as recorded (the stored reason, note, Signal set and decider). The route's
 /// filter is the decide routes' (Read and Write on the submission). Inside the service, as the caller and failing closed: the billing-admin
 /// marker (every check of <see cref="BillingAdminAuthorization.Admin"/>) before anything about the submission is read, then the stranded verb,
-/// derived server-side; for an Override the eBilling Override privilege (both refusals 403 <c>ebilling.blocked.operator_not_permitted</c>); then,
+/// derived server-side; for an Override the eBilling Override privilege (both refusals 403 <c>ebilling.blocked.operator_not_permitted</c>; an unanswered check 503); then,
 /// under the invoice lock, the FR-51 close rights (403 <c>ebilling.blocked.not_authorized</c>). Codes of this route only (review round 1; the
 /// override and return routes keep theirs): 409 <c>ebilling.blocked.nothing_stranded</c> when no decision is recorded;
 /// 409 <c>ebilling.blocked.both_decisions_recorded</c> when both are (neither can be finished: it needs support);

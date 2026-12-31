@@ -376,9 +376,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
             new HttpClient(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<CallerRecordAccessProbe>.Instance, null!, null!)
         { CallBase = false };
-        sentinelProbe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
-                It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new AccessRights?[] { AccessRights.AppendTo });
+        sentinelProbe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.AppendTo);
         int SentinelAsks() => sentinelProbe.Invocations.Count;
 
         var order = new ConcurrentQueue<(int Seq, string Event, bool SameStepAsCreate)>();

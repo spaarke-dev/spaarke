@@ -17,7 +17,7 @@ internal static class SourceChecks
     {
         if (source.Options.Keys.Where(name => !known.Contains(name, StringComparer.Ordinal)).Order(StringComparer.Ordinal).FirstOrDefault() is { } name)
         {
-            throw new SourceReadException(SourceErrorCodes.OptionUnknown, $"There is no option '{name}'.");
+            throw new SourceReadException(SourceErrorCodes.OptionUnknown, $"There is no option '{name}'.", SourceNames.Option(name));
         }
     }
 
@@ -25,7 +25,7 @@ internal static class SourceChecks
     public static bool Flag(SourceReference source, string name, bool fallback) =>
         !source.Options.TryGetValue(name, out var text) ? fallback
         : bool.TryParse(text, out var value) ? value
-        : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{name}' must be true or false.");
+        : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{name}' must be true or false.", SourceNames.Option(name));
 
     /// <summary>The files under the location with one of the extensions, each named after its set: the file without folder and extension.</summary>
     public static async Task<SourceParts> FilesAsync(ISourceFiles files, string location, string[] extensions, CancellationToken ct)
@@ -48,7 +48,8 @@ internal static class SourceChecks
         {
             throw new SourceReadException(
                 SourceErrorCodes.SetRepeated,
-                $"Two source sets have one name. The files: {string.Join(", ", repeated.Select(part => $"'{part.FileName}'"))}.");
+                $"Two source sets have one name. The files: {string.Join(", ", repeated.Select(part => $"'{part.FileName}'"))}.",
+                new SourceNames { Files = [.. repeated.Select(part => part.FileName).Distinct(StringComparer.Ordinal)], Sets = [.. repeated.Select(part => part.Set).Distinct(StringComparer.Ordinal)] });
         }
     }
 
@@ -56,27 +57,35 @@ internal static class SourceChecks
         parts.FirstOrDefault(part => string.Equals(part.Set, sourceSet, StringComparison.Ordinal))
         ?? throw UnknownSet(sourceSet);
 
-    public static SourceReadException UnknownSet(string sourceSet) => new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.");
+    public static SourceReadException UnknownSet(string sourceSet) =>
+        new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.", new SourceNames { Sets = [sourceSet] });
 
     /// <summary>Refuses a header with a name that is empty, no text or repeated, compared without case. Nothing is repaired.</summary>
-    public static void Header(IReadOnlyList<string> columns, string where)
+    /// <param name="columns">The names.</param>
+    /// <param name="where">Where they stand, for the message.</param>
+    /// <param name="names">The same as names, for the report.</param>
+    public static void Header(IReadOnlyList<string> columns, string where, SourceNames names)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < columns.Count; i++)
         {
             if (string.IsNullOrWhiteSpace(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.");
+                throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.", names with { ColumnPositions = [i + 1] });
             }
 
             if (!SourceText.IsText(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.");
+                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.",
+                    names with { ColumnPositions = [i + 1] });
             }
 
             if (!seen.Add(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderRepeated, $"The column name '{columns[i]}' stands twice in {where}.");
+                throw new SourceReadException(SourceErrorCodes.HeaderRepeated, $"The column name '{columns[i]}' stands twice in {where}.", names with
+                {
+                    ColumnPositions = [.. Enumerable.Range(1, columns.Count).Where(number => string.Equals(columns[number - 1], columns[i], StringComparison.OrdinalIgnoreCase))],
+                });
             }
         }
     }

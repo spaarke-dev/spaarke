@@ -44,7 +44,7 @@ public sealed class InboundMailResumeTests
         world.Enrichments.Should().ContainSingle().Which.AttachmentText.Should().Contain("text of report.pdf");
         world.ReadMarks.Should().Be(1);
         world.Effects[^1].Should().EndWith(":finished", "the finished marker is the last write of a run");
-        world.Cache.Keys.Should().NotContain(k => k.Contains("lock", StringComparison.OrdinalIgnoreCase));
+        world.Locks.LockOf(InboundRun.KeyFor(GraphId)).Should().BeNull("the run released its lock");
         world.Cache.Keys.Should().NotContain(k => k.Contains("report") || k.Contains("brief"), "a stored name is hashed in the cache");
     }
 
@@ -932,6 +932,32 @@ public sealed class InboundMailResumeTests
 
         second!.Status.Should().Be(JobStatus.Poisoned);
         world.Notices(Reader).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ALockThatCannotBeAskedFor_DoesNotStopTheRun_WhenNobodyElseHoldsIt()
+    {
+        var world = new InboundMailWorld();
+        world.Locks.Refuse = LockRedis.Take; // #4300: the take gets no answer; the renewal's read finds no other run
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        StoredFiles(world).Should().HaveCount(4);
+        world.All("sprk_communication").Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ALockThatCannotBeAskedFor_StopsTheRun_WhenAnotherRunHoldsIt()
+    {
+        var world = new InboundMailWorld();
+        (await world.Locks.NewInstance().TryAcquireProcessingLockAsync(InboundRun.KeyFor(GraphId), "another run", InboundRun.LockDuration)).Should().BeTrue();
+        world.Locks.Refuse = LockRedis.Take; // #4300: the take gets no answer, then Redis is back for the renewal
+
+        (await world.DeliverAsync()).Status.Should().Be(JobStatus.Failed, "it is delivered again later");
+
+        world.All("sprk_communication").Should().BeEmpty();
+        world.Files.Items.Should().BeEmpty();
+        world.Locks.LockOf(InboundRun.KeyFor(GraphId)).Should().StartWith("another run|");
     }
 
     [Fact]

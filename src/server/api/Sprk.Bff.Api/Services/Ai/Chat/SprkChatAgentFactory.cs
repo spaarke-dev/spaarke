@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -357,6 +358,9 @@ public class SprkChatAgentFactory
     /// <see cref="BuildWorkspaceStateBlock"/>. ADR-015: id-not-content — the handle NEVER carries item
     /// content; all content is tool-fetched by id. Null = no active item published → empty slot.
     /// </param>
+    /// <param name="turnScanInput">
+    /// The parts of this turn's composed message, for the prompt check. Null = the message is scanned whole, as the prompt.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// A fully configured <see cref="ISprkChatAgent"/> ready to receive messages.
@@ -395,6 +399,7 @@ public class SprkChatAgentFactory
         // context's AdvisoryToolAllowList stays null = inert projection; no prompt override).
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
+        ChatTurnScanInput? turnScanInput = null,
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
@@ -1099,7 +1104,7 @@ public class SprkChatAgentFactory
         // === Middleware pipeline (AIPL-057, AIPU-072; F-8 shield outermost) ===
         // Wrap order: ContentSafety (innermost) -> CostControl -> Telemetry -> Routing -> PromptShield
         // (outermost, F-8, only when enabled). The outermost middleware executes first on each call.
-        agent = WrapWithMiddleware(agent, tenantId, sessionId, safetyPerimeterSignal);
+        agent = WrapWithMiddleware(agent, tenantId, sessionId, safetyPerimeterSignal, turnScanInput);
 
         return agent;
     }
@@ -1129,8 +1134,10 @@ public class SprkChatAgentFactory
     /// (<see cref="PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey"/>). When null the shield is
     /// NOT added — the pipeline is byte-identical to pre-F-8.
     /// </param>
+    /// <param name="turnScanInput">The parts of this turn's composed message, for the shield.</param>
     private ISprkChatAgent WrapWithMiddleware(
-        ISprkChatAgent agent, string tenantId, string sessionId, SafetyPerimeterSignal? safetyPerimeterSignal)
+        ISprkChatAgent agent, string tenantId, string sessionId, SafetyPerimeterSignal? safetyPerimeterSignal,
+        ChatTurnScanInput? turnScanInput)
     {
         // 1. Content safety (innermost — filters before other middleware processes tokens)
         agent = new AgentContentSafetyMiddleware(
@@ -1181,7 +1188,8 @@ public class SprkChatAgentFactory
                 _serviceProvider,
                 safetyPerimeterSignal,
                 sessionId,
-                _logger);
+                _logger,
+                turnScanInput);
         }
 
         return agent;
@@ -1229,8 +1237,9 @@ public class SprkChatAgentFactory
     /// deleted; capability tools carry the file-id vocabulary via their input schemas):
     /// <code>
     /// Session Files: This chat session has {N} uploaded file(s) available for tool calls:
-    /// {comma-separated fileNames}. When a capability needs these files (e.g. summarize),
-    /// pass their file IDs in the tool call's fileIds argument: {comma-separated fileIds}.
+    /// {name} [fileId {id}], ... When a tool needs a file, pass its fileId in the tool's fileId or fileIds argument, never its name.
+    /// Their text is not in this prompt: unless it is in the conversation, read a file with a tool
+    /// before you say what it contains.
     /// </code>
     /// </para>
     /// <para>
@@ -1277,9 +1286,15 @@ public class SprkChatAgentFactory
             ? null
             : usable.FirstOrDefault(f => string.Equals(f.FileId, activeSessionFileId, StringComparison.Ordinal));
 
-        var fileNames = string.Join(", ", usable.Select(f =>
-            ReferenceEquals(f, activeFile) ? $"{f.FileName} (active)" : f.FileName));
-        var fileIds = string.Join(", ", usable.Select(f => f.FileId));
+        // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
+        var fileList = string.Join(", ", usable.Select(f =>
+            $"{ModelFileName.Of(f.FileName)}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
+            + $"{(SessionFileTextCheck.UseOf(f) switch
+            {
+                SessionFileUse.Refused => " (you cannot use its content; the user can open it)",
+                SessionFileUse.NotInFull => " (its text could not be checked in full, so you cannot use it; tell the user, who can open it or add a smaller part of it)",
+                _ => string.Empty,
+            })} [fileId {f.FileId}]"));
         var pluralSuffix = usable.Count == 1 ? string.Empty : "s";
 
         // Two leading newlines isolate the suffix as its own paragraph so the LLM does
@@ -1287,8 +1302,9 @@ public class SprkChatAgentFactory
         // Task 044: tool-agnostic wording — the deleted generic playbook dispatcher is no
         // longer named; capability tools accept the session file IDs via their declared
         // fileIds argument.
-        var suffix = $"\n\nSession Files: This chat session has {usable.Count} uploaded file{pluralSuffix} available for tool calls: {fileNames}. " +
-               $"When a capability needs these files (e.g. summarize), pass their file IDs in the tool call's fileIds argument: {fileIds}.";
+        var suffix = $"\n\nSession Files: This chat session has {usable.Count} uploaded file{pluralSuffix} available for tool calls: {fileList}. " +
+               "When a tool needs a file, pass its fileId in the tool's fileId or fileIds argument, never its name. Their text is not in this prompt: unless it is in the conversation, " +
+               "read a file with a tool before you say what it contains.";
 
         // spaarkeai-compose-r2: when an active document is set, tell the LLM it is the default
         // target for "this/the document" (omitting fileIds), and that targeting other or ALL
@@ -1298,7 +1314,7 @@ public class SprkChatAgentFactory
         {
             suffix +=
                 $" When the user says \"this document\"/\"the document\" or omits a file, the ACTIVE file " +
-                $"({activeFile.FileName}, fileId {activeFile.FileId}) is the default target; to summarize other " +
+                $"({ModelFileName.Of(activeFile.FileName)}, fileId {activeFile.FileId}) is the default target; to summarize other " +
                 $"files or ALL files, pass their fileIds explicitly.";
         }
 
@@ -1672,7 +1688,7 @@ public class SprkChatAgentFactory
             sb.Append("The item the user is currently acting on. Identity handle only — fetch its content by id via the appropriate tool (ADR-015: no content is carried here).\n");
             sb.Append($"- id: {activeItem.Id}\n");
             sb.Append($"- type: {activeItem.Type}\n");
-            sb.Append($"- label: \"{activeItem.Label}\"\n");
+            sb.Append($"- label: \"{ModelFileName.Of(activeItem.Label)}\"\n");
         }
 
         return sb.ToString();
@@ -1695,7 +1711,7 @@ public class SprkChatAgentFactory
     private static string ResolveTabLabel(WorkspaceTab tab, WorkspaceTabVisibleState? state)
     {
         if (!string.IsNullOrWhiteSpace(tab.DisplayName))
-            return tab.DisplayName!.Trim();
+            return ModelFileName.Of(tab.DisplayName);
 
         var derived = state switch
         {
@@ -1705,7 +1721,7 @@ public class SprkChatAgentFactory
             _ => null,
         };
 
-        return !string.IsNullOrWhiteSpace(derived) ? derived! : tab.WidgetType;
+        return !string.IsNullOrWhiteSpace(derived) ? ModelFileName.Of(derived) : tab.WidgetType;
     }
 
     /// <summary>
@@ -2026,7 +2042,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.DocumentViewer d:
-                sb.Append($"  filename: {d.Filename}\n");
+                sb.Append($"  filename: {ModelFileName.Of(d.Filename)}\n");
                 sb.Append($"  mimeType: {d.MimeType}\n");
                 sb.Append($"  sizeBytes: {d.SizeBytes}\n");
                 sb.Append($"  hasSelection: {(d.HasSelection ? "true" : "false")}\n");
@@ -2036,7 +2052,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.Dashboard db:
-                sb.Append($"  dashboardName: {db.DashboardName}\n");
+                sb.Append($"  dashboardName: {ModelFileName.IfNamed(db.DashboardName)}\n");
                 if (!string.IsNullOrWhiteSpace(db.LastViewedSection))
                     sb.Append($"  lastViewedSection: {db.LastViewedSection}\n");
                 break;
@@ -2053,8 +2069,8 @@ public class SprkChatAgentFactory
             case WorkspaceTabVisibleState.Email em:
                 // subject/from/date/threadId are identity/metadata fields — always emitted
                 // (background tabs included), mirroring DocumentViewer's filename/mimeType.
-                sb.Append($"  subject: {em.Subject}\n");
-                sb.Append($"  from: {em.From}\n");
+                sb.Append($"  subject: {ModelFileName.IfNamed(em.Subject)}\n");
+                sb.Append($"  from: {ModelFileName.IfNamed(em.From)}\n");
                 sb.Append($"  date: {em.Date}\n");
                 if (!string.IsNullOrWhiteSpace(em.ThreadId))
                     sb.Append($"  threadId: {em.ThreadId}\n");

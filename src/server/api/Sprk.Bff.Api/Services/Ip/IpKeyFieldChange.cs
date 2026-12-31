@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1; notes/decisions.md "Edits to existing IP records"): the ONE operation that
 /// changes an IP record's key fields after create. Every generic update path refuses them (<c>RecordTableRules.Ip.cs</c>:
 /// fixed after create, writer-only), so a right's office, IP type, filing type, application or international number, or family,
-/// and a family's IP type, change only here, and every IP check runs on the row as it will be (the invoice-family pattern).
+/// and a family's IP type and first filing right, change only here, and every IP check runs on the row as it will be (the invoice-family pattern).
 /// </summary>
 /// <remarks>
 /// <para><b>Shape</b> (<c>PATCH /api/ip/{table}/{id}/key-fields</c>): a JSON object of logical names. A lookup is the bare GUID it
@@ -33,30 +33,36 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IDataverseUserClient"/>), so Dataverse applies their Read, Write, Append and AppendTo; a row they cannot read and a
 /// row that does not exist get one 404. The checks read the records the row names as the caller
 /// (<see cref="OwnedChildWrite.CallerDisplayRecords"/>).</para>
-/// <para><b>With another parent, filing type or filing date, as the application.</b> A change that gives the right another one of the three is one write of the application: the changed
+/// <para><b>With another family, parent, filing type or filing date, as the application.</b> A change that gives the right another one of the four is one write of the application: the changed
 /// fields, the derived columns, the date and the person (<see cref="IpKeyChangePerson"/>), a closed set of columns (<see cref="ApplicationColumns"/>), on the version
 /// read before the checks, in one transaction with its change request. What Dataverse would ask of the person is asked as the person directly before it
 /// (<see cref="CallerMayMakeChangeAsync"/>): a missing right is 403 <c>record_creation.denied</c>, a question without an answer 503, nothing written. A version that
-/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, never sent again; a transaction Dataverse refused (<see cref="TransactionRefused"/>) is 500
-/// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>.
+/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, and this route sends nothing again; a transaction Dataverse refused (<see cref="TransactionRefused"/>) is 500
+/// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>. The Dataverse client can send a transaction once more by
+/// itself, so every fault of it is answered by the change request first (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): when it is there, the change is saved, and when it can't be read, no
+/// answer says that nothing was changed.
 /// Any other change is the person's own conditional PATCH.</para>
 /// <para><b>The stored base dates</b> are the application's read of them, after the person's own read of the right: for every comparison, for whether the right
 /// holds a filing date, and for the date a change request names as replaced. One that is stored and is no date is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
 /// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: 403
-/// <c>record_creation.denied</c>, or 503 when a question got no answer), then the stage, lifecycle, closed reason, filing type and parent their read returned are compared with the application's read of them
-/// (<see cref="StoredStatusRefusalAsync"/>). A family has none of them, so its change asks neither.</para>
+/// <c>record_creation.denied</c>, or 503 when a question got no answer), then the stage, lifecycle, closed reason, filing type, parent and family their read returned are compared with the application's read of them
+/// (<see cref="StoredStatusRefusalAsync"/>). A family has none of them, so its change is not compared, and a change of its IP type alone asks for no right beforehand.</para>
+/// <para><b>The first filing right of a family</b>: one of the family's own rights, or <c>null</c> for none. The family's version is read first; then Write on the family
+/// (and Append with another right) is asked as the caller, and for a right <see cref="FirstFilingChoiceRefusalAsync"/>: one 404 for a right they can't read, one
+/// that does not exist and one that is not active, 400 <see cref="IpErrorCodes.FirstFilingOtherFamily"/> for a right of another family. Then the person's own
+/// PATCH on the version read first. The pointer files nothing, gives no access and decides no owner (<c>OwnershipParents.IsCitation</c>).</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
 /// the same derive as the create). The write is conditional on the row's version as read: a write in between answers 412 and
 /// nothing is written. A 412 with the row unchanged is the identity key (the change touches no other alternate key), refused with
 /// <see cref="IpErrorCodes.IdentityDuplicate"/> (409); a changed row is <see cref="IpErrorCodes.ChangeConflict"/> (409).</para>
-/// <para><b>A family move (task 030).</b> Moving a right to another family moves its access: the same write sets the family
-/// stamp (<c>sprk_regardingipfamily</c>) with the family, inside the ONE reparent (<see cref="IRecordOwnershipResolver.ReparentAsync"/>,
-/// which re-derives the owner from the new family and asks the caller's F3 limit on a move out of a secure family); then the
-/// restamper carries the new stamp to every row filed under the right (ADR-034 one hop) — whenever the write was attempted,
-/// so an unsettled owner or a fault after the write never leaves the rows on the old family's stamp — and the ONE after-re-file
-/// step runs (<c>SecureChildReconciler.AfterRefileAsync</c>, #2091: the right's mirror and the descendants' pass into, out of or
-/// between secure families). A move without those dependencies is refused (fail closed).</para>
+/// <para><b>Another family (task 030).</b> Moving a right to another family moves its access. It goes the way of another parent (<see cref="MoveParentAsync"/>, below): the
+/// same write sets the family stamp (<c>sprk_regardingipfamily</c>) with the family, and the ONE reparent re-derives the owner from the new family and asks the person's
+/// permission to leave a secure one. Then the restamper carries the new stamp to every row filed under the right (ADR-034 one hop), also where the owner was not settled or
+/// the write got no answer, and the ONE after-re-file step runs (<c>SecureChildReconciler.AfterRefileAsync</c>, #2091: the right's mirror and the descendants' pass into,
+/// out of or between secure families). The right keeps its number, and its parent and the rights filed under it stay where they are. A right that its family names as the
+/// first filing right does not leave it: 409 <see cref="IpErrorCodes.FirstFilingOfFamily"/> (<see cref="FirstFilingRefusalAsync"/>). The transaction holds the family the
+/// right leaves to the version that was read for it: 409 <see cref="IpErrorCodes.ChangeConflict"/> when it moved.</para>
 /// <para><b>A new filing type on an active right (B4, owner rule 2026-12-17).</b> The right's stored dates must hold the base date the NEW
 /// type's creating-Action code names (<see cref="IpStageChange.CallerBaseDateVerdictAsync"/>, read as the caller), with the filing date as the
 /// next rule leaves it: else 400
@@ -88,12 +94,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="ChangeMayBeSavedAsync"/>), unless a person deleted the Action of the new code, which the answer says
 /// (<see cref="KeyChangeNotices"/>). A filing type change that ends with an Action of the new type's own code on another date than the right has
 /// after it (the type was changed back and the date in between) is saved, and the answer says so.</para>
-/// <para><b>The change request.</b> A change of a right's parent, filing type or filing date has its row in <c>sprk_processingjob</c>, after every check, on every
+/// <para><b>The change request.</b> A change of a right's family, parent, filing type or filing date has its row in <c>sprk_processingjob</c>, after every check, on every
 /// route a right can be on, in the application's transaction (<see cref="IpBaseDateChange.ChangeRowAsync"/>). Without
 /// the row nothing is written: 503 <see cref="IpErrorCodes.ChangeNotAvailable"/> without exactly one owner team, 500 otherwise.</para>
-/// <para><b>Another parent</b> (<see cref="MoveParentAsync"/>). A change that sets, replaces or clears the parent sends that transaction inside the ONE reparent, so
+/// <para><b>Another parent or family</b> (<see cref="MoveParentAsync"/>). A change that sets, replaces or clears the parent, or gives another family, sends that transaction inside the ONE reparent, so
 /// the right's owner follows in the same request, and then runs the step after a re-file. Where the owner could not be settled after the write, the answer is 409
-/// <see cref="RecordOwnerUnsettledException.ReasonCode"/> and says that the change may or may not be saved. A change that names no other parent runs no reparent.
+/// <see cref="RecordOwnerUnsettledException.ReasonCode"/> and says that the change may or may not be saved. A change that names no other parent or family runs no reparent.
 /// The new parent is neither the right itself nor a right filed below it (<see cref="ParentChainRefusalAsync"/>): 400 <see cref="IpErrorCodes.ParentNotPossible"/>.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
@@ -161,8 +167,16 @@ internal static partial class IpKeyFieldChange
         internal IpDeletedActionMark DeletedMark { get; init; } = IpCreatingActionWriter.NoDeletedMark;
     }
 
-    /// <summary>One key field: its column, its kind, and for a lookup the target table, entity set and navigation property.</summary>
-    private sealed record KeyField(string Column, FieldKind Kind, string? Table = null, string? EntitySet = null, string? Navigation = null);
+    /// <summary>
+    /// The right's priority claim choice: a key field no rule reads, set at create and changed only here. It is read only when the change names it
+    /// (<see cref="ReadStoredAsync"/>), so no other change asks an environment for the column.
+    /// </summary>
+    internal const string PriorityClaimColumn = "sprk_priorityclaim";
+
+    /// <summary>One key field: its column, its kind, and for a lookup the target table, entity set and navigation property.
+    /// <c>ReadOnlyWhenNamed</c>: the stored row's read takes it only when the change names it.</summary>
+    private sealed record KeyField(
+        string Column, FieldKind Kind, string? Table = null, string? EntitySet = null, string? Navigation = null, bool ReadOnlyWhenNamed = false);
 
     private enum FieldKind { Lookup, Choice, Text }
 
@@ -185,8 +199,13 @@ internal static partial class IpKeyFieldChange
                 new("sprk_markform", FieldKind.Choice),
                 new("sprk_kindofmark", FieldKind.Choice),
                 new("sprk_register", FieldKind.Text),
+                new(PriorityClaimColumn, FieldKind.Choice, ReadOnlyWhenNamed: true),
             ],
-            [IpFamilyInvariant.FamilyTable] = [new(IpIdentity.IpTypeColumn, FieldKind.Choice)],
+            [IpFamilyInvariant.FamilyTable] =
+            [
+                new(IpIdentity.IpTypeColumn, FieldKind.Choice),
+                new(FirstFilingColumn, FieldKind.Lookup, IpFamilyInvariant.RightTable, "sprk_iprights", "sprk_FirstFilingRightId"),
+            ],
         };
 
     /// <summary>
@@ -277,7 +296,7 @@ internal static partial class IpKeyFieldChange
                     change[column] = id;
                     break;
                 case FieldKind.Choice when value.ValueKind == JsonValueKind.Null && column != IpIdentity.IpTypeColumn:
-                    // Task 023: a fact choice (entity size, mark form, kind of mark) may be cleared; the IP type may not.
+                    // Task 023: a fact choice (entity size, mark form, kind of mark) or the priority claim may be cleared; the IP type may not.
                     change[column] = null;
                     break;
                 case FieldKind.Choice when value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var option):
@@ -346,7 +365,7 @@ internal static partial class IpKeyFieldChange
         // ── The stored row, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
         // B4: a right's two base dates ride along on the row's JSON (never in the values the checks see), for the base-date rule on a new filing type.
         var (stored, readFailure) = await ReadStoredAsync(entity, id, user, logger, "[IP-KEY-CHANGE]", traceId, ct,
-            entity == IpFamilyInvariant.RightTable ? IpBaseDateRule.BaseDateColumns : null).ConfigureAwait(false);
+            entity == IpFamilyInvariant.RightTable ? IpBaseDateRule.BaseDateColumns : null, named: change!.Keys).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
         var storedRow = stored!.Row;
@@ -357,7 +376,7 @@ internal static partial class IpKeyFieldChange
         var person = Guid.Empty;
         if (entity == IpFamilyInvariant.RightTable)
         {
-            (person, var denied) = await CallerWriteAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false);
+            (person, var denied) = await CallerWriteAsync(entity, id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false);
             if (denied is not null)
                 return denied;
             (var confirmed, var unconfirmed) = await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false);
@@ -367,6 +386,14 @@ internal static partial class IpKeyFieldChange
             storedRow = stored.Row;
         }
 
+        // ── A family's first filing right: Write on the family, asked as the caller, before anything is said of the right ─────────────────────
+        var namesFirstFiling = change!.TryGetValue(FirstFilingColumn, out var firstFilingRight);
+        if (namesFirstFiling
+            && (await CallerWriteAsync(entity, id, change, stored, user, logger, traceId, ct).ConfigureAwait(false)).Refusal is { } mayNotWrite)
+        {
+            return mayNotWrite;
+        }
+
         // ── A new parent or filing type can move the filing date; a person who can't open the stored parent the date comes from changes
         // neither, and is told so before any other check ──────────────────────────────────────────────────────────────────────
         PhaseChange? phase = null;
@@ -374,11 +401,13 @@ internal static partial class IpKeyFieldChange
         if (entity == IpFamilyInvariant.RightTable)
         {
             var named = NamedFilingDate(body);
-            if (FilingTypeChanged(change!, stored.Values) || Changed(change!, stored.Values, IpClassificationRules.ParentColumn))
-            {
-                // From before the first read of a parent to the write, whatever the route: the change request row is stored before the write, and the
-                // follow-up counts on the write not coming later than this after it (IpFactsChangedJob.LateAfter).
+            var typeOrParent = FilingTypeChanged(change!, stored.Values) || Changed(change!, stored.Values, IpClassificationRules.ParentColumn);
+            // From before the first read of a parent to the write, whatever the route: the change request row is stored before the write, and the
+            // follow-up counts on the write not coming later than this after it (IpFactsChangedJob.LateAfter).
+            if (typeOrParent || Changed(change!, stored.Values, IpFamilyInvariant.FamilyColumn))
                 limit = WriteTimeLimit.Starting(clock ?? TimeProvider.System, IpInternationalFilingDateRule.MaxParentAge);
+            if (typeOrParent)
+            {
                 (phase, var phaseRefusal) = await PhaseBeforeAsync(id, stored, named.Named, named.Date, user, entities, logger, traceId, ct).ConfigureAwait(false);
                 if (phaseRefusal is not null)
                     return phaseRefusal;
@@ -504,18 +533,25 @@ internal static partial class IpKeyFieldChange
                 return actionRefusal;
         }
 
-        // ── A change that gives the right another parent, filing type or filing date is written as the application, in one transaction with its change request
+        // ── A change that gives the right another family, parent, filing type or filing date is written as the application, in one transaction with its change request
         // and, where one moves with it, the creating Action. What the caller needs for it is asked as the caller first (CallerMayMakeChangeAsync) ───
         var changeId = Guid.NewGuid(); // once per request, before anything is written
-        var secondChangeId = Guid.NewGuid(); // the same, for a parent change whose owner is not settled
+        var secondChangeId = Guid.NewGuid(); // the same, for a change of the parent or the family whose owner is not settled
         IReadOnlyList<IpFactsChangeKind> facts = entity == IpFamilyInvariant.RightTable ? ChangedFacts(change, stored.Values, filingDate) : [];
         List<OrganizationRequest>? asApplication = null;
+        List<Entity> earlierFamilyAsRead = []; // the family the right leaves, held to the version it was checked on
+        // What the right is filed under and moves: its family, which is changed on its own (ParseChange), or its parent.
+        var moved = facts.Contains(IpFactsChangeKind.Family) ? IpFamilyInvariant.FamilyColumn
+            : facts.Contains(IpFactsChangeKind.Parent) ? IpClassificationRules.ParentColumn : null;
         if (facts.Count > 0)
         {
             // The fields that get another value; the derived columns belong to the identity, which a move with its Action leaves as it is.
             var rightColumns = new Dictionary<string, object>(StringComparer.Ordinal);
             foreach (var (column, value) in change.Where(c => Changed(change, stored.Values, c.Key)))
                 rightColumns[column] = value ?? DBNull.Value;
+            // The stamp goes with the family in the same write: the row never names one family and carries the other's stamp.
+            if (moved == IpFamilyInvariant.FamilyColumn)
+                rightColumns[IpFamilyInvariant.StampColumn] = new EntityReference(IpFamilyInvariant.FamilyTable, (Guid)change[moved]!);
             if (action.Move is null)
             {
                 foreach (var (column, value) in derived)
@@ -541,6 +577,12 @@ internal static partial class IpKeyFieldChange
                 return notPossible;
             }
 
+            if (moved == IpFamilyInvariant.FamilyColumn && stored.Values.GetValueOrDefault(moved) is Guid earlierFamily
+                && await FirstFilingRefusalAsync(id, earlierFamily, earlierFamilyAsRead, entities, logger, traceId, ct).ConfigureAwait(false) is { } firstFiling)
+            {
+                return firstFiling;
+            }
+
             var (changeRow, rowRefusal) = await IpBaseDateChange.ChangeRowAsync(
                 "[IP-KEY-CHANGE]", id, changeId, facts, filingDate.Changes ? phase!.StoredFilingDate : null, person, entities, configuration, logger, traceId, ct)
                 .ConfigureAwait(false);
@@ -550,15 +592,24 @@ internal static partial class IpKeyFieldChange
             asApplication = [new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }];
             if (action.Move is not null)
                 asApplication.Add(action.Move);
+            foreach (var asRead in earlierFamilyAsRead)
+                asApplication.Add(new UpdateRequest { Target = asRead, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
             asApplication.Add(changeRow!);
+        }
+
+        // ── The right a family names as its first filing right belongs to it: read directly before the write, after the family's version ──────────
+        if (firstFilingRight is Guid chosen
+            && await FirstFilingChoiceRefusalAsync(id, chosen, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notChosen)
+        {
+            return notChosen;
         }
 
         // ── One write of any other change, as the caller, conditional on the version read ────────────────────────────
         var patch = new JsonObject();
         foreach (var (column, value) in change)
         {
-            // Another parent or filing type is the application's to write (above). One the body names as it is stored is left out: the caller's write names neither.
-            if (column is IpIdentity.FilingTypeColumn or IpClassificationRules.ParentColumn)
+            // Another family, parent or filing type is the application's to write (above). One the body names as it is stored is left out: the caller's write names none.
+            if (column is IpIdentity.FilingTypeColumn or IpClassificationRules.ParentColumn or IpFamilyInvariant.FamilyColumn)
                 continue;
             var field = fields.First(f => f.Column == column);
             switch (field.Kind)
@@ -578,135 +629,81 @@ internal static partial class IpKeyFieldChange
         foreach (var (column, value) in derived)
             patch[column] = (string?)value;
 
-        // ── Task 030: a move to another family moves the right's access ─────────────────────────────────────────────
-        // The family stamp is written in the same write as the family (the row never names one family and carries the other's
-        // stamp); the owner is re-derived from the new family by the ONE reparent (RecordOwnershipResolver), which runs the
-        // caller's write inside it; then the restamper carries the stamp to every row filed under the right.
-        var movedTo = MovedToFamily(entity, change, storedRow, fields);
-        DataverseUserResponse written;
-        var writeSent = true;
-        var anotherParent = asApplication is not null && Changed(change, stored.Values, IpClassificationRules.ParentColumn);
-        if (anotherParent && move is null)
+        if (moved is not null && move is null)
         {
-            // Fail closed: another parent requires the reparent.
-            logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: a parent change has no reparent; nothing was changed (traceId={TraceId})", entity, id, traceId);
+            // Fail closed: another parent or family requires the reparent.
+            logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: a change of {Column} has no reparent; nothing was changed (traceId={TraceId})", entity, id, moved, traceId);
             return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                 "A check could not be completed, so nothing was changed.", traceId);
         }
 
-        if (movedTo is { } newFamily)
+        // A change of the parent or the family is not cut off by the request ending from here on. Nor is one that calls for a creating Action: once it is saved, the raise
+        // is made.
+        DataverseUserResponse written;
+        if (moved is not null)
+            ct.ThrowIfCancellationRequested();
+        var token = moved is not null || action.Raises ? CancellationToken.None : ct;
+        try
         {
-            patch[$"{IpFamilyInvariant.StampNavigationProperty}@odata.bind"] = $"/{IpFamilyInvariant.FamilyEntitySet}({newFamily:D})";
-            if (move is null)
+            if (asApplication is null)
             {
-                // Fail closed: without the reparent and the restamper the right would keep its old family's owner and stamps.
-                logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: a family move has no reparent or restamper; nothing was changed (traceId={TraceId})",
-                    entity, id, traceId);
-                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                    "A check could not be completed, so nothing was changed.", traceId);
+                using var send = limit?.StartSend(token);
+                written = await user.PatchAsync(path, patch.ToJsonString(), version, send?.Token ?? token).ConfigureAwait(false);
             }
-
-            var state = new MoveState();
-            (IResult? Refused, DataverseUserResponse? Failure) moved;
-            try
+            else
             {
-                moved = await MoveFamilyAsync(id, path, patch.ToJsonString(), version, newFamily, user, move, state, logger, traceId, ct)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                // Review (adversarial pass 1, F2): once the caller's write was attempted, the rows under the right are re-stamped
-                // whatever followed — an unsettled owner (409) or a fault after the write can leave the move written. The
-                // restamper derives from the right as it is NOW, so a write that did not land re-stamps nothing.
-                if (state.WriteAttempted)
-                    await RestampRowsUnderAsync(entity, id, move.Restamper, logger, traceId).ConfigureAwait(false);
-
-                // The family was written and the owner step was not settled: the step after a re-file runs,
-                // unless the right is known to be back in the family it had. The answer stays as it is.
-                if (state is { Written: true, Resolution: null or { IsRefused: true } or { IsForbidden: true } }
-                    && (await RightNowAsync(id, entities, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is not { } now
-                        || now.Family != stored.Values.GetValueOrDefault(IpFamilyInvariant.FamilyColumn) as Guid?))
-                {
-                    await AfterMoveAsync(id, OwningTeamOf(storedRow), move, state.SecureExitCaller, null).ConfigureAwait(false);
-                }
-            }
-
-            if (moved.Refused is { } refused)
-            {
-                logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the family move was refused by the owner decision (traceId={TraceId})",
-                    entity, id, traceId);
-                return refused;
-            }
-
-            if (moved.Failure is null)
-            {
-                // The rows filed under the right are re-stamped above; their Access Permission follows through the reconciliation pass.
-                await AfterMoveAsync(id, OwningTeamOf(storedRow), move, state.SecureExitCaller, state.Resolution).ConfigureAwait(false);
-                logger.LogInformation("[IP-KEY-CHANGE] {Table} {Id}: moved to family {Family}, {Count} key field(s) changed (traceId={TraceId})",
-                    entity, id, newFamily, change.Count, traceId);
-                return dateNotices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(dateNotices));
-            }
-
-            written = moved.Failure;
-            writeSent = state.WriteAttempted;
-        }
-        else
-        {
-            // A change of the parent is not cut off by the request ending from here on, as a family move is not. Nor is one that calls for a creating Action: once
-            // it is saved, the raise is made.
-            if (anotherParent)
-                ct.ThrowIfCancellationRequested();
-            var token = anotherParent || action.Raises ? CancellationToken.None : ct;
-            try
-            {
-                if (asApplication is null)
+                if (moved is null)
                 {
                     using var send = limit?.StartSend(token);
-                    written = await user.PatchAsync(path, patch.ToJsonString(), version, send?.Token ?? token).ConfigureAwait(false);
-                }
-                else
-                {
-                    if (!anotherParent)
+                    token.ThrowIfCancellationRequested();
+                    try
                     {
-                        using var send = limit?.StartSend(token);
                         await entities.ExecuteTransactionAsync(asApplication, send?.Token ?? token).ConfigureAwait(false);
                     }
-                    else if (await MoveParentAsync(
-                                 new(id, asApplication, change[IpClassificationRules.ParentColumn] as Guid?, facts, filingDate.Changes, filingDate.Changes ? phase!.StoredFilingDate : null,
-                                     filingDate.Date, action.Move is not null,
-                                     action.Raises ? change[IpIdentity.FilingTypeColumn] as Guid? : null, OwningTeamOf(storedRow), person, secondChangeId),
-                                 move!, limit, user, entities, configuration, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is { } notMoved)
+                    catch (Exception ex)
                     {
-                        return notMoved;
+                        // Sent, so it can be stored, also when the person is gone.
+                        await IpProcessingJobStore.EnsureLandedAsync(ex, changeId, id, entities, clock ?? TimeProvider.System, logger, "[IP-KEY-CHANGE]", traceId).ConfigureAwait(false);
                     }
-
-                    written = DataverseUserResponse.Ok(StatusCodes.Status204NoContent, null);
                 }
+                else if (await MoveParentAsync(
+                             new(id, asApplication, moved, change[moved] as Guid?, stored.Values.GetValueOrDefault(moved) as Guid?, facts,
+                                 filingDate.Changes, filingDate.Changes ? phase!.StoredFilingDate : null, filingDate.Date, action.Move is not null,
+                                 action.Raises ? change[IpIdentity.FilingTypeColumn] as Guid? : null, OwningTeamOf(storedRow), person, changeId, secondChangeId),
+                             move!, limit, user, entities, configuration, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is { } notMoved)
+                {
+                    return notMoved;
+                }
+
+                written = DataverseUserResponse.Ok(StatusCodes.Status204NoContent, null);
             }
-            catch (WriteTooLateException)
-            {
-                logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: not written, the parent was read too long ago | Code: {Code} (traceId={TraceId})",
-                    entity, id, IpInternationalFilingDateRule.TooLateCode, traceId);
-                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                    "A check could not be completed, so nothing was changed.", traceId);
-            }
-            catch (Exception ex) when (asApplication is not null
-                                       && (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex) || DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex)))
-            {
-                // The transaction names which of the two it was: the right or its Action changed since it was read, or the identity is taken.
-                return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
-            }
-            catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
-            {
-                logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})",
-                    entity, id, ex.GetType().Name, traceId);
-                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                    "A check could not be completed, so nothing was changed.", traceId);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
-            {
-                written = NoAnswer(ex, id, logger, traceId);
-            }
+        }
+        catch (WriteTooLateException)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: not written, what it was decided on was read too long ago | Code: {Code} (traceId={TraceId})",
+                entity, id, IpInternationalFilingDateRule.TooLateCode, traceId);
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
+        catch (Exception ex) when (asApplication is not null
+                                   && (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex) || DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex)))
+        {
+            // The transaction names which of the two it was: the right, its Action or the family it leaves changed since it was read, or the identity is taken.
+            return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
+        }
+        catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
+        {
+            logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                entity, id, ex.GetType().Name, traceId);
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+        {
+            written = NoAnswer(ex, id, logger, traceId);
+            // The family may be saved: the rows filed under the right follow the one the right has now.
+            if (moved == IpFamilyInvariant.FamilyColumn)
+                await RestampRowsUnderAsync(entity, id, move!.Restamper, logger, traceId).ConfigureAwait(false);
         }
 
         if (written.IsSuccess)
@@ -731,13 +728,14 @@ internal static partial class IpKeyFieldChange
                 : [];
 
             // After the commit; the hook asks who the caller is and their AppendTo itself, and never throws. A raise that is refused for the
-            // person is said: the write asks no AppendTo on the right, and under another parent the right can have another owner.
+            // person, or not tried because who they are got no answer, is said: the write asks no AppendTo on the right, and under another parent
+            // the right can have another owner.
             IReadOnlyList<KeyChangeNotice> notRaised = [];
             if (action.Raises)
             {
                 var raised = await IpCreatingActionRaiser.AfterStageMoveHookAsync(
                     creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
-                if (raised?.Code == IpCreatingActionRaiser.NotAuthorizedCode)
+                if (raised is { Code: IpCreatingActionRaiser.NotAuthorizedCode } or { CallerNotAnswered: true })
                     notRaised = [KeyChangeNotice.ActionNotCreated];
             }
 
@@ -747,10 +745,10 @@ internal static partial class IpKeyFieldChange
 
         if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
         {
-            // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between.
+            // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between. A family's key fields are in no identity.
             var now = await user.GetAsync($"{path}?$select=versionnumber", ct).ConfigureAwait(false);
             var unchanged = now is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } nowRow } && VersionOf(nowRow) == version;
-            return RefusedAtTheWrite(entity, id, identityTaken: unchanged, logger, traceId);
+            return RefusedAtTheWrite(entity, id, identityTaken: unchanged && entity == IpFamilyInvariant.RightTable, logger, traceId);
         }
 
         logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
@@ -759,7 +757,7 @@ internal static partial class IpKeyFieldChange
             return NotFound(traceId);
 
         // A 5xx, a timeout, or no answer to a write that was sent may have landed: never "nothing was changed".
-        if (!writeSent || WriteRefused(written.StatusCode))
+        if (WriteRefused(written.StatusCode))
             return CallerFailure(written, traceId);
 
         // A change that calls for a creating Action and may be saved: the raise is made, and this answer stays. A family is changed on its own
@@ -884,9 +882,11 @@ internal static partial class IpKeyFieldChange
     /// </summary>
     internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
         string entity, Guid id, IDataverseUserClient user, ILogger logger, string logTag, string traceId, CancellationToken ct,
-        IReadOnlyList<string>? extraColumns = null)
+        IReadOnlyList<string>? extraColumns = null, IEnumerable<string>? named = null)
     {
-        var fields = FieldsByTable[entity];
+        var fields = FieldsByTable[entity]
+            .Where(f => !f.ReadOnlyWhenNamed || (named?.Contains(f.Column, StringComparer.OrdinalIgnoreCase) ?? false))
+            .ToList();
         var contextFields = entity == IpFamilyInvariant.RightTable ? ContextFields : [];
         var path = $"{EntitySetByTable[entity]}({id:D})";
 
@@ -960,19 +960,20 @@ internal static partial class IpKeyFieldChange
     /// <summary>The stored status columns the rules decide on: a right's stage, lifecycle and closed reason.</summary>
     private static readonly IReadOnlyList<string> StoredStatusColumns = [.. RuleContext.Select(c => c.Column)];
 
-    /// <summary>What the caller's read of a right must show as the application's does: the stored status, the filing type and the parent.</summary>
-    private static readonly IReadOnlyList<string> ComparedColumns = [.. StoredStatusColumns, IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn];
+    /// <summary>What the caller's read of a right must show as the application's does: the stored status, the filing type, the parent and the family.</summary>
+    private static readonly IReadOnlyList<string> ComparedColumns =
+        [.. StoredStatusColumns, IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn];
 
     private const string VersionColumn = "versionnumber";
 
     /// <summary>
-    /// DEF-40 (c) (uac-r2, 2026-12-22): the ONE comparison of the stage, lifecycle, closed reason, filing type and parent the caller's read returned
+    /// DEF-40 (c) (uac-r2, 2026-12-22): the ONE comparison of the stage, lifecycle, closed reason, filing type, parent and family the caller's read returned
     /// (<paramref name="stored"/>) with the same columns read AS THE APPLICATION. A column-secured value the caller may not read comes back empty,
     /// with no error, so the rules may run on the caller's read only when both reads agree. The stage change (inside its caller check), the
     /// key-field change and the base-date change all ask it AFTER the caller's rights on the right are confirmed and before any rule or write.
     /// </summary>
     /// <remarks>
-    /// <para><b>Answers.</b> <c>null</c> when the versions and the five values are the same: from then on what every rule goes by is what is stored. A version that moved is the ordinary 409
+    /// <para><b>Answers.</b> <c>null</c> when the versions and the six values are the same: from then on what every rule goes by is what is stored. A version that moved is the ordinary 409
     /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
     /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. The same holds for a base date that is
     /// in the caller's read and not in the application's. A read that fails, returns no
@@ -980,7 +981,7 @@ internal static partial class IpKeyFieldChange
     /// <para>The status of the application's read reaches no rule and no answer. <b>The two base dates do:</b> the same read holds them
     /// (<see cref="IpBaseDateRule.BaseDateColumns"/>), and the row that is handed back (null with a refusal) carries them as stored. Every rule, every comparison and the date a
     /// change request names as replaced go by that row, never by the dates of the caller's read. The read requires the application to hold Read on all
-    /// seven columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
+    /// eight columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
     /// </remarks>
     internal static async Task<(StoredRow? Stored, IResult? Refusal)> StoredStatusRefusalAsync(
         Guid id, StoredRow stored, IGenericEntityService entities, ILogger logger, string logTag, string traceId, CancellationToken ct)
@@ -1022,7 +1023,7 @@ internal static partial class IpKeyFieldChange
         if (different.Count == 0)
             return (stored with { Row = WithStoredBaseDates(stored.Row, asApplication) }, null);
 
-        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status, filing type, parent or base dates is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
+        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status, filing type, parent, family or base dates is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
             logTag, id, string.Join(",", different), traceId);
         return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId));
@@ -1090,25 +1091,25 @@ internal static partial class IpKeyFieldChange
         : null;
 
     /// <summary>
-    /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
-    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. A right that is missing is 403
+    /// DEF-40 (c): Write on the right, or on the family whose first filing right is chosen, asked AS THE CALLER before the comparison above and any rule, and Append too when
+    /// the change points a lookup at another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. A right that is missing is 403
     /// <c>record_creation.denied</c>; a question that got no answer is 503, as in <see cref="CallerMayMakeChangeAsync"/>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
     /// </summary>
     private static async Task<(Guid Person, IResult? Refusal)> CallerWriteAsync(
-        Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+        string entity, Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
     {
         var needed = AccessRights.Write;
         if (change.Any(c => c.Value is Guid && !Equals(c.Value, stored.Values.TryGetValue(c.Key, out var was) ? was : null)))
             needed |= AccessRights.Append;
 
         string? fault = null;
-        var asked = new CallerQuestions(user);
+        var asked = new IpCallerQuestions(user);
         try
         {
             var me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
             if (me.Failure is null)
             {
-                var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+                var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[entity], id, ct)
                     .ConfigureAwait(false);
                 if (rights.HasFlag(needed))
                     return (me.SystemUserId, null);
@@ -1212,11 +1213,13 @@ internal static partial class IpKeyFieldChange
         internal static FilingDateWrite Kept { get; } = new(false, null);
     }
 
-    /// <summary>Which of the facts a change request is about the write gives another value: the parent, the filing type and the filing date.</summary>
+    /// <summary>Which of the facts a change request is about the write gives another value: the family, the parent, the filing type and the filing date.</summary>
     private static List<IpFactsChangeKind> ChangedFacts(
         IReadOnlyDictionary<string, object?> change, IReadOnlyDictionary<string, object?> stored, FilingDateWrite filingDate)
     {
         var facts = new List<IpFactsChangeKind>();
+        if (Changed(change, stored, IpFamilyInvariant.FamilyColumn))
+            facts.Add(IpFactsChangeKind.Family);
         if (Changed(change, stored, IpClassificationRules.ParentColumn))
             facts.Add(IpFactsChangeKind.Parent);
         if (FilingTypeChanged(change, stored))
@@ -1697,23 +1700,12 @@ internal static partial class IpKeyFieldChange
     internal sealed record FamilyMove(
         IRecordOwnershipResolver Ownership, CoreAncestorRestamper Restamper, Access.SecureChildReconciler Children, Guid? CallerObjectId);
 
-    /// <summary>What a family move learned on the way: whether the caller's write was attempted (so the rows under the right are
-    /// re-stamped whatever followed), whether Dataverse confirmed it, the reparent's answer and the caller the F3 check acted for (the
-    /// after-re-file step).</summary>
-    private sealed class MoveState
-    {
-        public bool WriteAttempted { get; set; }
-        public bool Written { get; set; }
-        public RecordOwnerResolution? Resolution { get; set; }
-        public Access.SecureRemovalCaller? SecureExitCaller { get; set; }
-    }
-
-    /// <summary>The person a reparent asks about when the right leaves a secure record: their own rights, asked as them.</summary>
+    /// <summary>The person a reparent asks about when the right leaves a secure record: their own rights, asked as them. A question without an answer throws, so the reparent
+    /// says that it could not be checked, never that the person may not (<see cref="AnsweredRightsAsync"/>).</summary>
     private static Access.SecureRemovalCaller SecureExitCallerOf(IDataverseUserClient user, Guid person) => new(
         _ => Task.FromResult<Guid?>(person),
-        (record, token) => CallerWriteAuthorization.RightsOnAsync(
-            user, person, Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, token),
-        (entitySet, recordId, token) => CallerWriteAuthorization.RightsOnAsync(user, person, entitySet, recordId, token));
+        (record, token) => AnsweredRightsAsync(user, person, Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, token),
+        (entitySet, recordId, token) => AnsweredRightsAsync(user, person, entitySet, recordId, token));
 
     /// <summary>The Web API value name of the row's owning team.</summary>
     private const string OwningTeamValue = "_owningteam_value";
@@ -1742,123 +1734,6 @@ internal static partial class IpKeyFieldChange
         {
             logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the re-stamp of its rows faulted ({ExceptionType}); the reconciliation job " +
                 "repairs it, unless the table is held back there (traceId={TraceId})", entity, id, ex.GetType().Name, traceId);
-        }
-    }
-
-    /// <summary>The family a right's change moves it to, or <c>null</c> when the change names no family or the one it holds.</summary>
-    private static Guid? MovedToFamily(
-        string entity, IReadOnlyDictionary<string, object?> change, JsonElement storedRow, IReadOnlyList<KeyField> fields)
-    {
-        if (!string.Equals(entity, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
-            || !change.TryGetValue(IpFamilyInvariant.FamilyColumn, out var value) || value is not Guid target)
-        {
-            return null;
-        }
-
-        return StoredValue(storedRow, fields.First(f => f.Column == IpFamilyInvariant.FamilyColumn)) is Guid current && current == target
-            ? null
-            : target;
-    }
-
-    /// <summary>
-    /// Task 030: the family move through the ONE reparent (<see cref="IRecordOwnershipResolver.ReparentAsync"/>, as the
-    /// child re-file does): it decides the owner the new family gives, runs the caller's version-conditional write inside, then
-    /// assigns and reads back the owner. A move out of a secure family asks the caller's F3 limit first. Returns the refusal
-    /// (nothing written, or the write put back), the caller's own write failure (no owner assigned), or neither when moved.
-    /// </summary>
-    private static async Task<(IResult? Refused, DataverseUserResponse? Failure)> MoveFamilyAsync(
-        Guid id, string path, string patchJson, long version, Guid newFamily, IDataverseUserClient user,
-        FamilyMove move, MoveState state, ILogger logger, string traceId, CancellationToken ct)
-    {
-        var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
-        if (me.Failure is { } whoAmIFailure)
-            return (null, whoAmIFailure);
-
-        // Adversarial review pass 2 (F1): AppendTo on the new family, AS THE CALLER, before the owner decision reads it app-only
-        // (as the one re-file core does): a family the caller cannot see answers the uniform not-found, never the resolver's
-        // reason, so no refusal tells a hidden family from a missing one. A fault here is the caller's check failing (500).
-        OwnedChildWrite.Outcome appendTo;
-        try
-        {
-            appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(user, me.SystemUserId,
-                [new DataverseWriteItemMapper.MappedLookup(IpFamilyInvariant.FamilyColumn, IpFamilyInvariant.FamilyTable,
-                    IpFamilyInvariant.FamilyEntitySet, newFamily)], ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            return (Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "Nothing was changed: the permission check on the family could not be completed.", traceId), null);
-        }
-
-        if (appendTo.Denied is not null)
-        {
-            return (Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
-                "A record this change names was not found, or you do not have permission to use it. Nothing was changed.", traceId), null);
-        }
-
-        var family = new Microsoft.Xrm.Sdk.EntityReference(IpFamilyInvariant.FamilyTable, newFamily);
-        var secureExitCaller = SecureExitCallerOf(user, me.SystemUserId);
-        state.SecureExitCaller = secureExitCaller;
-
-        // The last point where a caller who has gone stops the move. From here it does not carry the request's token: once the family is written, the
-        // owner is settled and the steps after the move run, whether the caller is still there or not.
-        ct.ThrowIfCancellationRequested();
-        try
-        {
-            var resolution = await move.Ownership.ReparentAsync(
-                new RecordReparent
-                {
-                    // Only a right moves family (MovedToFamily); the literal keeps this call off sprk_document's single core
-                    // (DocumentReparentSingleCoreGuardTests).
-                    EntityLogicalName = "sprk_ipright",
-                    RecordId = id,
-                    ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        [IpFamilyInvariant.FamilyColumn] = family,
-                        [IpFamilyInvariant.StampColumn] = family,
-                    },
-                    CallerObjectId = move.CallerObjectId,
-                    CallerSystemUserId = me.SystemUserId,
-                    SecureExitCaller = secureExitCaller,
-                },
-                async token =>
-                {
-                    state.WriteAttempted = true;
-                    DataverseUserResponse written;
-                    try
-                    {
-                        written = await user.PatchAsync(path, patchJson, version, token).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
-                    {
-                        written = NoAnswer(ex, id, logger, traceId);
-                    }
-
-                    if (!written.IsSuccess)
-                    {
-                        // Pass 2 (K4): a definite refusal (4xx: 403, 412, ...) wrote nothing, so nothing under the right needs
-                        // a restamp; a 5xx, a timeout or no answer may have landed, so the restamp still runs.
-                        if (WriteRefused(written.StatusCode))
-                            state.WriteAttempted = false;
-                        throw new OwnedChildWrite.CallerWriteFailedException(written);
-                    }
-
-                    state.Written = true;
-                },
-                CancellationToken.None).ConfigureAwait(false);
-            state.Resolution = resolution;
-
-            return resolution is { IsForbidden: true } or { IsRefused: true }
-                ? (Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefused(resolution, "IP right", traceId), null)
-                : (null, null);
-        }
-        catch (OwnedChildWrite.CallerWriteFailedException failed)
-        {
-            return (null, failed.Response);
-        }
-        catch (RecordOwnerUnsettledException)
-        {
-            return (Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerUnsettled("IP right", traceId), null);
         }
     }
 

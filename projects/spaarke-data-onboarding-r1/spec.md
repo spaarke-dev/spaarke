@@ -372,6 +372,13 @@ The spec adds the crosswalk sign-off endpoint to the admin group and a legacy-la
 - `spaarke-ip-module-r1` schema stable before Phase 3 (IP descriptors and invariants).
 - Rules engine target vocabulary (event types, deadline families, outcomes) stable enough for the crosswalk targets. Generic event types suffice until then.
 
+### Blocking entry condition for a release that loads invoices or budgets
+
+R1 loads none of these. No release that loads `sprk_invoice`, `sprk_budget` or `sprk_budgetrevision` ships before both points are decided (ebilling-r1, 2026-12-31):
+
+1. **Rows of a batch that is not Released.** Whether they count in spend, pending spend and budget. One rule inside `FinanceBaseValues` for every reader; it needs `sprk_importbatch` on `sprk_budget` and `sprk_budgetrevision`.
+2. **Migrated invoices after the release.** Whether they ever count as spend. The owner decides, on options that ebilling and this project prepare together. The importer never writes approve Decision Records to make an invoice count.
+
 ### External Dependencies
 - Microsoft account team or FastTrack: the request-entitlement position and reference throughput figures (D-ON-11).
 - `customer-provisioning-orchestration-r1`: Bicep wiring of the job, identity, staging container and SQL module per stamp.

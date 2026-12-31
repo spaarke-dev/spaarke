@@ -103,7 +103,7 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
             .Returns(Task.CompletedTask);
 
         _idempotencyServiceMock
-            .Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
     }
 
@@ -258,7 +258,7 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
 
         // Assert
         _idempotencyServiceMock.Verify(
-            x => x.ReleaseProcessingLockAsync(job.IdempotencyKey, It.IsAny<CancellationToken>()),
+            x => x.ReleaseProcessingLockAsync(job.IdempotencyKey, It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -327,7 +327,7 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
     }
 
     [Fact]
-    public async Task ProcessAsync_LockNotAcquired_ReturnsSuccessWithoutProcessing()
+    public async Task ProcessAsync_LockNotAcquired_IsRetried_WithoutProcessing()
     {
         // Arrange - Another instance is processing this job
         var documentId = Guid.NewGuid();
@@ -344,8 +344,9 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
         // Act
         var result = await _handler.ProcessAsync(job, CancellationToken.None);
 
-        // Assert - Returns success to prevent retry
-        result.Status.Should().Be(JobStatus.Completed);
+        // Assert - a retry, never done (#4300): the holder may be a dead attempt, or fail later
+        result.Status.Should().Be(JobStatus.Failed);
+        result.ErrorMessage.Should().Be(AppOnlyDocumentAnalysisJobHandler.LockHeldError);
         _analysisServiceMock.Verify(
             x => x.AnalyzeDocumentAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -552,7 +553,7 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
 
         // Assert - Lock should be released even on failure
         _idempotencyServiceMock.Verify(
-            x => x.ReleaseProcessingLockAsync(job.IdempotencyKey, It.IsAny<CancellationToken>()),
+            x => x.ReleaseProcessingLockAsync(job.IdempotencyKey, It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 

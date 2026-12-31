@@ -265,6 +265,13 @@ public sealed class BlobStagingStore : IStagingStore
             batchId, name, created, content.ToMemory().Length);
     }
 
+    public async Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default)
+    {
+        var blobName = StagingPaths.RemovableReport(batchId, name);
+        var removed = await _container.Value.GetBlobClient(blobName).DeleteIfExistsAsync(cancellationToken: ct).ConfigureAwait(false);
+        _logger.LogInformation("Staging report removed. BatchId={BatchId} Report={Report} Existed={Existed}", batchId, name, removed.Value);
+    }
+
     public async Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default)
     {
         var blobName = StagingPaths.Report(batchId, name);

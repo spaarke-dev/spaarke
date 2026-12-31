@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Workspace.Models;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Workspace;
 
@@ -547,7 +548,7 @@ public class BriefingService
         var pct = ((double)portfolio.UtilizationPercent).ToString("F1", CultureInfo.InvariantCulture);
 
         var topMatterLine = topMatter is not null
-            ? $"Top priority matter: {topMatter.Name}" +
+            ? $"Top priority matter: {ModelFileName.IfNamed(topMatter.Name)}" +
               (topMatter.Deadline.HasValue ? $" (due {topMatter.Deadline.Value:MMM d, yyyy})" : string.Empty) + "."
             : "No specific top-priority matter identified.";
 

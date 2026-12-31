@@ -2,6 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Dataverse.Ip.Reading;
 using Spaarke.Rules.Model;
 using IpNumberNormalizer = Sprk.Bff.Api.Services.Ip.IpNumberNormalizer;
 

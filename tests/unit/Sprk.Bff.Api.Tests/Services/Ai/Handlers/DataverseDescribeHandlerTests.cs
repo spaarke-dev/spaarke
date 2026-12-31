@@ -1631,4 +1631,33 @@ public sealed class DataverseDescribeHandlerTests : TypedToolHandlerTestFixture
         services.AddToolFramework(configuration);
         return services;
     }
+
+    [Theory(DisplayName = "describe: the chat tables are refused before any request, as a table and as a record")]
+    [InlineData("tables/sprk_aichatmessage")]
+    [InlineData("tables/SPRK_AIChatSummary")]
+    [InlineData("tables/sprk_aichatmessage/records/0b0b0b0b-0000-0000-0000-000000000001")]
+    public async Task ExecuteChatAsync_AChatTable_IsRefusedWithoutARequest(string path)
+    {
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { path })), BuildDescribeTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "describe: the table list leaves the chat tables out")]
+    public async Task ExecuteChatAsync_TheTableList_LeavesTheChatTablesOut()
+    {
+        _dataverse
+            .Setup(d => d.GetAsync(It.Is<string>(p => p.StartsWith("EntityDefinitions?")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(DataverseUserResponse.Ok(200, ParseJson(
+                """{"value":[{"LogicalName":"sprk_aichatmessage"},{"LogicalName":"sprk_matter"},{"LogicalName":"sprk_aichatsummary"}]}""")));
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: """{"path":"tables/"}"""), BuildDescribeTool(), CancellationToken.None);
+
+        result.Data!.Value.GetProperty("tables").EnumerateArray().Select(t => t.GetProperty("logicalName").GetString())
+            .Should().Equal("sprk_matter");
+    }
 }

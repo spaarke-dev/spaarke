@@ -15,8 +15,10 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -53,6 +55,9 @@ public sealed class IpCreatingActionRaiseTests
     private readonly ListLogger<IpCreatingActionWriter> _writerLog = new();
     private AccessRights _callerRights = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
 
+    /// <summary>#4948: the after-create step; by default one over an empty world, which writes nothing.</summary>
+    private CoreAncestorAfterWriteRestamp _step = new StampWorld().AfterWriteRestamp;
+
     /// <summary>What happens to the rows directly after the Action is created, before the raiser goes on.</summary>
     private Action? _afterTheCreate;
 
@@ -88,9 +93,9 @@ public sealed class IpCreatingActionRaiseTests
         new(_entities.Object, _probe.Object, Writer(), gateway ?? new RecordingGateway(_engine, _steps), _log);
 
     private IpCreatingActionRaiser Raiser(IpDeletedActionMark mark) => new(_entities.Object, _probe.Object,
-        new IpCreatingActionWriter(_entities.Object, _resolver, _writerLog) { DeletedMark = mark }, new RecordingGateway(_engine, _steps), _log);
+        new IpCreatingActionWriter(_entities.Object, _resolver, _step, _writerLog) { DeletedMark = mark }, new RecordingGateway(_engine, _steps), _log);
 
-    private IpCreatingActionWriter Writer() => new(_entities.Object, _resolver, _writerLog);
+    private IpCreatingActionWriter Writer() => new(_entities.Object, _resolver, _step, _writerLog);
 
     private const long PlannedLifecycle = Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.PlannedLifecycle;
 
@@ -168,6 +173,40 @@ public sealed class IpCreatingActionRaiseTests
     // =====================================================================================
     // Raised exactly once
     // =====================================================================================
+
+    [Fact]
+    public async Task ACreatedAction_CarriesItsRightsFamilyStamp_AndTheCreatedBodyIsAsItWas()
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        var world = IpFamilyStampTests.World().Row("sprk_ipright", Right,
+            [("sprk_familyid", "sprk_ipfamily", Family), ("sprk_regardingipfamily", "sprk_ipfamily", Family)]);
+        _step = world.AfterWriteRestamp;
+        _afterTheCreate = () => world.Store(TheAction, TheAction.Id);
+
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+
+        result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        TheAction.Attributes.Keys.Should().BeEquivalentTo([.. IpCreatingActionWriter.BodyColumns, "ownerid", "createdby", "versionnumber"]);
+        world.Lookup("sprk_event", TheAction.Id, "sprk_regardingipfamily").Should().Be(Family);
+        world.Patches.Should().ContainSingle().Which.Fields.Keys.Should().Equal("sprk_regardingipfamily");
+    }
+
+    [Theory]
+    [InlineData(AfterCreateSteps.Throws)]
+    [InlineData(AfterCreateSteps.Fails)]
+    [InlineData(AfterCreateSteps.DoesNotEnd)]
+    public async Task ACreatedAction_WhoseAfterCreateStepDoesNotFinish_IsStillRaised_WithOneWarning(string state)
+    {
+        AddRight(FilingTypeFiling, filing: FilingDay);
+        _step = AfterCreateSteps.Of(state);
+
+        var result = await Raiser().AfterCreateAsync(Right, Token, ActingUser, CancellationToken.None);
+
+        result.Code.Should().Be(StubRulesEngine.EnqueuedCode);
+        result.ActionId.Should().Be(TheAction.Id);
+        _writerLog.Entries.Where(e => e.Message.Contains("core-ancestor stamp")).Should().ContainSingle().Which.Should().Match<(LogLevel Level, string Message)>(
+            e => e.Level == LogLevel.Warning && e.Message.Contains(TheAction.Id.ToString()) && !e.Message.Contains(AfterCreateSteps.FaultText));
+    }
 
     [Fact]
     public async Task ASingleCreate_WithAFilingDate_RaisesItsCreatingActionExactlyOnce_WithTheActingUser()
@@ -424,7 +463,7 @@ public sealed class IpCreatingActionRaiseTests
         BaseDateCodes().Should().Be(what.StartsWith("no ", StringComparison.Ordinal)
             ? "Warning ip_creating_action.base_date_gone"
             : "Warning ip_creating_action.base_date_not_checked");
-        _log.Entries.Should().NotContain(e => e.Message.Contains("scripted", StringComparison.Ordinal) || e.Message.Contains("2026", StringComparison.Ordinal));
+        _log.Entries.Should().NotContain(e => e.Message.Contains("scripted", StringComparison.Ordinal) || NamesYear(e.Message, "2026"));
     }
 
     /// <summary>An Action that was there before is told to the engine again; its date is the date change's to keep, and the right is not read again for it.</summary>

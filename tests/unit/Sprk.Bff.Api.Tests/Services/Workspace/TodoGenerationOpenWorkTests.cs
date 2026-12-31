@@ -15,6 +15,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
 using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -116,6 +117,21 @@ public class TodoGenerationOpenWorkTests
     {
         var row = Event(EventId, "Assigned filing", 1, AssigneeContact);
         row["sprk_eventtypecode"] = typeCode;
+        StoreEvents(row);
+
+        await CreateService().RunGenerationPassAsync(CancellationToken.None);
+
+        _created.Any(t => (string)t["sprk_name"] == "Assigned: Assigned filing").Should().Be(expected);
+    }
+
+    [Theory(DisplayName = "rules engine 405m must-fire: Rule 5 leaves the renewal check's own Tasks out; must-not-fire: an event with another mark or without one")]
+    [InlineData("check", false)]
+    [InlineData("another", true)]
+    [InlineData(null, true)]
+    public async Task Rule5_ATaskOfTheRenewalCheck_GetsNoTodo(string? mark, bool expected)
+    {
+        var row = Event(EventId, "Assigned filing", 1, AssigneeContact);
+        row["sprk_closuregroup"] = mark == "check" ? RenewalFindingTasks.MarkOf(Guid.NewGuid(), 3) : mark is null ? null : "a closure group";
         StoreEvents(row);
 
         await CreateService().RunGenerationPassAsync(CancellationToken.None);
@@ -607,7 +623,7 @@ public class TodoGenerationOpenWorkTests
     }
 
     /// <summary>
-    /// The shapes the rules send, as Dataverse evaluates them: Equal / NotEqual / In on option-set columns, NotEqual on a text column, GreaterThan on a number,
+    /// The shapes the rules send, as Dataverse evaluates them: Equal / NotEqual / In on option-set columns, NotEqual and DoesNotBeginWith on a text column, GreaterThan on a number,
     /// Null / NotNull on any column; And / Or groups; a condition on the alias of a left outer link to the import batch. A comparison
     /// never matches an empty column here, so a query that needs the empty case has to name it.
     /// </summary>
@@ -641,6 +657,7 @@ public class TodoGenerationOpenWorkTests
             ConditionOperator.NotEqual when condition.Values.Single() is string text => !Equals(actual, text),
             ConditionOperator.NotEqual => !Equals(actual, Convert.ToInt32(condition.Values.Single())),
             ConditionOperator.In => condition.Values.Contains(actual),
+            ConditionOperator.DoesNotBeginWith => actual is string start && !start.StartsWith((string)condition.Values.Single(), StringComparison.OrdinalIgnoreCase),
             ConditionOperator.GreaterThan => (decimal)actual > Convert.ToDecimal(condition.Values.Single()),
             _ => throw new NotSupportedException($"{condition.Operator} is not evaluated by this fake"),
         };

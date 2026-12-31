@@ -646,6 +646,7 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
     error: streamError,
     suggestions,
     citations: streamCitations,
+    plainLength: streamPlainLength,
     pendingPlanId,
     pendingPlanData,
     pendingActionEvent,
@@ -1208,6 +1209,13 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
       updateLastMessageMetadata({ citations: streamCitations });
     }
   }, [streamCitations, updateLastMessageMetadata]);
+
+  // The reply's plain-words lead is kept on its message too, for the finished rendering.
+  React.useEffect(() => {
+    if (streamPlainLength > 0 && isStreamingRef.current) {
+      updateLastMessageMetadata({ plainLength: streamPlainLength });
+    }
+  }, [streamPlainLength, updateLastMessageMetadata]);
 
   // Handle stream completion. Keep this effect AFTER the two effects above (#1906).
   // The ref is cleared when the stream ends by ANY path (done, error, abort, or the

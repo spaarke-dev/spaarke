@@ -3,7 +3,7 @@
 //
 // #2429 (H7c) — L2's reader of the declared customer owner role files: the embedded resources are the repository's config
 // files (the csproj links the ONE file, never a copy), they are exactly the files scripts/Set-CustomerOwnerTeams.ps1 reads
-// ($DeclaredRoleFiles, in its order: the two owner teams and the directly assigned Billing Rule Reader), and every document
+// ($DeclaredRoleFiles, in its order: the owner teams and the directly assigned Billing Rule Reader), and every document
 // the script's Read-Config refuses is refused here too — with must-not-fire controls for each kind of file.
 // -----------------------------------------------------------------------------
 
@@ -26,13 +26,15 @@ public sealed class CustomerOwnerRoleSetTests
             CustomerOwnerRoleSet.Embedded.Definitions.Select(d => d.File),
             "H7c and the script must set up the same teams and roles — a file added to one and not the other is drift");
         CustomerOwnerRoleSet.Embedded.Definitions.Select(d => d.File).Should().Equal(
-            CustomerOwnerRoleSet.RestrictedContentFile, CustomerOwnerRoleSet.CustomerConfigurationFile, CustomerOwnerRoleSet.BillingRuleReaderFile);
+            CustomerOwnerRoleSet.RestrictedContentFile, CustomerOwnerRoleSet.CustomerConfigurationFile, CustomerOwnerRoleSet.BillingRuleReaderFile,
+            CustomerOwnerRoleSet.IpOwnerFile);
     }
 
     [Theory]
     [InlineData(CustomerOwnerRoleSet.RestrictedContentFile)]
     [InlineData(CustomerOwnerRoleSet.CustomerConfigurationFile)]
     [InlineData(CustomerOwnerRoleSet.BillingRuleReaderFile)]
+    [InlineData(CustomerOwnerRoleSet.IpOwnerFile)]
     public void EachEmbeddedDefinition_IsTheRepositoryFile(string file)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "config", file)));
@@ -52,7 +54,7 @@ public sealed class CustomerOwnerRoleSetTests
     }
 
     [Fact]
-    public void EmbeddedSet_NamesTheTwoTeamsTheBffResolves_AndTheDirectlyAssignedRole()
+    public void EmbeddedSet_NamesTheOwnerTeams_AndTheDirectlyAssignedRole()
     {
         var set = CustomerOwnerRoleSet.Embedded;
 
@@ -65,7 +67,13 @@ public sealed class CustomerOwnerRoleSetTests
         set.BillingRuleReader.TeamName.Should().BeNull("no team holds it");
         set.BillingRuleReader.Depth.Should().Be("Deep");
         set.BillingRuleReader.RequiresOrgSetting.Should().Be(CustomerOwnerRoleSet.CrossUnitOrgSetting);
-        set.TeamDefinitions.Should().Equal(set.RestrictedContent, set.CustomerConfiguration);
+        // IP task 038: the memberless IP owner team, Read at Basic on the ten IP tables, last in the script's order.
+        set.IpOwner.TeamName.Should().Be("Spaarke IP Record Owners");
+        set.IpOwner.RoleName.Should().Be("IP Record Owner");
+        set.IpOwner.IsAssignedToUsers.Should().BeFalse();
+        set.IpOwner.Depth.Should().Be("Basic");
+        set.IpOwner.Tables.Should().HaveCount(10).And.OnlyContain(t => t.LogicalName.StartsWith("sprk_ip", StringComparison.Ordinal));
+        set.TeamDefinitions.Should().Equal(set.RestrictedContent, set.CustomerConfiguration, set.IpOwner);
         set.UserDefinitions.Should().Equal(set.BillingRuleReader);
         set.DirectMessageOwnerRoleName.Should().Be("Direct Message Owner");
         set.SetHash().Should().MatchRegex("^[0-9a-f]{64}$");
@@ -99,7 +107,7 @@ public sealed class CustomerOwnerRoleSetTests
     [MemberData(nameof(BadDocuments))]
     public void BadDocument_IsRefused(string because, string json)
     {
-        var act = () => CustomerOwnerRoleSet.Parse(json, Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), Direct());
+        var act = () => CustomerOwnerRoleSet.Parse(json, Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), Ip(), Direct());
 
         act.Should().Throw<InvalidOperationException>(because);
     }
@@ -111,7 +119,20 @@ public sealed class CustomerOwnerRoleSetTests
     [InlineData("table", "T2", "R2", "sprk_a")]
     public void TheTwoTeamFiles_MayNotShareATeamARoleOrATable(string because, string team, string role, string table)
     {
-        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: team, roleName: role, tables: Entry(table, "prvRead" + table)), Users(), Direct());
+        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: team, roleName: role, tables: Entry(table, "prvRead" + table)), Users(), Ip(), Direct());
+
+        act.Should().Throw<InvalidOperationException>(because);
+    }
+
+    [Theory]
+    [InlineData("an invalid IP file", "IP Owners", "IP Owner", "sprk_ipx", "Deep")]
+    [InlineData("the first file's team", "T1", "IP Owner", "sprk_ipx", "Basic")]
+    [InlineData("the second file's role", "IP Owners", "R2", "sprk_ipx", "Basic")]
+    [InlineData("the first file's table", "IP Owners", "IP Owner", "sprk_a", "Basic")]
+    public void TheIpFile_IsReadByTheSameRules(string because, string team, string role, string table, string depth)
+    {
+        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(),
+            Doc(teamName: team, roleName: role, tables: Entry(table, "prvRead" + table), depth: depth), Direct());
 
         act.Should().Throw<InvalidOperationException>(because);
     }
@@ -120,10 +141,10 @@ public sealed class CustomerOwnerRoleSetTests
     public void GoodDocuments_AreAccepted_PositiveControl()
     {
         var set = CustomerOwnerRoleSet.Parse(
-            Doc(), Doc(extra: "\"assignment\":\"team\",", teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), Direct());
+            Doc(), Doc(extra: "\"assignment\":\"team\",", teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), Ip(), Direct());
 
-        set.Definitions.Select(d => d.TeamName).Should().Equal("T1", "T2", null);
-        set.Definitions.Select(d => d.Assignment).Should().Equal("team", "team", "users");
+        set.Definitions.Select(d => d.TeamName).Should().Equal("T1", "T2", null, "IP Owners");
+        set.Definitions.Select(d => d.Assignment).Should().Equal("team", "team", "users", "team");
     }
 
     // ------------------------------------------------------------ the directly assigned role (assignment 'users')
@@ -150,7 +171,7 @@ public sealed class CustomerOwnerRoleSetTests
     [MemberData(nameof(BadUsersDocuments))]
     public void BadUsersDocument_IsRefused(string because, string json)
     {
-        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), json, Direct());
+        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), json, Ip(), Direct());
 
         act.Should().Throw<InvalidOperationException>(because);
     }
@@ -160,12 +181,12 @@ public sealed class CustomerOwnerRoleSetTests
     {
         // Must-not-fire: sprk_policy is the restricted-content team's table and the Billing Rule Reader's (089d).
         var shared = CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")),
-            Users(tables: Entry("sprk_a", "prvReadsprk_A")), Direct());
+            Users(tables: Entry("sprk_a", "prvReadsprk_A")), Ip(), Direct());
         shared.BillingRuleReader.Tables.Single().LogicalName.Should().Be("sprk_a");
 
         // Must-fire: a role is declared once, across every file.
         var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")),
-            Users(roleName: "r1"), Direct());
+            Users(roleName: "r1"), Ip(), Direct());
         act.Should().Throw<InvalidOperationException>().WithMessage("*same roleName*");
     }
 
@@ -183,7 +204,7 @@ public sealed class CustomerOwnerRoleSetTests
     [MemberData(nameof(BadDirectDocuments))]
     public void BadDirectDocument_IsRefused(string because, string json)
     {
-        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), json);
+        var act = () => CustomerOwnerRoleSet.Parse(Doc(), Doc(teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), Ip(), json);
 
         act.Should().Throw<InvalidOperationException>(because);
     }
@@ -207,6 +228,9 @@ public sealed class CustomerOwnerRoleSetTests
         => $"{{\"schemaVersion\":{schemaVersion},{extra}\"teamName\":\"{teamName}\",\"roleName\":\"{roleName}\"," +
            $"\"businessUnit\":\"{businessUnit}\",\"access\":\"{access}\",\"depth\":\"{depth}\"," +
            $"\"tables\":[{tables ?? Entry("sprk_a", "prvReadsprk_A")}]}}";
+
+    private static string Ip()
+        => Doc(teamName: "IP Owners", roleName: "IP Owner", tables: Entry("sprk_ipx", "prvReadsprk_ipx"));
 
     private static string Users(
         string assignment = "users", string depth = "Deep", string? isInherited = "0", string? holderPrivilege = "prvWritesprk_ruleset",

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -16,6 +17,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -57,6 +59,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
     private readonly DecisionRecordWriterTests.Harness _h = new();
     private readonly DecisionRecordWriter _writer;
+    private readonly FakeTimeProvider _writerClock = new(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero));
     private readonly Mock<CallerRecordAccessProbe> _probe = new(
         MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
     private readonly List<ExecuteTransactionRequest> _transactions = [];
@@ -115,10 +118,11 @@ public sealed class IpStageChangeNonRoutineCloseTests
                     .Concat(CoreAncestorResolver.IntermediateRootColumns.Values.SelectMany(c => c.Select(x => x.Column))),
                 StringComparer.OrdinalIgnoreCase)),
             NullLogger<CoreAncestorResolver>.Instance);
+        // A step after a commit that does not finish leaves one line in the writer's log, so each run of it is counted.
         _writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => _h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             _h.Ownership.Object, coreAncestors, _h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), _h.Log, new GateSharingWorld().Sharing);
+            _writerClock, _h.Log, new GateSharingWorld().Sharing, AfterCreateSteps.Of(AfterCreateSteps.Fails));
 
         _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
             .Callback<OrganizationRequest, CancellationToken>((r, _) => _transactions.Add((ExecuteTransactionRequest)r))
@@ -129,8 +133,37 @@ public sealed class IpStageChangeNonRoutineCloseTests
             .Callback<string, Guid, string, Dictionary<string, object>, CancellationToken>((table, id, version, fields, _) => _writes.Add((table, id, version, fields)))
             .Returns(Task.CompletedTask);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
+        TheWriterReadsItsRecords();
         Rights(WriteAndAppend);
     }
+
+    /// <summary>The writer's queries after a refused close transaction, and what answers them: unless a test says otherwise, no row is stored.</summary>
+    private readonly List<QueryExpression> _recordReads = [];
+    private Func<QueryExpression, CancellationToken, Task<EntityCollection>> _recordRead = (_, _) => Task.FromResult(new EntityCollection());
+
+    private void TheWriterReadsItsRecords() =>
+        _h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken token) =>
+            {
+                _recordReads.Add(query);
+                return _recordRead(query, token);
+            });
+
+    /// <summary><paramref name="row"/> is stored: a query is answered with it when every one of its conditions holds on the row.</summary>
+    private void IsStored(Entity row) => _recordRead = (query, _) => Task.FromResult(
+        new EntityCollection(Answers(query, row) ? new List<Entity> { row } : new List<Entity>()));
+
+    private static bool Answers(QueryExpression query, Entity row) =>
+        query.EntityName == row.LogicalName && query.Criteria.Filters.Count == 0 && query.Criteria.Conditions.All(c =>
+        {
+            var held = c.AttributeName == row.LogicalName + "id" ? row.Id : row.Contains(c.AttributeName) ? row[c.AttributeName] : null;
+            return c.Operator switch
+            {
+                ConditionOperator.Null => held is null,
+                ConditionOperator.Equal => c.Values.Single().Equals(held is EntityReference reference ? reference.Id : held),
+                _ => throw new NotSupportedException(c.Operator.ToString()),
+            };
+        });
 
     private static Dictionary<string, object?> StageRow(string code, long lifecycle, long state, long stage) => new()
     {
@@ -149,12 +182,12 @@ public sealed class IpStageChangeNonRoutineCloseTests
         ["sprk_continuedinlaterfilings"] = false,
     };
 
-    /// <summary>The caller's rights on the right, as <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/> answers them
+    /// <summary>The caller's rights on the right, as <see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync"/> answers them
     /// (null: unknown).</summary>
     private void Rights(AccessRights? right) =>
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync("caller-token", It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .Callback<string?, IReadOnlyList<(string, Guid)>, CancellationToken>((_, targets, _) => _asked.Add(targets))
-            .ReturnsAsync(new AccessRights?[] { right });
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller-token", It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<string?, string, Guid, CancellationToken>((_, entitySet, id, _) => _asked.Add([(entitySet, id)]))
+            .ReturnsAsync(right);
 
     private Task<IResult> Change(object body, bool wired = true, CancellationToken ct = default, ILogger? log = null) =>
         IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
@@ -256,8 +289,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     [InlineData(AccessRights.Read | AccessRights.Append)] // lacks Write on the right
     [InlineData(AccessRights.Read | AccessRights.Write)] // lacks Append on the right
     [InlineData(AccessRights.None)] // Dataverse said no
-    [InlineData(null)] // no answer
-    public async Task ACallerWithoutWriteAndAppendOnTheRight_IsTheOne403_BeforeAnyRule_AndNothingIsWritten(AccessRights? right)
+    public async Task ACallerWithoutWriteAndAppendOnTheRight_IsTheOne403_BeforeAnyRule_AndNothingIsWritten(AccessRights right)
     {
         Rights(right);
 
@@ -282,22 +314,22 @@ public sealed class IpStageChangeNonRoutineCloseTests
     }
 
     [Fact]
-    public async Task AProbeThatFaults_IsTheSame403_AndNothingIsWritten()
+    public async Task AProbeThatFaults_Is503_AndNothingIsWritten()
     {
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("transport"));
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
+        Problem(await Change(AbandonClose), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
         NoRuleWasReached();
         NothingWritten();
     }
 
     [Fact]
-    public async Task AnAppendToQuestionThatFaults_IsTheSame403_AndNothingIsWritten()
+    public async Task AnAppendToQuestionWithoutAnAnswer_Is503_AndNothingIsWritten()
     {
         _caller.OnGet = path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal) ? throw new HttpRequestException("transport") : null;
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
+        Problem(await Change(AbandonClose), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
         NothingWritten();
     }
 
@@ -409,7 +441,9 @@ public sealed class IpStageChangeNonRoutineCloseTests
     public async Task ARetryThatHitsTheDeterministicIdDuplicate_WritesNoSecondRecord()
     {
         (await Change(AbandonClose)).Should().BeOfType<NoContent>();
-        var firstId = _transactions.Single().Requests.OfType<CreateRequest>().Single().Target.Id;
+        var first = _transactions.Single().Requests.OfType<CreateRequest>().Single().Target;
+        var firstId = first.Id;
+        IsStored(AsStored(first));
 
         // The same change again (same right, same version read): the same derived id, which Dataverse refuses (DuplicateRecord). A genuine
         // retry races an attempt that DID commit, so by the time the duplicate comes back the right's version has moved (that commit moved it).
@@ -421,7 +455,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
                 _caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"] = Version + 1;
             })
             .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, "Test fault"));
-        Problem(await Change(AbandonClose), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        (await Change(AbandonClose)).Should().BeOfType<NoContent>("the record of this close is there");
 
         _transactions.Should().HaveCount(2);
         _transactions[1].Requests.OfType<CreateRequest>().Single().Target.Id.Should().Be(firstId, "one change derives one record id");
@@ -446,8 +480,8 @@ public sealed class IpStageChangeNonRoutineCloseTests
 
     [Theory]
     [InlineData(false)]
-    [InlineData(true)]
-    public async Task ADuplicateWhoseReReadIsCancelled_KeepsThe409_OrRethrowsTheCallersCancellation(bool byTheCaller)
+    [InlineData(true)] // the transaction was sent, so a caller who went away does not change the answer
+    public async Task ADuplicateWhoseReReadIsCancelled_KeepsThe409_WhoeverCancelled(bool byTheCaller)
     {
         using var request = new CancellationTokenSource();
         TransactionFaults(unchecked((int)0x80040237));
@@ -460,30 +494,237 @@ public sealed class IpStageChangeNonRoutineCloseTests
             throw new TaskCanceledException("scripted: the call timed out");
         };
 
-        var act = () => Change(AbandonClose, ct: request.Token);
+        Problem(await Change(AbandonClose, ct: request.Token), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
 
-        if (byTheCaller)
-            await act.Should().ThrowAsync<OperationCanceledException>();
-        else
-            Problem(await act(), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        request.IsCancellationRequested.Should().Be(byTheCaller);
         _writes.Should().BeEmpty();
         _h.Created.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task AStrayRecordAtTheDerivedId_WithTheRightUnchanged_Is500CloseBlockedByExistingRecord_NotTheReloadAndRetry409()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStrayRecordAtTheDerivedId_WithTheRightUnchanged_Is500CloseBlockedByExistingRecord_NotTheReloadAndRetry409(bool anotherPersons)
     {
         // uac-r2 review item 7: a Decision Record that existed before this change (an administrator's, an import's) holds the derived id. The
         // right's version has NOT moved, so no attempt of this change committed: retrying can never help, and the answer says so.
         TransactionFaults(unchecked((int)0x80040237));
+        if (anotherPersons)
+        {
+            var stray = new Entity("sprk_decisionrecord", DecisionRecordWriter.DecisionRecordIdOf(IpCloseDecisionKey.IdOf(RightId, "7")))
+            {
+                ["createdby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser),
+                ["sprk_confirmedby"] = new EntityReference("systemuser", Guid.NewGuid()),
+                ["sprk_actioncode"] = "ip-close-abandoned",
+            };
+            IsStored(stray);
+        }
 
         var problem = Problem(await Change(AbandonClose), StatusCodes.Status500InternalServerError, IpErrorCodes.CloseBlockedByExistingRecord);
 
         problem.ProblemDetails.Detail.Should().Contain("existing Decision Record blocks this close").And.Contain("administrator");
         _transactions.Should().ContainSingle();
+        _recordReads.Should().ContainSingle("the record is read once, and it is not this close's");
         _caller.Reads.Should().Contain($"sprk_iprights({RightId:D})?$select=versionnumber", "the version is re-read as the caller to tell a stray record from a retry");
         _writes.Should().BeEmpty();
         _h.Created.Should().BeEmpty();
+    }
+
+    // =====================================================================================
+    // #4980: the client can send the transaction once more by itself, so after these two refusals this close's stored record decides
+    // =====================================================================================
+
+    private const int VersionMoved = unchecked((int)0x80060882), RecordIdTaken = unchecked((int)0x80040237);
+
+    /// <summary>A row as the writer's create stores it: a cleared column is absent, a lookup carries its name, the creator is the writer.</summary>
+    private static Entity AsStored(Entity sent)
+    {
+        var row = new Entity(sent.LogicalName, sent.Id);
+        foreach (var (column, value) in sent.Attributes)
+        {
+            if (value is not null)
+            {
+                row[column] = value switch
+                {
+                    EntityReference reference => new EntityReference(reference.LogicalName, reference.Id) { Name = "A name" },
+                    OptionSetValue option => new OptionSetValue(option.Value),
+                    _ => value,
+                };
+            }
+        }
+
+        row["createdby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);
+        return row;
+    }
+
+    /// <summary>The transaction is refused with <paramref name="code"/> after the right's version moved. The record it sends is stored, changed by
+    /// <paramref name="record"/>; <paramref name="then"/> runs before the refusal is answered.</summary>
+    private void TheTransactionIsRefused(int code, Action<Entity>? record = null, bool noRecord = false, Action? then = null) =>
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) =>
+            {
+                var transaction = (ExecuteTransactionRequest)r;
+                _transactions.Add(transaction);
+                var stored = AsStored(transaction.Requests.OfType<CreateRequest>().Single().Target);
+                record?.Invoke(stored);
+                if (!noRecord)
+                    IsStored(stored);
+                _caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"] = Version + 1;
+                then?.Invoke();
+            })
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code }, "Test fault"));
+
+    private const string Written = "written with the close of IP right", StampStep = "core-ancestor stamp";
+
+    [Theory]
+    [InlineData(VersionMoved)]
+    [InlineData(RecordIdTaken)]
+    public async Task ARefusedCloseWhoseRecordIsStored_Is204_AndEachStepAfterACommitRunsOnce(int code)
+    {
+        var log = new IpCreatingActionRaiseTests.ListLogger<object>();
+        _h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
+                DecisionRecordWriterTests.SecureOwner with { CreatedByPerson = c.RequestedBy?.SystemUserId });
+        TheTransactionIsRefused(code);
+
+        (await Change(AbandonClose, log: log)).Should().BeOfType<NoContent>();
+
+        var recordId = _transactions.Should().ContainSingle().Subject.Requests.OfType<CreateRequest>().Single().Target.Id;
+        _recordReads.Should().ContainSingle();
+        _h.Org.Verify(o => o.RetrieveAsync("sprk_decisionrecord", recordId, It.IsAny<Microsoft.Xrm.Sdk.Query.ColumnSet>(), It.IsAny<CancellationToken>()),
+            Times.Once, "the secure record's owner is read back");
+        _h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(StampStep)).Which.Message.Should().Contain(recordId.ToString());
+        _h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(Written));
+        var landed = _h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(IpProcessingJobStore.LandedAfterFaultCode)).Which;
+        landed.Level.Should().Be(LogLevel.Warning);
+        landed.Message.Should().Contain(recordId.ToString()).And.Contain(RightId.ToString()).And.Contain("FaultException").And.NotContain("Test fault");
+        _h.Log.Entries.Should().NotContain(e => e.Level == LogLevel.Error);
+        log.Messages.Should().ContainSingle(m => m.Contains("closed for non-routine reason ABANDONED") && m.Contains(recordId.ToString()));
+        log.Entries.Should().NotContain(e => e.Level == LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData(VersionMoved)]
+    [InlineData(RecordIdTaken)]
+    public async Task ARefusedCloseWhoseRecordIsStored_Is204_AlthoughTheRightWasChangedAgainSince(int code)
+    {
+        var appReads = 0;
+        TheTransactionIsRefused(code, then: () =>
+        {
+            var right = _caller.Rows[$"sprk_iprights({RightId:D})"];
+            right["_sprk_stageid_value"] = Draft.ToString("D");
+            right["_sprk_keychangebyid_value"] = Guid.NewGuid().ToString("D");
+            right["versionnumber"] = Version + 2;
+            appReads = _appOnly.Invocations.Count;
+        });
+
+        (await Change(AbandonClose)).Should().BeOfType<NoContent>();
+
+        _appOnly.Invocations.Count.Should().Be(appReads, "what the right holds now does not say whether this close was saved");
+    }
+
+    public static TheoryData<int, string> NotThisClose()
+    {
+        var cases = new TheoryData<int, string>();
+        foreach (var code in new[] { VersionMoved, RecordIdTaken })
+        {
+            foreach (var held in new[] { "no record", "another person", "another action", "created by somebody else", "created on behalf of somebody" })
+                cases.Add(code, held);
+        }
+
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(NotThisClose))]
+    public async Task ARefusedCloseWhoseRecordIsNotStored_Is409(int code, string held)
+    {
+        var log = new IpCreatingActionRaiseTests.ListLogger<object>();
+        var other = new EntityReference("systemuser", Guid.NewGuid());
+        TheTransactionIsRefused(code,
+            record: row =>
+            {
+                if (held == "another person")
+                    row["sprk_confirmedby"] = other;
+                if (held == "another action")
+                    row["sprk_actioncode"] = "ip-close-withdrawn";
+                if (held == "created by somebody else")
+                    row["createdby"] = other;
+                if (held == "created on behalf of somebody")
+                    row["createdonbehalfby"] = other;
+            },
+            noRecord: held == "no record");
+
+        Problem(await Change(AbandonClose, log: log), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict)
+            .ProblemDetails.Detail.Should().Be("The record changed while this change was being checked, so nothing was changed. Reload it and try again.");
+
+        _recordReads.Should().ContainSingle();
+        _h.Log.Entries.Should().NotContain(e => e.Message.Contains(Written) || e.Message.Contains(StampStep)
+            || e.Message.Contains(IpProcessingJobStore.LandedAfterFaultCode));
+        log.Messages.Should().NotContain(m => m.Contains("closed for non-routine reason"));
+    }
+
+    private const string NotConfirmedDetail = "The close could not be confirmed. Reload the record to see whether it was closed before trying again.";
+
+    [Theory]
+    [InlineData(VersionMoved, "the read fails")]
+    [InlineData(RecordIdTaken, "the read fails")]
+    [InlineData(VersionMoved, "the read is not answered")]
+    [InlineData(RecordIdTaken, "the writer's identity is not known")]
+    public async Task ARefusedCloseWhoseRecordCannotBeRead_Is500NotConfirmed(int code, string read)
+    {
+        var log = new IpCreatingActionRaiseTests.ListLogger<object>();
+        TheTransactionIsRefused(code, noRecord: true, then: () =>
+        {
+            if (read == "the read fails")
+                _recordRead = (_, _) => Task.FromException<EntityCollection>(new TimeoutException("scripted"));
+            if (read == "the read is not answered")
+                _recordRead = (_, _) => Task.FromResult<EntityCollection>(null!);
+            if (read == "the writer's identity is not known")
+                _h.WhoAmIFault = new TimeoutException("scripted");
+        });
+
+        Problem(await Change(AbandonClose, log: log), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
+            .ProblemDetails.Detail.Should().Be(NotConfirmedDetail);
+
+        _h.Log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("it was not read"))
+            .Which.Message.Should().NotContain("scripted");
+        _h.Log.Entries.Should().NotContain(e => e.Message.Contains(Written) || e.Message.Contains(StampStep));
+        log.Messages.Should().NotContain(m => m.Contains("closed for non-routine reason"));
+    }
+
+    [Fact]
+    public async Task ARefusedCloseWhoseReadDoesNotEnd_Is500NotConfirmed_AfterItsTimeLimit()
+    {
+        var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TheTransactionIsRefused(VersionMoved, noRecord: true);
+        _recordRead = (_, token) =>
+        {
+            entered.SetResult(token);
+            return new TaskCompletionSource<EntityCollection>().Task; // ends neither by itself nor with its token
+        };
+
+        var running = Change(AbandonClose);
+        var readToken = await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        _writerClock.Advance(IpProcessingJobStore.MaxLandingRead - TimeSpan.FromSeconds(1));
+        readToken.IsCancellationRequested.Should().BeFalse();
+        running.IsCompleted.Should().BeFalse();
+
+        _writerClock.Advance(TimeSpan.FromSeconds(1));
+
+        Problem(await running.WaitAsync(TimeSpan.FromSeconds(30)), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
+            .ProblemDetails.Detail.Should().Be(NotConfirmedDetail);
+        readToken.IsCancellationRequested.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ANormalClose_MakesNoExtraRead()
+    {
+        (await Change(AbandonClose)).Should().BeOfType<NoContent>();
+
+        _transactions.Should().ContainSingle();
+        _recordReads.Should().BeEmpty();
+        _h.WhoAmICalls.Should().Be(0);
     }
 
     [Fact]

@@ -150,7 +150,7 @@ public class GateDecisionRecordEnqueuer
 /// every run. (2) A processing lock under that key, owned by this job id (a redelivery of this job takes over a dead attempt's lock; a
 /// second job for the same decision is refused while the first runs, and a refusal is a retry, never a completion). (3) The writer looks the record up by the decision key before it
 /// creates (durable, so it survives a cache eviction and a timed-out create whose row exists). The lock narrows the window in which two
-/// copies could both find nothing; it cannot close it (the idempotency cache is check-then-set and fails open), which is why (3) is
+/// copies could both find nothing; it cannot close it (the lock expires, and is taken over from a dead attempt), which is why (3) is
 /// the writer's and not a cache entry.</para>
 /// <para><b>Outcomes.</b> Written, already recorded and skipped by design (D-144: no readable owner or owning business unit) are
 /// <c>Success</c>. A payload that cannot be read, or a refusal a retry cannot change (invalid request, no fact snapshot,
@@ -219,7 +219,25 @@ public sealed class GateDecisionRecordJobHandler : IJobHandler
         var key = GateDecisionKey.Of(payload.CommunicationId, payload.Authorize);
         var owner = job.JobId.ToString("N", CultureInfo.InvariantCulture);
 
-        if (!await _idempotency.TryAcquireProcessingLockAsync(key, owner, LockDuration, ct).ConfigureAwait(false))
+        bool acquired;
+        try
+        {
+            acquired = await _idempotency.TryAcquireProcessingLockAsync(key, owner, LockDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: the lock's store gave no answer. Answered here as a Failure, so the job keeps all its deliveries: an exception that leaves
+            // the handler is dead-lettered after fewer. Nothing was written, and nothing is released (the service took back its own take).
+            _logger.Log(job.IsFinalDelivery ? LogLevel.Error : LogLevel.Warning, GateDecisionRecordEvents.HandlerFailed, ex,
+                "[GATE-DR] job {JobId} not run: the processing lock for communication {CommunicationId} (authorized {Authorize}) could not be " +
+                "asked for; it will be redelivered (attempt {Attempt}, delivery {Delivery}), and dead-lettered after the last delivery.",
+                job.JobId, payload.CommunicationId, payload.Authorize, job.Attempt, job.DeliveryCount);
+            if (job.IsFinalDelivery)
+                OntologyWriterTelemetry.RecordFailure(DecisionRecordRefusalReason.GateRecordFailed);
+            return JobOutcome.Failure(job.JobId, JobType, ProcessingLockUnavailableException.JobError, job.Attempt, stopwatch.Elapsed);
+        }
+
+        if (!acquired)
         {
             // A refused lock is not proof that a record exists or will exist: it may be a concurrent copy that is still writing, or this
             // job's OWN leftover lock (its earlier attempt failed and the release hit a cache fault; the lock is younger than

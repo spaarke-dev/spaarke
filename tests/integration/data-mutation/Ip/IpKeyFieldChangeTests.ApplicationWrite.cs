@@ -43,6 +43,23 @@ public partial class IpKeyFieldChangeTests
         _jobs.Single().Change.PersonId.Should().Be(Caller);
     }
 
+    [Theory]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task ApplicationWrite_WithThePriorityClaim_CarriesItAsAChoice_AndNamesThePerson(int? option)
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        StoredRightRow["sprk_priorityclaim"] = 100000000;
+
+        (await Change(Body(Parent(PctTwo), ("sprk_priorityclaim", option)))).Should().BeOfType<NoContent>();
+
+        var right = WrittenByTheApplication();
+        right.Attributes.Keys.Should().Contain(["sprk_priorityclaim", IpKeyChangePerson.Column]);
+        right.GetAttributeValue<OptionSetValue>("sprk_priorityclaim")?.Value.Should().Be(option);
+        if (option is null)
+            right["sprk_priorityclaim"].Should().BeNull();
+    }
+
     [Fact]
     public async Task ApplicationWrite_WhenTheRightChangedInBetween_Is409_AndIsNotSentAgain()
     {
@@ -65,7 +82,7 @@ public partial class IpKeyFieldChangeTests
     {
         Entity? Row(string column, object value) => IpKeyFieldChange.RowForApplication(RightId, Version, new Dictionary<string, object> { ["sprk_filingdate"] = DBNull.Value, [column] = value });
 
-        foreach (var column in new[] { "sprk_familyid", "sprk_stageid", "sprk_lifecycle", "sprk_nationalphaseentrydate", "ownerid", "sprk_name" })
+        foreach (var column in new[] { "sprk_stageid", "sprk_lifecycle", "sprk_nationalphaseentrydate", "ownerid", "sprk_name" })
             Row(column, "x").Should().BeNull($"{column} is not the application's to write here");
         Row("sprk_parentrightid", "x").Should().BeNull();
         Row("sprk_iptype", "x").Should().BeNull();
@@ -139,8 +156,16 @@ public partial class IpKeyFieldChangeTests
     [Theory]
     [InlineData("the right", 503)]
     [InlineData("the right", 0)]
+    [InlineData("the right", 401)]
+    [InlineData("the right", 400)]
+    [InlineData("the right", 204)]
     [InlineData("the parent", 500)]
     [InlineData("the parent", 429)]
+    [InlineData("the parent", 401)]
+    [InlineData("the parent", 400)]
+    [InlineData("the parent", 204)]
+    [InlineData("append to the parent", 401)]
+    [InlineData("append to the parent", 400)]
     [InlineData("the earlier parent", 503)]
     [InlineData("the earlier parent", 0)]
     [InlineData("append to the parent", 503)]
@@ -168,6 +193,7 @@ public partial class IpKeyFieldChangeTests
             return status switch
             {
                 -1 => throw new TimeoutException("down"),
+                204 => DataverseUserResponse.Ok(200, null),
                 200 => DataverseUserResponse.Ok(200, System.Text.Json.JsonSerializer.SerializeToElement(
                     new { value = new[] { new { LogicalName = "sprk_parentrightid", IsSecured = false } } })),
                 _ => DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "Scripted."),
@@ -178,6 +204,143 @@ public partial class IpKeyFieldChangeTests
 
         scripted.Should().BeTrue();
         problem.ProblemDetails.Detail.Should().Contain("nothing was changed");
+        NothingSaved();
+    }
+
+    /// <summary>The rights on a record of a table that has none on its records are refused with a 400: the privilege on the table is the answer then, also a "no". On any other
+    /// table that 400 is no answer.</summary>
+    [Theory]
+    [InlineData("OrganizationOwned", true)]
+    [InlineData("OrganizationOwned", false)]
+    [InlineData("UserOwned", false)]
+    public async Task ApplicationWrite_ATableWithoutRightsOnItsRecords_IsAnsweredByItsPrivilege(string ownership, bool held)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        const string privilege = "prvAppendTosprk_ipfilingtype_ref";
+        static DataverseUserResponse Ok(object body) => DataverseUserResponse.Ok(200, System.Text.Json.JsonSerializer.SerializeToElement(body));
+        _caller.OnGet = path =>
+        {
+            if (AsksRightsOn(path, PhaseType))
+                return DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
+            if (path.StartsWith("EntityDefinitions(LogicalName='sprk_ipfilingtype_ref')?", StringComparison.Ordinal))
+                return Ok(new { EntitySetName = "sprk_ipfilingtype_refs", OwnershipType = ownership, PrimaryIdAttribute = "sprk_ipfilingtype_refid", Privileges = new[] { new { PrivilegeType = "AppendTo", Name = privilege } } });
+            return path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
+                ? Ok(new { RolePrivileges = held ? new[] { new { Depth = "Global", BusinessUnitId = Guid.NewGuid(), PrivilegeName = privilege } } : [] })
+                : null;
+        };
+
+        var result = await Change(Body(Type(PhaseType)));
+
+        if (held)
+        {
+            result.Should().BeOfType<NoContent>();
+            return;
+        }
+
+        if (ownership == "UserOwned")
+            Problem(result, StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
+        else
+            Denied(result);
+        NothingSaved();
+    }
+
+    private const string FilingTypePrivilege = "prvAppendTosprk_ipfilingtype_ref";
+
+    /// <summary>Each question about the person in a change of the filing type, whose table is organization-owned, and of the parent, with the shape its answer must have.</summary>
+    private static IReadOnlyDictionary<string, (Func<string, bool> Is, string Answer)> QuestionsAboutThePerson => new Dictionary<string, (Func<string, bool>, string)>
+    {
+        ["who"] = (path => path == "WhoAmI()", $$"""{"UserId":"{{Caller:D}}"}"""),
+        ["the rights"] = (path => AsksRightsOn(path, RightId), """{"AccessRights":"ReadAccess, WriteAccess, AppendAccess"}"""),
+        ["the filing type"] = (path => path == $"sprk_ipfilingtype_refs({PhaseType:D})?$select=sprk_ipfilingtype_refid", $$"""{"sprk_ipfilingtype_refid":"{{PhaseType:D}}"}"""),
+        ["the parent"] = (path => path == $"{RightRow(PctTwo)}?$select=sprk_iprightid", $$"""{"sprk_iprightid":"{{PctTwo:D}}"}"""),
+        ["the earlier parent"] = (path => path == $"{RightRow(PctOne)}?$select=sprk_iprightid", $$"""{"sprk_iprightid":"{{PctOne:D}}"}"""),
+        ["the table"] = (path => path == "EntityDefinitions(LogicalName='sprk_ipfilingtype_ref')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges",
+            $$"""{"OwnershipType":"OrganizationOwned","PrimaryIdAttribute":"sprk_ipfilingtype_refid","Privileges":[{"PrivilegeType":"AppendTo","Name":"{{FilingTypePrivilege}}"}]}"""),
+        ["the privilege"] = (path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal),
+            $$"""{"RolePrivileges":[{"Depth":"Global","PrivilegeName":"{{FilingTypePrivilege}}"}]}"""),
+        ["the columns"] = (path => path.Contains(")/Attributes?", StringComparison.Ordinal), """{"value":[]}"""),
+    };
+
+    /// <summary>Changes the filing type and the parent, each question answered in the shape it must have but <paramref name="which"/>, which gets <paramref name="body"/>.</summary>
+    private async Task<(IResult Result, HashSet<string> Asked)> ChangeWithAnswers(string? which, string? body)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        var asked = new HashSet<string>();
+        _caller.OnGet = path =>
+        {
+            if (AsksRightsOn(path, PhaseType))
+                return DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
+            var (name, question) = QuestionsAboutThePerson.FirstOrDefault(q => q.Value.Is(path));
+            if (name is null)
+                return null;
+            asked.Add(name);
+            if (name == "the columns" && which != name)
+                return null; // the script names each column asked
+            return DataverseUserResponse.Ok(200, System.Text.Json.JsonDocument.Parse(name == which ? body! : question.Answer).RootElement.Clone());
+        };
+
+        return (await Change(Body(Type(PhaseType), Parent(PctTwo))), asked);
+    }
+
+    [Fact]
+    public async Task ApplicationWrite_EachQuestionAnsweredWithWhatItAskedFor_IsSaved()
+    {
+        var (result, asked) = await ChangeWithAnswers(null, null);
+
+        result.Should().BeOfType<NoContent>();
+        asked.Should().BeEquivalentTo(QuestionsAboutThePerson.Keys);
+    }
+
+    /// <summary>A success is an answer only with the content that was asked for: else 503, and nothing is written.</summary>
+    [Theory]
+    [InlineData("who", "{}")]
+    [InlineData("who", """{"UserId":"x"}""")]
+    [InlineData("the rights", "{}")]
+    [InlineData("the filing type", "{}")]
+    [InlineData("the parent", "{}")]
+    [InlineData("the parent", """{"sprk_iprightid":null}""")]
+    [InlineData("the earlier parent", "{}")]
+    [InlineData("the table", "{}")]
+    [InlineData("the table", """{"OwnershipType":null}""")]
+    [InlineData("the privilege", "{}")]
+    [InlineData("the privilege", """{"RolePrivileges":[{}]}""")]
+    [InlineData("the columns", "{}")]
+    public async Task ApplicationWrite_ASuccessNeedsWhatWasAskedFor_Else503_AndNothingIsWritten(string which, string body)
+    {
+        var (result, asked) = await ChangeWithAnswers(which, body);
+
+        Problem(result, StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
+        asked.Should().Contain(which);
+        NothingSaved();
+    }
+
+    /// <summary>After rights without AppendTo the definition of the table is asked: a "no" needs a definition that says how the table is owned, with the
+    /// privileges it was asked for.</summary>
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("""{"OwnershipType":null}""", false)]
+    [InlineData("""{"OwnershipType":"UserOwned"}""", false)]
+    [InlineData("""{"OwnershipType":"UserOwned","Privileges":[]}""", true)]
+    public async Task ApplicationWrite_WithoutAppendTo_IsDeniedOnlyWhenTheTableSaysHowItIsOwned(string definition, bool denied)
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _caller.NoAppendTo.Add(PctTwo);
+        var asked = 0;
+        _caller.OnGet = path =>
+        {
+            if (path != "EntityDefinitions(LogicalName='sprk_ipright')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges")
+                return null;
+            asked++;
+            return DataverseUserResponse.Ok(200, System.Text.Json.JsonDocument.Parse(definition).RootElement.Clone());
+        };
+
+        var result = await Change(Body(Parent(PctTwo)));
+
+        asked.Should().Be(1);
+        if (denied)
+            Denied(result);
+        else
+            Problem(result, StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
         NothingSaved();
     }
 

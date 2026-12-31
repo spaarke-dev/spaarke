@@ -89,8 +89,10 @@ public class R1TableColumnPoliciesTests
     }
 
     [Fact]
-    public void TheEventRule_ReadsTheSharedWriterOnlySet_NotACopy() =>
-        RecordTableRules.Get("sprk_event").WriterOnlyColumns.Should().BeSameAs(RecordColumnSets.EventWriterOnlyColumns);
+    public void TheEventRule_HoldsTheSharedWriterOnlySet_AndTheMonitoringFlag() =>
+        // EventWriterOnlyColumnsRefusalOnlyGuardTests pins that the rule names the shared set, so this is not a copy of it.
+        RecordTableRules.Get("sprk_event").WriterOnlyColumns.Should().BeEquivalentTo(
+            [.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]);
 
     [Fact]
     public void TheEventWriterOnlySet_EqualsEngineEventColumns() =>

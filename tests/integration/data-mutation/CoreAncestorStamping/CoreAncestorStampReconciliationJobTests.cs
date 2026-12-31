@@ -7,11 +7,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
@@ -271,6 +273,7 @@ public class CoreAncestorStampReconciliationJobTests
                 pairId: Communication.ToString());
         var idempotency = new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            new InProcessProcessingLockStore(),
             NullLogger<IdempotencyService>.Instance);
         var runId = Guid.NewGuid();
 
@@ -287,6 +290,34 @@ public class CoreAncestorStampReconciliationJobTests
         Counts(retry).GetProperty("alreadyApplied").GetInt32().Should().Be(1);
     }
 
+    [Fact(DisplayName = "#4300: the claims' store gives no answer — the row counts as failed, not as held; the run stops there and fails; the next run repairs both rows")]
+    public async Task ClaimsStoreGivesNoAnswer_RowIsFailed_RunStopsAndFails()
+    {
+        var second = Guid.NewGuid();
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_todo", Todo,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString())
+            .Row("sprk_todo", second,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString());
+        var redis = new LockRedis { Down = true };
+
+        var run = await Job(world, idempotency: redis.NewInstance()).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeFalse();
+        world.Patches.Should().BeEmpty();
+        Counts(run).GetProperty("repairFailures").GetInt32().Should().Be(1, "the run stops after the first fault");
+        Counts(run).GetProperty("claimHeld").GetInt32().Should().Be(0);
+        redis.Sent(LockRedis.Take).Should().Be(1);
+
+        redis.Down = false;
+        (await Job(world, idempotency: redis.NewInstance()).ExecuteAsync(Context(), CancellationToken.None)).Success.Should().BeTrue();
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
+        world.Lookup("sprk_todo", second, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
     [Fact(DisplayName = "Task 156: a row put back out of band AFTER a run repaired it is repaired again by the NEXT run — the completion marker never suppresses a new staleness")]
     public async Task RowStaleAgainAfterARepair_IsRepairedByTheNextRun()
     {
@@ -297,6 +328,7 @@ public class CoreAncestorStampReconciliationJobTests
                 pairId: Communication.ToString());
         var idempotency = new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            new InProcessProcessingLockStore(),
             NullLogger<IdempotencyService>.Instance);
 
         await Job(world, idempotency: idempotency).ExecuteAsync(Context(), CancellationToken.None);
@@ -613,7 +645,7 @@ public class CoreAncestorStampReconciliationJobTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             lookup.Object,
-            NullLogger.Instance);
+            NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     [Fact(DisplayName = "Task 156 (owner round 8 item 2, F-051-6): a task TaskActionCore created under a COMMUNICATION, whose communication a form later clears, is found by its untyped pair and its orphaned copy cleared")]
@@ -892,6 +924,31 @@ public class CoreAncestorStampReconciliationJobTests
             .Should().Contain($"sprk_signal:{OntologyRow:D}");
     }
 
+    [Fact(DisplayName = "#4948: a stamp that cannot be planned names the fault by its type, never by its text")]
+    public async Task PlanStampOfRow_ARootThatCannotBeRead_NamesTheFaultsType()
+    {
+        var world = new StampWorld().Row("sprk_communication", Communication, [])
+            .FailRead("sprk_communication", Communication, new TimeoutException(AfterCreateSteps.FaultText));
+        var row = new Entity("sprk_todo", Todo) { ["sprk_regardingcommunication"] = new EntityReference("sprk_communication", Communication) };
+
+        var plan = () => world.Restamper.PlanStampOfRowAsync("sprk_todo", row, CancellationToken.None);
+
+        (await plan.Should().ThrowAsync<CoreAncestorStampUnderivableException>()).Which.Message
+            .Should().Contain(nameof(TimeoutException)).And.NotContain(AfterCreateSteps.FaultText);
+        (await world.Resolver.ResolveStampsAsync("sprk_communication", Communication)).Error
+            .Should().Contain(nameof(TimeoutException)).And.NotContain(AfterCreateSteps.FaultText);
+    }
+
+    [Theory(DisplayName = "#4948: the job's report says that nothing is repaired while its writes are off, and only then")]
+    [InlineData("false", "writes are off, nothing is repaired")]
+    [InlineData("true", null)]
+    public async Task Report_SaysWhenWritesAreOff(string writesEnabled, string? note)
+    {
+        var run = await Job(StaleOntologyWorld("sprk_signal"), writesEnabled: writesEnabled).ExecuteAsync(Context(), CancellationToken.None);
+
+        Counts(run).GetProperty("note").GetString().Should().Be(note);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // GitHub #2049 (follow-up to #2002): the scan resolves an intermediate's root only to compare it with the copies its
     // children carry; it writes nothing against the intermediate, so a no-root intermediate is not a Warning.
@@ -950,6 +1007,7 @@ public class CoreAncestorStampReconciliationJobTests
         services.AddSingleton(migrationGuard ?? TestMigrationGuard.Native());
         services.AddSingleton(idempotency ?? new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            new InProcessProcessingLockStore(),
             NullLogger<IdempotencyService>.Instance));
         services.AddSingleton(cursors ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
 

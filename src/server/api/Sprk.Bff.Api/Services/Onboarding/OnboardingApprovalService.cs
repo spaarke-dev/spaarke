@@ -44,6 +44,15 @@ public enum OnboardingApprovalOutcome
     /// <summary>The report states no person in the chosen fallback team, or not how many there are (409).</summary>
     FallbackTeamWithoutPeople,
 
+    /// <summary>The last extract, map or validate run is Failed (409).</summary>
+    LastRunFailed,
+
+    /// <summary>A run of the batch is waiting or running (409).</summary>
+    RunOpen,
+
+    /// <summary>The batch's runs cannot be told (409).</summary>
+    RunsUnclear,
+
     /// <summary>The batch, the staging store, the report file store or the Decision Record could not be used; nothing was approved (503).</summary>
     Unavailable,
 }
@@ -122,6 +131,7 @@ public class OnboardingApprovalService
     internal const int MaxStageRuns = ImportBatchPeople.MaxStageRuns;
 
     private readonly ImportBatchStore _store = null!;
+    private readonly ImportBatchStageRuns _runs = null!;
     private readonly IGenericEntityService _entities = null!;
     private readonly OnboardingStagedReportReader _reports = null!;
     private readonly StoredFileService _files = null!;
@@ -132,6 +142,7 @@ public class OnboardingApprovalService
 
     public OnboardingApprovalService(
         ImportBatchStore store,
+        ImportBatchStageRuns runs,
         IGenericEntityService entities,
         OnboardingStagedReportReader reports,
         StoredFileService files,
@@ -141,6 +152,7 @@ public class OnboardingApprovalService
         ILogger<OnboardingApprovalService> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _reports = reports ?? throw new ArgumentNullException(nameof(reports));
         _files = files ?? throw new ArgumentNullException(nameof(files));
@@ -246,7 +258,19 @@ public class OnboardingApprovalService
 
         // Four-eyes.
         var options = _options.Value;
-        var runPersons = await ImportBatchPeople.StageRunPersonsAsync(_entities, batchId, ct).ConfigureAwait(false);
+        IReadOnlyList<Guid?>? runPersons;
+        ImportBatchRuns runs;
+        try
+        {
+            runPersons = await ImportBatchPeople.StageRunPersonsAsync(_entities, batchId, ct).ConfigureAwait(false);
+            runs = await _runs.ReadBatchRunsAsync(batchId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError("Import batch {BatchId}: its stage runs could not be read for the approval ({Fault})", batchId, ex.GetType().Name);
+            return Unavailable("The batch's stage runs could not be read.");
+        }
+
         if (options.RequireFourEyes)
         {
             // Task 048 (uac-r2 2026-12-09, answer d): the batch's creator chose content the approval covers (the trigger policy request,
@@ -272,6 +296,27 @@ public class OnboardingApprovalService
                 return new OnboardingApprovalResult(OnboardingApprovalOutcome.FourEyesRequired, FourEyesRequiredCode,
                     "A person who created, staged or validated this batch, wrote its trigger policy request, or chose or cleared its fallback team, cannot approve it.");
             }
+        }
+
+        // Task 042: what was validated is the outcome of the last try. One that failed, also one that never started, is not passed over,
+        // and neither is one that is open: it may still replace what is approved, or be closed as Failed later.
+        if (runs.Code is { } unclear)
+        {
+            return new OnboardingApprovalResult(OnboardingApprovalOutcome.RunsUnclear, unclear, "The batch's stage runs are not clear, so it cannot be approved.");
+        }
+
+        if (runs.Open.Count > 0)
+        {
+            _logger.LogInformation("Import batch {BatchId}: a run of it is open; not approved", batchId);
+            return new OnboardingApprovalResult(OnboardingApprovalOutcome.RunOpen, OnboardingStageStartService.AlreadyRunningCode,
+                "A stage of the batch is waiting to start, or running; approve the batch when that has ended and its validation still stands.");
+        }
+
+        if (runs.EndsInAFailedRun)
+        {
+            _logger.LogInformation("Import batch {BatchId}: its last extract, map or validate run is Failed; not approved", batchId);
+            return new OnboardingApprovalResult(OnboardingApprovalOutcome.LastRunFailed, ImportBatchStageRuns.LastRunFailedCode,
+                "The batch's last extract, map or validate run failed or was closed; start that stage again before the batch is approved.");
         }
 
         // (5) The staged report, verified before anything is copied.

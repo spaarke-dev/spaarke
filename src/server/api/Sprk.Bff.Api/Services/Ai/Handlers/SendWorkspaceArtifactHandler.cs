@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Handlers.Dataverse;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 
@@ -536,12 +537,13 @@ public sealed class SendWorkspaceArtifactHandler : IToolHandler
 
             var layout = layoutId != Guid.Empty
                 ? layouts.FirstOrDefault(l => l.Id == layoutId)
-                : layouts.FirstOrDefault(l => string.Equals(l.Name, layoutName, StringComparison.OrdinalIgnoreCase));
+                : layouts.FirstOrDefault(l => string.Equals(l.Name, layoutName, StringComparison.OrdinalIgnoreCase))
+                    ?? layouts.FirstOrDefault(l => ModelFileName.Matches(l.Name, layoutName!));
 
             if (layout is null)
             {
                 stopwatch.Stop();
-                var available = string.Join(", ", layouts.Select(l => $"'{l.Name}'"));
+                var available = string.Join(", ", layouts.Select(l => $"'{ModelFileName.Of(l.Name)}'"));
                 _logger.LogInformation(
                     "SendWorkspaceArtifactHandler ({Correlation}) workspace layout not found — requestedById={ById} availableCount={Count}",
                     correlationLogId, layoutId != Guid.Empty, layouts.Count);
@@ -694,7 +696,7 @@ public sealed class SendWorkspaceArtifactHandler : IToolHandler
                     correlationLogId, layout.Id, tabId, stopwatch.ElapsedMilliseconds);
                 return ToolResult.Error(
                     HandlerId, tool.Id, tool.Name,
-                    $"Could not confirm the '{layout.Name}' workspace tab actually opened in the client " +
+                    $"Could not confirm the '{ModelFileName.Of(layout.Name)}' workspace tab actually opened in the client " +
                     "(no acknowledgment received within the timeout) — it may NOT be visible. Tell the " +
                     "user honestly instead of claiming the tab opened; suggest they try again or check " +
                     "the workspace pane manually.",
@@ -707,7 +709,7 @@ public sealed class SendWorkspaceArtifactHandler : IToolHandler
                 "SendWorkspaceArtifactHandler ({Correlation}) workspace tab opened + ACKED layoutId={LayoutId} tabId={TabId} in {Duration}ms",
                 correlationLogId, layout.Id, tabId, stopwatch.ElapsedMilliseconds);
 
-            var summaryText = $"Opened the '{layout.Name}' workspace as a tab in the workspace pane" +
+            var summaryText = $"Opened the '{ModelFileName.Of(layout.Name)}' workspace as a tab in the workspace pane" +
                               (string.Equals(displayName, layout.Name, StringComparison.Ordinal)
                                   ? "."
                                   : $" (tab title '{displayName}').");

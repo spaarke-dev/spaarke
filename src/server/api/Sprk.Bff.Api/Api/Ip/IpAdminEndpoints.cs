@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
 using static Sprk.Bff.Api.Api.Rules.RulesEndpoints;
 
@@ -19,9 +20,9 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <c>GET</c> and <c>PUT /api/ip/admin/numbering</c> (the family pattern and scope); <c>POST /api/ip/admin/families/{id}/renumber</c> and
 /// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias);
 /// <c>POST /api/ip/admin/renewals/{id}/true-outcome</c> (the true outcome of a period whose statement "closed by mistake" has a record that is not trusted;
-/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own Read and Write on the renewal's right;
+/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own rights on the renewal's right and its renewals;
 /// <c>GET /api/ip/admin/unfinished</c> (what stays unfinished on IP rights, <see cref="IpUnfinishedList"/>: rights by name only when the administrator can read
-/// them, one general mark for all others).</para>
+/// them, a mistake about a renewal only with the administrator's own rights on the renewal rows, one general mark for all others).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (the IP group; its routes are typed record changes by
 /// ordinary IP users) and <c>PersonAccessAdministrationEndpoints</c> (the role-gated admin route-group shape). Extension: a separate file
 /// so the administrator gate sits on one group and no ordinary route can inherit it by accident, and so parallel IP tasks do not edit
@@ -103,7 +104,7 @@ public static class IpAdminEndpoints
             .WithName("RecordIpRenewalTrueOutcomeAsAdministrator")
             .WithSummary("Record the true outcome when the record of the mistake cannot be used")
             .WithDescription("For a period stated as closed by mistake whose Decision Record is not trusted (ip_renewal_mistake_not_trusted on the ordinary route), and for no " +
-                "other (409 ip_renewal_mistake_trusted). The IP Administrator role, and the administrator's own Read and Write on the renewal's right (404 " +
+                "other (409 ip_renewal_mistake_trusted). The IP Administrator role, and the administrator's own rights on the renewal's right and its renewals (404 " +
                 "ip_record_not_found otherwise). The body, the checks and the other answers are those of POST /api/ip/renewals/{id}/true-outcome. The new Decision Record " +
                 "says that the statement was not trusted, and why; the statement's own record stays as it is.")
             .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
@@ -120,7 +121,8 @@ public static class IpAdminEndpoints
             .WithSummary("List what stays unfinished on IP rights")
             .WithDescription("Read fresh; nothing is stored or changed. 'entries': kind (CHANGE_OPEN, CHANGE_NOT_USABLE, OTHER_FILING_DATE, ENGINE_REFUSED, MISTAKE_NOT_TRUSTED, " +
                 "SETTLEMENT_NOT_TRUSTED, ANSWERS_DIFFER, FILING_TYPE_ACTION), the right by id and name when the caller can read it (null for CHANGE_NOT_USABLE), a code, and since " +
-                "when, where known. 'othersExist': there are also entries about rights the caller can't read; no number and no kind. 'notRead': the kinds that could not be read, " +
+                "when, where known. CHANGE_OPEN with the code ip_date_copy.setting_off: the setting Ip:PctFilingDateCorrection:Enabled was off when the follow-up last came to the right, " +
+                "and nothing else holds it back; no fault, and nothing to correct on the right. 'othersExist': there are also entries about rights, or renewals of rights, that the caller can't read; no number and no kind. 'notRead': the kinds that could not be read, " +
                 "or not all of them; never an empty list instead. 'notComplete': there are more entries than the list goes through.")
             .Produces<IpUnfinishedList.Answer>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -193,11 +195,16 @@ public static class IpAdminEndpoints
         [FromServices] IGenericEntityService entities,
         [FromServices] IpClosedByMistakeReader mistakes,
         [FromServices] IDataverseUserClient user,
+        [FromServices] CallerRecordAccessProbe callerAccess,
         [FromServices] TimeProvider clock,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpUnfinishedList.ReadAsync(entities, mistakes, user, clock, logger, httpContext.TraceIdentifier, ct);
+        // The list follows the rights of the administrator the filter decided on this request.
+        IpAdministratorAuthorizationFilter.DecisionOf(httpContext) is { IsAdministrator: true, SystemUserId: { } administrator }
+            ? IpUnfinishedList.ReadAsync(
+                entities, mistakes, user, IpUnfinishedList.RenewalRightsOf(administrator, callerAccess, entities, logger), clock, logger, httpContext.TraceIdentifier, ct)
+            : Task.FromResult(IpAdministratorAuthorizationFilter.Refusal(httpContext));
 
     /// <summary>The acting administrator's systemuserid, as the authorization filter established it (for the audit line).</summary>
     private static Guid? Actor(HttpContext httpContext) => IpAdministratorAuthorizationFilter.DecisionOf(httpContext)?.SystemUserId;

@@ -105,7 +105,7 @@ internal static class RenewalGuards
         Spaarke.Rules.Evaluation.FactSnapshot facts, Guid rightId, IReadOnlyList<Entity> records)
     {
         var reader = Reinstatements(() => records);
-        IReadOnlyList<KeyValuePair<string, FactValue>> said = reader.ReadAsync([rightId], reader.NewIdentities(), CancellationToken.None).GetAwaiter().GetResult()[rightId] switch
+        IReadOnlyList<KeyValuePair<string, FactValue>> said = reader.ReadAsync([rightId], reader.NewIdentities(), IpReinstatementReader.EveryRecord, CancellationToken.None).GetAwaiter().GetResult()[rightId] switch
         {
             IpLastingReinstatement.Found found =>
             [

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -27,6 +28,19 @@ public enum IpJobRowOutcome
 
     /// <summary>There is no such row (a read only).</summary>
     Missing,
+}
+
+/// <summary>Whether a change landed, by its change request (<see cref="IpProcessingJobStore.ChangeLandedAsync"/>). The default is that it is not known.</summary>
+internal enum IpChangeLanding
+{
+    /// <summary>The row was not read, or can't be used: nothing is known.</summary>
+    Unknown,
+
+    /// <summary>The row is there, so the change it was committed with is stored.</summary>
+    Landed,
+
+    /// <summary>The row was not there when it was read. That the change will not be stored later follows only where nothing of it can still be on its way.</summary>
+    Absent,
 }
 
 /// <summary>A usable row: its id, status, row version (the guard of every later write) and content.</summary>
@@ -63,7 +77,8 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 /// <para><b>Afterwards</b> only the follow-up lists the open rows (<see cref="OpenRowsAsync"/>) and updates one (<see cref="MoveOnAsync"/>: its content and
 /// status only, from Pending to Pending, Completed or Failed, conditional on the version read, never its owner). The administrators' list reads what is not finished (<see cref="UnfinishedRowsAsync"/>).</para>
 /// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
-/// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered.</para>
+/// <para>A static class that takes its dependencies, as the other IP writes (ADR-010). A fault is thrown, never answered, but by <see cref="ChangeLandedAsync"/>, which
+/// says whether a change landed; <see cref="EnsureLandedAsync"/> judges a write's own fault by it.</para>
 /// <para><b>Component justification.</b> <i>Existing</i>: <c>RunRecorder</c>, <c>IntakeRunStore</c> and <c>OnboardingStageRunCreator</c> each
 /// write their own job type with their own content and owner. <i>Extension</i>: each belongs to its module and none takes this owner;
 /// <c>RecordCreationService</c> refuses the table and takes no owner. <i>Cost of doing nothing</i>: a change of a right's filing date, parent
@@ -205,6 +220,128 @@ public static class IpProcessingJobStore
         return new(IpJobRowOutcome.Found, new IpJobRow(rowId, (ProcessingJobStatus)known, version, row.GetAttributeValue<string>(ContentColumn)));
     }
 
+    /// <summary>How long <see cref="ChangeLandedAsync"/> waits for its answer.</summary>
+    internal static readonly TimeSpan MaxLandingRead = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Whether the change of right <paramref name="rightId"/> that was sent in one transaction with the row <paramref name="changeId"/> (<see cref="RowForTransaction"/>)
+    /// is stored: a change of any kind, of the parent or the family too. The row's id is made for one request before it is sent, and the row is created in no other way, so a
+    /// row with it is the proof. It is judged as every read of this store judges one, and names the right.
+    /// </summary>
+    /// <remarks>Asked as the application, with a time limit of its own (<see cref="MaxLandingRead"/>) and with nobody's token: there is none to give. Never throws; what was
+    /// not answered is <see cref="IpChangeLanding.Unknown"/>, never <see cref="IpChangeLanding.Absent"/>.</remarks>
+    /// <param name="changeId">The id of the change request as it was sent, never one that was looked up.</param>
+    internal static async Task<IpChangeLanding> ChangeLandedAsync(
+        IGenericEntityService entities, Guid changeId, Guid rightId, TimeProvider clock, ILogger logger)
+    {
+        string? why;
+        try
+        {
+            using var time = new CancellationTokenSource(MaxLandingRead, clock);
+            // The wait ends at the limit, also where the read itself does not end with its token.
+            var answer = await ReadAsync(entities, ProcessingJobType.IpFactsChanged, changeId, time.Token).WaitAsync(time.Token).ConfigureAwait(false);
+            if (answer.Outcome == IpJobRowOutcome.Missing)
+                return IpChangeLanding.Absent;
+            if (answer is { Outcome: IpJobRowOutcome.Found, Row: { } row } && IpFactsChange.TryRead(row.Content, out var change) && change!.RightId == rightId)
+                return IpChangeLanding.Landed;
+            why = answer.Code ?? NotTrusted;
+        }
+        catch (Exception ex)
+        {
+            why = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-JOB-ROW] {RightId}: whether the change landed is not known, its request was not read | ChangeId: {ChangeId} | Reason: {Reason}",
+            rightId, changeId, why);
+        return IpChangeLanding.Unknown;
+    }
+
+    /// <summary>
+    /// After a transaction with the change request <paramref name="changeId"/> was sent and ended in <paramref name="failure"/>, whatever the fault says: returns when the
+    /// change is stored all the same (<see cref="ChangeLandedAsync"/>), and the caller goes on as after any other write. Else it throws: <paramref name="failure"/> as it
+    /// came, or, for a refusal (<see cref="SaysRefused"/>) whose request could not be read, a fault without a known outcome, so that nobody is told that nothing was
+    /// changed. Not for a write that was not sent. For the key-field and the base-date change.
+    /// </summary>
+    /// <remarks>The Dataverse client sends a transaction once more by itself after a 502 or a 503 (<c>ServiceClient</c>, up to its retry count), and the fault is the one of its last
+    /// send. Where an earlier send was stored, the last one can meet the version that one made, or be refused for what somebody else wrote since. So no fault alone says that
+    /// nothing was changed. A request that is not there says that the change was not stored when it was read. After a refusal that is taken as
+    /// the answer. A version conflict and a taken number (the alternate key) also meet an earlier send that is still on its way, for as long as their cause is there; this is said
+    /// of these two only, not of a refusal with a passing cause. After a fault without a known outcome it says nothing.</remarks>
+    internal static async Task EnsureLandedAsync(
+        Exception failure, Guid changeId, Guid rightId, IGenericEntityService entities, TimeProvider clock, ILogger logger, string logTag, string traceId)
+    {
+        var landing = await ChangeLandedAsync(entities, changeId, rightId, clock, logger).ConfigureAwait(false);
+        if (landing == IpChangeLanding.Landed)
+        {
+            logger.LogWarning("{Tag} {Id}: the write ended in a fault ({ExceptionType}) and is stored: its change request is there | Code: {Code} | ChangeId: {ChangeId} (traceId={TraceId})",
+                logTag, rightId, failure.GetType().Name, LandedAfterFaultCode, changeId, traceId);
+            return;
+        }
+
+        if (landing == IpChangeLanding.Unknown && SaysRefused(failure))
+            throw NotKnownWhetherStored();
+        ExceptionDispatchInfo.Throw(failure);
+    }
+
+    /// <summary>
+    /// After <paramref name="conflict"/>, a version conflict on an update that this call sent: whether row <paramref name="id"/> holds everything the update gives it.
+    /// The Dataverse client sends a write once more by itself, so the conflict can come from this update. <c>true</c>: it is saved, and the caller goes on as after any
+    /// other write. <c>false</c>: it is not. <c>null</c>: the row could not be read within <see cref="MaxLandingRead"/>. Read as the application, the columns written
+    /// only, with nobody's token. Never throws. For the stage change and the filing-type change. <c>false</c> says what the row holds now, not that
+    /// the write was never stored.
+    /// </summary>
+    /// <param name="written">The columns as they were sent; <see cref="DBNull.Value"/> is an empty column.</param>
+    internal static async Task<bool?> HeldAfterConflictAsync(
+        Exception conflict, IGenericEntityService entities, string table, Guid id, IReadOnlyDictionary<string, object> written, TimeProvider clock, ILogger logger,
+        string logTag, string traceId)
+    {
+        bool held;
+        try
+        {
+            using var time = new CancellationTokenSource(MaxLandingRead, clock);
+            // The wait ends at the limit, also where the read itself does not end with its token.
+            var row = await entities.RetrieveAsync(table, id, [.. written.Keys], time.Token).WaitAsync(time.Token).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The row was not answered.");
+            held = written.All(w => Holds(row.GetAttributeValue<object>(w.Key), w.Value));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("{Tag} {Id}: whether the change is stored is not known, the row was not read ({ExceptionType}) (traceId={TraceId})",
+                logTag, id, ex.GetType().Name, traceId);
+            return null;
+        }
+
+        if (held)
+        {
+            logger.LogWarning("{Tag} {Id}: the write ended in a fault ({ExceptionType}) and the row holds what it gives | Code: {Code} (traceId={TraceId})",
+                logTag, id, conflict.GetType().Name, LandedAfterFaultCode, traceId);
+        }
+
+        return held;
+
+        // By meaning: a lookup as read carries a name that the one written does not have, and an empty text can be read as none.
+        static bool Holds(object? stored, object sent) => sent switch
+        {
+            DBNull => stored is null or "",
+            EntityReference reference => stored is EntityReference other && other.Id == reference.Id && other.LogicalName == reference.LogicalName,
+            OptionSetValue option => stored is OptionSetValue other && other.Value == option.Value,
+            string text => string.Equals(stored as string ?? string.Empty, text, StringComparison.Ordinal),
+            _ => sent.Equals(stored),
+        };
+    }
+
+    /// <summary>Whether <paramref name="failure"/> says that a write was refused: a version conflict, a taken key, or a fault that names the refused request.</summary>
+    internal static bool SaysRefused(Exception failure) =>
+        failure is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(failure)
+        || DataverseServiceClientImpl.IsAlternateKeyDuplicate(failure) || IpKeyFieldChange.TransactionRefused(failure);
+
+    /// <summary>In place of a refusal, where whether the write is stored could not be read. The refusal is not its cause: it would be answered as one.</summary>
+    internal static DataverseTransactionException NotKnownWhetherStored() =>
+        new("The write was refused, and whether it is stored could not be read.", failedRequestIndex: null, outcomeUnknown: true, inner: null);
+
+    /// <summary>The log code of a write that ended in a fault and is stored.</summary>
+    internal const string LandedAfterFaultCode = "ip_key_change.landed_after_fault";
+
     /// <summary>
     /// The open rows of <paramref name="jobType"/>, oldest first. A row that this application did not create and last modify, or that
     /// does not say when it was created, is listed as not trusted and without its content. For the follow-up only: it reads as the application.
@@ -308,9 +445,11 @@ public static class IpProcessingJobStore
     }
 
     /// <summary>
-    /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when
-    /// someone else changed it: nothing was written, or the row can't be used any more.
+    /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when the
+    /// row does not hold what was sent; who changed it is not said. A row that can't be used (see the class remarks) counts as one that does not.
     /// </summary>
+    /// <remarks>The Dataverse client sends a write once more by itself, so a version conflict can come from this write itself, where an earlier send of it was
+    /// stored. After a conflict the row is read once: with exactly the content and the status that were sent, it is stored. A fault of that read is thrown.</remarks>
     /// <param name="row">The row as read: its status is Pending.</param>
     /// <param name="status">Pending, Completed or Failed.</param>
     /// <exception cref="ArgumentException">The row is not open, the status is another one, or the job type is not one of this store. Nothing was asked or written.</exception>
@@ -331,7 +470,8 @@ public static class IpProcessingJobStore
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
-            return null;
+            var stored = (await ReadAsync(entities, jobType, row.Id, ct).ConfigureAwait(false)).Row;
+            return stored is not null && stored.Status == status && string.Equals(stored.Content, content, StringComparison.Ordinal) ? stored : null;
         }
 
         return (await ReadAsync(entities, jobType, row.Id, ct).ConfigureAwait(false)).Row;

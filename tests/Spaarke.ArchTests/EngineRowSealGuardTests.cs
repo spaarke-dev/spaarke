@@ -38,7 +38,11 @@ public sealed class EngineRowSealGuardTests
     private const string Bff = "Sprk.Bff.Api.";
     private const string Rules = Bff + "Services.Rules.";
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
     private static readonly Lazy<IReadOnlyList<Use>> BffUses = new(() => UsesIn(BffTypes.Value));
 
     /// <summary>Sealed columns that other tables or features also have: looked for in the rules engine's namespace only.</summary>
@@ -56,6 +60,7 @@ public sealed class EngineRowSealGuardTests
         Rules + "Execution.Outcomes.Events.EngineTaskOrigin.RefusalAsync",
         Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.Verified",
         Rules + "Evaluation.EvaluateActionJobHandler.EngineActionRefusalAsync",
+        Rules + "Sweeps.RenewalCheck.RenewalTaskSealCheck.Ask", // task 405l
     ];
 
     /// <summary>Task 500b: a docket candidate's own check. The row has the engine's origin and seal and no rule stamp, so it is never a <see cref="VerifiedEngineRow"/>.</summary>
@@ -110,6 +115,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Store.RuleStore..cctor"] = "another table: a release row",
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader.ReadAsync"] = "another table: IP's renewal row",
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader..cctor"] = "another table: IP's renewal row",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader.ReadForCheckAsync"] = "another table: IP's renewal row (task 405l: its rule and office zone)",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.MayConcern"] = "refuses only: a row the check refused keeps a second Task from being created, and is never the period's Task",
         [Rules + "Execution.Core.RenewalPeriodTaskGuard.Names"] = "display only: the id of a row the check refused is shown as a look-alike; the Task is created",
         [Rules + "Execution.Core.SourceActionNow.Of"] = "display and refusal only (task 405ag): EvaluateActionJobHandler.ActionRightOfAsync checked the Action and found no right to trust; an emptied right is told from one that is not verified, and neither gives a right",
@@ -186,6 +192,15 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Recalculation.RecalculationService.PlannedDates"] = "names the columns of the dates a plan gives; reads no row",
         [Rules + "Sweeps.Miss.MissQuery.Page"] = "a query's filter; MissDecision.Decide verifies every row it answers",
         [Rules + "Sweeps.Reminder.ReminderQuery.Open"] = "a query's filter; ReminderPlanner.BasisOfAsync verifies every row it answers",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.TasksOf"] = "a query's filter; RenewalCheckReader.TaskOf asks the check about every row it answers",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.NamedRight"] = "groups a page's rows by the right each names; RenewalCheckReader.TaskOf asks the check about every one, and the right of one that is not verified comes from its run",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.ActionsOf"] = "a query's filter; the ids of its Actions lead to runs, which are judged by the run's own trust, and RenewalCheckReader.PageActionsAsync asks the check about every row of a page before it counts as a completion Action",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.WithoutClaimAsync"] = "names a reason only: a claim row the check refused is said to be there and not verified; ClaimsIn asked the check about every row before",
+        [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.HoldersAsync"] = "a query's filter by the period's own key; WithoutActionAsync asks the check about every row it answers",
+        [Rules + "Sweeps.RenewalCheck.Findings.RenewalFindingTasks.RightTask.NoTaskAsync"] = "writes: the body of a new row, which is no engine row and has no seal (task 405m)",
+        [Rules + "Sweeps.RenewalCheck.Findings.RenewalFindingTasks.RightTask.AfterCreateAsync"] = "names the column the after-create step is about (task 405m); RightTask.TaskOf asked who made the row, and of which right it is, before",
+        ["Sprk.Bff.Api.Services.Workspace.TodoGenerationService.QueryAssignedTasksAsync"] =
+            "a query's filter, narrows only (task 405m): leaves out the events that hold the mark of the renewal check's own Task, which is no engine row; such an event gets no To Do",
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
@@ -291,6 +306,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync", Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine",
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", CandidateCheck,
             Rules + "Execution.Intake.CandidateRow.HasOnlyTheType", // task 500b: one of three signs that a row with a candidate's type is an ordinary event
+            Rules + "Sweeps.RenewalCheck.RenewalTaskSealCheck.Ask", // task 405l: a seal that does not match is told from no seal
         ],
 
         // The column's own name.
@@ -384,6 +400,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Recalculation.RecalculationService.ReadTasksAsync",
             Rules + "Recalculation.RollbackService.HeldChangesOfRunAsync",
             Rules + "Sweeps.Miss.MissQuery..cctor",
+            Rules + "Sweeps.RenewalCheck.RenewalTaskSealCheck..cctor", // task 405l: the columns the renewal check reads a Task with
             Rules + "Sweeps.Reminder.ReminderQuery..cctor", // task 412: read as the miss sweep's rows
         ],
         [ReadLists[2]] =
@@ -413,8 +430,34 @@ public sealed class EngineRowSealGuardTests
     private static bool Names(Use use) =>
         use.Text is { } text
             ? EngineRowSeal.SealedColumns.Append(EngineEventColumns.EngineSeal).Any(column =>
-                HoldsColumn(text, column) && (!SharedColumns.Contains(column) || !use.Method.StartsWith(Bff, StringComparison.Ordinal) || use.Method.StartsWith(Rules, StringComparison.Ordinal)))
+                HoldsColumn(text, column) && (!SharedColumns.Contains(column) || !IsOtherFeature(use.Method)))
             : OlderQuestions.Contains(use.Member);
+
+    /// <summary>Code of the BFF outside the rules engine's namespace, or of the library <c>Spaarke.Rules.Data</c>, whose tables are not the engine's.</summary>
+    private static bool IsOtherFeature(string method) =>
+        (method.StartsWith(Bff, StringComparison.Ordinal) && !method.StartsWith(Rules, StringComparison.Ordinal))
+        || method.StartsWith(RulesDataLibrary.Name + ".", StringComparison.Ordinal);
+
+    [Fact(DisplayName = "405h controls: in the library Spaarke.Rules.Data a column only the engine uses fires; one that other tables have too does not, as in a BFF feature")]
+    public void TheLibrary_IsHeldToTheEnginesOwnColumns()
+    {
+        static IReadOnlyList<string> Of(string method, string column) => NamersWithoutAsking([new Use(method, column, null)]);
+        const string InLibrary = RulesDataLibrary.Name + ".NewReader.ReadAsync";
+
+        Assert.All(EngineRowSeal.SealedColumns.Append(EngineEventColumns.EngineSeal).Except(SharedColumns), column => Assert.Equal([InLibrary], Of(InLibrary, column)));
+        Assert.All(SharedColumns, column =>
+        {
+            Assert.Empty(Of(InLibrary, column));
+            Assert.Empty(Of(Bff + "Services.Ip.NewReader.ReadAsync", column));
+            Assert.Single(Of(Rules + "NewReader.ReadAsync", column));
+        });
+    }
+
+    [Fact(DisplayName = "414c control: the library Spaarke.Rules.Data does not name the table the shared columns are sealed on")]
+    public void TheLibrary_DoesNotNameTheEventTable() =>
+        Assert.False(RulesDataLibrarySurfaceGuardTests.Tables.Contains("sprk_event"),
+            "Spaarke.Rules.Data now names sprk_event. The shared columns (SharedColumns) are then looked for in the library as well (IsOtherFeature), " +
+            "and the change needs a review by uac-r2.");
 
     /// <summary>The column as a name of its own: alone, as a bind, or inside a query's text; in any case.</summary>
     private static bool HoldsColumn(string text, string column) =>

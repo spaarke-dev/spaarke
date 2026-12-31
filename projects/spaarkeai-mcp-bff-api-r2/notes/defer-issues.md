@@ -19,6 +19,7 @@
 ## From task 005 (2026-11-25)
 
 ### D-005-1: Runs left "Running" after a restart or failed final write
+- **Status at close**: DONE; #3178 closed 2026-12-30 (`PlaybookRunLimits.StaleRunningAfter`).
 - **GitHub issue**: https://github.com/spaarke-dev/spaarke/issues/3178
 - Staleness limit after which a stored Running run reads as failed; decide in task 030 / FR-14.
 
@@ -170,11 +171,13 @@
 GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 
 ### D-024-1: the playbook list routes answer 500, not the AI kill switch's 503, when AI is disabled (pre-existing)
+- **GitHub issue**: #3208 (open)
 - **Title**: `GET /api/ai/playbooks and /public answer 500 "Failed to list playbooks" when the AI feature is switched off`
 - **Body**: With AI disabled, `NullPlaybookService.ListUserPlaybooksAsync` / `ListPublicPlaybooksAsync` throw `FeatureDisabledException`. The two list handlers' catch-all (now `PlaybookEndpoints.ListPlaybooksForCallerAsync` → `Failed`, unchanged bytes by design in task 024) turn it into a 500, where `GET /api/ai/chat/playbooks` (`ChatEndpoints.cs` ~:1867) answers the kill switch's 503 (`ex.AsFeatureDisabled503()`). Failure scenario: an environment with AI switched off shows "Failed to list playbooks" (an error to retry) instead of "AI is disabled"; `spaarke_list_playbooks` relays it as `playbook.list-failed` / 500 "try again shortly". Fix: add a `Disabled` outcome (503, the feature-disabled code) to `PlaybookListResult`, map it in the REST handlers (a REST contract change; update `PlaybookListRoutesFrozenBytesTests`) and in the tool.
 - **Labels**: project label spaarkeai-mcp-bff-api-r2; Type=Bug.
 
 ### D-024-2: the chat playbook picker keeps its own copy of the owned+public list rules (pre-existing duplication)
+- **GitHub issue**: #3209 (open)
 - **Title**: `GET /api/ai/chat/playbooks re-implements the owned/public playbook list instead of PlaybookEndpoints.ListPlaybooksForCallerAsync`
 - **Body**: `ChatEndpoints.cs` ~:1830-:1900 resolves the owner (`ResolveCallerSystemUserIdAsync`), lists owned then public at page size 50 and de-duplicates by id — the same rules task 024 made one method for (and the MCP tool's union). It differs: on an unresolvable systemuser it lists public only, on an owned-list fault it continues with public only, and it answers the kill switch 503. Failure scenario: a future change to the owner or fail-closed rule in the shared method (e.g. D-024-1) silently misses the picker. Fix: call the shared method twice (owned, public) and keep only the picker's own union and 503 mapping.
 - **Labels**: project label spaarkeai-mcp-bff-api-r2; Type=Task (tech debt).
@@ -196,7 +199,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Labels**: project label spaarkeai-mcp-bff-api-r2; Type=Bug.
 
 ## D-027-2 — empty record page past the end leaked the total count (FIXED in 027) → #3218
-- **Status**: fixed in scope (RecordSearchAuthorizationFilter sets TotalCount = 0 on an empty page); the issue tracks the regression test `tests/integration/regression/Ai/Issue3218_RecordSearchEmptyPageCountLeakTests.cs`.
+- **Status**: fixed in scope (RecordSearchAuthorizationFilter sets TotalCount = 0 on an empty page); the issue tracks the regression test `tests/integration/regression/Ai/Issue3218_RecordSearchEmptyPageCountLeakTests.cs`. **CLOSED 2026-12-06.**
 
 ## D-027-3 — `useRecordSearch.ts:182` `hasMore` can never be true → #3219
 - **Status**: deferred (client, not this project's surface). Since uac-r2 task 077 `TotalCount` is the page's row count, so `hasMore = totalCount > results.length` is always false and `loadMore` never loads. Found by the 027 pass-2 review.
@@ -229,7 +232,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Labels**: compose; Type=Bug. Owner: the active Compose project (r7) / uac-r2 for the ADR-052 position.
 
 ## D-034-1 — measure whether real Daily Briefings exceed the tool's 27 s budget (FR-14 start/status not used) → #3226
-- **Status**: deferred (needs a dev deploy: tasks 039/043).
+- **Status**: deferred (needs a dev deploy: tasks 039/043). **CLOSED 2026-12-06:** measured within budget (p95 16.1 s in 042; 5.3 s on 2026-12-05) under D-042-briefing-bound.
 - **Draft issue** — title: `spaarke_get_briefing: measure briefing generation time; add FR-14 start/status if it exceeds 27 s`.
   Body: the tool enforces `McpLongRunning.Budget - 3 s` and answers `briefing.timeout` (504). The render is one synchronous composite call with no
   run record to poll, so FR-14's start/status pair was not built. At the dev deploy, record p50/p95 of `/render` for real users; if p95 is near
@@ -274,6 +277,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
   message can name a Binding row or a configuration key. ADR-019: fixed text, exception logged. The `/email` leg has the same shape. Fix: fixed detail text with a stable code. Labels: spaarkeai-mcp-bff-api-r2; Type=Bug.
 
 ## D-034-7 — `BriefingNavigationHandler.openUrl` is not called by `DailyBriefingApp`
+- **GitHub issue**: #5012 (open)
 - **Status**: noted (task 010's seam declares it for the widget; the widget maps it to the host's open-link, but no component action uses it yet, so external links in a briefing are plain text). Wire it when a link affordance is added.
 ## D-031-1 — the retry-key lock is get-then-set, so two same-key calls can both create (spaarke_start_analysis; IdempotencyFilter has the same window) → #3231
 - **Status**: deferred (draft issue for the main session to file). Found while writing task 031.
@@ -315,6 +319,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
   existing ones stay). Labels: spaarkeai-mcp-bff-api-r2; Type=Task.
 
 ## D-035-2 — do Copilot Chat and Cowork send the tool call's arguments (`ui/notifications/tool-input`) to the widget? (verify at deploy 039 / E2E 043)
+- **Status at close**: DONE; #3235 closed 2026-12-30 (both hosts send it, `notes/e2e-dev.md`).
 - **Status**: deferred, filed as #3235 (a check, not a defect). The widget's heading ("Search results for <query>") and "Load more" need `McpHostConnection.toolInput`.
 - **Title**: `Verify Copilot hosts deliver tool-input to the search results widget`
 - **Body**:
@@ -358,7 +363,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 
 ## D-037-3 — `FinalizeAnalysisAsync` swallows its own failures (found 2026-11-27, task 037 review)
 
-- **Status**: filed as #3303 (https://github.com/spaarke-dev/spaarke/issues/3303).
+- **Status**: filed as #3303 (https://github.com/spaarke-dev/spaarke/issues/3303). **CLOSED 2026-12-06:** resolved by PR #3767 (finalize returns bool, writes OptionSetValue + completedon, logs a failure with an outcome code). Residual by design: no retry.
 - **Failure**: the write succeeds and the finalize fails. The analysis then stays `statuscode` 1 with content: the Console shows it as still in progress, while the results tool shows the content as available.
 - **Fix**: a Try variant with an outcome code; consider one retry.
 
@@ -406,7 +411,7 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Failure:** two deliveries of one Service Bus message (or two scheduled-job instances) reading within one round trip both run the handler.
 - **Fix:** use the atomic `ITenantCache.TrySetIfAbsentAsync` (#3231) or the same transaction on the job store; overlap regression test. Outside 040 (job processing).
 
-## D-040-2 — Email tools follow only the direct sprk_matter lookup, not sprk_related{type} → #3533 — **OWNER DECISION NEEDED (2026-12-02)**: the product has no single "matter's documents" definition (matter form, external grid, workspace and summary use direct `sprk_matter` only; `RecordFamilyEdges`/`SecureChildLineage` treat every `DocumentLinkFields` link as filing). Listing related-only documents with the app identity after a matter-level Read would name documents governed by another, secure matter. Options: A `RecordFamilyReader.ReadChildrenAsync` as the caller (primary-parent only); B direct OR related, read as the caller / per-row Read; C keep direct only (by design, parity with the matter form). #3206 fixed separately on `work/spaarkeai-mcp-bff-api-r2-3206` (a828a2e8df).
+## D-040-2 — Email tools follow only the direct sprk_matter lookup, not sprk_related{type} → #3533 — **CLOSED BY DESIGN: owner chose C (2026-12-02, "for #3533 the direct link is fine")**. The email tools keep the direct `sprk_matter` link only, the same set the matter form shows; no access change. Background: the product has no single "matter's documents" definition (matter form, external grid, workspace and summary use direct `sprk_matter` only; `RecordFamilyEdges`/`SecureChildLineage` treat every `DocumentLinkFields` link as filing). Listing related-only documents with the app identity after a matter-level Read would name documents governed by another, secure matter. Options: A `RecordFamilyReader.ReadChildrenAsync` as the caller (primary-parent only); B direct OR related, read as the caller / per-row Read; C keep direct only (by design, parity with the matter form). #3206 fixed separately on `work/spaarkeai-mcp-bff-api-r2-3206` (a828a2e8df).
 - **Found:** 2026-12-02, uac-r2 access review of task 040.
 - **Where:** compose suggestions (`GetDocumentsByMatterAsync`) and the send's same-matter check (`GetDocumentAsync` → `DocumentEntity.MatterId`).
 - **Failure:** a document linked to the matter only through `sprk_relatedmatter` cannot be suggested or attached (refused, fail closed; nothing leaks).
@@ -422,3 +427,102 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Where:** `Api/Filters/IdempotencyFilter.cs` (lock take via `ITenantCache.TrySetIfAbsentAsync`, #3231).
 - **Failure:** retries of that REST request answer 409 until the lock expires. No duplicate run.
 - **Fix:** best-effort `RemoveIfValueAsync` with the call's own token on a faulted take, as `McpIdempotency` now does; regression test.
+
+## D-041-1 — Dev playbook "Quick Document Review" fails at its first node: AI node has no Action → #3614
+- **Found:** 2026-12-03, routing-eval run C (task 041), K2/K4/K5/K8.
+- **Where:** dev data. Playbook `e62f30c6-4aea-f011-8406-7ced8d1dc988`, node "AI Analysis" `9af6906e-ad18-f111-8343-7c1e520aa4df` (AIAnalysis, no Action FK). `PlaybookOrchestrationService` builds a synthetic action, and the AI executor's Validate fails.
+- **Failure:** every run fails in 1–2 s with `playbook.run-failed`; the Console's runs would fail the same way.
+- **Fix:** set the node's Action, or retire the playbook in dev; check the other listed playbooks for AI nodes with no Action; optionally refuse it when a playbook is saved.
+
+## D-041-2 — spaarke_get_playbook_run gives no failure category → #3615
+- **Found:** 2026-12-03, routing-eval run C (L2/L4/L5/L8).
+- **Gap:** a failed run says only "failed"; a configuration fault looks retryable.
+- **Fix:** persist and return a non-sensitive per-node failure category (from `NodeErrorCodes`), never raw error text (NFR-07); the description tells the model to offer a retry only for transient failures.
+
+## D-042-1 — spaarke_search_documents over the 5 s search bound → #3714
+- **Found:** 2026-12-05, task 042 (dev logs since 2026-12-02).
+- **Failure:** p95 15,902 ms (n=7), about 300 ms per hit; every call with 20 or more hits is over 5 s. All calls predate #3679 (batched detail reads, live on dev in `82100e5dfb`).
+- **Fix:** time it on `82100e5dfb` or later at 20 and 50 hits. If it is still over 5 s, remove the remaining per-hit cost.
+- **CLOSED 2026-12-06:** 1.2–4.9 s over two samples on candidate 64 (#3730/#3731 + #3679).
+
+## D-042-2 — spaarke_get_briefing over the 3 s read bound → #3715
+- **Found:** 2026-12-05, task 042.
+- **Failure:** p95 16,138 ms (n=6). Every call took 3.3 s or more, because the briefing is AI-narrated over about 150 rows.
+- **Fix:** owner decision. Re-class it (start + status, or a cached narration), give the briefing its own NFR-01 bound, or cut the narration cost.
+- **Resolved 2026-12-05:** the briefing gets its own bound, p95 ≤ 20 s (decisions.md D-042-briefing-bound). #3715 closed.
+
+## D-042-3 — spaarke_run_playbook start over the 5 s start bound → #3716
+- **Breakdown + review (2026-12-05):** ~0.3 s of 6.5 s is r2 runner work. uac-r2's Fable review found three issues, none fail-open:
+  - #3730 (uac-r2): sequential per-document access reads, plus unused teams/roles reads. About −1.5 s.
+  - #3731 (AI platform / record creation): the playbook loads twice, the N:N reads run in sequence, the create decision is asked twice. About −1 s.
+  - #3732: the external flag is cached 10 min (owner decision).
+  uac-r2 asks the owner which to fix.
+- **Found:** 2026-12-05, task 042.
+- **Failure:** 6,259 and 6,541 ms (n=2) to start a detached run.
+- **Fix:** find what the start awaits before returning. Move anything the start answer does not need onto the run's own path, then re-time it.
+- **2026-12-06:** warm 2.9–3.1 s (met); the first start after idle is still ~6.6 s (two samples). Issue narrowed to that cost; breakdown waits on #3752.
+
+## D-042-4 — Some MCP tool calls leave no App Insights telemetry → #3752
+- **Found:** routing-eval run C, finding F4 (2026-12-03). Reproduced 2026-12-05 on dev `4890f7f3fb`.
+- **Failure:** 7 `spaarke_search_documents` calls (22:05–22:11Z, one instance) all returned 200. Only one left a `requests` row and a trace (22:05:22Z, 1,950 ms). The other six left nothing, while the instance's other telemetry kept arriving and every row has `itemCount` 1. Latency figures from App Insights therefore undercount, and the server-side timing for #3714 can't be measured.
+- **Fix:** find where these items are dropped (the end of the SSE response, the channel or processor, or sampling). Done when N calls give N request rows and N `MCP tool … completed` lines.
+- **Root cause (2026-12-06):** the Azure Monitor distro's default rate-limited sampler (5 traces/s) plus trace-based log sampling. `Program.cs:36` calls `UseAzureMonitor()` with no options. The recorded call carries `microsoft.sample_rate = 14.29` (1 in 7). Background `GetToken` and `Organization.svc` traffic, about 12/s each, uses up the budget. This is not r2 code. **Closed as a duplicate of #2158** (root cause posted there). The background traffic is filed as #3801. Dev fix without code (owner decision, STATUS-REPORT A16): `OTEL_TRACES_SAMPLER=microsoft.fixed_percentage`, `OTEL_TRACES_SAMPLER_ARG=1.0`.
+
+## D-039-1 — Playbook run results are never saved → #3757
+- **Found:** 2026-12-05, task 039 live checks on dev `4890f7f3fb`. All six Copilot playbook-run analyses are still Draft with no working document, so `spaarke_get_playbook_run_results` always says "could not be saved".
+- **Causes:**
+  - (1) `WorkingDocumentService.FinalizeAnalysisAsync` writes `statuscode` as an int, so Dataverse throws `InvalidCastException`; the error is swallowed, and no analysis has ever reached status 2 (shared code, since 2025-12).
+  - (2) `NodeRunResultCollector` ignores a non-streaming completion node's `TextContent`.
+- **Fix:** write an `OptionSetValue` and report the failure; fall back to the last node's text (owner approval, because it changes what the Console shows); don't finalize an empty run. A regression test goes under `tests/integration/regression/`.
+- **PR #3767** (2026-12-05; branch `work/spaarkeai-mcp-bff-api-r2-3757`, worktree C:wt3757; commits 08151608d5 + 3c3bf89c35). The owner said "Fix all three here". Finalize writes `sprk_analysisstatus`=Completed + `sprk_completedon` (statuscode 2 was Closed/Inactive). One write-then-finalize rule covers the node and tool branches. Every AI output is concatenated. The reader decides by status + completedon. Zip +1,607 B; 99 + 2,644 + 3,011 tests pass; one adversarial review, every F-class item fixed.
+
+## D-039-2 — Attachment classification may write choice columns as int/string through the SDK path → #3761
+- **Found:** 2026-12-05, while fixing #3757 (same bug class), by reading the code; not seen at runtime.
+- **Suspect:** `AttachmentClassificationJobHandler.cs:~565` (`sprk_invoicereviewstatus`, int) and `:~535` (`sprk_classification`, string) go through `UpdateDocumentFieldsAsync`, which puts values straight onto an SDK `Entity`.
+- **Fix if confirmed:** use `OptionSetValue`, and consider a guard in `UpdateDocumentFieldsAsync`. Not r2's code; filed for its owner.
+
+## D-3615-1 — A playbook run cancelled mid-node is stored as Failed → #3816
+- **Found:** 2026-12-06, the adversarial review of the #3615/#3178 branch. Pre-existing on master.
+- **Failure:** a REST cancel while a node runs stores `playbook_node_failed:CANCELLED` and status Failed (not Cancelled); with #3615 it also reads "transient".
+- **Fix:** store a user-requested cancel as Cancelled; a regression test that reads Cancelled through REST and MCP.
+- **Status:** filed as #3816 (https://github.com/spaarke-dev/spaarke/issues/3816).
+
+## D-2158-1 — 4 BFF ActivitySources are never registered, so their spans are never recorded → #3824
+- **Found:** 2026-12-06, while building the request-first sampler (#2158/#3801). Pre-existing on master 6fe1bc196d.
+- **Failure:** `TelemetryModule` registers only Ai, Rag, Finance and Insight Widgets. Communication, Document, `Services.Ai.Chat` (chat-tool spans) and JobStatus produce no spans.
+- **Fix:** register the four by their name constants; add a guard test that every declared `ActivitySource` is registered. Check background-root volume (JobStatus) before enabling.
+- **Status:** filed as #3824 (https://github.com/spaarke-dev/spaarke/issues/3824). Not in the sampler PR (different change).
+
+## D-2158-2 — No daily ingestion cap in the monitoring Bicep module → #3833
+- **Found:** 2026-12-06, sizing the owner-requested daily cap. The dev workspace was capped by hand (4 GB/day); `infrastructure/bicep/modules/monitoring.bicep` sets retention but no `dailyQuotaGb`, so every other environment is uncapped.
+- **Owner:** customer-provisioning-orchestration-r1 (its stacks). Not edited here.
+- **Status:** filed as #3833 (https://github.com/spaarke-dev/spaarke/issues/3833).
+
+## F5 — A stalled TL;DR model call uses up the whole Daily Briefing render → #4063
+- **Found:** routing run D, B2 (2026-12-08 05:29Z): `spaarke_get_briefing` answered `briefing.timeout` at 27.0 s. Reviewed 2026-12-10.
+- **Evidence (App Insights, dev, 2026-12-02..10):** 20 calls, 19 ok (p50 4.3 s, max 17.5 s), 1 timeout. In the timeout, collect took 15.5 s (first Dataverse query 8.5 s cold) and the single TL;DR call to gpt-4o-mini hung 11.5 s until the budget cut it. That call took 0.8–1.9 s in all 19 other calls.
+- **Cause:** `DailyBriefingNarrator.CallLlmStructuredAsync` had no limit of its own, so a stalled answer waited for the SDK network timeout (minutes).
+- **Fix (in scope):** each TL;DR attempt is limited to 6 s and tried once more; both stalled → `TimeoutException` → the route's existing 500 / the tool's `briefing.failed`. Caller cancellation unchanged. Regression: `tests/integration/regression/Issue4063_BriefingTldrAttemptTimeoutTests.cs`. Branch `fix/mcp-r2-briefing-tldr-attempt-timeout`.
+- **Known limit (not fixed):** the cold first Dataverse query after idle (4–10 s) is why first briefings take 13–17 s. Dataverse-side.
+- **Status:** filed as #4063 (https://github.com/spaarke-dev/spaarke/issues/4063). Fix PR #4070 merged 2026-12-12 (5e8b51e2ac, owner go); live on dev in candidate 81 (e919ae9070, 2026-12-13 03:31:55Z).
+- **Re-measure on candidate 81 (2026-12-13 03:52–03:55Z, owner go):** five Copilot Chat prompts, new chat each, gave 7 `spaarke_get_briefing` calls (Copilot called twice on two prompts). All `ok`, 113 rows, widget shown. Tool latency: 13.1 s for the first call after the restart (cold, as before), then 2.4–3.1 s (6 calls). TL;DR model call 0.9–1.8 s in every call; no retry, no timeout, no warning. The stall path itself did not occur live, so it stays proved by the regression test. Closed #4063.
+
+## D-039-2 — Copilot says a run's results are missing while the card shows them → #4894
+- **Found:** 2026-12-29, browser checks on dev build 110. `spaarke_get_playbook_run` tells the model only state and node counts; the results reach the card through the app-only results tool, and nothing tells the model so.
+- **Fix proposed:** one sentence in the completed status text; no result content to the model (NFR-07).
+- **Status:** filed as #4894 (https://github.com/spaarke-dev/spaarke/issues/4894); fix merged in PR #4917 (ef73b87d09); Chat check on build 112 FAILED (2026-12-30), issue reopened; second fix merged in PR #4959 (a743357419); Chat check on build 113 FAILED: Copilot refuses to answer for completed runs (regression from #4959); third fix merged in PR #4971 (8917bd47e0); check on build 114 PARTIAL: no refusal, points to the card, but still says the output was not in the API response; accepted by the owner 2026-12-30, issue closed.
+
+## D-090-1: `BriefingService` and `GET /api/workspace/briefing` have no client caller → #5011
+- **Status**: open. Found at project close (spec open item). Retire them after a telemetry check in every environment.
+
+## State at project close (2026-12-30)
+Every entry above has a GitHub issue, or says that it was fixed in scope (D-021-1, D-026-2). GitHub holds the current state; this file is not updated after the close.
+
+## D-090-2: a failure to save outbound attachments as documents gives the user no warning (pre-existing) → #5013
+## D-090-3: shared event, playbook, briefing and filter code logs whole exceptions → #5014
+- D-036-2 (#3320) decided at the close: the interface stays; `StubEventsCapability` is its test double. Closed.
+
+## After the close review: #5051 (reopened work, owner "Yes fix it first", 2026-12-30)
+- #5051: playbooks with an AI analysis node always failed from Copilot and REST execute; fixed in scope (decision D-5051-run-document).
+## D-5051-1: other analysis paths analyse the "could not be read" sentence as the document (pre-existing) → #5064
+## D-5051-2: Deliver To Index with source `content` always fails without a document (pre-existing; no dev playbook uses it) → #5070

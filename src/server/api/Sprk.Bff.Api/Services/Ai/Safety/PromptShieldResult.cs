@@ -31,7 +31,8 @@ public sealed record PromptShieldResult(
 {
     /// <summary>
     /// True when the Content Safety service did NOT complete the scan (429 / 5xx / timeout /
-    /// network / auth / parse failure) and the request proceeded to the LLM unshielded.
+    /// network / auth / parse failure) or did not accept the text in full (<see cref="InputNotAccepted"/>). The caller decides
+    /// whether the request goes on.
     /// Distinguishes fail-open from a genuinely safe scan for the shield-coverage counter
     /// (<c>ai.safety.shield_evaluations</c>, AI-ARCHITECTURE assessment rec 2a) — both have
     /// <see cref="IsBlocked"/> = false.
@@ -47,7 +48,13 @@ public sealed record PromptShieldResult(
     public bool AuthRefused { get; init; }
 
     /// <summary>
-    /// Convenience factory: safe result (not blocked).
+    /// True when the cause lies in the text and not in the service. Always implies <see cref="FailedOpen"/>. Kept distinct because the
+    /// same text ends the same way again.
+    /// </summary>
+    public bool InputNotAccepted { get; init; }
+
+    /// <summary>
+    /// Convenience factory: safe result (not blocked). Only when every part of the text was answered.
     /// </summary>
     public static PromptShieldResult Safe(double latencyMs) =>
         new(false, PromptShieldBlockReason.None, null, [], latencyMs);
@@ -65,6 +72,10 @@ public sealed record PromptShieldResult(
     /// </summary>
     public static PromptShieldResult FailOpenAuthRefused(double latencyMs) =>
         new(false, PromptShieldBlockReason.None, null, [], latencyMs) { FailedOpen = true, AuthRefused = true };
+
+    /// <summary>Fail-open result when the text was not accepted. Callers MUST log a warning first.</summary>
+    public static PromptShieldResult FailOpenInputNotAccepted(double latencyMs) =>
+        new(false, PromptShieldBlockReason.None, null, [], latencyMs) { FailedOpen = true, InputNotAccepted = true };
 }
 
 /// <summary>

@@ -517,7 +517,7 @@ public sealed class RecordPrefillJobHandlerTests
     }
 
     [Fact]
-    public async Task Process_WhenAnotherDeliveryHoldsTheDraftsLock_CompletesWithoutRunning()
+    public async Task Process_WhenAnotherDeliveryHoldsTheDraftsLock_IsRetriedWithoutRunning()
     {
         var draft = await _h.CreateDraftAsync();
         var job = await _h.QueuedJobAsync(draft);
@@ -526,7 +526,7 @@ public sealed class RecordPrefillJobHandlerTests
 
         var outcome = await _h.Handler().ProcessAsync(job, CancellationToken.None);
 
-        outcome.Status.Should().Be(JobStatus.Completed);
+        outcome.Status.Should().Be(JobStatus.Failed, "#4300: a held lock does not prove the draft is filled, so the job is delivered again");
         _h.AiCallCount.Should().Be(0);
     }
 

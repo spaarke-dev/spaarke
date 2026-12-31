@@ -452,6 +452,86 @@ internal class RenewalInputsReader
     }
 
     /// <summary>
+    /// The inputs of a check pass (task 405o) before it is planned: <paramref name="facts"/> as the pass read them, with the right's renewal rows, read for this call. The rows are read here, so the
+    /// job compares fingerprints and reads no renewal row itself. A read that faults is thrown.
+    /// </summary>
+    /// <param name="facts">The right's facts, as the pass read them.</param>
+    /// <param name="releaseContentHash">The content hash of the release the pass runs under.</param>
+    /// <param name="actionTypeCode">The Action's type code.</param>
+    /// <param name="actionBaseDate">The Action's base date.</param>
+    /// <param name="rightId">The Action's right.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    internal async Task<RenewalInputsRead> ReadWithFactsAsync(
+        Facts.FactSnapshot facts, string releaseContentHash, string actionTypeCode, LocalDate actionBaseDate, Guid rightId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return new RenewalInputsRead(
+            actionTypeCode, actionBaseDate, rightId, releaseContentHash, facts.Facts, await IpRenewalRowReader.ReadRightAsync(_entities, rightId, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// What <paramref name="release"/> expects of every slot of the right now, for a caller that has no Action (task 405l): the planner of every other renewal plan
+    /// (<see cref="ExpectedRenewal.For"/>), the right's facts, read for this call, and the fingerprint every other plan's inputs get. No Action recorded the date a
+    /// period is counted from, so the fingerprint has no recorded date. Nothing is written, and the renewal switch is not asked.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="PlanOwnPeriodAsync"/> plans one period a right already has, and <see cref="ReadAsync"/> reads for the
+    /// Action of a run. (2) Extension: the first leaves the period's own row out of the history and the second needs an Action; this one shares their reads, checks and
+    /// fingerprint. (3) Cost of doing nothing: the daily check would need its own reader of the same inputs.
+    /// </remarks>
+    /// <param name="rightId">The right.</param>
+    /// <param name="rows">The right's trusted renewal rows, read before this call (<see cref="IpRenewalRowReader.ReadForCheckAsync"/>).</param>
+    /// <param name="release">The release to ask, one for a whole pass.</param>
+    /// <param name="caller">The background run to read the facts as; a user is refused.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <exception cref="InvalidOperationException">The caller is no background run. Any fault of the fact read is thrown too.</exception>
+    internal async Task<RenewalRightPlan> PlanRightAsync(
+        Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows, CompiledRuleIndex release, FactCaller caller, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(release);
+        ArgumentNullException.ThrowIfNull(caller);
+        if (caller.Kind != FactCallerKind.BackgroundSystem)
+            throw new InvalidOperationException("The facts of a right's renewal are read as a background run.");
+
+        var now = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        var resolved = await _services.GetRequiredService<IFactResolver>()
+            .ResolveAsync(new FactRequest { RightId = rightId, AsOf = now, Caller = caller }, ct).ConfigureAwait(false);
+        if (resolved.Snapshot is not { } snapshot)
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.FactsNotFound);
+        if (snapshot.Source != FactSource.Ip)
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.FactsNotLive);
+
+        var read = new RenewalInputsRead(string.Empty, default, rightId, release.Key.ContentHash, snapshot.Facts, rows);
+        if (read.UnavailableFacts.Contains("links", StringComparer.Ordinal))
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.LinksPending);
+        // A history that cannot be relied on is in no fact, so there is nothing to compare the rows with: the facts say so themselves.
+        if (!read.UnavailableFacts.Contains("renewal", StringComparer.Ordinal) && !Agrees(snapshot.Facts, rightId, rows))
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.RowsDiffer);
+
+        var context = new ProjectionContext
+        {
+            Facts = snapshot.Facts,
+            Rules = release.Content.Rules,
+            Calendars = release.Content.Calendars,
+            Parameters = release.Content.Parameters,
+            Catalog = release.Content.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = release.Content.ReleaseId },
+            AsOf = now.InUtc().Date,
+            CalendarKnownAt = now,
+        };
+        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
+        {
+            AskedWith = context,
+        };
+
+        string? FingerprintNow(ExpectedRenewalResult slot) =>
+            slot is { Slot: { } name, Period: { } period } && UnknownNeighbours(read, period) is null
+                ? FingerprintOf(name, period, recordedFact: null, read, RenewalInputsFingerprint.PlannerNumber).Value
+                : null;
+    }
+
+    /// <summary>
     /// The slot of each rule of the release in force, by rule key, read now (task 405ap): it tells a rule of another slot from one that is in no slot any more. Empty when no
     /// release is in force.
     /// </summary>
@@ -485,8 +565,10 @@ internal class RenewalInputsReader
 
     /// <summary>Whether the last step of <paramref name="rule"/>'s cycle, its roll, names a calendar.</summary>
     private static bool NamesACalendar(IReadOnlyList<CompiledRule> rules, PlanRuleReference rule) =>
-        rules.Single(r => r.Document.Version == rule.Version && string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal))
-            .Document.Cycle is { Roll: { Mode: not ParametersCycleRollMode.None, Calendar.Length: > 0 } };
+        NamesACalendar(rules.Single(r => r.Document.Version == rule.Version && string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal)));
+
+    /// <summary>The same of the rule itself (the daily check, task 405l): only the period of such a rule has an office zone.</summary>
+    internal static bool NamesACalendar(CompiledRule rule) => rule.Document.Cycle is { Roll: { Mode: not ParametersCycleRollMode.None, Calendar.Length: > 0 } };
 
     /// <summary>
     /// <paramref name="facts"/> with the right's renewal history as its rows other than <paramref name="own"/> give it, by the judge that <see cref="Agrees"/> uses, and

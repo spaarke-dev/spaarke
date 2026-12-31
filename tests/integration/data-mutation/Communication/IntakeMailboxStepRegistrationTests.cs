@@ -1,7 +1,7 @@
 // KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
 //   - Category: `data-mutation`
 //   - Path:     `tests/integration/data-mutation/Communication/**`
-//   - Justification: spaarke-intake-pipeline-r1 task 040. While the email door is on, a step the host cannot build stops every inbound email's
+//   - Justification: spaarke-intake-pipeline-r1 tasks 040 and 044. While the email door is on, a step the host cannot build stops every inbound email's
 //     job; the door's other tests build the step themselves.
 
 using FluentAssertions;
@@ -19,5 +19,14 @@ public sealed class IntakeMailboxStepRegistrationTests(CustomWebAppFactory facto
         using var scope = factory.Services.CreateScope();
 
         scope.ServiceProvider.GetRequiredService<IntakeMailboxStep>().IsOn.Should().BeFalse("it ships off");
+    }
+
+    [Fact]
+    public void TheRealContainer_BuildsTheCopilotDoorAndItsReturn_AndItIsOff()
+    {
+        using var scope = factory.Services.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<IntakeDocumentSubmit>().IsOn.Should().BeFalse("it ships off");
+        scope.ServiceProvider.GetServices<IIntakeDoorReturn>().Where(d => d.Channel == IntakeChannels.Copilot).Should().ContainSingle().Which.Should().BeOfType<CopilotReturn>();
     }
 }

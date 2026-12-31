@@ -108,9 +108,10 @@ public static class InvoiceCorrectionEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, CorrectionCodes.InvalidRequest, "A request body is required.");
         }
 
-        if (await ReviewerAsync(httpContext, ct) is not { } reviewer)
+        var (reviewer, unidentified) = await ReviewerAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return ReviewerUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.CorrectAsync(new CorrectionCommand(invoiceId, lineId, body.Field, body.Value, body.Confirm, reviewer, body.Note), ct);
@@ -125,9 +126,10 @@ public static class InvoiceCorrectionEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, CorrectionCodes.InvalidRequest, "A request body is required.");
         }
 
-        if (await ReviewerAsync(httpContext, ct) is not { } reviewer)
+        var (reviewer, unidentified) = await ReviewerAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return ReviewerUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.CorrectAsync(new CorrectionCommand(invoiceId, null, body.Field, body.Value, body.Confirm, reviewer, body.Note), ct);
@@ -143,12 +145,9 @@ public static class InvoiceCorrectionEndpoints
             : TypedResults.Ok(new CorrectionListResponse(rows));
     }
 
-    /// <summary>The caller's <c>systemuserid</c> from the caller's own token (<c>WhoAmI</c> on the OBO token); null means the identity is unproven (fail closed).</summary>
-    private static async Task<Guid?> ReviewerAsync(HttpContext httpContext, CancellationToken ct) =>
-        await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct);
-
-    private static IResult ReviewerUnresolved(HttpContext httpContext) =>
-        ProblemDetailsHelper.Forbidden(CorrectionCodes.ReviewerUnresolved, "Your user could not be identified, so the correction was not made.", httpContext.TraceIdentifier);
+    /// <summary>The caller's <c>systemuserid</c> from the caller's own token, or the answer to return (<see cref="FinanceCaller"/>).</summary>
+    private static Task<(Guid SystemUserId, IResult? Refusal)> ReviewerAsync(HttpContext httpContext, CancellationToken ct) =>
+        FinanceCaller.IdentifyAsync(httpContext, CorrectionCodes.ReviewerUnresolved, "Your user could not be identified, so the correction was not made.", CorrectionCodes.Unavailable, ct);
 
     internal static IResult ToResult(CorrectionResult result, HttpContext httpContext) => result.IsApplied
         ? TypedResults.Ok(new CorrectionResponse(result.Correction!, result.AlreadyApplied))

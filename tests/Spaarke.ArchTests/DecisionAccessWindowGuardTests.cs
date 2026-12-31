@@ -294,6 +294,14 @@ public class DecisionAccessWindowGuardTests
         Assert.Equal(0, OpenCalls("internal sealed class DecisionAccessWindow { internal static DecisionAccessWindow Open(HttpContext r, Guid c) => null!; }"));
     }
 
+    [Fact(DisplayName = "ISS-010 C control (must fire): the library Spaarke.Rules.Data is scanned, and a banned word in a file of it is reported")]
+    public void TheLibrary_IsScanned()
+    {
+        Assert.Contains(ScannedFiles(), f => RulesDataLibrary.IsSource(f) && Path.GetFileName(f) == "WriterCreatedRecord.cs");
+        Assert.Contains(ScannedFiles(), f => RulesDataLibrary.IsSource(f) && Path.GetFileName(f) == "ApplicationDecisionRecord.cs");
+        Assert.NotEmpty(Scan(RulesDataLibrary.Folder + "NewReader.cs", $"class C {{ void M() {{ x.{BannedWords[0]}(); }} }}", pinnedFile: false).Problems);
+    }
+
     // ── The scanners ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static IEnumerable<string> ScannedFiles()
@@ -311,7 +319,7 @@ public class DecisionAccessWindowGuardTests
                                                || (name.StartsWith(s + ".", StringComparison.Ordinal) && name.EndsWith(".cs", StringComparison.Ordinal)));
         });
         var extras = ExtraFiles.Select(f => Path.Combine(BffRoot, f.Replace('/', Path.DirectorySeparatorChar)));
-        return files.Concat(services).Concat(extras).Distinct(StringComparer.OrdinalIgnoreCase);
+        return files.Concat(services).Concat(extras).Concat(RulesDataLibrary.SourceFiles()).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The file's path under the BFF root, with <c>/</c> separators.</summary>

@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat;
 
 namespace Sprk.Bff.Api.Services.Ai.Memory;
 
@@ -236,7 +237,7 @@ public sealed class SummarizationCompressionService : ISummarizationCompressionS
     internal static string FormatMessagesForLlm(IReadOnlyList<ChatMessage> messages)
     {
         var sb = new StringBuilder();
-        foreach (var msg in messages)
+        foreach (var msg in messages.ForModel())
         {
             if (string.IsNullOrWhiteSpace(msg.Content))
             {

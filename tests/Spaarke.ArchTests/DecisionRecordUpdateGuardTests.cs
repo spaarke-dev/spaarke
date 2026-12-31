@@ -93,6 +93,7 @@ public sealed class DecisionRecordUpdateGuardTests
         [BffRoot + "Services/Signals/OntologyWriterDataverseClient.cs"] = (3, "the writer's connection itself; each caller is a call of this scan"),
         ["src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs"] = (1, "a load's update of its own landed row; a table the invariant registry does not admit is refused before any I/O, and a Decision Record is never registered (RecordInvariants)"),
         [BffRoot + "Services/Rules/Evaluation/RunRecorder.Candidate.cs"] = (2, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
+        ["src/server/shared/Spaarke.Rules.Data/WholeRead.cs"] = (4, "refuses every write"),
         ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] = (7, "the BFF's connection itself; each caller is a call of this scan"),
     };
 
@@ -196,6 +197,11 @@ public sealed class DecisionRecordUpdateGuardTests
             $"services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.IpReinstatementReader(\n    sp.GetRequiredService<IGenericEntityService>(),\n    {writer},\n    {ids},\n    log));");
 
         Assert.Empty(Of(writer, ids));
+        // The reader at its place in the library, written out in full.
+        static List<string> InTheLibrary(string writer, string ids) => ReinstatementReaderProblems($"new Spaarke.Rules.Data.IpReinstatementReader(e, {writer}, {ids}, log);");
+        Assert.Empty(InTheLibrary(writer, ids));
+        Assert.StartsWith("writer identity: ", Assert.Single(InTheLibrary("_ => Task.FromResult(Guid.Empty)", ids)));
+        Assert.Contains(Files.Value.Keys, f => f == RulesDataLibrary.Folder + "IpReinstatementReader.cs");
         Assert.Empty(Of("sp.GetRequiredService<DecisionRecordWriter>().WriterUserIdAsync", "RecordContainerResolver.BffApplicationIdsFrom(\n        sp.GetRequiredService<IConfiguration>())"));
 
         foreach (var other in new[]

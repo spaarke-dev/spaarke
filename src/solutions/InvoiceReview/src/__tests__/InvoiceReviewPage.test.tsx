@@ -382,6 +382,43 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     expect(api.decideLine.mock.calls[1][2].decisionId).toBe(api.decideLine.mock.calls[0][2].decisionId);
   });
 
+  it('#5004: a decision whose rights check got no answer shows the server text and offers no Repeat; a new decision can be sent', async () => {
+    const api = mockApi(normal());
+    api.decideLine.mockResolvedValueOnce(
+      failed(
+        problem(503, 'ebilling.decision.check_unavailable', {
+          detail: 'Your permission to do this could not be checked right now. Nothing was changed. Try again.',
+        })
+      )
+    );
+    renderPage(api);
+    await screen.findByTestId('review-title');
+    fireEvent.click(row(2));
+    await screen.findByTestId(`pane-line-${lineId(2)}`);
+    fireEvent.click(screen.getByTestId('decision-confirm'));
+    expect(await screen.findByText(/Your permission to do this could not be checked right now\. Nothing was changed\. Try again\./)).toBeInTheDocument();
+    expect(screen.queryByTestId('notice-repeat')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('decision-confirm'));
+    await waitFor(() => expect(api.decideLine).toHaveBeenCalledTimes(2));
+  });
+
+  it('#5004: a Repeat whose rights check got no answer keeps Repeat and its decision id, and never says nothing was changed', async () => {
+    const api = mockApi(normal());
+    api.decideLine
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.decision.incomplete', { detail: 'The line was saved; the record was not.', failedStep: 'record' })))
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.decision.check_unavailable', { detail: 'Your permission could not be checked. This attempt changed nothing.' })));
+    renderPage(api);
+    await screen.findByTestId('review-title');
+    fireEvent.click(row(2));
+    await screen.findByTestId(`pane-line-${lineId(2)}`);
+    fireEvent.click(screen.getByTestId('decision-confirm'));
+    fireEvent.click(await screen.findByTestId('notice-repeat'));
+    await screen.findByText(/The repeat did not finish\. The earlier change was saved/);
+    fireEvent.click(screen.getByTestId('notice-repeat'));
+    await waitFor(() => expect(api.decideLine).toHaveBeenCalledTimes(3));
+    expect(new Set(api.decideLine.mock.calls.map((c: unknown[]) => (c[2] as { decisionId: string }).decisionId)).size).toBe(1);
+  });
+
   it('accepts all clean lines in one request', async () => {
     const api = mockApi(normal());
     renderPage(api);

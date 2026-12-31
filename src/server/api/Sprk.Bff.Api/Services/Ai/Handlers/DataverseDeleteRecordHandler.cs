@@ -305,6 +305,11 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
                 error = $"'{tablename}' is not a valid table logical name.";
                 return false;
             }
+            if (ToolExcludedTables.Contains(tablename))
+            {
+                error = ToolExcludedTables.RefusalMessage;
+                return false;
+            }
 
             if (!doc.RootElement.TryGetProperty("hasUserApproved", out var approvedProp) ||
                 approvedProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))

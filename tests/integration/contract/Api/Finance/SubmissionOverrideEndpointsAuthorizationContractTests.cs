@@ -27,12 +27,12 @@ namespace Sprk.Bff.Api.Tests.Api.Finance;
 /// The blocked-submission routes (ebilling-r1 task 105; FR-19, FR-37, D-73, D-76) through the REAL <c>MapSubmissionOverrideEndpoints</c>,
 /// <see cref="FinanceAuthorizationFilter"/>, <see cref="AuthorizationService"/>, <see cref="EbillingEnabledFilter"/> and the REAL
 /// <see cref="SubmissionOverrideService"/> over <see cref="SubmissionOverrideServiceTests.World"/>: 401 unauthenticated, 403 for a caller
-/// without rights on the submission, 403 <c>ebilling.override.not_permitted</c> for an override without the privilege (and for a privilege
-/// check that faults), Return with no privilege (D-73), the 503 kill switch after authorization, and a request body that cannot name the decider.
+/// without rights on the submission, 403 <c>ebilling.override.not_permitted</c> for an override without the privilege, 503
+/// <c>ebilling.blocked.check_unavailable</c> for a privilege check that faults (#4351), Return with no privilege (D-73), the 503 kill switch after authorization, and a request body that cannot name the decider.
 /// </summary>
 /// <remarks>
 /// Security-sensitive, so every refusal asserts that nothing was recorded, written or announced. The seeding proof of task 105 neutralised
-/// the privilege check (<c>EbillingOverridePrivilege.HoldsAsync</c> answering true) and watched
+/// the privilege check (<c>EbillingOverridePrivilege.AnswerAsync</c> answering held; <c>HoldsAsync</c> before #4351) and watched
 /// <see cref="Override_WithRightsButWithoutThePrivilege_Is403NotPermitted_AndNothingIsWritten"/> fail (task notes).
 /// </remarks>
 public sealed class SubmissionOverrideEndpointsAuthorizationContractTests
@@ -213,7 +213,7 @@ public sealed class SubmissionOverrideEndpointsAuthorizationContractTests
     }
 
     [Fact]
-    public async Task Override_WhenThePrivilegeCheckFaults_Is403NotPermitted()
+    public async Task Override_WhenThePrivilegeCheckFaults_Is503TryAgain_NotAMissingRight()
     {
         await using var host = await Host.StartAsync();
         host.GrantRights();
@@ -221,8 +221,8 @@ public sealed class SubmissionOverrideEndpointsAuthorizationContractTests
 
         var response = await host.SendAsync(Request("POST", Url("override"), ReasonBody()));
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await ErrorCodeAsync(response)).Should().Be("ebilling.override.not_permitted");
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeAsync(response)).Should().Be("ebilling.blocked.check_unavailable");
         host.World.AssertNothingChanged();
     }
 

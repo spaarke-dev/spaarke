@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -22,7 +23,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// edited).</b> (a) the payload <c>{requestId, runId}</c>, ids only (invalid: Poisoned); (b) the re-read: a missing run is a
 /// no-op Success, a row that is not this request's intake run is Poisoned without a write; (c) <b>terminal first</b>: a
 /// Completed, Failed or Cancelled run is a no-op Success; (d) the <b>atomic claim</b> (<see cref="IntakeRunStore.TryClaimAsync"/>,
-/// a write conditional on the row version read; never <c>IIdempotencyService</c> alone, #984): a delivery that cannot take
+/// a write conditional on the row version read; never <c>IIdempotencyService</c> alone): a delivery that cannot take
 /// it writes nothing and returns Failure (Poisoned on the final delivery; a refusal on the row version with no live claim, the
 /// sender's own marker write, is re-read and retried once first, #3688); the holder refreshes the claim during every long
 /// await (<see cref="WhileHeartbeatingAsync{T}"/>, review F1), so the same message redelivered mid AI call cannot take the
@@ -130,134 +131,71 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // The claim owner is THIS delivery, not the job: a redelivery of the same message (lock lost while this delivery
         // still runs) must not pass this delivery's fence. IntakeRunStore.ClaimOwner keeps the job id for the takeover rule.
         var delivery = new Delivery(job, payload.RequestId, payload.RunId, IntakeRunStore.ClaimOwner(job.JobId), stopwatch);
-        var claimed = false;
-        try
-        {
-            // 0b. Re-read. A missing run (deleted by an administrator) is not a failure.
-            var run = await _store.ReadRunAsync(payload.RunId, ct).ConfigureAwait(false);
-            if (run is null)
-            {
-                _logger.LogInformation("Intake run {RunId} no longer exists; nothing to do", payload.RunId);
-                return Done(delivery);
-            }
 
-            if (run.JobType != (int)ProcessingJobType.IntakeRun || run.RequestId != payload.RequestId)
+        // Step 0 and the way out are the runner core's (task 063d); every read, write, log line and outcome is intake's.
+        return await DurableRunDelivery.ProcessAsync(
+            new DurableRunDeliverySteps<IntakeRunSnapshot, IntakeRunState>
             {
-                // Never touch a row that is not this request's intake run (FR-06b: Office rows share the table).
-                _logger.LogError("Intake run job {JobId}: row {RunId} is not an intake run of request {RequestId}", job.JobId, payload.RunId, payload.RequestId);
-                return JobOutcome.Poisoned(job.JobId, JobType, "the run is not an intake run of the request", job.Attempt, stopwatch.Elapsed);
-            }
+                Read = token => _store.ReadRunAsync(payload.RunId, token),
+                RefuseRow = run =>
+                {
+                    if (run.JobType == (int)ProcessingJobType.IntakeRun && run.RequestId == payload.RequestId)
+                    {
+                        return null;
+                    }
 
-            // 0c. Terminal FIRST: Completed / Failed / Cancelled is written last, so it means the run is finished.
-            if (IntakeRunStore.IsTerminalStatus(run.Status))
-            {
-                _logger.LogInformation("Intake run {RunId} is already terminal ({Status}); nothing to do", payload.RunId, run.Status);
-                return Done(delivery);
-            }
+                    // Never touch a row that is not this request's intake run (FR-06b: Office rows share the table).
+                    _logger.LogError("Intake run job {JobId}: row {RunId} is not an intake run of request {RequestId}", job.JobId, payload.RunId, payload.RequestId);
+                    return JobOutcome.Poisoned(job.JobId, JobType, "the run is not an intake run of the request", job.Attempt, stopwatch.Elapsed);
+                },
+                IsTerminal = run => IntakeRunStore.IsTerminalStatus(run.Status),
+                HasRowVersion = run => run.RowVersion is not null,
+                IsClaimedByAnother = run => _store.IsClaimedByAnother(run, delivery.Owner),
+                TryClaim = (run, token) => _store.TryClaimAsync(run, delivery.Owner, token),
+                Run = (state, token) => RunStagesAsync(delivery, state, token),
+                Release = () => _store.ReleaseClaimAsync(payload.RunId, delivery.Owner, CancellationToken.None),
+                IsClaimLost = ex => ex is IntakeClaimLostException,
+                FaultCode = ex =>
+                {
+                    var code = ex switch
+                    {
+                        AgreementAiException ai => ai.ReasonCode,
+                        IntakeTriageTriggerNotQueuedException => IntakeRunCodes.TriageTriggerNotQueued,
+                        IntakeApprovalTriggerNotQueuedException => IntakeRunCodes.ApprovalTriggerNotQueued,
+                        _ => IntakeRunCodes.ProcessingFailed,
+                    };
+                    _logger.LogError("Intake run {RunId} failed at a transient step ({ExceptionType}, {ReasonCode})", payload.RunId, ex.GetType().Name, code);
+                    return code;
+                },
 
-            // 0d. The atomic claim (ADR-004 A1 §4).
-            // Decided before the claim: TryClaimAsync stamps this delivery's claim on the snapshot's state.
-            var claimedByAnother = _store.IsClaimedByAnother(run, delivery.Owner);
-            var state = await _store.TryClaimAsync(run, delivery.Owner, ct).ConfigureAwait(false);
-            var notClaimedBecause = claimedByAnother ? "a live claim holds it"
-                : run.RowVersion is null ? "no row version was read"
-                : "the row changed since it was read";
-            if (state is null && run.RowVersion is not null && !claimedByAnother)
-            {
-                // #3688: refused on the row version, not on a live claim. The usual writer is this job's own sender, still writing
-                // its "continuation enqueued" marker when the job arrives milliseconds later. One re-read and at most one retry
-                // against the fresh version (never a loop); a live claim or a second conflict is still Busy.
-                var fresh = await _store.ReadRunAsync(payload.RunId, ct).ConfigureAwait(false);
-                if (fresh is null)
+                // The final delivery: hold with admin-attention text and dead-letter; never Completed, never Failed (FR-07d).
+                Hold = async (code, token) =>
+                    await HoldAsync(delivery, StageOf(await _store.ReadRunAsync(payload.RunId, token).ConfigureAwait(false)), IntakeRunCodes.Exhausted, code, token)
+                        .ConfigureAwait(false),
+                Gone = () =>
                 {
                     _logger.LogInformation("Intake run {RunId} no longer exists; nothing to do", payload.RunId);
                     return Done(delivery);
-                }
-
-                if (IntakeRunStore.IsTerminalStatus(fresh.Status))
+                },
+                AlreadyTerminal = run =>
                 {
-                    _logger.LogInformation("Intake run {RunId} is already terminal ({Status}); nothing to do", payload.RunId, fresh.Status);
+                    _logger.LogInformation("Intake run {RunId} is already terminal ({Status}); nothing to do", payload.RunId, run.Status);
                     return Done(delivery);
-                }
-
-                if (_store.IsClaimedByAnother(fresh, delivery.Owner))
+                },
+                Busy = reason => Busy(delivery, reason),
+                TryAgain = code => JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed),
+                HoldNotWritten = writeFault =>
                 {
-                    notClaimedBecause = "a live claim holds it (seen on the re-read)";
-                }
-                else
-                {
-                    state = await _store.TryClaimAsync(fresh, delivery.Owner, ct).ConfigureAwait(false);
-                    if (state is not null)
-                    {
-                        _logger.LogInformation("Intake run {RunId}: written since it was read, with no live claim; claimed on the re-read", payload.RunId);
-                    }
-                    else
-                    {
-                        notClaimedBecause = "the row changed again on the re-read";
-                    }
-                }
-            }
-
-            if (state is null)
-            {
-                return Busy(delivery, notClaimedBecause);
-            }
-
-            claimed = true;
-            return await RunStagesAsync(delivery, state, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (IntakeClaimLostException)
-        {
-            // Another delivery took the run over: write nothing more.
-            claimed = false;
-            return Busy(delivery, "the claim was taken over during the run");
-        }
-        catch (Exception ex)
-        {
-            var code = ex switch
-            {
-                AgreementAiException ai => ai.ReasonCode,
-                IntakeTriageTriggerNotQueuedException => IntakeRunCodes.TriageTriggerNotQueued,
-                IntakeApprovalTriggerNotQueuedException => IntakeRunCodes.ApprovalTriggerNotQueued,
-                _ => IntakeRunCodes.ProcessingFailed,
-            };
-            _logger.LogError("Intake run {RunId} failed at a transient step ({ExceptionType}, {ReasonCode})", payload.RunId, ex.GetType().Name, code);
-            if (!claimed || !job.IsFinalDelivery)
-            {
-                return JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
-            }
-
-            // The final delivery: hold with admin-attention text and dead-letter; never Completed, never Failed (FR-07d).
-            try
-            {
-                return await HoldAsync(delivery, StageOf(await _store.ReadRunAsync(payload.RunId, ct).ConfigureAwait(false)), IntakeRunCodes.Exhausted, code, ct)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception writeFault) when (writeFault is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogError("Intake run {RunId}: the hold could not be recorded ({ExceptionType})", payload.RunId, writeFault.GetType().Name);
-                return JobOutcome.Poisoned(job.JobId, JobType, IntakeRunCodes.Exhausted, job.Attempt, stopwatch.Elapsed);
-            }
-        }
-        finally
-        {
-            if (claimed)
-            {
-                try
-                {
-                    // A no-op when the delivery's last write already released it.
-                    await _store.ReleaseClaimAsync(payload.RunId, delivery.Owner, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning("Intake run {RunId}: the claim could not be released ({ExceptionType}); it expires on its own", payload.RunId, ex.GetType().Name);
-                }
-            }
-        }
+                    _logger.LogError("Intake run {RunId}: the hold could not be recorded ({ExceptionType})", payload.RunId, writeFault.GetType().Name);
+                    return JobOutcome.Poisoned(job.JobId, JobType, IntakeRunCodes.Exhausted, job.Attempt, stopwatch.Elapsed);
+                },
+                ClaimedOnReread = () =>
+                    _logger.LogInformation("Intake run {RunId}: written since it was read, with no live claim; claimed on the re-read", payload.RunId),
+                ReleaseFailed = ex =>
+                    _logger.LogWarning("Intake run {RunId}: the claim could not be released ({ExceptionType}); it expires on its own", payload.RunId, ex.GetType().Name),
+            },
+            job.IsFinalDelivery,
+            ct).ConfigureAwait(false);
     }
 
     private async Task<JobOutcome> RunStagesAsync(Delivery d, IntakeRunState state, CancellationToken ct)
@@ -279,6 +217,14 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 [IntakeRunStore.RunStages] = StagesJson,
             }).ConfigureAwait(false);
             await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, ct).ConfigureAwait(false);
+            if (request.IntakeStage == IntakeRequestStages.NeedsTriage)
+            {
+                // An earlier run's triage item is out of date now: it is judged again (and closes) before this run can raise its own, whose
+                // lines an open item would not take over. Best effort: the nightly pass closes it too.
+                await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, d.RequestId, d.RequestId, d.Job.CorrelationId, ct)
+                    .ConfigureAwait(false);
+            }
+
             state = await WriteAsync(d, IntakeRunStage.Receive, s => s.MarkCompleted(IntakeRunStage.Receive), ct).ConfigureAwait(false);
         }
 
@@ -619,6 +565,12 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 persistedBySubject.Add(await WhileHeartbeatingAsync(d, t => harness.PersistAsync(subjectRequest, stepsToPersist, t), ct).ConfigureAwait(false));
             }
 
+            // Before the outcome is stored: a run held here calls the harness again on its re-drive, so a corrected harness repairs it.
+            if (PersistContractFault(persistedBySubject) is { } fault)
+            {
+                return await HoldAsync(d, IntakeRunStage.Persist, IntakeRunCodes.HarnessContract, fault, ct).ConfigureAwait(false);
+            }
+
             var outputs = MergeOutputs(persistedBySubject);
             var fields = outputs.OutputDocumentId is { } output && output != Guid.Empty
                 ? new Dictionary<string, object> { [IntakeRunStore.RunOutputDocument] = new EntityReference(IntakeRunStore.DocumentEntity, output) }
@@ -628,6 +580,12 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.Outputs = outputs;
                 s.MarkCompleted(IntakeRunStage.Persist);
             }, ct, fields).ConfigureAwait(false);
+        }
+
+        // 7b. The harness left items for a person: read from the stored outcome, so a delivery after the Persist write ends the same way.
+        if (state.Outputs?.UnplacedCounts is { Count: > 0 })
+        {
+            return await TriageAsync(d, state, IntakeRunCodes.TriageUnplacedItems, ct, IntakeRunStage.Persist, IntakeTriageEvidence.Of(state)).ConfigureAwait(false);
         }
 
         // 8. Approve: a wait as a status. AI output never leaves without approval unless the harness says so (FR-11).
@@ -662,6 +620,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 SubjectCount = SubjectCount(state),
                 SubjectDocumentIds = state.SubjectDocumentIds is { Count: > 0 } reviewed ? reviewed : state.ContentDocumentIds,
                 WithoutDocuments = state.WithoutDocuments is not null,
+                NothingToReturn = state.Outputs?.NothingToReturn == true,
                 CorrelationId = d.Job.CorrelationId,
                 // Task 021b: the approved versions and the markers, and the door's own marker write through this delivery's fenced write.
                 ApprovedVersions = state.ApprovedVersions ?? new Dictionary<Guid, string>(),
@@ -694,7 +653,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // 10. Record. The requester's status email is sent by the store after the Returned stage write (task 020). The approval's
         // Decision Record is written by the approval endpoint (task 017). The terminal status is the LAST write.
         await WriteAsync(d, IntakeRunStage.Record, s => s.Markers["record"] = MarkerKey("record", d.RunId), ct).ConfigureAwait(false);
-        var cycle = state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
+        var cycle = state.Outputs?.NothingToReturn == true ? IntakeStatusCycles.ReturnNothing
+            : state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
         await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, cycle, ct).ConfigureAwait(false);
         return await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false);
     }
@@ -808,21 +768,25 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// finds the open Signal by its dedupe key and raises no second one (<c>SignalReevaluationJobTests.IntakeTriage</c>). The Completed write
     /// is this step's post-send marker; a separate one would close no window.</para>
     /// <para><b>ADR-015.</b> The log carries the run id and the reason code only.</para>
+    /// <para><paramref name="stage"/> is the stage that decided it and the run ends at: Route, or Persist when the harness left items it could
+    /// not place, which <paramref name="evidence"/> then names on the Work Item.</para>
     /// </remarks>
-    private async Task<JobOutcome> TriageAsync(Delivery d, IntakeRunState state, string reasonCode, CancellationToken ct)
+    private async Task<JobOutcome> TriageAsync(
+        Delivery d, IntakeRunState state, string reasonCode, CancellationToken ct,
+        IntakeRunStage stage = IntakeRunStage.Route, IReadOnlyList<SignalEvidenceRef>? evidence = null)
     {
         _logger.LogInformation("Intake run {RunId}: manual triage ({ReasonCode})", d.RunId, reasonCode);
         if (!state.Markers.ContainsKey("triage"))
         {
-            await WriteAsync(d, IntakeRunStage.Route, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
+            await WriteAsync(d, stage, s => s.Markers["triage"] = MarkerKey("triage", d.RunId), ct).ConfigureAwait(false);
         }
 
-        if (!await _store.RaiseNeedsTriageAsync(d.RequestId, d.RunId, d.Job.CorrelationId, ct).ConfigureAwait(false))
+        if (!await _store.RaiseNeedsTriageAsync(d.RequestId, d.RunId, d.Job.CorrelationId, ct, evidence).ConfigureAwait(false))
         {
             throw new IntakeTriageTriggerNotQueuedException(d.RunId);
         }
 
-        return await CompleteAsync(d, IntakeRunStage.Route, ct).ConfigureAwait(false);
+        return await CompleteAsync(d, stage, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1035,30 +999,23 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// its run twice at once. When a beat finds the claim taken over, the step is cancelled and the delivery ends as claim
     /// lost (it writes nothing more); a beat that fails for any other reason is retried at the next beat.
     /// </summary>
-    private async Task<T> WhileHeartbeatingAsync<T>(Delivery d, Func<CancellationToken, Task<T>> work, CancellationToken ct)
-    {
-        var interval = IntakeRunStore.ClaimHeartbeat(_options.CurrentValue.ClaimHeartbeatSeconds);
-        using var step = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        using var stop = new CancellationTokenSource();
-        var beats = HeartbeatAsync(d, interval, step, stop.Token);
-
-        // The step's token is cancelled by the caller's token or by a beat that found the claim taken over: the latter is "lost".
-        bool Lost() => step.IsCancellationRequested && !ct.IsCancellationRequested;
-        try
-        {
-            var result = await work(step.Token).ConfigureAwait(false);
-            return Lost() ? throw new IntakeClaimLostException(d.RunId) : result;
-        }
-        catch (Exception ex) when (ex is not IntakeClaimLostException && Lost())
-        {
-            throw new IntakeClaimLostException(d.RunId);
-        }
-        finally
-        {
-            await stop.CancelAsync().ConfigureAwait(false);
-            await beats.ConfigureAwait(false);
-        }
-    }
+    private Task<T> WhileHeartbeatingAsync<T>(Delivery d, Func<CancellationToken, Task<T>> work, CancellationToken ct) =>
+        new DurableRunHeartbeat(_time).WhileHeartbeatingAsync(
+            IntakeRunStore.ClaimHeartbeat(_options.CurrentValue.ClaimHeartbeatSeconds),
+            async stop =>
+            {
+                await _store.RefreshClaimAsync(d.RunId, d.Owner, stop).ConfigureAwait(false);
+                return true;
+            },
+            work,
+            new DurableRunHeartbeatCallbacks(
+                ClaimLost: () => new IntakeClaimLostException(d.RunId),
+                IsClaimLost: ex => ex is IntakeClaimLostException,
+                OnTakenOver: () =>
+                    _logger.LogWarning("Intake run {RunId}: the claim was taken over during a long step; the step is cancelled", d.RunId),
+                OnBeatFailed: ex =>
+                    _logger.LogWarning("Intake run {RunId}: a claim heartbeat failed ({ExceptionType}); retried at the next beat", d.RunId, ex.GetType().Name)),
+            ct);
 
     private Task WhileHeartbeatingAsync(Delivery d, Func<CancellationToken, Task> work, CancellationToken ct) =>
         WhileHeartbeatingAsync(d, async t =>
@@ -1066,36 +1023,6 @@ public sealed class IntakeRunJobHandler : IJobHandler
             await work(t).ConfigureAwait(false);
             return true;
         }, ct);
-
-    private async Task HeartbeatAsync(Delivery d, TimeSpan interval, CancellationTokenSource step, CancellationToken stop)
-    {
-        using var timer = new PeriodicTimer(interval, _time);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false))
-            {
-                try
-                {
-                    await _store.RefreshClaimAsync(d.RunId, d.Owner, stop).ConfigureAwait(false);
-                }
-                catch (IntakeClaimLostException)
-                {
-                    _logger.LogWarning("Intake run {RunId}: the claim was taken over during a long step; the step is cancelled", d.RunId);
-                    await step.CancelAsync().ConfigureAwait(false);
-                    return;
-                }
-                catch (Exception ex) when (!stop.IsCancellationRequested)
-                {
-                    // Transient (Dataverse busy, throttled): the claim stays this delivery's; the next beat retries.
-                    _logger.LogWarning("Intake run {RunId}: a claim heartbeat failed ({ExceptionType}); retried at the next beat", d.RunId, ex.GetType().Name);
-                }
-            }
-        }
-        catch (Exception) when (stop.IsCancellationRequested)
-        {
-            // Stopped: the step finished. A beat cut short by the stop writes nothing the next run write does not re-read.
-        }
-    }
 
     /// <summary>The run was not claimed by this delivery (a live claim, or its row changed): write nothing, retry later (Poisoned on the final
     /// delivery, as the invoice lock). <paramref name="reason"/> is a fixed phrase, never content.</summary>
@@ -1222,7 +1149,69 @@ public sealed class IntakeRunJobHandler : IJobHandler
             returnRoles,
             bySubject.Select(x => x.SourceStandard).FirstOrDefault(x => x is not null),
             refused.Sum(x => x.Count),
-            FairShare(refused, IntakePersistedOutputs.MaxStoredRefusedEdits));
+            FairShare(refused, IntakePersistedOutputs.MaxStoredRefusedEdits),
+            bySubject.All(x => x.NothingToReturn) && bySubject.All(x => x.UnplacedItems.Count == 0),
+            bySubject.Any(x => x.UnplacedItems.Count > 0) ? bySubject.Select(x => x.UnplacedItems.Count).ToList() : null,
+            bySubject.Any(x => x.UnplacedItems.Count > 0) ? StoredUnplacedItems(bySubject) : null);
+    }
+
+    /// <summary>The unplaced items the run stores, by document: "not read to the end" of every document, and the others as far as
+    /// <see cref="IntakePersistedOutputs.MaxStoredUnplacedItems"/> allows. An item names its document when the run has several.</summary>
+    private static List<IntakeUnplacedItem> StoredUnplacedItems(IReadOnlyList<IntakeHarnessPersistResult> bySubject)
+    {
+        var items = bySubject
+            .Select((x, subject) => x.UnplacedItems.Select(item => item with { Subject = bySubject.Count == 1 ? null : subject }).ToList())
+            .ToList();
+        var notReadWhole = items.SelectMany(x => x).Where(x => x.Code == IntakeUnplacedReasons.NotReadWhole).ToList();
+        var numbered = items.Select(x => x.Where(item => item.Code != IntakeUnplacedReasons.NotReadWhole).ToList()).ToList();
+        return FairShare(numbered, Math.Max(0, IntakePersistedOutputs.MaxStoredUnplacedItems - notReadWhole.Count))
+            .Concat(notReadWhole)
+            .OrderBy(item => item.Subject ?? 0) // stable: each document keeps its own order, "not read to the end" last
+            .ToList();
+    }
+
+    /// <summary>
+    /// Why the harness's results do not fit together, as a closed code for the hold's text; null when they do. A run ends one way for all its
+    /// documents: a document that needs approval or goes back must not disappear behind a triage, or behind "nothing to return".
+    /// </summary>
+    private static string? PersistContractFault(IReadOnlyList<IntakeHarnessPersistResult> bySubject)
+    {
+        foreach (var result in bySubject)
+        {
+            if (result.ApprovalRequired && (result.NothingToReturn || result.UnplacedItems.Count > 0))
+            {
+                return "outcome_needs_approval";
+            }
+
+            if (result.NothingToReturn && HasDocuments(result))
+            {
+                return "nothing_to_return_with_documents";
+            }
+
+            var numbers = new HashSet<int>();
+            for (var i = 0; i < result.UnplacedItems.Count; i++)
+            {
+                var (number, code, _) = result.UnplacedItems[i];
+                if (number < 1 || !numbers.Add(number) || !IntakeUnplacedReasons.IsKnown(code)
+                    || (code == IntakeUnplacedReasons.NotReadWhole && i != result.UnplacedItems.Count - 1))
+                {
+                    return "unplaced_item_invalid";
+                }
+            }
+        }
+
+        if (bySubject.Any(x => x.UnplacedItems.Count > 0))
+        {
+            return bySubject.Any(x => x.ApprovalRequired || HasDocuments(x)) ? "unplaced_items_beside_a_return"
+                : bySubject.Any(x => x.UnplacedItems.Count == 0 && !x.NothingToReturn) ? "document_without_outcome"
+                : null;
+        }
+
+        return bySubject.Any(x => x.NothingToReturn) && !bySubject.All(x => x.NothingToReturn) ? "nothing_to_return_not_every_document" : null;
+
+        // Output documents and refused edits are for an attorney and the requester; neither of these endings shows them to anyone.
+        static bool HasDocuments(IntakeHarnessPersistResult x) =>
+            x.ReturnPayload.DocumentRoles.Count > 0 || x.DocumentIdsByRole.Count > 0 || x.OutputDocumentId is not null || x.RefusedEdits.Count > 0;
     }
 
     /// <summary>

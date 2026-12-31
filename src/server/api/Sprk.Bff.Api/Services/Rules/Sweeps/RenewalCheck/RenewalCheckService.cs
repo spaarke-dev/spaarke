@@ -1,0 +1,563 @@
+using NodaTime;
+using Spaarke.Rules.Bundles;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
+
+namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 405l: checks one page of rights. It reads what is remembered and what is there (<see cref="RenewalCheckReader"/>), compares the two for every slot
+/// (<see cref="RenewalComparison"/>) and records what it found (<see cref="RenewalCheckStore"/>). It starts nothing and writes only <c>sprk_renewalcheck</c>. When the tick
+/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right.
+/// </summary>
+/// <remarks>
+/// <para><b>Which slots.</b> The slots that are expected today; the slots the check has a row for and that are not expected any more, asked as "nothing is due", so that what was
+/// remembered of them is said until it is settled and is then gone; and the right as a whole, with no slot, when none is expected, when a Task is in none of these slots, or
+/// when there is a row for it. Each Task is compared once.</para>
+/// <para><b>The runs</b> are read once, for a right with any result but agreement or "nothing due", for one with a Task that is not verified and for one with an Action whose run
+/// failed; the comparison is then asked again with them, and only its second answer is recorded.</para>
+/// <para><b>Beside the comparison</b> stand the right's ended periods, the office zones of its open ones and its failed runs (<see cref="RenewalOwnCodes"/>), each said only where the
+/// comparison does not say it. Nothing of them decides anything.</para>
+/// <para><b>One right at a time.</b> A right that cannot be read, compared or recorded gets "could not check" with its code and the page goes on. Only the caller's own
+/// cancellation, and a call that is wrong in itself, is thrown.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the reader, the comparison and the store, all used here; none of them calls another. (2) Extension:
+/// the reader writes nothing and the store decides nothing, which their own tests hold. (3) Cost of doing nothing: the comparison has no caller and nothing is recorded.</para>
+/// <para>Logs hold ids, counts and codes only (ADR-015). Registered in <c>RulesModule.RenewalCheck.cs</c>.</para>
+/// </remarks>
+internal sealed class RenewalCheckService
+{
+    private static readonly IReadOnlyDictionary<int, RenewalAttempt> NoAttempts = new Dictionary<int, RenewalAttempt>();
+
+    private readonly RenewalCheckStore _store;
+    private readonly RenewalCheckReader _reader;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<RenewalCheckService> _logger;
+
+    public RenewalCheckService(RenewalCheckStore store, RenewalCheckReader reader, TimeProvider clock, ILogger<RenewalCheckService> logger)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _reader = reader ?? throw new ArgumentNullException(nameof(reader));
+        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>Checks <paramref name="rightIds"/>, at most <see cref="RenewalCheckReader.MaxRights"/>, and records the results. Every right has one entry in the answer.</summary>
+    /// <param name="rightIds">The rights of the page. A right that is named twice is checked once.</param>
+    /// <param name="tick">What the tick is run with.</param>
+    /// <param name="ct">The caller's cancellation. What was recorded before it stays.</param>
+    /// <exception cref="InvalidOperationException">The identity of the application is not confirmed: nothing is read.</exception>
+    internal async Task<RenewalPageResult> CheckPageAsync(IReadOnlyCollection<Guid> rightIds, RenewalCheckTick tick, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(rightIds);
+        ArgumentNullException.ThrowIfNull(tick);
+        _ = tick.Identity.Confirmed();
+        var ids = rightIds.Distinct().ToList();
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ids.Count, RenewalCheckReader.MaxRights, nameof(rightIds));
+
+        var page = new Page(LocalDate.FromDateTime(_clock.GetUtcNow().UtcDateTime));
+        var remembered = await RememberedAsync(ids, tick, ct).ConfigureAwait(false);
+        foreach (var rows in remembered.Values.OfType<RenewalCheckRows>().Distinct())
+            page.NotUsed.AddRange(rows.NotUsed);
+
+        // A right whose memory was not read is not read either: nothing could be recorded about it.
+        var readable = ids.Where(id => remembered[id] is not null).ToList();
+        var reads = (await _reader.ReadRightsAsync(readable, tick.Release, tick.Seal, tick.Caller, ct).ConfigureAwait(false)).ToDictionary(r => r.RightId);
+        foreach (var id in ids)
+        {
+            page.Add(remembered[id] is { } stored
+                ? await CheckAsync(reads[id], stored, tick, page, ct).ConfigureAwait(false)
+                : new RenewalRightResult(id) { Code = RenewalServiceReasons.MemoryUnavailable });
+        }
+
+        return page.Result();
+    }
+
+    /// <summary>What is remembered of each right; null when it could not be read. Of a page where one right has too many rows the others are read all the same.</summary>
+    private async Task<Dictionary<Guid, RenewalCheckRows?>> RememberedAsync(IReadOnlyList<Guid> ids, RenewalCheckTick tick, CancellationToken ct)
+    {
+        try
+        {
+            var rows = await _store.ReadAsync(ids, tick.Identity, ct).ConfigureAwait(false);
+            return ids.ToDictionary(id => id, _ => (RenewalCheckRows?)rows);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == RenewalCheckStore.TooManyRowsCode && ids.Count > 1)
+        {
+            var half = ids.Count / 2;
+            var first = await RememberedAsync([.. ids.Take(half)], tick, ct).ConfigureAwait(false);
+            return first.Concat(await RememberedAsync([.. ids.Skip(half)], tick, ct).ConfigureAwait(false)).ToDictionary();
+        }
+        catch (Exception ex) when (!IsCancelled(ex, ct))
+        {
+            _logger.LogWarning(RenewalCheckEvents.NotRead, "[RENEWAL-CHECK] What is remembered of {Count} rights, from {RightId} on, could not be read ({Code}, {ExceptionType}).",
+                ids.Count, ids[0], RenewalServiceReasons.MemoryUnavailable, ex.GetType().Name);
+            return ids.ToDictionary(id => id, _ => (RenewalCheckRows?)null);
+        }
+    }
+
+    private async Task<RenewalRightResult> CheckAsync(RenewalRightRead read, RenewalCheckRows stored, RenewalCheckTick tick, Page page, CancellationToken ct)
+    {
+        if (read.Right is not { } right)
+            return await NotCheckedAsync(read.RightId, read.Code!, stored, tick, ct).ConfigureAwait(false);
+
+        try
+        {
+            var check = new RightCheck(right, stored, tick.Release, tick.PassStartedOn, _clock.GetUtcNow());
+            var records = check.Compare(runs: null);
+            RenewalCheckRuns? runs = null;
+            if (right.HasUnverifiedTask || right is { IsJudged: true, Closed: false, ActionsWithFailedRun.Count: > 0 } || records.Any(Differs))
+            {
+                runs = await _reader.ReadRunsAsync(right, tick.Release, tick.Seal, ct).ConfigureAwait(false);
+                if (runs.Code is { } code)
+                    return await NotCheckedAsync(right.RightId, code, stored, tick, ct).ConfigureAwait(false);
+                records = check.Compare(runs);
+            }
+
+            var completions = await _reader.ReadCompletionsAsync(right, runs, check.Questions(records), tick.Seal, ct).ConfigureAwait(false);
+            if (completions.Code is { } notRead)
+                return await NotCheckedAsync(right.RightId, notRead, stored, tick, ct).ConfigureAwait(false);
+            records = check.With(records, completions, runs);
+
+            var write = await _store.RecordAsync(records, stored, tick.Identity, ct).ConfigureAwait(false);
+            if (write.IsKept)
+            {
+                var recorded = page.Count(right, check, records, write);
+                if (tick.FindingTasks is { } tasks)
+                {
+                    // After the record: a fault of this step is counted there, and changes neither the record nor the answer about the right.
+                    var notChecked = records.Any(IsNotCompared);
+                    page.Count(await tasks.KeepAsync(
+                        new RenewalFindingWork(
+                            right.RightId,
+                            () => RenewalFindingLines.Of(
+                                right, runs, check.Tasks, write.Findings, stored.FindingLines(right.RightId), page.Today, tick.MissingSealAlertOpen, notChecked),
+                            stored, page.Today)
+                        {
+                            NotChecked = notChecked,
+                        },
+                        tick, ct).ConfigureAwait(false));
+                }
+
+                return recorded;
+            }
+
+            _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] What was found about right {RightId} was not recorded ({Outcome}).", right.RightId, write.Outcome);
+        }
+        catch (Exception ex) when (!IsCancelled(ex, ct))
+        {
+            _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] What was found about right {RightId} was not recorded ({ExceptionType}).", right.RightId, ex.GetType().Name);
+        }
+
+        return await NotCheckedAsync(right.RightId, RenewalServiceReasons.NotRecorded, stored: null, tick, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A part of the right was not compared: a period that was not checked, a history that cannot be relied on, or a plan that could not be made. That nothing was found there
+    /// does not say that nothing is left.
+    /// </summary>
+    private static bool IsNotCompared(RenewalCheckRecord record) =>
+        record.NotChecked is not null || record.Outcome.Results.Any(r => r.Code is RenewalCheckCodes.HistoryUnreadable or RenewalCheckCodes.CouldNotPlan);
+
+    /// <summary>A result that the runs may change, or a finding of the check itself. With a history that cannot be relied on nothing is compared, so no run changes that.</summary>
+    private static bool Differs(RenewalCheckRecord record) =>
+        record.Own.Count > 0 || record.Outcome.Results.Any(r => r.Next != RenewalCheckNext.None && r.Code != RenewalCheckCodes.HistoryUnreadable);
+
+    /// <summary>Puts the code on the right's row. When that fails too, the code is in the answer and in the log only.</summary>
+    /// <param name="stored">What is remembered of the right; null: it is read again, because a write of it did not go through.</param>
+    private async Task<RenewalRightResult> NotCheckedAsync(Guid rightId, string code, RenewalCheckRows? stored, RenewalCheckTick tick, CancellationToken ct)
+    {
+        var result = new RenewalRightResult(rightId) { Code = code };
+        try
+        {
+            stored ??= await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
+            var write = await _store.RecordNotCheckedAsync(rightId, code, tick.PassStartedOn, stored, tick.Identity, ct).ConfigureAwait(false);
+            if (write.IsKept)
+                return result with { Findings = write.Findings, Replaced = write.Replaced, CodeIsKept = true };
+            _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] That right {RightId} could not be checked ({Code}) was not recorded ({Outcome}).", rightId, code, write.Outcome);
+        }
+        catch (Exception ex) when (!IsCancelled(ex, ct))
+        {
+            _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] That right {RightId} could not be checked ({Code}) was not recorded ({ExceptionType}).",
+                rightId, code, ex.GetType().Name);
+        }
+
+        return result;
+    }
+
+    private static bool IsCancelled(Exception fault, CancellationToken ct) => fault is OperationCanceledException && ct.IsCancellationRequested;
+
+    // ── One right ──
+
+    /// <summary>The comparisons of one right: what is asked for each slot, and what is recorded of the answers.</summary>
+    private sealed class RightCheck(RenewalCheckRight right, RenewalCheckRows stored, CompiledRuleIndex release, DateTimeOffset passStartedOn, DateTimeOffset now)
+    {
+        private readonly IReadOnlyList<ExpectedRenewalResult> _today = [.. right.Slots.Select(s => s.Plan.Expected)];
+
+        /// <summary>The Tasks that were compared, each placed at this right.</summary>
+        internal IReadOnlyList<RenewalCheckTask> Tasks { get; private set; } = [];
+
+        /// <summary>The Tasks that are not verified and that no trusted run places at this right.</summary>
+        internal IReadOnlyList<RenewalUnplacedTask> Unplaced { get; private set; } = [];
+
+        /// <summary>What the inputs of a slot are against the stored ones.</summary>
+        internal RenewalStoredInputs InputsOf(RenewalCheckRecord record) =>
+            right.Slots.FirstOrDefault(s => s.Plan.Expected.Slot == record.Key.Slot)?.InputsAgainst(stored.Slot(record.Key)?.Fingerprint) ?? RenewalStoredInputs.NotComputed;
+
+        /// <summary>One record for each slot that is asked, the planned ones first. Without <paramref name="runs"/> the Tasks are placed by what they say, which is never recorded.</summary>
+        internal IReadOnlyList<RenewalCheckRecord> Compare(RenewalCheckRuns? runs)
+        {
+            var all = right.TasksWith(runs);
+            (Tasks, Unplaced) = runs is null ? (all, []) : Placed(all, runs);
+            var notPlaced = all.Where(t => t.Row.AppCreated && (t.Row.Slot == RenewalCheckTask.NoSlot || Unplaced.Any(u => u.TaskId == t.Row.Id && u.RightId is null)))
+                .Select(t => t.Row.Period).ToHashSet();
+
+            var records = Asked().Select(a => RecordOf(a.Slot, a.Tasks, runs, notPlaced)).ToList();
+            records[0] = records[0] with { Own = [.. records[0].Own, .. AbandonedWithoutRecord(notPlaced)] };
+            return records;
+        }
+
+        /// <summary>A Task that is not verified is this right's only when a trusted run of the right names it; the Tasks the runs added are named by one.</summary>
+        private (IReadOnlyList<RenewalCheckTask> Tasks, IReadOnlyList<RenewalUnplacedTask> Unplaced) Placed(IReadOnlyList<RenewalCheckTask> all, RenewalCheckRuns runs)
+        {
+            var named = runs.Tasks.Select(t => t.Row.Id).ToHashSet();
+            bool IsHere(RenewalCheckTask task) => !task.IsUnverified || named.Contains(task.Row.Id) || RightOf(task) == right.RightId;
+            Guid? RightOf(RenewalCheckTask task) => runs.RightOfUnverified.TryGetValue(task.Row.Id, out var of) ? of : null;
+            return ([.. all.Where(IsHere)], [.. all.Where(t => !IsHere(t)).Select(t => new RenewalUnplacedTask(t.Row.Id, CodeOf(t.Row.Seal), RightOf(t)))]);
+        }
+
+        private static string CodeOf(RenewalTaskSeal? seal) => seal switch
+        {
+            RenewalTaskSeal.Mismatch => RenewalCheckCodes.TaskChangedOutside,
+            RenewalTaskSeal.MadeBeforeSeal => RenewalCheckCodes.TaskMadeBeforeSeal,
+            _ => RenewalCheckCodes.TaskHasNoSeal,
+        };
+
+        /// <summary>The slots to ask, each with its Tasks: today's, the ones the check has a row for, and the right as a whole.</summary>
+        private IEnumerable<(RenewalCheckSlot Slot, IReadOnlyList<RenewalCheckTask> Tasks)> Asked()
+        {
+            var today = right.Slots.Where(s => s.Plan.Expected.Slot is not null)
+                .OrderBy(s => s.Plan.Expected.DueDate ?? LocalDate.MaxIsoValue).ThenBy(s => s.Plan.Expected.Slot, StringComparer.Ordinal).ToList();
+            var kept = stored.SlotsOf(right.RightId);
+            var before = kept.OfType<string>().Where(name => today.All(s => s.Plan.Expected.Slot != name)).ToList();
+            var claimed = today.Select(s => s.Plan.Expected.Slot!).Concat(before).ToHashSet(StringComparer.Ordinal);
+            var rest = Tasks.Where(t => !claimed.Contains(t.Row.Slot)).ToList();
+
+            foreach (var slot in today)
+                yield return (slot, OfSlot(slot.Plan.Expected.Slot!));
+            foreach (var name in before)
+                yield return (NotExpected(name), OfSlot(name));
+            if (right.Slots.FirstOrDefault(s => s.Plan.Expected.Slot is null) is { } whole)
+                yield return (whole, rest);
+            else if (rest.Count > 0 || kept.Contains(null))
+                yield return (NotExpected(null), rest);
+
+            IReadOnlyList<RenewalCheckTask> OfSlot(string name) => [.. Tasks.Where(t => t.Row.Slot == name)];
+        }
+
+        /// <summary>What today's answers say about the right as a whole, which is then the answer for every slot; null when they are each about a slot.</summary>
+        private ExpectedRenewalResult? OfTheWhole => _today.FirstOrDefault(e =>
+            e.Slot is null || e.Code is ExpectedRenewalCodes.ScopeOff or ExpectedRenewalCodes.ScopeNotKnown or ExpectedRenewalCodes.ReinstatementNotTrusted);
+
+        /// <summary>A slot the rules expect nothing of: today's answer about the right as a whole, else "nothing is due".</summary>
+        private RenewalCheckSlot NotExpected(string? name) => new(
+            new RenewalSlotPlan(
+                new ExpectedRenewalResult
+                {
+                    Slot = name,
+                    Status = OfTheWhole?.Status ?? ExpectedRenewalStatus.NothingDue,
+                    Code = OfTheWhole?.Code ?? RenewalServiceReasons.SlotNotExpected,
+                    MissingFacts = OfTheWhole?.MissingFacts ?? [],
+                },
+                Fingerprint: null),
+            NoAttempts);
+
+        private RenewalCheckRecord RecordOf(RenewalCheckSlot slot, IReadOnlyList<RenewalCheckTask> tasks, RenewalCheckRuns? runs, HashSet<int> notPlaced)
+        {
+            var expected = slot.Plan.Expected;
+            var key = new RenewalCheckKey(right.RightId, expected.Slot);
+            var kept = stored.Slot(key);
+            var memory = stored.Memory(key);
+
+            // A period has one row in IP whatever slot expects it: one that another slot expects today is compared there and was not passed.
+            if (memory.ExpectedPeriod is { } before && expected.Status == ExpectedRenewalStatus.NothingDue && _today.Any(e => e.Status == ExpectedRenewalStatus.Planned && e.Period == before))
+                memory = memory with { ExpectedPeriod = null };
+
+            var outcome = RenewalComparison.Compare(right.InputFor(slot, memory, runs, tasks), now);
+            var held = outcome.Results.Where(r => r.Period is { } period && notPlaced.Contains(period) && SaysAbsent(r)).ToList();
+            var planned = !right.Closed && expected.Status == ExpectedRenewalStatus.Planned;
+            return new RenewalCheckRecord(key, outcome with { Results = [.. outcome.Results.Except(held)] })
+            {
+                PassStartedOn = passStartedOn,
+                Period = planned ? expected.Period : null,
+                DueDate = planned ? expected.DueDate : outcome.Remember.ExpectedPeriod is not null ? kept?.DueDate : null,
+                DueDates = right.Rows.Where(r => r is { Trusted: true, DueDate: not null }).ToDictionary(r => r.Period, r => r.DueDate!.Value),
+                Fingerprint = planned && slot.Plan.Fingerprint is { } inputs ? new RenewalStoredFingerprint(inputs, RenewalInputsFingerprint.PlannerNumber) : null,
+                LastTaskId = LastSeen(expected, tasks) ?? kept?.LastTaskId,
+                RowSlots = tasks.Where(t => t.Row.Slot != RenewalCheckTask.NoSlot).ToDictionary(t => t.Row.Id, t => t.Row.Slot),
+                NotChecked = held.Count > 0 ? RenewalServiceReasons.TaskNotPlaced : null,
+                OfTheRight = OfTheRight(),
+                Own = [.. Own(expected, tasks, planned, outcome)],
+            };
+        }
+
+        /// <summary>The result says that something is not there, or would start the period.</summary>
+        private static bool SaysAbsent(RenewalCheckResult result) =>
+            result.Code == RenewalCheckCodes.Deleted || (result.Next & (RenewalCheckNext.Start | RenewalCheckNext.ByRefusalCode)) != 0;
+
+        /// <summary>The expected period's Task: the due one before the others, an open one before a closed one.</summary>
+        private static Guid? LastSeen(ExpectedRenewalResult expected, IReadOnlyList<RenewalCheckTask> tasks) => tasks.Select(t => t.Row)
+            .Where(t => t.Counts && t.Period == expected.Period)
+            .OrderBy(t => t.Member == RenewalMembers.Due ? 0 : 1).ThenBy(t => t.State == RenewalTaskState.Open ? 0 : 1).ThenBy(t => t.Id).FirstOrDefault()?.Id;
+
+        /// <summary>
+        /// The codes that every slot's comparison gives for the same reason. "Could not plan" is one of them when today's answer is about the whole right, and when an outcome is not
+        /// known: nothing of the right is compared then.
+        /// </summary>
+        private HashSet<string> OfTheRight()
+        {
+            var codes = new HashSet<string>(StringComparer.Ordinal) { RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.HistoryUnreadable };
+            if (OfTheWhole is not null || right.Rows.Any(r => r is { Trusted: true, Outcome: null }))
+                codes.Add(RenewalCheckCodes.CouldNotPlan);
+            return codes;
+        }
+
+        /// <summary>What the comparison is not told: Tasks with no source Action, and what the plan has for review. Nothing beside a history that cannot be relied on.</summary>
+        private static IEnumerable<RenewalOwnFinding> Own(ExpectedRenewalResult expected, IReadOnlyList<RenewalCheckTask> tasks, bool planned, RenewalComparisonOutcome outcome)
+        {
+            if (outcome.Results.Any(r => r.Code == RenewalCheckCodes.HistoryUnreadable))
+                yield break;
+            foreach (var task in tasks.Where(t => t.SourceActionEmpty && t.Row is { AppCreated: true, State: RenewalTaskState.Open }).Select(t => t.Row))
+            {
+                yield return new RenewalOwnFinding(RenewalOwnCodes.SourceActionEmpty) { Period = task.Period, Member = task.Member, RowId = task.Id, RowIds = [task.Id] };
+            }
+
+            if (planned && expected.Review.Any(d => d.Kind == PlanDiagnosticKind.ContentDefect))
+                yield return new RenewalOwnFinding(RenewalOwnCodes.PlanForReview) { Period = expected.Period, Reason = ExpectedRenewalCodes.ContentDefect };
+        }
+
+        /// <summary>
+        /// The periods IP has as abandoned and of which the engine has no open Task and no closed record, which is a do-not-pay Task or one that was closed with an answer. Not a
+        /// period the right's reinstatements leave behind, one with a Task that is not placed, or one of a right whose renewals the engine does not manage. Said of closed
+        /// rights too: a right is often closed once its renewal is abandoned. <see cref="With"/> leaves out a period the engine never raised.
+        /// </summary>
+        private IEnumerable<RenewalOwnFinding> AbandonedWithoutRecord(HashSet<int> notPlaced)
+        {
+            if (!right.IsJudged)
+                yield break;
+            foreach (var row in right.Rows.Where(r => r is { Trusted: true, Outcome: { } outcome } && IsAbandoned(outcome) && !notPlaced.Contains(r.Period)
+                && !IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = r.Id, PeriodNumber = r.Period, PeriodsCovered = r.PeriodsCovered }, right.SkippedThroughPeriod)).OrderBy(r => r.Period))
+            {
+                if (!Tasks.Any(t => t.Row.AppCreated && t.Row.Period == row.Period
+                    && (t.Row.State == RenewalTaskState.Open || t.Row.Member == RenewalMembers.DoNotPay || t.Row.Outcome is not (null or ContentCompletionOutcome.Missed))))
+                {
+                    yield return new RenewalOwnFinding(RenewalOwnCodes.AbandonedWithoutRecord) { Period = row.Period, RowIds = [row.Id], OfTheRight = true };
+                }
+            }
+        }
+
+        // ── Ended periods, office zones and failed runs ──
+
+        /// <summary>What the records and the zones would say of periods that only a read settles (<see cref="RenewalCheckReader.ReadCompletionsAsync"/>).</summary>
+        internal RenewalPeriodQuestions Questions(IReadOnlyList<RenewalCheckRecord> records) => new(
+            [.. records.SelectMany(r => r.Own).Where(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord).Select(f => f.Period).OfType<int>()],
+            [.. WithoutAZone().Where(r => RunningRuleOf(r) is null)]);
+
+        /// <summary>
+        /// The records with what is found beside the comparison, on the first of them: each is about the right as a whole. <paramref name="runs"/> is null when nothing asked for them, and
+        /// then the right has no Action with a failed run.
+        /// </summary>
+        internal IReadOnlyList<RenewalCheckRecord> With(IReadOnlyList<RenewalCheckRecord> records, RenewalCheckCompletions completions, RenewalCheckRuns? runs)
+        {
+            if (!right.IsJudged)
+                return records;
+            var compared = records.SelectMany(r => r.Outcome.Results).ToList();
+            RenewalOwnFinding[] added = [.. OfEndedPeriods(completions, compared), .. OfOfficeZones(completions), .. OfFailedRuns(runs, compared)];
+
+            // A period the engine never raised is no finding, whatever its outcome.
+            var own = records[0].Own.Where(f => f.Code != RenewalOwnCodes.AbandonedWithoutRecord || f.Period is not { } period || !completions.NeverRaised.Contains(period));
+            return [records[0] with { Own = [.. own, .. added.Select(f => f with { OfTheRight = true })] }, .. records.Skip(1)];
+        }
+
+        private IEnumerable<RenewalOwnFinding> OfEndedPeriods(RenewalCheckCompletions completions, IReadOnlyList<RenewalCheckResult> compared)
+        {
+            var rows = right.OwnRows.ToDictionary(r => r.Period, r => r.Id);
+            foreach (var (period, reason) in completions.WithoutClaim)
+                yield return new RenewalOwnFinding(RenewalOwnCodes.NoPeriodClaim) { Period = period, Reason = reason, RowIds = [rows[period]] };
+            foreach (var (period, reason) in completions.WithoutAction)
+                yield return new RenewalOwnFinding(RenewalOwnCodes.NoCompletionAction) { Period = period, Reason = reason, RowIds = [rows[period]], WithoutDueDate = true };
+
+            // A Task closed through the engine or natively beside an open row has a code of the comparison.
+            foreach (var actions in completions.BesideAnOpenRow.GroupBy(a => a.Action.Period)
+                         .Where(g => !compared.Any(r => r.Period == g.Key && r.Code is RenewalCheckCodes.NeedsConfirming or RenewalCheckCodes.CompletedNatively)))
+            {
+                yield return new RenewalOwnFinding(RenewalOwnCodes.PeriodNotRecorded)
+                {
+                    Period = actions.Key,
+                    Reason = actions.Any(a => a.Reason is null) ? null : actions.First().Reason,
+                    RowIds = [rows[actions.Key], .. actions.Select(a => a.Action.Id)],
+                };
+            }
+
+            foreach (var action in completions.WithoutRun)
+                yield return new RenewalOwnFinding(RenewalOwnCodes.CompletionActionWithoutRun) { Period = action.Period, RowId = action.Id, RowIds = [action.Id], WithoutDueDate = true };
+        }
+
+        /// <summary>
+        /// The open and abandoned periods of an active right without the office zone their date is counted in, or with one that is none. A rule that names no calendar gives no zone, and a row
+        /// that names no rule was not raised by one. Of a rule that is not in the running release, the release of the period's claim says it.
+        /// </summary>
+        private IEnumerable<RenewalOwnFinding> OfOfficeZones(RenewalCheckCompletions completions)
+        {
+            foreach (var row in DatedPeriods().Where(r => r.OfficeZoneInvalid))
+                yield return new RenewalOwnFinding(RenewalOwnCodes.PeriodOfficeZoneInvalid) { Period = row.Period, RowIds = [row.Id] };
+            foreach (var row in WithoutAZone())
+            {
+                if (RunningRuleOf(row) is { } rule ? RenewalInputsReader.NamesACalendar(rule) : completions.NeedsZone.Contains(row.Period))
+                    yield return new RenewalOwnFinding(RenewalOwnCodes.PeriodWithoutOfficeZone) { Period = row.Period, RowIds = [row.Id] };
+            }
+        }
+
+        /// <summary>The periods of an active right whose date still counts: open or abandoned, and not inside an ended block.</summary>
+        private IEnumerable<IpRenewalPeriodRow> DatedPeriods() => right.OwnRows.Where(r => !right.Closed
+            && RenewalCheckRight.EndOf(r) is RenewalPeriodEnd.None or RenewalPeriodEnd.Abandoned or RenewalPeriodEnd.AbandonedByInstruction
+            && !right.IsInAnEndedBlock(r.Period));
+
+        /// <summary>Of <see cref="DatedPeriods"/>, those that name their rule and hold no office zone.</summary>
+        private IEnumerable<IpRenewalPeriodRow> WithoutAZone() => DatedPeriods().Where(r => !r.OfficeZoneInvalid && !r.HasOfficeZone && r.RuleKey is not null);
+
+        private CompiledRule? RunningRuleOf(IpRenewalPeriodRow row) => release.Content.Rules.FirstOrDefault(r => RenewalCheckReader.IsRuleOf(r, row));
+
+        /// <summary>
+        /// The periods whose last run failed, and the Actions whose last run failed with no period planned. A period is settled by a later run that applied it and by its own outcome, never by
+        /// the outcome of the period whose completion Action started the run. An Action is settled by a later run of its own that ended well, and once a period after its own stands.
+        /// </summary>
+        private IEnumerable<RenewalOwnFinding> OfFailedRuns(RenewalCheckRuns? runs, IReadOnlyList<RenewalCheckResult> compared)
+        {
+            if (runs is null || right.Closed)
+                yield break;
+            var notApplied = compared.Where(r => r.Code == RenewalCheckCodes.RunNotApplied).ToList();
+            var applied = new HashSet<(string Slot, int Period)>();
+            var answered = new HashSet<Guid>();
+            var said = new HashSet<int>();
+            foreach (var run in runs.Known.Reverse())
+            {
+                var isFailed = run.FailedWith is not null && right.ActionsWithFailedRun.Contains(run.ActionId);
+                foreach (var ((slot, period), isApplied) in run.Periods)
+                {
+                    if (isApplied)
+                        applied.Add((slot, period));
+                    else if (isFailed && !applied.Contains((slot, period)) && !IsSettled(period) && notApplied.All(r => r.Period != period) && said.Add(period))
+                        yield return new RenewalOwnFinding(RenewalOwnCodes.RenewalRunFailed) { Period = period, Reason = run.FailedWith, RowIds = [run.ActionId] };
+                }
+
+                if ((!run.Applied && !isFailed) || !answered.Add(run.ActionId) || !isFailed || run.Periods.Count > 0)
+                    continue; // Not finished; or a later run of the Action has said it; or it ended well; or its periods have said it.
+                var completion = right.Completions.FirstOrDefault(a => a.Id == run.ActionId);
+                if ((!run.HasPlan || completion is not null) && !right.StandsAfter(completion?.Period ?? 0) && notApplied.All(r => r.Reason != run.FailedWith))
+                    yield return new RenewalOwnFinding(RenewalOwnCodes.RenewalRunFailed) { RowId = run.ActionId, Reason = run.FailedWith, RowIds = [run.ActionId], WithoutDueDate = true };
+            }
+        }
+
+        /// <summary>IP has an outcome of the period, at its own row or at the row of a block that covers it, or the right's reinstatement leaves it behind.</summary>
+        private bool IsSettled(int period) =>
+            IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = Guid.Empty, PeriodNumber = period }, right.SkippedThroughPeriod) || right.IsEnded(period);
+
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader.OutcomeOf never gives. A new member does not build (CS8509) until it is named here (task 405ah).
+        private static bool IsAbandoned(RenewalPeriodOutcome outcome) => outcome switch
+        {
+            RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned => true,
+            RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
+                or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
+                or RenewalPeriodOutcome.NotPaid => false,
+        };
+#pragma warning restore CS8524
+    }
+
+    // ── The page ──
+
+    /// <summary>What the page gave so far.</summary>
+    private sealed class Page(LocalDate today)
+    {
+        private readonly List<RenewalRightResult> _rights = [];
+        private readonly List<RenewalUnplacedTask> _unplaced = [];
+        private readonly Dictionary<string, int> _noRule = new(StringComparer.Ordinal);
+        private RenewalPassCounts _counts = new();
+        private LocalDate? _sealDue;
+        private int _designItemRows;
+
+        internal List<RenewalRowNotUsed> NotUsed { get; } = [];
+
+        internal void Add(RenewalRightResult result)
+        {
+            _rights.Add(result);
+            _counts = _counts with
+            {
+                CouldNotCheck = _counts.CouldNotCheck + (result.Code is not null || result.Slots.Any(s => s.State == RenewalOwnCodes.CouldNotCheck) ? 1 : 0),
+                RowsReplaced = _counts.RowsReplaced + result.Replaced.Count,
+                ToShow = _counts.ToShow + result.Findings.Count,
+            };
+        }
+
+        /// <summary>Counts what was recorded of one right, once it is recorded.</summary>
+        internal LocalDate Today => today;
+
+        internal void Count(RenewalPassCounts more) => _counts = _counts.Plus(more);
+
+        internal RenewalRightResult Count(RenewalCheckRight right, RightCheck check, IReadOnlyList<RenewalCheckRecord> records, RenewalWriteResult write)
+        {
+            var findings = write.Findings.Select(f => f.Row).ToList();
+            int Of(string code) => findings.Count(f => f.Code == code);
+            var noSeal = findings.Where(f => f.Code is RenewalCheckCodes.TaskMadeBeforeSeal or RenewalCheckCodes.TaskHasNoSeal).ToList();
+            var noRule = !right.Closed && !right.HistoryUnreadable && ExpectedRenewal.NoRuleApplies(right.Slots.Select(s => s.Plan.Expected))
+                && !(right.FilingTypeCode is { } type && ExpectedRenewal.FilingTypesWithoutRenewalFee.ContainsKey(type));
+            if (noRule)
+            {
+                var office = RenewalCheckColumns.OfficeOrMark(right.OfficeCode);
+                _noRule[office] = _noRule.GetValueOrDefault(office) + 1;
+            }
+
+            _counts = _counts with
+            {
+                Planned = _counts.Planned + records.Count(r => r.Period is not null && r.Outcome.Results.All(IsPlanned)),
+                Equal = _counts.Equal + records.Count(r => r.State.Code == RenewalCheckCodes.Equal),
+                ToStart = _counts.ToStart + records.Count(IsToStart),
+                CouldNotPlan = _counts.CouldNotPlan + Of(RenewalCheckCodes.CouldNotPlan),
+                NoRule = _counts.NoRule + (noRule ? 1 : 0),
+                CompletedNatively = _counts.CompletedNatively + check.Tasks.Count(t => t.Row is { Counts: true, State: RenewalTaskState.CompletedNatively }),
+                SealMismatch = _counts.SealMismatch + Of(RenewalCheckCodes.TaskChangedOutside),
+                MadeBeforeSeal = _counts.MadeBeforeSeal + Of(RenewalCheckCodes.TaskMadeBeforeSeal),
+                HasNoSeal = _counts.HasNoSeal + Of(RenewalCheckCodes.TaskHasNoSeal),
+                MissingSealDueSoon = _counts.MissingSealDueSoon + noSeal.Where(f => f.IsDueSoon(today)).Select(f => (f.Key.Slot, f.Period)).Distinct().Count(),
+            };
+            _sealDue = noSeal.Select(f => f.DueDate).Append(_sealDue).Min();
+            _designItemRows += right.DesignItemRowsNotCompared;
+            _unplaced.AddRange(check.Unplaced);
+            return new RenewalRightResult(right.RightId)
+            {
+                Slots = [.. records.Select(r => new RenewalSlotResult(r.Key.Slot, r.State.Code, r.State.Reason, r.Period, check.InputsOf(r), IsToStart(r)))],
+                Findings = write.Findings,
+                Replaced = write.Replaced,
+            };
+        }
+
+        private static bool IsPlanned(RenewalCheckResult result) => result.Code is not (RenewalCheckCodes.CouldNotPlan or RenewalCheckCodes.HistoryUnreadable);
+
+        private static bool IsToStart(RenewalCheckRecord record) => record.Outcome.Results.Any(r => r.Next.HasFlag(RenewalCheckNext.Start));
+
+        internal RenewalPageResult Result() => new()
+        {
+            Rights = _rights,
+            Counts = _counts with { RowsIgnored = NotUsed.Count },
+            NoRuleByOffice = _noRule,
+            MissingSealEarliestDue = _sealDue,
+            DesignItemRowsNotCompared = _designItemRows,
+            RowsNotUsed = NotUsed,
+            UnplacedTasks = _unplaced,
+        };
+    }
+}

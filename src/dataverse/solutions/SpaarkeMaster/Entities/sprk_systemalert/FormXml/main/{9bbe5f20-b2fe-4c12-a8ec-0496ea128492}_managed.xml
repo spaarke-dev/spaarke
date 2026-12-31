@@ -44,13 +44,16 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{0dc53fc9-dd77-ea63-6738-12bd22f32af1}" showlabel="true" rowspan="1">
+                      <cell id="{0dc53fc9-dd77-ea63-6738-12bd22f32af1}" showlabel="true" rowspan="4">
                         <labels>
                           <label description="" languagecode="1033" />
                         </labels>
-                        <control id="sprk_whattodo" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_whattodo" disabled="true" />
+                        <control id="sprk_whattodo" classid="{E0DECE4B-6FC8-4A8F-A065-082708572369}" datafieldname="sprk_whattodo" disabled="true" />
                       </cell>
                     </row>
+                    <row />
+                    <row />
+                    <row />
                     <row>
                       <cell id="{05867592-b42c-7752-b8f0-401b510cfe3a}" showlabel="true" rowspan="1">
                         <labels>
@@ -85,7 +88,7 @@
                     <row>
                       <cell id="{3af42957-2cdf-ad78-92e8-a19ffe2b5df1}" showlabel="true" rowspan="4">
                         <labels>
-                          <label description="" languagecode="1033" />
+                          <label description="Note (don't enter client or matter names)" languagecode="1033" />
                         </labels>
                         <control id="sprk_note" classid="{E0DECE4B-6FC8-4A8F-A065-082708572369}" datafieldname="sprk_note" />
                       </cell>
@@ -93,20 +96,6 @@
                     <row />
                     <row />
                     <row />
-                  </rows>
-                </section>
-                <section name="sec_notehint" id="{2891be24-8429-b915-f6db-c81da9a15a14}" IsUserDefined="1" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">
-                  <labels>
-                    <label description="Don't enter client or matter names" languagecode="1033" />
-                  </labels>
-                  <rows>
-                    <row>
-                      <cell id="{cf67121c-d36c-d15e-2f0a-492069e23780}" userspacer="true" showlabel="false">
-                        <labels>
-                          <label description="" languagecode="1033" />
-                        </labels>
-                      </cell>
-                    </row>
                   </rows>
                 </section>
                 <section name="sec_occurrences" id="{d4ec6422-1239-2956-ba63-6450c6a6332a}" IsUserDefined="1" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="1" labelwidth="115">

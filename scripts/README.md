@@ -87,7 +87,7 @@ This registry tracks all scripts in this directory, their purpose, usage frequen
 
 ### `dataverse/Setup-OnboardingBatchSchema.ps1`
 **Purpose:** Idempotent schema for data onboarding (spaarke-data-onboarding-r1 task 011). Creates the `sprk_importbatch` table (batch kind and status, cutover date, approved mapping version and report hash, crosswalk sign-off, per-table counts, run metrics), adds job type 8 "Onboarding stage" and an `sprk_importbatch` lookup to `sprk_processingjob`, and, only with `-IncludeStoredFile`, the "Import report" purpose and a field-secured `sprk_importbatch` parent lookup on `sprk_storedfile` (owned by ebilling-r1). Reuses `scripts/ebilling/EbillingSchema.psm1`. DEV only for the create path; exit 2 on a conflicting existing value. D-ON-23 additions: the `Baselining` status (100000010, appended), the trigger policy request / policy / hash columns, the flagged / baselined / will-raise counts and the baseline-pass time, and five field-secured person lookups to `systemuser` (`sprk_createdbyperson`, `sprk_stagedby`, `sprk_releasedby`, `sprk_rolledbackby`, `sprk_triggerpolicyrequestedby`); `sprk_processingjob.sprk_createdbyperson` and `sprk_initiatedby` are verified, never created.
-**Switches:** `-DryRun` (read calls only, WOULD lines); `-VerifyOnly` (D-242: after the SpaarkeMaster export every item must already exist; read calls only, exit 1 and a list of what is missing, any `-DataverseUrl`, so a customer stamp runs it instead of the create path); `-IncludeStoredFile` (section C, ebilling-r1's table); `-IncludeDecisionRecordLookup` (section D, task 036a); `-MigrationClientId <guid>` (refuse if the migration identity holds the BFF writer profile, or the reader profile by any route but its own business unit's default team; the rule is `dataverse/OnboardingFieldSecurity.psm1`, shared with `Setup-OnboardingBatchSecurity.ps1`); `-ReaderProfileName`, `-WriterProfileName`, `-SolutionUniqueName`.
+**Switches:** `-DryRun` (read calls only, WOULD lines); `-VerifyOnly` (D-242: after the SpaarkeMaster export every item must already exist; read calls only, exit 1 and a list of what is missing, any `-DataverseUrl`, so a customer stamp runs it instead of the create path); `-IncludeStoredFile` (section C, ebilling-r1's table); `-IncludeDecisionRecordLookup` (section D, task 036a); `-IncludeSignalBaselinedValue` (section F, task 041: option 100000005 "Closed - before monitoring" on `sprk_signal.sprk_resolutiontype`; exit 2 if the value or the label is taken; every live run with this switch publishes `sprk_signal`); `-MigrationClientId <guid>` (refuse if the migration identity holds the BFF writer profile, or the reader profile by any route but its own business unit's default team; the rule is `dataverse/OnboardingFieldSecurity.psm1`, shared with `Setup-OnboardingBatchSecurity.ps1`); `-ReaderProfileName`, `-WriterProfileName`, `-SolutionUniqueName`.
 **Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/sprk_importbatch.md`.
 ```powershell
 pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile   # preview
@@ -106,11 +106,17 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1
 ```
 
 ### `dataverse/Setup-OnboardingLandingSchema.ps1`
-**Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the eight R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_externalidentifier`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
+**Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the seven R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds the lookup alone to `sprk_invoice`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
 **Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
 ```powershell
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun   # preview
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner OK, after task 011); run twice, the 2nd run changes nothing
+```
+**The Don't Monitor section (`-IncludeDontMonitorFlag`, task 041)** runs alone: the field-secured column `sprk_dontmonitor` on ten tables and its three field security profiles. It prints the expected members and never adds one. `-FlagTables` limits an apply to named tables; a second run completes a stopped one, the publish included. `-Verify` (read calls only, any `-DataverseUrl`) exits 1 on a finding and 3 when a question could not be asked or was not answered. In every environment the section is in place and `-Verify` passes before a BFF build that reads the column is active there, and no record is flagged before that. Test: `tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -DryRun                    # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables <table>        # live (owner OK for that table)
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -Verify                    # add -MigrationClientId <id> -ImportWindowOpen during an import window
 ```
 
 ### `onboarding/Deploy-OnboardingMigrationRole.ps1`, `onboarding/Set-OnboardingMigrationUser.ps1` (module `OnboardingMigrationRole.psm1`)
@@ -2156,6 +2162,16 @@ Creates the Stored File schema for `ebilling-r1` task 088 (EB-D-148, `projects/e
 ```powershell
 pwsh scripts/ebilling/Deploy-EbillingStoredFileSchema.ps1 -WhatIf
 pwsh scripts/ebilling/Deploy-EbillingStoredFileSchema.ps1
+```
+
+### `ebilling/Deploy-EbillingDateOnlyColumns.ps1`
+
+**One-way.** Changes `sprk_invoice.sprk_invoicedate` and `sprk_billingevent.sprk_eventdate` from User Local to Date Only (#3859) and converts the stored values. Without a switch it only reads: it classifies every stored value and saves it to `-ValuesFile`, and exits 2 when a value needs a decision. `-Apply` makes the change; it needs `-DataverseClientFolder` and a caller with the System Administrator role, and reads each table again right before changing it. `-Verify` checks read-only and, with `-ValuesFile`, compares every value. `-EnvironmentUrl` is required. Where SpaarkeMaster is installed managed, `-Apply` never changes the columns: dry run, import the package, then `-Apply` with the same values file. Deploy the code first; exact steps: `docs/data-model/sprk_invoice-date-columns.md` section 3. Tests: `tests/scripts/Deploy-EbillingDateOnlyColumns.Tests.ps1`.
+
+```powershell
+pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json>
+pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json> -DataverseClientFolder <folder> -Apply
+pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json> -Verify
 ```
 
 ### `content-understanding/Deploy-Analyzers.ps1`

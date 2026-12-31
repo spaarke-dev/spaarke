@@ -4,9 +4,9 @@
 > **Branch:** `work/spaarkeai-mcp-bff-api-r3` · **Worktree:** `C:/code_files/spaarke-wt-spaarkeai-mcp-bff-api-r3`
 > **Builds on:** `spaarkeai-mcp-bff-api-r1` and `-r2` (the MCP server in the BFF and its Ask tools).
 
-> **Last Updated**: 2026-12-12
+> **Last Updated**: 2026-12-30
 >
-> **Status**: In Progress
+> **Status**: Complete
 
 ## Overview
 
@@ -26,10 +26,10 @@ This project lets Spaarke for Microsoft 365 Copilot create, view and update Spaa
 
 | Metric | Value |
 |--------|-------|
-| **Phase** | Development (Phase 0) |
-| **Progress** | 0% |
+| **Phase** | Complete |
+| **Progress** | 100% |
 | **Target Date** | — |
-| **Completed Date** | — |
+| **Completed Date** | 2026-12-30 |
 | **Owner** | Spaarke (solo owner) |
 
 ## Problem Statement
@@ -46,17 +46,17 @@ Copilot can read most of Spaarke (25 tools from mcp-r1 and mcp-r2) but cannot cr
 
 The project is considered **complete** when:
 
-- [ ] A matter and a project are created from Cowork with an attached file: pre-filled with progress shown, the user presses Create, and the file is saved as a document on the new record (dev E2E).
-- [ ] A matter is created from Chat from text only (dev E2E).
-- [ ] Pre-fill p95 ≤ 15 s for a typical file, or the owner accepts the gap measured in Phase 0.
-- [ ] "Show matter X" shows the summary card in Chat and Cowork.
-- [ ] "Update the title to …" and "assign it to …" save after Save. "Change the assigned attorney" is refused as not editable, and a concurrent change is refused with `record.changed`.
-- [ ] An update from a file in Cowork proposes the pre-fill fields and asks the file question; the file is saved only on Yes.
-- [ ] No model-visible tool writes to Dataverse (tool tests and the ledger ArchTest).
-- [ ] The Console chat's update behaviour and the Console wizards are unchanged (frozen-bytes tests; existing wizard tests unchanged and green).
-- [ ] The routing eval meets r2's FR-17 bar for the 3 new tools and the controls.
-- [ ] The conformance host is green, the kill switch turns everything off, and logs and model text carry no sentinel value.
-- [ ] The publish-size delta and CVE check are recorded on each BFF task; widget bundles are under 3 MB.
+- [x] A matter and a project are created from Cowork with an attached file: pre-filled with progress shown, the user presses Create, and the file is saved as a document on the new record (dev E2E).
+- [x] A matter is created from Chat from text only (dev E2E).
+- [x] Pre-fill p95 ≤ 15 s for a typical file, or the owner accepts the gap measured in Phase 0. *12.4 s for one file (9 runs). Not met for 5 files of 30.9 MB: 20.7 s, 39.3 s with four at once (`notes/prefill-baseline.md` section 11).*
+- [x] "Show matter X" shows the summary card in Chat and Cowork.
+- [x] "Update the title to …" and "assign it to …" save after Save. "Change the assigned attorney" is refused as not editable, and a concurrent change is refused with `record.changed`.
+- [x] An update from a file in Cowork proposes the pre-fill fields and asks the file question; the file is saved only on Yes.
+- [x] No model-visible tool writes to Dataverse (tool tests and the ledger ArchTest).
+- [x] The Console chat's update behaviour and the Console wizards are unchanged (frozen-bytes tests; existing wizard tests unchanged and green).
+- [x] The routing eval meets r2's FR-17 bar for the 3 new tools and the controls. *Second run, after a change to one description; run as the owner's account, not a non-admin test user.*
+- [x] The conformance host is green, the kill switch turns everything off, and logs and model text carry no sentinel value. *Shown by tests, not by switching DEV off.*
+- [x] The publish-size delta and CVE check are recorded on each BFF task; widget bundles are under 3 MB.
 
 ## Scope
 
@@ -100,11 +100,11 @@ The project is considered **complete** when:
 
 | Dependency | Type | Status | Notes |
 |------------|------|--------|-------|
-| mcp-r2 file ownership of `Api/Mcp/**`, ledger, widget transport | Internal | Ready (agree per task) | Until r2's 090 wrap-up |
-| consolidation-r1 pre-fill entry point (tenant + staged files) | Internal | Pending | Blocks the pre-fill job |
-| uac-r2 caller-path review and `$ref` decision | Internal | Pending | Blocks the wizard seam task |
-| Dev deploys through uac-r2 with the owner's per-SHA go | Internal | DEV held on candidate 79 | |
-| Copilot Chat / Cowork file behaviour | External | Spikes | Cowork base64 documented; Chat not |
+| mcp-r2 file ownership of `Api/Mcp/**`, ledger, widget transport | Internal | Done | mcp-r2 is complete; it confirmed the state on 2026-12-30 |
+| consolidation-r1 pre-fill entry point (tenant + staged files) | Internal | Done | `AnalyzeStagedFilesAsync` |
+| uac-r2 caller-path review and `$ref` decision | Internal | Done | Link route in the BFF (task 028) |
+| Dev deploys | Internal | Done | Through the release coordinator since 2026-12-23 |
+| Copilot Chat / Cowork file behaviour | External | Done | `notes/spikes/host-file-spikes.md` |
 
 ## Team
 
@@ -119,3 +119,4 @@ The project is considered **complete** when:
 | Date | Version | Change | Author |
 |------|---------|--------|--------|
 | 2026-12-12 | 1.0 | Initialized by `/project-pipeline` | Claude Code |
+| 2026-12-30 | 2.0 | Complete: all tasks done; open follow-ups in `notes/defer-issues.md` | Claude Code |

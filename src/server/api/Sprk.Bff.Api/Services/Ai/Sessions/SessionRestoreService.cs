@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using Azure.Core;
+using Sprk.Bff.Api.Services.Ai.Chat;
 
 namespace Sprk.Bff.Api.Services.Ai.Sessions;
 
@@ -219,7 +220,7 @@ public class SessionRestoreService : ISessionRestoreService
     /// <returns>Tuple of (contextString, wasSummarized).</returns>
     internal static (string Context, bool WasSummarized) ReconstructContext(StoredSession session)
     {
-        var messages = session.Messages;
+        var messages = session.Messages.ForModel();
 
         // Prefer the structured SessionSummary (AIPU2-032) over the plain-text ConversationSummary.
         // Both are stored on the session document; the structured summary is produced by a dedicated

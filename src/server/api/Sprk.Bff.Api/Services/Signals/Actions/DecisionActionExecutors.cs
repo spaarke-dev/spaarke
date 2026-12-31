@@ -160,6 +160,11 @@ public sealed record DecisionActionOutcome(
         new(code, DecisionActionStatus.Failed, written ?? [], reasonCode, detail, possiblyWritten);
 }
 
+/// <summary>#5004, #5028: Dataverse did not answer a question about the caller's rights or who the caller is, so the action is refused as "could not be checked", never as a
+/// missing right. Carries no id, record content or inner exception: it is logged.</summary>
+internal sealed class CallerCheckNotAnsweredException()
+    : Exception("Dataverse did not answer a question about the caller.");
+
 /// <summary>Stable reason codes an executor outcome carries.</summary>
 public static class DecisionActionReasons
 {
@@ -299,43 +304,84 @@ internal static class DecisionExec
     internal static Guid? CallerObjectId(HttpContext http) =>
         Guid.TryParse(CallerResolution.ResolveObjectId(http.User), out var oid) && oid != Guid.Empty ? oid : null;
 
-    /// <summary>Whether the signed-in caller holds <paramref name="operation"/> (an <see cref="OperationAccessPolicy"/> key)
-    /// on the record. Every "could not answer" is a no.</summary>
-    internal static async Task<bool> CallerHoldsAsync(
-        CallerRecordAccessProbe probe, HttpContext http, string entitySet, Guid id, string operation, CancellationToken ct)
+    /// <summary>#5028: who the signed-in caller is in Dataverse. Any fault is "not answered", which the caller of this must refuse as "try
+    /// again"; only the request's own cancellation is thrown.</summary>
+    internal static async Task<CallerIdentityAnswer> CallerIdentityAsync(CallerRecordAccessProbe probe, HttpContext http, CancellationToken ct)
     {
         try
         {
-            // ISS-010 C: inside a decision commit's access window, a kept answer (or the probe's, kept when known); null denies.
-            if (DecisionAccessWindow.Of(http) is { } window)
-                return await window.CallerRightsAsync(probe, http, entitySet, id, ct).ConfigureAwait(false) is { } known
-                    && OperationAccessPolicy.HasRequiredRights(known, operation);
-
-            var rights = await probe.GetCallerRightsAsync(TokenHelper.ExtractBearerTokenOrNull(http), entitySet, id, ct).ConfigureAwait(false);
-            return OperationAccessPolicy.HasRequiredRights(rights, operation);
+            return await probe.GetCallerIdentityAsync(TokenHelper.ExtractBearerTokenOrNull(http), ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return false;
+            return CallerIdentityAnswer.NotAnswered;
         }
     }
 
-    /// <summary>Whether the caller holds a Dataverse TABLE privilege (by its live name). A fault is a no.</summary>
+    /// <summary>Whether the signed-in caller holds <paramref name="operation"/> (an <see cref="OperationAccessPolicy"/> key)
+    /// on the record. False is Dataverse's answer (or a request without a caller token). A question it did not answer throws
+    /// <see cref="CallerCheckNotAnsweredException"/> (#5004): the executors ask only in their check phase, before any write, where a throw
+    /// is already "could not be checked" (a 503; after an earlier step landed, a resumable failure), so it refuses without telling the person
+    /// a right is missing.</summary>
+    internal static async Task<bool> CallerHoldsAsync(
+        CallerRecordAccessProbe probe, HttpContext http, string entitySet, Guid id, string operation, CancellationToken ct) =>
+        await CallerHoldsOrUnknownAsync(probe, http, entitySet, id, operation, ct).ConfigureAwait(false)
+        ?? throw new CallerCheckNotAnsweredException();
+
+    /// <summary><see cref="CallerHoldsAsync"/> with "not answered" (a throttle, a 5xx, a failed token exchange, a time-out, any fault) as null,
+    /// which the caller must refuse. A record that does not exist is a "no", like a denied one, and so is a request without a caller token
+    /// (decided here, before the probe, which would call it unknown): asking those again cannot help.</summary>
+    internal static async Task<bool?> CallerHoldsOrUnknownAsync(
+        CallerRecordAccessProbe probe, HttpContext http, string entitySet, Guid id, string operation, CancellationToken ct)
+    {
+        var token = TokenHelper.ExtractBearerTokenOrNull(http);
+        if (string.IsNullOrWhiteSpace(token))
+            return false;
+
+        AccessRights? rights;
+        try
+        {
+            // ISS-010 C: inside a decision commit's access window, a kept answer (or the probe's, kept when known).
+            rights = DecisionAccessWindow.Of(http) is { } window
+                ? await window.CallerRightsAsync(probe, http, entitySet, id, ct).ConfigureAwait(false)
+                : await probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(token, entitySet, id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            rights = null;
+        }
+
+        return rights is { } known ? OperationAccessPolicy.HasRequiredRights(known, operation) : null;
+    }
+
+    /// <summary>Whether the caller holds a Dataverse TABLE privilege (by its live name). Not answered throws, as in
+    /// <see cref="CallerHoldsAsync"/>.</summary>
     internal static async Task<bool> CallerHoldsPrivilegeAsync(
         CallerRecordAccessProbe probe, HttpContext http, string privilege, CancellationToken ct)
     {
+        var token = TokenHelper.ExtractBearerTokenOrNull(http);
+        if (string.IsNullOrWhiteSpace(token))
+            return false;
+
+        CallerPrivilegeAnswer answer;
         try
         {
-            // ISS-010 C: inside a decision commit's access window, a kept Held/NotHeld (or the probe's answer); Faulted is a no.
-            if (DecisionAccessWindow.Of(http) is { } window)
-                return await window.CallerPrivilegeAsync(probe, http, privilege, ct).ConfigureAwait(false) == CallerPrivilegeAnswer.Held;
-
-            return await probe.CallerHoldsPrivilegeAsync(TokenHelper.ExtractBearerTokenOrNull(http), privilege, ct).ConfigureAwait(false);
+            // ISS-010 C: inside a decision commit's access window, a kept Held/NotHeld (or the probe's answer).
+            answer = DecisionAccessWindow.Of(http) is { } window
+                ? await window.CallerPrivilegeAsync(probe, http, privilege, ct).ConfigureAwait(false)
+                : await probe.CallerPrivilegeAnswerAsync(token, privilege, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return false;
+            answer = CallerPrivilegeAnswer.Faulted;
         }
+
+        return answer switch
+        {
+            CallerPrivilegeAnswer.Held => true,
+            CallerPrivilegeAnswer.NotHeld => false,
+            _ => throw new CallerCheckNotAnsweredException(),
+        };
     }
 
     /// <summary>AppendTo on a record named by logical name, through the shared logical-name to entity-set table (a miss denies).</summary>
@@ -639,6 +685,9 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
         // The budget, as the caller: its matter and its current amount (the revision's prior amount).
         var budget = await _dataverse.GetAsync(
             $"{DecisionExec.BudgetSet}({budgetId:D})?$select=sprk_totalbudget,_sprk_matter_value", ct).ConfigureAwait(false);
+        // Only a 403 or 404 says the budget is not there for this person. Any other failure is no answer: thrown, so it is "could not be checked".
+        if (!budget.IsSuccess && budget.StatusCode is not (StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound))
+            throw new HttpRequestException($"Dataverse did not answer the read of the budget ({budget.ErrorCode}).");
         if (!budget.IsSuccess || budget.Body is not { ValueKind: JsonValueKind.Object } row)
             return (Refuse(DecisionActionReasons.NotFound, "The budget was not found."), null);
 
@@ -650,8 +699,10 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
             ? p
             : null;
 
-        var revisedBy = await _probe.GetCallerSystemUserIdAsync(TokenHelper.ExtractBearerTokenOrNull(request.Http), ct).ConfigureAwait(false);
-        if (revisedBy is not { } userId)
+        var revisedBy = await DecisionExec.CallerIdentityAsync(_probe, request.Http, ct).ConfigureAwait(false);
+        if (revisedBy.State == CallerIdentityState.NotAnswered)
+            throw new CallerCheckNotAnsweredException();
+        if (revisedBy.SystemUserId is not { } userId)
             return (Refuse(DecisionActionReasons.CallerUnresolved, "You could not be identified, so the revision was not recorded."), null);
 
         // The revision's owner (D-33/D-38): secure-if-any over the budget and the matter, never the writer's own business unit.

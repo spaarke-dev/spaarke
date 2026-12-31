@@ -17,7 +17,8 @@ public class IpRenewalHistoryJudgeCallerGuardTests
     /// <summary>Each file that calls the judge, once, and its last argument.</summary>
     internal static readonly IReadOnlyDictionary<string, string> Callers = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["Services/Ip/IpFactSource.cs"] = "reinstatements[r].SkippedThroughPeriod",
+        // The facts of every reader (IpFactSource, the rules job): a right without a reinstatement answer is withheld there, not judged.
+        ["Spaarke.Rules.Data/IpFactAssembly.cs"] = "reinstatement.SkippedThroughPeriod",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "reinstatement.SkippedThroughPeriod",
 
         // Only whether the period has a later one, for the true outcome Abandoned.
@@ -118,6 +119,8 @@ public class IpRenewalHistoryJudgeCallerGuardTests
                      "using static global::Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalHistory ;", "using  static\n    Renewals . IpRenewalHistory;",
                      "using History = Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalHistory;", "global using H = global::Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalHistory;",
                      "using @H=IpRenewalHistory;",
+                     "using static Spaarke.Rules.Data.IpRenewalHistory;", "global using static global::Spaarke.Rules.Data.IpRenewalHistory;",
+                     "using History = Spaarke.Rules.Data.IpRenewalHistory;",
                  })
         {
             Assert.Single(Of("Ip/NewReader.cs", hidden + "\nvar h = Judge(rows, id, me, creators, null);"));
@@ -126,6 +129,10 @@ public class IpRenewalHistoryJudgeCallerGuardTests
 
         Assert.Empty(Of("Ip/NewReader.cs", "using Sprk.Bff.Api.Services.Ip.Renewals;\nglobal using Sprk.Bff.Api.Services.Ip;"));
         Assert.Empty(Of("Ip/NewReader.cs", "using static Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalHistorySource;\nusing Source = Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalHistorySource;"));
+        Assert.Empty(Of("Ip/NewReader.cs", "global using Spaarke.Rules.Data;"));
+        Assert.Empty(Of("Ip/NewReader.cs", "using static Spaarke.Rules.Data.IpRenewalHistorySource;"));
+        // A caller inside the library is a caller like any other.
+        Assert.Single(Problems(new Dictionary<string, string> { ["C:/r/" + RulesDataLibrary.Folder + "NewReader.cs"] = good }));
         Assert.Empty(Of("Ip/NewReader.cs", "// using static Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalHistory;"));
         Assert.Empty(Of(writer, good));
         Assert.Empty(Of(writer, "var h = IpRenewalHistory.Judge(\n    rows, period.RightId, me, creators,\n    reinstatement.SkippedThroughPeriod);"));

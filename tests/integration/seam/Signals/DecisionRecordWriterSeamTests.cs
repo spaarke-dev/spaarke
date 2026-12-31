@@ -66,7 +66,7 @@ public sealed class DecisionRecordWriterSeamTests : IClassFixture<SignalWriterSe
         });
         return new DecisionRecordWriter(
             client, ownership, coreAncestors, sysadmin, recordTypes, TimeProvider.System, NullLogger<DecisionRecordWriter>.Instance,
-            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing, new Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp(new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(sysadmin, coreAncestors, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance)));
     }
 
     /// <summary>Name prefix of the To Do the no-core test creates as its subject; <see cref="DisposeAsync"/> sweeps by it.</summary>

@@ -25,6 +25,8 @@ using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Workspace;
 using Xunit;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Workspace;
 
@@ -239,6 +241,26 @@ public class BriefingServiceTests
     }
 
     [Fact]
+    public async Task GetBriefing_TheAiPrompt_NamesTheTopMatterOnOneLineWithoutDoubleQuotes()
+    {
+        SetupAadOidLookup(returnUserId: TestSystemUserId);
+        SetupPeopleMatters(MatterIdHighOverdue);
+        SetupCallerReads(
+            matters: [MatterRow(MatterIdHighOverdue, Name, spend: 10m, budget: 100m)],
+            overdueTasks: [.. Overdue(MatterIdHighOverdue, 2)]);
+        string? prompt = null;
+        var ai = new Mock<IBriefingAi>();
+        ai.Setup(a => a.GenerateNarrativeAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, int?, CancellationToken>((p, _, _) => prompt = p)
+            .ReturnsAsync("Narrative.");
+
+        await CreateSut(ai.Object).GetBriefingAsync(TestAadOidString, CancellationToken.None);
+
+        prompt.Should().Contain($"Top priority matter: {Shown}");
+        ShouldNameTheFileThisWay(prompt);
+    }
+
+    [Fact]
     public async Task GetBriefing_PeopleSetLargerThanTheResolverCeiling_TopMatterUnavailable_NeverAnArbitrarySubset()
     {
         // Verifier round 1 item 4: the candidate set is read to completion; a first FULL page (continuation token)
@@ -285,7 +307,7 @@ public class BriefingServiceTests
     // ── Helpers ──────────────────────────────────────────────────────────────
     // =========================================================================
 
-    private BriefingService CreateSut()
+    private BriefingService CreateSut(IBriefingAi? briefingAi = null)
     {
         // The portfolio METRICS are a cache hit here, so these tests observe only the top-priority-matter read. That
         // read is PortfolioService.ReadMattersForSystemUserAsync (task 152 verifier round 1 item 5: one shared,
@@ -309,7 +331,7 @@ public class BriefingServiceTests
             cache: _cache,
             dataverse: _dataverseMock.Object,
             logger: NullLogger<BriefingService>.Instance,
-            briefingAi: null);
+            briefingAi: briefingAi);
     }
 
     private void SetupAadOidLookup(Guid? returnUserId)

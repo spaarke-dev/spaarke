@@ -39,6 +39,12 @@ public static class AccessPermissionLevels
         _ => Standard,
     };
 
+    /// <summary>
+    /// Whether a reader that decides access treats <paramref name="value"/> as Restricted: Restricted, or a value that is no known level (fail closed). Null
+    /// (Standard), Standard and Limited are not. A writer never copies or rewrites a stored value because of it.
+    /// </summary>
+    public static bool RanksAsRestricted(int? value) => value is { } v && v != Standard && v != Limited;
+
     /// <summary>The most restrictive of <paramref name="values"/> (null counts as Standard, and so does an empty set), or null
     /// when one of them is no known level.</summary>
     public static int? MostRestrictive(IEnumerable<int?> values)

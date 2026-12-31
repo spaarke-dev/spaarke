@@ -467,7 +467,7 @@ public class CoreAncestorResolverTests
         result.Status.Should().Be(CoreAncestorStatus.Error);
         result.Succeeded.Should().BeFalse();
         result.Stamps.Should().BeEmpty();
-        result.Error.Should().Contain("Dataverse 503");
+        result.Error.Should().Contain(nameof(InvalidOperationException), "the fault is named by its type").And.NotContain("Dataverse 503");
     }
 
     [Fact]

@@ -210,7 +210,7 @@ public class SignalEvaluationTrigger
 /// "never close a Resolved Signal" rule apply exactly as nightly. It contains no evaluation logic of its own.
 /// </summary>
 /// <remarks>
-/// <para><b>No silent failure.</b> A payload that cannot be read is Poisoned (a retry cannot fix it) and logged at Error. A
+/// <para><b>No silent failure.</b> A payload that cannot be read, or a run refused for an answer a retry does not change, is Poisoned and logged at Error. A
 /// pass that could not read or write something is a Failure: the message is abandoned and redelivered, then dead-lettered after
 /// the last delivery by <c>ServiceBusJobProcessor</c>. Every such path logs with <see cref="SignalTriggerEvents.HandlerFailed"/>.</para>
 /// <para><b>Placement (ADR-004, ADR-052).</b> A queue consumer on the existing main-queue seam; the evaluator is not called from
@@ -281,6 +281,15 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
                 result.Closed, result.InvalidPolicies, result.ScopedNotEvaluated, (long)stopwatch.Elapsed.TotalMilliseconds,
                 job.CorrelationId);
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+        catch (SignalEvaluationRefusedException refused) when (!refused.CanRetry)
+        {
+            // Data-onboarding task 041: the answer was no, so a redelivery gets the same one. The nightly pass evaluates the subject once the
+            // reads are proven again.
+            _logger.LogError(SignalTriggerEvents.HandlerFailed, refused,
+                "[SIGNAL-TRIGGER] {Kind} trigger for {SubjectEntity} {SubjectId} was refused ({Code}, {Reason}); it is poisoned (a retry cannot fix it).",
+                kind, subjectEntity, subjectId, SignalEvaluationRefusedException.Code, refused.Reason);
+            return JobOutcome.Poisoned(job.JobId, JobType, $"{SignalEvaluationRefusedException.Code}: {refused.Reason}", job.Attempt, stopwatch.Elapsed);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

@@ -73,7 +73,10 @@ public sealed class InvoiceReviewDetailWritersGuardTests
         (typeof(Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalInvoiceReviewDetail), ".cctor"), // the one-name set of columns a partner may read but not filter or sort on
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionPersister).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value, RulesDataLibrary.Assembly];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), Scanned.SelectMany(a => a.GetTypes()));
 
     [Fact(DisplayName = "082c-2: only the reviewed writers (and the definition and registrations) name sprk_invoice.sprk_reviewdetail")]
     public void OnlyTheReviewedMethodsNameTheColumn()

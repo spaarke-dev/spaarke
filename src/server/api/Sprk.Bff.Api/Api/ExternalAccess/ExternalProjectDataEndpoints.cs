@@ -949,8 +949,16 @@ public static class ExternalProjectDataEndpoints
             var stream = await fileStore.DownloadFileAsync(driveId, itemId, ct);
             if (stream is null)
             {
-                return Results.Problem(statusCode: 404, title: "Not Found",
-                    detail: "Document content is not available.");
+                return DocumentContentNotAvailable();
+            }
+
+            // An email file goes out without its blind-copy line; one whose header cannot be read does not go out.
+            stream = await PortalEmailFile.OpenAsync(document, stream, ct);
+            if (stream is null)
+            {
+                logger.LogWarning(
+                    "[EXT-DOWNLOAD] Document {DocumentId} is an email file whose header could not be read; not served", documentId);
+                return DocumentContentNotAvailable();
             }
 
             logger.LogInformation(
@@ -970,6 +978,9 @@ public static class ExternalProjectDataEndpoints
                 extensions: new Dictionary<string, object?> { ["code"] = ex.Code });
         }
     }
+
+    private static IResult DocumentContentNotAvailable() =>
+        Results.Problem(statusCode: 404, title: "Not Found", detail: "Document content is not available.");
 
     // -------------------------------------------------------------------------------------------
     // To-do list + create, shared across all three accessible roots (task 029 / FR-08).
@@ -2480,7 +2491,8 @@ public static class ExternalProjectDataEndpoints
                     // ("1.0", "2.0", …), so this is the same value, not a fabricated one.
                     VersionLabel = v.Id,
                     CreatedAt = v.LastModifiedDateTime.ToString("o"),
-                    FileSizeBytes = v.Size,
+                    // An email's versions are listed without a size.
+                    FileSizeBytes = document.IsEmailFile ? null : v.Size,
                     // CreatedByName stays null on the EXTERNAL surface: an external participant has never been shown
                     // who wrote a version, and task 166 f1-v2 (round 45 item 1: "the history a user sees is unchanged")
                     // keeps it so — only the dates of replayed versions are the recorded originals. Showing internal

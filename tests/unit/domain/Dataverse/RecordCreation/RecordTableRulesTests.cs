@@ -30,12 +30,12 @@ public class RecordTableRulesTests
     }
 
     [Fact]
-    public void RootServerOwnedColumns_View_EqualsThePreRegistryList()
+    public void RootServerOwnedColumns_View_EqualsThePreRegistryList_PlusTheMonitoringFlag()
     {
         // Task 017: the route's view was deleted when the route moved onto the service; the registry entry it viewed is read.
         var workAssignment = RecordTableRules.Get("sprk_workassignment").TableServerOwnedColumns;
         workAssignment.Should().BeEquivalentTo(
-            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", "sprk_dontmonitor");
         workAssignment.Contains("SPRK_ContainerId").Should().BeTrue("the list was case-insensitive");
     }
 
@@ -279,9 +279,9 @@ public class RecordTableRulesTests
     [InlineData("sprk_matter")]
     [InlineData("sprk_project")]
     [InlineData("sprk_workassignment")]
-    public void TableServerOwnedColumns_EverySecureRoot_RefusesTheSameThreeColumns(string table) =>
+    public void TableServerOwnedColumns_EverySecureRoot_RefusesTheSameFourColumns(string table) =>
         RecordTableRules.Get(table).TableServerOwnedColumns.Should().BeEquivalentTo(
-            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", "sprk_dontmonitor");
 
     [Fact]
     public void TableServerOwnedColumns_ADocument_RefusesItsAccessInheritance_NotItsAccessPermission()
@@ -331,7 +331,7 @@ public class RecordTableRulesTests
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
-                "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
+                "sprk_rulesimulation", "sprk_docketreminder", "sprk_renewalcheck", "sprk_notificationoutbox");
     }
 
     [Fact]
@@ -415,7 +415,7 @@ public class RecordTableRulesTests
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
-                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
+                "sprk_docketreminder", "sprk_renewalcheck", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
                 // task 063b: the renewal period.

@@ -252,6 +252,11 @@ public partial class RecordOwnerAssignmentCensusTests
             + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
             + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
             + "and nothing is written. No requester is named, so no creator person is stamped."),
+        new CensusEntry("RenewalFindingTasks.cs", "sprk_event", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 405m: the fixed-body, app-only create of the one Task that lists what to check about a right's renewals (no "
+            + "principal; its one caller is the daily renewal check, RenewalFindingTaskGuardTests). The Task is the right's child "
+            + "(RecordOwnershipContext.ForChild over sprk_regardingipright), so it is owned as the engine's other Tasks of the right are; any answer "
+            + "that is not Owned makes nothing. No requester is named, so no creator person is stamped."),
         new CensusEntry("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, Disposition.Routed,
             "spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions 2026-12-17): THE app-only writer of the rules engine's "
             + "renewal period row (createdonbehalfby null; no principal; its callers pinned empty until rules task 405, "
@@ -281,10 +286,11 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("TaskActionCore.cs", "sprk_event", 1, Disposition.Routed,
             "AI create-task: ForChild over the stamped parents; the caller-supplied owner no longer owns a filed task "
             + "(B2: the assignee belongs in Assigned To, task 152)."),
-        new CensusEntry("IntakeRunStore.cs", "sprk_processingjob", 1, Disposition.Routed,
-            "spaarke-intake-pipeline-r1 task 013: TryCreateRunAsync (task 021 review; was CreateRunAsync), the intake run of a service request (a pass of the orchestrator). "
-            + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
-            + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("DurableRunRowStore.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-ai-platform-consolidation-r1 task 063e: TryCreateRunAsync, the one create of a durable run (job type 7), moved from IntakeRunStore. "
+            + "ForChild over the parents the row names; a run that names none is refused and nothing is written. "
+            + "Its caller today is IntakeRunStore (spaarke-intake-pipeline-r1 tasks 013 and 021): the run of a service request, owned from that request "
+            + "(secure-if-any); a refusal throws IntakeRunOwnerRefusedException. Unlike the Office job row it names a core record, so it is routed, not waived."),
         new CensusEntry("OnboardingStageRunCreator.cs", "sprk_processingjob", 1, Disposition.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): CreateRunAsync, the stage run of an onboarding batch (job type 8, "
             + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
@@ -550,10 +556,11 @@ public partial class RecordOwnerAssignmentCensusTests
             "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
         new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
             "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
-        new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
+        new UnscannedWriter("IpKeyFieldChange.ParentMove.cs", "version-conditional write of an IP right's or family's key fields",
             "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
             + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
-            + "caller's PATCH runs inside it, and refuses without writing. The other key fields (office, filing type, numbers, IP "
+            + "application's transaction runs inside it, and refuses without writing. The transaction also writes the first filing right of the family "
+            + "the right leaves back as read, a cross-reference that files nothing. The other key fields (office, filing type, numbers, IP "
             + "type) are lookups to reference rows and scalars: no ownership parent, so they file nothing."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",
@@ -863,9 +870,9 @@ public partial class RecordOwnerAssignmentCensusTests
             + "invite is refused (sdap.access.registration_owner_unconfigured) when it does not resolve, and the builder throws on an "
             + "empty team. A contact the invite reuses is never re-owned."),
 
-        new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
-            "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
-            + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("DurableRunRowStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-ai-platform-consolidation-r1 task 063e: a durable run is owned from the parents its row names (ForChild, "
+            + "secure-if-any). The write moved from IntakeRunStore (spaarke-intake-pipeline-r1 tasks 013 and 021), whose run names its service request."),
         new OwnerWriteEntry("OnboardingStageRunCreator.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): a stage run is owned from its import batch (ForChild over its "
             + "sprk_importbatch lookup, 036a's approver-team rule); the caller passes no owner and a refusal writes no row."),
@@ -3415,6 +3422,9 @@ public partial class RecordOwnerAssignmentCensusTests
                                + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
                                + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
                                + "so the PATCH files the row under nothing and decides no owner; the owner lookups name who holds the right.",
+        ["IpKeyFieldChange.cs"] = "spaarke-ip-module-r1: the caller's own version-conditional PATCH of a right's or family's other key fields (office, numbers, IP type and "
+                                  + "the like: scalars and lookups to reference rows; a family's first filing right is a citation, OwnershipParents.IsCitation). It names neither the family, its stamp nor the parent right: those are the application's "
+                                  + "write inside the ONE reparent (IpKeyFieldChange.ParentMove.cs, an UnscannedWriter). So it files nothing and decides no owner.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "

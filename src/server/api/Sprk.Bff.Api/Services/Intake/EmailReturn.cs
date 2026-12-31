@@ -183,6 +183,13 @@ public class EmailReturn : IntakeDoorReturnBase
     public override async Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.NothingToReturn)
+        {
+            // The reply names the approving attorney and this run has none. The status email tells the requester.
+            _logger.LogInformation("Email return of run {RunId}: the run has nothing to return; no reply is sent", context.RunId);
+            return IntakeDoorReturnOutcome.Returned;
+        }
+
         if (context.Markers.TryGetValue(EmailMarker, out var state))
         {
             return await SettleAsync(context, state, cancellationToken).ConfigureAwait(false);

@@ -9,7 +9,7 @@
  *                         reset PaneEventBus state
  *   `/help`             — open the in-place help panel (CommandHelpPanel)
  *   `/export`           — download conversation history as markdown blob
- *   `/save-to-matter`   — persist a conversation summary as a pinned memory
+ *   `/save-to-matter`   — save the conversation as a pinned memory
  *                         (matter-fact) via existing `/api/memory/pins`
  *
  * Per spec FR-49 + Phase D exit criterion 2:
@@ -51,6 +51,7 @@ import {
   buildBffApiUrl,
   isApiError,
   isAuthFailure,
+  problemOf,
   type AuthenticatedFetchFn,
 } from '@spaarke/auth';
 import type { PaneEventBus } from '@spaarke/ai-widgets/events';
@@ -104,6 +105,7 @@ export const TELEMETRY_HARD_SLASH_FAILED =
 export type ExecutorOutcome =
   | 'executed'             // command completed successfully
   | 'executed-async'       // command kicked off an awaitable async path that's still in-flight
+  | 'cancelled'            // the person said no when asked
   | 'failed-validation'    // caller-side precondition unmet (e.g. no matter id, no focused tab)
   | 'failed-network'       // BFF call failed
   | 'failed-unknown';      // unexpected exception (caught + logged)
@@ -168,8 +170,7 @@ export type ClearLocalConversationFn = () => void;
 export type CreateNewSessionFn = () => Promise<string | null>;
 
 /**
- * Function the caller provides for `/save-to-matter` to access the current
- * conversation history (used to build the pinned-memory content).
+ * Function the caller provides to access the current conversation history as the page shows it.
  */
 export type GetConversationHistoryFn = () => ConversationMessage[];
 
@@ -226,8 +227,10 @@ export interface ExecutorContext {
   clearLocalConversation: ClearLocalConversationFn;
   /** Mint a new session via POST /api/ai/chat/sessions. */
   createNewSession: CreateNewSessionFn;
-  /** Snapshot of the conversation history (consumed by /export + /save-to-matter). */
+  /** Snapshot of the conversation history (consumed by /export; /save-to-matter only asks whether there is one). */
   getConversationHistory: GetConversationHistoryFn;
+  /** Ask the person before a command goes on (consumed by /save-to-matter). False = they said no. */
+  confirm: (question: string) => boolean;
   /** Active matter context (consumed by /save-to-matter when no matterId arg). */
   activeMatterId: string | null;
   /** Trigger a browser-side blob download (consumed by /export). */
@@ -478,8 +481,7 @@ async function execSaveToMatter(
     };
   }
 
-  const history = ctx.getConversationHistory();
-  if (history.length === 0) {
+  if (!ctx.sessionId || ctx.getConversationHistory().length === 0) {
     emitFailed(ctx.telemetry, '/save-to-matter', 'empty-history');
     emitInvoked(ctx.telemetry, '/save-to-matter', 'failed-validation');
     return {
@@ -489,10 +491,13 @@ async function execSaveToMatter(
     };
   }
 
-  // Build the pin payload. `title` + `content` MUST respect the backend
-  // caps (200 / 1000 chars) declared in `pinned-memory-contracts.ts`.
+  if (!ctx.confirm(SAVE_TO_MATTER_QUESTION)) {
+    emitInvoked(ctx.telemetry, '/save-to-matter', 'cancelled');
+    return { outcome: 'cancelled', message: 'Nothing was saved.' };
+  }
+
+  // The server builds the text from the stored conversation; the page only names the session.
   const title = `Conversation — ${new Date().toLocaleDateString()}`.slice(0, 200);
-  const content = serializeConversationCompact(history).slice(0, 1000);
 
   const url = buildBffApiUrl(ctx.bffBaseUrl, '/api/memory/pins');
   try {
@@ -501,7 +506,7 @@ async function execSaveToMatter(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title,
-        content,
+        sessionId: ctx.sessionId,
         pinType: 'matter-fact',
         matterId,
       }),
@@ -513,7 +518,7 @@ async function execSaveToMatter(
       emitInvoked(ctx.telemetry, '/save-to-matter', 'failed-network');
       return {
         outcome: 'failed-network',
-        message: `Could not save to matter (HTTP ${status}).`,
+        message: notSavedDetail(err, status) ?? `Could not save to matter (HTTP ${status}).`,
         errorCode: `http-${status}`,
       };
     }
@@ -531,6 +536,17 @@ async function execSaveToMatter(
     outcome: 'executed',
     message: 'Saved to matter.',
   };
+}
+
+/** What the person is asked before a conversation is saved on a matter. */
+export const SAVE_TO_MATTER_QUESTION =
+  'Save this conversation to the matter? Everyone who uses the Assistant on this matter gets this text.';
+
+/** The server's own sentence for a text or conversation that was not saved (422, 503); null for any other failure. */
+function notSavedDetail(err: unknown, status: number): string | null {
+  if ((status !== 422 && status !== 503) || !isApiError(err)) return null;
+  const detail = problemOf(err)?.detail;
+  return typeof detail === 'string' && detail.length > 0 ? detail : null;
 }
 
 /**
@@ -707,30 +723,6 @@ export function serializeConversationMarkdown(
   }
 
   return lines.join('\n');
-}
-
-/**
- * Compact serializer used by `/save-to-matter` to fit within the
- * 1000-char `content` cap on `PinUpsertRequest`. Truncates per-message
- * content + total length.
- *
- * Exported for tests. Pure / synchronous.
- */
-export function serializeConversationCompact(
-  history: ConversationMessage[],
-): string {
-  const PER_MESSAGE_CAP = 200;
-  const parts: string[] = [];
-  for (const msg of history) {
-    const prefix =
-      msg.role === 'user' ? 'U:' : msg.role === 'assistant' ? 'A:' : 'S:';
-    const body =
-      msg.content.length > PER_MESSAGE_CAP
-        ? `${msg.content.slice(0, PER_MESSAGE_CAP)}…`
-        : msg.content;
-    parts.push(`${prefix} ${body}`);
-  }
-  return parts.join('\n');
 }
 
 // ---------------------------------------------------------------------------

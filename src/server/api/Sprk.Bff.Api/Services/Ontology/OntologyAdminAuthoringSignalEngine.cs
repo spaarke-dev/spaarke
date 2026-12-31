@@ -43,8 +43,11 @@ public sealed class OntologyAdminAuthoringSignalEngine : IOntologyAdminAuthoring
     }
 
     /// <inheritdoc/>
-    public Task<SignalEvaluation> EvaluateAsync(SignalEvaluationPolicy policy, Guid? matterScope, CancellationToken ct) =>
-        _evaluator.EvaluateAsync(policy, subjectId: matterScope, ct);
+    public async Task<SignalEvaluation> EvaluateAsync(SignalEvaluationPolicy policy, Guid? matterScope, CancellationToken ct)
+    {
+        var run = await _evaluator.BeginRunAsync(ct).ConfigureAwait(false);
+        return await _evaluator.EvaluateAsync(policy, subjectId: matterScope, run, ct).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     public Task<PolicyReevaluationResult> ReevaluateAsync(Guid policyId, CancellationToken ct) =>

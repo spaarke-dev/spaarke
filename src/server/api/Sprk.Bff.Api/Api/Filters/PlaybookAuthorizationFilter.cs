@@ -171,6 +171,13 @@ public enum PlaybookRunAuthorizationOutcome
     /// uniform) and before any record is read; nothing runs.
     /// </summary>
     ArgumentsInvalid = 7,
+
+    /// <summary>
+    /// #5051: the playbook reads one document's text (<see cref="PlaybookDocumentNeed"/>) and several were given. REST: 400
+    /// <see cref="PlaybookAuthorizationFilter.SingleDocumentRequiredReasonCode"/>. Decided after the record checks, whose 403 stays
+    /// uniform; nothing runs.
+    /// </summary>
+    SingleDocumentRequired = 8,
 }
 
 /// <summary>
@@ -215,6 +222,10 @@ public sealed record PlaybookRunAuthorization
     /// <summary>The run's user cannot be resolved: the uniform 403's <c>reasonCode</c> (REST cannot tell it from <see cref="RecordAccessDenied"/>).</summary>
     public static readonly PlaybookRunAuthorization RunUserUnresolved =
         new(PlaybookRunAuthorizationOutcome.RunUserUnresolved, FinanceAuthorizationFilter.InsufficientRightsReasonCode);
+
+    /// <summary>#5051: several documents for a playbook that reads one: <see cref="PlaybookAuthorizationFilter.SingleDocumentRequiredReasonCode"/>.</summary>
+    public static readonly PlaybookRunAuthorization SingleDocumentRequired =
+        new(PlaybookRunAuthorizationOutcome.SingleDocumentRequired, PlaybookAuthorizationFilter.SingleDocumentRequiredReasonCode);
 
     public PlaybookRunAuthorizationOutcome Outcome { get; }
 
@@ -795,6 +806,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
                 return ParameterRejected(httpContext, decision.RejectedParameterKey, decision.RejectedParameterReason);
             case PlaybookRunAuthorizationOutcome.ArgumentsInvalid:
                 return ArgumentsInvalid(httpContext, decision.ArgumentCheck);
+            case PlaybookRunAuthorizationOutcome.SingleDocumentRequired:
+                return SingleDocumentRequired(httpContext);
             case PlaybookRunAuthorizationOutcome.PlaybookUnavailable:
                 return UniformPlaybookNotFound(httpContext);
             case PlaybookRunAuthorizationOutcome.RecordAccessDenied:
@@ -938,6 +951,14 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return PlaybookRunAuthorization.RecordAccessDenied;
         }
 
+        // 2b. #5051: a playbook that reads the run's document takes one; the engine has one document per run.
+        if (distinctDocumentIds.Length > 1 && nodes is not null && PlaybookDocumentNeed.ReadsTheDocument(nodes))
+        {
+            _logger?.LogWarning(
+                "Playbook run REFUSED for caller {UserId}: the playbook reads one document and {Count} were given", userId, distinctDocumentIds.Length);
+            return PlaybookRunAuthorization.SingleDocumentRequired;
+        }
+
         // 3. The run's user: the authenticated caller's systemuserid, never a caller value (owner round 16 item 3).
         var runUserId = await ResolveCallerSystemUserIdAsync(httpContext, ct);
         if (runUserId is not { } resolvedRunUserId || resolvedRunUserId == Guid.Empty)
@@ -1038,6 +1059,21 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// only in <see cref="PlaybookRunAuthorization"/>.
     /// </summary>
     public const string DocumentIdsRequiredReasonCode = "playbook.document-ids-required";
+
+    /// <summary>#5051: the <c>errorCode</c> of a run refused because its playbook reads one document and several were given (400).</summary>
+    public const string SingleDocumentRequiredReasonCode = "playbook.single-document-required";
+
+    private static IResult SingleDocumentRequired(HttpContext httpContext) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Bad Request",
+            detail: "This playbook analyzes one document at a time. Start one run for each document.",
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.1",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = SingleDocumentRequiredReasonCode,
+                ["correlationId"] = httpContext.TraceIdentifier,
+            });
 
     /// <summary>
     /// Task 061: the 400 for arguments that do not match the playbook's declaration (<see cref="RunArgumentReasonCodes.Invalid"/>). It names

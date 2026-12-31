@@ -419,6 +419,113 @@ public class TextExtractorServiceTests
         result.Text.Should().Contain("cc@example.com");
     }
 
+    /// <summary>An Outlook .msg gives its recipients as an .eml does: To in To, Cc in Cc, and no other kind.</summary>
+    [Fact]
+    public async Task ExtractAsync_MsgFile_GivesToAndCc_AndNoOtherKindOfRecipient()
+    {
+        using var stream = CreateMsgStream(
+            (1, "to1@example.com"), (2, "cc@example.com"), (3, "third@example.com"), (4, "resource@example.com"),
+            (null, "unknown@example.com"), (1, "to2@example.com"));
+
+        var result = await _service.ExtractAsync(stream, "recipients.msg");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.EmailMetadata!.Subject.Should().Be("Test subject");
+        result.EmailMetadata.To.Should().Be("to1@example.com, to2@example.com");
+        result.EmailMetadata.Cc.Should().Be("cc@example.com");
+        result.Text.Should().Contain("To: to1@example.com, to2@example.com").And.Contain("CC: cc@example.com").And.Contain("Test body")
+            .And.NotContain("third@").And.NotContain("resource@").And.NotContain("unknown@");
+    }
+
+    [Fact]
+    public async Task ExtractAsync_MsgFile_WithoutToAndCc_HasNoRecipientLines()
+    {
+        using var stream = CreateMsgStream((3, "third@example.com"));
+
+        var result = await _service.ExtractAsync(stream, "no-to.msg");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.EmailMetadata!.To.Should().BeNull();
+        result.EmailMetadata.Cc.Should().BeNull();
+        result.Text.Should().NotContain("To:").And.NotContain("CC:").And.NotContain("third@");
+    }
+
+    /// <summary>A file read from storage comes as a stream that cannot seek; the .msg is read all the same.</summary>
+    [Fact]
+    public async Task ExtractAsync_MsgFile_FromAStreamThatCannotSeek_IsRead()
+    {
+        using var msg = CreateMsgStream((1, "to@example.com"), (2, "cc@example.com"));
+        using var stream = new ForwardOnlyStream(msg);
+
+        var result = await _service.ExtractAsync(stream, "stored.msg");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Text.Should().Contain("To: to@example.com").And.Contain("CC: cc@example.com").And.Contain("Test body");
+    }
+
+    [Fact]
+    public async Task ExtractAsync_MsgFile_FromAStreamThatCannotSeek_StopsReadingAtTheSizeLimit()
+    {
+        var options = Options.Create(new DocumentIntelligenceOptions { MaxFileSizeBytes = 100 });
+        var service = new TextExtractorService(options, _loggerMock.Object, CreateNoOpCache());
+        using var large = new MemoryStream(new byte[1024 * 1024]);
+        using var stream = new ForwardOnlyStream(large);
+
+        var result = await service.ExtractAsync(stream, "stored.msg");
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("exceeds maximum allowed");
+        large.Position.Should().BeLessThan(large.Length, "the rest of the file is not read");
+    }
+
+    /// <summary>Reads forward only, as a download does.</summary>
+    private sealed class ForwardOnlyStream(Stream inner) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>A small .msg ([MS-OXMSG]): subject, body and one storage per recipient with its PidTagRecipientType, null = none written.</summary>
+    private static MemoryStream CreateMsgStream(params (int? Type, string Address)[] recipients)
+    {
+        var stream = new MemoryStream();
+        using (var root = OpenMcdf.RootStorage.Create(stream, OpenMcdf.Version.V3, OpenMcdf.StorageModeFlags.LeaveOpen))
+        {
+            Write(root, "__properties_version1.0", new byte[32]);
+            Write(root, "__substg1.0_001A001F", Encoding.Unicode.GetBytes("IPM.Note"));
+            Write(root, "__substg1.0_0037001F", Encoding.Unicode.GetBytes("Test subject"));
+            Write(root, "__substg1.0_1000001F", Encoding.Unicode.GetBytes("Test body"));
+            for (var i = 0; i < recipients.Length; i++)
+            {
+                var (type, address) = recipients[i];
+                var recipient = root.CreateStorage($"__recip_version1.0_#{i:X8}");
+                byte[] property = type is { } value
+                    ? [.. BitConverter.GetBytes(0x0C150003), .. BitConverter.GetBytes(6), .. BitConverter.GetBytes((long)value)]
+                    : [];
+                Write(recipient, "__properties_version1.0", [.. new byte[8], .. property]);
+                Write(recipient, "__substg1.0_3001001F", Encoding.Unicode.GetBytes(address));
+                Write(recipient, "__substg1.0_39FE001F", Encoding.Unicode.GetBytes(address));
+            }
+        }
+
+        stream.Position = 0;
+        return stream;
+
+        static void Write(OpenMcdf.Storage storage, string name, byte[] content)
+        {
+            using var part = storage.CreateStream(name);
+            part.Write(content);
+        }
+    }
+
     [Fact]
     public async Task ExtractAsync_MsgFile_WithInvalidFormat_ReturnsError()
     {
@@ -494,6 +601,29 @@ public class TextExtractorServiceTests
         result.Success.Should().BeTrue();
         result.Text.Should().Contain("Email with no body");
         result.Text.Should().Contain("sender@example.com");
+    }
+
+    [Theory]
+    [InlineData(20, false)]
+    [InlineData(200, true)]
+    public async Task ExtractAsync_EmlFile_SaysWhenDeeplyNestedPartsWereNotRead(int levels, bool expected)
+    {
+        MimeEntity nested = new TextPart("plain") { Text = "Inside" };
+        for (var i = 0; i < levels; i++)
+        {
+            nested = new Multipart("mixed") { nested };
+        }
+
+        var message = new MimeMessage { Subject = "Nested", Body = new Multipart("mixed") { new TextPart("plain") { Text = "Top" }, nested } };
+        using var stream = new MemoryStream();
+        await message.WriteToAsync(stream);
+        stream.Position = 0;
+
+        var result = await _service.ExtractAsync(stream, "nested.eml");
+
+        result.Success.Should().BeTrue();
+        result.Text.Should().Contain("Top");
+        result.Text!.Contains("[1 deeply nested parts of this email were not read]").Should().Be(expected);
     }
 
     [Fact]

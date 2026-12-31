@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// ownership row sits on a right or a family (exactly one), an ownership row names an organisation or a contact (exactly one),
 /// a share is within 0 to 100, and an ownership row's to-date is not before its from-date. Also the pure functions that say
 /// which inventors and current owners a right has once the family's rows are inherited and the right's own rows override them
-/// (<see cref="EffectiveInventors"/>, <see cref="CurrentOwners"/>), and the set rule that an inventor's order is unique per
+/// (<see cref="EffectiveInventors"/>, <see cref="IpOwnership.CurrentOwners"/>), and the set rule that an inventor's order is unique per
 /// right or family (<see cref="CheckInventorOrders"/>). Codes: <see cref="IpErrorCodes.PartyRowTargetInvalid"/>,
 /// <see cref="IpErrorCodes.InventorOrderDuplicate"/>, <see cref="IpErrorCodes.ShareOutOfRange"/>,
 /// <see cref="IpErrorCodes.DateRangeInvalid"/>.
@@ -156,17 +156,6 @@ internal static class IpPartyRules
     internal sealed record InventorLink(Guid Id, Guid InventorId, Guid? FamilyId, Guid? RightId, int? Order, bool InheritedFromFamily = false);
 
     /// <summary>
-    /// An ownership row as the pure functions read it: <see cref="Role"/> is the <c>sprk_ownershiprole</c> choice value;
-    /// the dates are the period (an empty <see cref="ToDate"/> is current).
-    /// </summary>
-    internal sealed record OwnershipRow(
-        Guid Id, Guid? OrganizationId, Guid? ContactId, long? Role, decimal? Share, DateOnly? FromDate, DateOnly? ToDate,
-        DateOnly? RecordedAtOfficeDate, Guid? FamilyId, Guid? RightId, bool InheritedFromFamily = false);
-
-    /// <summary>A row in an effective list, with whether it is inherited (from the family's list, or a right's copy that still follows it).</summary>
-    internal sealed record Effective<T>(T Row, bool Inherited);
-
-    /// <summary>
     /// Two inventors of one right (or one family) holding the same order is refused <see cref="IpErrorCodes.InventorOrderDuplicate"/>.
     /// <paramref name="links"/> is every link of the list being checked as it will be (a row counts once; a change replaces
     /// the stored row it changes). A link with no order never collides; links of different rights or families never collide.
@@ -187,7 +176,7 @@ internal static class IpPartyRules
     /// answer is stable. Pure: <paramref name="familyLinks"/> are the links on the right's family, <paramref name="rightLinks"/>
     /// the links on the right.
     /// </summary>
-    internal static IReadOnlyList<Effective<InventorLink>> EffectiveInventors(
+    internal static IReadOnlyList<IpOwnership.Effective<InventorLink>> EffectiveInventors(
         IEnumerable<InventorLink> familyLinks, IEnumerable<InventorLink> rightLinks)
     {
         ArgumentNullException.ThrowIfNull(familyLinks);
@@ -198,30 +187,7 @@ internal static class IpPartyRules
         return (fromFamily ? familyLinks.ToList() : own)
             .OrderBy(l => l.Order ?? int.MaxValue)
             .ThenBy(l => l.Id)
-            .Select(l => new Effective<InventorLink>(l, fromFamily || l.InheritedFromFamily))
-            .ToList();
-    }
-
-    /// <summary>
-    /// The owners a right has on <paramref name="asOf"/>: per ownership role, the right's own rows when it has any of that
-    /// role, otherwise the family's of that role; then only the current ones (no to-date, or a to-date on or after
-    /// <paramref name="asOf"/>, as in the fact contract). Ordered by role, from-date, id. Pure.
-    /// </summary>
-    internal static IReadOnlyList<Effective<OwnershipRow>> CurrentOwners(
-        IEnumerable<OwnershipRow> familyRows, IEnumerable<OwnershipRow> rightRows, DateOnly asOf)
-    {
-        ArgumentNullException.ThrowIfNull(familyRows);
-        ArgumentNullException.ThrowIfNull(rightRows);
-
-        var own = rightRows.ToList();
-        var ownRoles = own.Select(r => r.Role).ToHashSet();
-
-        return own.Select(r => new Effective<OwnershipRow>(r, r.InheritedFromFamily))
-            .Concat(familyRows.Where(r => !ownRoles.Contains(r.Role)).Select(r => new Effective<OwnershipRow>(r, true)))
-            .Where(e => e.Row.ToDate is null || e.Row.ToDate >= asOf)
-            .OrderBy(e => e.Row.Role ?? long.MaxValue)
-            .ThenBy(e => e.Row.FromDate ?? DateOnly.MinValue)
-            .ThenBy(e => e.Row.Id)
+            .Select(l => new IpOwnership.Effective<InventorLink>(l, fromFamily || l.InheritedFromFamily))
             .ToList();
     }
 }

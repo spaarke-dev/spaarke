@@ -282,6 +282,12 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>The plan the executor was last given, the other rule's intents included.</summary>
         public OutcomePlan? Executed { get; private set; }
 
+        /// <summary>The request the executor was last given by the job.</summary>
+        public PlanExecutionRequest? Requested { get; private set; }
+
+        /// <summary>Forgets <see cref="Requested"/>.</summary>
+        public void Clear() => Requested = null;
+
         public int Evaluations => _facts.Requests.Count;
 
         /// <summary>Who each fact read ran as; the first is the evaluation's own.</summary>
@@ -416,6 +422,50 @@ public sealed partial class DoNotRenewExecutionTests
                 ActionId = EvaluationRig.ActionId.ToString("D"),
             })).Snapshot!;
 
+        /// <summary>
+        /// Task 405o: the job reads the right's renewal rows itself, so its application is this world's, and so are the rows it gets. Its Action is about the right.
+        /// </summary>
+        public void JobReadsTheRenewalRows()
+        {
+            _rig.Rows.Identity = App;
+            _rig.Rows.LinkRight(EvaluationRig.ActionId, Right);
+            _rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+                .Returns((QueryExpression q, CancellationToken ct) => _world.Entities.Object.RetrieveMultipleAsync(q, ct));
+        }
+
+        /// <summary>What the daily check finds for the right now: its one renewal period and the fingerprint of it, or the one of <paramref name="slotName"/>.</summary>
+        public async Task<(int Period, string Fingerprint)> DailyCheckAsync(string? slotName = null)
+        {
+            var plan = await _inputs.PlanRightAsync(Right, _world.TrustedRenewals(), await ReleaseAsync(), Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun(), CancellationToken.None);
+            var slot = plan.Slots.Single(s => s.Fingerprint is not null && (slotName is null || s.Expected.Slot == slotName));
+            return (slot.Expected.Period!.Value, slot.Fingerprint!);
+        }
+
+        /// <summary>The fingerprint of any period of the right now, by the reader's own computation: also of one the daily check plans nothing for.</summary>
+        public async Task<string> FingerprintAsync(int period)
+        {
+            var index = await ReleaseAsync();
+            var read = new RenewalInputsRead("US.PAT.GRANTED", Grant, Right, index.Key.ContentHash, (await FactsNowAsync()).Facts, _world.TrustedRenewals());
+            var plan = new OutcomePlan
+            {
+                SchemaVersion = OutcomePlan.SupportedSchemaVersion,
+                Source = Executed!.Source,
+                AsOf = Executed.AsOf,
+                EngineVersion = "test",
+                CalendarVersions = [],
+                Intents = [Executed.Intents.OfType<CreateTaskIntent>().First() with { MemberKey = $"period:{period}/due" }],
+                Diagnostics = [],
+            };
+            return RenewalInputsReader.Of(plan, recordedFact: null, read, _ => SlotOf(index), (_, _) => null)!.Periods.Single().Fingerprint!;
+        }
+
+        /// <summary>The slot of the rule that plans the right's periods.</summary>
+        public static string SlotOf(Spaarke.Rules.Bundles.CompiledRuleIndex index) => index.Content.Rules.First(r => r.Document.RuleKey == RuleKey).Document.Slot;
+
+        /// <summary>The release in force.</summary>
+        public async Task<Spaarke.Rules.Bundles.CompiledRuleIndex> ReleaseAsync() =>
+            (await _rig.Store.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None)).Index!;
+
         /// <summary>What a check pass of <paramref name="period"/> is planned from.</summary>
         public Task<FactSnapshot?> CheckPassFactsAsync(Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot facts, int period = 1) =>
             _inputs.CheckPassFactsAsync(facts, Right, period, CancellationToken.None);
@@ -424,7 +474,10 @@ public sealed partial class DoNotRenewExecutionTests
         public Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct)
         {
             request = Request(request);
-            var due = request.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey is DueMember or SecondDueMember or ThirdDueMember);
+            Requested = request;
+            if (request.Plan.Intents.Count == 0)
+                return _executor.ExecuteAsync(request, ct); // no intent to take the other rule's from
+            var due = request.Plan.Intents.OfType<CreateTaskIntent>().First(i => i.MemberKey is DueMember or SecondDueMember or ThirdDueMember);
             var rule = due.Rule with { RuleKey = "OTHER-RULE" };
             var trace = due.Trace with { Rule = rule };
             var action = request.ActionEventId.ToString("D");

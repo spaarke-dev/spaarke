@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -372,7 +373,7 @@ public sealed partial class IpFactsChangedJobTests
         await Run();
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
         Content().Should().BeEquivalentTo(new IpFactsChange(N(1), [IpFactsChangeKind.FilingDate], Person));
-        _log.Messages.Should().NotContain(m => m.Contains("2026-0", StringComparison.Ordinal), "ids and codes only");
+        _log.Messages.Should().NotContain(m => NamesYear(m, "2026-0"), "ids and codes only");
     }
 
     [Fact]

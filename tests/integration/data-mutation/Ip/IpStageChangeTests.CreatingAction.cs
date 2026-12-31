@@ -75,7 +75,8 @@ public partial class IpStageChangeTests
 
         _raiseEngine.Assets[RightId] = new StubAsset(new DateOnly(2026, 3, 14), 20, "PAT.ANNUITY", "PAT.ANNUITY.PAID");
         return new IpCreatingActionRaiser(entities.Object, probe.Object,
-            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _raiseEngine, NullLogger<IpCreatingActionRaiser>.Instance);
     }
 
@@ -245,7 +246,8 @@ public partial class IpStageChangeTests
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
         var raiser = new IpCreatingActionRaiser(broken.Object, probe.Object,
-            new IpCreatingActionWriter(broken.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(broken.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _raiseEngine, NullLogger<IpCreatingActionRaiser>.Instance);
 
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser);
@@ -462,6 +464,50 @@ public partial class IpStageChangeTests
         (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage())).Should().BeOfType<NoContent>();
 
         _writes.Should().HaveCount(2);
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    // =====================================================================================
+    // The hook's own question who the caller is (asked when the route did not)
+    // =====================================================================================
+
+    private async Task<(IpCreatingRaiseResult? Result, IReadOnlyList<string> Log)> HookThatAsksWhoTheCallerIs()
+    {
+        var raiser = RaiserForStage();
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpCreatingActionRaiser>();
+        var result = await IpCreatingActionRaiser.AfterStageMoveHookAsync(() => raiser, RightId, Guid.Empty, _caller, RaiseToken, log);
+        return (result, [.. log.Messages]);
+    }
+
+    [Theory]
+    [InlineData(503, null)]
+    [InlineData(429, null)]
+    [InlineData(401, null)]
+    [InlineData(null, null)]
+    [InlineData(200, "{}")]
+    public async Task Raise_WhoTheCallerIs_WithoutAnAnswer_IsTheFaultCode_NeverNotAuthorized(int? status, string? body)
+    {
+        Answers(path => path == "WhoAmI()", status, body);
+
+        var (result, log) = await HookThatAsksWhoTheCallerIs();
+
+        result.Should().Be(new IpCreatingRaiseResult(IpCreatingActionRaiser.FaultCode, CallerNotAnswered: true));
+        log.Should().ContainSingle().Which.Should().Contain(IpCreatingActionRaiser.FaultCode).And.NotContain(IpCreatingActionRaiser.NotAuthorizedCode);
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(403)]
+    [InlineData(404)]
+    public async Task Raise_WhoTheCallerIs_Refused_IsNotAuthorized(int status)
+    {
+        Answers(path => path == "WhoAmI()", status);
+
+        var (result, _) = await HookThatAsksWhoTheCallerIs();
+
+        result.Should().Be(new IpCreatingRaiseResult(IpCreatingActionRaiser.NotAuthorizedCode));
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }

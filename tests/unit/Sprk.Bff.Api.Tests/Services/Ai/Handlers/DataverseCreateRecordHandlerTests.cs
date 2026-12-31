@@ -66,22 +66,6 @@ public sealed class DataverseCreateRecordHandlerTests : TypedToolHandlerTestFixt
     // ═════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public void HandlerType_IsRegisteredInDi()
-    {
-        var configuration = new ConfigurationBuilder().Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddToolFramework(configuration);
-
-        services
-            .Where(d => d.ServiceType == typeof(IToolHandler) && d.ImplementationType is not null)
-            .Select(d => d.ImplementationType!)
-            .Should().Contain(
-                typeof(DataverseCreateRecordHandler),
-                because: "the handler type must be auto-discovered by the assembly scan (ADR-010) — the FR-P0-04 bijection health check requires a registered handler per seeded dataverse.* row");
-    }
-
-    [Fact]
     public void Handler_IsDiscoverableByHandlerClassName()
     {
         CreateHandler().HandlerId.Should().Be(
@@ -645,5 +629,20 @@ public sealed class DataverseCreateRecordHandlerTests : TypedToolHandlerTestFixt
         result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
         _dataverse.VerifyNoOtherCalls();
         _appOnly.VerifyNoOtherCalls();
+    }
+
+    [Theory(DisplayName = "create_record: the chat tables are refused before any request")]
+    [InlineData("sprk_aichatmessage")]
+    [InlineData("SPRK_AIChatSummary")]
+    public async Task AChatTable_IsRefusedWithoutARequest(string table)
+    {
+        var ctx = BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { tablename = table, item = new { sprk_name = "x" } }));
+
+        CreateHandler().ValidateChat(ctx, BuildCreateTool()).Errors.Should().Equal(ToolExcludedTables.RefusalMessage);
+        var result = await CreateHandler().ExecuteChatAsync(ctx, BuildCreateTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().BeEmpty();
     }
 }

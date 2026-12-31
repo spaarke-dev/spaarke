@@ -20,8 +20,16 @@ using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Memory;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Memory;
+using Sprk.Bff.Api.Services.Ai.Audit;
+using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Memory;
@@ -44,7 +52,7 @@ namespace Sprk.Bff.Api.Tests.Api.Memory;
 /// <para>The <c>GET /api/memory/records/{entityType}/{entityId}</c> route this task DELETED is pinned gone by
 /// <c>DeadRouteRetirementTests</c>.</para>
 /// </remarks>
-public class MemoryRecordAndPinAuthorizationContractTests
+public partial class MemoryRecordAndPinAuthorizationContractTests
 {
     private const string Matters = "sprk_matters"; // live EntityDefinitions(LogicalName='sprk_matter').EntitySetName
 
@@ -354,9 +362,22 @@ public class MemoryRecordAndPinAuthorizationContractTests
         /// <summary>The in-memory pin store, keyed by pin id (the caller's tenant only).</summary>
         public Dictionary<string, PinnedContextItem> Store { get; } = new(StringComparer.Ordinal);
 
-        public static async Task<PinAuthHost> StartAsync()
+        public PinSessions Sessions { get; } = new();
+
+        /// <summary>The memory items behind the /api/memory/user routes.</summary>
+        internal FakeMemoryItemStore Items { get; } = new();
+
+        /// <summary>Who the caller is in Dataverse; nobody unless a test says so.</summary>
+        public Mock<ISystemUserIdentityResolver> Identities { get; } = new();
+
+        /// <summary>The prompt check of the texts that are saved; every text passes unless a test says otherwise.</summary>
+        public FakeFileCheck Check { get; } = new();
+
+        private bool _checkIsOn = true;
+
+        public static async Task<PinAuthHost> StartAsync(bool checkIsOn = true)
         {
-            var host = new PinAuthHost();
+            var host = new PinAuthHost { _checkIsOn = checkIsOn };
             await host.InitializeAsync();
             return host;
         }
@@ -396,6 +417,9 @@ public class MemoryRecordAndPinAuthorizationContractTests
             repository.Setup(r => r.GetByIdAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string tenant, string pinId, CancellationToken _) =>
                     tenant == PinAuthzTestAuthHandler.TenantId && Store.TryGetValue(pinId, out var p) ? p : null);
+            repository.Setup(r => r.GetByUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string tenant, string user, CancellationToken _) =>
+                    Store.Values.Where(p => p.TenantId == tenant && p.UserId == user).ToList());
             repository.Setup(r => r.DeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Callback<string, string, CancellationToken>((_, pinId, _) => Store.Remove(pinId))
                 .Returns(Task.CompletedTask);
@@ -415,6 +439,16 @@ public class MemoryRecordAndPinAuthorizationContractTests
             builder.Services.AddSingleton(repository.Object);
             builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
             builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<IMemoryItemStore>(Items);
+            builder.Services.AddSingleton<IMemoryAccessAuthorizer>(new MemoryAccessAuthorizer(Identities.Object));
+            builder.Services.AddSingleton(Mock.Of<IAuditLogService>());
+            builder.Services.AddSingleton<ChatSessionManager>(Sessions);
+            builder.Services.AddSingleton(new SavedTextCheck(
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    [PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey] = _checkIsOn ? "true" : "false",
+                }).Build(),
+                Check));
 
             builder.WebHost.UseTestServer();
             _app = builder.Build();
@@ -423,6 +457,7 @@ public class MemoryRecordAndPinAuthorizationContractTests
             _app.UseAuthorization();
             _app.UseRateLimiter();
             _app.MapPinnedMemoryEndpoints();
+            _app.MapMemoryGovernanceEndpoints();
 
             await _app.StartAsync();
             _client = _app.GetTestClient();

@@ -48,7 +48,7 @@ public class CreateTaskNodeExecutorTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            _loggerMock.Object);
+            _loggerMock.Object, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     #region SupportedExecutorTypes Tests
@@ -192,7 +192,7 @@ public class CreateTaskNodeExecutorTests
             ownership,
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            _loggerMock.Object);
+            _loggerMock.Object, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         SetupMockPassThrough();
 
         var result = await executor.ExecuteAsync(CreateValidContext(@"{""subject"":""Review document""}"), CancellationToken.None);

@@ -56,12 +56,12 @@ public static class IpEndpoints
             .WithName("ChangeIpKeyFields")
             .WithSummary("Change the key fields of an IP right or family")
             .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
-                "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
+                "a family's IP type or first filing right: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
                 "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
-                "parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
-                "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
+                "family, parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right, on each new " +
+                "record it names and on the parent or family the right had (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
                 "the transaction, or when the route of a filing type or the filing date of a parent cannot be determined; nothing is written). A parent that is the right itself or is filed below it is " +
-                "400 ip_parent_not_possible; a parent whose own parents can't be followed to the top, or are more than 20 with it, is 500 ip_check_failed; nothing is written. With another parent the right's owner is " +
+                "400 ip_parent_not_possible; a parent whose own parents can't be followed to the top, or are more than 20 with it, is 500 ip_check_failed; nothing is written. A right that is the first filing right of the family it would leave is 409 ip_first_filing_of_family; when the family it would leave changed since it was read, 409 ip_change_conflict; nothing is written. With another parent or family the right's owner is " +
                 "settled in the same request: 403 record_creation.denied when the caller may not make the change, 409 with reasonCode record_owner_unsettled when it was not settled after the write " +
                 "(the change may or may not be saved; reload the record). For a right, " +
                 "the caller's Write on it is confirmed first (403 record_creation.denied; 503 when a question gets no answer), then its stored status " +
@@ -87,8 +87,11 @@ public static class IpEndpoints
                 "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a right " +
                 "that is a PCT application or a European patent before or after the change is 503 ip_pct_filing_date_not_available; the first filing date of a right that holds none is saved, without these two notices. " +
                 "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved. " +
-                "Another parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
-                "saved (503 ip_change_not_available, 500 ip_check_failed).")
+                "Another family, parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
+                "saved (503 ip_change_not_available, 500 ip_check_failed). A family's first filing right (sprk_firstfilingrightid) is one of the family's own rights, or null for none: it needs the " +
+                "caller's Write on the family (403 record_creation.denied) and Read on the right (404 ip_record_not_found for a right that can't be read, does not exist or is not active; 400 " +
+                "ip_first_filing_other_family for a right of another family; 503 when a question gets no answer), and is written as the caller on the version of the family read first (409 ip_change_conflict " +
+                "when it changed). A refusal writes nothing.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces<IpKeyFieldChange.KeyChangeNotices>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -143,9 +146,10 @@ public static class IpEndpoints
                 "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
                 "surrendered, stop prosecution) is written with its Decision Record in one transaction. A right that is closed as lapsed is moved to an " +
                 "active stage only by a reinstatement, once that is available (400 ip_stage.reinstatement_required), and so is one given another closed reason although its renewals " +
-                "show a lapse (503 ip_reinstatement.history_unreadable when they cannot be read). Before any write the caller's AppendTo on " +
-                "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
-                "record_creation.denied, one answer for both; an approver who is not found or not available to the caller is 404 " +
+                "show a lapse (404 ip_record_not_found without the rights on those renewals, 503 ip_reinstatement.history_unreadable when they cannot be read). Before any write the caller's AppendTo on " +
+                "the stage, the closed reason and the approver is confirmed as the caller. A question about the caller (who they are, their Write and Append on the right, " +
+                "an AppendTo) that Dataverse does not answer is 503 record_creation.dataverse and nothing is written. A permission that is refused is 403 " +
+                "record_creation.denied; an approver who is not found or not available to the caller is 404 " +
                 "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
                 "right changed in between); 500 ip_save_not_confirmed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)
@@ -165,8 +169,9 @@ public static class IpEndpoints
                 "office's decision (yyyy-MM-dd; not in the future, not before the right's filing date or national-phase entry date, and not before the " +
                 "due date of the lapsed period: 400 ip_reinstatement.invalid). Answers the lapsed renewal period (null when none is found), its due date, " +
                 "whether it is still open, whether the right has renewal rows for design items, and the right's row version. Writes nothing. The " +
-                "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied); then 409 ip_reinstatement.not_available, " +
-                "before anything else is read, until the rules engine takes a reinstatement. A renewal history that " +
+                "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied when refused; 503 record_creation.dataverse when who " +
+                "they are or those rights get no answer); then 409 ip_reinstatement.not_available, " +
+                "before anything else is read, until the rules engine takes a reinstatement. Then 404 ip_record_not_found without Read on the right's renewals. A renewal history that " +
                 "cannot be read is 503 ip_reinstatement.history_unreadable.")
             .Produces<IpStageChange.ReinstatementPreview>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -184,8 +189,9 @@ public static class IpEndpoints
                 "stageId (an active stage, not Will lapse), reinstatedOn (as for the preview), fee (PAID, NOT_PAID or NOT_APPLICABLE), feeDate (the paid date with PAID; " +
                 "the date to pay by or follow up with NOT_PAID), feeDateKind (PAY_BY or FOLLOW_UP, with NOT_PAID only), shownLapsedPeriod (the " +
                 "period the preview answered, null when none was found) and rowVersion (the version the preview answered). Every check of the stage " +
-                "change runs first, as the caller. Until the rules engine takes a reinstatement the answer after the caller's access is 409 " +
-                "ip_reinstatement.not_available, for a repeat too, and nothing is read of the right's renewals or records. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +
+                "change runs first, as the caller; a question about the caller (who they are, their Write and Append on the right, an AppendTo) that " +
+                "Dataverse does not answer is 503 record_creation.dataverse and nothing is written. Until the rules engine takes a reinstatement the answer after the caller's access is 409 " +
+                "ip_reinstatement.not_available, for a repeat too, and nothing is read of the right's renewals or records. Then 404 ip_record_not_found without Read on the right's renewals. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +
                 "that changed is 409 ip_change_conflict. The same request sent again by the same person answers 204 and writes nothing; any other " +
                 "request for the same version is 409 ip_reinstatement.already_reinstated. 500 ip_reinstatement.not_confirmed: the right may already be " +
                 "reinstated; send the same request again, which never records it twice. 503 ip_reinstatement.record_unreadable: whether it is already " +
@@ -237,8 +243,8 @@ public static class IpEndpoints
         group.MapGet("/renewals/{id:guid}/close-period", PreviewClosePeriodAsync)
             .WithName("PreviewIpRenewalClosePeriod")
             .WithSummary("What closing a renewal period by hand would do")
-            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
-                "read its right; 503 ip_renewal_access_not_checked when that could not be checked). 503 ip_renewal_close_not_available when no period is closed by hand here " +
+            .WithDescription("Internal users only, with Read on the renewal's right and its renewals, and Write on this one (404 ip_record_not_found when the renewal is not there or the caller " +
+                "does not have those rights; 503 ip_renewal_access_not_checked when that could not be checked). 503 ip_renewal_close_not_available when no period is closed by hand here " +
                 "now. Answers the period, its due date, the last day the fee can be paid, the current outcome, the row version, each answer with whether it can be " +
                 "given now, and what stands in the way (a code and a text; null when the period can be closed). The period's open Tasks are closed with it. " +
                 "Writes nothing. 503 ip_renewal_tasks_unreadable when it cannot be told whether a Task of the period is being closed.")
@@ -253,7 +259,7 @@ public static class IpEndpoints
         group.MapPost("/renewals/{id:guid}/close-period", ClosePeriodAsync)
             .WithName("CloseIpRenewalPeriod")
             .WithSummary("Close a renewal period by hand")
-            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
+            .WithDescription("Internal users only, with Read and Write on the renewal's right and on the renewal, and Read on the right's other renewals (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
                 "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
                 "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
                 "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
@@ -273,10 +279,10 @@ public static class IpEndpoints
         group.MapGet("/renewals/{id:guid}/closed-by-mistake", PreviewMistakeAsync)
             .WithName("PreviewIpRenewalClosedByMistake")
             .WithSummary("How a renewal period is closed, and what can be corrected")
-            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
-                "read its right). 503 ip_renewal_close_not_available when nothing can be corrected here now. Answers the period, its dates, the outcome and the date it " +
+            .WithDescription("Internal users only, with Read on the renewal's right and its renewals (404 ip_record_not_found when the renewal is not there or the caller " +
+                "does not have those rights). 503 ip_renewal_close_not_available when nothing can be corrected here now. Answers the period, its dates, the outcome and the date it " +
                 "was paid, the row version, the mistake that is stated (its id, when, and whether its record can be used; null for none), why a mistake cannot be stated " +
-                "now (null when it can), and each true outcome with why it cannot be recorded now (null when it can). 503 ip_renewal_mistake_unreadable when the " +
+                "now (null when it can), and each true outcome with why it cannot be recorded now (null when it can; without Write on this renewal, ip_record_not_found for each). 503 ip_renewal_mistake_unreadable when the " +
                 "statements cannot be read. Writes nothing.")
             .Produces<IpRenewalByHand.MistakePreview>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -289,7 +295,7 @@ public static class IpEndpoints
         group.MapPost("/renewals/{id:guid}/closed-by-mistake", StateMistakeAsync)
             .WithName("StateIpRenewalClosedByMistake")
             .WithSummary("State that a renewal period was closed by mistake")
-            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: reason (1 to 2000 characters) and " +
+            .WithDescription("Internal users only, with Read and Write on the renewal's right and Read on its renewals (404 ip_record_not_found otherwise). Body: reason (1 to 2000 characters) and " +
                 "rowVersion. Only a period closed by hand takes a statement (409 ip_renewal_mistake_not_applicable). From then on the period counts as not settled, until its " +
                 "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed) or ip_change_conflict. The same request " +
                 "sent again by the same person answers 200 and records nothing. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the record of " +
@@ -306,7 +312,7 @@ public static class IpEndpoints
         group.MapPost("/renewals/{id:guid}/true-outcome", RecordTrueOutcomeAsync)
             .WithName("RecordIpRenewalTrueOutcome")
             .WithSummary("Record the true outcome of a period closed by mistake")
-            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: statementId (the mistake that was " +
+            .WithDescription("Internal users only, with Read and Write on the renewal's right and on the renewal, and Read on the right's other renewals (404 ip_record_not_found otherwise). Body: statementId (the mistake that was " +
                 "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, 1900-01-01 or later and not in the future) and reference (1 to 100 characters), both " +
                 "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
                 "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
@@ -473,7 +479,7 @@ public static class IpEndpoints
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        // Task 030: a family move re-derives the owner and re-stamps the rows filed under the right.
+        // Task 030: another family or parent re-derives the owner; another family re-stamps the rows filed under the right too.
         IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, configuration, logger, httpContext.TraceIdentifier, ct,
             new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)),
             // The raise after a filing type change: resolved after the commit, as the stage change does.
@@ -481,7 +487,7 @@ public static class IpEndpoints
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
                 Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext))));
 
-    /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a family move.</summary>
+    /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a change of the family or the parent.</summary>
     private static Guid? CallerObjectId(HttpContext httpContext) =>
         Guid.TryParse(CallerResolution.ResolveObjectId(httpContext.User), out var oid) && oid != Guid.Empty ? oid : null;
 }

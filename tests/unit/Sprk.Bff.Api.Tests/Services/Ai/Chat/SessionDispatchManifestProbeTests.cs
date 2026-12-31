@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.EventRules;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 
@@ -269,12 +270,124 @@ public class SessionDispatchManifestProbeTests
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // The terminal chunk names the files the result was made from, and the newer files that are not used
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DispatchAsync_OverSessionFiles_TheResultNamesTheFileUsed()
+    {
+        var (orchestrator, _) = BuildOrchestrator(new SequencedChatSessionManager(BuildSession("file-A")), probeAttempts: 1);
+
+        var result = await TerminalResult(orchestrator, BuildArgs("file-A"));
+
+        Strings(result, "sourceFiles").Should().Equal("file-A.pdf");
+        result.TryGetProperty("fileNotes", out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(SessionFileCheckState.Refused, 1, true)]
+    [InlineData(SessionFileCheckState.NotInFull, 1, true)]
+    [InlineData(SessionFileCheckState.Passed, 1, false)]
+    [InlineData(SessionFileCheckState.Refused, -1, false)]
+    [InlineData(null, 1, false)]
+    public async Task DispatchAsync_AnotherFileInTheSession_HasANoteOnlyWhenItIsNewerAndNotUsable(
+        SessionFileCheckState? otherState, int otherMinutesLater, bool noted)
+    {
+        var uploaded = DateTimeOffset.UtcNow;
+        var files = BuildSession("file-A", "file-B").UploadedFiles!;
+        var session = BuildSession() with
+        {
+            UploadedFiles =
+            [
+                files[0] with { UploadedAt = uploaded },
+                files[1] with
+                {
+                    UploadedAt = uploaded.AddMinutes(otherMinutesLater),
+                    TextCheck = otherState is { } state ? new SessionFileCheck("hash", state) : null,
+                },
+            ],
+        };
+        var (orchestrator, _) = BuildOrchestrator(new SequencedChatSessionManager(session), probeAttempts: 1);
+
+        var result = await TerminalResult(orchestrator, BuildArgs("file-A"));
+
+        Strings(result, "sourceFiles").Should().Equal("file-A.pdf");
+        result.TryGetProperty("fileNotes", out _).Should().Be(noted);
+        if (noted)
+        {
+            Strings(result, "fileNotes").Should().Equal(otherState == SessionFileCheckState.Refused
+                ? SessionFileTextCheck.RefusedNote("file-B.pdf")
+                : SessionFileTextCheck.NotInFullNote("file-B.pdf"));
+        }
+    }
+
+    [Theory]
+    [InlineData(SessionFileUse.Allowed)]
+    [InlineData(SessionFileUse.Refused)]
+    [InlineData(SessionFileUse.NotInFull)]
+    [InlineData(SessionFileUse.NotReached)]
+    public async Task DispatchAsync_AFileTheTextSourceTookNoTextFrom_IsNotNamedAsUsed(SessionFileUse found)
+    {
+        var uploaded = DateTimeOffset.UtcNow;
+        var files = BuildSession("file-A", "file-B").UploadedFiles!;
+        var session = BuildSession() with
+        {
+            UploadedFiles = [files[0] with { UploadedAt = uploaded }, files[1] with { UploadedAt = uploaded.AddMinutes(1) }],
+        };
+        var (orchestrator, textSource) = BuildOrchestrator(new SequencedChatSessionManager(session), probeAttempts: 1);
+        textSource
+            .Setup(t => t.FetchAsync(
+                It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SessionFileText
+            {
+                ExtractedText = "lorem ipsum",
+                DisplayName = "session-files-combined",
+                UnusedFiles = new Dictionary<string, SessionFileUse> { ["file-B"] = found },
+            });
+
+        var result = await TerminalResult(orchestrator, args: null);
+
+        Strings(result, "sourceFiles").Should().Equal("file-A.pdf");
+        // The session's entry of file-B holds no result: the note comes from what the text source found.
+        result.TryGetProperty("fileNotes", out _).Should().Be(found != SessionFileUse.Allowed);
+        if (found != SessionFileUse.Allowed)
+        {
+            Strings(result, "fileNotes").Should().Equal(SessionFileTextCheck.LeftOutNote("file-B.pdf", found));
+        }
+    }
+
+    [Fact]
+    public async Task DispatchAsync_NotOverSessionFiles_TheResultHasNoFileFields()
+    {
+        var (orchestrator, textSource) = BuildOrchestrator(
+            new SequencedChatSessionManager(BuildSession("file-A")), probeAttempts: 1,
+            inputSchemaJson: """{"type":"object","properties":{"selectionText":{"type":"string"}}}""");
+
+        var result = await TerminalResult(orchestrator, JsonSerializer.SerializeToElement(new { selectionText = "a clause" }));
+
+        textSource.Invocations.Should().BeEmpty();
+        result.TryGetProperty("sourceFiles", out _).Should().BeFalse();
+        result.TryGetProperty("fileNotes", out _).Should().BeFalse();
+    }
+
+    private static async Task<JsonElement> TerminalResult(SessionDispatchOrchestrator orchestrator, JsonElement? args)
+    {
+        var chunks = await Drain(orchestrator.DispatchAsync(new SessionDispatchRequest(TenantId, SessionId, BindingId, args)));
+        return JsonSerializer.SerializeToElement(chunks.Should().ContainSingle(c => c.Type == "complete").Subject);
+    }
+
+    private static IEnumerable<string?> Strings(JsonElement chunk, string name) =>
+        chunk.GetProperty(name).EnumerateArray().Select(item => item.GetString());
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Builders
     // ─────────────────────────────────────────────────────────────────────────
 
     private static (SessionDispatchOrchestrator Orchestrator, Mock<ISessionFileTextSource> TextSource)
         BuildOrchestrator(
-            ChatSessionManager sessions, int probeAttempts, IHttpContextAccessor? request = null, IOutputRouter? outputRouter = null)
+            ChatSessionManager sessions, int probeAttempts, IHttpContextAccessor? request = null, IOutputRouter? outputRouter = null,
+            string? inputSchemaJson = null)
     {
         var routing = new Mock<IConsumerRoutingService>();
         routing
@@ -286,6 +399,7 @@ public class SessionDispatchManifestProbeTests
                 ActionId = ActionId,
                 ActionKind = ActionKind.Prompted,
                 Disposition = BindingDisposition.Informational,
+                InputSchemaJson = inputSchemaJson,
             });
 
         var scopeResolver = new Mock<IScopeResolverService>();

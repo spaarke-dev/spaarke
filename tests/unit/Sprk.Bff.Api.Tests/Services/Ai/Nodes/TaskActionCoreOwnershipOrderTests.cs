@@ -47,7 +47,7 @@ public class TaskActionCoreOwnershipOrderTests
             _ownership,
             IdentityNormalizationFixtures.WithContact(null).Object,
             Mock.Of<ICommunicationDataverseService>(),
-            Mock.Of<ILogger<TaskActionCore>>());
+            Mock.Of<ILogger<TaskActionCore>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         await core.CreateAsync(
             new TaskActionInput("Review the scorecard", null, null, ReportCardId, "sprk_reportcard", null, ActingUserId: ActingUser),
@@ -74,7 +74,8 @@ public class TaskActionCoreOwnershipOrderTests
         _ownership,
         IdentityNormalizationFixtures.WithContact(null).Object,
         Mock.Of<ICommunicationDataverseService>(),
-        Mock.Of<ILogger<TaskActionCore>>());
+        Mock.Of<ILogger<TaskActionCore>>(),
+        new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     [Theory]
     [InlineData("sprk_document")]

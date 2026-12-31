@@ -646,6 +646,8 @@ public class SessionPersistenceService : ISessionPersistenceService
                 UploadedAt = file.UploadedAt,
                 SourceDocumentId = file.SourceDocumentId,
                 ContentHash = file.ContentHash,
+                TextCheckHash = file.TextCheck?.TextHash,
+                TextCheckState = file.TextCheck?.State.ToString(),
                 SummaryText = file.SummaryText,
                 ClassifiedDocType = file.ClassifiedDocType,
                 ClassifiedConfidence = file.ClassifiedConfidence,
@@ -697,6 +699,9 @@ public class SessionPersistenceService : ISessionPersistenceService
             {
                 SourceDocumentId = s.SourceDocumentId,
                 ContentHash = s.ContentHash,
+                TextCheck = s.TextCheckHash is not null && Enum.TryParse<SessionFileCheckState>(s.TextCheckState, out var state)
+                    ? new SessionFileCheck(s.TextCheckHash, state)
+                    : null,
                 SummaryText = s.SummaryText,
                 ClassifiedDocType = s.ClassifiedDocType,
                 ClassifiedConfidence = s.ClassifiedConfidence,

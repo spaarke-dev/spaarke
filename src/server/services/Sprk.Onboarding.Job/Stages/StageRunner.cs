@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 
 namespace Sprk.Onboarding.Job.Stages;
@@ -10,8 +11,11 @@ namespace Sprk.Onboarding.Job.Stages;
 /// <remarks>
 /// Without an adopted run the work does not start. After adoption the run ends as Completed or as Failed with a stable code. It is ended
 /// with a token of its own, limited by <see cref="CompletionLimit"/>, so that a host stop or a stage time-out still records it.
+/// Between the two it asks whether the job's own user holds the rollback role (task 042, <see cref="RollbackRole"/>): the BFF asked before the
+/// start, and the role can have been given since. The rollback stage does not run through here.
 /// </remarks>
-public sealed class StageRunner(JobInvocation invocation, ImportBatchStageRuns runs, TimeProvider time, ILogger<StageRunner> logger)
+public sealed class StageRunner(
+    JobInvocation invocation, ImportBatchStageRuns runs, IGenericEntityService dataverse, TimeProvider time, ILogger<StageRunner> logger)
 {
     /// <summary>The time to end a run. It is shorter than the 30 seconds a container has after a stop.</summary>
     public static readonly TimeSpan CompletionLimit = TimeSpan.FromSeconds(20);
@@ -35,6 +39,11 @@ public sealed class StageRunner(JobInvocation invocation, ImportBatchStageRuns r
 
         try
         {
+            if (await IsRollbackRoleHeldAsync(ct).ConfigureAwait(false))
+            {
+                throw new StageRefusedException(RollbackRole.HeldCode);
+            }
+
             await work(runId, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -47,6 +56,21 @@ public sealed class StageRunner(JobInvocation invocation, ImportBatchStageRuns r
         if (!completed.Succeeded)
         {
             throw new StageRefusedException(completed.Code ?? ImportBatchStageRuns.NotRunningCode);
+        }
+    }
+
+    /// <summary>True also when it cannot be told.</summary>
+    private async Task<bool> IsRollbackRoleHeldAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await new SdkColumnReadPermissionSource(dataverse).ReadOwnUserIdAsync(ct).ConfigureAwait(false) is not { } user
+                || await RollbackRole.IsHeldAsync(dataverse, user, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError("The roles of the job's own user could not be read. ExceptionType={ExceptionType}", ex.GetType().Name);
+            return true;
         }
     }
 

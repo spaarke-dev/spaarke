@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 
@@ -302,6 +303,35 @@ public sealed class KnowledgeRetrievalHandlerTests : TypedToolHandlerTestFixture
         widget.Should().NotBeNull();
         widget!.PaneType.Should().Be("source_pane");
         widget.WidgetType.Should().Be("DocumentViewer");
+    }
+
+    [Theory]
+    [InlineData("GetKnowledgeSource", "{\"knowledgeSourceId\":\"src-xyz\"}")]
+    [InlineData("SearchKnowledgeBase", "{\"query\":\"rent\"}")]
+    public async Task ExecuteChatAsync_NamesTheDocumentInOneForm(string method, string arguments)
+    {
+        var response = BuildRagResponse(("chunk-1", Name, "Content."));
+        _ragServiceMock
+            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response with { Results = [response.Results[0] with { KnowledgeSourceName = Name }] });
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: arguments), BuildKnowledgeTool(method), CancellationToken.None);
+
+        var content = result.GetData<KnowledgeRetrievalHandler.KnowledgeRetrievalPayload>()!.Content;
+        content.Should().Contain($"Source [1]: {Shown} (");
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!)[0].SourceName.Should().Be(Shown);
+        if (method == "GetKnowledgeSource")
+        {
+            var widget = (ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!;
+            JsonSerializer.SerializeToElement(widget.Data).GetProperty("documentName").GetString().Should().Be(Shown);
+        }
+        else
+        {
+            content.Should().Contain($"Knowledge Source: {Shown}");
+        }
+
+        ShouldNameTheFileThisWay(AsTheModelGetsIt(result));
     }
 
     [Fact]

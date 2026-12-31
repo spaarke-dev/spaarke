@@ -184,7 +184,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> RenewalTableFiles = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["Services/Ip/Renewals/IpRenewalHistorySource.cs"] = "THE read of the history",
+        ["Spaarke.Rules.Data/IpRenewalHistorySource.cs"] = "THE read of the history",
+        ["Spaarke.Rules.Data/IpFactReadList.cs"] = "the names of the tables and columns a run must be able to read; it reads no row",
+        ["Services/Ip/Renewals/IpRenewalReadRights.cs"] = "a person's rights on the rows; it reads only which rows a right has",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "W3: the state of one row, and whether an id is taken",
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its one row, by the judge's per-row check",
         ["Services/Ip/Renewals/IpRenewalRules.cs"] = "column classification",
@@ -216,7 +218,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         code.Select(c => (Path: c.Key.Replace('\\', '/'), c.Value)).SelectMany(c => new[]
         {
             NamesRenewalTable.IsMatch(c.Value) && !RenewalTableFiles.Keys.Any(f => c.Path.EndsWith("/" + f, StringComparison.Ordinal)) ? $"{c.Path} names the renewal table" : null,
-            MakesAnAnswer.IsMatch(c.Value) && !c.Path.EndsWith("/Services/Ip/Renewals/IpRenewalHistory.cs", StringComparison.Ordinal) ? $"{c.Path} makes a judged history" : null,
+            MakesAnAnswer.IsMatch(c.Value) && !c.Path.EndsWith("/Spaarke.Rules.Data/IpRenewalHistory.cs", StringComparison.Ordinal) ? $"{c.Path} makes a judged history" : null,
         }).OfType<string>().ToList();
 
     [Fact(DisplayName = "IP renewal history: only the listed files name the renewal table, and only the judge makes an answer about a history")]
@@ -238,8 +240,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
     [Fact(DisplayName = "IP renewal history guard controls: a new file naming the table (each form) or making an answer fires; the listed files, the judge, a comment and another table do not")]
     public void TheRenewalHistory_GuardControls()
     {
-        static List<string> Of(string path, string code) =>
-            HistoryProblems(new Dictionary<string, string>(StringComparer.Ordinal) { ["src/server/api/Sprk.Bff.Api/Services/" + path] = SourceScan.CodeText([code]) });
+        static List<string> At(string path, string code) =>
+            HistoryProblems(new Dictionary<string, string>(StringComparer.Ordinal) { [path] = SourceScan.CodeText([code]) });
+        static List<string> Of(string path, string code) => At("src/server/api/Sprk.Bff.Api/Services/" + path, code);
 
         foreach (var named in new[]
                  {
@@ -251,8 +254,14 @@ public class IpRenewalPeriodWriterCallerGuardTests
         Assert.Single(Of("Ip/IpFactSource.cs", "var h = new IpRenewalJudgedHistory<IpFactRenewal>.Readable([], []);"));
         Assert.Single(Of("Ip/Renewals/IpRenewalPeriodWriter.cs", "var h = new IpRenewalJudgedHistory<IpRenewalRow>.Unreadable(rows, []);"));
 
-        Assert.Empty(Of("Ip/Renewals/IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalPeriodWriter.Table);"));
-        Assert.Empty(Of("Ip/Renewals/IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
+        // In the library too: a second file that names the table or makes an answer; and the two files at their place in the BFF, where they no longer are.
+        Assert.Single(At(RulesDataLibrary.Folder + "NewReader.cs", "var q = new QueryExpression(IpRenewalRowIdCheck.Table);"));
+        Assert.Single(At(RulesDataLibrary.Folder + "NewReader.cs", "var h = new IpRenewalJudgedHistory<T>.Readable([], [], null);"));
+        Assert.Single(Of("Ip/Renewals/IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalRowIdCheck.Table);"));
+        Assert.Single(Of("Ip/Renewals/IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
+
+        Assert.Empty(At(RulesDataLibrary.Folder + "IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalPeriodWriter.Table);"));
+        Assert.Empty(At(RulesDataLibrary.Folder + "IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
         Assert.Empty(Of("Ip/NewReader.cs", "// new QueryExpression(\"sprk_iprenewal\")"));
         Assert.Empty(Of("Ip/NewReader.cs", "var f = \"<entity name='sprk_iprenewalfee'>\";"));
         Assert.Empty(Of("Ip/NewReader.cs", "var q = new QueryExpression(\"sprk_iprenewalfee\"); if (h is IpRenewalJudgedHistory<IpFactRenewal>.Readable r) { }"));

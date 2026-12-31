@@ -61,6 +61,7 @@ public sealed class EmailUploadCaptureService
     private readonly IThreadResolver? _threadResolver;
     private readonly Access.IDirectThreadAccessService? _directThreadAccess;
     private readonly IGenericEntityService? _genericEntityService;
+    private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? _restamp;
 
     /// <param name="jobs">Task 165: the queue a new capture's enrichment goes to.</param>
     /// <param name="scopeFactory">Task 165: the scope the enrichment job's work runs in here when it could not be queued.</param>
@@ -73,6 +74,7 @@ public sealed class EmailUploadCaptureService
     /// like theirs; the host registers it unconditionally.</param>
     /// <param name="directThreadAccess">The #1629 per-message grant for the thread the join returned (the same join→grant
     /// sequence as <see cref="CommunicationService"/>).</param>
+    /// <param name="restamp">#5023: the shared after-create step. Optional like the seams above; the host registers it unconditionally.</param>
     public EmailUploadCaptureService(
         ICommunicationDataverseService communicationService,
         IncomingAssociationResolver associationResolver,
@@ -82,8 +84,10 @@ public sealed class EmailUploadCaptureService
         ILogger<EmailUploadCaptureService> logger,
         IThreadResolver? threadResolver = null,
         Access.IDirectThreadAccessService? directThreadAccess = null,
-        IGenericEntityService? genericEntityService = null)
+        IGenericEntityService? genericEntityService = null,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? restamp = null)
     {
+        _restamp = restamp;
         _genericEntityService = genericEntityService;
         _threadResolver = threadResolver;
         _directThreadAccess = directThreadAccess;
@@ -217,6 +221,13 @@ public sealed class EmailUploadCaptureService
                     "(internet-message-id match); skipping re-association (single dedup authority).",
                     communicationId);
                 return new EmailCaptureOutcome(communicationId, ReconciledToExisting: true, decision);
+            }
+
+            // #5023: the shared after-create step (as in CommunicationService), before the association and thread steps. It never throws.
+            if (_restamp is not null)
+            {
+                await _restamp.RestampAfterCreateAsync(
+                    "sprk_communication", communicationId, communication.Attributes.Keys.ToArray(), _logger, "Upload email capture");
             }
 
             // ── Association: apply the decision evaluated above to the row just created with its owner — only when it

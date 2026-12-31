@@ -77,6 +77,12 @@ public class SessionOwnershipGuardTests
                 + "forward the session ONLY when the caller owns it (ResolveOwnedSessionAsync under the CLAIM "
                 + "tenant); otherwise the save runs UNBOUND — the Compose Load #863 rule: not-yours is treated "
                 + "exactly as not-found.",
+
+            ["Api/Memory/PinnedMemoryEndpoints.cs"] =
+                "POST /api/memory/pins takes sessionId in the BODY and saves the text of that session's conversation. The "
+                + "handler reads the session through SessionOwnershipFilterExtensions.FindOwnedSessionAsync before the matter "
+                + "is asked and before any text is built; unknown, unowned and another person's session are the same 404, and "
+                + "a store that cannot be read is a 503.",
         };
 
     /// <summary>

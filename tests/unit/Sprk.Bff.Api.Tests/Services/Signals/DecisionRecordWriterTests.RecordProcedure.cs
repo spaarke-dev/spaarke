@@ -106,7 +106,7 @@ public sealed partial class DecisionRecordWriterTests
                 CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute), StringComparer.OrdinalIgnoreCase)),
             NullLogger<CoreAncestorResolver>.Instance);
         return new DecisionRecordWriter(client, h.Ownership.Object, coreAncestors, h.Entities.Object, recordTypes, new FakeTimeProvider(Now), h.Log,
-            new GateSharingWorld().Sharing);
+            new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     // ── W1 (P1): the three entries take disjoint code sets ─────────────────────────────────────────────────────────────

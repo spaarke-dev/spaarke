@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.Shared.Ip;
@@ -67,6 +68,12 @@ public sealed class IpWizardRunCompletionJobTests
     private int _failProgress;
     private bool _failCreate;
 
+    /// <summary>#4948: the step after each link's create; by default one over an empty world, which writes nothing.</summary>
+    private CoreAncestorAfterWriteRestamp _step = new StampWorld().AfterWriteRestamp;
+
+    /// <summary>Runs with each row directly after its create.</summary>
+    private Action<Entity>? _afterCreate;
+
     /// <summary>Runs once inside the next progress write, after the run writer checked the row version and before the write: another delivery.</summary>
     private Func<Task>? Interleave { get; set; }
 
@@ -89,6 +96,7 @@ public sealed class IpWizardRunCompletionJobTests
                 var stored = _world.Add(row.LogicalName, row.Id, [.. row.Attributes.Select(a => (a.Key, (object?)a.Value))]);
                 stored["createdby"] = new EntityReference("systemuser", AppUser);
                 _created.Add(stored);
+                _afterCreate?.Invoke(stored);
                 return row.Id;
             });
         _world.Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(IpWizardRunWriter.Table, It.IsAny<Guid>(), It.IsAny<string>(),
@@ -142,7 +150,7 @@ public sealed class IpWizardRunCompletionJobTests
         var services = new ServiceCollection();
         services.AddSingleton(_world.Entities.Object);
         services.AddSingleton(new IpWizardRunWriter(_world.Entities.Object, _resolver, new FakeTimeProvider(new DateTimeOffset(2026, 12, 14, 9, 0, 0, TimeSpan.Zero)), _log.For<IpWizardRunWriter>()));
-        services.AddSingleton(new IpWizardLinkWriter(_world.Entities.Object, _resolver, _log.For<IpWizardLinkWriter>()));
+        services.AddSingleton(new IpWizardLinkWriter(_world.Entities.Object, _resolver, _step, _log.For<IpWizardLinkWriter>()));
         services.AddSingleton(_records.Writer);
         // Task 037b b4 (owner 2026-12-15): the queue, as production's does, records every job any code path hands it. The job submits none today.
         var queue = new Mock<JobSubmissionService>(MockBehavior.Loose,
@@ -338,6 +346,51 @@ public sealed class IpWizardRunCompletionJobTests
         Links.Should().HaveCount(2).And.OnlyContain(l => l.GetAttributeValue<EntityReference>("ownerid").Id == secureTeam);
         _resolver.Requests.Where(r => r.ChildEntityLogicalName == IpLinks.LinkTable).Should().HaveCount(2)
             .And.OnlyContain(r => r.Parents.Contains(new RecordOwnershipParent("sprk_ipfamily", Family)));
+    }
+
+    // =====================================================================================
+    // #4948: a link created directly runs the same after-create step
+    // =====================================================================================
+
+    [Theory]
+    [InlineData(false, 2, 0)] // the row and its right
+    [InlineData(true, 3, 1)] // and one write, after which the right is read once more
+    public async Task EveryLink_EndsWithTheFamilyItsRightIsInAfterTheCreate_ForAFixedNumberOfCalls(bool moved, int reads, int writes)
+    {
+        // The run is read while M0 is in its family; `moved`: M0 is in another family once its links are created.
+        var present = moved ? OtherFamily : Family;
+        var calls = new RouteCallProfile();
+        var stamps = IpFamilyStampTests.World(e => calls.Wrap(e, "after-create step"))
+            .Row("sprk_ipright", M0, [("sprk_familyid", "sprk_ipfamily", present), ("sprk_regardingipfamily", "sprk_ipfamily", present)]);
+        _step = stamps.AfterWriteRestamp;
+        _afterCreate = link => stamps.Store(link, link.Id);
+        AddMemberRight(M0, 0);
+        AddRun();
+        var run = await Services().GetRequiredService<IpWizardRunWriter>().FindAsync(RunId, default);
+
+        var result = await Services().GetRequiredService<IpWizardLinkWriter>().WriteAsync(run!, [M0], default);
+
+        result.Written.Should().Be(2);
+        Links.Should().HaveCount(2);
+        Links.Select(l => stamps.Lookup(IpLinks.LinkTable, l.Id, IpFamilyInvariant.StampColumn)).Should().AllBeEquivalentTo(present);
+        calls.Calls.Count(c => !c.IsWrite).Should().Be(reads * 2, calls.Table());
+        calls.Calls.Count(c => c.IsWrite && c.Operation != nameof(IGenericEntityService.CreateAsync)).Should().Be(writes * 2, calls.Table());
+    }
+
+    [Fact]
+    public async Task ALinkWhoseAfterCreateStepFails_IsStillWritten_AndTheRunCompletes()
+    {
+        _step = AfterCreateSteps.Of(AfterCreateSteps.Throws);
+        AddMemberRight(M0, 0);
+        AddMemberRight(M1, 1);
+        AddRun("paris-filing", inputs: Inputs("paris-filing"));
+
+        var outcome = await Handler().ProcessAsync(Job(), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        Links.Should().HaveCount(2);
+        _log.Messages.Count(m => m.Contains("core-ancestor stamp")).Should().Be(2);
+        _log.Messages.Should().NotContain(m => m.Contains(AfterCreateSteps.FaultText));
     }
 
     // =====================================================================================

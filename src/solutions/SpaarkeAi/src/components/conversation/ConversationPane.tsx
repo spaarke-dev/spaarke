@@ -818,6 +818,7 @@ export function ConversationPane(): React.JSX.Element {
 
   // Stable-ref indirection keeps eventBatch → chips composition acyclic.
   const acceptChipsRef = React.useRef<(raw: unknown) => void>(() => undefined);
+  const dropChipsRef = React.useRef<() => void>(() => undefined);
   const eventBatch = useEventBatch({
     bffBaseUrl,
     getAccessToken,
@@ -825,6 +826,12 @@ export function ConversationPane(): React.JSX.Element {
     enqueueAssistantMessage: injection.enqueue,
     onChips: React.useCallback((raw: unknown) => acceptChipsRef.current(raw), []),
     onClassified: handleNdaClassified,
+    onUploadStarted: React.useCallback(() => {
+      // The chips on show, and the review card appended to later ones, are about earlier files.
+      ndaReviewFileRef.current = null;
+      setNdaReviewFile(null);
+      dropChipsRef.current();
+    }, []),
   });
 
   // CHAT-4 (UAT 2026-07-19): track the live transcript length so the get-started cards render
@@ -1012,6 +1019,27 @@ export function ConversationPane(): React.JSX.Element {
     () => (activeSourceDocRef.current?.sessionFileId ? 1 : 0),
     [sourceDocReadyToken]
   );
+  // The chips of the active workspace tab: about the tab, not about an uploaded file. A stable getter over refs.
+  const getActiveTabChips = React.useCallback(
+    () => [
+      // task 038 (FR-D11): "Reanalyze" persists across every subsequent chip carrier (proactive
+      // suggestions, dispatch re-arms) for as long as the active tab is a document context and
+      // the Binding id has resolved — a REAL Binding chip (not `local:*`), appended alongside
+      // whatever the carrier itself delivered rather than replacing it.
+      ...(activeTabFocusRef.current?.contextType === "document" && reanalyzeBindingIdRef.current
+        ? [buildReanalyzeChip(reanalyzeBindingIdRef.current)]
+        : []),
+      // task 042c-fr-c4 (FR-C4): the deterministic "Summarize this email" chip, folded into
+      // whatever carrier delivers alongside it — shown ONLY when the active tab is an email
+      // context (ADR-039 deterministic; no classifier) AND the tab exposes a non-null
+      // `emlDocumentId` (guarded by readActiveEmailDocId → never a null-document send).
+      ...(activeTabFocusRef.current?.contextType === "email" &&
+      readActiveEmailDocId(activeTabFocusRef.current?.compactState)
+        ? [buildEmailSummarizeChip()]
+        : []),
+    ],
+    []
+  );
   const chips = useConsumerChips({
     bffBaseUrl,
     getAccessToken,
@@ -1046,23 +1074,9 @@ export function ConversationPane(): React.JSX.Element {
         // "Review an NDA" for the NDA docType — unchanged behavior).
         ...(ndaReviewFileRef.current ? [buildNdaReviewChip(ndaReviewFileRef.current.cardLabel)] : []),
         ...(promotedFileIdsByNameRef.current.size > 0 ? [buildReviseInComposeChip()] : []),
-        // task 038 (FR-D11): "Reanalyze" persists across every subsequent chip carrier (proactive
-        // suggestions, dispatch re-arms) for as long as the active tab is a document context and
-        // the Binding id has resolved — a REAL Binding chip (not `local:*`), appended alongside
-        // whatever the carrier itself delivered rather than replacing it.
-        ...(activeTabFocusRef.current?.contextType === "document" && reanalyzeBindingIdRef.current
-          ? [buildReanalyzeChip(reanalyzeBindingIdRef.current)]
-          : []),
-        // task 042c-fr-c4 (FR-C4): the deterministic "Summarize this email" chip, folded into
-        // whatever carrier delivers alongside it — shown ONLY when the active tab is an email
-        // context (ADR-039 deterministic; no classifier) AND the tab exposes a non-null
-        // `emlDocumentId` (guarded by readActiveEmailDocId → never a null-document send).
-        ...(activeTabFocusRef.current?.contextType === "email" &&
-        readActiveEmailDocId(activeTabFocusRef.current?.compactState)
-          ? [buildEmailSummarizeChip()]
-          : []),
+        ...getActiveTabChips(),
       ],
-      []
+      [getActiveTabChips]
     ),
     // R5-9: remember the last drafted correspondence so "Send as email" can seed the modal.
     onCorrespondenceDraft: React.useCallback((result: Record<string, unknown>) => {
@@ -1101,6 +1115,7 @@ export function ConversationPane(): React.JSX.Element {
     }, [dispatch]),
   });
   acceptChipsRef.current = chips.acceptChips;
+  dropChipsRef.current = () => chips.dropForNewUpload(getActiveTabChips());
   // task 038 (FR-D11): ref mirrors so the catch-up effect below (and the workspace focus handler
   // further down) can read the CURRENT hasChips/dispatching state without depending on the whole
   // `chips` object — `chips` is recreated on every chip-strip change (its `consumerChipsSlot`
@@ -1138,6 +1153,7 @@ export function ConversationPane(): React.JSX.Element {
   // uses, and dispatch via the existing Click path on user click — no SprkChat fork, no second dispatch
   // protocol. Fire-and-forget + best-effort: any failure is swallowed (a proactive surface must never
   // disrupt the chat). `acceptChips` does NOT cap, so we slice to ≤3 before handing it the array.
+  const { getUploadCount } = eventBatch;
   const fireProactiveSuggestion = React.useCallback(
     (focusStamp: ActiveTabFocusStamp, force = false) => {
       const tabId = focusStamp.tabId;
@@ -1151,6 +1167,7 @@ export function ConversationPane(): React.JSX.Element {
       // first-open path (force=false) still fires at most once per tab (NFR-02).
       if (!force && suggestedTabIdsRef.current.has(tabId)) return;
       suggestedTabIdsRef.current.add(tabId);
+      const upload = getUploadCount();
 
       const url = `${bffBaseUrl.replace(/\/$/, "")}/api/ai/chat/sessions/${encodeURIComponent(
         sessionId
@@ -1173,7 +1190,9 @@ export function ConversationPane(): React.JSX.Element {
             trigger: force ? "refresh" : "first-open",
             chips: top,
           });
-          if (top.length > 0) {
+          // An answer for a session the user has left is not shown in the one now open, and one asked for before a
+          // newer upload is about earlier files.
+          if (top.length > 0 && getSessionId() === sessionId && getUploadCount() === upload) {
             acceptChipsRef.current(top);
           }
         } catch {
@@ -1181,7 +1200,7 @@ export function ConversationPane(): React.JSX.Element {
         }
       })();
     },
-    [authenticatedFetch, bffBaseUrl, getSessionId]
+    [authenticatedFetch, bffBaseUrl, getSessionId, getUploadCount]
   );
 
   // task 023 (FR-B4) — manual "refresh suggestions" affordance. Re-runs the 022 grounded turn for the
@@ -2171,6 +2190,8 @@ export function ConversationPane(): React.JSX.Element {
                   classified?: boolean;
                 };
                 const id = uploaded?.documentId;
+                // The user has opened another session: the file belongs to the one it was sent to.
+                if (getSessionId() !== capturedSessionId) return undefined;
                 if (id) activeDocUploadCacheRef.current.set(cacheKey, id);
                 if (id && sourceDocumentId) {
                   const earlierId = activeDocFileIdBySourceRef.current.get(sourceDocumentId);
@@ -2185,13 +2206,15 @@ export function ConversationPane(): React.JSX.Element {
                 return id;
               } finally {
                 // Drop the in-flight entry once settled; on failure a later re-register retries fresh.
-                activeDocUploadInFlightRef.current.delete(cacheKey);
+                if (activeDocUploadInFlightRef.current.get(cacheKey) === uploadPromise) {
+                  activeDocUploadInFlightRef.current.delete(cacheKey);
+                }
               }
             })();
             activeDocUploadInFlightRef.current.set(cacheKey, uploadPromise);
           }
           sessionFileId = await uploadPromise;
-          if (!sessionFileId) return;
+          if (!sessionFileId || getSessionId() !== sessionId) return;
 
           // spaarkeai-compose-r2 (manual Browse ingest ceremony): these bytes were not cached, so they were
           // uploaded. Unless the session file is in the ceremony set (announced by this page, or already held
@@ -2258,6 +2281,7 @@ export function ConversationPane(): React.JSX.Element {
             visible: visible ?? true,
           }),
         });
+        if (getSessionId() !== sessionId) return;
         // Wave 4 (end-to-end revise): publish the document session id REACTIVELY so the named-intent
         // revise effect can fire the dispatch the moment the mount establishes the session (the chip
         // path reads the same value at click time). Only a registration carrying a real document
@@ -2325,11 +2349,21 @@ export function ConversationPane(): React.JSX.Element {
     setQuickStartTab("create");
     setQuickStartOpen(true);
   };
+  // `/new-session` mints the session itself, so `onSessionCreated` does not fire for it either.
+  const resetPerSessionStateRef = React.useRef<() => void>(() => undefined);
+  const adoptCommandSession = React.useCallback(
+    (sessionId: string): void => {
+      resetPerSessionStateRef.current();
+      chatSessionIdRef.current = sessionId;
+      setChatSessionId(sessionId);
+    },
+    [setChatSessionId]
+  );
   const commands = useCommandRouting({
     bffBaseUrl,
     authenticatedFetch,
     chatSessionId,
-    setChatSessionId,
+    setChatSessionId: adoptCommandSession,
     entityContext,
     inject: injection.inject,
     openLibraryModal: playbookOptions.handleOpenLibraryModal,
@@ -2666,17 +2700,17 @@ export function ConversationPane(): React.JSX.Element {
     [clearChatSession]
   );
 
-  // Session-created reset — deps key on STABLE reset methods (Step 9.5).
+  // Per-session reset, shared by a created session and a switch to an existing one (History, session_switch,
+  // wizard and restore adoption). Deps key on STABLE reset methods (Step 9.5).
   const { clearRefinementPrompts } = selection;
   const { resetForSession: resetAttachments } = attachments;
   const { resetForSession: resetChips } = chips;
   const { resetForSession: resetEventBatch } = eventBatch;
   // UAT round-4 (item #9): the "Rerun a full analysis" card's own reset.
   const { resetForSession: resetRerunFullAnalysisCard } = rerunFullAnalysisCard;
-  const handleSessionCreated = React.useCallback(
-    (session: IChatSession) => {
-      if (!session?.sessionId) return;
-      setChatSessionId(session.sessionId);
+  const resetAgreementReviewGate = agreementReviewGate.resetForSession;
+  const resetPerSessionState = React.useCallback(
+    (): void => {
       clearRefinementPrompts();
       resetAttachments();
       resetChips();
@@ -2692,6 +2726,8 @@ export function ConversationPane(): React.JSX.Element {
       // spaarkeai-compose-r2: the ingest-ceremony guard is session-scoped (keyed by the session's
       // file ids) — a fresh session must re-run the ceremony for its own re-uploaded files.
       composeIngestCeremonyFiredRef.current.clear();
+      // The strip is empty now, so a tab that had its suggestions gets them again on its next focus.
+      suggestedTabIdsRef.current.clear();
       // Wave 4: a fresh session clears any pending revise flow + the document-session back-fill.
       setReviseChipsPending(false);
       setPendingNamedRevise(null);
@@ -2711,7 +2747,7 @@ export function ConversationPane(): React.JSX.Element {
       setNdaReviewConsumerType("nda-review");
       // task 021: a fresh session drops any pending confirmation-gate decision + per-file resolved
       // cache (a new session has no already-oriented files) and any buffered race-safe gate intent.
-      agreementReviewGate.resetForSession();
+      resetAgreementReviewGate();
       setPendingAgreementReview(false);
       // task 023: a fresh session also drops any buffered EXPLICIT-door review intent.
       setPendingExplicitAgreementReview(null);
@@ -2723,14 +2759,23 @@ export function ConversationPane(): React.JSX.Element {
       resetRerunFullAnalysisCard();
     },
     [
-      setChatSessionId,
       clearRefinementPrompts,
       resetAttachments,
       resetChips,
       resetEventBatch,
-      agreementReviewGate,
+      resetAgreementReviewGate,
       resetRerunFullAnalysisCard,
     ]
+  );
+  resetPerSessionStateRef.current = resetPerSessionState;
+
+  const handleSessionCreated = React.useCallback(
+    (session: IChatSession) => {
+      if (!session?.sessionId) return;
+      setChatSessionId(session.sessionId);
+      resetPerSessionState();
+    },
+    [setChatSessionId, resetPerSessionState]
   );
 
   const handleHeaderCollapse = React.useCallback(() => {
@@ -2789,6 +2834,13 @@ export function ConversationPane(): React.JSX.Element {
 
   const handleSelectHistorySession = React.useCallback(
     (sessionId: string) => {
+      // `onSessionCreated` does not fire for a resumed session, so the previous session's suggestions, file ids and
+      // pending cards are cleared here. Compared with the state, not the ref: two callers below set the ref first.
+      if (sessionId !== chatSessionId) {
+        resetPerSessionState();
+        setPendingDraftDocument(null);
+      }
+      chatSessionIdRef.current = sessionId;
       setChatSessionId(sessionId);
       startNewSession();
 
@@ -2852,7 +2904,7 @@ export function ConversationPane(): React.JSX.Element {
         }
       })();
     },
-    [setChatSessionId, startNewSession, bffBaseUrl, authenticatedFetch]
+    [chatSessionId, resetPerSessionState, setChatSessionId, startNewSession, bffBaseUrl, authenticatedFetch]
   );
 
   // ai-advanced-capabilities-analysis-hub-r1 task 031 (FR-11): a DIFFERENT pane (the

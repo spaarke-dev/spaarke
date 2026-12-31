@@ -457,7 +457,7 @@ The safety perimeter comprises four services that run pre-LLM and post-LLM to de
 
 | Service | Path | Stage | Purpose |
 |---------|------|-------|---------|
-| PromptShieldService | `Services/Ai/Safety/PromptShieldService.cs` | Pre-LLM | Calls Azure AI Content Safety Prompt Shields API to detect prompt injection (user and document attacks). Hard deadline `AiSafety:PromptShield:TimeoutMs` (default 500 ms); fail-open on 429/5xx/timeout. |
+| PromptShieldService | `Services/Ai/Safety/PromptShieldService.cs` | Pre-LLM | Calls Azure AI Content Safety Prompt Shields API to detect prompt injection (user and document attacks). Long messages and attachments are read in parts (`PromptShieldCallPlan`). Hard deadline `AiSafety:PromptShield:TimeoutMs` (default 500 ms) for a typed message alone, at least 2 s with documents and until the first scan of the process has completed, 10 s for a scan in parts; fail-open on 429/5xx/timeout. In chat, attached text that was not accepted in full is left out of the message, and the user is told. |
 | GroundednessCheckService | `Services/Ai/Safety/GroundednessCheckService.cs` | Post-LLM | Retroactive groundedness annotation via Azure AI Content Safety. Scores claims against source documents. |
 | CitationVerificationService | `Services/Ai/Safety/Citations/CitationVerificationService.cs` | Post-LLM | Verifies citation references against `IVerificationProvider` implementations (e.g. InternalIndexProvider for spaarke-rag-references). |
 | PrivilegeGroupResolver | `Services/Ai/Security/PrivilegeGroupResolver.cs` | Pre-LLM | Resolves the user's Dataverse security role memberships to determine which tools and capabilities are authorized. |

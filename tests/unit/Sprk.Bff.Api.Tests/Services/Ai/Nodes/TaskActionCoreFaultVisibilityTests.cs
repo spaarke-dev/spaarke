@@ -52,7 +52,7 @@ public class TaskActionCoreFaultVisibilityTests
             new RecordOwnershipResolverDouble(),
             IdentityNormalizationFixtures.NoLinkedContact(),
             _recordTypes.Object,
-            _logger);
+            _logger, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var id = await core.CreateAsync(
             new TaskActionInput("Follow up", null, null, MatterId, "sprk_matter", null), CancellationToken.None);

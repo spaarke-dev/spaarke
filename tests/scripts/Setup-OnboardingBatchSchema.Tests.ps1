@@ -9,7 +9,8 @@
 #     (another label at 100000010, a column of another type, a lookup to another table, the migration identity in a profile by a refused route,
 #     a processingjob person column that is missing) exits 2 before any write;
 #   - -VerifyOnly (D-242, the customer stamp after the SpaarkeMaster export): read calls only; passes on a complete world, fails loudly
-#     (exit 1, every missing item listed) on any missing column, option, secured lookup or permission row, and works on a non-DEV URL.
+#     (exit 1, every missing item listed) on any missing column, option, secured lookup or permission row, and works on a non-DEV URL;
+#   - section F (task 041), the Baselined option of sprk_signal.sprk_resolutiontype, only behind its switch.
 #
 # Pester 3.4 under pwsh 7 (not Windows PowerShell 5.1, not Pester 6):  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -21,11 +22,13 @@ $script:CustomerUrl = 'https://customer1.crm.dynamics.com'
 # Column auditing (owner decision 2026-12-08) is part of the world "as planned": the fake starts the ten audited lookups ON (-Audited)
 # unless the caller passes -AuditOff (DEV today), so every older test keeps asserting what it always did. -AuditOffKey 'table.column'
 # starts ONE audited lookup off.
-function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '') {
+function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '', [switch]$IncludeSignalBaselinedValue, [string]$SignalWorld = 'Five') {
     $fixture = Join-Path $PSScriptRoot 'fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1'
     $extra = @(
         if ($IncludeDecisionRecordLookup) { '-IncludeDecisionRecordLookup' }
         if ($IncludeStoredFile) { '-IncludeStoredFile' }
+        if ($IncludeSignalBaselinedValue) { '-IncludeSignalBaselinedValue' }
+        '-SignalWorld'; $SignalWorld
         if (-not $AuditOff) { '-Audited' }
         if ($AuditOffKey) { '-AuditOffKey'; $AuditOffKey }
         if ($DryRun) { '-DryRun' }
@@ -46,6 +49,7 @@ function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLoo
 
 function Get-RunExit($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-EXIT: (-?\d+)").Groups[1].Value }
 function Get-RunWrites($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-NONGET: (\d+)").Groups[1].Value }
+function Get-RunPublished($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-PUBLISHED: (.*)").Groups[1].Value.Trim() }
 function Get-RunAuditPuts($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-AUDITPUTS: (\d+)").Groups[1].Value }
 
 # The ten audited lookups (owner decision 2026-12-08), in the script's order, as the fake names them (table.column).
@@ -663,5 +667,86 @@ Describe 'other projects'' values on sprk_storedfilepurpose' {
         $r.Exit | Should Be '2'
         $r.Writes | Should Be '0'
         $r.Text | Should Match 'values this task does not know: 100000007=Mystery'
+    }
+}
+
+# Section F (task 041): option 100000005 "Closed - before monitoring" on the local choice sprk_signal.sprk_resolutiontype.
+Describe 'section F: the Baselined resolution (-IncludeSignalBaselinedValue)' {
+    $five = '100000000=Acted', '100000001=Dismissed', '100000002=Condition Cleared', '100000003=Superseded', '100000004=Policy Retired'
+    function Get-Resolutions($r) { return @([regex]::Matches($r.Text, 'RUNNER-RESOLUTION: (.*)') | ForEach-Object { $_.Groups[1].Value.Trim() }) }
+    function Get-SignalReads($r) { return [regex]::Match($r.Text, 'RUNNER-SIGNALREADS: (\d+)').Groups[1].Value }
+
+    It 'without the switch sprk_signal is neither read, written nor published, even when the value is taken' {
+        $r = Invoke-AgainstFake 'Legacy' -SignalWorld 'Taken'
+        $r.Exit | Should Be '0'
+        Get-SignalReads $r | Should Be '0'
+        $r.Text | Should Match 'section F is off'
+        @([regex]::Matches($r.Text, 'RUNNER-WRITE: .*signal')).Count | Should Be 0
+        $r.Text | Should Not Match 'customizations published \(.*sprk_signal'
+        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Archived') -join ',')
+    }
+    It 'a dry run plans the option and writes nothing' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -DryRun
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "WOULD INSERT option 100000005 'Closed - before monitoring' on sprk_signal\.sprk_resolutiontype"
+    }
+    It 'the first run inserts the option, keeps the five others and publishes sprk_signal; the second only publishes sprk_signal again' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -Runs 2
+        Get-RunExit $r 1 | Should Be '0'
+        Get-RunExit $r 2 | Should Be '0'
+        Get-RunWrites $r 1 | Should Be '2'
+        Get-RunWrites $r 2 | Should Be '1'
+        Get-RunPublished $r 1 | Should Be 'sprk_importbatch,sprk_processingjob,sprk_decisionrecord,sprk_signal'
+        Get-RunPublished $r 2 | Should Be 'sprk_signal'
+        $r.RunText[1] | Should Match "INSERTED option 100000005 'Closed - before monitoring' on sprk_signal\.sprk_resolutiontype"
+        $r.RunText[1] | Should Match 'RUNNER-OPTIONDESCRIPTION: No one decided\. This was already so when monitoring started\.'
+        $r.RunText[1] | Should Match 'customizations published \(.*sprk_signal\)'
+        $r.RunText[2] | Should Match 'Nothing to create or change'
+        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Closed - before monitoring') -join ',')
+    }
+    It 'a second run publishes the option when the first stopped after the insert' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'PublishStops' -Runs 2
+        Get-RunExit $r 1 | Should Be '1'
+        Get-RunPublished $r 1 | Should Be ''
+        Get-RunExit $r 2 | Should Be '0'
+        $r.RunText[2] | Should Match "skipped  option 100000005 'Closed - before monitoring' \(present\)"
+        Get-RunPublished $r 2 | Should Be 'sprk_signal'
+        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Closed - before monitoring') -join ',')
+    }
+    It 'a dry run and -VerifyOnly publish nothing, also when the option is there; without the switch a complete world is not published' {
+        foreach ($r in (Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'Present' -DryRun),
+            (Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'Present' -VerifyOnly -Url $script:CustomerUrl),
+            (Invoke-AgainstFake 'Ok' -SignalWorld 'Present')) {
+            $r.Exit | Should Be '0'
+            $r.Writes | Should Be '0'
+        }
+    }
+    foreach ($case in @(
+            @{ World = 'Taken'; Text = "value 100000005 is already taken by 'Archived'" }
+            @{ World = 'Elsewhere'; Text = "already has the label 'Closed - before monitoring' at value 100000006" }
+            @{ World = 'Global'; Text = 'sprk_signal\.sprk_resolutiontype is a global choice' }
+            @{ World = 'Missing'; Text = 'sprk_signal\.sprk_resolutiontype could not be read as a choice' }
+        )) {
+        It "exits 2 before any write, also with other work to do: $($case.World)" {
+            $r = Invoke-AgainstFake 'Legacy' -IncludeSignalBaselinedValue -SignalWorld $case.World
+            $r.Exit | Should Be '2'
+            $r.Writes | Should Be '0'
+            $r.Text | Should Match $case.Text
+        }
+    }
+    It '-VerifyOnly passes with the option and fails without it, reading only' {
+        $ok = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'Present' -VerifyOnly -Url $script:CustomerUrl
+        $ok.Exit | Should Be '0'
+        $ok.Writes | Should Be '0'
+        $bad = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -VerifyOnly -Url $script:CustomerUrl
+        $bad.Exit | Should Be '1'
+        $bad.Writes | Should Be '0'
+        $bad.Text | Should Match 'sprk_signal\.sprk_resolutiontype=100000005'
+    }
+    It 'a live run fails when an option that was there is gone afterwards' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'LosesOption'
+        $r.Exit | Should Be '1'
+        $r.Text | Should Match 'sprk_signal\.sprk_resolutiontype lacks 100000004=Policy Retired'
     }
 }

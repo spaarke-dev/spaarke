@@ -194,6 +194,9 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         public HashSet<string> Markers { get; } = new(StringComparer.Ordinal);
         public bool RefuseAll { get; set; }
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool Unavailable { get; set; }
+
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(Markers.Contains(eventId));
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
@@ -202,13 +205,15 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("the handler must take the lock with its job id as the owner");
-
         public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
             lock (_gate)
             {
+                if (Unavailable)
+                {
+                    return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
+                }
+
                 if (RefuseAll || Held.ContainsKey(eventId))
                 {
                     return Task.FromResult(false);
@@ -219,9 +224,6 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
                 return Task.FromResult(true);
             }
         }
-
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("the handler must release the lock only as its owner");
 
         public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
@@ -324,6 +326,13 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         public Exception? SinkFault { get; set; }
         public Exception? UpdateFault { get; set; }
 
+        /// <summary>#5041: the submission's row version, raised by every write.</summary>
+        public long Version { get; set; } = 1;
+
+        /// <summary>#5041: what another copy of the job does just before a write of the handler reaches Dataverse.</summary>
+        public Action? BeforeWrite { get; set; }
+        public int ConditionalUpdates { get; private set; }
+
         public bool DocumentMissing { get; set; }
         public bool DownloadReturnsNothing { get; set; }
         public string PointerContainer { get; set; } = "drive-1";
@@ -368,11 +377,13 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
             .Where(w => w.ContainsKey("sprk_processingstatus"))
             .Select(w => (((OptionSetValue)w["sprk_processingstatus"]).Value, w.TryGetValue("sprk_outcomereasoncode", out var r) ? (string?)r : null));
 
-        public InvoiceSubmissionProcessingJobHandler Build()
+        /// <param name="locks">The lock service (#4300); <see cref="Locks"/> when not given.</param>
+        /// <param name="time">The clock of the lock's heartbeat.</param>
+        public InvoiceSubmissionProcessingJobHandler Build(IIdempotencyService? locks = null, TimeProvider? time = null)
         {
             var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
             entities.Setup(e => e.RetrieveAsync(FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .Returns((string _, Guid _, string[] _, CancellationToken _) =>
+                .Returns((string _, Guid _, string[] columns, CancellationToken _) =>
                 {
                     Events.Add("retrieve");
                     if (RetrieveFault is { } fault)
@@ -386,27 +397,50 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
                             new OrganizationServiceFault { ErrorCode = -2147220969 }, "Does Not Exist"));
                     }
 
-                    return Task.FromResult(Copy(Row));
+                    var read = Copy(Row);
+                    if (columns.Contains("versionnumber"))
+                    {
+                        read["versionnumber"] = Version;
+                    }
+
+                    return Task.FromResult(read);
                 });
             entities.Setup(e => e.UpdateAsync(FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, Guid _, Dictionary<string, object> fields, CancellationToken _) =>
                 {
-                    var status = fields.TryGetValue("sprk_processingstatus", out var s) ? ((OptionSetValue)s).Value : (int?)null;
-                    status.Should().NotBe(Accepted, "the handler never writes Accepted; the after-steps write the terminal status, last");
-                    if (UpdateFault is { } fault)
-                    {
-                        return Task.FromException(fault);
-                    }
-
-                    Events.Add($"update:{status}");
-                    Writes.Add(new Dictionary<string, object>(fields));
-                    foreach (var (k, v) in fields)
-                    {
-                        Row[k] = v;
-                    }
-
-                    return Task.CompletedTask;
+                    BeforeWrite?.Invoke();
+                    return Write(fields);
                 });
+            entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid _, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    ConditionalUpdates++;
+                    BeforeWrite?.Invoke();
+                    return version == Version.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        ? Write(fields)
+                        : Task.FromException(new System.Data.DBConcurrencyException("the submission changed since it was read"));
+                });
+
+            Task Write(Dictionary<string, object> fields)
+            {
+                var status = fields.TryGetValue("sprk_processingstatus", out var s) ? ((OptionSetValue)s).Value : (int?)null;
+                status.Should().NotBe(Accepted, "the handler never writes Accepted; the after-steps write the terminal status, last");
+                if (UpdateFault is { } fault)
+                {
+                    return Task.FromException(fault);
+                }
+
+                Events.Add($"update:{status}");
+                Writes.Add(new Dictionary<string, object>(fields));
+                foreach (var (k, v) in fields)
+                {
+                    Row[k] = v;
+                }
+
+                Version++;
+                return Task.CompletedTask;
+            }
 
             // Task 094 (9.1 step 2): the source document's row - pointer, version and names in ONE retrieve.
             entities.Setup(e => e.RetrieveAsync(InvoiceSubmissionPersister.DocumentEntity, DocumentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -466,11 +500,12 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
                 After,
                 sink.Object,
                 Bell.Build(),
-                Locks,
+                locks ?? Locks,
                 Mock.Of<IOptionsMonitor<EbillingOptions>>(m => m.CurrentValue == new EbillingOptions { Enabled = Enabled, MaxSubmissionFileSizeMb = MaxFileSizeMb }),
                 Files.Service,
                 Gate,
-                Log)
+                Log,
+                time)
             {
                 // 092 review F1: the scan wait is recorded, never slept.
                 ScanDelay = (delay, _) =>
@@ -627,6 +662,259 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         outcome.Status.Should().Be(JobStatus.Poisoned);
         rig.Writes.Should().BeEmpty();
         rig.Events.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4300: a lock whose store gives no answer is Failure and touches nothing; the redelivery runs")]
+    public async Task LockUnavailable_IsFailure_AndTouchesNothing()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        var job = Job();
+
+        (await rig.Build().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+
+        rig.Events.Should().BeEmpty();
+        rig.NothingRan.Should().BeTrue();
+        rig.Writes.Should().BeEmpty();
+
+        rig.Locks.Unavailable = false;
+        (await rig.Build().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+    }
+
+    [Fact(DisplayName = "#4300: on the final delivery a lock whose store gives no answer takes the existing final-failure path: Poisoned, and the unlinked submission is Failed")]
+    public async Task LockUnavailable_OnTheFinalDelivery_TakesTheFinalFailurePath()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+
+        (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        rig.NothingRan.Should().BeTrue();
+        rig.StatusWrites.Should().ContainSingle().Which.Item1.Should().Be(Failed);
+    }
+
+    [Theory(DisplayName = "#5041: an earlier copy commits between the final delivery's read and its Failed write: the submission keeps the copy's state and nobody is told it failed")]
+    [InlineData(Processing)]
+    [InlineData(Accepted)]
+    public async Task LockUnavailable_OnTheFinalDelivery_NeverFailsASubmissionThatWasJustCommitted(int status)
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        rig.BeforeWrite = () =>
+        {
+            rig.Row["sprk_processingstatus"] = new OptionSetValue(status);
+            rig.Row[InvoiceSubmissionPersister.SubmissionInvoice] = new EntityReference("sprk_invoice", InvoiceId);
+            rig.Version++;
+        };
+
+        (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        rig.StatusWrites.Should().BeEmpty();
+        rig.Row.GetAttributeValue<OptionSetValue>("sprk_processingstatus").Value.Should().Be(status);
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: a submission that changed but still has no invoice is read again and then Failed, and the submitter is told once")]
+    public async Task FinalFailure_AfterAnotherChange_IsWrittenAtTheNewVersion()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        rig.BeforeWrite = () =>
+        {
+            if (rig.ConditionalUpdates == 1)
+            {
+                rig.Version++;
+            }
+        };
+
+        await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None);
+
+        rig.ConditionalUpdates.Should().Be(2);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Failed);
+        rig.Bell.Created.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "#5041: another delivery writes Failed while this run evaluates: this run's own Failed or Rejected neither replaces it nor tells the submitter again")]
+    [InlineData(SubmissionEvaluationKind.Failed)]
+    [InlineData(SubmissionEvaluationKind.RejectedUnreadable)]
+    public async Task ARunThatEnds_AfterAnotherDeliveryFailedTheSubmission_WritesNothing(SubmissionEvaluationKind kind)
+    {
+        var rig = new Rig().HappyPath();
+        rig.Processor.Script = (_, _) =>
+        {
+            FailedByAnotherDelivery(rig);
+            return Task.FromResult(Outcome(kind, "invoice.read.unreadable"));
+        };
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Row.GetAttributeValue<string>("sprk_outcomereasoncode").Should().Be(SubmissionReasonCodes.ProcessingFailed);
+        rig.Notified.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    /// <summary>The places where a run finds that another delivery ended the submission meanwhile.</summary>
+    private static Rig EndedMeanwhile(string found, Action<Rig> end)
+    {
+        var rig = new Rig().HappyPath();
+        rig.Persister.Script.Clear();
+        var outcome = rig.Processor.Script!;
+        switch (found)
+        {
+            case "at the commit":
+                rig.Persister.Script.Add(_ =>
+                {
+                    end(rig);
+                    return Task.FromResult(Persist(SubmissionPersistStatus.AlreadyFinal, null));
+                });
+                break;
+            case "by the resume":
+                rig.Persister.Script.Add(_ => Task.FromResult(Persist(SubmissionPersistStatus.Resumed, InvoiceId)));
+                rig.After.Resume = () =>
+                {
+                    end(rig);
+                    return Task.FromResult(AfterResult(SubmissionAfterStepsStatus.Completed) with { AlreadyTerminal = true });
+                };
+                break;
+            case "by its own Failed":
+                rig.Processor.Script = (_, _) =>
+                {
+                    end(rig);
+                    return Task.FromResult(Outcome(SubmissionEvaluationKind.Failed, "invoice.read.failed"));
+                };
+                break;
+            case "by its own fault":
+                rig.Processor.Script = (_, _) =>
+                {
+                    end(rig);
+                    throw new TimeoutException();
+                };
+                break;
+        }
+
+        return rig;
+    }
+
+    private static void EndedAs(Rig rig, int status, string? code, Guid? invoice)
+    {
+        rig.Row["sprk_processingstatus"] = new OptionSetValue(status);
+        rig.Row["sprk_outcomereasoncode"] = code;
+        rig.Row[InvoiceSubmissionPersister.SubmissionInvoice] = invoice is { } id ? new EntityReference("sprk_invoice", id) : null;
+        rig.Version++;
+    }
+
+    [Theory(DisplayName = "#5041 F2: another delivery's commit was undone and the undo is held: the run that finds it never ends Completed; the next delivery finishes the undo, the final one leaves the operator note")]
+    [InlineData("at the commit", false)]
+    [InlineData("at the commit", true)]
+    [InlineData("by the resume", false)]
+    [InlineData("by the resume", true)]
+    [InlineData("by its own Failed", false)]
+    [InlineData("by its own Failed", true)]
+    [InlineData("by its own fault", true)]
+    public async Task EndedMeanwhile_WithAHeldUndo_IsNotDone(string found, bool finalDelivery)
+    {
+        var rig = EndedMeanwhile(found, r => EndedAs(r, Failed, SubmissionReasonCodes.FileUnservable, InvoiceId));
+        rig.Gate.Compensate = () => Task.FromResult(false);
+
+        var outcome = await rig.Build().ProcessAsync(finalDelivery ? FinalJob() : Job(), CancellationToken.None);
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((finalDelivery ? JobStatus.Poisoned : JobStatus.Failed, SubmissionReasonCodes.UndoHeld));
+        rig.Gate.HeldNotes.Should().HaveCount(finalDelivery ? 1 : 0);
+
+        rig.Gate.Compensate = () => Task.FromResult(true);
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.Gate.CompensateCalls.Should().HaveCount(2);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Bell.Created.Should().BeEmpty("the delivery whose gate failed told the submitter");
+    }
+
+    [Theory(DisplayName = "#5041 F2 control: ended meanwhile with no undo left to finish, the run ends Completed and compensates nothing")]
+    [InlineData("at the commit", Failed)]
+    [InlineData("at the commit", Rejected)]
+    [InlineData("by the resume", Failed)]
+    [InlineData("by the resume", Rejected)]
+    [InlineData("by its own Failed", Failed)]
+    [InlineData("by its own Failed", Rejected)]
+    public async Task EndedMeanwhile_WithNoUndo_IsDone(string found, int status)
+    {
+        var rig = EndedMeanwhile(found, r => EndedAs(r, status, SubmissionReasonCodes.ProcessingFailed, null));
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.Gate.CompensateCalls.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#5041: another delivery linked the invoice before this run's own Failed: a retry resumes it, and only the final delivery notes that processing stopped")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinkedMeanwhile_IsRetried_UntilTheFinalDelivery(bool finalDelivery)
+    {
+        var rig = EndedMeanwhile("by its own Failed", r => EndedAs(r, Processing, null, InvoiceId));
+
+        var outcome = await rig.Build().ProcessAsync(finalDelivery ? FinalJob() : Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(finalDelivery ? JobStatus.Poisoned : JobStatus.Failed);
+        rig.Writes.Count(w => w.ContainsKey("sprk_adminattention")).Should().Be(finalDelivery ? 1 : 0);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: Failed written between step 0's read and the Processing write stays: nothing is evaluated and nobody is told again")]
+    public async Task ProcessingWrite_NeverReopensASubmissionThatWasJustFailed()
+    {
+        var rig = new Rig().HappyPath();
+        rig.BeforeWrite = () => FailedByAnotherDelivery(rig);
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.StatusWrites.Should().BeEmpty();
+        rig.Row.GetAttributeValue<OptionSetValue>("sprk_processingstatus").Value.Should().Be(Failed);
+        rig.Processor.Calls.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: any other change before the Processing write is read again and the run goes on")]
+    public async Task ProcessingWrite_AfterAnotherChange_IsWrittenAtTheNewVersion()
+    {
+        var rig = new Rig().HappyPath();
+        rig.BeforeWrite = () =>
+        {
+            if (rig.ConditionalUpdates == 1)
+            {
+                rig.Version++;
+            }
+        };
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.ConditionalUpdates.Should().Be(2);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Processor.Calls.Should().ContainSingle();
+    }
+
+    private static void FailedByAnotherDelivery(Rig rig)
+    {
+        rig.Row["sprk_processingstatus"] = new OptionSetValue(Failed);
+        rig.Row["sprk_outcomereasoncode"] = SubmissionReasonCodes.ProcessingFailed;
+        rig.Version++;
+    }
+
+    [Fact(DisplayName = "#5041: a submission that keeps changing is not marked Failed; the final delivery ends Poisoned and tells nobody")]
+    public async Task FinalFailure_OfASubmissionThatKeepsChanging_StopsWithoutWriting()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        rig.BeforeWrite = () => rig.Version++;
+
+        (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        rig.ConditionalUpdates.Should().Be(InvoiceSubmissionProcessingJobHandler.StatusWriteReads);
+        rig.StatusWrites.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+        rig.Log.Entries.Should().Contain(e => e.Message.Contains("could not be recorded"));
     }
 
     // ── 0c: the re-read ──

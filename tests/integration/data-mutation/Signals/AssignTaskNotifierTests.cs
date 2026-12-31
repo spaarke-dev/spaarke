@@ -291,7 +291,7 @@ public sealed class AssignTaskNotifierTests
         new(Contact, TaskId, description, noDue ? null : due ?? new DateOnly(2026, 11, 15), new DecisionCoreRecord("sprk_matter", Matter));
 
     private static IIdempotencyService Idempotency() =>
-        new IdempotencyService(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance);
+        new IdempotencyService(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance);
 
     private static string MatterLink => $"{EnvironmentUrl}/main.aspx?etn=sprk_matter&id={Matter:D}&pagetype=entityrecord";
 

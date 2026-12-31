@@ -67,7 +67,9 @@ public sealed partial class IpBaseDateChangeTests
             };
         }
 
-        Rights(AccessRights.Read | AccessRights.Write | AccessRights.Append);
+        // The stage change asks the gate's question about the right.
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller-token", "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.Append);
         return IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(new { sprk_stageid = FiledStage.ToString("D") }), _caller, _app.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-stage", CancellationToken.None);
     }
