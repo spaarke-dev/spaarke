@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-31 (builds 120 and 121 live on dev)
+> **Last Updated**: 2026-12-31 (incoming email checked on dev)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -9,10 +9,10 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | All open code items are merged and live on dev: #5056 and #5060 in build 120, #5066 in build 121 |
-| **Next action** | Merge the PR for #5096. Then one new incoming email on dev, sent by the owner, tests builds 120 and 121: check its row (thread, filing, archived file, log). A saved test email (row 40273fce-d504-f211-b015-6045bdd5f95c, word-add-in-r1's, read only) and three archived ones were checked on 2026-12-31 and are right |
+| **Next action** | Ask the owner about the open choices below. The look on dev is complete: on 2026-12-31 a new incoming email (row 2d6ecca4-2d05-f211-b017-002248359bb2) arrived within three minutes and is right (own thread, filing suggested with name and number, archived file indexed, no failed step of ours), as were a saved one (row 40273fce-d504-f211-b015-6045bdd5f95c, word-add-in-r1's, read only) and three archived ones |
 
 ## In flight
-- PR for #5096 (D40): the test of the after-create time limit no longer depends on the runner's speed.
+- Nothing. PR #5104 (#5096, D40) landed as 9e434892ae; it needs no look on dev.
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
