@@ -29,7 +29,8 @@ public sealed class IpRenewalCorrectionIntakeCallerGuardTests
         (typeof(IpRenewalCorrectionIntake), nameof(IpRenewalCorrectionIntake.RaiseAsync), [typeof(RulesEngineIpGateway)], false),
         (typeof(IpRenewalCorrectionIntake), nameof(IpRenewalCorrectionIntake.MakeAgainAsync), [], true),
         (typeof(RenewalMistakeStatements), nameof(RenewalMistakeStatements.OfPeriodAsync),
-            [typeof(ClosureService), typeof(RaiseRenewalHandler), typeof(IpRenewalCompletionIntake)], true),
+            // The renewal check (task 405l) asks it reading only, no decision: a period stated as closed by mistake is left out of its report. It closes, raises and writes nothing.
+            [typeof(ClosureService), typeof(RaiseRenewalHandler), typeof(IpRenewalCompletionIntake), typeof(Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckReader)], true),
         (typeof(RenewalMistakeStatements), nameof(RenewalMistakeStatements.OfStatementAsync), [typeof(ClosureService)], true),
         (typeof(RenewalMistakeStatements), nameof(RenewalMistakeStatements.ReadAsync), [typeof(IpRenewalCorrectionIntake)], true),
     ];

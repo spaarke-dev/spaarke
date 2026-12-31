@@ -313,11 +313,7 @@ public sealed class CorrectedCompletionActions
         if (read.State == ReleaseContentState.Pending)
             return new ActionCorrection(ActionCorrectionState.NotRead, period, ActionCorrectionCodes.NotRead);
 
-        var taskType = read is { State: ReleaseContentState.Found, Content: { } content }
-            ? content.Catalog.FindTaskType(content.Rules
-                .FirstOrDefault(r => string.Equals(r.Document.RuleKey, action.RuleKey, StringComparison.Ordinal) && r.Document.Version == action.RuleVersion)
-                ?.Document.Cycle?.DueTaskType)
-            : null;
+        var taskType = DueTaskTypeOf(read, action.RuleKey, action.RuleVersion.Value);
 
         // Abandoned plans nothing next, so it may have no Action; every other outcome that is asked about has one, or it cannot be told.
         var named = settled.SelectMany(s => new[] { s.MistakenOutcome, s.TrueOutcome }).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
@@ -335,10 +331,18 @@ public sealed class CorrectedCompletionActions
             AnsweringTypeCode: last == IpRenewalDecisionKey.OutcomeAbandoned ? null : TypeOf(taskType, last));
     }
 
-    private static bool IsType(CatalogTaskType taskType, string outcome, string? typeCode) => string.Equals(TypeOf(taskType, outcome), typeCode, StringComparison.Ordinal);
+    /// <summary>The due Task type of a rule's cycle, in the release that holds the rule; null when that release does not say it.</summary>
+    internal static CatalogTaskType? DueTaskTypeOf(ReleaseContentRead read, string ruleKey, int ruleVersion) =>
+        read is { State: ReleaseContentState.Found, Content: { } content }
+            ? content.Catalog.FindTaskType(content.Rules
+                .FirstOrDefault(r => string.Equals(r.Document.RuleKey, ruleKey, StringComparison.Ordinal) && r.Document.Version == ruleVersion)
+                ?.Document.Cycle?.DueTaskType)
+            : null;
+
+    internal static bool IsType(CatalogTaskType taskType, string outcome, string? typeCode) => string.Equals(TypeOf(taskType, outcome), typeCode, StringComparison.Ordinal);
 
     /// <summary>The Action type the Task type records for an outcome of IP's row, as <see cref="CompletionActionEnqueuer"/> resolves it for a period.</summary>
-    private static string? TypeOf(CatalogTaskType taskType, string outcome) => outcome switch
+    internal static string? TypeOf(CatalogTaskType taskType, string outcome) => outcome switch
     {
         IpRenewalDecisionKey.OutcomePaid or IpRenewalDecisionKey.OutcomePaidOtherChannel => taskType.FindOutcome(ContentCompletionOutcome.Completed)?.CompletionActionCode,
         IpRenewalDecisionKey.OutcomeNotPayable => taskType.NotPayableActionCode,
