@@ -150,6 +150,13 @@ Describe 'Deploy-BffApi -StopFirst' {
         [regex]::Matches($r.Output, '(?m)^HOOK').Count | Should -Be 1
         $r.Output | Should -Match '(?s)LOGS\[Running\].*\nHOOK\s+Stopping [^\n]*\nAZ\[Running\]> webapp stop'
     }
+    It 'runs a -BeforeStop given by its bare file name' {
+        Set-Content (Join-Path $script:Root 'hook-bare.ps1') "Write-Host 'HOOK'; exit 0"
+        Push-Location $script:Root
+        try { $r = Invoke-Deploy '-StopFirst -BeforeStop hook-bare.ps1' } finally { Pop-Location }
+        $r.Code | Should -Be 0 -Because $r.Output
+        [regex]::Matches($r.Output, '(?m)^HOOK').Count | Should -Be 1
+    }
     It 'neither stops nor deploys when -BeforeStop <Why>' -ForEach @(
         @{ Why = 'says no'; Body = 'exit 3'; Message = 'said no \(exit 3\)' }
         @{ Why = 'throws'; Body = "throw 'busy'"; Message = '-BeforeStop failed: busy' }

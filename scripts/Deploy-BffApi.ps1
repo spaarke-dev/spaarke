@@ -164,6 +164,9 @@ if ($BeforeStop -and -not ($StopFirst -and $BeforeStop -like '*.ps1' -and (Test-
     exit 2
 }
 
+# A bare file name would be looked up as a command (PATH, never the current folder).
+if ($BeforeStop) { $BeforeStop = (Resolve-Path -LiteralPath $BeforeStop).ProviderPath }
+
 # --- Configuration ---
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $ApiProject = "$RepoRoot\src\server\api\Sprk.Bff.Api"
