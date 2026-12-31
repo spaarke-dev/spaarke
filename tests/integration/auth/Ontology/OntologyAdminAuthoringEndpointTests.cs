@@ -708,6 +708,27 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
         _fixture.Engine.ReevaluateCalls.Should().BeEmpty();
     }
 
+    /// <summary>Data-onboarding task 041: a hit whose latest episode is Baselined is not raised by its condition still holding, so it is not
+    /// counted as new; an earlier Baselined episode says nothing about the latest one.</summary>
+    [Fact]
+    public async Task DryRun_AHitWhoseLatestEpisodeIsBaselined_IsNotCountedAsNew()
+    {
+        var w = _fixture.World;
+        var on = DateTime.UtcNow.AddDays(-40);
+        w.AddSignal(PolicyId, "sprk_matter", MatterA, 1, SignalWriter.SignalStatusResolved, resolution: SignalWriter.ResolutionBaselined,
+            resolvedOn: on, core: MatterA, coreType: MatterType);
+        w.AddSignal(PolicyId, "sprk_matter", MatterB, 1, SignalWriter.SignalStatusResolved, resolution: SignalWriter.ResolutionBaselined,
+            resolvedOn: on, core: MatterB, coreType: MatterType);
+        w.AddSignal(PolicyId, "sprk_matter", MatterB, 2, SignalWriter.SignalStatusResolved, resolution: SignalWriter.ResolutionConditionCleared,
+            resolvedOn: on.AddDays(1), core: MatterB, coreType: MatterType);
+        _fixture.Engine.Hits = [Hit(MatterA, "Alpha"), Hit(MatterB, "Bravo")];
+
+        var result = await Json(await DryRun(PolicyId));
+
+        result.GetProperty("rows").EnumerateArray().ToDictionary(r => r.GetProperty("subjectId").GetGuid(), r => r.GetProperty("status").GetString())
+            .Should().BeEquivalentTo(new Dictionary<Guid, string?> { [MatterA] = "suppressed", [MatterB] = "new" });
+    }
+
     [Fact]
     public async Task DryRun_AMatterCoreTheCallerCannotRead_IsAbsentEvenWhenTheSubjectIsReadable()
     {

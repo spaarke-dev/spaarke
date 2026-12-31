@@ -5,9 +5,11 @@ using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Signals;
 
@@ -136,6 +138,7 @@ public sealed class SignalEvaluator
     private readonly SignalWriter _writer;
     private readonly OntologyWriterDataverseClient _writerClient;
     private readonly ILogger<SignalEvaluator> _logger;
+    private readonly SignalEvaluationProbe _probe;
 
     /// <param name="writerClient">Task 165b-4 (ontology-r1 Q2): the one writer-id source
     /// (<see cref="OntologyWriterDataverseClient.GetWriterUserIdAsync"/>, cached WhoAmI), as <c>DecisionCommitService</c> takes it. Read only when a
@@ -149,19 +152,129 @@ public sealed class SignalEvaluator
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        // The connection of every read below, so the proof is about the hit query.
+        _probe = new SignalEvaluationProbe(_entities, ReportRefusal, ReportNoEnd);
+    }
+
+    /// <summary>
+    /// Begins a run (data-onboarding task 041): proves that this connection reads the Don't Monitor flag and the import batches, and reads
+    /// which batches have ended. Every path that evaluates starts here; nothing evaluates without the run it returns.
+    /// </summary>
+    /// <param name="alsoCounted">One batch whose rows count in this run although it has not ended; null for every run but that batch's own.</param>
+    /// <exception cref="SignalEvaluationRefusedException">Not proven: nothing may be evaluated or written. Already logged and
+    /// metered.</exception>
+    public Task<SignalEvaluationRun> BeginRunAsync(CancellationToken ct = default, Guid? alsoCounted = null) => _probe.BeginAsync(alsoCounted, ct);
+
+    /// <summary>The guard's own codes for the same facts (<see cref="MigrationGuard"/>): one Warning per batch and run. A null status: the batch
+    /// came back without one.</summary>
+    private void ReportNoEnd(Guid batchId, ImportBatchStatus? status)
+    {
+        if (status is { } end)
+        {
+            _logger.LogWarning(
+                "{Code}: import batch {ImportBatchId} is {Status} and names no person for it; its rows do not count in this run of Signal evaluation.",
+                MigrationGuard.BatchPersonMissingCode, batchId, end);
+            return;
+        }
+
+        _logger.LogWarning(
+            "{Code}: import batch {ImportBatchId} was read without a status; its rows do not count in this run of Signal evaluation.",
+            MigrationGuard.BatchUnreadableCode, batchId);
+    }
+
+    /// <summary>One Error log and one <c>ontology.writer.failures</c> count per refused run, whatever path it is on: the existing
+    /// writer-failures alert fires on any count.</summary>
+    private void ReportRefusal(SignalEvaluationRefusedException refused)
+    {
+        OntologyWriterTelemetry.RecordFailure(OntologyWriterFailureReason.EvaluationRefused);
+        _logger.LogError(OntologyWriterEvents.EvaluationRefused, refused,
+            "Signal evaluation was refused ({Code}, {Reason}); nothing more is evaluated or written in this run.",
+            SignalEvaluationRefusedException.Code, refused.Reason);
+    }
+
+    /// <summary>
+    /// Which of <paramref name="ids"/>, records of <paramref name="table"/>, a guard term leaves out of <paramref name="run"/>, and which term.
+    /// The rule did not judge them. A record that no longer exists is not in the answer.
+    /// </summary>
+    /// <param name="dueColumn">The table's date column (<see cref="SignalWriter.DueDateColumnBySubject"/>) to read with it, or null; the date is
+    /// taken as <see cref="SignalHit.DueDate"/> takes it.</param>
+    internal async Task<IReadOnlyList<(Guid Id, SignalGuardVerdict Verdict, DateTime? DueDate)>> LeftOutAsync(
+        SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, string? dueColumn, CancellationToken ct)
+    {
+        var columns = SignalGuardTerms.ColumnsFor(table);
+        if (columns.Length == 0)
+        {
+            return Array.Empty<(Guid, SignalGuardVerdict, DateTime?)>();
+        }
+
+        if (dueColumn is not null)
+        {
+            columns = [.. columns, dueColumn];
+        }
+
+        var leftOut = new List<(Guid, SignalGuardVerdict, DateTime?)>();
+        foreach (var chunk in ids.Distinct().Chunk(PageSize))
+        {
+            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
+            query.Criteria.AddCondition(table + "id", ConditionOperator.In, chunk.Cast<object>().ToArray());
+            var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            leftOut.AddRange(rows.Entities
+                .Select(row => (row.Id, Verdict: SignalGuardTerms.Judge(row, run.EndedBatches),
+                    dueColumn is null ? null : row.GetAttributeValue<DateTime?>(dueColumn)?.Date))
+                .Where(row => row.Verdict != SignalGuardVerdict.Counts));
+        }
+
+        return leftOut;
     }
 
     /// <summary>
     /// Evaluates <paramref name="policy"/>'s current version over every subject (<paramref name="subjectId"/> null) or one.
     /// Writes nothing. A Dataverse read failure propagates: the caller must treat the policy's truth as unknown this run.
     /// </summary>
-    public async Task<SignalEvaluation> EvaluateAsync(SignalEvaluationPolicy policy, Guid? subjectId, CancellationToken ct = default)
+    /// <param name="run">The run this evaluation belongs to (<see cref="BeginRunAsync"/>).</param>
+    public Task<SignalEvaluation> EvaluateAsync(
+        SignalEvaluationPolicy policy, Guid? subjectId, SignalEvaluationRun run, CancellationToken ct = default) =>
+        EvaluateAsync(policy, subjectId, run, amongWithOpenBatches: null, ct);
+
+    /// <summary>
+    /// Data-onboarding task 041: which of <paramref name="subjectIds"/>, subjects that are no hit, the same rule holds for when rows of an
+    /// import batch that has not ended count too. Their condition is not known to be false. The other guard terms stay. Empty, without a
+    /// query, when no <c>exists</c> clause of the rule reads a table that has the batch term. A read failure propagates.
+    /// </summary>
+    internal async Task<IReadOnlySet<Guid>> HeldByRowsOfAnOpenBatchAsync(
+        SignalEvaluationPolicy policy, IReadOnlyCollection<Guid> subjectIds, SignalEvaluationRun run, CancellationToken ct)
+    {
+        var held = new HashSet<Guid>();
+        using var body = PredicateCompiler.ParseBounded(policy.RuleBody);
+        if (!ReadClauses(body.RootElement).Any(c => c.IsExists && SignalGuardTerms.BatchTables.Contains(c.Related)))
+        {
+            return held;
+        }
+
+        foreach (var chunk in subjectIds.Distinct().Chunk(PredicateCompiler.MaxInListLength))
+        {
+            var evaluation = await EvaluateAsync(policy, subjectId: null, run, chunk, ct).ConfigureAwait(false);
+            if (!evaluation.PolicyValid)
+            {
+                throw new InvalidOperationException($"Policy {policy.PolicyCode} was valid at the start of its pass and is not now.");
+            }
+
+            held.UnionWith(evaluation.Hits.Select(h => h.SubjectId));
+        }
+
+        return held;
+    }
+
+    /// <param name="amongWithOpenBatches">Null for an evaluation. Otherwise only these subjects, without the batch term, and each hit names its
+    /// subject only: no core record, facts or witnesses are read (<see cref="HeldByRowsOfAnOpenBatchAsync"/>).</param>
+    private async Task<SignalEvaluation> EvaluateAsync(
+        SignalEvaluationPolicy policy, Guid? subjectId, SignalEvaluationRun run, IReadOnlyCollection<Guid>? amongWithOpenBatches, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(policy);
 
         var snapshot = new PolicyVersionSnapshot(
             policy.PolicyVersionId, policy.PolicyCode, policy.RuleType, policy.RuleBody, policy.MessageTemplate);
-        if (!_validator.TryPrepareForEvaluation(snapshot, subjectId, out var compiled))
+        if (!_validator.TryPrepareForEvaluation(snapshot, subjectId, run, out var compiled, withBatchTerm: amongWithOpenBatches is null))
         {
             return SignalEvaluation.Invalid;
         }
@@ -211,6 +324,20 @@ public sealed class SignalEvaluator
         }
 
         WidenDateOnlyBounds(entity, dateBounds, anchor);
+        if (amongWithOpenBatches is not null)
+        {
+            var among = new XElement("condition", new XAttribute("attribute", compiled.SubjectIdAttribute), new XAttribute("operator", "in"),
+                amongWithOpenBatches.Select(id => new XElement("value", id.ToString("D", CultureInfo.InvariantCulture))));
+            if (entity.Element("filter") is { } rootFilter)
+            {
+                rootFilter.Add(among);
+            }
+            else
+            {
+                entity.Add(new XElement("filter", new XAttribute("type", "and"), among));
+            }
+        }
+
         foreach (var column in columns.Distinct(StringComparer.Ordinal).Where(c => c != compiled.SubjectIdAttribute))
         {
             entity.AddFirst(new XElement("attribute", new XAttribute("name", column)));
@@ -275,6 +402,13 @@ public sealed class SignalEvaluator
                     "Policy {PolicyCode}: {Count} {SubjectEntity} subject(s) could not be judged on {Field} (missing input, first: {Reason}); " +
                     "they do not fire.", policy.PolicyCode, missing.Count, subject, derived.Field, missing[0].Reason);
             }
+        }
+
+        if (amongWithOpenBatches is not null)
+        {
+            return new SignalEvaluation(true, subject, anchor, compiled.QuietWindowDays, candidates.Select(row => new SignalHit(
+                subject, row.Id, DisplayName: null, RecordNumber: null, Core: null, CoreRefusalReason: null, DueDate: null,
+                FactValues: new Dictionary<string, object?>(), Evidence: Array.Empty<SignalEvidenceRef>())).ToList(), missing);
         }
 
         var clauses = ReadClauses(root);

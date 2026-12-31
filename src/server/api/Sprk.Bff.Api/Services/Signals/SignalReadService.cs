@@ -998,8 +998,9 @@ public sealed class SignalReadService
     /// order) without its resolved-on window and its status condition. Task 226 (D-231): the window is the Decision Record's own
     /// <c>sprk_decidedon</c> (<see cref="DecidedRecordsFetch"/>), and a Signal is read because a record in that window resolved it, whatever
     /// its status now (a Signal still Acknowledged after an inquiry has no resolved-on date at all). The template is never run as it is:
-    /// <see cref="ReadAsync"/> runs it only narrowed to the records' Signals (<see cref="NarrowedToSignals"/>). Null when the query has no
-    /// resolved-on window or status condition to take out (a configuration this build does not understand fails closed, 503).
+    /// <see cref="ReadAsync"/> runs it only narrowed to the records' Signals (<see cref="NarrowedToSignals"/>). Data-onboarding task 041: the
+    /// nested filter that leaves Baselined out of the closed sets goes too: a person's record is listed whatever closed its Signal later.
+    /// Null when the query has no resolved-on window or status condition to take out (a configuration this build does not understand fails closed, 503).
     /// </summary>
     private static string? DecidedFetch(string closedEarlierFetch)
     {
@@ -1014,6 +1015,12 @@ public sealed class SignalReadService
 
         window.Remove();
         status.Remove();
+        var baselined = SignalWriter.ResolutionBaselined.ToString(CultureInfo.InvariantCulture);
+        filter.Elements("filter")
+            .Where(f => f.Attribute("type")?.Value == "or"
+                && f.Elements().All(c => c.Attribute("attribute")?.Value == "sprk_resolutiontype")
+                && f.Elements().Any(c => c.Attribute("value")?.Value == baselined))
+            .Remove();
         return doc.ToString(SaveOptions.DisableFormatting);
     }
 

@@ -1193,7 +1193,7 @@ public partial class SignalReevaluationJobTests
     {
         var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
 
-        var evaluation = await h.Evaluator.EvaluateAsync(h.PathBPolicy(), subjectId: null);
+        var evaluation = await h.Evaluator.EvaluateAsync(h.PathBPolicy(), subjectId: null, await h.Evaluator.BeginRunAsync());
 
         evaluation.PolicyValid.Should().BeTrue();
         var hit = evaluation.Hits.Should().ContainSingle().Subject;
@@ -1217,7 +1217,7 @@ public partial class SignalReevaluationJobTests
         h.WithTodo(brisbaneTodo, due: new DateTime(2027, 1, 14), owner: new EntityReference("systemuser", UserId),
             assignee: h.Sysadmin.ContactInZone("E. Australia Standard Time"));
 
-        var evaluation = await h.Evaluator.EvaluateAsync(h.TodoPolicy(), subjectId: null);
+        var evaluation = await h.Evaluator.EvaluateAsync(h.TodoPolicy(), subjectId: null, await h.Evaluator.BeginRunAsync());
 
         evaluation.Hits.Select(x => x.SubjectId).Should().Equal(new[] { brisbaneTodo },
             "due 14 January is before today (15th) in Brisbane but IS today in Pacific (D-25)");
@@ -1232,7 +1232,7 @@ public partial class SignalReevaluationJobTests
         h.Sysadmin.SetUserZone(UserId, "Pacific Standard Time");
         h.WithTodo(TodoId, due: new DateTime(2027, 1, 14), owner: new EntityReference("systemuser", UserId));
 
-        var evaluation = await h.Evaluator.EvaluateAsync(h.TodoPolicy(), subjectId: null);
+        var evaluation = await h.Evaluator.EvaluateAsync(h.TodoPolicy(), subjectId: null, await h.Evaluator.BeginRunAsync());
 
         evaluation.Hits.Select(x => x.SubjectId).Should().Equal(new[] { TodoId },
             "the owner's Pacific zone must not be used (it would make 14 January 'today', not overdue)");
@@ -1245,7 +1245,7 @@ public partial class SignalReevaluationJobTests
     {
         var h = new Harness().WithTodoPolicy();
 
-        await h.Evaluator.EvaluateAsync(h.TodoPolicy(), subjectId: null);
+        await h.Evaluator.EvaluateAsync(h.TodoPolicy(), subjectId: null, await h.Evaluator.BeginRunAsync());
 
         var conditions = XElement.Parse(h.Sysadmin.Fetches.Single()).Element("entity")!.Element("filter")!.Elements("condition")
             .Select(c => (c.Attribute("attribute")!.Value, c.Attribute("operator")!.Value, c.Attribute("value")!.Value)).ToList();
@@ -1261,7 +1261,7 @@ public partial class SignalReevaluationJobTests
         const string body = """{"type":"Existence","subject":"sprk_workassignment","when":{"sprk_respondedon":{"<=":"now"}},"all":[]}""";
         var policy = new SignalEvaluationPolicy(PolicyId, PolicyCode, SignalWriter.LaneDo, VersionId, Existence.ToString(), body, "Responded.");
 
-        await h.Evaluator.EvaluateAsync(policy, subjectId: null);
+        await h.Evaluator.EvaluateAsync(policy, subjectId: null, await h.Evaluator.BeginRunAsync());
 
         var conditions = XElement.Parse(h.Sysadmin.Fetches.Single()).Element("entity")!.Element("filter")!.Elements("condition")
             .Select(c => (c.Attribute("attribute")!.Value, c.Attribute("operator")!.Value, c.Attribute("value")!.Value)).ToList();
@@ -1274,7 +1274,7 @@ public partial class SignalReevaluationJobTests
         var h = new Harness();
         var policy = new SignalEvaluationPolicy(PolicyId, PolicyCode, SignalWriter.LaneDecide, VersionId, "100000002", "{not json", null);
 
-        var evaluation = await h.Evaluator.EvaluateAsync(policy, subjectId: null);
+        var evaluation = await h.Evaluator.EvaluateAsync(policy, subjectId: null, await h.Evaluator.BeginRunAsync());
 
         evaluation.PolicyValid.Should().BeFalse();
         evaluation.Hits.Should().BeEmpty();
@@ -1691,7 +1691,8 @@ public partial class SignalReevaluationJobTests
         // Task 025b (D-122): the subject query selects the rule's SCOPE only. The comparison is not sent to Dataverse as a condition
         // on the stored column (a copy only a form edit refreshes); it is judged from the base rows.
         var fetch = XElement.Parse(h.Sysadmin.Fetches.Should().ContainSingle().Subject);
-        fetch.Descendants("condition").Should().BeEmpty("the stored column is not filtered on");
+        fetch.Descendants("condition").Select(c => c.Attribute("attribute")!.Value).Distinct().Should().Equal(
+            new[] { "sprk_dontmonitor", "sprk_importbatch" }, "the stored column is not filtered on; only the guard terms are");
         fetch.Descendants("attribute").Select(a => a.Attribute("name")!.Value).Should().NotContain("sprk_budgetutilizationpercent");
         fetch.Descendants("link-entity").Should().BeEmpty("a threshold reads only its subject");
     }
@@ -1882,7 +1883,7 @@ public partial class SignalReevaluationJobTests
         if (zeroRow) h.WithBudget("sprk_matter", MatterId, budget);
         var spec = new SignalEvaluationPolicy(PolicyId, PolicyCode, SignalWriter.LaneDecide, VersionId, "Threshold", UtilizationBody, UtilizationTemplate);
 
-        var evaluation = await h.Evaluator.EvaluateAsync(spec, null);
+        var evaluation = await h.Evaluator.EvaluateAsync(spec, null, await h.Evaluator.BeginRunAsync());
 
         evaluation.PolicyValid.Should().BeTrue();
         evaluation.Hits.Should().BeEmpty("a utilization of 75000 over no budget is undefined, not infinite, and the stored 500 is not trusted");
@@ -3054,6 +3055,19 @@ public partial class SignalReevaluationJobTests
         private readonly Dictionary<int, string> _zones = new();
 
         public WriterOrg Org { get; set; } = null!;
+
+        /// <summary>Data-onboarding task 041: the answers to the proof every run begins with, the import batches, and the left-out read.</summary>
+        public SignalGuardAnswers Guard { get; } = new();
+
+        public Task<IReadOnlyDictionary<string, ColumnMetadata>> GetColumnMetadataAsync(string entityLogicalName, CancellationToken ct = default) =>
+            Guard.ColumnsAsync(entityLogicalName);
+
+        public Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default) =>
+            Guard.TablePrivilegesAsync();
+
+        public Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default) =>
+            Guard.HeldPrivilegesAsync(names);
+
         public Dictionary<string, List<Entity>> SubjectRows { get; } = new(StringComparer.Ordinal)
         {
             ["sprk_matter"] = new(),
@@ -3346,6 +3360,7 @@ public partial class SignalReevaluationJobTests
         public Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default)
         {
             if (FaultOn?.Invoke(query) is { } fault) throw fault;
+            if (Guard.Answer(query, table => SubjectRows.GetValueOrDefault(table) ?? new()) is { } guarded) return Task.FromResult(guarded);
             if (query.EntityName is "sprk_invoice" or "sprk_invoiceapproval"
                 || (query.EntityName == "sprk_decisionrecord" && query.LinkEntities.Any(l => l.LinkToEntityName == "sprk_invoice")))
             {
@@ -3608,13 +3623,44 @@ public partial class SignalReevaluationJobTests
             });
 
         /// <summary>
+        /// Data-onboarding task 041: the nested <c>or</c> filters of an entity or link (the guard terms), as Dataverse answers them. A comparison
+        /// with an empty column is false here, so a term that leaned on it instead of its own <c>null</c> condition would fail.
+        /// </summary>
+        private static bool HoldsOrFilters(Entity row, XElement owner) =>
+            (owner.Element("filter")?.Elements("filter") ?? Enumerable.Empty<XElement>()).All(or =>
+            {
+                // The witness read wraps the clause's own filter: an and filter, whose or filters hold the terms.
+                if ((string?)or.Attribute("type") == "and") return HoldsOrFilters(row, new XElement("owner", or));
+                return or.Elements("condition").Any(c =>
+                {
+                    var actual = row.GetAttributeValue<object>((string)c.Attribute("attribute")!) switch
+                    {
+                        null => null,
+                        bool b => b ? "1" : "0",
+                        EntityReference e => e.Id.ToString("D"),
+                        OptionSetValue o => o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        var other => throw new NotSupportedException($"A {other.GetType().Name} is not modelled."),
+                    };
+                    return (string)c.Attribute("operator")! switch
+                    {
+                        "null" => actual is null,
+                        "ne" => actual is not null && actual != (string)c.Attribute("value")!,
+                        "in" => actual is not null && c.Elements("value").Any(v => v.Value == actual),
+                        var op => throw new NotSupportedException($"Operator {op} is not modelled in an or filter."),
+                    };
+                });
+            });
+
+        /// <summary>
         /// Task 102b: the subject-scoped evaluation's root condition (<c>{subject}id eq id</c>, PredicateCompiler; an event trigger's
         /// subject or a policy's matter scope), as Dataverse answers it: only that row. Before 102b every scoped test had one subject.
         /// </summary>
         private static bool HoldsSubjectId(Entity row, XElement entity, string subject) =>
             (entity.Element("filter")?.Elements("condition") ?? Enumerable.Empty<XElement>())
-            .Where(c => c.Attribute("entityname") is null && (string?)c.Attribute("attribute") == subject + "id" && (string?)c.Attribute("operator") == "eq")
-            .All(c => Guid.Parse((string)c.Attribute("value")!) == row.Id);
+            .Where(c => c.Attribute("entityname") is null && (string?)c.Attribute("attribute") == subject + "id" && (string?)c.Attribute("operator") is "eq" or "in")
+            .All(c => (string?)c.Attribute("operator") == "in"
+                ? c.Elements("value").Any(v => Guid.Parse(v.Value) == row.Id)
+                : Guid.Parse((string)c.Attribute("value")!) == row.Id);
 
         /// <summary>Task 209: the joined read's open-Signal reads answered (<see cref="Holds"/>).</summary>
         public int OpenSignalPolicyJoinReads { get; private set; }
@@ -3724,32 +3770,33 @@ public partial class SignalReevaluationJobTests
             var result = new EntityCollection();
             if (SubjectRows.TryGetValue(name, out var subjects))
             {
-                foreach (var row in subjects.Where(r => HoldsNumericConditions(r, entity) && HoldsNullTests(r, entity) && (IgnoreSubjectIdCondition || HoldsSubjectId(r, entity, name))
-                             && InnerLinksSatisfied(entity, r))) result.Entities.Add(row);
+                foreach (var row in subjects.Where(r => HoldsNumericConditions(r, entity) && HoldsNullTests(r, entity) && HoldsOrFilters(r, entity) && (IgnoreSubjectIdCondition || HoldsSubjectId(r, entity, name))
+                             && LinksSatisfied(entity, r))) result.Entities.Add(row);
             }
             else if (WitnessRows.TryGetValue(name, out var witnesses))
             {
                 var join = entity.Element("filter")!.Elements("condition").First(c => c.Attribute("operator")!.Value == "in");
                 var path = join.Attribute("attribute")!.Value;
                 var ids = join.Elements("value").Select(v => Guid.Parse(v.Value)).ToHashSet();
-                foreach (var row in witnesses.Where(w => ids.Contains(w.GetAttributeValue<EntityReference>(path)!.Id))) result.Entities.Add(row);
+                foreach (var row in witnesses.Where(w => HoldsOrFilters(w, entity) && ids.Contains(w.GetAttributeValue<EntityReference>(path)!.Id))) result.Entities.Add(row);
             }
 
             return Task.FromResult(result);
         }
 
         /// <summary>An inner link-entity keeps a subject only when a linked witness row satisfies the link's date bounds (what the
-        /// FetchXML join does in Dataverse); other link conditions are not modelled.</summary>
-        private bool InnerLinksSatisfied(XElement entity, Entity subject)
+        /// FetchXML join does in Dataverse), and an outer one (a <c>notExists</c> clause, with its root null test) only when none does; other
+        /// link conditions are not modelled.</summary>
+        private bool LinksSatisfied(XElement entity, Entity subject)
         {
-            foreach (var link in entity.Elements("link-entity").Where(l => l.Attribute("link-type")?.Value == "inner"))
+            foreach (var link in entity.Elements("link-entity"))
             {
                 if (!WitnessRows.TryGetValue(link.Attribute("name")!.Value, out var witnesses)) continue;
                 var from = link.Attribute("from")!.Value;
                 var bounds = (link.Element("filter")?.Elements("condition") ?? Enumerable.Empty<XElement>())
                     .Where(c => c.Attribute("value") is not null && c.Attribute("operator")!.Value is "ge" or "gt" or "le" or "lt")
                     .ToList();
-                var any = witnesses.Any(w => w.GetAttributeValue<EntityReference>(from)?.Id == subject.Id && bounds.All(c =>
+                var any = witnesses.Any(w => w.GetAttributeValue<EntityReference>(from)?.Id == subject.Id && HoldsOrFilters(w, link) && bounds.All(c =>
                 {
                     var actual = w.GetAttributeValue<DateTime?>(c.Attribute("attribute")!.Value);
                     if (actual is null) return false;
@@ -3763,7 +3810,7 @@ public partial class SignalReevaluationJobTests
                         _ => actual < expected,
                     };
                 }));
-                if (!any) return false;
+                if (any != (link.Attribute("link-type")?.Value == "inner")) return false;
             }
 
             return true;

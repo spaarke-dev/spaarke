@@ -158,7 +158,7 @@ public class FinanceSignalPoliciesTests
         var log = new CapturingLogger<PolicyVersionValidator>();
         var snapshot = new PolicyVersionSnapshot(Guid.NewGuid(), "FIN-BAD-CODE", ((int)RuleType.Threshold).ToString(), InvalidBody, null);
 
-        Validator(log).TryPrepareForEvaluation(snapshot, subjectId: null, out _).Should().BeFalse();
+        Validator(log).TryPrepareForEvaluation(snapshot, subjectId: null, SignalTestRun.NoBatches, out _).Should().BeFalse();
 
         log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.PolicyVersionInvalid.Id);
         meterCount().Should().Be(1);
