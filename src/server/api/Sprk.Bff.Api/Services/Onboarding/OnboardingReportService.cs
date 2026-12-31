@@ -155,7 +155,8 @@ public class OnboardingReportService(
             if (report["batchId"]!.GetValue<Guid>() != batchId || report["extractRunId"]!.GetValue<Guid>() != extract.RunId
                 || report["mapRunId"]!.GetValue<Guid>() != map.RunId || report["blocked"]!.GetValue<bool>() != isStaged
                 || (isStaged ? policyHash is not null
-                    : version != batch.MappingVersion || policyHash is null || !string.Equals(policyHash, batch.TriggerPolicyHash, StringComparison.Ordinal)))
+                    : version != batch.MappingVersion || policyHash is null || string.IsNullOrEmpty(batch.TriggerPolicy)
+                        || !string.Equals(policyHash, ImportBatchStateMachine.PolicyHashOf(batch.TriggerPolicy), StringComparison.OrdinalIgnoreCase)))
             {
                 logger.LogWarning("Import batch {BatchId}: the staged validation report is not about its last extract and map run", batchId);
                 return (OnboardingReportOutcome.Changed, null);

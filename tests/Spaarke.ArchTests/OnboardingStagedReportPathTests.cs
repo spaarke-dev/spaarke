@@ -176,6 +176,8 @@ public class OnboardingStagedReportPathTests
     [InlineData("Stage.cs", "await staging.GetReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
     [InlineData("Stage.cs", "await staging.PutReportAsync(batch, StagingReportName.ExtractRefusal, content, true, ct);")]
     [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/extract-refusal.json\";")]
+    [InlineData("Stage.cs", "var path = \"extract-refusal\" + extension;")]
+    [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/extract-refusal{extension}\";")]
     [InlineData(RefusalWriter, "await staging.GetReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
     [InlineData(RefusalWriter, "var name = StagingReportName.ExtractRefusal;")]
     public void Control_AReadOfTheRefusal_IsFound(string file, string line) => Assert.Single(RefusalFindings(file, Source(line)));
@@ -185,22 +187,28 @@ public class OnboardingStagedReportPathTests
     [InlineData(RefusalWriter, "await staging.PutReportAsync(batch, StagingReportName.ExtractRefusal, content, true, ct);")]
     [InlineData(RefusalWriter, "await staging.RemoveReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
     [InlineData("Stage.cs", "// StagingReportName.ExtractRefusal is \"extract-refusal.json\"")]
+    [InlineData("Endpoints.cs", "group.MapGet(\"/batches/{batchId:guid}/extract-refusal\", GetExtractRefusalAsync);")]
     public void Control_TheRefusalsOwnUses_AreNotFound(string file, string line) => Assert.Empty(RefusalFindings(file, Source(line)));
 
     private static List<string> RefusalFindings(string file, string source) =>
-        Findings(file, source, nameof(JobStagingReportName.ExtractRefusal), "extract-refusal", RefusalWriter);
+        Findings(file, source, nameof(JobStagingReportName.ExtractRefusal), NamesTheRefusal, RefusalWriter);
 
     private static string Source(string line) => $"class C {{ async Task M() {{\n{line}\n}} }}";
 
     /// <summary>The findings in one source file: each "file:line".</summary>
     private static List<string> Findings(string file, string source) =>
-        Findings(file, source, nameof(JobStagingReportName.ValidationLatest), LatestName, Writer);
+        Findings(file, source, nameof(JobStagingReportName.ValidationLatest), text => text.Contains(LatestName, StringComparison.OrdinalIgnoreCase), Writer);
 
-    private static List<string> Findings(string file, string source, string member, string text, string writer) => file == PathRule ? [] :
+    /// <summary>The note's name by itself, in its folder or with its extension; the route that shows it ends with the same word.</summary>
+    private static bool NamesTheRefusal(string text) =>
+        text.Equals("extract-refusal", StringComparison.OrdinalIgnoreCase) || text.Contains("reports/extract-refusal", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("extract-refusal.json", StringComparison.OrdinalIgnoreCase);
+
+    private static List<string> Findings(string file, string source, string member, Func<string, bool> isNamed, string writer) => file == PathRule ? [] :
         [.. CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot().DescendantTokens()
             .Where(token => token.IsKind(SyntaxKind.IdentifierToken)
                 ? token.ValueText == member && !(file == writer && IsWritten(token))
-                : token.ValueText.Contains(text, StringComparison.OrdinalIgnoreCase))
+                : isNamed(token.ValueText))
             .Select(token => $"{file}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")];
 
     private static bool IsWritten(SyntaxToken name) =>

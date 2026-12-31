@@ -234,7 +234,8 @@ public sealed class OnboardingReportServiceTests
     /// <summary>The job's own report of a batch with a record in every list; <c>ValidateDedupeTests</c> of the job's tests holds the stage to it.</summary>
     private static readonly string JobsReport = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Services", "Onboarding", "Fixtures", "validation-report-with-records.json"));
 
-    private static readonly string PolicyHash = new('c', 64);
+    private const string Policy = """{"policy":"of the batch"}""";
+    private static readonly string PolicyHash = ImportBatchStateMachine.PolicyHashOf(Policy);
 
     /// <summary>A batch whose last validation wrote the job's report: it blocks and the batch is Staged, or, changed so, does not and it is Validated.</summary>
     private static (World World, Entity Validation) Validated(bool blocks, Action<JsonObject>? change = null)
@@ -257,8 +258,8 @@ public sealed class OnboardingReportServiceTests
         else
         {
             world.BatchRow["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Validated);
-            (world.BatchRow["sprk_reporthash"], world.BatchRow["sprk_mappingversion"], world.BatchRow["sprk_triggerpolicyhash"]) =
-                (hash, JsonNode.Parse(JobsReport)!["mappingVersion"]!.GetValue<int>(), PolicyHash);
+            (world.BatchRow["sprk_reporthash"], world.BatchRow["sprk_mappingversion"], world.BatchRow["sprk_triggerpolicy"]) =
+                (hash, JsonNode.Parse(JobsReport)!["mappingVersion"]!.GetValue<int>(), Policy); // the hash column stays empty until an approval
         }
 
         return (world, validation);
@@ -282,7 +283,10 @@ public sealed class OnboardingReportServiceTests
         // The records of the job's report end in ec1 to ec6.
         JobsReport.Should().Contain("000000000ec2").And.Contain("000000000ec3").And.Contain("secureOrNotDecided");
         var text = System.Text.Json.JsonSerializer.Serialize(shown);
-        text.Should().NotContain("000000000ec").And.NotContain("recordId\":").And.NotContain("secureOrNotDecided").And.NotContain("\"inactive\"").And.NotContain("\"action\":\"refused\"");
+        text.Should().NotContain("000000000ec").And.NotContain("recordId\":").And.NotContain("secureOrNotDecided").And.NotContain("\"action\":\"refused\"");
+
+        MembersBelow(shown.Report["sections"]!["dedupe"]!).Should().NotContain(["recordId", "state"]);
+        MembersBelow(JsonNode.Parse(JobsReport)!["sections"]!["dedupe"]!).Should().Contain(["recordId", "state"]);
 
         var (dedupe, before) = (shown.Report["sections"]!["dedupe"]!, JsonNode.Parse(JobsReport)!["sections"]!["dedupe"]!);
         shown.MatchedNotShown.Should().Be(1);
@@ -298,6 +302,26 @@ public sealed class OnboardingReportServiceTests
         {
             section.Value!.ToJsonString().Should().Be(JsonNode.Parse(JobsReport)!["sections"]![section.Key]!.ToJsonString());
         }
+    }
+
+    private static IEnumerable<string> MembersBelow(JsonNode node) => node switch
+    {
+        JsonObject members => members.SelectMany(member => member.Value is null ? [member.Key] : MembersBelow(member.Value).Prepend(member.Key)),
+        JsonArray items => items.Where(item => item is not null).SelectMany(item => MembersBelow(item!)),
+        _ => [],
+    };
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Approved)]
+    [InlineData(ImportBatchStatus.Loading)]
+    [InlineData(ImportBatchStatus.Loaded)]
+    [InlineData(ImportBatchStatus.Released)]
+    public async Task ABatchAfterItsApproval_StillShowsItsReport(ImportBatchStatus status)
+    {
+        var (world, _) = Validated(blocks: false);
+        (world.BatchRow["sprk_batchstatus"], world.BatchRow["sprk_triggerpolicyhash"]) = (new OptionSetValue((int)status), PolicyHash);
+
+        (await world.ReadReportAsync()).Outcome.Should().Be(OnboardingReportOutcome.Ok);
     }
 
     [Fact]

@@ -83,7 +83,7 @@ public sealed class ExtractStage(
 
             var summary = new ExtractSummary { RunId = runId, MappingVersion = mappingVersion, Sets = staged };
             await staging.PutReportAsync(batchId, StagingReportName.ExtractSummary, ExtractReader.Write(summary), overwrite: true, ct).ConfigureAwait(false);
-            await ExtractRefusalReport.RemoveAsync(staging, batchId, ct).ConfigureAwait(false);
+            await ExtractRefusalReport.RemoveAsync(staging, batchId, runId, logger, ct).ConfigureAwait(false);
 
             foreach (var table in left)
             {

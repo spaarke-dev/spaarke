@@ -269,6 +269,11 @@ internal sealed class HookedStagingStore : IStagingStore
             Writes.Add($"remove report {name}");
         }
 
+        if (Unwritable == name)
+        {
+            throw new InvalidOperationException("The report cannot be removed.");
+        }
+
         await Inner.RemoveReportAsync(batchId, name, ct);
     }
 

@@ -349,6 +349,19 @@ public class ExtractStageTests
         fixture.Logs.Lines.Should().Contain(line => line.Contains("not written") && line.Contains("ExceptionType=InvalidOperationException"));
     }
 
+    [Fact]
+    public async Task NoteThatCannotBeRemoved_ChangesNothingAboutTheExtract()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Staging.Unwritable = StagingReportName.ExtractRefusal;
+        var run = fixture.Queue("extract");
+
+        (await fixture.JobAsync("extract", run)).Should().Be(0);
+
+        fixture.Run(run).Status.Should().Be(ImportBatchStageRuns.StatusCompleted);
+        fixture.Logs.Lines.Should().Contain(line => line.Contains("not removed") && line.Contains("ExceptionType=InvalidOperationException"));
+    }
+
     [Theory]
     [InlineData(ImportBatchStatus.Approved)]
     [InlineData(ImportBatchStatus.Loading)]

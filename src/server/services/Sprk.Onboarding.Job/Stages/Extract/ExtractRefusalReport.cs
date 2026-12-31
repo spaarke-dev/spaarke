@@ -27,9 +27,20 @@ internal static class ExtractRefusalReport
         }
     }
 
-    /// <summary>Removes the note of an earlier extract.</summary>
-    public static Task RemoveAsync(IStagingStore staging, Guid batchId, CancellationToken ct) =>
-        staging.RemoveReportAsync(batchId, StagingReportName.ExtractRefusal, ct);
+    /// <summary>Removes the note of an earlier extract. A fault is logged and goes no further: a note that stays names another run, so it is not
+    /// shown.</summary>
+    public static async Task RemoveAsync(IStagingStore staging, Guid batchId, Guid runId, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            await staging.RemoveReportAsync(batchId, StagingReportName.ExtractRefusal, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Note on an earlier refused extract not removed. BatchId={BatchId} RunId={RunId} ExceptionType={ExceptionType}",
+                batchId, runId, ex.GetType().Name);
+        }
+    }
 
     private static ExtractRefusalNote Of(Guid batchId, Guid runId, SourceReadException refusal)
     {
