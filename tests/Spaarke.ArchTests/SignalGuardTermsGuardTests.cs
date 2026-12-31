@@ -87,7 +87,7 @@ public class SignalGuardTermsGuardTests
         Assert.Empty(WritesWithoutTheProof(source));
         // Without the calls to the proof the scan finds each write, so it recognises them all.
         Assert.Equal(
-            ["AssignAsync", "CreateAsync", "ExecuteTransactionAsync", "UpdateAsync", "UpdateIfRowVersionMatchesAsync"],
+            new[] { "AssignAsync", "CreateAsync", "ExecuteTransactionAsync", "UpdateAsync", "UpdateIfRowVersionMatchesAsync" },
             WritesWithoutTheProof(source.Replace("SignalEvaluationRun.BeforeWriteAsync", "Other.Call", StringComparison.Ordinal)));
     }
 
