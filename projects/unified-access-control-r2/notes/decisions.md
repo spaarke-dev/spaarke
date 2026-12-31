@@ -4260,3 +4260,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5021, check on dev build 126 passed as reported by intake: a request that waited since before the build was approved and completed with one claim, no repeated step and no new dead letter. Closed.
 - 2026-12-31: PR 5140 (intake, owner decision "Yes, always": a Front Door or email requester whose run has nothing to return always gets the status email): AGREE at c39720b711812f93da2ca4c8c2e745f3a2474080 when green. Issue #5139 before docketing is switched on in any environment; its shape comes first.
 - 2026-12-31: column `sprk_ipright.sprk_priorityclaim` is on dev (owner's yes in the IP session): created 1, changed 0, -Verify exit 0; read back by uac-r2. PR 5137 may merge when its online run is green.
+- 2026-12-31: PR 5137 landed 308ee96cd4, tree equal to the agreed head. A build with it needs the column `sprk_priorityclaim` in its environment first (dev has it).
