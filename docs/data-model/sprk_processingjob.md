@@ -47,7 +47,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | `sprk_correlationid` | Text | Optional | 36 | Distributed-trace id, carried end to end (NFR-06). |
 | `sprk_initiatedby` | Lookup → `systemuser` | Optional | — | Who asked. Office ownership checks resolve it to an Entra object id. |
 | `sprk_document` | Lookup → `sprk_document` | Optional | — | The Office save's target document. Not used by intake runs (see `sprk_outputdocument`). |
-| `sprk_payload` | Multiline text | Optional | 50 000 | Request **metadata** for diagnostics. Never content (see [No content](#no-content-adr-015)). |
+| `sprk_payload` | Multiline text | Optional | 50 000 | Request **metadata** for diagnostics. On an onboarding extract that voided an approval: `voidedApproval` with `decisionRecordId`, `reportHash`, `triggerPolicyHash` and `mappingVersion`. Never content (see [No content](#no-content-adr-015)). |
 | `sprk_result` | Multiline text | Optional | 50 000 | The run's outcome as JSON; the schema belongs to the writer. Office: the save's `JobStatusResponse` view. |
 
 ### Columns added for intake runs (task 011)

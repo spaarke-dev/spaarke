@@ -104,14 +104,11 @@ public class ExtractStageTests
         (await fixture.RowsAsync())["set_001"].Select(row => row.Values["CASE_ID"]).Should().Equal("1", "2", "3", "4", "5");
     }
 
-    [Theory]
-    [InlineData(ImportBatchStatus.Draft)]
-    [InlineData(ImportBatchStatus.Staged)]
-    [InlineData(ImportBatchStatus.Validated)]
-    public async Task Extract_RunsOnABatchThatIsNotApproved_AndWritesStatusAndTimeOnly(ImportBatchStatus status)
+    [Fact]
+    public async Task Extract_RunsOnAStagedBatch_AndWritesStatusAndTimeOnly()
     {
         using var fixture = await StageFixture.WithSourceAsync();
-        fixture.SetStatus(status);
+        fixture.SetStatus(ImportBatchStatus.Staged);
 
         (await fixture.JobAsync("extract", fixture.Queue("extract"))).Should().Be(JobExitCodes.Success);
 
@@ -155,7 +152,7 @@ public class ExtractStageTests
     // ---- refusals: the batch ----
 
     public static IEnumerable<object[]> ClosedStatuses() =>
-        Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Draft, ImportBatchStatus.Staged, ImportBatchStatus.Validated]).Select(status => new object[] { status });
+        Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Staged]).Select(status => new object[] { status });
 
     [Theory]
     [MemberData(nameof(ClosedStatuses))]
@@ -328,7 +325,7 @@ public class ExtractStageTests
     public async Task Extract_WhenTheBatchIsApprovedBeforeTheMove_StagesNothing_AndTheApprovalStands()
     {
         using var fixture = await StageFixture.WithSourceAsync();
-        fixture.SetStatus(ImportBatchStatus.Validated);
+        fixture.SetStatus(ImportBatchStatus.Staged);
         var run = fixture.Queue("extract");
         fixture.Staging.OnList = () =>
         {
