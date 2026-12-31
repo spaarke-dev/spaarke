@@ -189,6 +189,12 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     // ────────────────────────────────────────────────────────────────────────
 
     internal const string OutcomeOk = "ok";
+
+    /// <summary>The assistant does not use the content of the file (<see cref="ChatSessionFile.IsRefused"/>).</summary>
+    internal const string ReasonNotUsable = "content_not_usable";
+
+    /// <summary>This read did not reach the file (<see cref="ChatSessionFile.IsNotReached"/>).</summary>
+    internal const string ReasonNotReached = "not_read_this_time";
     internal const string OutcomeNotFound = "not_found";
     internal const string OutcomeExceeded8K = "exceeded_8K";
     internal const string OutcomeNoCitations = "no_citations";
@@ -238,6 +244,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
 
     private readonly IRagService _ragService;
     private readonly ChatSessionManager _sessionManager;
+    private readonly SessionFileTextCheck _textCheck;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<RecallSessionFileHandler> _logger;
     private readonly IContextEventEmitter? _contextEventEmitter;
@@ -259,6 +266,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     public RecallSessionFileHandler(
         IRagService ragService,
         ChatSessionManager sessionManager,
+        SessionFileTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<RecallSessionFileHandler> logger,
         IContextEventEmitter? contextEventEmitter = null,
@@ -267,6 +275,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     {
         _ragService = ragService ?? throw new ArgumentNullException(nameof(ragService));
         _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
+        _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _contextEventEmitter = contextEventEmitter;
@@ -522,9 +531,14 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
                     confidence: 0.0);
             }
 
+            file = (await _textCheck.EnsureCheckedAsync(context.TenantId, sessionIdString, [file], cancellationToken)
+                .ConfigureAwait(false))[0];
+
             // Mode dispatch (architecture §6.3)
             var (payload, outcome) = args.Scope switch
             {
+                _ when file.IsRefused => (LeftOutPayload(file, ReasonNotUsable), ReasonNotUsable),
+                _ when file.IsNotReached => (LeftOutPayload(file, ReasonNotReached), ReasonNotReached),
                 ScopeSummary => HandleSummary(file),
                 ScopeFullText => await HandleFullTextAsync(context, file, args, cancellationToken)
                     .ConfigureAwait(false),
@@ -661,6 +675,11 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             context.TenantId!, sessionIdString, file, args.Query, options, cancellationToken)
             .ConfigureAwait(false);
 
+        if (search.IsLeftOut)
+        {
+            return (LeftOutPayload(file, search.NotReadReason!), search.NotReadReason!);
+        }
+
         if (search.SearchUnavailable)
         {
             return (new RecallSessionFilePayload
@@ -733,6 +752,16 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             TruncationReason = noExactMatch ? TruncationReasonNoExactMatch : null
         }, OutcomeOk);
     }
+
+    private static RecallSessionFilePayload LeftOutPayload(ChatSessionFile file, string reason) => new()
+    {
+        Content = reason == ReasonNotReached
+            ? SessionFileTextCheck.NotReachedNote(file.FileName)
+            : SessionFileTextCheck.RefusedNote(file.FileName),
+        Citations = [],
+        ScopeTruncated = true,
+        TruncationReason = reason
+    };
 
     /// <summary>Per-purpose top-K bias (FR-31 — minimal first-cut semantics).</summary>
     private static int TopKFor(string purpose) => purpose switch
@@ -851,6 +880,11 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             "*",
             options,
             cancellationToken).ConfigureAwait(false);
+
+        if (search.IsLeftOut)
+        {
+            return (LeftOutPayload(file, search.NotReadReason!), search.NotReadReason!);
+        }
 
         if (search.SearchUnavailable)
         {
@@ -971,6 +1005,8 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
 
         internal bool Rehydrating => NotReadReason == TruncationReasonRehydrating;
 
+        internal bool IsLeftOut => NotReadReason is ReasonNotUsable or ReasonNotReached;
+
         internal static SessionFileSearch Ok(IReadOnlyList<RagSearchResult> results, int returned)
             => new(results, returned, null);
 
@@ -1067,7 +1103,11 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
         try
         {
             rehydration = await rehydrationService
-                .RehydrateAsync(tenantId, sessionId, file, cancellationToken)
+                .RehydrateAsync(
+                    tenantId, sessionId, file,
+                    (text, ct) => _textCheck.MayUseAsync(tenantId, sessionId, file, text, ct),
+                    _textCheck.StoredTextOf(file.FileId),
+                    cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException
@@ -1077,6 +1117,16 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
                 "RecallSessionFileHandler: lazy re-index threw for fileId={FileId}: {ErrorType}",
                 file.FileId, ex.GetType().Name);
             return SessionFileSearch.NotRead(NotReadRebuildFailed);
+        }
+
+        if (rehydration.Outcome == SessionFileRehydrationOutcome.Refused)
+        {
+            return SessionFileSearch.NotRead(ReasonNotUsable);
+        }
+
+        if (rehydration.Outcome == SessionFileRehydrationOutcome.NotReached)
+        {
+            return SessionFileSearch.NotRead(ReasonNotReached);
         }
 
         if (rehydration.Outcome != SessionFileRehydrationOutcome.Reindexed)
@@ -1421,7 +1471,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
         [JsonPropertyName("scope_truncated")]
         public required bool ScopeTruncated { get; init; }
 
-        /// <summary>Truncation discriminator: "not_found" | "several_files_have_this_name" | "no_exact_match" | "exceeded_8K" | "search_unavailable" | "content_rehydrating" | "files_not_read" | "answer_size_limit" | null when none.</summary>
+        /// <summary>Truncation discriminator: "not_found" | "several_files_have_this_name" | "no_exact_match" | "exceeded_8K" | "search_unavailable" | "content_rehydrating" | "content_not_usable" | "not_read_this_time" | "files_not_read" | "answer_size_limit" | null when none.</summary>
         [JsonPropertyName("truncation_reason")]
         public string? TruncationReason { get; init; }
 

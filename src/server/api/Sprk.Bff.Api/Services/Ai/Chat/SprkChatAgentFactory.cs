@@ -1287,7 +1287,8 @@ public class SprkChatAgentFactory
 
         // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
         var fileList = string.Join(", ", usable.Select(f =>
-            $"{f.FileName}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)} [fileId {f.FileId}]"));
+            $"{f.FileName}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
+            + $"{(f.IsRefused ? " (you cannot use its content; the user can open it)" : string.Empty)} [fileId {f.FileId}]"));
         var pluralSuffix = usable.Count == 1 ? string.Empty : "s";
 
         // Two leading newlines isolate the suffix as its own paragraph so the LLM does
