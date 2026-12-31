@@ -4136,3 +4136,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: provisioning PR 5081 (`-StopFirst` in Deploy-BffApi.ps1) read at abb0555d67b0b77a8e6b3fb083a7fe715740996b: two changes asked, new head to uac-r2.
 - 2026-12-31: provisioning PR 5081 (`-StopFirst`): AGREE at eb18e8243264a91b7a9eb9fc0dfbdb990987f308, green checks; first live run on dev before any other environment.
 - 2026-12-31: provisioning PR 5081: AGREE carried to a182b8a02f055e92277f8a48d04a2986e285efa6 (one guard-list line).
+- 2026-12-31: look for PR 5073 on build 121 failed: a .msg from storage was not read (older line). Fix = PR 5084 (mine, b4999d5127); wanted in 122, look repeated after it (S/msgidx2.py). Dev has 0 .msg documents.
