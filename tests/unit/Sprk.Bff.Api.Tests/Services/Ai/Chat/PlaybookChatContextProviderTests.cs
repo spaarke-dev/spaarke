@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 
@@ -91,6 +92,41 @@ public class PlaybookChatContextProviderTests
         context.SystemPrompt.Should().Contain("## Reference Materials");
         context.SystemPrompt.Should().Contain("Legal Glossary");
         context.SystemPrompt.Should().Contain("NDA: Non-Disclosure Agreement");
+    }
+
+    [Fact]
+    public async Task GetContextAsync_TheInlineKnowledgeName_IsOneLineWithoutDoubleQuotes()
+    {
+        SetupScopes(knowledge: [CreateKnowledge(Guid.NewGuid(), Name, KnowledgeType.Inline, content: "Terms.")]);
+
+        var context = await CreateProvider()
+            .GetContextAsync(TestDocumentId, TestTenantId, TestPlaybookId, cancellationToken: CancellationToken.None);
+
+        context.SystemPrompt.Should().Contain($"### {Shown}\nTerms.");
+        ShouldNameTheFileThisWay(context.SystemPrompt);
+    }
+
+    [Fact]
+    public async Task GetContextAsync_TheDefaultPrompt_NamesThePlaybookOnOneLineWithoutDoubleQuotes()
+    {
+        SetupEmptyScopes();
+        _playbookServiceMock
+            .Setup(p => p.GetPlaybookAsync(TestPlaybookId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PlaybookResponse
+            {
+                Id = TestPlaybookId,
+                Name = Name,
+                ActionIds = [],
+                SkillIds = [],
+                KnowledgeIds = [],
+                ToolIds = []
+            });
+
+        var context = await CreateProvider()
+            .GetContextAsync(TestDocumentId, TestTenantId, TestPlaybookId, cancellationToken: CancellationToken.None);
+
+        context.SystemPrompt.Should().Contain($"'{Shown}' workflow");
+        ShouldNameTheFileThisWay(context.SystemPrompt);
     }
 
     [Fact]

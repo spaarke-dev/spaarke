@@ -2660,17 +2660,19 @@ public sealed partial class DecisionCommitServiceTests
 
     // ── Step 6 against a closure during the review (032 review) ──────────────────────────────────────────────────
 
-    [Fact]
-    public async Task ASignalTheSystemClosedDuringTheReview_IsReclosedWithThisDecision_SoSignalAndRecordAgree()
+    [Theory]
+    [InlineData(SignalWriter.ResolutionConditionCleared)]
+    [InlineData(SignalWriter.ResolutionBaselined)]
+    public async Task ASignalTheSystemClosedDuringTheReview_IsReclosedWithThisDecision_SoSignalAndRecordAgree(int resolution)
     {
         var rig = new Rig();
         rig.BeforeSignalUpdate = id =>
         {
             if (rig.Status(id) != Open) return;
             rig.BeforeSignalUpdate = null;
-            // A Classification trigger closes it ConditionCleared between the read and the update.
+            // A Classification trigger closes it between the read and the update.
             rig.Signals[id]["sprk_signalstatus"] = new OptionSetValue(Resolved);
-            rig.Signals[id]["sprk_resolutiontype"] = new OptionSetValue(SignalWriter.ResolutionConditionCleared);
+            rig.Signals[id]["sprk_resolutiontype"] = new OptionSetValue(resolution);
             rig.Signals[id]["sprk_resolvedon"] = Now.UtcDateTime;
             rig.Versions[id]++;
         };
@@ -2707,17 +2709,20 @@ public sealed partial class DecisionCommitServiceTests
         result.Warnings.Should().Contain("resolved_by_another_decision");
     }
 
-    [Fact]
-    public async Task ASignalTheSystemClosedBeforeTheReviewStarted_IsAConflict()
+    [Theory]
+    [InlineData(SignalWriter.ResolutionConditionCleared)]
+    [InlineData(SignalWriter.ResolutionBaselined)]
+    public async Task ASignalTheSystemClosedBeforeTheReviewStarted_IsAConflict(int resolution)
     {
         var rig = new Rig();
-        rig.AddSignal(Primary, DecisionLane.Decide, Matter, PathB, Resolved, SignalWriter.ResolutionConditionCleared, Now.UtcDateTime.AddHours(-2));
+        rig.AddSignal(Primary, DecisionLane.Decide, Matter, PathB, Resolved, resolution, Now.UtcDateTime.AddHours(-2));
 
         await rig.StampPlanRead(Primary, Now.AddMinutes(-5));
 
         var result = await rig.CommitAsync(PathBReview());
 
         result.Status.Should().Be(DecisionCommitStatus.Conflict);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.SignalNotOpen);
         rig.Writes.Should().BeEmpty();
     }
 
@@ -3521,17 +3526,20 @@ public sealed partial class DecisionCommitServiceTests
         rig.Writes.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task AServerPlanReadStamp_BeforeTheSystemClosure_LetsTheDecisionReclose()
+    [Theory]
+    [InlineData(SignalWriter.ResolutionConditionCleared)]
+    [InlineData(SignalWriter.ResolutionBaselined)]
+    public async Task AServerPlanReadStamp_BeforeTheSystemClosure_LetsTheDecisionReclose(int resolution)
     {
         var rig = new Rig();
-        rig.AddSignal(Primary, DecisionLane.Decide, Matter, PathB, Resolved, SignalWriter.ResolutionConditionCleared, Now.UtcDateTime.AddMinutes(-5));
+        rig.AddSignal(Primary, DecisionLane.Decide, Matter, PathB, Resolved, resolution, Now.UtcDateTime.AddMinutes(-5));
         await rig.StampPlanRead(Primary, Now.AddMinutes(-10));
 
         var result = await rig.CommitAsync(PathBReview(inquiry: false, todo: false));
 
         result.Status.Should().Be(DecisionCommitStatus.Recorded, result.Detail);
         rig.Resolution(Primary).Should().Be(SignalWriter.ResolutionActed);
+        rig.LinkedRecord(Primary).Should().Be(RecordId);
         result.Signals.Single().Warning.Should().Be("reclosed_after_system_resolution");
     }
 

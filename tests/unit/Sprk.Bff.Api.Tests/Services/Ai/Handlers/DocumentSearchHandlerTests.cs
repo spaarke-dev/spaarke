@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Seam.Ai.Convergence;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 
@@ -766,6 +767,59 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
         result.Success.Should().BeTrue();
         var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>();
         payload!.Method.Should().Be("SearchDocuments");
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDocuments_NamesTheDocumentInOneForm()
+    {
+        var response = BuildRagResponse(("c-1", Name, "Excerpt."));
+        _ragServiceMock
+            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(response with { Results = [response.Results[0] with { KnowledgeSourceName = Name }] });
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"rent\"}"),
+            BuildDocumentSearchTool("SearchDocuments"), CancellationToken.None);
+
+        result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!.Content
+            .Should().Contain($"Source [1]: {Shown} (").And.Contain($"Knowledge Source: {Shown}");
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!)[0].SourceName.Should().Be(Shown);
+        var row = JsonSerializer.SerializeToElement(((ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!).Data)
+            .GetProperty("results")[0];
+        new[] { "title", "documentName", "knowledgeSourceName" }.Select(n => row.GetProperty(n).GetString()).Should().AllBe(Shown);
+        ShouldNameTheFileThisWay(AsTheModelGetsIt(result));
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_NamesTheParentRecordOnOneLineWithoutDoubleQuotes()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        world.ParentName = Name;
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat(JsonSerializer.Serialize(new { query = Filed })), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        var content = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!.Content;
+        content.Should().Contain($"Filed under: matter {Shown}");
+        ShouldNameTheFileThisWay(content);
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_NamesTheDocumentInOneForm()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        world.Names[DocumentSearchParityTests.D1] = Name;
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat(JsonSerializer.Serialize(new { query = Filed })), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!.Content.Should().Contain($"Source [1]: {Shown} (Score:");
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!)[0].SourceName.Should().Be(Shown);
+        var row = JsonSerializer.SerializeToElement(((ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!).Data)
+            .GetProperty("results")[0];
+        new[] { "title", "documentName" }.Select(n => row.GetProperty(n).GetString()).Should().AllBe(Shown);
+        row.GetProperty("documentId").GetString().Should().Be(DocumentSearchParityTests.D1.ToString("D"));
+        ShouldNameTheFileThisWay(AsTheModelGetsIt(result));
     }
 
     // ═════════════════════════════════════════════════════════════════════════════

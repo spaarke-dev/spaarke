@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 
@@ -61,11 +62,11 @@ public sealed class SendWorkspaceArtifactHandlerTests : TypedToolHandlerTestFixt
     }
 
     /// <summary>Adds the "Compose" system layout row to the mocked Dataverse layout query.</summary>
-    private void SeedComposeSystemLayout()
+    private void SeedComposeSystemLayout(string name = "Compose")
     {
         var entity = new Microsoft.Xrm.Sdk.Entity("sprk_workspacelayout", ComposeLayoutId);
         entity["sprk_workspacelayoutid"] = ComposeLayoutId;
-        entity["sprk_name"] = "Compose";
+        entity["sprk_name"] = name;
         entity["sprk_issystem"] = true;
         _entityService
             .Setup(s => s.RetrieveMultipleAsync(
@@ -286,6 +287,43 @@ public sealed class SendWorkspaceArtifactHandlerTests : TypedToolHandlerTestFixt
         result.ErrorMessage.Should().Contain("No workspace layout named 'Nonexistent'");
         result.ErrorMessage.Should().Contain("Available layouts:",
             because: "the model needs the real layout names to ground a retry or an honest answer");
+    }
+
+    [Theory]
+    [InlineData(UiActionAckOutcome.Acknowledged)]
+    [InlineData(UiActionAckOutcome.TimedOut)]
+    public async Task ExecuteChatAsync_WorkspaceLayout_TheShownLayoutNameResolves_AndTheTextsUseIt(UiActionAckOutcome outcome)
+    {
+        SeedComposeSystemLayout(Name);
+        _ackCoordinator
+            .Setup(a => a.WaitForAckAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(outcome);
+        var ctx = BuildChatInvocationContext(toolArgumentsJson: BuildWorkspaceArgsJson(layoutName: Shown)) with
+        {
+            SseWriter = (_, _) => Task.CompletedTask
+        };
+
+        var result = await CreateHandler().ExecuteChatAsync(ctx, BuildArtifactTool(), CancellationToken.None);
+
+        var text = outcome == UiActionAckOutcome.Acknowledged ? result.Summary : result.ErrorMessage;
+        text.Should().Contain($"'{Shown}' workspace");
+        ShouldNameTheFileThisWay(text);
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_WorkspaceLayout_TheAvailableLayoutNames_AreOneLineWithoutDoubleQuotes()
+    {
+        SeedComposeSystemLayout(Name);
+        var ctx = BuildChatInvocationContext(toolArgumentsJson: BuildWorkspaceArgsJson(layoutName: "Nonexistent")) with
+        {
+            SseWriter = (_, _) => Task.CompletedTask
+        };
+
+        var result = await CreateHandler().ExecuteChatAsync(ctx, BuildArtifactTool(), CancellationToken.None);
+
+        result.ErrorMessage.Should().Contain($"'{Shown}'");
+        ShouldNameTheFileThisWay(result.ErrorMessage);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════

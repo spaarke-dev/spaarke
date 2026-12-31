@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Context;
 
@@ -54,6 +55,15 @@ public sealed class UserOrgContextRendererTests
 
         UserOrgContextRenderer.Render(context)
             .Should().Be(Heading + "\n- Teams: Zoning, Antitrust");
+    }
+
+    [Fact]
+    public void Render_BusinessUnitAndTeamNames_AreOneLineWithoutDoubleQuotes()
+    {
+        var context = new UserOrgContext { BusinessUnitName = Name, TeamNames = new[] { Name } };
+
+        UserOrgContextRenderer.Render(context)
+            .Should().Be(Heading + $"\n- Business Unit: {Shown}\n- Teams: {Shown}");
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Models.Memory;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
@@ -283,6 +284,8 @@ public class MemoryGovernanceEndpointsTests
     public async Task EraseUserMemory_ErasesEntireSubject_AndAuditsCount()
     {
         // Arrange — two items exist; erase-all is the GDPR Art. 17 path
+        var pins = new Mock<IPinnedContextRepository>();
+        pins.Setup(p => p.GetByUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         var store = new Mock<IMemoryItemStore>();
         store.Setup(s => s.GetForUserAsync(SystemUserId.ToString(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { UserItem(key: "A"), UserItem(key: "B") });
@@ -298,7 +301,7 @@ public class MemoryGovernanceEndpointsTests
 
         // Act
         var result = await MemoryGovernanceEndpoints.EraseUserMemoryAsync(
-            Ctx(), store.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
+            Ctx(), store.Object, pins.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
 
         // Assert
         result.Should().BeOfType<NoContent>();
@@ -307,5 +310,61 @@ public class MemoryGovernanceEndpointsTests
         captured!.Action.Should().Be(MemoryAuditEvents.ActionErase);
         captured.DocumentsAccessed.Should().HaveCount(2);
         JsonSerializer.Serialize(captured).Should().NotContain(SecretValue);
+    }
+
+    [Fact]
+    public async Task EraseUserMemory_ThatFailsHalfway_AuditsThePinsThatAreGone()
+    {
+        PinnedContextItem Pin(string id) => new()
+        {
+            Id = PinnedContextRepository.BuildDocumentId("t", id),
+            DocumentType = PinnedContextRepository.DocumentTypeValue,
+            TenantId = "t",
+            UserId = "u",
+            PinType = PinType.UserPreference,
+            Title = "T",
+            Content = SecretValue,
+            CreatedBy = "u",
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            UpdatedAt = DateTimeOffset.UnixEpoch,
+        };
+        var (gone, left) = (Pin("p1"), Pin("p2"));
+        var pins = new Mock<IPinnedContextRepository>();
+        pins.Setup(p => p.GetByUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([gone, left]);
+        pins.Setup(p => p.DeleteAsync(It.IsAny<string>(), "p2", It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("no answer"));
+        var store = new Mock<IMemoryItemStore>();
+        store.Setup(s => s.GetForUserAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new[] { UserItem(key: "A") });
+        var authorizer = new Mock<IMemoryAccessAuthorizer>();
+        authorizer.Setup(a => a.ResolveCallerUserSubjectAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>())).ReturnsAsync(SystemUserId);
+        var audit = new Mock<IAuditLogService>();
+
+        var erase = () => MemoryGovernanceEndpoints.EraseUserMemoryAsync(
+            Ctx(), store.Object, pins.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
+
+        await erase.Should().ThrowAsync<HttpRequestException>();
+        store.Verify(s => s.EraseSubjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        audit.Verify(a => a.LogInteractionAsync(
+            It.Is<AuditEntry>(e => e.DocumentsAccessed!.Single() == gone.Id), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task EraseUserMemory_ThatFailsBetweenTheItems_AuditsTheItemsThatAreGone()
+    {
+        var (gone, left) = (UserItem(key: "A") with { Id = "item-a" }, UserItem(key: "B") with { Id = "item-b" });
+        var pins = new Mock<IPinnedContextRepository>();
+        pins.Setup(p => p.GetByUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var store = new Mock<IMemoryItemStore>();
+        store.Setup(s => s.GetForUserAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new[] { gone, left });
+        store.Setup(s => s.DeleteItemAsync(It.IsAny<string>(), left.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("no answer"));
+        var authorizer = new Mock<IMemoryAccessAuthorizer>();
+        authorizer.Setup(a => a.ResolveCallerUserSubjectAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>())).ReturnsAsync(SystemUserId);
+        var audit = new Mock<IAuditLogService>();
+
+        var erase = () => MemoryGovernanceEndpoints.EraseUserMemoryAsync(
+            Ctx(), store.Object, pins.Object, authorizer.Object, audit.Object, NullLogger<MemoryListResponse>.Instance, default);
+
+        await erase.Should().ThrowAsync<HttpRequestException>();
+        audit.Verify(a => a.LogInteractionAsync(
+            It.Is<AuditEntry>(e => e.DocumentsAccessed.Single() == gone.Id), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

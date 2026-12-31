@@ -596,7 +596,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             return BuildOkResult(
                 tool, startedAt,
                 payload: payload,
-                summary: $"Recalled {args.Scope} from file '{file.FileName}' ({payload.Citations.Count} citation(s)).",
+                summary: $"Recalled {args.Scope} from file '{ModelFileName.Of(file.FileName)}' ({payload.Citations.Count} citation(s)).",
                 confidence: payload.TruncationReason is null ? 1.0 : 0.5);
         }
         catch (OperationCanceledException)
@@ -733,7 +733,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             citations.Add(new RecallCitation(
                 Page: r.ChunkIndex + 1, // 1-based; chunkIndex is 0-based on KnowledgeDocument
                 Paragraph: null,
-                Section: r.KnowledgeSourceName,
+                Section: r.KnowledgeSourceName is { } source ? ModelFileName.Of(source) : null,
                 Text: r.Content ?? string.Empty));
         }
 
@@ -951,7 +951,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
                 citations.Add(new RecallCitation(
                     Page: r.ChunkIndex + 1,
                     Paragraph: null,
-                    Section: r.KnowledgeSourceName,
+                    Section: r.KnowledgeSourceName is { } source ? ModelFileName.Of(source) : null,
                     Text: content));
             }
         }
@@ -1221,7 +1221,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
         }
 
         var name = idOrName.Trim();
-        var named = files?.Where(f => string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        var named = files?.Where(f => ModelFileName.Matches(f.FileName, name)).Take(2).ToList();
         return named is { Count: 1 } ? (named[0], false) : (null, named is { Count: > 1 });
     }
 

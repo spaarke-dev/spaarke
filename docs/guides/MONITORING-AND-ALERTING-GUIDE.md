@@ -183,7 +183,7 @@ A Model 2 environment (in the customer's own tenant) gets no alerts by default. 
 | `api-unhealthy` | 1 | App Service counts half of the instances or more as unhealthy: 10 failed health checks in a row, so later than `api-unreachable` | [Incident Response 2.1](INCIDENT-RESPONSE.md#21-bff-api-down-sev-1) |
 | `api-server-errors` | 1 | More than 20 answers with HTTP 5xx in 15 minutes | Look at the failed requests in Application Insights |
 | `messages-failed` | 2 | A queue or topic holds a dead-letter message. One alert per queue; no second e-mail for more messages in that queue until it is empty | [Incident Response 2.5](INCIDENT-RESPONSE.md#25-service-bus-errors-sev-2) |
-| `ontology-writer-failures` | 1 | Signals or decision records could not be written | Break the metric `ontology.writer.failures` down by `reason` |
+| `ontology-writer-failures` | 1 | Signals or decision records could not be written | Break the metric `ontology.writer.failures` down by `reason`. `evaluation_refused`: the Signal rules did not run; the job's result (`refusal`) and log event 50373 name what was not proven |
 | `ontology-evaluator-stalled` | 1 | No successful nightly signals job in 26 hours | `GET /api/admin/jobs/signal-reevaluation/status` |
 | `azure-service-incident` | - | Microsoft reports an incident or security advisory for a service of the subscription | Follow the link in the e-mail |
 | `azure-resource-unavailable` | - | Azure reports a resource of the environment unavailable or degraded | Resource Health of the resource in the portal |

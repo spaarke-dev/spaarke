@@ -35,11 +35,14 @@ const BFF = 'https://test-bff.example.com';
 // ---------------------------------------------------------------------------
 // Mock the Event-path SSE stream — irrelevant to this prompt's contract.
 // ---------------------------------------------------------------------------
+const eventRuns: RunDocumentUploadedEventOptions[] = [];
 jest.mock('../DocumentUploadedEventStream', () => {
   const actual = jest.requireActual('../DocumentUploadedEventStream');
   return {
     ...actual,
-    runDocumentUploadedEvent: async (_opts: RunDocumentUploadedEventOptions) => undefined,
+    runDocumentUploadedEvent: async (opts: RunDocumentUploadedEventOptions) => {
+      eventRuns.push(opts);
+    },
   };
 });
 
@@ -60,7 +63,7 @@ jest.mock('@spaarke/ui-components', () => {
       ReactActual.useEffect(() => {
         sprkChatMounts += 1;
       }, []);
-      return <div data-testid="sprkchat-stub" />;
+      return <div data-testid="sprkchat-stub">{props.transcriptFooterSlot}</div>;
     },
   };
 });
@@ -173,6 +176,7 @@ function documentsPostUrls(): string[] {
 beforeEach(() => {
   sprkChatPropsRef.current = null;
   sprkChatMounts = 0;
+  eventRuns.length = 0;
   authenticatedFetchMock.mockClear();
 });
 
@@ -258,6 +262,49 @@ describe('ConversationPane — file-attach new-session/add-to-current prompt (ta
     expect(urls.length).toBeGreaterThan(0);
     expect(urls.every((u) => u.includes(NEW_SESSION))).toBe(true);
     expect(urls.some((u) => u.includes(CHAT_SESSION))).toBe(false);
+  });
+
+  it('the files carried over into the new session are one upload: each stream delivers its classification and chips', async () => {
+    renderPane();
+    markChatLive();
+    const files = ['one.txt', 'two.txt'];
+    await act(async () => {
+      for (const filename of files) {
+        sprkChatPropsRef.current?.onAttachmentReady?.({
+          filename,
+          contentType: 'text/plain',
+          textContent: 'x',
+          file: new File(['x'], filename, { type: 'text/plain' }),
+        });
+      }
+      sprkChatPropsRef.current?.onAttachmentsChanged?.(
+        files.map(filename => ({
+          id: `chip-${filename}`,
+          filename,
+          sizeBytes: 1,
+          mimeType: 'text/plain',
+          status: 'ready' as const,
+        }))
+      );
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Start a new session/i }));
+    });
+    await act(async () => {
+      // The remounted chat reports its empty strip, then its new session.
+      sprkChatPropsRef.current?.onAttachmentsChanged?.([]);
+      sprkChatPropsRef.current?.onSessionCreated?.({ sessionId: NEW_SESSION } as never);
+      for (let i = 0; i < 40; i++) await Promise.resolve();
+    });
+    expect(eventRuns).toHaveLength(2);
+
+    await act(async () => {
+      eventRuns[0].handlers.onClassification?.({ fileId: 'f-1', fileName: 'one.txt', docType: 'nda', confidence: 0.9 });
+      eventRuns[0].handlers.onChips?.([{ targetBindingId: 'b-one', label: 'One' }]);
+    });
+
+    expect(screen.queryByTestId('consumer-chip-b-one')).not.toBeNull();
+    expect(screen.queryByTestId('consumer-chip-local:nda-review')).not.toBeNull();
   });
 
   it('dismissing the prompt applies no default — the file stays attached but unpromoted', async () => {

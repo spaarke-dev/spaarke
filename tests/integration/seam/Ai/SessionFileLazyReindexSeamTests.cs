@@ -364,6 +364,7 @@ public sealed class SessionFileLazyReindexSeamTests
         text.ExtractedText.Should().MatchRegex(
             @"^=== File: lost\.pdf ===\s+\[The text of this file could not be read\.\]\s+=== File: nda\.pdf ===[\s\S]*CONFIDENTIALITY[\s\S]*" +
             @"=== File: new\.pdf ===\s+NOT SEARCHABLE YET\s+=== File: agreement\.pdf ===[\s\S]*INDEMNIFICATION");
+        text.UnusedFiles.Should().Equal(new Dictionary<string, SessionFileUse> { ["lost"] = SessionFileUse.Allowed });
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -430,6 +431,10 @@ public sealed class SessionFileLazyReindexSeamTests
         alone.ExtractedText.Should().BeEmpty();
         alone.LeftOutNote.Should().Be(note);
         both.ExtractedText.Should().Contain("CONFIDENTIALITY").And.Contain("agreement.pdf").And.NotContain("INDEMNIFICATION");
+        both.UnusedFiles.Should().Equal(new Dictionary<string, SessionFileUse>
+        {
+            [file.FileId] = marker == FakeFileCheck.NotInFullMarker ? SessionFileUse.NotInFull : SessionFileUse.Refused,
+        });
         _hotIndex.Query(TenantA, SessionId).Should().NotContain(d => d.Content!.Contains("INDEMNIFICATION"));
         (await _durableStore.ReadAsync(TenantA, SessionId, file.FileId)).Should().NotBeNull();
         sessions.Session!.UploadedFiles![0].Should().Match<ChatSessionFile>(f => f.IsNotUsable && f.SummaryText == null);
@@ -467,6 +472,10 @@ public sealed class SessionFileLazyReindexSeamTests
         alone.ExtractedText.Should().BeEmpty();
         alone.LeftOutNote.Should().Be(note);
         both.ExtractedText.Should().Contain("CONFIDENTIALITY").And.Contain("agreement.pdf").And.NotContain("INDEMNIFICATION");
+        both.UnusedFiles.Should().Equal(new Dictionary<string, SessionFileUse>
+        {
+            [file.FileId] = marker == FakeFileCheck.NotInFullMarker ? SessionFileUse.NotInFull : SessionFileUse.Refused,
+        });
         both.ExtractedText!.Contains("could not be checked in full", StringComparison.Ordinal)
             .Should().Be(marker == FakeFileCheck.NotInFullMarker);
         recalled.Content.Should().Be(note);

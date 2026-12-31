@@ -574,6 +574,21 @@ describe('dispatchConsumer result + chips capture (G-P1 Defect 1)', () => {
     ]);
   });
 
+  it('returns the source files and file notes of the terminal complete chunk', async () => {
+    const { publish } = makePublishSpy();
+    const dispatchConsumer = makeDispatcher(publish);
+    mockFetch.mockResolvedValueOnce(
+      sseResponse([
+        '{"type":"complete","done":true,"result":{"tldr":"T."},"sourceFiles":["a.pdf"],"fileNotes":["A note."]}',
+      ])
+    );
+
+    const result = await dispatchConsumer(BINDING_ID);
+
+    expect(result.sourceFiles).toEqual(['a.pdf']);
+    expect(result.fileNotes).toEqual(['A note.']);
+  });
+
   it('falls back to the legacy summary string when the complete chunk has no structured result', async () => {
     const { publish } = makePublishSpy();
     const dispatchConsumer = makeDispatcher(publish);

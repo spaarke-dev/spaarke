@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Context;
 
@@ -60,6 +61,15 @@ public sealed class ContextSliceProducersTests
             "When the user says \"this matter\", \"this record\", or asks to save, link, or " +
             "attach something to \"the matter\", they mean THIS host record — use its id above. " +
             "Do not search for a different record by name unless the user explicitly names one.");
+    }
+
+    [Fact]
+    public void BuildEnrichmentBlock_TheRecordName_IsOneLineWithoutDoubleQuotes()
+    {
+        var block = HostIdentityProducer.BuildEnrichmentBlock("matter", "entity-123", Name, "main form");
+
+        ShouldNameTheFileThisWay(block);
+        block.Should().Contain($"'{Shown}'");
     }
 
     [Fact]

@@ -469,6 +469,25 @@ public sealed class RecallSessionFileHandlerTests
     }
 
     [Fact]
+    public async Task ExecuteChatAsync_FileGivenByTheNameTheModelReads_SearchesThatFile()
+    {
+        var result = await RecallAsync("Lease 2.pdf", ["\"Lease\"\n2.pdf", "Other.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5."]);
+
+        result.Success.Should().BeTrue();
+        _searched!.SessionFileIds.Should().Equal("id-0");
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_TwoFilesThatReadTheSameToTheModel_SaysSoAndSearchesNothing()
+    {
+        var result = await RecallAsync("Lease 2.pdf", ["Lease\n2.pdf", "Lease 2.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5."]);
+
+        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.TruncationReason
+            .Should().Be(RecallSessionFileHandler.TruncationReasonSharedName);
+        _searched.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ExecuteChatAsync_NameSharedByTwoFiles_SaysSoAndSearchesNothing()
     {
         var result = await RecallAsync("Lease.pdf", ["Lease.pdf", "Lease.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5."]);

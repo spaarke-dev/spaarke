@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Telemetry;
 using AnalysisDocumentResult = Sprk.Bff.Api.Models.Ai.DocumentAnalysisResult;
 
@@ -180,12 +181,12 @@ public class AnalysisRagProcessor
                 }
 
                 var ragContent = new StringBuilder();
-                ragContent.AppendLine($"Retrieved from knowledge base: {source.Name}");
+                ragContent.AppendLine($"Retrieved from knowledge base: {ModelFileName.Of(source.Name)}");
                 ragContent.AppendLine();
 
                 foreach (var result in searchResult.Results)
                 {
-                    ragContent.AppendLine($"### {result.DocumentName} (Relevance: {result.Score:P0})");
+                    ragContent.AppendLine($"### {ModelFileName.Of(result.DocumentName)} (Relevance: {result.Score:P0})");
                     ragContent.AppendLine(result.Content);
                     ragContent.AppendLine();
                 }
