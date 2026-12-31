@@ -35,6 +35,8 @@ public sealed class MonitoringAdministrators
                 _configuration, MonitoringAdminOptions.TeamIdKey, MonitoringAdminOptions.TeamNameKey, MonitoringAdminOptions.BusinessUnitIdKey);
             if (reference.TeamId is null)
                 return Refused(systemUserId, "team_id_not_configured");
+            if (reference.TeamId == ConfiguredOwnerTeamReference.ImportBatchApprover(_configuration).TeamId)
+                return Refused(systemUserId, "team_is_the_batch_approver_team"); // two duties, two teams
 
             var customerUnit = Guid.TryParse(_configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey]?.Trim(), out var unit)
                 ? unit

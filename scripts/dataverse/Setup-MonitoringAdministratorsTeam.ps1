@@ -12,8 +12,8 @@
                 an owner team.
 
     This script never adds or removes a member; the owner sets the membership. It reads the ids of the members to count them, never a name.
-    Dataverse can add the caller to a team at its create. The script then stops with exit 1 and says so: set the membership first, and only
-    then the setting that gives the team its duty.
+    Dataverse makes the caller a member of a team at its create. -Apply then ends with exit 1, and every mode says so for as long as that
+    account is a member: the owner removes it, unless it is wanted, before the setting that gives the team its duty.
 
     The BFF finds the team by its id: put the printed id in MonitoringAdmin__TeamId. The unit must be the customer's main unit or one below it.
 
@@ -99,9 +99,12 @@ function Get-Problem($Teams) {
 }
 
 function Write-Team($Team) {
-    $count = (Get-Rows "teams($($Team.teamid))/teammembership_association?`$select=systemuserid").Count
-    Write-Host "  team $($Team.teamid)   type: owner team   members: $count"
-    return $count
+    $members = Get-Rows "teams($($Team.teamid))/teammembership_association?`$select=systemuserid"
+    Write-Host "  team $($Team.teamid)   type: owner team   members: $($members.Count)"
+    if (@($members.systemuserid) -contains (Invoke-Dv 'WhoAmI').UserId) {
+        Write-Host "  ATTENTION: the account running this script is a member. The owner removes it, unless it is wanted." -ForegroundColor Yellow
+    }
+    return $members.Count
 }
 
 Write-Host ""
@@ -132,7 +135,8 @@ try {
     }
 
     if (-not $Apply) {
-        Write-Host "  WOULD CREATE the owner team '$TeamName' in business unit $unit, with no role and no members"
+        Write-Host "  WOULD CREATE the owner team '$TeamName' in business unit $unit, with no role"
+        Write-Host "  Dataverse makes the account that runs -Apply a member; this script removes nobody."
         Write-Host "DRY RUN: nothing was written. -Apply writes (owner OK first)." -ForegroundColor Cyan
         exit 0
     }

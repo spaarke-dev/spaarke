@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Monitoring;
 using Xunit;
 using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
@@ -108,6 +109,7 @@ public sealed class MonitoringAdministratorsTests
     [InlineData("malformed id", "team_id_not_configured")]
     [InlineData("empty id", "team_id_not_configured")]
     [InlineData("malformed unit beside the id", "Misconfigured")]
+    [InlineData("the batch approver team", "team_is_the_batch_approver_team")]
     [InlineData("missing", "NotFound")]
     [InlineData("another name than the configured one", "NotFound")]
     [InlineData("two teams", "Ambiguous")]
@@ -132,6 +134,10 @@ public sealed class MonitoringAdministratorsTests
                 settings.Remove(MonitoringAdminOptions.TeamIdKey);
                 settings[MonitoringAdminOptions.TeamNameKey] = TeamName;
                 settings[MonitoringAdminOptions.BusinessUnitIdKey] = Directory.ChildBu.ToString();
+                break;
+            case "the batch approver team":
+                TheTeam();
+                settings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey] = settings[MonitoringAdminOptions.TeamIdKey]!.ToUpperInvariant();
                 break;
             case "malformed id":
                 TheTeam();

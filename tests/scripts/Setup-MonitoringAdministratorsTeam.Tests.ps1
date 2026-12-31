@@ -85,6 +85,12 @@ Describe '-Apply' {
         $r.Text | Should Match 'already has 1 member\(s\)'
         $r.Writes.Count | Should Be 1
     }
+    It 'still says so at the next run, for as long as that account is a member' {
+        $r = Invoke-AgainstFake '' @('-Apply', '-AddsCaller', '-Runs', '2')
+        $r.Exits | Should Be '1,0'
+        ([regex]::Matches($r.Text, 'the account running this script is a member')).Count | Should Be 2
+        $r.Writes.Count | Should Be 1
+    }
     It 'refuses and writes nothing when the team is <Case>' -TestCases $bad {
         param($Case, $Teams, $Why)
         $r = Invoke-AgainstFake $Teams @('-Apply')
@@ -116,6 +122,7 @@ Describe '-Verify' {
         $r.Text | Should Match 'team team-1 +type: owner team +members: 2'
         $r.Text | Should Match 'VERIFY PASS'
         $r.Text | Should Not Match 'member-1'
+        $r.Text | Should Not Match 'ATTENTION'
         $r.Writes.Count | Should Be 0
     }
     It 'fails when the team is <Case>' -TestCases ($bad + @{ Case = 'missing'; Teams = ''; Why = 'the team is missing' }) {

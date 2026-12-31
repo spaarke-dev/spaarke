@@ -12,7 +12,7 @@
     The teams that exist: "id|type|isdefault|unit|members", separated by ";".
 
 .PARAMETER AddsCaller
-    The create makes the caller a member, as Dataverse can.
+    The create makes the caller a member, as Dataverse does.
 #>
 param(
     [Parameter(Mandatory)][string]$ScriptPath,
@@ -38,7 +38,7 @@ $global:W = @{
 }
 foreach ($t in @($Teams -split ';' | Where-Object { $_ })) {
     $f = $t -split '\|'
-    $global:W.Teams.Add([pscustomobject]@{ Id = $f[0]; Name = $expectedName; Type = [int]$f[1]; Default = $f[2] -eq 'true'; Unit = $f[3]; Members = [int]$f[4] })
+    $global:W.Teams.Add([pscustomobject]@{ Id = $f[0]; Name = $expectedName; Type = [int]$f[1]; Default = $f[2] -eq 'true'; Unit = $f[3]; Members = [int]$f[4]; Caller = $false })
 }
 
 function global:Invoke-RestMethod {
@@ -51,7 +51,7 @@ function global:Invoke-RestMethod {
         if ($Method -ne 'POST' -or $p -ne 'teams') { throw "FAKE: unexpected $Method $p" }
         $b = $Body | ConvertFrom-Json
         $w.Teams.Add([pscustomobject]@{ Id = "new-$($w.Teams.Count)"; Name = $b.name; Type = $b.teamtype; Default = $false
-                Unit = ($b.'businessunitid@odata.bind' -replace '^/businessunits\(|\)$', ''); Members = $(if ($w.AddsCaller) { 1 } else { 0 }) })
+                Unit = ($b.'businessunitid@odata.bind' -replace '^/businessunits\(|\)$', ''); Members = $(if ($w.AddsCaller) { 1 } else { 0 }); Caller = $w.AddsCaller })
         return
     }
     if ($w.FailRead -and $p -match $w.FailRead) { throw 'FAKE: HTTP 403' }
@@ -69,8 +69,8 @@ function global:Invoke-RestMethod {
     }
     elseif ($p -match '^teams\(([\w-]+)\)/teammembership_association\?\$select=systemuserid$') {
         $id = $Matches[1]
-        $members = @($w.Teams | Where-Object { $_.Id -eq $id })[0].Members
-        for ($i = 1; $i -le $members; $i++) { [pscustomobject]@{ systemuserid = "member-$i" } }
+        $team = @($w.Teams | Where-Object { $_.Id -eq $id })[0]
+        for ($i = 1; $i -le $team.Members; $i++) { [pscustomobject]@{ systemuserid = $(if ($i -eq 1 -and $team.Caller) { 'the-caller' } else { "member-$i" }) } }
     }
     else { throw "FAKE: unexpected GET $p" }
     $rows = @($rows)

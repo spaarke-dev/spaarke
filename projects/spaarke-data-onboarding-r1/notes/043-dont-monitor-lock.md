@@ -23,6 +23,7 @@ The refusal of generic writes and mappings came with task 041. This task adds th
 ## Rules of the team check
 
 - The team is configured by its id (`MonitoringAdmin:TeamId`). A name and a business unit may stand beside the id and narrow it; without the id they are refused.
+- It is never the batch approver team: the same id refuses everyone.
 - It is one non-default owner team in the customer's business-unit subtree: `ConfiguredOwnerTeam.ResolveInCustomerUnitAsync`, as for the batch approver team.
 - Membership is read on every call, app-only, direct members only. No cache.
 - Anything that cannot be told is a refusal. Only the caller's own cancellation is thrown.
@@ -53,7 +54,9 @@ Settings: the approver team's settings are declared in the deployment guide only
 
 ## Known limit
 
-Dataverse can make the caller a member of a team at its create. The script changes no membership, so it then ends with exit 1 and says so. The order in the guide holds in any case: create, the owner sets the membership, then the setting.
+- Dataverse makes the caller a member of a team at its create. The script changes no membership: `-Apply` then ends with exit 1, and every mode names that account's membership (no name, no id) while it lasts. The order in the guide holds in any case: create, the owner sets the membership, then the setting.
+- A wrong owner team in the customer's subtree is told apart only by the optional name. The batch approver team is always refused.
+- `-Verify` checks the team, not whether the unit is in the customer's subtree; the BFF refuses such a team.
 
 ## Seeding proofs
 
@@ -61,7 +64,7 @@ Each rule was broken once and restored; the named tests failed.
 
 | Broken | Failed tests |
 |---|---|
-| `MonitoringAdministratorsTests` (34 tests) | |
+| `MonitoringAdministratorsTests` (35 tests) | |
 | Empty user id not refused | 1 |
 | Id not required | 4 |
 | Customer unit not asked | 4 |
@@ -77,7 +80,7 @@ Each rule was broken once and restored; the named tests failed.
 | Malformed unit setting ignored | 1 |
 | Membership read without the user | 4 |
 | Start-up accepts a team without its id | 2 |
-| `Setup-MonitoringAdministratorsTeam.Tests.ps1` (25 tests) | |
+| `Setup-MonitoringAdministratorsTeam.Tests.ps1` (26 tests) | |
 | The dry run writes | 1 |
 | Missing, duplicated, wrong type, default team not a problem | 1, 2, 4, 2 |
 | `-Apply` ignores a team that is there | 7 |
