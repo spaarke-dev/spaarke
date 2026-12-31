@@ -4160,3 +4160,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: dev build 123 = 74fdbe80a65c3051b88825fb4e48b74a5523050f live since 10:49:00Z; watch until 11:19Z.
 - 2026-12-31: PR 5094 (414 c2a) landed as cfea77076ea200f59c174c96c9a9cccbb3e0aefe (checked).
 - 2026-12-31: dev build 124 = cfea77076ea200f59c174c96c9a9cccbb3e0aefe AGREED (server only; way back server 123 alone, nothing to count).
+- 2026-12-31: PR 5100 (IP: after a conflict on a sent write the stored record decides the answer, #4980) AGREED at 501c2fb416892487242de5ccc546bac9251fb8e0, once its run is complete and clean. #5101 before the reinstatement route is switched on anywhere.
