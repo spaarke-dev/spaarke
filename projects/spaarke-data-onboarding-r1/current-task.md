@@ -7,9 +7,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #5077 (e73c2d24c4, slice 4 of 042; task 042 done, uac-r2 and the Release coordinator told) |
+| **Branch** | `work/spaarke-data-onboarding-r1`. Part A of 041 is merged (PR #5090, 9acc154676). The record-share check of `-Verify` is a small PR of its own, full SHA to uac-r2. |
 | **Active** | Task 012 amendment plus 041 (Don't Monitor flag, Baselined). Plan and agreed rules: `notes/041-signals-baseline.md` (it overrules the two POMLs). Private rulings: shared notes `uac-r2-onboarding-041-dontmonitor-2026-12-31-PRIVATE.md`. Three PRs: A scripts plus write refusal, B export after the dev apply, C BFF reader. The PC is under load: few heavy test runs. |
-| **Next action** | Part A is built by an agent in this working tree (uncommitted): take its report, read the diff, merge master (e73c2d24c4 or later), one Opus pass (`adversarial-reviewer`), complete run, PR, uac-r2 AGREE at the full SHA, merge. Then the read-only dry run on dev, through uac-r2 to the owner, table by table; prove one ordinary create gets the default No. Name part C's build to the Release coordinator before it merges. Later: 043; storage-account rights per environment before the first approval, result to uac-r2. |
+| **Next action** | 1. PR for the share check (no BFF code). 2. Fresh dry run on the merged script, then ONE request to uac-r2: tables, three profiles, five memberships by hand, option Baselined; uac-r2 asks the owner; not during a build. After the apply: `-Verify` exits 0, one ordinary create proves the default No. 3. Part B: export (merge order with ebilling-r1, after #3859). 4. Part C; name its build to the Release coordinator before it merges. Later: 043; storage-account rights per environment before the first approval, result to uac-r2. |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
 | **Uncommitted** | See `git status`. |
@@ -25,7 +25,7 @@
 
 ## State
 
-- **Last complete run, at 51b16fb1d7 (042 slice 1):** ArchTests 5345, BFF 95491 (32 load time-outs, pass alone; #5026 filed for one flaky test), job 2610 (76 skipped), Spe 431, BFF integration 428, control plane 5656. **DEV:** build 114 (cd08965c20) has #4972. Tell the Release coordinator before the first match confirmation on DEV.
+- **Last complete run, at 2c309e7ec1 (041 part A):** ArchTests 5579, BFF 97944 (6 load time-outs, pass alone), job 2652 (84 skipped, no Azurite), Spe 431, BFF integration 428, control plane 5665. **DEV:** build 114 (cd08965c20) has #4972. Tell the Release coordinator before the first match confirmation on DEV.
 - **Migration role on DEV:** the plan has one privilege more than the role (dry run 2026-12-29). The step needs the owner's yes through uac-r2, asked when needed, with a fresh dry run and the hash of `config/onboarding-migration-role.json`.
 - **For 037 (uac-r2, 2026-12-30):** both environment checks again just before the first write, refused on anything but "passed"; the limits of the automations' fingerprint go back to uac-r2 with the slice that does the first write; each later pass (037, 061, 062) is a line in `LoadWriters` with a proof of its sends.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.
@@ -36,7 +36,7 @@
 - **Slice 4f:** send uac-r2 the email-document shape first; `DocumentLinkFields` must gain the two IP links; the IP tables' batch lookup is `sprk_importbatchid`, elsewhere `sprk_importbatch`. Judge every `not-a-consumer` line that names slice 4f again (`IpWizardRunCompletionJobHandler`, `OdpPollerJob`: it watches rights by office and type, so migrated ones too).
 - **Schema in an environment:** nothing may rely on the new columns until SpaarkeMaster 1.6.0.0 is imported there (release owner: provisioning-r1).
 - **SpaarkeMaster after 1.6.0.0:** 049's export (`sprk_loadedby` and the rest are not in the source yet) and Restrict on delete go into ONE later version, so a stamp needs one import (provisioning-r1, 2026-12-26). No customer batch is loaded before that version is imported.
-- **Being built:** 012's Don't Monitor section (part A of 041).
+- **Script issue #5087:** two older points in the same schema scripts.
 - **Owner's go still needed for:** 049's live step (after 042 and 031 on DEV), 047 what-if and deploy, the roles of 021, the app role `Onboarding.OwnerAnswers`, every further DEV change.
 - Pester runs in pwsh with 3.4.0. ArchTests take turns on this PC.
 
@@ -51,7 +51,6 @@
 
 ## Follow-ups to report
 - #4266 (filed): the duplicate-id create fault is logged as Error.
-- scripts/README.md (in PR #3963) still says eight landing tables.
 - The 062 resync must cover the batch's projects, contacts and invoices too.
 - The InvoiceAttachmentClassification producer (intake task 042) must not queue batch rows.
 - The ADR-002 PR #4312 cites the contract note, which arrives with this branch.
