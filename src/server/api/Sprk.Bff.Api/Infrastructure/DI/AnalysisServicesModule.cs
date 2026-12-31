@@ -562,6 +562,17 @@ public static class AnalysisServicesModule
             cleanupSignal: sp.GetService<Sprk.Bff.Api.Services.Ai.Chat.ISessionFilesCleanupSignal>(),
             durableFileStore: sp.GetService<Sprk.Bff.Api.Services.Ai.Sessions.SessionFileBlobStore>()));
 
+        // The prompt check of session-file text. Unconditional, like ChatSessionManager and the upload endpoint that use it.
+        // The parts that depend on a feature gate are optional.
+        services.AddScoped(sp => new Sprk.Bff.Api.Services.Ai.Sessions.SessionFileTextCheck(
+            configuration: sp.GetRequiredService<IConfiguration>(),
+            shield: sp.GetService<Sprk.Bff.Api.Services.Ai.Safety.IPromptShieldService>(),
+            sessionManager: sp.GetRequiredService<ChatSessionManager>(),
+            rehydration: sp.GetService<Sprk.Bff.Api.Services.Ai.Sessions.SessionFileRehydrationService>(),
+            indexingPipeline: sp.GetService<Sprk.Bff.Api.Services.Ai.RagIndexingPipeline>(),
+            cache: sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(),
+            logger: sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sprk.Bff.Api.Services.Ai.Sessions.SessionFileTextCheck>>()));
+
         // B5 — ChatHistoryManager (deps: ChatSessionManager + IChatDataverseRepository + ILogger — all unconditional).
         services.AddScoped<ChatHistoryManager>();
 

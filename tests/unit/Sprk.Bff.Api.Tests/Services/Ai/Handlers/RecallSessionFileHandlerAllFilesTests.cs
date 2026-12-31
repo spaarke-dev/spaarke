@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Mocks;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 using static Sprk.Bff.Api.Services.Ai.Handlers.RecallSessionFileHandler;
 
@@ -606,7 +607,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
             { OwnerOid = TestSessionOwner.Oid });
 
         return new RecallSessionFileHandler(
-            _index.Service, sessions.Object, TimeProvider.System, _log, null, _tracker.Object, _rehydration);
+            _index.Service, sessions.Object, FakeFileCheck.Off(), TimeProvider.System, _log, null, _tracker.Object, _rehydration);
     }
 
     private static SessionFileRehydrationService RehydrationWithoutDurableCopies() => new(

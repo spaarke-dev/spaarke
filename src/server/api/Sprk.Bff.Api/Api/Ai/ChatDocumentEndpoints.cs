@@ -156,9 +156,6 @@ public static class ChatDocumentEndpoints
     private static string DocCacheId(string sessionId, string documentId)
         => SessionUploadCacheKeys.CacheId(sessionId, documentId);
 
-    private static string ContentHashOf(string extractedText)
-        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(extractedText)));
-
     /// <summary>The entry of this stored document that holds this text.</summary>
     private static ChatSessionFile? FindSameContent(
         IEnumerable<ChatSessionFile>? files, string sourceDocumentId, string contentHash)
@@ -359,6 +356,7 @@ public static class ChatDocumentEndpoints
         ChatSessionManager sessionManager,
         IContextEventEmitter contextEventEmitter,
         SessionFileBlobStore durableFileStore,
+        SessionFileTextCheck textCheck,
         ILoggerFactory loggerFactory)
     {
         var logger = loggerFactory.CreateLogger("Sprk.Bff.Api.Api.Ai.ChatDocumentEndpoints");
@@ -637,13 +635,20 @@ public static class ChatDocumentEndpoints
 
         // 8b. A stored document that is in the session with the same text keeps that entry's id. Everything below is
         // written again under it, since caches, durable copy and search chunks expire. Settled before the first write.
-        var contentHash = ContentHashOf(extractionResult.Text);
+        var contentHash = SessionFileTextCheck.HashOf(extractionResult.Text);
         var repeated = sourceDocumentId is null ? null : FindSameContent(session.UploadedFiles, sourceDocumentId, contentHash);
         if (mayKeepAnId)
         {
             documentId = repeated?.FileId ?? documentId;
             ReportStarted();
         }
+
+        // 8c. The text is checked before it goes to any store. The same text that was checked before keeps its result. A
+        // refused text is stored nowhere; the file is, so the person can open it.
+        var textResult = repeated?.TextCheck is { } known && known.TextHash == contentHash
+            ? known
+            : await textCheck.CheckTextAsync(extractionResult.Text, httpContext.RequestAborted);
+        var isRefused = textResult is { State: SessionFileCheckState.Refused };
 
         // 9. Store extracted text in Redis with session-scoped TTL (ADR-009, NFR-06 + FR-05)
         // ADR-015: Do NOT log extracted text content — only metadata
@@ -653,14 +658,17 @@ public static class ChatDocumentEndpoints
 
         try
         {
-            await cache.SetAsync(
-                tenantId, DocTextResource, docCacheId, CacheVersion,
-                extractionResult.Text, UploadDocumentTtl, ct: httpContext.RequestAborted);
+            if (!isRefused)
+            {
+                await cache.SetAsync(
+                    tenantId, DocTextResource, docCacheId, CacheVersion,
+                    extractionResult.Text, UploadDocumentTtl, ct: httpContext.RequestAborted);
 
-            logger.LogInformation(
-                "Stored uploaded document in Redis: CacheId={CacheId}, TokenEstimate={TokenEstimate}, " +
-                "CharCount={CharCount}, TTL={TtlHours}h",
-                docCacheId, tokenEstimate, extractionResult.Text.Length, UploadDocumentTtl.TotalHours);
+                logger.LogInformation(
+                    "Stored uploaded document in Redis: CacheId={CacheId}, TokenEstimate={TokenEstimate}, " +
+                    "CharCount={CharCount}, TTL={TtlHours}h",
+                    docCacheId, tokenEstimate, extractionResult.Text.Length, UploadDocumentTtl.TotalHours);
+            }
         }
         catch (Exception ex)
         {
@@ -861,7 +869,7 @@ public static class ChatDocumentEndpoints
                 //
                 // chat-routing-redesign-r1 task 074 — indexing stopwatch for context.upload_indexed.
                 var indexingStopwatch = Stopwatch.StartNew();
-                var indexingResult = await ragIndexingPipeline.IndexSessionFileAsync(
+                var indexingResult = isRefused ? new IndexingResult() : await ragIndexingPipeline.IndexSessionFileAsync(
                     document: parsedDocument,
                     documentId: documentId,
                     tenantId: tenantId,
@@ -916,7 +924,8 @@ public static class ChatDocumentEndpoints
                     SearchDocumentIdsCsv: searchDocumentIdsCsv,
                     UploadedAt: DateTimeOffset.UtcNow)
                 {
-                    ExtractedText = extractionResult.Text,
+                    ExtractedText = isRefused ? null : extractionResult.Text,
+                    TextCheck = textResult,
                     SourceDocumentId = sourceDocumentId,
                     ContentHash = contentHash,
                 };
@@ -943,7 +952,7 @@ public static class ChatDocumentEndpoints
                 if (standing?.FileId == documentId)
                 {
                     // Written again under its own id: the entry keeps its source and what was learned about it.
-                    updatedFiles[updatedFiles.IndexOf(standing)] = standing with
+                    updatedFiles[updatedFiles.IndexOf(standing)] = SessionFileTextCheck.WithCheck(standing with
                     {
                         FileName = newFile.FileName,
                         ContentType = newFile.ContentType,
@@ -951,11 +960,16 @@ public static class ChatDocumentEndpoints
                         SearchDocumentIdsCsv = newFile.SearchDocumentIdsCsv,
                         UploadedAt = newFile.UploadedAt,
                         ExtractedText = newFile.ExtractedText,
-                    };
+                    }, textResult);
                 }
                 else if (standing is not null)
                 {
                     // Listed under another id: that entry stands, this copy is not listed.
+                    if (standing.ContentHash == contentHash)
+                    {
+                        updatedFiles[updatedFiles.IndexOf(standing)] = SessionFileTextCheck.WithCheck(standing, textResult);
+                    }
+
                     unlistedFileId = documentId;
                 }
                 else if (older is not null)
@@ -1017,6 +1031,13 @@ public static class ChatDocumentEndpoints
                         tenantId, sessionId, unlistedFileId,
                         justWrittenChunkCount: unlistedFileId == documentId ? sentChunkCount : 0,
                         ragIndexingPipeline, logger);
+                }
+
+                if (updatedFiles.Find(f => f.FileId == listedFileId) is { IsRefused: true })
+                {
+                    await textCheck.RemoveTextCopiesAsync(
+                        tenantId, sessionId, listedFileId,
+                        standing is null ? 0 : SessionFileTextCheck.PassageCount(standing));
                 }
 
                 logger.LogInformation(

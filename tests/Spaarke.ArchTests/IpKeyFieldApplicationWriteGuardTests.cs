@@ -25,7 +25,7 @@ public class IpKeyFieldApplicationWriteGuardTests
     [
         "sprk_applicationnumber", "sprk_applicationnumbernorm", "sprk_entitysize", "sprk_familyid", "sprk_filingdate", "sprk_filingtypeid", "sprk_identitydiscriminator",
         "sprk_identitynumbernorm", "sprk_internationalnumber", "sprk_internationalnumbernorm", "sprk_iptype", "sprk_keychangebyid", "sprk_kindofmark", "sprk_markform",
-        "sprk_officeid", "sprk_parentrightid", "sprk_regardingipfamily", "sprk_register",
+        "sprk_officeid", "sprk_parentrightid", "sprk_priorityclaim", "sprk_regardingipfamily", "sprk_register",
     ];
 
     /// <summary>The columns of the set that may be field-secured.</summary>

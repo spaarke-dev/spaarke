@@ -136,19 +136,22 @@ internal static partial class RecordTableRules
                 // The two base dates are the right's own (the filing date possibly its parent's, IpInternationalFilingDateRule), and so are its filing
                 // type, its parent and its family: never filled by a mapping rule. A create by a person or the family wizard still takes them.
                 .. IpBaseDateRule.BaseDateColumns, IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn,
+                // The priority claim is what a person or an import states about the right: a mapping rule never states it.
+                IpKeyFieldChange.PriorityClaimColumn,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
             // change only through the typed key-field change. The create takes them all but the closed reason (writer-only, above).
             // B4 (owner rule 2026-12-17, uac-r2 option (b)): the two base dates (IpBaseDateRule) change only through the typed base-date
             // change (IpBaseDateChange), which refuses clearing the date an active right's filing type needs; the create takes them.
+            // The priority claim is a key detail no rule reads: the create takes it, and it changes only through the typed key-field change.
             FixedAfterCreateColumns = Columns(
             [
                 IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn,
                 IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn, .. IpIdentity.DerivedColumns,
                 IpFamilyInvariant.FamilyColumn, familyStamp, .. rightAccessColumns,
                 IpClassificationRules.StageColumn, IpStatusRules.ClosedReasonColumn, IpClassificationRules.ParentColumn,
-                .. IpClassificationRules.FactColumns.Values, .. IpBaseDateRule.BaseDateColumns,
+                .. IpClassificationRules.FactColumns.Values, .. IpBaseDateRule.BaseDateColumns, IpKeyFieldChange.PriorityClaimColumn,
             ]),
             // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the filing date of a right that
             // takes it from its parent (IpInternationalFilingDateRule; the parent was checked before it), then the create-only base-date

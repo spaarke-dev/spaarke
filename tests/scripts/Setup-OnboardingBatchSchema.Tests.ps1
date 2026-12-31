@@ -670,7 +670,7 @@ Describe 'other projects'' values on sprk_storedfilepurpose' {
     }
 }
 
-# Section F (task 041): option 100000005 "Baselined" on the local choice sprk_signal.sprk_resolutiontype.
+# Section F (task 041): option 100000005 "Closed - before monitoring" on the local choice sprk_signal.sprk_resolutiontype.
 Describe 'section F: the Baselined resolution (-IncludeSignalBaselinedValue)' {
     $five = '100000000=Acted', '100000001=Dismissed', '100000002=Condition Cleared', '100000003=Superseded', '100000004=Policy Retired'
     function Get-Resolutions($r) { return @([regex]::Matches($r.Text, 'RUNNER-RESOLUTION: (.*)') | ForEach-Object { $_.Groups[1].Value.Trim() }) }
@@ -689,7 +689,7 @@ Describe 'section F: the Baselined resolution (-IncludeSignalBaselinedValue)' {
         $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -DryRun
         $r.Exit | Should Be '0'
         $r.Writes | Should Be '0'
-        $r.Text | Should Match "WOULD INSERT option 100000005 'Baselined' on sprk_signal\.sprk_resolutiontype"
+        $r.Text | Should Match "WOULD INSERT option 100000005 'Closed - before monitoring' on sprk_signal\.sprk_resolutiontype"
     }
     It 'the first run inserts the option, keeps the five others and publishes sprk_signal; the second only publishes sprk_signal again' {
         $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -Runs 2
@@ -699,19 +699,20 @@ Describe 'section F: the Baselined resolution (-IncludeSignalBaselinedValue)' {
         Get-RunWrites $r 2 | Should Be '1'
         Get-RunPublished $r 1 | Should Be 'sprk_importbatch,sprk_processingjob,sprk_decisionrecord,sprk_signal'
         Get-RunPublished $r 2 | Should Be 'sprk_signal'
-        $r.RunText[1] | Should Match "INSERTED option 100000005 'Baselined' on sprk_signal\.sprk_resolutiontype"
+        $r.RunText[1] | Should Match "INSERTED option 100000005 'Closed - before monitoring' on sprk_signal\.sprk_resolutiontype"
+        $r.RunText[1] | Should Match 'RUNNER-OPTIONDESCRIPTION: No one decided\. This was already so when monitoring started\.'
         $r.RunText[1] | Should Match 'customizations published \(.*sprk_signal\)'
         $r.RunText[2] | Should Match 'Nothing to create or change'
-        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Baselined') -join ',')
+        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Closed - before monitoring') -join ',')
     }
     It 'a second run publishes the option when the first stopped after the insert' {
         $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'PublishStops' -Runs 2
         Get-RunExit $r 1 | Should Be '1'
         Get-RunPublished $r 1 | Should Be ''
         Get-RunExit $r 2 | Should Be '0'
-        $r.RunText[2] | Should Match "skipped  option 100000005 'Baselined' \(present\)"
+        $r.RunText[2] | Should Match "skipped  option 100000005 'Closed - before monitoring' \(present\)"
         Get-RunPublished $r 2 | Should Be 'sprk_signal'
-        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Baselined') -join ',')
+        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Closed - before monitoring') -join ',')
     }
     It 'a dry run and -VerifyOnly publish nothing, also when the option is there; without the switch a complete world is not published' {
         foreach ($r in (Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'Present' -DryRun),
@@ -723,7 +724,7 @@ Describe 'section F: the Baselined resolution (-IncludeSignalBaselinedValue)' {
     }
     foreach ($case in @(
             @{ World = 'Taken'; Text = "value 100000005 is already taken by 'Archived'" }
-            @{ World = 'Elsewhere'; Text = "already has the label 'Baselined' at value 100000006" }
+            @{ World = 'Elsewhere'; Text = "already has the label 'Closed - before monitoring' at value 100000006" }
             @{ World = 'Global'; Text = 'sprk_signal\.sprk_resolutiontype is a global choice' }
             @{ World = 'Missing'; Text = 'sprk_signal\.sprk_resolutiontype could not be read as a choice' }
         )) {

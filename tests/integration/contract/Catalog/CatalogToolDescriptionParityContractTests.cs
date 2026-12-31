@@ -371,11 +371,28 @@ public class CatalogToolDescriptionParityContractTests
             .FirstOrDefault();
         if (leafCtor is not null)
         {
-            var args = leafCtor.GetParameters().Select(p => CreateStub(p.ParameterType)).ToArray();
+            var args = leafCtor.GetParameters().Select(CreateStubOrNull).ToArray();
             return leafCtor.Invoke(args);
         }
 
         return System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(serviceType);
+    }
+
+    /// <summary>
+    /// A stub for a parameter of a concrete dependency. One that is declared nullable and cannot be stubbed gets null, which its
+    /// constructor accepts by contract; for a required one the failure stands.
+    /// </summary>
+    private static object? CreateStubOrNull(System.Reflection.ParameterInfo parameter)
+    {
+        try
+        {
+            return CreateStub(parameter.ParameterType);
+        }
+        catch (Exception) when (new System.Reflection.NullabilityInfoContext().Create(parameter).WriteState
+            == System.Reflection.NullabilityState.Nullable)
+        {
+            return null;
+        }
     }
 
     private static bool HasMockableCtor(Type type) =>

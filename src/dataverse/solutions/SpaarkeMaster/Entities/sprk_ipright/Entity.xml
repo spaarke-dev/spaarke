@@ -2631,6 +2631,67 @@
             <Description description="The procedural parent: the one hierarchical self-relationship (PCT to national phase, EP to validation). Every other relation goes in sprk_iprightlink." languagecode="1033" />
           </Descriptions>
         </attribute>
+        <attribute PhysicalName="sprk_PriorityClaim">
+          <Type>picklist</Type>
+          <Name>sprk_priorityclaim</Name>
+          <LogicalName>sprk_priorityclaim</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <DisplayMask>ValidForAdvancedFind|ValidForForm|ValidForGrid</DisplayMask>
+          <ImeMode>auto</ImeMode>
+          <ValidForUpdateApi>1</ValidForUpdateApi>
+          <ValidForReadApi>1</ValidForReadApi>
+          <ValidForCreateApi>1</ValidForCreateApi>
+          <IsCustomField>1</IsCustomField>
+          <IsAuditEnabled>1</IsAuditEnabled>
+          <IsSecured>0</IsSecured>
+          <IntroducedVersion>1.6.0.0</IntroducedVersion>
+          <IsCustomizable>1</IsCustomizable>
+          <IsRenameable>1</IsRenameable>
+          <CanModifySearchSettings>1</CanModifySearchSettings>
+          <CanModifyRequirementLevelSettings>1</CanModifyRequirementLevelSettings>
+          <CanModifyAdditionalSettings>1</CanModifyAdditionalSettings>
+          <SourceType>0</SourceType>
+          <IsGlobalFilterEnabled>0</IsGlobalFilterEnabled>
+          <IsSortableEnabled>0</IsSortableEnabled>
+          <CanModifyGlobalFilterSettings>1</CanModifyGlobalFilterSettings>
+          <CanModifyIsSortableSettings>1</CanModifyIsSortableSettings>
+          <IsDataSourceSecret>0</IsDataSourceSecret>
+          <AutoNumberFormat></AutoNumberFormat>
+          <IsSearchable>0</IsSearchable>
+          <IsFilterable>0</IsFilterable>
+          <IsRetrievable>0</IsRetrievable>
+          <IsLocalizable>0</IsLocalizable>
+          <AppDefaultValue>-1</AppDefaultValue>
+          <optionset Name="sprk_ipright_sprk_priorityclaim">
+            <OptionSetType>picklist</OptionSetType>
+            <IntroducedVersion>1.6.0.0</IntroducedVersion>
+            <IsCustomizable>1</IsCustomizable>
+            <displaynames>
+              <displayname description="Priority Claim" languagecode="1033" />
+            </displaynames>
+            <Descriptions>
+              <Description description="Whether the right claims an earlier filing date (priority or benefit). Empty means not known. Set on create or import, then changed through the key details." languagecode="1033" />
+            </Descriptions>
+            <options>
+              <option value="100000000" ExternalValue="" IsHidden="0">
+                <labels>
+                  <label description="Priority claimed" languagecode="1033" />
+                </labels>
+              </option>
+              <option value="100000001" ExternalValue="" IsHidden="0">
+                <labels>
+                  <label description="No priority claimed" languagecode="1033" />
+                </labels>
+              </option>
+            </options>
+          </optionset>
+          <displaynames>
+            <displayname description="Priority Claim" languagecode="1033" />
+          </displaynames>
+          <Descriptions>
+            <Description description="Whether the right claims an earlier filing date (priority or benefit). Empty means not known. Set on create or import, then changed through the key details." languagecode="1033" />
+          </Descriptions>
+        </attribute>
         <attribute PhysicalName="sprk_PublicationDate">
           <Type>datetime</Type>
           <Name>sprk_publicationdate</Name>

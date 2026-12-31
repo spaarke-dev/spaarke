@@ -66,6 +66,14 @@ public class StoredUploadedFile
     [JsonPropertyName("contentHash")]
     public string? ContentHash { get; set; }
 
+    /// <summary>Mirrors <c>ChatSessionFile.TextCheck</c>: the hash of the text that was checked.</summary>
+    [JsonPropertyName("textCheckHash")]
+    public string? TextCheckHash { get; set; }
+
+    /// <summary>Mirrors <c>ChatSessionFile.TextCheck</c>: the name of the <c>SessionFileCheckState</c>.</summary>
+    [JsonPropertyName("textCheckState")]
+    public string? TextCheckState { get; set; }
+
     // -------------------------------------------------------------------------
     // 8 chat-routing-redesign-r1 enrichment fields (additive — all nullable / default-init)
     // -------------------------------------------------------------------------
