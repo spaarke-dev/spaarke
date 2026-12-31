@@ -4209,3 +4209,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31, PR 5124: AGREE at 05521ce73412b92c650dcc3174b3de46e49a7a1e (merge with green checks and three complete ArchTests parts). Routes PR: shape for the document session of a Compose tool call agreed with conditions by message.
 - 2026-12-31, PR 5126 (summarize and gate routes) read whole at b13a466040015d5244b38e76d51b21d54cec03fc: routes and guard accepted, one fix on the document session asked by message, no AGREE yet.
 - 2026-12-31, rules 405m M1: AGREE at 39404d931e413d01fd9ae97d2159e077437bcbdc (read whole); conditions by message.
+- 2026-12-31, PR 5127 (rules 414c c2c): AGREE at 22fe7e4bf6bea4cc7691d8f56a2d1e53bee7edf6, valid once all checks and three complete ArchTests parts are green on it. The PR that connects the job: two passes; identity, role, field security and first run each need the owner's go.
+- 2026-12-31, PR 5120 landed e2a60d2f2c6b4b82ff01d311fce0ce4f82015630, tree checked.
