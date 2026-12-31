@@ -726,7 +726,7 @@ public class SecureChildOwnershipTests
         var (entities, created) = CapturingCreates();
         return (new TaskActionCore(
             entities, CoreAncestorResolverFixtures.Inert(), ownership,
-            IdentityNormalizationFixtures.NoLinkedContact(), Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(), NullLogger.Instance), created);
+            IdentityNormalizationFixtures.NoLinkedContact(), Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(), NullLogger.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp), created);
     }
 
     private static (ThreadResolver Resolver, List<Entity> Created) Threads(IRecordOwnershipResolver ownership)

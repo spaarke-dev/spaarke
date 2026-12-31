@@ -867,7 +867,8 @@ public sealed class CoreAncestorRestamper
         if (!root.Succeeded)
         {
             throw new CoreAncestorStampUnderivableException(
-                $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind,
+                $"the root of its {decision.Source.Intermediate} could not be derived ({root.Fault?.GetType().Name ?? root.RefusalKind.ToString()})",
+                root.IsPermanent, root.RefusalKind,
                 root.Fault);
         }
 
