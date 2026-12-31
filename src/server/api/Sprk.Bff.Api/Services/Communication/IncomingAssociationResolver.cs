@@ -929,8 +929,8 @@ public sealed class IncomingAssociationResolver
         // rule (CoreAncestorResolver.ClassifyStampSource, rule 5) reads the lone intermediate as what the row is filed
         // under and the root as its COPY, which the restamper and the reconciliation job would then overwrite or clear.
         // So such an intermediate is not written: the engine's explicit root stands, and the intermediate stays a review
-        // candidate (provenance, Written = false). Only reachable when an operator widens CoreWritableEntities to an
-        // intermediate (the shipped set writes roots only).
+        // candidate (provenance, Written = false). Reachable when CoreWritableEntities holds an
+        // intermediate; the shipped set holds one, sprk_ipright.
         var withheld = WithholdIntermediateTheRowCannotPlace(fields);
         var provenance = withheld is { } w
             ? decision.Provenance with

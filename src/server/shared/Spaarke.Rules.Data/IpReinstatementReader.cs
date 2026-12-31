@@ -128,23 +128,30 @@ internal sealed class IpReinstatementReader
     /// <summary>The identities the trust check compares with, for one read or one batch of reads (<see cref="ReadAsync"/>).</summary>
     internal ApplicationRecordIdentities NewIdentities() => new(_entities, _writerIdentity, _bffApplicationIds);
 
+    /// <summary>The choice of <see cref="ReadAsync"/> that leaves no right out: every right's records are checked. It says nothing about the
+    /// trust in a record, which is judged as always.</summary>
+    internal static Task<IReadOnlyList<Guid>> EveryRecord(IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> recordsOf) =>
+        Task.FromResult<IReadOnlyList<Guid>>(recordsOf.Keys.ToList());
+
     /// <summary>The lasting reinstatement of each of <paramref name="rightIds"/>, from one query. Every right asked for has an answer, but see <paramref name="mayCheck"/>. Throws only for the
     /// caller's own cancellation, and what <paramref name="mayCheck"/> throws.</summary>
     /// <param name="identities">From <see cref="NewIdentities"/>; a batch passes one to all its reads.</param>
-    /// <param name="mayCheck">For a read for a person: given each right's candidate records, the rights whose records may be checked. No record of another
-    /// right is checked, and that right has no answer. It is not asked when the records could not be read. Null: every right's records are checked.</param>
+    /// <param name="mayCheck">Given each right's candidate records, the rights whose records may be checked. No record of another right is checked, and that
+    /// right has no answer. It is not asked when the records could not be read. This library asks nothing for a person: a read for one passes the BFF's
+    /// answer to that question, and a read that leaves no right out says so with <see cref="EveryRecord"/>.</param>
     internal async Task<IReadOnlyDictionary<Guid, IpLastingReinstatement>> ReadAsync(
-        IReadOnlyCollection<Guid> rightIds, ApplicationRecordIdentities identities, CancellationToken ct,
-        Func<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>, Task<IReadOnlyList<Guid>>>? mayCheck = null)
+        IReadOnlyCollection<Guid> rightIds, ApplicationRecordIdentities identities,
+        Func<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>, Task<IReadOnlyList<Guid>>> mayCheck, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(rightIds);
         ArgumentNullException.ThrowIfNull(identities);
+        ArgumentNullException.ThrowIfNull(mayCheck);
         var rights = rightIds.Distinct().ToList();
         var answers = new Dictionary<Guid, IpLastingReinstatement>();
         var rows = await RowsAsync(rights, identities, ct).ConfigureAwait(false);
         var candidates = rights.ToDictionary(right => right, right => (rows ?? [])
             .Where(r => r.GetAttributeValue<EntityReference>(IpReinstatementRecord.RightColumn)?.Id == right && IpReinstatementRecord.IsCandidate(r)).ToList());
-        if (mayCheck is not null && rows is not null)
+        if (rows is not null)
         {
             var allowed = await mayCheck(candidates.ToDictionary(c => c.Key, c => (IReadOnlyList<Guid>)c.Value.Select(r => r.Id).ToList())).ConfigureAwait(false);
             rights = rights.Where(allowed.Contains).ToList();
