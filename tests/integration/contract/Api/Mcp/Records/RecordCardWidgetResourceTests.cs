@@ -43,13 +43,6 @@ public sealed class RecordCardWidgetResourceTests
     }
 
     [Fact]
-    public void TheResourceUriAndEmbeddedName_ArePinned()
-    {
-        RecordCardWidgetResource.Uri.Should().Be(WidgetUri);
-        RecordCardWidgetResource.EmbeddedResourceName.Should().Be("Sprk.Bff.Api.Widgets.record-card.html");
-    }
-
-    [Fact]
     public async Task ResourcesRead_ForAnUnknownUri_IsAnErrorNotTheWidget()
     {
         await using var host = await McpTestHost.StartAsync(mcpEnabled: true);

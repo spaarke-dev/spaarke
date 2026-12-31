@@ -1,6 +1,6 @@
 # Matters and Projects in Microsoft 365 Copilot: User Guide
 
-> **Last Updated**: December 28, 2026
+> **Last Updated**: December 30, 2026
 > **Purpose**: How to create, view and update matters and projects with Spaarke for Microsoft 365 Copilot.
 > **Audience**: Legal staff who use Copilot Chat or Cowork
 
@@ -27,9 +27,10 @@ Copilot may ask for your permission before it uses Spaarke. Choose **Allow once*
 | | Copilot Chat | Cowork |
 |---|---|---|
 | Works from what you type | Yes | Yes |
-| Reads attached files into the form | No | Yes |
+| Reads attached files into the form | Copilot may read the file and pass on what it found | Yes, Spaarke reads the file |
+| Saves attached files to the record | No | Yes |
 
-To fill the form from a document, use Cowork.
+To create or change a record from a document and keep the document with it, use Cowork.
 
 ## View a matter or project
 
