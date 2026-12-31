@@ -47,9 +47,10 @@ public class IpFamilyStampTests
     };
 
     /// <summary>A world whose tables have the IP columns (task 015's regarding lookups; task 012's IP tables).</summary>
-    private static StampWorld World()
+    /// <param name="seam">Wraps the world's Dataverse (a counting seam); none by default.</param>
+    internal static StampWorld World(Func<Spaarke.Dataverse.IGenericEntityService, Spaarke.Dataverse.IGenericEntityService>? seam = null)
     {
-        var world = new StampWorld()
+        var world = new StampWorld(seam: seam)
             .WithColumn(RightTable, "sprk_familyid").WithColumn(RightTable, Stamp).WithColumn(RightTable, "sprk_parentrightid")
             .WithColumn("sprk_iprightlink", "sprk_fromrightid").WithColumn("sprk_iprightlink", "sprk_torightid")
             .WithColumn("sprk_iprightlink", Stamp);

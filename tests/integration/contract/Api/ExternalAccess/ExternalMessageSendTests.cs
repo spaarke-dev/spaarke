@@ -24,6 +24,7 @@ using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.ExternalAccess;
@@ -186,7 +187,55 @@ public class ExternalMessageSendTests
             _ownership,
             Mock.Of<ILogger<CommunicationService>>(),
             _threads.Object,
-            arrivedProducer: _arrived);
+            arrivedProducer: _arrived,
+            restamp: _restamp);
+    }
+
+    /// <summary>#4948: set by the tests of the step after the post's create.</summary>
+    private Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? _restamp;
+
+    [Fact]
+    public async Task APost_RunsTheAfterCreateStepOnce_BeforeItsThreadStep()
+    {
+        // The row as filed under an invoice of the project; the invoice names another project once the post is created.
+        var (project, invoice, newProject, posted) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var world = new StampWorld().Row("sprk_invoice", invoice, [("sprk_project", "sprk_project", newProject)]);
+        _restamp = world.AfterWriteRestamp;
+        _entities.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) =>
+            {
+                e["sprk_regardinginvoice"] = new EntityReference("sprk_invoice", invoice);
+                e["sprk_regardingrecordid"] = invoice.ToString("D");
+                e.Attributes.Remove("sprk_regardingrecordtype");
+                world.Store(e, posted);
+            })
+            .ReturnsAsync(posted);
+        Guid? atTheThreadStep = null;
+        _threads.Setup(t => t.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback(() => atTheThreadStep = world.Lookup("sprk_communication", posted, "sprk_regardingproject"))
+            .ReturnsAsync(ThreadAssignment.NoGrant(_threadId));
+
+        Created(await Post("projects", project, Ciam(project)));
+
+        atTheThreadStep.Should().Be(newProject);
+        world.Patches.Should().ContainSingle();
+        AfterCreateSteps.BesidesTheStamp(world.RowOf("sprk_communication", posted))
+            .Should().BeEquivalentTo(AfterCreateSteps.BesidesTheStamp(world.Created.Single()));
+    }
+
+    [Theory]
+    [InlineData(AfterCreateSteps.Throws)]
+    [InlineData(AfterCreateSteps.Fails)]
+    [InlineData(AfterCreateSteps.DoesNotEnd)]
+    public async Task APost_WhoseAfterCreateStepDoesNotFinish_IsAnsweredAsCreated(string state)
+    {
+        var project = Guid.NewGuid();
+        _restamp = AfterCreateSteps.Of(state);
+
+        Created(await Post("projects", project, Ciam(project)));
+
+        _created.Should().ContainSingle();
+        _threads.Verify(t => t.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     /// <summary>#4644: set by the tests that follow the post into the shared "message arrived" announcement.</summary>

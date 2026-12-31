@@ -106,17 +106,65 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     /// </summary>
     internal AppOnlyDocumentWorld World { get; private set; } = new();
 
+    /// <summary>
+    /// #4948: the rows the app-only identity created in the current test, by table and id. A read of one answers the row as it was written, as
+    /// Dataverse does, so what a route reads after its own create is read (and counted) here too.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(string Table, Guid Id), DataverseEntity> CreatedRows { get; } = new();
+
+    /// <summary>
+    /// The core-ancestor resolver of this host: <see cref="CoreRecords"/> says what a seeded record belongs to, and a row created in the
+    /// current test answers from <see cref="Entities"/>, as in production, where the resolver reads through the same service.
+    /// </summary>
+    /// <param name="entities">The service a created row is read through (a counting wrapper); <see cref="Entities"/> by default.</param>
+    internal Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver CoreAncestors(IGenericEntityService? entities = null) =>
+        CoreRecords.Resolver(CreatedRows.ContainsKey, entities ?? Entities.Object);
+
+    private Guid StoreCreated(DataverseEntity sent)
+    {
+        var row = new DataverseEntity(sent.LogicalName, sent.Id == Guid.Empty ? Guid.NewGuid() : sent.Id);
+        foreach (var (column, value) in sent.Attributes) row[column] = value;
+        CreatedRows[(row.LogicalName, row.Id)] = row;
+        return row.Id;
+    }
+
+    /// <summary>The columns asked for of a created row, with its version; an empty row of the asked-for record for any other id.</summary>
+    private DataverseEntity Read(string table, Guid id, string[]? columns)
+    {
+        var read = new DataverseEntity(table, id);
+        if (!CreatedRows.TryGetValue((table, id), out var row)) return read;
+        foreach (var column in (columns ?? []).Where(row.Contains)) read[column] = row[column];
+        if (columns?.Contains("versionnumber") == true) read["versionnumber"] = 1L;
+        return read;
+    }
+
+    private Task Write(string table, Guid id, Dictionary<string, object> fields)
+    {
+        if (CreatedRows.TryGetValue((table, id), out var row))
+        {
+            foreach (var (column, value) in fields) row[column] = value is DBNull ? null : value;
+        }
+
+        return Task.CompletedTask;
+    }
+
     /// <summary>Restores every substitute to its defaults: a resolved internal caller, nothing granted, nothing visible.</summary>
     public void Reset()
     {
         Entities.Reset();
+        CreatedRows.Clear();
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
         Entities.Setup(e => e.CreateAsync(It.IsAny<DataverseEntity>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => Guid.NewGuid());
-        // Any other app-only read answers an empty row of the asked-for record (tests override the ones they assert on).
+            .ReturnsAsync((DataverseEntity row, CancellationToken _) => StoreCreated(row));
+        Entities.Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) => Write(table, id, fields));
+        Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string _, Dictionary<string, object> fields, CancellationToken _) => Write(table, id, fields));
+        // A created row answers as written; any other app-only read an empty row of the asked-for record (tests override the ones they assert on).
         Entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string logicalName, Guid id, string[] _, CancellationToken _) => new DataverseEntity(logicalName, id));
+            .ReturnsAsync((string logicalName, Guid id, string[] columns, CancellationToken _) => Read(logicalName, id, columns));
 
         Callers.Reset();
         Callers.Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
@@ -377,7 +425,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
             // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives only what CoreRecords says (nothing).
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>();
-            services.AddSingleton(CoreRecords.Resolver());
+            services.AddSingleton(CoreAncestors());
 
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
             services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
@@ -632,12 +680,18 @@ public sealed class ScriptedCoreRecords
         Fault = null;
     }
 
-    internal Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver Resolver()
+    /// <param name="isCreated">Whether a row was created in this test: it is read through <paramref name="entities"/>, not from here.</param>
+    /// <param name="entities">The app-only Dataverse service.</param>
+    internal Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver Resolver(
+        Func<(string Table, Guid Id), bool>? isCreated = null, IGenericEntityService? entities = null)
     {
         var rows = new Mock<IGenericEntityService>();
         rows.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) =>
+            .Returns(async (string table, Guid id, string[] columns, CancellationToken ct) =>
             {
+                if (entities is not null && isCreated?.Invoke((table, id)) == true)
+                    return await entities.RetrieveAsync(table, id, columns, ct);
+
                 Reads.Add(id);
                 if (Fault is not null) throw Fault;
                 var row = new DataverseEntity(table, id);
@@ -659,7 +713,11 @@ public sealed class ScriptedCoreRecords
             });
         return new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
             rows.Object,
-            CoreAncestorResolverFixtures.ProbeReturning(CoreAncestorResolverFixtures.AllRootColumns),
+            // Every root column, and the columns that say what a row of this table is filed under.
+            (table, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
+                CoreAncestorResolverFixtures.AllRootColumns.Concat(
+                    Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.StampSourceColumns.GetValueOrDefault(table)?.Select(c => c.Column) ?? []),
+                StringComparer.OrdinalIgnoreCase)),
             NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>.Instance);
     }
 }
