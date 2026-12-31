@@ -108,3 +108,4 @@ The build stops at `@lexical/react/LexicalComposer`: the page bundles the shared
 ## 2026-12-30: a PowerShell helper called `H` runs Get-History
 
 A built-in alias wins over a function of the same name, without a warning, so a hash check silently did nothing. **Next time:** give helpers a Verb-Noun name (`Get-Sha12`) and run the guard once with a wrong value first.
+- **2026-12-31:** a check whose queries fail looks like a clean check when only its headings are read (this PC's network dropped at 01:27Z, five minutes before a deploy). Next time: start with the pattern of `start119.sh` (test the network to the deploy hosts for about two minutes, and stop when a query gives no number).
