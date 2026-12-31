@@ -769,7 +769,9 @@ public class SignalClosureService
         }
     }
 
-    private static bool IsSuperseded(ExistingSignal signal, Guid currentVersionId) =>
+    /// <summary>An open Signal of another version of its policy: the next run of the policy closes it, and raises the condition again if it still
+    /// holds.</summary>
+    internal static bool IsSuperseded(ExistingSignal signal, Guid currentVersionId) =>
         signal.IsOpen && signal.PolicyVersionId is { } cited && cited != currentVersionId;
 
     private async Task<SignalClosureOutcome> CloseAsync(

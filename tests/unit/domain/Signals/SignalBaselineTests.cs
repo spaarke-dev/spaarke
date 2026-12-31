@@ -499,6 +499,28 @@ public partial class SignalReevaluationJobTests
         OpenSignals(h).Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(false, false, 1)]
+    [InlineData(false, false, 1, LiveEvents)]
+    [InlineData(false, true, 1)] // of another core record as well: one replacement, counted once
+    [InlineData(true, false, 0)]
+    public async Task Baseline_AnOpenSignalOfAnotherPolicyVersion_IsCountedAsRaising_AndLeftOpen(
+        bool currentVersion, bool otherCore, int willRaise, string liveWhen = NoLiveEvents)
+    {
+        var (h, batch, policy) = WithBatchEvent(due: null, liveWhen);
+        var version = currentVersion ? h.Sysadmin.CurrentVersionOf(EventPolicyCode) : Guid.NewGuid();
+        h.Org.SeedSignal(Key(EventPolicyCode, "sprk_event", EventId, 1), SignalWriter.SignalStatusOpen, coreId: otherCore ? OtherMatterId : null,
+            policyId: h.Sysadmin.PolicyIdOf(EventPolicyCode), versionId: version);
+
+        (await BatchPassAsync(h, policy, batch)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = willRaise });
+
+        ShouldHaveWrittenNothing(h);
+        await ReleaseAndRunAsync(h, batch);
+        h.Org.Rows.Should().HaveCount(1 + willRaise, "the next run raises what was counted");
+        OpenSignals(h).Should().Be(1);
+    }
+
     [Fact]
     public async Task Baseline_TouchesNoOtherSignalOfThePolicy()
     {

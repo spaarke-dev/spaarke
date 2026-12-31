@@ -481,7 +481,8 @@ public sealed record SignalBaselineResult(SignalBaselineOutcome Outcome, string?
 
     /// <summary>At most how many of the hits raise a Signal once the rows count: the live ones, also while a mute or a quiet window holds them back
     /// or when their core record is refused, and those that are not live but whose evidence is dated after the pass, or whose open Signal is of
-    /// another core record. The hits in <see cref="Refused"/> come on top.</summary>
+    /// another core record. A hit whose open Signal is of another version of the policy counts too, live or not: the next run replaces it. The
+    /// hits in <see cref="Refused"/> come on top; one that is not live, refused, and has evidence after the pass is in both.</summary>
     public int WillRaise { get; init; }
 
     /// <summary>Hits that are not live but that the writer refused to write a Signal for (no owner or core record, or a rule text that cannot be

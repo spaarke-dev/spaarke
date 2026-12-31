@@ -700,11 +700,16 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
             // Newer than any baseline, so it raises once its rows count, baselined or not.
             bool RaisesAnyway(SignalHit hit) => spec.Lane == SignalWriter.LaneDecide && SignalEpisodePlanner.HasEvidenceAfter(hit, now.UtcDateTime);
+            var latest = existing.GroupBy(s => s.SubjectId).ToDictionary(g => g.Key, g => g.MaxBy(s => s.Episode)!);
+            // The planner leaves these open Signals alone; the next run replaces them, as it does one of another core record (planned above).
+            var planned = live.Creates.Concat(plan.Creates).Select(c => c.Hit.SubjectId).ToHashSet();
+            var superseded = hits.Count(h => h.Core is not null && !planned.Contains(h.SubjectId)
+                && latest.TryGetValue(h.SubjectId, out var signal) && SignalClosureService.IsSuperseded(signal, spec.PolicyVersionId));
             // At most: every live hit that can raise now or after a mute or quiet window, and the hits that are not live but raise all the same.
-            var willRaise = live.Creates.Count + live.RefusedHits.Count
+            var willRaise = live.Creates.Count + live.RefusedHits.Count + superseded
                 + plan.Creates.Count(c => c.ReplacesSignalId is not null || RaisesAnyway(c.Hit));
 
-            var alreadyBaselined = existing.GroupBy(s => s.SubjectId).Select(g => g.MaxBy(s => s.Episode)!)
+            var alreadyBaselined = latest.Values
                 .Where(s => s.IsResolved && s.Resolution == SignalWriter.ResolutionBaselined).Select(s => s.SubjectId).ToHashSet();
             var creates = plan.Creates
                 .Where(c => c.ReplacesSignalId is null // an open Signal of another core record is not this pass's to close
