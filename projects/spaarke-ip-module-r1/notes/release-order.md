@@ -138,3 +138,8 @@ Notes:
 
 - **The renewal routes follow the caller's rights on the renewal rows (#4943, PR #5019).** In every environment, in this order: `Set-IpFieldSecurity.ps1 -Target IpRenewalRow -Verify` exits 0; the renewal lines of the IP roles; then the first holder of an IP role on a build with this change. Where people already hold an IP role, the renewal lines come before that build.
 - **Before `IpRulesEngineCapabilities.TakesClosedByMistake` or `TakesReinstatement` goes true:** the screens show the server's own sentences on the renewal routes, and the administrators' list speaks of renewals as well as rights (screens slice, DEF-55).
+
+## Added 2026-12-31
+
+- **First filing right of a family (#4958, PR #5089).** The count per environment runs before the choice is offered on a screen.
+- **Log category.** With #5048 (on DEV by build 120), the reinstatement reader logs under `Spaarke.Rules.Data.IpReinstatementReader`. A log filter or alert that names the old category is changed with the release.
