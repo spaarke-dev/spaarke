@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-30, 23:40Z.
+> **Last Updated**: 2026-12-31, 00:20Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5, renewal routes). Open: #5018 (038b), #5024 (after-create step, #4948), #5031 (status readers check) |
-| **Next Action** | 1. **ArchTests, one at a time, queued in the background:** #5018 (log `/tmp/d18-arch.log`), then #5024 (`/tmp/d68-arch.log`), then #5031 (`/tmp/d31-arch.log`). Each merges when its run is clean: 2. **#5018** (c57f3221a1): take-outs caught, online green, reviewers agreed; numbers to provisioning-r1, landed SHA to it and uac-r2. 3. **#5024** (now c0987ca748, master with #5022 merged in): complete run at 0f433a2ac4 (17 time-outs and the known #1404, all pass alone), touched areas 21,725/0 on the new head, online green; still the size; landed SHA with numbers to uac-r2, messaging-r4 (starts #5023), ontology-r1, rre-414, data-onboarding-r1. 4. **#5031** (a720d5bb2c): uac-r2 agreed, online green; landed SHA to uac-r2, which runs `-Verify` on DEV. 5. **DEV:** the owner's yes in THIS session for the IP owner team and its role is asked and open; after it and after the coordinator's word that the watch of build 118 passed: dry run again, tell the coordinator, `-Apply` (private notes `ip-dev-check-build-112.md`, `038b-dev-dry-runs-2026-12-30.md`), then the DEV test. 6. **Follow-up job slice** (`C:\wt\iptype`): reviewed, an implementer makes five small fixes; then complete run, PR, full SHA to uac-r2 (name the case of two open DATE rows of one right). Landed SHA also to rules-engine-r1 (it adds the job to the remarks of `IpRenewalsOptions.cs`). 7. **Rules #5048** is agreed at 6a84a2a13a; its follow-up PR (required record filter) sends its SHA before it merges |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5). Open, all agreed: #5018 (038b), #5024 (after-create step), #5050 (follow-up job for renewals) |
+| **Next Action** | 1. **Merge each PR when its complete online run on the exact head is clean** (Router, unit-test verdict, three ArchTests parts read from the logs with 0 failed and 0 skipped; both reviewers accept the online run, no local ArchTests needed; pin the merge to the head): **#5018** at 5b412e7ca4 (local ControlPlane 5,665/0, Pester 98/0; PR text still says 5,664 and "the complete run follows"; new head, numbers and SHA to provisioning-r1, SHA to uac-r2). **#5024** at 18d71059c1 (size 46.676 MB, master 46.673; SHA with numbers to uac-r2, messaging-r4 for #5023, ontology-r1, rre-414, data-onboarding-r1). **#5050** at fa4b0287bc (size 46.674 MB; SHA to uac-r2 and rules-engine-r1, which adds the job to the remarks of `IpRenewalsOptions.cs`). A conflict in `projects/` notes only: keep both sides, compare with master, merge, send uac-r2 the SHA; any other conflict goes back to the reviewers. 2. **DEV:** build 118 passed its watch, DEV is free. The owner's yes in THIS session for the IP owner team and its role is asked and open; after it: tell the coordinator, dry run again from `C:\tmp\ip038b-c57f3221a1`, `-Apply` (private notes `ip-dev-check-build-112.md`, `038b-dev-dry-runs-2026-12-30.md`), then the DEV test. 3. **Slice "caller answers"** (`C:\wt\ipcall`, `ip-r1/caller-answers`): an implementer routes five caller questions through one shared class; then one Opus review, PR, SHA to uac-r2. 4. Rules 414's follow-up PR (required record filter) sends its SHA with the IP diff before it merges. 5. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71 (without `MoveOnAsync`, done in #5050) |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,15 +19,15 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\iptype` | `ip-r1/facts-job-for-renewals` | The follow-up job also runs for the renewals setting (design: sections D and E of `ip-family-change-and-parent-loop-2026-12-29.md`) | See Next Action 4 |
-| `C:\wt\ipread` | `ip-r1/status-readers-check` (c1abb3e35b, #5031) | `-Verify` of the status target asks every enabled user; independent review done, five low findings | See Next Action 1 |
-| `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (0f433a2ac4, #5024) | A row created directly runs the after-create step (#4948); all agreements are in | See Next Action 3 |
-| `C:\wt\ipstamp` | `ip-r1/owner-team-provisioning` (c57f3221a1, #5018) | 038b, the IP owner team; dry runs on DEV done, no drift | See Next Action 2 |
+| `C:\wt\iptype` | `ip-r1/facts-job-for-renewals` (fa4b0287bc, #5050) | The follow-up job also runs for the renewals setting; reviewed and agreed | Next Action 1 |
+| `C:\wt\ipcall` | `ip-r1/caller-answers` (local) | A question about the caller without an answer is a fault, at five callers | Next Action 3 |
+| `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (18d71059c1, #5024) | A row created directly runs the after-create step (#4948); all agreements are in | Next Action 1 |
+| `C:\wt\ipstamp` | `ip-r1/owner-team-provisioning` (5b412e7ca4, #5018) | 038b, the IP owner team; all agreements are in | Next Action 1 and 2 |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
 ## Order of the next items
-0. **038b, IP owner team provisioning, rebuilt on the newest master** (the old local branch `ip-r1/task-038b` is about 4,500 commits behind; `tasks/038-ip-owner-team.poml` constraints, `notes/task-038-notes.md`). Every ordinary IP create needs the team and role it provisions, so the DEV test and the ACME cut wait for it. Asked provisioning-r1 (release with all 10 IP tables? conditions? H7c version?). Order: diff to provisioning-r1 and uac-r2, dry run on DEV, the owner's go, apply, test again. Never make the team by hand.
+0. **038b** and the DEV test: Next Action 1 and 2. Every ordinary IP create needs the team and role it provisions, so the DEV test and the ACME cut wait for it. Never make the team by hand.
 0a. Choose a family's first filing right (DEF-69, #4958). DEF-68, DEF-69 and the lock A3 come before moving a right to another family is offered anywhere. DEF-70 (#4969), DEF-71 (#4980).
 1. DEF-66 (#4925), change the decision on a renewal period: agreed by uac-r2 and rules-engine-r1 (`ip-change-renewal-decision-shape-2026-12-29.md`). May start now; its routes use the question object of DEF-67. The payment condition of 064c-4 and the contract text to rules-engine-r1 come first.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
