@@ -56,7 +56,7 @@ import {
   isComposeDraftDocument,
   buildDraftDocumentComposeSeed,
 } from "./DocumentUploadedEventStream";
-import { makeLocalAssistantMessage } from "./summarizeRouting";
+import { addSourceFileLines, makeLocalAssistantMessage } from "./summarizeRouting";
 import { isNdaReviewResult } from "./useNdaReviewAdvisoryCommentsBridge";
 import { actionFailureText } from "./actionFailureText";
 import {
@@ -215,6 +215,11 @@ export interface ConsumerChipsController {
   /** Chips are session-scoped — clear on session change. */
   resetForSession: () => void;
   /**
+   * A new upload started: the chips on show go, apart from `keep` (the chips that are not about an uploaded file), and
+   * an action already running does not put its next steps back.
+   */
+  dropForNewUpload: (keep?: ReadonlyArray<ConsumerChip>) => void;
+  /**
    * task 023 (FR-B4): true when the strip currently renders at least one chip. Reactive (derived from
    * the same `consumerChips` state the slot renders), so the host can gate a "refresh suggestions"
    * affordance on whether there is anything to refresh.
@@ -247,6 +252,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   const [dispatching, setDispatching] = React.useState(false);
   /** Raised by every session reset: a running action locks only the session it was started in. */
   const generationRef = React.useRef(0);
+  /** Raised by every new upload: an action started before it does not put its next steps on the strip. */
+  const uploadRef = React.useRef(0);
 
   // The bound dispatcher. Stable per (bffBaseUrl, auth, bus) — the helper
   // re-reads the session id per dispatch via the getter.
@@ -297,6 +304,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       // R4-10 (UAT 2026-07-19): surface a "Working…" spinner while the capability runs (the
       // summarize chip in particular had no visible progress). Cleared in .finally().
       const generation = generationRef.current;
+      const upload = uploadRef.current;
       setDispatching(true);
 
       // D-043-01: record this Binding as LEARNED usage (feeds the chip-display reorder next render).
@@ -348,6 +356,9 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           // that raw JSON into the transcript is noise — suppress it and post a short completion line.
           const isNdaReview =
             !isSurfaceLaunch && !isCorrespondence && !isDraftDocument && isNdaReviewResult(dispatched.result);
+          // Every confirmation of a result carries the notes about the session's files.
+          const sayWithNotes = (text: string): void =>
+            enqueueAssistantMessage(makeLocalAssistantMessage(addSourceFileLines(text, dispatched)));
           if (isCorrespondence) {
             // R5-9: hand the raw draft to the host so a subsequent "Send as email" chip can seed
             // the Email Compose modal (subject / body / suggested recipients).
@@ -359,11 +370,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               widgetData: { compose: { draft: { html, fileName: "Draft response" } } },
               displayName: "Compose",
             } as unknown as WorkspacePaneEvent);
-            enqueueAssistantMessage(
-              makeLocalAssistantMessage(
-                "I've opened a draft response in the Compose tab — review and edit it there."
-              )
-            );
+            sayWithNotes("I've opened a draft response in the Compose tab — review and edit it there.");
           } else if (isDraftDocument) {
             const { html, title } = buildDraftDocumentComposeSeed(
               dispatched.result as Record<string, unknown>
@@ -374,11 +381,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               widgetData: { compose: { draft: { html, fileName: title } } },
               displayName: "Compose",
             } as unknown as WorkspacePaneEvent);
-            enqueueAssistantMessage(
-              makeLocalAssistantMessage(
-                `"${title}" has been prepared in the Compose tab — review and edit it there.`
-              )
-            );
+            sayWithNotes(`"${title}" has been prepared in the Compose tab — review and edit it there.`);
           } else if (isNdaReview) {
             // R7-7: never render the raw analysis JSON — the findings live in the Compose Review
             // Notes + Review Summary. Just confirm completion in the transcript.
@@ -399,12 +402,10 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
             // every Thorough run (the default) — zero visible change to the pre-070 wording.
             const quickScanCaveat =
               opts?.slots?.reviewDepth === "quick" ? "**Quick scan — not a full advisory review.** " : "";
-            enqueueAssistantMessage(
-              makeLocalAssistantMessage(
-                opts?.resultLabel
-                  ? `${quickScanCaveat}I've finished reviewing under the **${opts.resultLabel}** lens. Open the **Review Summary** and the in-document **Review Notes** in the Compose tab to see the flagged clauses and assessments.`
-                  : `${quickScanCaveat}I've finished reviewing the NDA. Open the **Review Summary** and the in-document **Review Notes** in the Compose tab to see the flagged clauses and assessments.`
-              )
+            sayWithNotes(
+              opts?.resultLabel
+                ? `${quickScanCaveat}I've finished reviewing under the **${opts.resultLabel}** lens. Open the **Review Summary** and the in-document **Review Notes** in the Compose tab to see the flagged clauses and assessments.`
+                : `${quickScanCaveat}I've finished reviewing the NDA. Open the **Review Summary** and the in-document **Review Notes** in the Compose tab to see the flagged clauses and assessments.`
             );
             // UAT round-4 (item #9): a QUICK run just completed — offer the "Rerun a full
             // analysis" CARD (useRerunFullAnalysisCard.ts), reusing the SAME fileId/subDomain
@@ -420,9 +421,10 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               }
             }
           } else if (!isSurfaceLaunch && dispatched.result !== undefined && dispatched.result !== null) {
-            enqueueAssistantMessage(
-              makeLocalAssistantMessage(formatEventOutputMarkdown(dispatched.result))
-            );
+            sayWithNotes(formatEventOutputMarkdown(dispatched.result));
+          } else if (isSurfaceLaunch && dispatched.fileNotes?.length) {
+            // The surface takes the draft; the transcript gets the notes alone.
+            sayWithNotes("");
           }
           // Re-arm the strip from the completed Binding's server chips, AUGMENTED with the
           // client-only local next-actions for specific outcomes (UAT R4-6 / R4-11). The
@@ -448,7 +450,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               ...(getAppendedLocalChips?.() ?? []),
             ];
           }
-          if (nextChips.length > 0) {
+          if (nextChips.length > 0 && uploadRef.current === upload) {
             setConsumerChips(nextChips);
           }
 
@@ -593,6 +595,11 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
     setConsumerChips([]);
   }, []);
 
+  const dropForNewUpload = React.useCallback((keep: ReadonlyArray<ConsumerChip> = []): void => {
+    uploadRef.current += 1;
+    setConsumerChips((shown) => shown.filter((chip) => keep.some((k) => k.bindingId === chip.bindingId)));
+  }, []);
+
   // task 023 (FR-B4) — reactive chip-presence flag so the host can gate a "refresh suggestions"
   // affordance on whether the strip currently shows anything (no new state; derived from the same
   // reactive `consumerChips` the slot renders).
@@ -600,7 +607,15 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
 
   // Stable controller identity (Step 9.5 review) — changes only with the slot.
   return React.useMemo(
-    () => ({ consumerChipsSlot, dispatching, acceptChips, dispatchBinding, resetForSession, hasChips }),
-    [consumerChipsSlot, dispatching, acceptChips, dispatchBinding, resetForSession, hasChips]
+    () => ({
+      consumerChipsSlot,
+      dispatching,
+      acceptChips,
+      dispatchBinding,
+      resetForSession,
+      dropForNewUpload,
+      hasChips,
+    }),
+    [consumerChipsSlot, dispatching, acceptChips, dispatchBinding, resetForSession, dropForNewUpload, hasChips]
   );
 }

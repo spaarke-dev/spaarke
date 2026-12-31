@@ -198,6 +198,30 @@ export function makeLocalAssistantMessage(content: string): IChatMessage {
 }
 
 /**
+ * A file name or a note as plain words in markdown: on one line, and never a link. Besides the markdown characters,
+ * `:`, `@` and the dot of `www.` are escaped, which is where GFM makes a link of a URL or an address by itself.
+ */
+const escapeMarkdown = (text: string): string =>
+  text
+    .replace(/[\s\p{Cc}]+/gu, ' ')
+    .trim()
+    .replace(/[\\`*_[\]<>~|&:@]|(?<=www)\./gi, '\\$&');
+
+/**
+ * The transcript text of a dispatched result: a summary is headed by the files it was made from, and each note about
+ * the session's files follows as its own paragraph.
+ */
+export function addSourceFileLines(
+  markdown: string,
+  run: { consumerType?: string; sourceFiles?: ReadonlyArray<string>; fileNotes?: ReadonlyArray<string> }
+): string {
+  const names = run.consumerType === 'chat-summarize' ? (run.sourceFiles ?? []) : [];
+  const heading =
+    names.length > 0 ? `Summary of ${names.map(name => `**${escapeMarkdown(name)}**`).join(', ')}` : '';
+  return [heading, markdown, ...(run.fileNotes ?? []).map(escapeMarkdown)].filter(Boolean).join('\n\n');
+}
+
+/**
  * P1-5 (UAT 2026-07-18) — a compact, collapsed-by-default per-file processing entry
  * ("I have your file: …", "Classified … as …"). SprkChatMessage renders `file-status`
  * messages as a `<details>` row whose summary is `summary` (short label) and whose

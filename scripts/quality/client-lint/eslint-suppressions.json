@@ -2285,9 +2285,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/solutions/SpaarkeAi/src/components/assistant/userProfileService.ts": {

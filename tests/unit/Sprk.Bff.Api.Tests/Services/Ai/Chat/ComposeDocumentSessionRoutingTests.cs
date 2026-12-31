@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 
@@ -239,6 +240,23 @@ public class ComposeDocumentSessionRoutingTests
             "the redirect steers the user to the Compose editor's highlight-to-edit options");
     }
 
+    [Fact]
+    public async Task InvokeAsync_AResultMadeFromSessionFiles_TellsTheModelTheirNamesAndTheNotes()
+    {
+        var chatSessionId = Guid.NewGuid().ToString("N");
+        await SeedSessionAsync(chatSessionId, activeDocument: null);
+        var note = SessionFileTextCheck.RefusedNote("annex.pdf");
+        var dispatcher = new RecordingDispatchOrchestrator
+        {
+            Terminal = AnalysisChunk.Completed("test output") with { SourceFiles = ["lease.pdf"], FileNotes = [note] },
+        };
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Informational)
+            .InvokeAsync(new AIFunctionArguments());
+
+        result!.ToString().Should().Contain("\"lease.pdf\"").And.Contain(note).And.Contain("test output");
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
@@ -328,6 +346,8 @@ public class ComposeDocumentSessionRoutingTests
 
         public SessionDispatchRequest? LastRequest { get; private set; }
 
+        public AnalysisChunk Terminal { get; init; } = AnalysisChunk.Completed("test output");
+
         public override async IAsyncEnumerable<AnalysisChunk> DispatchAsync(
             SessionDispatchRequest request,
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -335,7 +355,7 @@ public class ComposeDocumentSessionRoutingTests
             DispatchCount++;
             LastRequest = request;
             await Task.Yield();
-            yield return AnalysisChunk.Completed("test output");
+            yield return Terminal;
         }
     }
 }

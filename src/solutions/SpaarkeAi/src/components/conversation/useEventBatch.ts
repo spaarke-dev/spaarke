@@ -70,6 +70,11 @@ export interface EventBatchDeps {
    * omitted hosts see no behavior change.
    */
   onClassified?: (data: EventClassificationData) => void;
+  /**
+   * A new upload started (the first file of a new batch is in the session): what the host offers for earlier files is
+   * to go. Passed as a stable indirection, like `onChips`.
+   */
+  onUploadStarted?: () => void;
 }
 
 export interface EventBatchMachine {
@@ -96,8 +101,12 @@ export interface EventBatchMachine {
    * classify rule resolves it and streams `event_classification` → the
    * "Classified …" message, identical to an Assistant-uploaded file. Idempotency
    * (once-per-file) is the CALLER's responsibility (the upload-dedup gate).
+   * Each call starts a new upload, unless `sameUpload` says the file belongs to the
+   * one an earlier call started (the further files of one carry-over).
    */
-  fireForPromotedFile: (sessionFileId: string) => void;
+  fireForPromotedFile: (sessionFileId: string, options?: { sameUpload?: boolean }) => void;
+  /** How many uploads have started: an answer asked for before the latest one is about earlier files. */
+  getUploadCount: () => number;
   /** Track the most recent outbound message (typed-command + playbook-options input). */
   noteOutboundMessage: (text: string) => void;
   /** Most recent outbound message text (ADR-015: never rendered, never logged). */
@@ -119,7 +128,8 @@ export interface EventBatchMachine {
 }
 
 export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
-  const { bffBaseUrl, getAccessToken, getSessionId, enqueueAssistantMessage, onChips, onClassified } = deps;
+  const { bffBaseUrl, getAccessToken, getSessionId, enqueueAssistantMessage, onChips, onClassified, onUploadStarted } =
+    deps;
 
   // #2b (UAT 2026-07-18): count of in-flight Event SSE streams so the host can
   // lock the composer during the classify window. A counter (not a bool) because
@@ -127,6 +137,15 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
   const [inFlightEvents, setInFlightEvents] = React.useState(0);
   /** Raised by every session reset: a stream counts only for the session it was started in. */
   const generationRef = React.useRef(0);
+  /** Raised by every new upload: only the stream of the latest one delivers chips and a classification. */
+  const uploadRef = React.useRef(0);
+
+  const startUpload = React.useCallback((): void => {
+    uploadRef.current += 1;
+    onUploadStarted?.();
+  }, [onUploadStarted]);
+
+  const getUploadCount = React.useCallback((): number => uploadRef.current, []);
 
   const pendingEventFilesRef = React.useRef<Array<{ chipId: string; documentId: string }>>([]);
   const expectedRef = React.useRef<Set<string>>(new Set());
@@ -219,6 +238,8 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
     };
 
     const generation = generationRef.current;
+    const upload = uploadRef.current;
+    const isLatestUpload = (): boolean => isStillOpen() && uploadRef.current === upload;
     setInFlightEvents((n) => n + 1);
     void runDocumentUploadedEvent({
       bffBaseUrl,
@@ -232,7 +253,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
           say(makeFileStatusMessage(formatClassificationMessage(data), "File classified"));
           // task 022: forward the raw classification so the host can react to docType
           // (e.g. the "Review an NDA" card) — additive, no behavior change if unset.
-          if (isStillOpen()) onClassified?.(data);
+          if (isLatestUpload()) onClassified?.(data);
         },
         onOutput: (data) => {
           say(makeLocalAssistantMessage(formatEventOutputMarkdown(data.payload)));
@@ -246,7 +267,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
           say(makeLocalAssistantMessage(formatNoticeMessage(data)));
         },
         onChips: (raw) => {
-          if (isStillOpen()) onChips(raw);
+          if (isLatestUpload()) onChips(raw);
         },
         onError: (message) => {
           // Server `error` content is the safe message by contract.
@@ -335,6 +356,10 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
 
   const queueDocumentUploadedEvent = React.useCallback(
     (chipId: string, documentId: string): void => {
+      // The first file of the open batch to be in the session starts the new upload.
+      if (!pendingEventFilesRef.current.some((p) => expectedRef.current.has(p.chipId))) {
+        startUpload();
+      }
       pendingEventFilesRef.current.push({ chipId, documentId });
       // Defensive membership: a promotion arriving for an already-fired batch
       // (e.g. retry succeeding late) re-opens a fresh single-file batch.
@@ -357,17 +382,20 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       }
       maybeFire();
     },
-    [maybeFire]
+    [maybeFire, startUpload]
   );
 
   const fireForPromotedFile = React.useCallback(
-    (sessionFileId: string): void => {
+    (sessionFileId: string, options?: { sameUpload?: boolean }): void => {
       // Synthetic single-file batch: no chip strip involvement. A stable synthetic
       // id (never collides with a real chip id) admits the promoted file to a fresh
       // batch and settles it in the same call so `maybeFire` runs the canonical
       // `runDocumentUploadedEvent` immediately (server resolves the file from
       // session.UploadedFiles). Mirrors `queueDocumentUploadedEvent`'s settle path.
       const chipId = `compose-promoted:${sessionFileId}`;
+      if (!options?.sameUpload) {
+        startUpload();
+      }
       pendingEventFilesRef.current.push({ chipId, documentId: sessionFileId });
       accountedChipIdsRef.current.delete(chipId);
       expectedRef.current.add(chipId);
@@ -395,7 +423,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       }
       maybeFire();
     },
-    [maybeFire]
+    [maybeFire, startUpload]
   );
 
   const noteOutboundMessage = React.useCallback((text: string): void => {
@@ -440,6 +468,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       markEventFilePromotionFailed,
       queueDocumentUploadedEvent,
       fireForPromotedFile,
+      getUploadCount,
       noteOutboundMessage,
       getLastSentMessage,
       isEventInFlight: inFlightEvents > 0,
@@ -451,6 +480,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       markEventFilePromotionFailed,
       queueDocumentUploadedEvent,
       fireForPromotedFile,
+      getUploadCount,
       noteOutboundMessage,
       getLastSentMessage,
       inFlightEvents,
