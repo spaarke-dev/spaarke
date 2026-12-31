@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Jobs;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed;
 
@@ -632,6 +633,46 @@ public class IntakeStatusNotifierTests
                 new IntakeStageChange(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, IntakeStatusCycles.Return)))
             .Should().Be(returnedIsEmailed, "a status email that is not sent uses no marker");
         Failures(bed, runId).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheHandler_NamesTheReturnOfARunWithNothingToReturn_AndEmailsItOnce_OverAFailedLastWrite()
+    {
+        var bed = OptedIn();
+        bed.Harness.ResultOf = (_, _) => new() { ApprovalRequired = false, NothingToReturn = true };
+        var runId = await bed.CreateRunAsync();
+        var failures = 0;
+        bed.Dataverse.RunWriteHook = (_, fields) =>
+            fields.TryGetValue(IntakeRunStore.RunStatus, out var status) && status is OptionSetValue { Value: (int)ProcessingJobStatus.Completed } && failures++ == 0
+                ? new TimeoutException("Test: the last run write timed out.")
+                : null;
+
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+        (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        Texts(bed).Should().Equal(InReviewText, IntakeDoorReturnBase.NothingToReturnText);
+        bed.Door.Keys.Should().ContainSingle("the Return stage was stored before the last write failed");
+    }
+
+    [Theory]
+    [InlineData(IntakeChannels.Email)]
+    [InlineData(IntakeChannels.FrontDoor)]
+    [InlineData(IntakeChannels.Console)]
+    [InlineData(IntakeChannels.Copilot)]
+    public async Task ARunWithNothingToReturn_IsEmailedOnceOnEveryChannel_InItsOwnWords(int channel)
+    {
+        var bed = OptedIn();
+        var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        request[IntakeRunStore.RequestChannel] = new OptionSetValue(channel);
+        bed.Dataverse.Seed(request);
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        for (var write = 0; write < 2; write++)
+        {
+            await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, IntakeStatusCycles.ReturnNothing, CancellationToken.None);
+        }
+
+        Texts(bed).Should().Equal("Your report was received and sent to docketing for review. Nothing is docketed until a person confirms it.");
     }
 
     // ── Review F1-3: a write that leaves the stage as it was does not email, and neither does its redelivery ──

@@ -403,7 +403,8 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
         string? Of(IntakeRunStage stage) => run.Stages.FirstOrDefault(s => s.Name == stage.ToString())?.Status;
 
         return Of(IntakeRunStage.Approve) == IntakeStageStatuses.Rejected ? RunOutcomes.NotApproved
-            : Of(IntakeRunStage.Return) == IntakeStageStatuses.Skipped && run.Status == nameof(ProcessingJobStatus.Completed) ? RunOutcomes.PassedToTeam
+            : Of(IntakeRunStage.Return) == IntakeStageStatuses.Skipped && run.Status == nameof(ProcessingJobStatus.Completed)
+                ? Of(IntakeRunStage.Persist) == IntakeStageStatuses.Completed ? RunOutcomes.PartlyPassedToTeam : RunOutcomes.PassedToTeam
             : Of(IntakeRunStage.Return) == IntakeStageStatuses.Completed ? RunOutcomes.Returned
             : Of(IntakeRunStage.Approve) == IntakeStageStatuses.Completed && run.Status == nameof(ProcessingJobStatus.InProgress) ? RunOutcomes.BeingReturned
             : null;
@@ -414,6 +415,9 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
     {
         public const string NotApproved = "NotApproved";
         public const string PassedToTeam = "PassedToTeam";
+
+        /// <summary>The run did its work and left something for a person.</summary>
+        public const string PartlyPassedToTeam = "PartlyPassedToTeam";
         public const string Returned = "Returned";
         public const string BeingReturned = "BeingReturned";
     }
@@ -435,6 +439,7 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
     {
         RunOutcomes.NotApproved => "not approved",
         RunOutcomes.PassedToTeam => "passed to the team, not reviewed automatically,",
+        RunOutcomes.PartlyPassedToTeam => "processed, with the rest passed to the team,",
         RunOutcomes.Returned => "completed",
         RunOutcomes.BeingReturned => "reviewed, the results are being returned",
         "Pending" => "not started yet",
