@@ -289,6 +289,12 @@ public record RagSearchOptions
     public bool ReportEachResult { get; init; } = true;
 
     /// <summary>
+    /// Return the passages in the order of the file (<c>chunkIndex</c>), so a limited result holds the start of it. Applies to
+    /// a match-all query ("*") only: any other query is ordered by relevance.
+    /// </summary>
+    public bool OrderByChunkIndex { get; init; }
+
+    /// <summary>
     /// Optional filter by knowledge source ID.
     /// Limits search to specific knowledge base.
     /// </summary>

@@ -837,7 +837,8 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             UseSemanticRanking = false,
             UseVectorSearch = false,
             UseKeywordSearch = true,
-            ReportEachResult = false
+            ReportEachResult = false,
+            OrderByChunkIndex = true // the file's start, when it has more chunks than TopK
         };
 
         // File-scoped filter via SearchDocumentIdsCsv + FR-B02 lazy re-index (same as HandleRagSearchAsync).

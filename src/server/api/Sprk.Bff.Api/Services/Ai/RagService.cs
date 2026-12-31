@@ -1188,6 +1188,10 @@ public partial class RagService : IRagService
                 QueryAnswer = new QueryAnswer(QueryAnswerType.None)
             };
         }
+        else if (options.OrderByChunkIndex)
+        {
+            searchOptions.OrderBy.Add("chunkIndex asc");
+        }
 
         // Add vector search if enabled — both indexes use the same `contentVector3072`
         // field name (3072-dim text-embedding-3-large) per task 001 schema.
