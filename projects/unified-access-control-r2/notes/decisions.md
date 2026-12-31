@@ -4212,3 +4212,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31, PR 5127 (rules 414c c2c): AGREE at 22fe7e4bf6bea4cc7691d8f56a2d1e53bee7edf6, valid once all checks and three complete ArchTests parts are green on it. The PR that connects the job: two passes; identity, role, field security and first run each need the owner's go.
 - 2026-12-31, PR 5120 landed e2a60d2f2c6b4b82ff01d311fce0ce4f82015630, tree checked.
 - 2026-12-31, PR 5118 (provisioning): AGREE moved to f2772e018a732b320b2afc73f3d5243f8db5cfcc; conditions as before (published SpaarkeMaster release, green checks, first run a dry run).
+- 2026-12-31, PR 5125: AGREE at e82d7de84574a7d06cd628559735b525b9c9dfb5; merges after PR 5126.
