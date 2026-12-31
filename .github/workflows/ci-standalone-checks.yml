@@ -710,14 +710,19 @@ jobs:
   # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
   # Also six IP module suites (spaarke-ip-module-r1, 2026-12-12): Set-IpPartySchema, IpOwnerTeamPlacement, Set-IpRenewalSchema, Set-IpWizardRunSchema, Deploy-IpMatterManagementUi and Merge-IpCreateRibbon; they read checked-in scripts, config, the ribbon fixtures, docs/data-model, IpWizardRunWriter.cs and IpRenewalRowId.cs (hence those sparse paths).
   # Also tests/scripts/Set-IpImportBatchDelete.Tests.ps1 (notes/import-batch-restrict.md): the five IP schema scripts and the solution source keep sprk_importbatchid Delete = Restrict.
+  # Two parts run at the same time (#5071): Set-IpFieldSecurity.Tests.ps1, which takes about half of the time, and the other suites.
   # Also tests/scripts/Set-IpFieldSecurity.Tests.ps1 (spaarke-ip-module-r1 DEF-40) and tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1 (#2799): two more targets of the field-security engine, over the same kind of mock.
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
     needs: start-delay
     if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
-    name: Owner teams script tests (Pester)
+    name: Owner teams script tests (Pester, ${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ip-field-security, other-suites]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -775,11 +780,47 @@ jobs:
       - name: Pester
         if: steps.changes.outputs.changed != 'false'
         shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1, tests/scripts/Set-IpFieldSecurity.Tests.ps1, tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1, tests/scripts/Deploy-ControlPlane.Tests.ps1, tests/scripts/Set-IpFactsChangedJobType.Tests.ps1, tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1, tests/scripts/IpSchemaChecks.Tests.ps1 -Output Detailed -PassThru
-          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          # Every suite of this job is listed here once; a suite that is not $own runs in the other part.
+          $own = 'tests/scripts/Set-IpFieldSecurity.Tests.ps1'
+          $suites = @(
+            'tests/scripts/Set-CustomerOwnerTeams.Tests.ps1'
+            'tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1'
+            'tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1'
+            'tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1'
+            'tests/scripts/Set-PrivateContextSchema.Tests.ps1'
+            'tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1'
+            'tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1'
+            'tests/scripts/Test-NativeCreateSurfaces.Tests.ps1'
+            'tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1'
+            'tests/scripts/Publish-SolutionComponents.Tests.ps1'
+            'tests/scripts/Set-IpPartySchema.Tests.ps1'
+            'tests/scripts/IpOwnerTeamPlacement.Tests.ps1'
+            'tests/scripts/Set-IpRenewalSchema.Tests.ps1'
+            'tests/scripts/Set-IpWizardRunSchema.Tests.ps1'
+            'tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1'
+            'tests/scripts/Merge-IpCreateRibbon.Tests.ps1'
+            'tests/scripts/Set-IpImportBatchDelete.Tests.ps1'
+            'tests/scripts/Set-IpFieldSecurity.Tests.ps1'
+            'tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1'
+            'tests/scripts/Deploy-ControlPlane.Tests.ps1'
+            'tests/scripts/Set-IpFactsChangedJobType.Tests.ps1'
+            'tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1'
+            'tests/scripts/IpSchemaChecks.Tests.ps1'
+          )
+          $paths = switch ($env:PART) {
+            'ip-field-security' { @($suites | Where-Object { $_ -eq $own }) }
+            'other-suites' { @($suites | Where-Object { $_ -ne $own }) }
+            default { throw "No suites are assigned to part '$env:PART'." }
+          }
+          $missing = @($paths | Where-Object { -not (Test-Path -LiteralPath $_) })
+          if ($missing.Count -gt 0) { throw "Suites not found: $($missing -join ', ')" }
+          $r = Invoke-Pester -Path $paths -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
   # rules-script-tests: the Pester controls for the rules engine scripts in scripts/rules/ (#4508): the schema, team and
