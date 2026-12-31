@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 02:53Z.
+> **Last Updated**: 2026-12-31, 03:08Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
 | **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check). Open: #5062 (caller answers) |
-| **Next Action** | 1. **DEV test RUNNING on build 119** (the coordinator holds build 120 until told that the test is over). Marked test rows exist: a matter, a family and the first right, created through the wizard. State, ids, rulings and scripts: last sections of the private note `ip-dev-check-build-112.md`. Next: stage, dates, key fields, parent, re-file, facts (checklist steps 4 to 14), then list what points at the rows, clean up, count again, results to uac-r2, the coordinator and provisioning-r1; then uac-r2 sets the two locks and the steps that write the four columns are repeated. 2. **#5062** (caller answers, `C:\wt\ipcall`) at 4549d5812d: when the complete online run is clean, send uac-r2 the FULL SHA with the numbers and the size (background run, `/tmp/size5062.ps1`); merge after its AGREE. 3. **Rules #5061** (IpFactRows) agreed for IP at 2bd7264c43; its landed SHA starts the fact `priorityClaim` and slice A. 4. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71. Screens slice DEF-55 also gets a plain text for the refusal `record_owner_ip_owner_team_unresolved` |
+| **Next Action** | 1. **DEV test on build 119 DONE**, every step that could be tried passed; results sent to uac-r2, the coordinator and provisioning-r1. Table, row ids and what was not tried: end of the private note `ip-dev-check-build-112.md`. The marked test rows stay until uac-r2 answers the clean-up question; then clean up as ruled and count again. After uac-r2's two locks: repeat the steps that write base dates, type and parent, result to uac-r2 and provisioning-r1. After build 120: repeat one create of a right. 2. **#5062** at 4549d5812d: online run complete and clean, full SHA with numbers and size sent to uac-r2; after its AGREE merge pinned, SHA to uac-r2, remove `C:\wt\ipcall`. 3. **Rules #5061** (IpFactRows) agreed for IP at 2bd7264c43; its landed SHA starts the fact `priorityClaim` and slice A. 4. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71. Screens slice DEF-55 also gets a plain text for the refusal `record_owner_ip_owner_team_unresolved` |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
