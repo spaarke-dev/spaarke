@@ -4103,3 +4103,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: IP test on dev build 119: it starts from a marked test family; creating a family in the app is tried later, with the first role holders. Condition: that try has passed on dev before the first IP role in any other environment.
 - 2026-12-31: correction: no IP right exists on dev yet, so the way back to 111 is open until the first IP row of any kind. New order on dev: build 120 and its watch, the IP test on it, both IP column locks, then the Copilot door if the owner says yes. System alerts scripts are applied on dev (02:41Z).
 - 2026-12-31: order on dev, final: IP test on build 119, both IP column locks, IP repeats the steps that write those columns, build 120, then the Copilot door if the owner says yes. Replaces the order with 120 first.
+- 2026-12-31: PR 5061 AGREE carried to 2bd7264c43718343f3c0dd6112092a143ae33daf (one test added since 628229e02f), same conditions.
