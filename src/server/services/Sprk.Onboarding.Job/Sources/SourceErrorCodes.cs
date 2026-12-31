@@ -45,10 +45,24 @@ internal static class SourceErrorCodes
 }
 
 /// <summary>
-/// A source that cannot be read at all. <see cref="Code"/> is safe to log, and is all that leaves the job today: no report is written on a
-/// refusal. The message may name an option, a column or a file, so it is never logged; it holds no cell value.
+/// A source that cannot be read at all. <see cref="Code"/> is safe to log. <see cref="Names"/> says where, for the report on the refusal
+/// (<c>ExtractRefusalReport</c>) only. The message may name an option, a column or a file, so it is neither logged nor written anywhere.
 /// </summary>
-internal sealed class SourceReadException(string code, string message) : Exception(message)
+internal sealed class SourceReadException(string code, string message, SourceNames? names = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    public SourceNames Names { get; } = names ?? SourceNames.None;
+}
+
+/// <summary>The files, sets and columns a refusal is about, by name. Never a cell value, an option, or a text of a server or a library.</summary>
+internal sealed record SourceNames
+{
+    public static readonly SourceNames None = new();
+
+    public IReadOnlyList<string> Files { get; init; } = [];
+
+    public IReadOnlyList<string> Sets { get; init; } = [];
+
+    public IReadOnlyList<string> Columns { get; init; } = [];
 }

@@ -114,7 +114,7 @@ internal sealed class SqlDatabaseSourceAdapter(
         !string.IsNullOrWhiteSpace(name) && name.Length <= MaxNameLength && !name.Any(char.IsControl) ? name
         : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{option}' holds an empty name or one that is too long.");
 
-    private static SourceReadException UnknownSet(string sourceSet) => new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.");
+    private static SourceReadException UnknownSet(string sourceSet) => SourceChecks.UnknownSet(sourceSet);
 
     private async Task<DbConnection> OpenAsync(Request request, CancellationToken ct)
     {

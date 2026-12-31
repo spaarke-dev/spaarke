@@ -109,6 +109,10 @@ Two full review passes over slices 1 to 3 with the role of task 047 (2026-12-30)
 
 Slices 1 and 2 merge on their own after one review pass each and uac-r2's agreement at the full SHA. Slice 3 merges only after two full adversarial passes over slices 1 to 3 together with task 047's role, and a complete run. Slice 4 adds a third staging read by the BFF and goes to uac-r2 on its own. Setting `JobResourceId`, deploying the role of task 047 and the first start on dev are live steps: each with a what-if or dry run, and on the owner's go.
 
+First start on dev, in this order, each with its dry run through uac-r2 and on the owner's go: the fallback-team columns (049), then `JobResourceId` and `MigrationApplicationUserId`, then the start. Check then: `MigrationApplicationUserId` is the user the job itself reports as its own, and Read on roles, users and teams is proven for the BFF's user and for the job's.
+
+**Slice 4, the job's half.** `ExtractRefusalReport` writes `{batchId}/reports/extract-refusal.json` after `MayStageForRun` said yes, when the source cannot be read: format version, run id, source code, and the files, sets and columns by name (50 of a kind, 128 characters each; `cut` says that something was left out). The exception carries the names as fields of their own; its message is not written. When the columns of a canonical file differ, only the format's missing names are given. A failed write is logged and changes nothing. The next extract that succeeds removes the note after its summary. A guard allows the name in the path rule and in this one class.
+
 ## 7. Placement and component justification
 
 - **Placement:** in the BFF, because the caller's own identity is recorded and the batch's access check is there. The work itself stays in the job (ADR-052).

@@ -24,6 +24,7 @@ public class StagingPathsTests
     public void Report_AndLedger_BuildTheDocumentedLayout()
     {
         StagingPaths.Report(Batch, StagingReportName.ValidationLatest).Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/validation-latest.json");
+        StagingPaths.Report(Batch, StagingReportName.ExtractRefusal).Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/extract-refusal.json");
         StagingPaths.LedgerEntry(Batch, "sprk_event", "00003-9f2c").Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/ledger/sprk_event/00003-9f2c.json");
     }
 

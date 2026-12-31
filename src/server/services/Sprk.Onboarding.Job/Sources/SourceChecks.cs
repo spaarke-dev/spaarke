@@ -48,7 +48,8 @@ internal static class SourceChecks
         {
             throw new SourceReadException(
                 SourceErrorCodes.SetRepeated,
-                $"Two source sets have one name. The files: {string.Join(", ", repeated.Select(part => $"'{part.FileName}'"))}.");
+                $"Two source sets have one name. The files: {string.Join(", ", repeated.Select(part => $"'{part.FileName}'"))}.",
+                new SourceNames { Files = [.. repeated.Select(part => part.FileName).Distinct(StringComparer.Ordinal)], Sets = [.. repeated.Select(part => part.Set).Distinct(StringComparer.Ordinal)] });
         }
     }
 
@@ -56,27 +57,31 @@ internal static class SourceChecks
         parts.FirstOrDefault(part => string.Equals(part.Set, sourceSet, StringComparison.Ordinal))
         ?? throw UnknownSet(sourceSet);
 
-    public static SourceReadException UnknownSet(string sourceSet) => new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.");
+    public static SourceReadException UnknownSet(string sourceSet) =>
+        new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.", new SourceNames { Sets = [sourceSet] });
 
     /// <summary>Refuses a header with a name that is empty, no text or repeated, compared without case. Nothing is repaired.</summary>
-    public static void Header(IReadOnlyList<string> columns, string where)
+    /// <param name="columns">The names.</param>
+    /// <param name="where">Where they stand, for the message.</param>
+    /// <param name="names">The same as names, for the report.</param>
+    public static void Header(IReadOnlyList<string> columns, string where, SourceNames names)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < columns.Count; i++)
         {
             if (string.IsNullOrWhiteSpace(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.");
+                throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.", names);
             }
 
             if (!SourceText.IsText(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.");
+                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.", names);
             }
 
             if (!seen.Add(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderRepeated, $"The column name '{columns[i]}' stands twice in {where}.");
+                throw new SourceReadException(SourceErrorCodes.HeaderRepeated, $"The column name '{columns[i]}' stands twice in {where}.", names with { Columns = [columns[i]] });
             }
         }
     }

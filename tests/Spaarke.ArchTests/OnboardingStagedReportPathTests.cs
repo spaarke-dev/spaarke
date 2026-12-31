@@ -138,17 +138,50 @@ public class OnboardingStagedReportPathTests
     [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/validation-{hash}.json\";")]
     public void Control_AnotherUse_IsNotFound(string file, string line) => Assert.Empty(Findings(file, Source(line)));
 
+    private const string RefusalWriter = JobFolder + "Stages/Extract/ExtractRefusalReport.cs";
+
+    [Fact(DisplayName = "Task 042 slice 4: one class writes and removes the note on a refused extract, and no server code reads it")]
+    public void NoServerCode_ReadsTheNoteOnARefusedExtract()
+    {
+        var sources = SourceScan.ServerSourceFiles().ToDictionary(file => SourceScan.Relative(file).Replace('\\', '/'), SourceScan.ReadText);
+
+        Assert.Empty(sources.SelectMany(source => RefusalFindings(source.Key, source.Value)));
+        Assert.NotEmpty(RefusalFindings("Other.cs", sources[RefusalWriter]));
+        Assert.NotEmpty(RefusalFindings("Other.cs", sources[PathRule].Replace("StagingReportName.", "StagingReportName. ", StringComparison.Ordinal)));
+    }
+
+    [Theory(DisplayName = "Task 042 slice 4 guard control (must fire): a read of the note, or a write elsewhere")]
+    [InlineData("Stage.cs", "await staging.GetReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
+    [InlineData("Stage.cs", "await staging.PutReportAsync(batch, StagingReportName.ExtractRefusal, content, true, ct);")]
+    [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/extract-refusal.json\";")]
+    [InlineData(RefusalWriter, "await staging.GetReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
+    [InlineData(RefusalWriter, "var name = StagingReportName.ExtractRefusal;")]
+    public void Control_AReadOfTheRefusal_IsFound(string file, string line) => Assert.Single(RefusalFindings(file, Source(line)));
+
+    [Theory(DisplayName = "Task 042 slice 4 guard control (must not fire): the path rule, the writer's write and removal, a comment")]
+    [InlineData(PathRule, "var name = report switch { StagingReportName.ExtractRefusal => \"extract-refusal\", _ => \"load\" };")]
+    [InlineData(RefusalWriter, "await staging.PutReportAsync(batch, StagingReportName.ExtractRefusal, content, true, ct);")]
+    [InlineData(RefusalWriter, "await staging.RemoveReportAsync(batch, StagingReportName.ExtractRefusal, ct);")]
+    [InlineData("Stage.cs", "// StagingReportName.ExtractRefusal is \"extract-refusal.json\"")]
+    public void Control_TheRefusalsOwnUses_AreNotFound(string file, string line) => Assert.Empty(RefusalFindings(file, Source(line)));
+
+    private static List<string> RefusalFindings(string file, string source) =>
+        Findings(file, source, nameof(JobStagingReportName.ExtractRefusal), "extract-refusal", RefusalWriter);
+
     private static string Source(string line) => $"class C {{ async Task M() {{\n{line}\n}} }}";
 
     /// <summary>The findings in one source file: each "file:line".</summary>
-    private static List<string> Findings(string file, string source) => file == PathRule ? [] :
+    private static List<string> Findings(string file, string source) =>
+        Findings(file, source, nameof(JobStagingReportName.ValidationLatest), LatestName, Writer);
+
+    private static List<string> Findings(string file, string source, string member, string text, string writer) => file == PathRule ? [] :
         [.. CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot().DescendantTokens()
             .Where(token => token.IsKind(SyntaxKind.IdentifierToken)
-                ? token.ValueText == nameof(JobStagingReportName.ValidationLatest) && !(file == Writer && IsWritten(token))
-                : token.ValueText.Contains(LatestName, StringComparison.OrdinalIgnoreCase))
+                ? token.ValueText == member && !(file == writer && IsWritten(token))
+                : token.ValueText.Contains(text, StringComparison.OrdinalIgnoreCase))
             .Select(token => $"{file}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")];
 
     private static bool IsWritten(SyntaxToken name) =>
         name.Parent?.AncestorsAndSelf().OfType<InvocationExpressionSyntax>().FirstOrDefault()?.Expression
-            is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "PutReportAsync" };
+            is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "PutReportAsync" or "RemoveReportAsync" };
 }

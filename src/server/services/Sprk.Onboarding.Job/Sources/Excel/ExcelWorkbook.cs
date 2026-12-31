@@ -316,7 +316,7 @@ internal sealed partial class ExcelWorkbook : IDisposable
 
     // The parser's own message may hold text of the file, so it is not passed on.
     private SourceReadException Invalid() =>
-        new(SourceErrorCodes.WorkbookInvalid, $"The file '{_file}' is not a readable .xlsx workbook.");
+        new(SourceErrorCodes.WorkbookInvalid, $"The file '{_file}' is not a readable .xlsx workbook.", new SourceNames { Files = [_file] });
 
     [GeneratedRegex("_x(?<code>[0-9A-Fa-f]{4})_", RegexOptions.CultureInvariant)]
     private static partial Regex Escape();

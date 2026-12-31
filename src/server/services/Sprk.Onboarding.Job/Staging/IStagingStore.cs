@@ -54,6 +54,12 @@ public interface IStagingStore
     /// that is not replaceable (<see cref="StagingPaths.ValidateReplaceable"/>).</param>
     Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default);
 
+    /// <summary>
+    /// Removes the note on a refused extract; when there is none, that is no error. Any other report is refused with
+    /// <see cref="ArgumentException"/> before any I/O (<see cref="StagingPaths.RemovableReport"/>).
+    /// </summary>
+    Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default);
+
     /// <summary>The report, or null when it has not been written.</summary>
     Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default);
 

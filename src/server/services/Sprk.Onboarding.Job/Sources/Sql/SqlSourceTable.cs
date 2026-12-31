@@ -53,18 +53,20 @@ internal sealed record SqlSourceTable(string Schema, string Name, IReadOnlyList<
         if (listed?.Except(tables.Select(table => table.Name), StringComparer.Ordinal).FirstOrDefault() is { } missing)
         {
             throw new SourceReadException(
-                SourceErrorCodes.TableUnknown, $"The schema has no table or view '{missing}' with a column that can be read.");
+                SourceErrorCodes.TableUnknown, $"The schema has no table or view '{missing}' with a column that can be read.",
+                new SourceNames { Sets = [missing] });
         }
 
         // A case-sensitive database can hold two names that differ in case only.
         if (tables.GroupBy(table => table.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1) is { } repeated)
         {
-            throw new SourceReadException(SourceErrorCodes.SetRepeated, $"Two source sets have one name: '{repeated.Key}'.");
+            throw new SourceReadException(SourceErrorCodes.SetRepeated, $"Two source sets have one name: '{repeated.Key}'.",
+                new SourceNames { Sets = [.. repeated.Select(table => table.Name).Distinct(StringComparer.Ordinal)] });
         }
 
         foreach (var table in tables)
         {
-            SourceChecks.Header([.. table.Columns.Select(column => column.Name)], $"the table '{table.Name}'");
+            SourceChecks.Header([.. table.Columns.Select(column => column.Name)], $"the table '{table.Name}'", new SourceNames { Sets = [table.Name] });
         }
 
         return tables;
@@ -86,6 +88,7 @@ internal sealed record SqlSourceTable(string Schema, string Name, IReadOnlyList<
         "uniqueidentifier" => SqlValueKind.Guid,
         _ => throw new SourceReadException(
             SourceErrorCodes.ColumnTypeUnsupported,
-            $"The column '{column.Column}' of '{column.Table}' has the type '{column.Type}', which has no text form. List the tables to read without it, or give a view that converts it."),
+            $"The column '{column.Column}' of '{column.Table}' has the type '{column.Type}', which has no text form. List the tables to read without it, or give a view that converts it.",
+            new SourceNames { Sets = [column.Table], Columns = [column.Column] }),
     });
 }

@@ -99,7 +99,7 @@ internal sealed class JsonSourceAdapter(ISourceFiles files, ILogger<JsonSourceAd
             }
         }
 
-        SourceChecks.Header(columns, $"the file '{part.FileName}'");
+        SourceChecks.Header(columns, $"the file '{part.FileName}'", new SourceNames { Files = [part.FileName], Sets = [part.Set] });
         return columns;
     }
 
