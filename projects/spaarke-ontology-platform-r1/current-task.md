@@ -11,7 +11,7 @@
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Live in build 121; **checked on dev 2026-12-31, PASS** (one decision and an identical repeat: one record, `replayed` true, no warnings). |
-| **Next Action** | Wait for: the merge of data onboarding PR 5134 (task 041 C2, agreed), their dev times, their PRs 045, 046 and 036a; dev build 122. |
+| **Next Action** | Wait for: data onboarding dev times (after the first dev build with 5114), their PRs 045, 046 and 036a; dev build 122. |
 
 ## #5028: "who is the caller" not answered says "try again"
 
@@ -87,8 +87,8 @@
     Known limits, stated or asked to be stated in their note: id list without a cap (2 x 20,000 ids accepted on dev through the SDK); a closure whose record write failed gets no
     record when an open batch holds its subject for longer than the retry window (7 days).
     Still to come: times on dev (one trigger, one on-demand run); PR C2.
-  - **PR C2 = https://github.com/spaarke-dev/spaarke/pull/5134: we agreed at `38fac5030e837a0ed7abb9a1b19dcee12a83e251`** (2026-12-31), if all checks and their complete test run are
-    green. A new head: read its diff only. Conditions for 045/046, check there: measure one policy of ~10,000 hits on dev (evaluation, per write, same policy in the nightly), choose the
+  - **PR C2 (5134) is merged:** `d5ad0a454a9343e07cbc145fa480c8e48c76b9d2`, our files equal the agreed head `38fac5030e`. Nothing calls the pass until 045 and 046.
+    Conditions for 045/046, check there: measure one policy of ~10,000 hits on dev (evaluation, per write, same policy in the nightly), choose the
     cap from it; `ran_too_long` with nothing written is reported, not retried; show WillRaise, Refused and PassedOver to the person before going on.
     **Risk, not measured:** the evaluator reads the core record per hit, one by one, also in the nightly job; baselined conditions stay true, so a large import could push the nightly
     run over the scheduler's limit for a run and stop Signal evaluation for the whole environment.
