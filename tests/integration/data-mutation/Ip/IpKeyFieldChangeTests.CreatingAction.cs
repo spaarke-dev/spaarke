@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -219,7 +220,8 @@ public partial class IpKeyFieldChangeTests
         _actionEngine.Calls.Should().ContainSingle();
         var line = _changeLog.Entries.Single(e => e.Message.Contains("ip_filing_type.own_action_other_date", StringComparison.Ordinal));
         line.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
-        line.Message.Should().Contain(RightId.ToString()).And.Contain(id.ToString()).And.NotContain("2024");
+        line.Message.Should().Contain(RightId.ToString()).And.Contain(id.ToString());
+        NamesYear(line.Message, "2024").Should().BeFalse("ids and codes only");
     }
 
     [Theory]
@@ -369,6 +371,24 @@ public partial class IpKeyFieldChangeTests
 
         Says(await ChangeType(EntryType), ("ip_filing_type.action_not_created", NoActionCreatedText));
 
+        _actions.Should().BeEmpty();
+    }
+
+    /// <summary>The raise's own question who the caller is, after the write, gets no answer: the change is saved, and the answer says that the Action is missing.</summary>
+    [Theory]
+    [InlineData(StatusCodes.Status503ServiceUnavailable)]
+    [InlineData(null)]
+    public async Task AnActiveRightWithoutAnAction_WhoseRaiseGetsNoAnswerWhoTheCallerIs_IsSaved_AndSaysSo(int? status)
+    {
+        ActionWorld(FilingType);
+        var asked = 0;
+        _caller.OnGet = path => path != "WhoAmI()" || ++asked == 1 ? null
+            : status is { } answered ? DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.ServiceError, "Scripted.")
+            : throw new TimeoutException("scripted");
+
+        Says(await ChangeType(EntryType), ("ip_filing_type.action_not_created", NoActionCreatedText));
+
+        asked.Should().Be(2);
         _actions.Should().BeEmpty();
     }
 

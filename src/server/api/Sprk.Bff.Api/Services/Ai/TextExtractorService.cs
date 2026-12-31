@@ -580,7 +580,7 @@ public class TextExtractorService : ITextExtractor
         Stream fileStream,
         CancellationToken cancellationToken)
     {
-        var message = await MimeMessage.LoadAsync(fileStream, cancellationToken);
+        var message = await MimeMessage.LoadAsync(Email.EmailParsing.MimeOptions, fileStream, cancellationToken);
 
         var body = message.TextBody ?? StripHtml(message.HtmlBody);
 
@@ -620,6 +620,11 @@ public class TextExtractorService : ITextExtractor
 
         var text = FormatEmailContent(
             metadata.Subject, metadata.From, metadata.To, metadata.Cc, metadata.Date, body);
+        var unreadParts = Email.EmailParsing.CountUnreadParts(message);
+        if (unreadParts > 0)
+        {
+            text += $"\n\n[{unreadParts} deeply nested parts of this email were not read]";
+        }
 
         return (text, metadata);
     }
@@ -781,14 +786,14 @@ public class TextExtractorService : ITextExtractor
         if (string.IsNullOrEmpty(html)) return null;
 
         // Remove script and style blocks
-        var text = System.Text.RegularExpressions.Regex.Replace(html, @"<(script|style)[^>]*>.*?</\1>", "", System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var text = Email.EmailParsing.ReplaceHiddenBlocks(html, "");
 
         // Replace <br>, <p>, <div> with newlines
         text = System.Text.RegularExpressions.Regex.Replace(text, @"<br\s*/?>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"</?(p|div)[^>]*>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        text = Email.EmailParsing.ReplaceTags(text, "\n", "p", "div");
 
         // Remove remaining HTML tags
-        text = System.Text.RegularExpressions.Regex.Replace(text, @"<[^>]+>", "");
+        text = Email.EmailParsing.ReplaceTags(text, "");
 
         // Decode HTML entities
         text = System.Net.WebUtility.HtmlDecode(text);

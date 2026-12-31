@@ -4,7 +4,7 @@
     <title>Docs and user guidance (FR-19)</title>
     <phase>3 Wrap-up</phase>
     <gate>after 049 (Phase 2 deployed and the routing eval written up)</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation only; no code</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -99,7 +99,9 @@
     <criterion testable="true">Negative: every relative link in the changed docs resolves; the retired M365-COPILOT-USER-GUIDE.md is not revived.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-19, FR-18 (routing results feed the "say 'in Spaarke'" advice). Location chosen for the user guide: docs/guides/ (beside the other user guides). Task 090 re-checks these docs with /doc-drift-audit.</notes>
+  <notes>Spec FR-19, FR-18 (routing results feed the "say 'in Spaarke'" advice). Location chosen for the user guide: docs/guides/ (beside the other user guides). Task 090 re-checks these docs with /doc-drift-audit.
+Completed 2026-12-29. The documents reached master earlier through PR #4676 and later fix PRs. Checked against the code on this branch: the record reason codes in the architecture document and in the code are the same set; the file, request, draft and deadline limits equal the constants; the user-guide messages exist in the widgets; every relative link in the three documents and CAPABILITY-INDEX resolves. CAPABILITY-INDEX rows 74-79 cover the field sets, draft store, update service, pre-fill job, file save and record card, so notes/capability-index-pending.md has nothing left to add. The retired M365-COPILOT-USER-GUIDE.md is unchanged by this project.
+rework: none task 080</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

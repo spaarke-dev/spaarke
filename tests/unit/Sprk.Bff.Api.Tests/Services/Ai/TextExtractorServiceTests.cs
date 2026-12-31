@@ -496,6 +496,29 @@ public class TextExtractorServiceTests
         result.Text.Should().Contain("sender@example.com");
     }
 
+    [Theory]
+    [InlineData(20, false)]
+    [InlineData(200, true)]
+    public async Task ExtractAsync_EmlFile_SaysWhenDeeplyNestedPartsWereNotRead(int levels, bool expected)
+    {
+        MimeEntity nested = new TextPart("plain") { Text = "Inside" };
+        for (var i = 0; i < levels; i++)
+        {
+            nested = new Multipart("mixed") { nested };
+        }
+
+        var message = new MimeMessage { Subject = "Nested", Body = new Multipart("mixed") { new TextPart("plain") { Text = "Top" }, nested } };
+        using var stream = new MemoryStream();
+        await message.WriteToAsync(stream);
+        stream.Position = 0;
+
+        var result = await _service.ExtractAsync(stream, "nested.eml");
+
+        result.Success.Should().BeTrue();
+        result.Text.Should().Contain("Top");
+        result.Text!.Contains("[1 deeply nested parts of this email were not read]").Should().Be(expected);
+    }
+
     [Fact]
     public async Task ExtractAsync_EmlFile_LargeContent_TruncatesContent()
     {

@@ -406,4 +406,30 @@ public sealed partial class IpBaseDateChangeTests
         Problem(await Change(json), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Contain("Reload the record");
     }
+
+    // ── Who the caller is ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private const string NotVerifiedDetail = "Your permission to change this record could not be verified, so nothing was changed. Try again in a few minutes.";
+
+    /// <summary>A question without an answer, a refused one too: 500, that the permission could not be verified, and nothing written.</summary>
+    [Theory]
+    [InlineData(503, null)]
+    [InlineData(429, null)]
+    [InlineData(401, null)]
+    [InlineData(null, null)]
+    [InlineData(200, "{}")]
+    [InlineData(200, """{"UserId":"x"}""")]
+    [InlineData(403, null)]
+    [InlineData(404, null)]
+    public async Task WhoTheCallerIs_NotEstablished_IsNotVerified_AndNothingIsWritten(int? status, string? body)
+    {
+        _caller.OnGet = path => path != "WhoAmI()" ? null
+            : body is not null ? Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserResponse.Ok(200, JsonDocument.Parse(body).RootElement.Clone())
+            : status is { } answered ? Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserResponse.Fail(answered, "scripted", "Scripted.")
+            : throw new TimeoutException("scripted");
+
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be(NotVerifiedDetail);
+        _writes.Should().BeEmpty();
+    }
 }

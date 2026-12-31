@@ -467,4 +467,48 @@ public partial class IpStageChangeTests
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
+
+    // =====================================================================================
+    // The hook's own question who the caller is (asked when the route did not)
+    // =====================================================================================
+
+    private async Task<(IpCreatingRaiseResult? Result, IReadOnlyList<string> Log)> HookThatAsksWhoTheCallerIs()
+    {
+        var raiser = RaiserForStage();
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpCreatingActionRaiser>();
+        var result = await IpCreatingActionRaiser.AfterStageMoveHookAsync(() => raiser, RightId, Guid.Empty, _caller, RaiseToken, log);
+        return (result, [.. log.Messages]);
+    }
+
+    [Theory]
+    [InlineData(503, null)]
+    [InlineData(429, null)]
+    [InlineData(401, null)]
+    [InlineData(null, null)]
+    [InlineData(200, "{}")]
+    public async Task Raise_WhoTheCallerIs_WithoutAnAnswer_IsTheFaultCode_NeverNotAuthorized(int? status, string? body)
+    {
+        Answers(path => path == "WhoAmI()", status, body);
+
+        var (result, log) = await HookThatAsksWhoTheCallerIs();
+
+        result.Should().Be(new IpCreatingRaiseResult(IpCreatingActionRaiser.FaultCode, CallerNotAnswered: true));
+        log.Should().ContainSingle().Which.Should().Contain(IpCreatingActionRaiser.FaultCode).And.NotContain(IpCreatingActionRaiser.NotAuthorizedCode);
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(403)]
+    [InlineData(404)]
+    public async Task Raise_WhoTheCallerIs_Refused_IsNotAuthorized(int status)
+    {
+        Answers(path => path == "WhoAmI()", status);
+
+        var (result, _) = await HookThatAsksWhoTheCallerIs();
+
+        result.Should().Be(new IpCreatingRaiseResult(IpCreatingActionRaiser.NotAuthorizedCode));
+        _raiseActions.Should().BeEmpty();
+        _raiseEngine.Calls.Should().BeEmpty();
+    }
 }

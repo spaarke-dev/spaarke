@@ -207,3 +207,26 @@ Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widge
 ## NFR-01 — a create with about 30 MB of files may exceed 30 s (owner, 2026-12-29)
 
 Owner accepted: `spaarke_commit_record_create` with a draft near the file limit (5 files, about 30 MB) may take longer than the 30 s target. Measured on DEV: 33.3 s (build 109) and 29.5 s (build 110). Copilot stops waiting at about 30 s; since PR 4870 the server finishes, keeps every file, and the form asks again and shows the result, with one record. Every other tool call keeps the 30 s target. Rejected: saving the files in a background job (files would appear on the record later; more to build and test).
+
+## Copilot skill for the record tools — not needed (2026-12-30)
+
+FR-18 allows a skill only if routing misses the bar. Run 2 met it for every tool (`routing-eval-final.md`), so no `spaarke-records` skill was written and the Copilot package stays as it is.
+
+## #4242 — limit on large requests (owner, 2026-12-30)
+
+The owner chose "Add the limit". PR 5025 (`fe9f303b24`): two requests over 4 MiB at a time per instance, six more wait up to 15 s, then 429; 15 s for the body to arrive, else 408. Alternatives rejected: a rate-limiter policy (it runs before the body and would have to trust `Content-Length`); limiting pre-fill as well (already capped at 5 jobs). Known limits are in the PR and in `docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md`.
+
+## `Api/Mcp/**` state — mcp-r2's confirmation (2026-12-30, for task 090)
+
+mcp-r2, as owner of the Ask tools: "Api/Mcp/** on master is fine", no change needed before close. It read the source diff of PR 5025 (`fe9f303b24`) and the file list of PR 5029; it ran no tests, did not check DEV and did not re-review the record tools or earlier PRs. Not an owner approval.
+
+Known limit it named: `spaarke_send_email` has no cap of its own on the message body and a send may take up to 5 minutes, so a send over 4 MiB would hold one of the two large-request places that long, and its 408/429 text talks about files. No real case is known. Add it to "Known limits" when `McpLargeBodyLimit.cs` or the MCP architecture document is next edited.
+
+## Close-out review — known limits (2026-12-30)
+
+Final code review: no security, cross-user, double-write or data-loss defect. Two findings fixed (the record card's wait, #4961; a wrong comment). ADR check: no violation. Accepted as they are:
+
+- Save (`spaarke_save_record_changes`) with about 30 MB was not timed; the owner's acceptance of more than 30 s covers Create only.
+- If the first read of a new window fails, the window ends with an error and the user asks again.
+- Not checked again in this review: refusal of secured columns (FR-08b), theme and keyboard use (FR-09), the DEV columns (FR-14). They rest on the tests and checks of their own tasks.
+- The wizards' browser-console lines: filed as #5054.
