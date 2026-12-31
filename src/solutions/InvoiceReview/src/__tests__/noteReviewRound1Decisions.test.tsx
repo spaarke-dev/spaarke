@@ -157,6 +157,63 @@ describe('the decision wizard: a refused note and an unsure send', () => {
     expect(noteBox(d)).not.toHaveAttribute('readonly');
   });
 
+  const NOT_CHECKED = 'Your permission to do this could not be checked right now. Nothing was changed. Try again.';
+
+  it('(must-not-fire) #5004: a reject whose rights check got no answer shows the server text and locks nothing', async () => {
+    const decision = mockDecisionApi();
+    decision.reject.mockResolvedValueOnce(failed(problem(503, 'ebilling.invoice.decision_check_unavailable', { detail: NOT_CHECKED })));
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    await toConfirm(d, /^Reject/, 'Duplicate of an earlier invoice');
+    press(d, /Reject & record/);
+    const alert = await within(d).findByRole('alert', { hidden: true });
+    expect(alert).toHaveTextContent(NOT_CHECKED);
+    expect(alert).not.toHaveTextContent('saved in part');
+    expect(within(d).queryByTestId('decision-note-locked')).not.toBeInTheDocument();
+    fireEvent.change(noteBox(d), { target: { value: 'A later note' } });
+    press(d, /Reject & record/);
+    await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(2));
+    expect(decision.reject.mock.calls[1]).toContain('A later note');
+  });
+
+  it('(must-not-fire) #5004: an approve whose rights check got no answer shows the server text and locks nothing', async () => {
+    const decision = mockDecisionApi();
+    decision.approve.mockResolvedValueOnce(failed(problem(503, 'ebilling.approval.check_unavailable', { detail: NOT_CHECKED })));
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    press(d, 'Next');
+    await waitFor(() => press(d, 'Skip'));
+    await within(d).findByTestId('confirm-decision');
+    press(d, /Approve .*& record/);
+    const alert = await within(d).findByRole('alert', { hidden: true });
+    expect(alert).toHaveTextContent(NOT_CHECKED);
+    expect(alert).not.toHaveTextContent('saved in part');
+    expect(within(d).queryByTestId('decision-note-locked')).not.toBeInTheDocument();
+    expect(noteBox(d)).not.toHaveAttribute('readonly');
+  });
+
+  it('#5004: a lock from an earlier send saved in part survives a repeat whose rights check got no answer', async () => {
+    const decision = mockDecisionApi();
+    decision.reject
+      .mockResolvedValueOnce(incomplete())
+      .mockResolvedValueOnce(
+        failed(problem(503, 'ebilling.invoice.decision_check_unavailable', { detail: 'Your permission could not be checked. This attempt changed nothing.' }))
+      );
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    await toConfirm(d, /^Reject/, 'Duplicate of an earlier invoice');
+    fireEvent.change(noteBox(d), { target: { value: 'The first note' } });
+    press(d, /Reject & record/);
+    await within(d).findByTestId('decision-note-locked');
+    press(d, /Reject & record/);
+    await waitFor(() => expect(within(d).getByRole('alert', { hidden: true })).toHaveTextContent('This attempt changed nothing.'));
+    expect(within(d).getByTestId('decision-note-locked')).toBeInTheDocument();
+    expect(noteBox(d)).toHaveAttribute('readonly');
+    press(d, /Reject & record/);
+    await waitFor(() => expect(decision.reject).toHaveBeenCalledTimes(3));
+    expect(decision.reject.mock.calls[2]).toEqual(decision.reject.mock.calls[0]);
+  });
+
   it('closing and reopening the wizard keeps the locked request: prefilled, locked, and the repeat sends the same reason and note', async () => {
     const decision = mockDecisionApi();
     decision.reject.mockResolvedValueOnce(incomplete());

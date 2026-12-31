@@ -325,6 +325,9 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final (correction): the period cannot become Abandoned while the right has a later period of the same series.</summary>
     internal const string LaterPeriodExistsCode = "ip_renewal.later_period_exists";
 
+    /// <summary>Final (a person's entries): the person does not hold Write on the renewal row now. Nothing was written.</summary>
+    internal const string WriteNotHeldCode = "ip_renewal.write_not_held";
+
     /// <summary>Final: the engine does not confirm the due-date Task the outcome entry names.</summary>
     internal const string TaskUnconfirmedCode = "ip_renewal.task_unconfirmed";
 

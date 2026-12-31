@@ -31,6 +31,14 @@ public sealed class IpBffAppOnlyRegistrationGuardTests
         Assert.Empty(Callers(bff));
     }
 
+    [Fact(DisplayName = "Task 029f: nor does the library Spaarke.Rules.Data, whose code the BFF calls; the scan does see what the library calls of Spaarke.Dataverse.Ip")]
+    public void TheRulesDataLibraryNeverCallsTheAppOnlyReadsOrTheRegistrationLoaders()
+    {
+        Assert.Contains(typeof(IpRenewalHistory), RulesDataLibrary.Types);
+        Assert.Contains(IlCallScan.MethodReferences(RulesDataLibrary.Types), r => r.Target.DeclaringType == typeof(Spaarke.Dataverse.Ip.IpRenewalRowId));
+        Assert.Empty(Callers(RulesDataLibrary.Types));
+    }
+
     private const string RegistrationNamespace = "Spaarke.Dataverse.Ip.Registration";
 
     [Fact(DisplayName = "Task 029f: nothing in Spaarke.Dataverse outside the Registration namespace references FromQuery or Loaders")]

@@ -79,7 +79,7 @@ public sealed class Issue3657_ProfileCompletionReindexTests
         _idempotency.Setup(x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .Callback(() => _events.Add("marked"))
             .Returns(Task.CompletedTask);
-        _idempotency.Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _idempotency.Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         ProfileCompletes();
         DocumentRowIs(Document());
@@ -309,7 +309,7 @@ public sealed class Issue3657_ProfileCompletionReindexTests
 
         outcome.Status.Should().Be(JobStatus.Completed, "the profile result stands");
         _events.Should().Equal("marked");
-        _idempotency.Verify(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        _idempotency.Verify(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("[ProfileReindex]"));
     }
 

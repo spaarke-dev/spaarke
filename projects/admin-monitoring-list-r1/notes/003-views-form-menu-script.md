@@ -7,7 +7,8 @@
 | Choice | Instead of | Why |
 |---|---|---|
 | The default view carries `useraworderby="true"` | A plain sort on severity | FetchXML sorts a choice by its label, which would put Information before Warning |
-| "Don't enter client or matter names" is the label of a section (with a spacer) directly under the note | Text in the note's own label | A form has no plain text element, and the text has to stand under the note |
+| "Don't enter client or matter names" is in the note's own label (changed on 2026-12-30) | A section with only that text under the note | Seen on dev: the app does not draw a section that holds only a spacer, so the text was missing |
+| "What To Do" is a text area of four rows, and its column has the format Text Area (changed on 2026-12-30) | One line | Seen on dev: the text was cut off. The app picks the control by the format of the column |
 | The generated default view and main form are rewritten in place | New items next to the generated ones | One default view and one main form |
 | The generated "Inactive System Alerts" view is left as it is | Deactivating or rewriting it | Not asked for; it stays empty, because rows are not deactivated |
 | The views filter on Alert Status only, not on `statecode` | The generated active-row filter | The status is `sprk_alertstatus`; an open row stays listed whatever its `statecode` |
@@ -23,7 +24,7 @@
 ## To check in task 004
 
 - Run order: schema `-Apply`, this script's dry run, `-Apply`, `-Verify`, then `-Apply` again (expected: nothing written).
-- On screen: a Warning row sorts above an Information row; the text shows under the note; "What To Do" is readable in full; the "affected" label is not cut off.
+- On screen: a Warning row sorts above an Information row; the label of the note shows its text; "What To Do" is readable in full; the "affected" label is not cut off.
 - The read-back of the site map after the write passes (it expects Dataverse to store the text as sent).
 
 ## Not done here

@@ -92,7 +92,8 @@ internal sealed record IpRenewalStandingAnswer
 /// <para><b>ONE caller check, on the engine route (rules-engine reply 2026-12-19, uac-r2 U2).</b> W5 takes no principal and writes as the
 /// application. The acting user's Write on the renewal, and the record's confirmed-by being that user, are checked ONCE, by rules task 410's
 /// route, as the caller. W5 does not check them a second time: it reads the decider from the verified Decision Record's
-/// <c>sprk_confirmedby</c>, never from the payload.</para>
+/// <c>sprk_confirmedby</c>, never from the payload. The three entries for a person's change by hand take the question whether that person holds Write on the
+/// row, and ask it under the lease before each write.</para>
 /// <para><b>Checks, in order</b> (task-064-notes.md §2): (1) the per-right lease (W3's, <see cref="IpRenewalPeriodWriter.LeaseIdOf"/>; held:
 /// Unavailable <c>ip_renewal.busy</c>); (2) the row, read app-only and judged by the history's own per-row check
 /// (<see cref="IpRenewalHistory.KindOf"/>): it must count, name the leased right, and that right be active. A row that would make a history
@@ -192,7 +193,7 @@ internal sealed partial class IpRenewalDecisionWriter
     internal static readonly string[] PersonCloseRowColumns = [.. RowColumns, CreatedOnColumn, IpRenewalDecisionRules.DecisionReasonColumn];
 
     /// <summary>The closed reason of a lapsed right (<c>sprk_ipclosedreason_ref.sprk_code</c>, seeded "Lapsed (fee not paid)").</summary>
-    internal const string LapsedClosedReasonCode = "LAPSED";
+    internal const string LapsedClosedReasonCode = IpRenewalCodes.LapsedClosedReasonCode;
 
     private const string ClosedReasonCodeColumn = "sprk_code";
     private const string ClosedReasonIdColumn = "sprk_ipclosedreason_refid";
@@ -261,7 +262,7 @@ internal sealed partial class IpRenewalDecisionWriter
     {
         ArgumentNullException.ThrowIfNull(input);
         return input.Entry == IpRenewalDecisionEntry.Closure
-            ? WriteAsync(input, ct)
+            ? WriteAsync(input, mayWrite: null, ct)
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
@@ -273,7 +274,7 @@ internal sealed partial class IpRenewalDecisionWriter
     {
         ArgumentNullException.ThrowIfNull(input);
         return input.Entry == IpRenewalDecisionEntry.Outcome
-            ? WriteAsync(input, ct)
+            ? WriteAsync(input, mayWrite: null, ct)
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
@@ -285,7 +286,7 @@ internal sealed partial class IpRenewalDecisionWriter
     {
         ArgumentNullException.ThrowIfNull(input);
         return input.Entry == IpRenewalDecisionEntry.Standing
-            ? WriteAsync(input, ct)
+            ? WriteAsync(input, mayWrite: null, ct)
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
@@ -293,11 +294,13 @@ internal sealed partial class IpRenewalDecisionWriter
     /// W5's entry for a person's close of an open period, recorded in its Decision Record. Never throws for a Dataverse fault (Unavailable); cancellation is
     /// rethrown.
     /// </summary>
-    internal Task<IpRenewalWriteResult> RecordPersonCloseAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    /// <param name="mayWrite">Whether the person holds Write on the row now, asked before each write; no is <see cref="IpRenewalDecisionRules.WriteNotHeldCode"/>.</param>
+    internal Task<IpRenewalWriteResult> RecordPersonCloseAsync(IpRenewalDecisionInput input, Func<CancellationToken, Task<bool>> mayWrite, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(mayWrite);
         return input.Entry == IpRenewalDecisionEntry.PersonClose
-            ? WriteAsync(input, ct)
+            ? WriteAsync(input, mayWrite, ct)
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
@@ -305,11 +308,13 @@ internal sealed partial class IpRenewalDecisionWriter
     /// W5's entry for the true outcome of a period stated as closed by mistake, recorded in its Decision Record. Never throws for a Dataverse fault
     /// (Unavailable); cancellation is rethrown.
     /// </summary>
-    internal Task<IpRenewalWriteResult> RecordCorrectedOutcomeAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    /// <param name="mayWrite">Whether the person holds Write on the row now, asked before each write; no is <see cref="IpRenewalDecisionRules.WriteNotHeldCode"/>.</param>
+    internal Task<IpRenewalWriteResult> RecordCorrectedOutcomeAsync(IpRenewalDecisionInput input, Func<CancellationToken, Task<bool>> mayWrite, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(mayWrite);
         return input.Entry == IpRenewalDecisionEntry.Correction
-            ? WriteAsync(input, ct)
+            ? WriteAsync(input, mayWrite, ct)
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
@@ -317,11 +322,13 @@ internal sealed partial class IpRenewalDecisionWriter
     /// W5's entry for the same, by an IP administrator, when the statement's own Decision Record is not trusted
     /// (<see cref="IpRenewalDecisionRules.UntrustedStatementProblem"/>). Never throws for a Dataverse fault (Unavailable); cancellation is rethrown.
     /// </summary>
-    internal Task<IpRenewalWriteResult> RecordOutcomeOfUntrustedStatementAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    /// <param name="mayWrite">Whether the person holds Write on the row now, asked before each write; no is <see cref="IpRenewalDecisionRules.WriteNotHeldCode"/>.</param>
+    internal Task<IpRenewalWriteResult> RecordOutcomeOfUntrustedStatementAsync(IpRenewalDecisionInput input, Func<CancellationToken, Task<bool>> mayWrite, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(mayWrite);
         return input.Entry == IpRenewalDecisionEntry.UntrustedCorrection
-            ? WriteAsync(input, ct)
+            ? WriteAsync(input, mayWrite, ct)
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
@@ -360,7 +367,7 @@ internal sealed partial class IpRenewalDecisionWriter
         return answer;
     }
 
-    private async Task<IpRenewalWriteResult> WriteAsync(IpRenewalDecisionInput input, CancellationToken ct)
+    private async Task<IpRenewalWriteResult> WriteAsync(IpRenewalDecisionInput input, Func<CancellationToken, Task<bool>>? mayWrite, CancellationToken ct)
     {
         // The row names its right; the lease is the right's. The row is read again, and judged, under the lease.
         IpRenewalDecisionRow? first;
@@ -380,7 +387,7 @@ internal sealed partial class IpRenewalDecisionWriter
             return Refused(input, noRight ?? IpRenewalDecisionRules.NotFoundCode); // no right, so no lease to judge it under
 
         return await UnderLeaseAsync(
-            rightId, token => WriteUnderLeaseAsync(input, rightId, token, ct), (code, ex) => Unavailable(input, code, ex), ct).ConfigureAwait(false);
+            rightId, token => WriteUnderLeaseAsync(input, mayWrite, rightId, token, ct), (code, ex) => Unavailable(input, code, ex), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -447,7 +454,8 @@ internal sealed partial class IpRenewalDecisionWriter
         return (read with { RightLapsed = right.LapsedForDecisions }, period, right, null);
     }
 
-    private async Task<IpRenewalWriteResult> WriteUnderLeaseAsync(IpRenewalDecisionInput input, Guid rightId, string leaseToken, CancellationToken ct)
+    private async Task<IpRenewalWriteResult> WriteUnderLeaseAsync(
+        IpRenewalDecisionInput input, Func<CancellationToken, Task<bool>>? mayWrite, Guid rightId, string leaseToken, CancellationToken ct)
     {
         var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var columns = IsByHand(input.Entry) ? PersonCloseRowColumns : RowColumns;
@@ -724,6 +732,8 @@ internal sealed partial class IpRenewalDecisionWriter
                 // blind. The lease is renewed first (uac-r2 review 2, K): one that expired or was taken is lease_lost, and nothing is written.
                 if (row.RowVersion is not { Length: > 0 } version)
                     return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.UnavailableCode, null));
+                if (mayWrite is not null && !await mayWrite(ct).ConfigureAwait(false))
+                    return Refused(input, IpRenewalDecisionRules.WriteNotHeldCode);
                 if (!await LeaseStillHeldAsync(rightId, leaseToken, ct).ConfigureAwait(false))
                     return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.LeaseLostCode, null));
 

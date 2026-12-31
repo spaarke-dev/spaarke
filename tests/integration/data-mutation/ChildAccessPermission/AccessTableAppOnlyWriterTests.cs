@@ -151,6 +151,12 @@ public class AccessTableAppOnlyWriterTests
         // ebilling-r1 task 197 (#2274): the rule set firm-visibility columns join the app-only access-column refusal set (typed writers only:
         // RuleSetService, ProcedureService, ProcedureAssignmentService).
         ["sprk_ruleset"] = ["sprk_visibletofirms", "sprk_scope", "sprk_firm"],
+
+        // Data-onboarding task 042: the persons of an import batch.
+        ["sprk_importbatch"] =
+        [
+            "sprk_createdbyperson", "sprk_stagedby", "sprk_triggerpolicyrequestedby", "sprk_releasedby", "sprk_rolledbackby",
+        ],
     };
 
     /// <summary>
@@ -1205,6 +1211,7 @@ public class AccessTableAppOnlyWriterTests
     [InlineData("sprk_externalidentifier", "sprk_regardingproject")]
     // ebilling-r1 task 197 (#2274): a rule set's other columns, and a firm lookup on the other billing tables.
     [InlineData("sprk_ruleset", "sprk_name")]
+    [InlineData("sprk_importbatch", "sprk_name")]
     [InlineData("sprk_ruleset", "sprk_effectivefrom")]
     [InlineData("sprk_procedureassignment", "sprk_firm")]
     public void AnOrdinaryColumn_OrAnAccessColumnOnAnotherTable_IsNotRefused(string table, string key) =>
@@ -1253,7 +1260,8 @@ public class AccessTableAppOnlyWriterTests
         foreach (var (table, columns) in TableAccessColumns)
         {
             // fm task 054b: a thread's type is also BFF-owned, which is refused whatever the identity.
-            foreach (var column in columns.Where(c => InheritedAccessPermission.BffOwnedCommunicationColumnIn(table, [c]) is null))
+            // So is the person who created a row (#2247).
+            foreach (var column in columns.Where(c => InheritedAccessPermission.BffOwnedCommunicationColumnIn(table, [c]) is null && c != RecordCreatorPerson.Column))
                 CallerCode(table, column).Should().BeNull($"{column} on {table}: the caller's own privileges decide");
         }
 

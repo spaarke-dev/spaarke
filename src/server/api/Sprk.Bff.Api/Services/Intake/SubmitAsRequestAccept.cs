@@ -70,7 +70,7 @@ public class SubmitAsRequestAccept
     private const int ActorTypeHuman = 100000001;
     private const string Surface = "intake-accept-email";
 
-    private static readonly string[] DocumentColumns =
+    internal static readonly string[] DocumentColumns =
         ["statecode", "sprk_filename", "sprk_documentname", "sprk_mimetype", "sprk_graphdriveid", "sprk_graphitemid"];
 
     private readonly IHttpContextAccessor _http;
@@ -272,18 +272,42 @@ public class SubmitAsRequestAccept
 
     private async Task EnsureMayCreateAsync(Guid communicationId, string token, CancellationToken ct)
     {
+        switch (await AnswerAsync(communicationId, "a privilege", () => AskMayCreateAsync(_privileges, token, ct), ct).ConfigureAwait(false))
+        {
+            case CallerPrivilegeAnswer.Held:
+                break;
+            case CallerPrivilegeAnswer.NotHeld:
+                throw Forbidden(communicationId);
+            default:
+                throw Unavailable(communicationId, "a privilege", null);
+        }
+    }
+
+    /// <summary>Whether the person may create a request and a document: held only when both are; otherwise the first answer that is not.</summary>
+    internal static async Task<CallerPrivilegeAnswer> AskMayCreateAsync(CallerRecordAccessProbe privileges, string token, CancellationToken ct)
+    {
         foreach (var privilege in new[] { CreateRequestPrivilege, CreateDocumentPrivilege })
         {
-            switch (await AnswerAsync(communicationId, "a privilege", () => _privileges.CallerPrivilegeAnswerAsync(token, privilege, ct), ct).ConfigureAwait(false))
+            if (await privileges.CallerPrivilegeAnswerAsync(token, privilege, ct).ConfigureAwait(false) is var answer && answer != CallerPrivilegeAnswer.Held)
             {
-                case CallerPrivilegeAnswer.Held:
-                    break;
-                case CallerPrivilegeAnswer.NotHeld:
-                    throw Forbidden(communicationId);
-                default:
-                    throw Unavailable(communicationId, "a privilege", null);
+                return answer;
             }
         }
+
+        return CallerPrivilegeAnswer.Held;
+    }
+
+    /// <summary>The read decision is no answer: it could not be told.</summary>
+    internal static bool IsNotTold(AuthorizationResult decision) =>
+        decision.AnswerIncomplete || decision.ReasonCode == AuthorizationResult.SystemFailureReasonCode;
+
+    /// <summary>The name of a stored document's file, or null when the row has none or is not active: its file is then not used.</summary>
+    internal static string? UsableFileNameOf(Entity document)
+    {
+        var name = document.GetAttributeValue<string>("sprk_filename") is { } stored && !string.IsNullOrWhiteSpace(stored)
+            ? stored
+            : document.GetAttributeValue<string>("sprk_documentname");
+        return string.IsNullOrWhiteSpace(name) || (document.GetAttributeValue<OptionSetValue>("statecode")?.Value ?? 0) != 0 ? null : name;
     }
 
     /// <summary>The documents of the email's attachments. None is a valid email, unless the email says that it brought attachments.</summary>
@@ -318,7 +342,7 @@ public class SubmitAsRequestAccept
             return;
         }
 
-        throw decision.AnswerIncomplete || decision.ReasonCode == AuthorizationResult.SystemFailureReasonCode
+        throw IsNotTold(decision)
             ? Unavailable(communicationId, "the document read", null)
             : Forbidden(communicationId);
     }
@@ -331,12 +355,9 @@ public class SubmitAsRequestAccept
         {
             var row = await AnswerAsync(communicationId, "a document",
                 () => _entities.RetrieveAsync(IntakeRunStore.DocumentEntity, documentId, DocumentColumns, ct), ct).ConfigureAwait(false);
-            var name = row.GetAttributeValue<string>("sprk_filename") is { } stored && !string.IsNullOrWhiteSpace(stored)
-                ? stored
-                : row.GetAttributeValue<string>("sprk_documentname");
             var drive = row.GetAttributeValue<string>("sprk_graphdriveid")?.Trim();
             var item = row.GetAttributeValue<string>("sprk_graphitemid")?.Trim();
-            if (string.IsNullOrWhiteSpace(name) || (row.GetAttributeValue<OptionSetValue>("statecode")?.Value ?? 0) != 0)
+            if (UsableFileNameOf(row) is not { } name)
             {
                 throw FilesRefused(communicationId);
             }

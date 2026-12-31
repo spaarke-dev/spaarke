@@ -38,6 +38,13 @@ public sealed class RulesEvaluationUsesTheIndexTests
         Assert.Empty(Scan(job).Violations);
     }
 
+    [Fact(DisplayName = "4435: a type of the library Spaarke.Rules.Data that evaluated an Action would take its rules from the release index too")]
+    public void EveryEvaluatingTypeOfTheDataLibraryUsesTheIndex()
+    {
+        Assert.Contains(typeof(IpRenewalHistory), RulesDataLibrary.Types);
+        Assert.Empty(Scan(RulesDataLibrary.Types).Violations);
+    }
+
     [Fact(DisplayName = "4435: the guard fires on a type that evaluates with its own rule list, and not on one that uses the index (controls)")]
     public void TheGuardFires_AndDoesNotOverfire()
     {

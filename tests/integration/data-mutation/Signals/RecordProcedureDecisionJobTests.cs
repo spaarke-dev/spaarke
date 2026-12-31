@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Services.Ai.Membership.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Telemetry;
@@ -68,6 +69,9 @@ public sealed class RecordProcedureDecisionJobTests
     {
         public DecisionRecordWriterTests.Harness Writer { get; }
         public Mock<IIdentityNormalizationService> Identity { get; } = new();
+        /// <summary>The Redis that holds the lock (#4300), on <see cref="Clock"/>.</summary>
+        public LockRedis Redis { get; }
+
         public IIdempotencyService Idempotency { get; }
         public BillingDecisionRecorder Recorder { get; }
         public CapturingLogger<RecordProcedureDecisionJobHandler> Log { get; } = new();
@@ -84,8 +88,8 @@ public sealed class RecordProcedureDecisionJobTests
             Writer = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness(realResolver: realResolver));
             Identity.Setup(i => i.ResolveAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid user, CancellationToken _) => new PersonIdentity(user, ContactId: DeciderContact));
-            Idempotency = new IdempotencyService(
-                new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance, Clock);
+            Redis = new LockRedis(Clock);
+            Idempotency = Redis.NewInstance();
             Recorder = new BillingDecisionRecorder(Writer.Writer, Identity.Object, NullLogger<BillingDecisionRecorder>.Instance);
             var flag = new Mock<IOptionsMonitor<EbillingOptions>>();
             flag.Setup(f => f.CurrentValue).Returns(() => Ebilling);
@@ -750,6 +754,28 @@ public sealed class RecordProcedureDecisionJobTests
 
         taken.Status.Should().Be(JobStatus.Completed, "the same job's redelivery takes its own stale lock over");
         rig.Writer.Created.Should().ContainSingle("the record is written: nothing was lost");
+    }
+
+    [Theory]
+    [InlineData(1, LogLevel.Warning)]
+    [InlineData(JobContract.MaxDeliveryCount, LogLevel.Error)]
+    public async Task AJobWhoseLockCannotBeAskedFor_IsAFailure_WritesNothing_AndItsRedeliveryWritesTheRecord(int delivery, LogLevel level)
+    {
+        // #4300: the take lands, but its answer is lost; the redelivery comes within the minute.
+        var rig = new Rig();
+        rig.Redis.LoseAnswerOf = LockRedis.Take;
+        var job = Delivered(RecordProcedureDecisionEnqueuer.JobFor(Decision()), delivery);
+
+        var outcome = await rig.Handler.ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed, "never done or poisoned, and never an exception out of the handler");
+        outcome.ErrorMessage.Should().Be(ProcessingLockUnavailableException.JobError);
+        rig.CreateCalls.Should().Be(0);
+        rig.Log.Entries.Should().Contain(e => e.Level == level);
+
+        rig.Clock.SetUtcNow(rig.Clock.GetUtcNow().AddSeconds(5));
+        (await rig.Handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        rig.CreateCalls.Should().Be(1);
     }
 
     [Fact]

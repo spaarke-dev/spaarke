@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -14,8 +15,9 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
 /// <summary>
 /// chat-routing-redesign-r1 task 085 — the LOAD-BEARING T2+T5 recall tool exposed to the LLM
-/// as <c>recall_session_file(fileId, purpose, query, scope, maxTokens?, requireCitations?)</c>.
-/// Returns citation-bearing content from a session-uploaded file, gated on the architecture's
+/// as <c>recall_session_file(fileId | allFiles, purpose, query, scope, maxTokens?, requireCitations?)</c>.
+/// Returns citation-bearing content from one session-uploaded file, or from every file of the session
+/// (<c>allFiles</c>, see <c>RecallSessionFileHandler.AllFiles.cs</c>), gated on the architecture's
 /// "precomputed summary is NOT authoritative" trust frame (architecture §2 P3, §8.3).
 /// </summary>
 /// <remarks>
@@ -79,15 +81,15 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// <item><strong>ADR-015 (BINDING)</strong>: telemetry payload carries handler name +
 /// decision IDs + sessionId + tenantId + outcome enum + durationMs ONLY. NEVER content
 /// text, citation excerpts, summary text, query strings, or any recall body. Query
-/// length (numeric) and result count (numeric) may appear at Info; the query text itself
-/// MAY appear at Debug only.</item>
+/// length (numeric) and result count (numeric) may appear; the query text and file names
+/// are never logged.</item>
 /// <item><strong>ADR-029</strong>: BCL-only implementation; per-handler publish-size
 /// delta target ≤+0.1 MB.</item>
 /// <item><strong>ADR-033</strong>: SINGLE <see cref="ToolResult"/> return; no streaming
 /// side-channel. Memory tools are non-streaming.</item>
 /// </list>
 /// </remarks>
-public sealed class RecallSessionFileHandler : IToolHandler
+public sealed partial class RecallSessionFileHandler : IToolHandler
 {
     private const string HandlerIdValue = nameof(RecallSessionFileHandler);
 
@@ -154,6 +156,12 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <summary>truncation_reason: the requested fileId is not in the chat session manifest (§9.2).</summary>
     internal const string TruncationReasonNotFound = "not_found";
 
+    /// <summary>truncation_reason: more than one file of the session has the given name (#470). The agent asks which one, or uses an id.</summary>
+    internal const string TruncationReasonSharedName = "several_files_have_this_name";
+
+    /// <summary>truncation_reason: no passage has the words of the quote query as a phrase; the content is the file's closest passages (#470).</summary>
+    internal const string TruncationReasonNoExactMatch = "no_exact_match";
+
     /// <summary>truncation_reason: full_text scope produced >8K tokens; truncated to summary + first 2K chars (§9.2).</summary>
     internal const string TruncationReasonExceeded8K = "exceeded_8K";
 
@@ -208,13 +216,16 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <summary>8K-token cap on full_text scope output (rough char approximation: 4 chars/token = 32K chars).</summary>
     internal const int FullTextMaxChars = 32_000;
 
+    /// <summary>Passages asked for by full_text. More than the 8K-token cap has room for, so the cut answer of a file with up to this many passages has its start. A "*" search has no order: for a longer file the start can be missing (#5043).</summary>
+    internal const int FullTextTopK = 100;
+
     /// <summary>Char count returned alongside summary when full_text truncates (architecture §9.2).</summary>
     internal const int TruncationFallbackChars = 2_000;
 
     /// <summary>Default MinScore for session-scoped semantic search (RagSearchOptions.MinScore default is 0.7; we relax for recall).</summary>
     internal const float SessionSearchMinScore = 0.5f;
 
-    /// <summary>Maximum number of citation entries returned from any single recall call.</summary>
+    /// <summary>Maximum number of citation entries of a one-file recall. A recall over all files is limited by its text size.</summary>
     internal const int MaxCitationsPerRecall = 10;
 
     private static readonly Regex Iso8601DateRegex = new(
@@ -274,16 +285,23 @@ public sealed class RecallSessionFileHandler : IToolHandler
     public ToolHandlerMetadata Metadata { get; } = new(
         Name: "Recall Session File",
         // FR-A-01 (AIR2-020): mirror of the authored sprk_description in infra/dataverse/sprk_analysistool-recall-session-file-row.json — keep byte-equal; edit the JSON, not this literal.
-        Description: @"Recall content from a session-uploaded file by scope + purpose; returns citation-bearing content. Use this tool for ANY legally-precise question (specific clauses, exact wording, dates, parties, dollar amounts). The file's precomputed summary is NOT authoritative — DO NOT quote it as if it were the source. Call this tool with requireCitations=true (the default) for any answer that uses recalled content, and cite the returned citations explicitly. Scope choices: 'summary' for high-level framing only (NEVER cite); 'relevant_sections' for targeted semantic search (default); 'full_text' for the whole document (auto-truncates at 8K tokens to summary + first 2K chars); 'tables' for tabular data; 'citations' for already-cited material. Purpose biases retrieval semantics: 'answer_question' (default semantic), 'quote' (exact-phrase substring filter), 'compare' (multi-file), 'summarize' (broader top-K), 'extract_dates' (date-token post-processing), 'verify' (broader top-K with citation markers). Architecture §8.1.",
+        Description: @"Recall content from the files uploaded to this chat by scope + purpose; returns citation-bearing content. Give fileId to read one file. To find which file holds something, call once with allFiles=true and no fileId: every file is searched on its own and the result gives a state per file (found, no_match, not_read). Say that no file has it only when the result says that none of the files has a matching passage; when files were not read, name them and say that you cannot tell what they hold. With purpose 'quote' the files are compared with the exact wording only: when none has it, search again with purpose 'answer_question' before you say that no file covers it. Use this tool for ANY legally-precise question (specific clauses, exact wording, dates, parties, dollar amounts). The file's precomputed summary is NOT authoritative — DO NOT quote it as if it were the source. Call this tool with requireCitations=true (the default) for any answer that uses recalled content, and cite the returned citations explicitly. Scope choices: 'summary' for high-level framing only (NEVER cite); 'relevant_sections' for targeted semantic search (default); 'full_text' for the whole document of one file (needs no query; auto-truncates at 8K tokens to summary + first 2K chars); 'tables' for tabular data; 'citations' for already-cited material. Purpose biases retrieval semantics: 'answer_question' (default semantic), 'quote' (exact-phrase substring filter), 'compare' (passages to compare), 'summarize' (broader top-K), 'extract_dates' (date-token post-processing), 'verify' (broader top-K with citation markers). Architecture §8.1.",
         Version: "1.0.0",
         SupportedInputTypes: new[] { "text/plain" },
         Parameters: new[]
         {
             new ToolParameterDefinition(
                 "fileId",
-                "Stable session-scoped file identifier produced at upload time. Required.",
+                "Stable session-scoped file identifier produced at upload time. Required unless 'allFiles' is true; never both.",
                 ToolParameterType.String,
-                Required: true),
+                Required: false),
+            new ToolParameterDefinition(
+                "allFiles",
+                "True searches every file of the chat, each on its own, and returns a state per file. Not with 'fileId', " +
+                "and not with scope 'summary' or 'full_text'. Defaults to false.",
+                ToolParameterType.Boolean,
+                Required: false,
+                DefaultValue: false),
             new ToolParameterDefinition(
                 "purpose",
                 "Closed enum: 'answer_question' | 'quote' | 'compare' | 'summarize' | " +
@@ -292,9 +310,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 Required: true),
             new ToolParameterDefinition(
                 "query",
-                "Search query text. Required.",
+                "Search query text. Required, except with scope 'full_text', which returns the file without searching.",
                 ToolParameterType.String,
-                Required: true),
+                Required: false),
             new ToolParameterDefinition(
                 "scope",
                 "Closed enum: 'summary' | 'relevant_sections' | 'full_text' | 'tables' | " +
@@ -346,12 +364,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
                 return ToolValidationResult.Failure("Tool arguments must be a JSON object.");
 
-            if (!doc.RootElement.TryGetProperty("fileId", out var fileIdProp) ||
-                fileIdProp.ValueKind != JsonValueKind.String ||
-                string.IsNullOrWhiteSpace(fileIdProp.GetString()))
+            if (!TryReadTarget(doc.RootElement, out _, out var allFiles, out var targetError))
             {
-                return ToolValidationResult.Failure(
-                    "Tool arguments must include a non-empty 'fileId' string field.");
+                return ToolValidationResult.Failure(targetError);
             }
 
             if (!doc.RootElement.TryGetProperty("purpose", out var purposeProp) ||
@@ -370,12 +385,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
                     $"Received: '{purpose}'.");
             }
 
-            if (!doc.RootElement.TryGetProperty("query", out var queryProp) ||
-                queryProp.ValueKind != JsonValueKind.String ||
-                string.IsNullOrWhiteSpace(queryProp.GetString()))
+            if (!TryReadQuery(doc.RootElement, out _, out var queryError))
             {
-                return ToolValidationResult.Failure(
-                    "Tool arguments must include a non-empty 'query' string field.");
+                return ToolValidationResult.Failure(queryError);
             }
 
             if (doc.RootElement.TryGetProperty("scope", out var scopeProp) &&
@@ -386,6 +398,11 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 return ToolValidationResult.Failure(
                     $"'scope' must be one of: {string.Join(", ", SupportedScopes)}. " +
                     $"Received: '{scopeValue}'.");
+            }
+
+            if (allFiles && ReadScope(doc.RootElement) is { } allFilesScope && !AllFilesScopes.Contains(allFilesScope))
+            {
+                return ToolValidationResult.Failure(AllFilesScopeError);
             }
         }
         catch (JsonException ex)
@@ -445,15 +462,11 @@ public sealed class RecallSessionFileHandler : IToolHandler
         }
 
         // ADR-015: log handler + correlation + scope/purpose enums + tenantId + numeric query
-        // length ONLY. NEVER the query text, fileId is acceptable as a deterministic identifier.
+        // length ONLY. NEVER the query text, nor the fileId argument: the model can put a file name in it (#470).
+        // The id of the file that was found is logged with the outcome.
         _logger.LogInformation(
-            "RecallSessionFileHandler ({Correlation}) start fileId={FileId} purpose={Purpose} scope={Scope} requireCitations={RequireCitations} queryLen={QueryLen}",
-            correlationLogId, args.FileId, args.Purpose, args.Scope, args.RequireCitations, args.Query.Length);
-
-        // Query text MAY appear at Debug only.
-        _logger.LogDebug(
-            "RecallSessionFileHandler ({Correlation}) debug queryText={QueryText}",
-            correlationLogId, args.Query);
+            "RecallSessionFileHandler ({Correlation}) start purpose={Purpose} scope={Scope} allFiles={AllFiles} requireCitations={RequireCitations} queryLen={QueryLen}",
+            correlationLogId, args.Purpose, args.Scope, args.AllFiles, args.RequireCitations, args.Query.Length);
 
         try
         {
@@ -467,17 +480,34 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 .GetSessionAsync(context.TenantId, sessionIdString, cancellationToken)
                 .ConfigureAwait(false);
 
-            // file lookup: ChatSession.UploadedFiles is IReadOnlyList<ChatSessionFile> — no
-            // indexer-by-fileId surface; use FirstOrDefault per the POML adapt-clause.
-            var file = session?.UploadedFiles?
-                .FirstOrDefault(f => string.Equals(f.FileId, args.FileId, StringComparison.Ordinal));
+            if (args.AllFiles && session?.UploadedFiles is { Count: > 0 } files)
+            {
+                var (allFilesPayload, allFilesOutcome) = await HandleAllFilesAsync(context, files, args, cancellationToken)
+                    .ConfigureAwait(false);
+
+                stopwatch.Stop();
+                _logger.LogInformation(
+                    "RecallSessionFileHandler ({Correlation}) ok allFiles fileCount={FileCount} notReadCount={NotReadCount} purpose={Purpose} resultCount={ResultCount} truncationReason={TruncationReason} in {Duration}ms",
+                    correlationLogId, files.Count, allFilesPayload.Files!.Count(f => f.State == FileStateNotRead), args.Purpose,
+                    allFilesPayload.Citations.Count, allFilesPayload.TruncationReason ?? "(none)", stopwatch.ElapsedMilliseconds);
+                EmitCompleted(tool.Name, context, allFilesOutcome, stopwatch.ElapsedMilliseconds);
+
+                return BuildOkResult(
+                    tool, startedAt,
+                    payload: allFilesPayload,
+                    summary: $"Searched the files of this conversation ({files.Count} file(s), {allFilesPayload.Citations.Count} citation(s)).",
+                    confidence: allFilesPayload.TruncationReason is null ? 1.0 : 0.5);
+            }
+
+            // allFiles in a session without files names no file, so it gets the not-found answer below.
+            var (file, sharedName) = FindFile(session?.UploadedFiles, args.FileId);
 
             if (file is null)
             {
                 stopwatch.Stop();
                 _logger.LogInformation(
-                    "RecallSessionFileHandler ({Correlation}) not_found fileId={FileId} in {Duration}ms",
-                    correlationLogId, args.FileId, stopwatch.ElapsedMilliseconds);
+                    "RecallSessionFileHandler ({Correlation}) not_found sharedName={SharedName} in {Duration}ms",
+                    correlationLogId, sharedName, stopwatch.ElapsedMilliseconds);
                 EmitCompleted(tool.Name, context, OutcomeNotFound, stopwatch.ElapsedMilliseconds);
                 return BuildOkResult(
                     tool, startedAt,
@@ -486,9 +516,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
                         Content = string.Empty,
                         Citations = Array.Empty<RecallCitation>(),
                         ScopeTruncated = true,
-                        TruncationReason = TruncationReasonNotFound
+                        TruncationReason = sharedName ? TruncationReasonSharedName : TruncationReasonNotFound
                     },
-                    summary: $"File '{args.FileId}' is not present in this session.",
+                    summary: sharedName ? "Several files in this conversation have this name." : "The file was not found in this conversation.",
                     confidence: 0.0);
             }
 
@@ -535,14 +565,14 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 && payload.TruncationReason != TruncationReasonNotFound)
             {
                 await _recentlyDiscussedTracker
-                    .MarkAsync(context.TenantId, sessionIdString, args.FileId, cancellationToken)
+                    .MarkAsync(context.TenantId, sessionIdString, file.FileId, cancellationToken)
                     .ConfigureAwait(false);
             }
 
             stopwatch.Stop();
             _logger.LogInformation(
-                "RecallSessionFileHandler ({Correlation}) ok scope={Scope} purpose={Purpose} resultCount={ResultCount} truncationReason={TruncationReason} in {Duration}ms",
-                correlationLogId, args.Scope, args.Purpose, payload.Citations.Count,
+                "RecallSessionFileHandler ({Correlation}) ok fileId={FileId} scope={Scope} purpose={Purpose} resultCount={ResultCount} truncationReason={TruncationReason} in {Duration}ms",
+                correlationLogId, file.FileId, args.Scope, args.Purpose, payload.Citations.Count,
                 payload.TruncationReason ?? "(none)", stopwatch.ElapsedMilliseconds);
             EmitCompleted(tool.Name, context, outcome, stopwatch.ElapsedMilliseconds);
 
@@ -618,38 +648,12 @@ public sealed class RecallSessionFileHandler : IToolHandler
         ParsedArgs args,
         CancellationToken cancellationToken)
     {
-        // Per-purpose top-K bias (FR-31 — minimal first-cut semantics)
-        var topK = args.Purpose switch
-        {
-            PurposeVerify => VerifyPurposeTopK,
-            PurposeSummarize => SummarizePurposeTopK,
-            _ => DefaultSectionsTopK
-        };
-
         var sessionIdString = context.ChatSessionId.ToString("N");
+        var options = SectionSearchOptions(
+            context.TenantId!, sessionIdString, file.FileId, TopKFor(args.Purpose), SessionSearchMinScore);
 
-        var options = new RagSearchOptions
-        {
-            TenantId = context.TenantId,
-            // SessionId → session-scoped routing — RagService picks the spaarke-session-files
-            // index directly (see RagService.SearchAsync lines 218-224) and ANDs the tenant
-            // filter with sessionId. Architecture §5.2.1 binding.
-            SessionId = sessionIdString,
-            TopK = topK,
-            MinScore = SessionSearchMinScore,
-            UseSemanticRanking = true,
-            UseVectorSearch = true,
-            UseKeywordSearch = true,
-            // ADR-014: caller principal is forwarded for privilege filtering when applicable.
-            // The session-files index does not carry privilege_group_ids columns; this is a
-            // forward-compat detail (the session-scoped branch in BuildSearchOptions ignores
-            // CallerPrincipal — sessionId itself is the authorization).
-        };
-
-        // Post-filter by fileId — the session-files schema carries one document per chunk
-        // with a `fileId` (or sessionFileId) tagging column. The RagSearchResult shape doesn't
-        // surface this column directly; we filter via the manifest's SearchDocumentIdsCsv which
-        // ChatSessionFile carries from task 071 enrichment.
+        // The search is limited to the file (SessionFileIds, #470). The results are also checked against the manifest's
+        // chunk ids (SearchDocumentIdsCsv), so a chunk the manifest does not list is never returned.
         //
         // FR-B02: SearchSessionFileAsync also performs the lazy re-index when the manifest names
         // chunks the hot index no longer holds (the 24h-eviction state).
@@ -680,15 +684,19 @@ public sealed class RecallSessionFileHandler : IToolHandler
         }
 
         var fileScopedResults = search.Results.ToList();
+        var noExactMatch = false;
 
         // Per-purpose post-processing (FR-31 — minimal first-cut semantics; rich NLP deferred)
         if (string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal))
         {
-            // quote purpose: retain only results whose Content contains the query as a
-            // case-insensitive substring (best-effort "exact phrase" approximation).
-            fileScopedResults = fileScopedResults
-                .Where(r => r.Content?.IndexOf(args.Query, StringComparison.OrdinalIgnoreCase) >= 0)
-                .ToList();
+            // quote purpose: when passages contain the query as a phrase, only those. Otherwise the file's closest passages stay (#470):
+            // the query often describes what to quote. The answer then says no_exact_match, so the words of the query are not taken for the file's.
+            var exact = fileScopedResults.Where(r => ContainsText(r, args.Query)).ToList();
+            noExactMatch = exact.Count == 0 && fileScopedResults.Count > 0;
+            if (!noExactMatch)
+            {
+                fileScopedResults = exact;
+            }
         }
 
         // Compose content + citations payload
@@ -712,17 +720,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
         // extract_dates purpose: post-process the recalled content for ISO-8601 date tokens
         // and append them as a structured suffix. (Sophisticated multi-format date parsing
         // deferred per the POML "implement minimally; defer fancy" guidance.)
-        if (string.Equals(args.Purpose, PurposeExtractDates, StringComparison.Ordinal) && !string.IsNullOrEmpty(content))
+        if (string.Equals(args.Purpose, PurposeExtractDates, StringComparison.Ordinal))
         {
-            var dateMatches = Iso8601DateRegex.Matches(content)
-                .Select(m => m.Value)
-                .Distinct(StringComparer.Ordinal)
-                .Take(20)
-                .ToList();
-            if (dateMatches.Count > 0)
-            {
-                content = $"{content}\n\nExtracted dates ({dateMatches.Count}): {string.Join(", ", dateMatches)}";
-            }
+            content = WithExtractedDates(content);
         }
 
         return (new RecallSessionFilePayload
@@ -730,13 +730,93 @@ public sealed class RecallSessionFileHandler : IToolHandler
             Content = content,
             Citations = citations,
             ScopeTruncated = false,
-            TruncationReason = null
+            TruncationReason = noExactMatch ? TruncationReasonNoExactMatch : null
         }, OutcomeOk);
     }
 
+    /// <summary>Per-purpose top-K bias (FR-31 — minimal first-cut semantics).</summary>
+    private static int TopKFor(string purpose) => purpose switch
+    {
+        PurposeVerify => VerifyPurposeTopK,
+        PurposeSummarize => SummarizePurposeTopK,
+        _ => DefaultSectionsTopK
+    };
+
+    /// <summary>The search for the passages of ONE file: tenant, session and that file's id are all in the filter.</summary>
+    private static RagSearchOptions SectionSearchOptions(string tenantId, string sessionId, string fileId, int topK, float minScore) =>
+        new()
+        {
+            TenantId = tenantId,
+            // SessionId → session-scoped routing — RagService picks the spaarke-session-files
+            // index directly (see RagService.SearchAsync lines 218-224) and ANDs the tenant
+            // filter with sessionId. Architecture §5.2.1 binding.
+            SessionId = sessionId,
+            SessionFileIds = [fileId],
+            TopK = topK,
+            MinScore = minScore,
+            UseSemanticRanking = true,
+            UseVectorSearch = true,
+            UseKeywordSearch = true,
+            // ADR-014: caller principal is forwarded for privilege filtering when applicable.
+            // The session-files index does not carry privilege_group_ids columns; this is a
+            // forward-compat detail (the session-scoped branch in BuildSearchOptions ignores
+            // CallerPrincipal — sessionId itself is the authorization).
+        };
+
+    private static bool ContainsText(RagSearchResult passage, string text) => ContainsText(passage.Content ?? string.Empty, text);
+
     /// <summary>
-    /// scope=full_text: concat session-scoped chunks within an 8K-token budget. Else return
-    /// summary + first 2K chars + truncation_reason: "exceeded_8K" (architecture §9.2).
+    /// Whether the content has the text. Case, line breaks, and the shape of quotation marks, dashes and ligatures do not
+    /// count: a document has the typographic ones where a question has the plain ones.
+    /// </summary>
+    private static bool ContainsText(string content, string text) =>
+        PlainText(content).Contains(PlainText(text), StringComparison.OrdinalIgnoreCase);
+
+    private static string PlainText(string text)
+    {
+        var plain = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (plain.Length > 0 && plain[^1] != ' ')
+                {
+                    plain.Append(' ');
+                }
+                continue;
+            }
+
+            _ = c switch
+            {
+                '\u2018' or '\u2019' or '\u201A' or '\u201B' or '\u2032' or '\u02BC' => plain.Append('\''),
+                '\u201C' or '\u201D' or '\u201E' or '\u201F' or '\u2033' => plain.Append('"'),
+                >= '\u2010' and <= '\u2015' or '\u2212' => plain.Append('-'),
+                '\u2026' => plain.Append("..."),
+                '\uFB00' => plain.Append("ff"),
+                '\uFB01' => plain.Append("fi"),
+                '\uFB02' => plain.Append("fl"),
+                '\uFB03' => plain.Append("ffi"),
+                '\uFB04' => plain.Append("ffl"),
+                '\u00AD' or '\u200B' or '\uFEFF' => plain, // soft hyphen and zero-width characters
+                _ => plain.Append(c)
+            };
+        }
+        return plain.ToString().TrimEnd();
+    }
+
+    private static string WithExtractedDates(string content)
+    {
+        var dates = Iso8601DateRegex.Matches(content)
+            .Select(m => m.Value)
+            .Distinct(StringComparer.Ordinal)
+            .Take(20)
+            .ToList();
+        return dates.Count > 0 ? $"{content}\n\nExtracted dates ({dates.Count}): {string.Join(", ", dates)}" : content;
+    }
+
+    /// <summary>
+    /// scope=full_text: concat the file's chunks within an 8K-token budget. When they do not fit, or the file has
+    /// more chunks than one search returns: summary + first 2K chars + truncation_reason: "exceeded_8K" (architecture §9.2).
     /// </summary>
     private async Task<(RecallSessionFilePayload, string)> HandleFullTextAsync(
         ChatInvocationContext context,
@@ -751,21 +831,23 @@ public sealed class RecallSessionFileHandler : IToolHandler
         {
             TenantId = context.TenantId,
             SessionId = sessionIdString,
-            TopK = 20,
+            SessionFileIds = [file.FileId],
+            TopK = FullTextTopK,
             MinScore = 0.0f, // full text wants every chunk for this file, not just top-relevance
             UseSemanticRanking = false,
             UseVectorSearch = false,
-            UseKeywordSearch = true
+            UseKeywordSearch = true,
+            ReportEachResult = false
         };
 
         // File-scoped filter via SearchDocumentIdsCsv + FR-B02 lazy re-index (same as HandleRagSearchAsync).
-        // The session-files index keyword path supports "*" as a "match anything" stub; when query is
-        // empty (rare for full_text) fall back to it so the search retains some anchor.
+        // Always "*": RagService runs it as a match-all over the filter, so every chunk of the file counts. The
+        // caller's query would leave out the chunks that do not match it.
         var search = await SearchSessionFileAsync(
             context.TenantId!,
             sessionIdString,
             file,
-            string.IsNullOrWhiteSpace(args.Query) ? "*" : args.Query,
+            "*",
             options,
             cancellationToken).ConfigureAwait(false);
 
@@ -797,7 +879,12 @@ public sealed class RecallSessionFileHandler : IToolHandler
         var citations = new List<RecallCitation>();
         var citationCap = MaxCitationsPerRecall;
         var bytesAdded = 0;
-        var truncated = false;
+
+        // The file has more chunks than came back: the manifest says how many there are. Without chunk ids in the
+        // manifest, as many as asked for counts as more. An empty result is not a truncated one.
+        var manifestChunkCount = ManifestChunkIds(file).Count;
+        var truncated = fileChunks.Count > 0
+            && (manifestChunkCount > 0 ? fileChunks.Count < manifestChunkCount : fileChunks.Count >= FullTextTopK);
         for (var i = 0; i < fileChunks.Count; i++)
         {
             var r = fileChunks[i];
@@ -867,19 +954,27 @@ public sealed class RecallSessionFileHandler : IToolHandler
     // ────────────────────────────────────────────────────────────────────────
 
     /// <summary>Result of one session-scoped search attempt, including the FR-B02 rebuild states.</summary>
+    /// <param name="Results">The file's passages.</param>
+    /// <param name="Returned">How many passages the index returned, before the check against the manifest.</param>
+    /// <param name="NotReadReason">
+    /// Why an empty result says nothing about what the file holds, or null when the search completed. The all-files
+    /// recall reports every reason; the one-file recall answers <see cref="SearchUnavailable"/> and
+    /// <see cref="Rehydrating"/>, and treats the others as an empty result.
+    /// </param>
     private sealed record SessionFileSearch(
         IReadOnlyList<RagSearchResult> Results,
-        bool SearchUnavailable,
-        bool Rehydrating)
+        int Returned,
+        string? NotReadReason)
     {
-        internal static SessionFileSearch Ok(IReadOnlyList<RagSearchResult> results)
-            => new(results, false, false);
+        internal bool SearchUnavailable => NotReadReason == OutcomeSearchUnavailable;
 
-        internal static readonly SessionFileSearch Unavailable =
-            new(Array.Empty<RagSearchResult>(), true, false);
+        internal bool Rehydrating => NotReadReason == TruncationReasonRehydrating;
 
-        internal static readonly SessionFileSearch Rebuilding =
-            new(Array.Empty<RagSearchResult>(), false, true);
+        internal static SessionFileSearch Ok(IReadOnlyList<RagSearchResult> results, int returned)
+            => new(results, returned, null);
+
+        internal static SessionFileSearch NotRead(string reason)
+            => new(Array.Empty<RagSearchResult>(), 0, reason);
     }
 
     /// <summary>
@@ -892,9 +987,9 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <b>Why "empty result" is not by itself the trigger.</b> A zero-result recall usually means the
     /// query matched nothing, and rehydrating on that would fire a Document Intelligence re-extraction
     /// on every unlucky question — a real cost regression dressed up as a fix. The eviction state is
-    /// distinguished by a cheap filter-only EXISTENCE probe: <c>SessionFilesCleanupJob</c> evicts per
-    /// <c>(tenantId, sessionId)</c>, all-or-nothing, so "this session has ZERO chunks in the index" is
-    /// the signal, and it costs one TopK=1 filter query taken only in the already-empty branch.
+    /// distinguished by a cheap filter-only EXISTENCE probe for THIS file: <c>SessionFilesCleanupJob</c> evicts
+    /// a whole session, but a rebuild or a new upload puts back one file, so the other files of the session
+    /// say nothing about this one (#470). It costs one TopK=1 filter query taken only in the already-empty branch.
     /// </para>
     /// <para>
     /// <b>Known limitation, deliberately not hidden.</b> Azure AI Search does not make a write
@@ -904,6 +999,11 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// considered and rejected: it would trade an explainable transient state for latency plus a race
     /// it cannot actually close.
     /// </para>
+    /// <para>
+    /// <b>All-files recall</b> (<paramref name="allFilesRebuilds"/> given): the rebuilds of one call come from that
+    /// allowance, and an empty result is probed even where nothing can be rebuilt, because "no match" and "not in the
+    /// index" are different answers there.
+    /// </para>
     /// </remarks>
     private async Task<SessionFileSearch> SearchSessionFileAsync(
         string tenantId,
@@ -911,37 +1011,53 @@ public sealed class RecallSessionFileHandler : IToolHandler
         ChatSessionFile file,
         string query,
         RagSearchOptions options,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RebuildAllowance? allFilesRebuilds = null)
     {
-        var allowedSearchIds = new HashSet<string>(
-            (file.SearchDocumentIdsCsv ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            StringComparer.Ordinal);
+        var allowedSearchIds = ManifestChunkIds(file);
 
         var first = await TrySearchAsync(query, options, file.FileId, cancellationToken).ConfigureAwait(false);
         if (first is null)
         {
-            return SessionFileSearch.Unavailable;
+            return SessionFileSearch.NotRead(OutcomeSearchUnavailable);
         }
 
         var scoped = FilterToManifest(first, allowedSearchIds);
+        var rehydrationService = _sessionFileRehydration is { IsAvailable: true } ? _sessionFileRehydration : null;
         if (scoped.Count > 0
             || allowedSearchIds.Count == 0
-            || _sessionFileRehydration is null
-            || !_sessionFileRehydration.IsAvailable)
+            || (rehydrationService is null && allFilesRebuilds is null))
         {
-            return SessionFileSearch.Ok(scoped);
+            return SessionFileSearch.Ok(scoped, first.Results.Count);
         }
 
-        if (await SessionHasIndexedChunksAsync(tenantId, sessionId, file.FileId, cancellationToken)
-            .ConfigureAwait(false))
+        var hasIndexedChunks = await FileHasIndexedChunksAsync(tenantId, sessionId, file.FileId, cancellationToken)
+            .ConfigureAwait(false);
+        if (hasIndexedChunks is null)
         {
-            // The index still holds this session — the query simply matched nothing. Not an eviction.
-            return SessionFileSearch.Ok(scoped);
+            // A FAILED probe must not be read as "evicted" — that would trigger a re-extraction every time
+            // AI Search has a bad minute.
+            return SessionFileSearch.NotRead(NotReadProbeFailed);
+        }
+
+        if (hasIndexedChunks.Value)
+        {
+            // The index still holds this file — the query simply matched nothing. Not an eviction.
+            return SessionFileSearch.Ok(scoped, first.Results.Count);
+        }
+
+        if (rehydrationService is null)
+        {
+            return SessionFileSearch.NotRead(NotReadRebuildFailed);
+        }
+
+        if (allFilesRebuilds is not null && !allFilesRebuilds.TryTake())
+        {
+            return SessionFileSearch.NotRead(NotReadRebuildLimit);
         }
 
         _logger.LogInformation(
-            "RecallSessionFileHandler: session-files index holds no chunks for this session but the " +
+            "RecallSessionFileHandler: session-files index holds no chunks for this file but the " +
             "manifest names {ManifestChunkCount} — rebuilding from the durable copy (FR-B02). " +
             "TenantId={TenantId}, SessionId={SessionId}, FileId={FileId}",
             allowedSearchIds.Count, tenantId, sessionId, file.FileId);
@@ -949,16 +1065,17 @@ public sealed class RecallSessionFileHandler : IToolHandler
         SessionFileRehydrationResult rehydration;
         try
         {
-            rehydration = await _sessionFileRehydration
+            rehydration = await rehydrationService
                 .RehydrateAsync(tenantId, sessionId, file, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException
+            || (allFilesRebuilds is not null && !cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning(ex,
                 "RecallSessionFileHandler: lazy re-index threw for fileId={FileId}: {ErrorType}",
                 file.FileId, ex.GetType().Name);
-            return SessionFileSearch.Ok(scoped);
+            return SessionFileSearch.NotRead(NotReadRebuildFailed);
         }
 
         if (rehydration.Outcome != SessionFileRehydrationOutcome.Reindexed)
@@ -969,27 +1086,27 @@ public sealed class RecallSessionFileHandler : IToolHandler
             _logger.LogInformation(
                 "RecallSessionFileHandler: lazy re-index did not rebuild the index. Outcome={Outcome}, FileId={FileId}",
                 rehydration.Outcome, file.FileId);
-            return SessionFileSearch.Ok(scoped);
+            return SessionFileSearch.NotRead(NotReadRebuildFailed);
         }
 
         var second = await TrySearchAsync(query, options, file.FileId, cancellationToken).ConfigureAwait(false);
         if (second is null)
         {
-            return SessionFileSearch.Unavailable;
+            return SessionFileSearch.NotRead(OutcomeSearchUnavailable);
         }
 
         var rescoped = FilterToManifest(second, allowedSearchIds);
         return rescoped.Count > 0
-            ? SessionFileSearch.Ok(rescoped)
-            : SessionFileSearch.Rebuilding;
+            ? SessionFileSearch.Ok(rescoped, second.Results.Count)
+            : SessionFileSearch.NotRead(TruncationReasonRehydrating);
     }
 
     /// <summary>
-    /// Filter-only, TopK=1 probe answering "does the session-files index still hold ANY chunk for this
-    /// session?". Vector + semantic + keyword are all off so <c>RagService</c> issues a match-all query
-    /// whose only discriminator is the tenant + session filter it always applies.
+    /// Filter-only, TopK=1 probe answering "does the session-files index still hold ANY chunk of this
+    /// file?". Vector + semantic + keyword are all off so <c>RagService</c> issues a match-all query
+    /// whose only discriminator is the tenant + session + file filter. Null when the probe itself failed.
     /// </summary>
-    private async Task<bool> SessionHasIndexedChunksAsync(
+    private async Task<bool?> FileHasIndexedChunksAsync(
         string tenantId,
         string sessionId,
         string fileId,
@@ -999,6 +1116,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
         {
             TenantId = tenantId,
             SessionId = sessionId,
+            SessionFileIds = [fileId],
             TopK = 1,
             MinScore = 0f,
             UseSemanticRanking = false,
@@ -1008,9 +1126,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
 
         var response = await TrySearchAsync("*", probe, fileId, cancellationToken).ConfigureAwait(false);
 
-        // A FAILED probe must not be read as "evicted" — that would trigger a re-extraction every time
-        // AI Search has a bad minute. Treat unknown as "still there" and leave the empty result alone.
-        return response is null || response.Results.Count > 0;
+        return response is null ? null : response.Results.Count > 0;
     }
 
     private async Task<RagSearchResponse?> TrySearchAsync(
@@ -1033,6 +1149,28 @@ public sealed class RecallSessionFileHandler : IToolHandler
             return null;
         }
     }
+
+    /// <summary>
+    /// The session's file with this id. The model sometimes gives the file's name instead (#470): that is accepted when exactly one file of
+    /// the session has it. Two files with the same name are not guessed between: the answer says so.
+    /// </summary>
+    private static (ChatSessionFile? File, bool SharedName) FindFile(IReadOnlyList<ChatSessionFile>? files, string idOrName)
+    {
+        if (files?.FirstOrDefault(f => string.Equals(f.FileId, idOrName, StringComparison.Ordinal)) is { } byId)
+        {
+            return (byId, false);
+        }
+
+        var name = idOrName.Trim();
+        var named = files?.Where(f => string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return named is { Count: 1 } ? (named[0], false) : (null, named is { Count: > 1 });
+    }
+
+    private static HashSet<string> ManifestChunkIds(ChatSessionFile file) =>
+        new(
+            (file.SearchDocumentIdsCsv ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            StringComparer.Ordinal);
 
     private static List<RagSearchResult> FilterToManifest(
         RagSearchResponse response,
@@ -1111,11 +1249,8 @@ public sealed class RecallSessionFileHandler : IToolHandler
             }
             var root = doc.RootElement;
 
-            if (!root.TryGetProperty("fileId", out var fileIdProp) ||
-                fileIdProp.ValueKind != JsonValueKind.String ||
-                string.IsNullOrWhiteSpace(fileIdProp.GetString()))
+            if (!TryReadTarget(root, out var fileId, out var allFiles, out error))
             {
-                error = "Tool arguments must include a non-empty 'fileId' string field.";
                 return false;
             }
 
@@ -1134,19 +1269,13 @@ public sealed class RecallSessionFileHandler : IToolHandler
                 return false;
             }
 
-            if (!root.TryGetProperty("query", out var queryProp) ||
-                queryProp.ValueKind != JsonValueKind.String ||
-                string.IsNullOrWhiteSpace(queryProp.GetString()))
+            if (!TryReadQuery(root, out var query, out error))
             {
-                error = "Tool arguments must include a non-empty 'query' string field.";
                 return false;
             }
 
             var scope = ScopeRelevantSections;
-            if (root.TryGetProperty("scope", out var scopeProp) &&
-                scopeProp.ValueKind == JsonValueKind.String &&
-                scopeProp.GetString() is { } scopeValue &&
-                !string.IsNullOrWhiteSpace(scopeValue))
+            if (ReadScope(root) is { } scopeValue)
             {
                 if (!SupportedScopes.Contains(scopeValue))
                 {
@@ -1154,6 +1283,12 @@ public sealed class RecallSessionFileHandler : IToolHandler
                     return false;
                 }
                 scope = scopeValue;
+            }
+
+            if (allFiles && !AllFilesScopes.Contains(scope))
+            {
+                error = AllFilesScopeError;
+                return false;
             }
 
             int? maxTokens = null;
@@ -1178,9 +1313,10 @@ public sealed class RecallSessionFileHandler : IToolHandler
 
             args = new ParsedArgs
             {
-                FileId = fileIdProp.GetString()!,
+                FileId = fileId,
+                AllFiles = allFiles,
                 Purpose = purpose,
-                Query = queryProp.GetString()!,
+                Query = query,
                 Scope = scope,
                 MaxTokens = maxTokens,
                 RequireCitations = requireCitations
@@ -1194,10 +1330,70 @@ public sealed class RecallSessionFileHandler : IToolHandler
         }
     }
 
+    /// <summary>What the call reads: one file (<c>fileId</c>) or every file of the session (<c>allFiles</c>). Exactly one of the two.</summary>
+    private static bool TryReadTarget(JsonElement root, out string fileId, out bool allFiles, [NotNullWhen(false)] out string? error)
+    {
+        fileId = string.Empty;
+        allFiles = false;
+        error = null;
+
+        if (root.TryGetProperty("allFiles", out var allFilesProp))
+        {
+            if (allFilesProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null))
+            {
+                error = "'allFiles' must be true or false.";
+                return false;
+            }
+            allFiles = allFilesProp.ValueKind == JsonValueKind.True;
+        }
+
+        var hasFileId = root.TryGetProperty("fileId", out var fileIdProp);
+        if (hasFileId && fileIdProp.ValueKind == JsonValueKind.String)
+        {
+            fileId = fileIdProp.GetString()!;
+        }
+
+        if (!allFiles)
+        {
+            error = string.IsNullOrWhiteSpace(fileId)
+                ? "Tool arguments must include a non-empty 'fileId' string field, or 'allFiles': true to search every file of the chat."
+                : null;
+        }
+        else if (!string.IsNullOrWhiteSpace(fileId)
+            || (hasFileId && fileIdProp.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)))
+        {
+            error = "Give either 'fileId' or 'allFiles': true, not both.";
+        }
+
+        return error is null;
+    }
+
+    /// <summary>The query. Only full_text goes without one: it returns the file's passages, not the ones that match.</summary>
+    private static bool TryReadQuery(JsonElement root, out string query, [NotNullWhen(false)] out string? error)
+    {
+        query = root.TryGetProperty("query", out var queryProp) && queryProp.ValueKind == JsonValueKind.String
+            ? queryProp.GetString()!
+            : string.Empty;
+        error = string.IsNullOrWhiteSpace(query) && ReadScope(root) != ScopeFullText
+            ? "Tool arguments must include a non-empty 'query' string field."
+            : null;
+        return error is null;
+    }
+
+    /// <summary>The scope as given, or null when there is none (then the default applies).</summary>
+    private static string? ReadScope(JsonElement root) =>
+        root.TryGetProperty("scope", out var scopeProp) &&
+        scopeProp.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(scopeProp.GetString())
+            ? scopeProp.GetString()
+            : null;
+
     /// <summary>Parsed chat-call arguments.</summary>
     private readonly record struct ParsedArgs
     {
+        /// <summary>The id or name of the one file, or empty with <see cref="AllFiles"/>.</summary>
         public string FileId { get; init; }
+        public bool AllFiles { get; init; }
         public string Purpose { get; init; }
         public string Query { get; init; }
         public string Scope { get; init; }
@@ -1208,7 +1404,7 @@ public sealed class RecallSessionFileHandler : IToolHandler
     /// <summary>
     /// Structured output payload returned in <see cref="ToolResult.Data"/>. Shape verbatim
     /// per architecture §8.1: <c>{ content, citations[{page, paragraph?, section?, text}],
-    /// scope_truncated, truncation_reason? }</c>.
+    /// scope_truncated, truncation_reason? }</c>. A recall over all files adds <c>files[]</c> and <c>all_files_read</c>.
     /// </summary>
     public sealed class RecallSessionFilePayload
     {
@@ -1224,9 +1420,19 @@ public sealed class RecallSessionFileHandler : IToolHandler
         [JsonPropertyName("scope_truncated")]
         public required bool ScopeTruncated { get; init; }
 
-        /// <summary>Truncation discriminator: "not_found" | "exceeded_8K" | "search_unavailable" | null when none.</summary>
+        /// <summary>Truncation discriminator: "not_found" | "several_files_have_this_name" | "no_exact_match" | "exceeded_8K" | "search_unavailable" | "content_rehydrating" | "files_not_read" | "answer_size_limit" | null when none.</summary>
         [JsonPropertyName("truncation_reason")]
         public string? TruncationReason { get; init; }
+
+        /// <summary>The state of each file of the session. Only for a recall over all files; absent otherwise.</summary>
+        [JsonPropertyName("files")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<RecallFileState>? Files { get; init; }
+
+        /// <summary>False when a file of the session was not read. Only for a recall over all files; absent otherwise.</summary>
+        [JsonPropertyName("all_files_read")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? AllFilesRead { get; init; }
     }
 
     /// <summary>

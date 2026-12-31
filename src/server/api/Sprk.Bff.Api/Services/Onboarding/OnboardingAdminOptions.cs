@@ -7,7 +7,8 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 
 /// <summary>
 /// The onboarding admin settings (spaarke-data-onboarding-r1 task 036c), section <c>OnboardingAdmin</c>: the batch approver team, the
-/// onboarding staging container the approval reads the validation report from, the report size cap and the four-eyes switch.
+/// onboarding staging container the approval reads the validation report from, the report size cap, the four-eyes switch and the job that runs
+/// the stages.
 /// </summary>
 /// <remarks>
 /// <para><b>Team.</b> The approver team is configured by its immutable id (<see cref="BatchApproverTeamId"/>, REQUIRED once any team key is
@@ -21,6 +22,8 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 /// builds from the batch id and the batch's report hash (<see cref="OnboardingStagedReportReader.PathOf"/>); it never lists the container or reads staged rows.</para>
 /// <para><b>Four-eyes</b> (D-ON-18, uac-r2 2026-12-08): <see cref="RequireFourEyes"/> defaults to TRUE. Turning it off is an owner decision
 /// recorded in the deployment guide; while off, the stager may approve and the Decision Record says four-eyes was off.</para>
+/// <para><b>Job</b> (task 042): <see cref="JobResourceId"/> is the one Azure resource <see cref="OnboardingJobStarter"/> calls. Unset is a
+/// runtime state: no stage can be started. Setting it in an environment is a live step on the owner's go.</para>
 /// </remarks>
 public sealed class OnboardingAdminOptions
 {
@@ -57,6 +60,13 @@ public sealed class OnboardingAdminOptions
     /// <summary>Four-eyes: the approver may not be anyone who staged or validated the batch. Default TRUE.</summary>
     public bool RequireFourEyes { get; set; } = true;
 
+    /// <summary>The Azure resource id of the onboarding Container Apps job
+    /// (<c>/subscriptions/{id}/resourceGroups/{name}/providers/Microsoft.App/jobs/{name}</c>); empty: this environment has none.</summary>
+    public string? JobResourceId { get; set; }
+
+    /// <summary>True when the job is set.</summary>
+    public bool IsJobConfigured => !string.IsNullOrWhiteSpace(JobResourceId);
+
     /// <summary>True when a staging endpoint is set.</summary>
     public bool IsStagingConfigured => !string.IsNullOrWhiteSpace(StagingBlobEndpoint);
 }
@@ -70,6 +80,12 @@ public sealed partial class OnboardingAdminOptionsValidator : IValidateOptions<O
 {
     [GeneratedRegex("^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){2,62}$", RegexOptions.CultureInvariant)]
     private static partial Regex ContainerName();
+
+    /// <summary>A whole Container Apps job id and nothing after it: the managed identity's token goes to this address.</summary>
+    [GeneratedRegex(
+        @"^/subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/resourceGroups/[\w().-]{0,89}[\w()-]/providers/Microsoft\.App/jobs/[a-z](?:[a-z0-9]|-(?=[a-z0-9])){1,31}\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex JobId();
 
     private readonly ILogger<OnboardingAdminOptionsValidator> _logger;
 
@@ -124,6 +140,8 @@ public sealed partial class OnboardingAdminOptionsValidator : IValidateOptions<O
             failures.Add($"{OnboardingAdminOptions.SectionName}:StagingContainer must be a valid blob container name.");
         if (options.MaxReportBytes is < 1 or > OnboardingAdminOptions.MaxMaxReportBytes)
             failures.Add($"{OnboardingAdminOptions.SectionName}:MaxReportBytes must be from 1 to {OnboardingAdminOptions.MaxMaxReportBytes}.");
+        if (options.IsJobConfigured && !JobId().IsMatch(options.JobResourceId!.Trim()))
+            failures.Add($"{OnboardingAdminOptions.SectionName}:JobResourceId must be the resource id of a Container Apps job (Microsoft.App/jobs) when set.");
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }

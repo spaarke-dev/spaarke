@@ -283,6 +283,12 @@ public record RagSearchOptions
     public float MinScore { get; init; } = 0.7f;
 
     /// <summary>
+    /// Whether each result is reported as retrieved knowledge (one context event per result). False for a caller that reads
+    /// all passages of a file and picks from them itself.
+    /// </summary>
+    public bool ReportEachResult { get; init; } = true;
+
+    /// <summary>
     /// Optional filter by knowledge source ID.
     /// Limits search to specific knowledge base.
     /// </summary>
@@ -377,6 +383,12 @@ public record RagSearchOptions
     /// columns (per task 001 schema).
     /// </summary>
     public string? SessionId { get; init; }
+
+    /// <summary>
+    /// The files of the session to search in (<c>ChatSessionFile.FileId</c>, the chunk's <c>documentId</c>); null searches all of
+    /// them, an empty list none. Part of the query, so <see cref="TopK"/> counts chunks of these files only (#470). Only with <see cref="SessionId"/>.
+    /// </summary>
+    public IReadOnlyList<string>? SessionFileIds { get; init; }
 
     /// <summary>
     /// Whether to use semantic ranking.

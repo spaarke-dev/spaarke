@@ -9,6 +9,8 @@
  *    `not_configured`, `failed`), after `maxAttempts` reads, or after `maxWaitMs` of wall-clock time, whichever comes first (a
  *    draft can stay at `queued` if the job never writes, so the bound is the backstop). A read that fails is one attempt; the poll goes on until the bound. A draft that is no
  *    longer found ends the poll as failed.
+ *  - One read may take `readTimeoutMs` (8 s). After that it counts as failed and the poll goes on, so a read the host never answers
+ *    (the likely cause of #4961: no further read after a 429) cannot use up the whole wait.
  *  - The bounds (27 reads 2 s apart; 55 s in all, also when one read is slow) stay under the wizard's own 60 s pre-fill abort, so
  *    the pre-fill request it holds (`awaitAnswer`, served by `recordCreateFetch`) is always answered first.
  *  - `awaitAnswer` resolves with the values under the wizard's keys once the poll has ended (`{}` for every outcome but done). The
@@ -24,6 +26,9 @@ export const POLL_INTERVAL_MS = 2_000;
 export const MAX_POLL_ATTEMPTS = 27;
 /** The wall-clock bound on the whole poll (under the wizard's 60 s pre-fill abort). */
 export const MAX_POLL_WAIT_MS = 55_000;
+
+/** How long one read may take before the poll goes on without it (#4961). */
+export const READ_TIMEOUT_MS = 8_000;
 
 /** How the pre-fill ended, when it did not fill the form. */
 export type PrefillEnd = 'nothing_found' | 'not_configured' | 'failed' | 'timed_out';
@@ -46,6 +51,7 @@ export interface PrefillProgressOptions {
   intervalMs?: number;
   maxAttempts?: number;
   maxWaitMs?: number;
+  readTimeoutMs?: number;
 }
 
 interface Waiter {
@@ -63,7 +69,12 @@ function initialView(draft: RecordDraft): PrefillView {
 export function usePrefillProgress(
   draft: RecordDraft,
   transport: WidgetMcpTransport,
-  { intervalMs = POLL_INTERVAL_MS, maxAttempts = MAX_POLL_ATTEMPTS, maxWaitMs = MAX_POLL_WAIT_MS }: PrefillProgressOptions = {}
+  {
+    intervalMs = POLL_INTERVAL_MS,
+    maxAttempts = MAX_POLL_ATTEMPTS,
+    maxWaitMs = MAX_POLL_WAIT_MS,
+    readTimeoutMs = READ_TIMEOUT_MS,
+  }: PrefillProgressOptions = {}
 ): PrefillProgress {
   const [view, setView] = useState<PrefillView>(() => initialView(draft));
 
@@ -99,23 +110,31 @@ export function usePrefillProgress(
     let stopped = false;
     let attempts = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let readTimer: ReturnType<typeof setTimeout> | undefined;
     // The wall-clock bound: a host that answers slowly (one read may wait up to the transport's timeout) must not hold the wizard's
     // pre-fill request past its own 60 s abort, so the poll ends at `maxWaitMs` whatever the attempt count.
     const deadline = setTimeout(() => {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(readTimer);
       finish({}, { kind: 'ended', end: 'timed_out' });
     }, maxWaitMs);
 
     const poll = async () => {
       attempts += 1;
-      const result = await transport.callTool(DRAFT_TOOL, { draftId: draft.draftId });
+      const result = await Promise.race([
+        transport.callTool(DRAFT_TOOL, { draftId: draft.draftId }),
+        new Promise<null>(resolve => {
+          readTimer = setTimeout(() => resolve(null), readTimeoutMs);
+        }),
+      ]);
+      clearTimeout(readTimer);
       if (stopped) return;
-      if (result.isError && result.reasonCode === 'record.draft_not_found') {
+      if (result?.isError && result.reasonCode === 'record.draft_not_found') {
         finish({}, { kind: 'ended', end: 'failed' });
         return;
       }
-      const read = result.isError ? null : parseDraft(result.structuredContent);
+      const read = !result || result.isError ? null : parseDraft(result.structuredContent);
       const preFill = read?.preFill;
       if (preFill && preFill.stage === 'done') {
         finish(prefillAnswer(draft.recordType, preFill.fields), { kind: 'done', handed: false });
@@ -137,6 +156,7 @@ export function usePrefillProgress(
     return () => {
       stopped = true;
       if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(readTimer);
       clearTimeout(deadline);
     };
     // The draft is fixed for the life of this hook (the widget remounts it for a new draft).

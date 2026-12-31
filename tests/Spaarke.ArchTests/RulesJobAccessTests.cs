@@ -15,6 +15,8 @@ namespace Spaarke.ArchTests;
 /// </summary>
 public sealed class RulesJobAccessTests
 {
+    private const string Job = "Sprk.Rules.Job";
+
     [Fact(DisplayName = "414b: the rules job references neither the BFF nor a Dataverse library (ADR-052)")]
     public void TheJobReferencesNoBffAndNoDataverse()
     {
@@ -22,6 +24,24 @@ public sealed class RulesJobAccessTests
 
         Assert.Contains("Spaarke.Rules", references);
         Assert.DoesNotContain(references, n => n == "Sprk.Bff.Api" || n.Contains("Dataverse", StringComparison.Ordinal));
+
+        // Nor through a library it references.
+        var reached = AssemblyReferenceWalk.From(Job);
+        Assert.Contains("Spaarke.Rules", reached.Keys);
+        Assert.Empty(BffOrDataverse(reached));
+    }
+
+    private static List<string> BffOrDataverse(IReadOnlyDictionary<string, string> reached) =>
+        AssemblyReferenceWalk.Problems(reached, n => n == "Sprk.Bff.Api" || n.Contains("Dataverse", StringComparison.Ordinal));
+
+    [Fact(DisplayName = "414b control (must fire): a Dataverse library the job reaches through Spaarke.Rules.Data is reported with the way to it")]
+    public void ADataverseLibraryBehindAnotherLibrary_IsReported()
+    {
+        var reached = AssemblyReferenceWalk.From(Job, name => name == Job
+            ? [.. AssemblyReferenceWalk.ReferencesOf(name), RulesDataLibrary.Name]
+            : AssemblyReferenceWalk.ReferencesOf(name));
+
+        Assert.Contains($"{Job} → {RulesDataLibrary.Name} → Spaarke.Dataverse", BffOrDataverse(reached));
     }
 
     [Fact(DisplayName = "414b: the rules job is off by default, and the switch holds back all four of its deployments")]

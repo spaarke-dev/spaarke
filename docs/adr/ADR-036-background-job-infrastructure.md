@@ -356,8 +356,8 @@ runs the tick; "skipped" would make a fleet-wide miss look healthy. A manual tri
 is waiting on the request and can retry.
 
 **Rejected alternatives:**
-- **Dispatch anyway.** Every instance runs the tick. Per-unit idempotency also lives in Redis and fails open (#984),
-  so notifications would duplicate.
+- **Dispatch anyway.** Every instance runs the tick. Per-unit idempotency also lives in Redis and failed open at the
+  time (#984; since #4300 the unit's lock refuses instead), so notifications would duplicate.
 - **Record the tick as skipped.** It hides a fleet-wide miss.
 
 **Cost accepted:** a tick missed during an outage. A job that must not lose one catches up on its next run:
