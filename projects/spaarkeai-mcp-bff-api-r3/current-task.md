@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-30
+> **Last Updated**: 2026-12-31
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,9 +10,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 090 wrap-up (039, 049, 080, 019 DONE). DEV runs build 118 with PR 5025 and PR 5029. |
-| **Step** | 090 steps 1-4 running: three read-only agents (code review, test-diet, doc drift; doc drift has reported: README/plan/CLAUDE.md stale, runbook and two skills stale, CAPABILITY-INDEX row 78 "used by chat" wrong). #4242 and #4249 closed, #5051 filed. `notes/lessons-learned.md` written. |
-| **Next Action** | 090: README, plan, CLAUDE.md, defer-issues, test-diet report and deploy notes written. Left: C# test results, close-out PR from `task/mcp-r3-closeout-3`, merge when green, DEV deploy by the release coordinator, try #4961 again (ask it before any burst), close #4961, mark 090 done + drift check, owner's OK for `/devops-project-archive`. |
+| **Task** | 090 wrap-up (all other tasks DONE). PR 5055 merged (`7c101afabe`), live on DEV in build 120 (`4bd8b74469`). |
+| **Step** | Build 120 checked 2026-12-31: single form and card PASS; five windows made 50 calls, no 429, so #4961 was not provoked (`notes/deploy-dev-039.md`). |
+| **Next Action** | Wait for the release coordinator's answer on ONE run with eight windows (start nothing before it). Yes: run it, send the times. No: close out on the automated tests. Then: #4961 and its `defer-issues.md` row, 090 POML + TASK-INDEX, drift check, PR from `task/mcp-r3-closeout-4`, owner's OK for `/devops-project-archive`. |
 | **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |

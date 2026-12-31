@@ -64,3 +64,12 @@ Server log for the session (00:00-00:22Z): one 413 (the refused create), no 5xx,
 - All five drafts were cancelled; no record was made.
 
 **Status: 039 is closed** with one gap: `resources/list` was not read on DEV.
+
+## Build 120 (`4bd8b74469`, with PR 5055), 2026-12-31 05:09-05:18Z
+
+Release coordinator: live 04:33:47Z, its watch passed 05:04Z.
+
+- One create form (38 KB file): AI values in the form, draft cancelled. PASS.
+- One record card: opened, saved a description on PRJ-000060. PASS.
+- Five create windows at once, 05:13:38-05:14:04Z: 50 MCP calls, all 200, all five forms filled, all five drafts cancelled. The limit of 60 was NOT reached (the pre-fills ended in about 25 s), so #4961 was not provoked. The refused-reads case is covered by `boundedPoll.test.ts` only.
+- No 429, 5xx or exception on the site 05:05-05:18Z.
