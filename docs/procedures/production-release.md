@@ -422,6 +422,8 @@ curl https://<bff-host>/ping        # Should return 200
 | `-ResourceGroupName` | string | spe-infrastructure-westus2 | Azure resource group |
 | `-AppServiceName` | string | spe-api-dev-67e2xz | Azure App Service name |
 | `-UseSlotDeploy` | switch | $false | **Required for production** — staging slot swap |
+| `-StopFirst` | switch | $false | Direct deploy with downtime and no overlap: stop, deploy, check the files, start. For a build that must not run beside the previous one. Refused with `-UseSlotDeploy` and while another slot is not stopped; a failure leaves the app stopped |
+| `-StopWaitSeconds` | int | 30 | With `-StopFirst`: wait after the stop, so the old process has ended |
 | `-SkipBuild` | switch | $false | Skip dotnet publish, use existing artifacts |
 | `-RollbackOnFailure` | bool | $true | Auto-rollback if post-swap health fails |
 | `-MaxHealthCheckRetries` | int | 12 | Retry count for health checks |
