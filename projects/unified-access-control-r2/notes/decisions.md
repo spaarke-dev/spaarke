@@ -4130,3 +4130,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: IP test rows removed from dev. Build 111 stays closed: both IP column locks need server build 112 or newer; 112 is the oldest way back.
 - 2026-12-31: rules 414 c2 (paged reader) plan agreed with conditions; c2a, c2b, c2c in that order, c2a gets its own Opus pass and comes at its full SHA.
 - 2026-12-31: dev build 121 = b9906fcb8a1f1ebb86d90bacd930a9cb1b2c708f (server, then Console): AGREE if its full run is green with complete ArchTests; all absent settings stay absent; way back is server 120, then Console ecece69571ee, nothing to count; both IP column locks stay.
+- 2026-12-31: ebilling PR 5065 (#5028, billing part): AGREE at 42a32c3e0620b201ebbda889c9fd7ae8cf1c01ca, green required checks and complete ArchTests; the code `ebilling.decision.check_unavailable` keeps meaning "this attempt wrote nothing".
+- 2026-12-31: rules 414 c2a: the Restricted predicate moves to `AccessPermissionLevels`, the lookups of a right get one definition in Spaarke.Dataverse; own Opus pass, full SHA.
