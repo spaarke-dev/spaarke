@@ -4245,3 +4245,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - **2026-12-31, dev build 127 = 8ebd0689bbb799d1046e51137c497b45b37d8393: AGREE**, server first, Console in the same run, stop-first, dev only, once tests and package are green. Holds 5120, 5114, 5121, 5124, 5125, 5126, 5129, 5122, 5127, 5128. Way back 126 with the Console file of before, both together; right before it three counts must be 0 (Signals closed as 100000005, records with sprk_dontmonitor = Yes, rows in sprk_importbatch), else uac-r2 first. The stop is given between second 20 and 40 of a minute ending in 3, 7 or 9.
 
 - **2026-12-31, dev build 127: AGREE moved to 072bb1ce0676451d2655c51d7616a59259cbfa1e** (adds 5131 and 5133), terms and way back as for 8ebd0689bb. 405m M2/M3 shape v2 agreed.
+
+- 2026-12-31: PR 5134: AGREE moved to 2eada8ffb86f2d524d7b0f3838f8536d6ccc7e9a (one commit: a count), conditions as before.
