@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 /// read); <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> creates it in ONE transaction with the right's version-conditional update.
 /// The writer's Dataverse doubles are <see cref="DecisionRecordWriterTests.Harness"/>'s. KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
-public sealed class DecisionRecordWriterIpCloseTests
+public sealed partial class DecisionRecordWriterIpCloseTests
 {
     private static readonly Guid RightId = Guid.Parse("023c4000-0000-4000-8000-0000000000a1");
     private static readonly Guid FamilyId = Guid.Parse("023c4000-0000-4000-8000-0000000000f1");
@@ -32,7 +32,7 @@ public sealed class DecisionRecordWriterIpCloseTests
     private static readonly Guid RightType = Guid.Parse("023c4000-0000-4000-8000-0000000000b2");
     private const string Version = "1234567";
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(CoreAncestorAfterWriteRestamp? restamp = null)
     {
         var h = new DecisionRecordWriterTests.Harness();
         // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
@@ -62,7 +62,8 @@ public sealed class DecisionRecordWriterIpCloseTests
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing,
+            restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         return (h, writer);
     }
 

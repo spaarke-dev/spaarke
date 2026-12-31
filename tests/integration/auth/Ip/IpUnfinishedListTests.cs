@@ -162,6 +162,27 @@ public sealed class IpUnfinishedListTests
         Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, old, since: Now.AddHours(-5)));
     }
 
+    /// <summary>An open request that only the setting of the filing date's copy holds back has that code. One that something else holds back too, or whose pass is
+    /// under way, has none.</summary>
+    [Theory]
+    [InlineData("the setting", "ip_date_copy.setting_off")]
+    [InlineData("the setting, in the middle of a pass", null)]
+    [InlineData("another reason", null)]
+    [InlineData("nothing said", null)]
+    public async Task AnOpenRequestThatWaitsForTheSetting_SaysSo(string what, string? code)
+    {
+        var right = RightAt(N(1), PctType, date: New);
+        IpRefusedRight[]? notCopied = what == "nothing said" ? null
+            : [new(N(2), what == "another reason" ? IpPctFilingDateCorrection.NotReadCode : IpPctFilingDateCorrection.SettingOffCode)];
+        var pass = new DateTimeOffset(Now.AddHours(-1));
+        var content = new IpFactsChange(right, [IpFactsChangeKind.FilingDate], Person, Old, NotCopied: notCopied,
+            Place: what.EndsWith("pass", StringComparison.Ordinal) ? new IpFactsPlace(pass, NotAllCopied: true) : null,
+            LastPassOn: what.EndsWith("pass", StringComparison.Ordinal) ? null : pass);
+        Change(1, right, change: row => row["sprk_payload"] = content.ToContent());
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, right, code, Now.AddHours(-2)));
+    }
+
     /// <summary>A change that did not happen: the right holds what it held.</summary>
     [Fact]
     public async Task AChangeThatDidNotHappen_GivesNoEntry()

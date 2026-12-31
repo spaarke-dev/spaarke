@@ -267,7 +267,8 @@ public sealed class IpGenericWriterMarksTests
 
     private ActionSeam Seam() => new(
         Mock.Of<IGenericEntityService>(), _writes.Object, Scopes(), CoreAncestorResolverFixtures.Inert(), new RecordOwnershipResolverDouble(),
-        IdentityNormalizationFixtures.NoLinkedContact(), Mock.Of<ICommunicationDataverseService>(), NullLogger<ActionSeam>.Instance);
+        IdentityNormalizationFixtures.NoLinkedContact(), Mock.Of<ICommunicationDataverseService>(), NullLogger<ActionSeam>.Instance,
+        new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     private static IServiceScopeFactory Scopes() =>
         new ServiceCollection()

@@ -71,7 +71,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             });
 
         return new IpCreatingActionRaiser(entities.Object, probe.Object,
-            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(),
+                new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp, NullLogger<IpCreatingActionWriter>.Instance),
             gateway.Object, NullLogger<IpCreatingActionRaiser>.Instance);
     }
 

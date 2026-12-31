@@ -108,6 +108,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>FR-26 core-ancestor derivation for the outbound communication write path (task 052).</summary>
     private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver _coreAncestors;
 
+    /// <summary>#4948: the shared step after a <c>sprk_communication</c> create. Optional so existing unit constructions keep compiling;
+    /// production DI always supplies it (<c>CommunicationAfterCreateStepRegistrationTests</c>).</summary>
+    private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? _restamp;
+
     /// <summary>
     /// unified-access-control-r2 task 146 (C10 part 2): who owns a communication this service records and the
     /// documents / attachment rows it creates under one. A FILED communication is owned by its parents' team (the
@@ -142,8 +146,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? contactIdentities = null,
         Access.DirectMessageOwnerStep? directMessageOwnerStep = null,
         Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
-        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? directMessageOwnerTeam = null)
+        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? directMessageOwnerTeam = null,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? restamp = null)
     {
+        _restamp = restamp;
         _directMessageOwnerTeam = directMessageOwnerTeam;
         _recordShares = recordShares;
         _contactIdentities = contactIdentities;
@@ -1953,6 +1959,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             "Dataverse communication record created | Id: {RecordId}, Type: {Type}, CorrelationId: {CorrelationId}",
             recordId, communication.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value, correlationId);
 
+        // #4948: the shared after-create step, before the thread step.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", recordId, communication.Attributes.Keys.ToArray(), _logger, "Communication", correlationId);
+        }
+
         return recordId;
     }
 
@@ -2788,6 +2801,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         _logger.LogInformation(
             "External thread post created | Id: {CommunicationId}, Regarding: {EntityType}:{RegardingId}, AuthorKind: {Kind}, CorrelationId: {CorrelationId}",
             communicationId, regardingEntityType, regardingId, fromContact ? "contact" : "systemuser", correlationId);
+
+        // #4948: the shared after-create step, before the thread step.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", communicationId, communication.Attributes.Keys.ToArray(), _logger, "Communication", correlationId);
+        }
 
         // The record's default thread, best-effort (NFR-02) for a send. D8 (task 065 fix round 6): a partner's post joins only
         // an EXPLICITLY Open default thread, else a new Open one is found-or-created, so it is never filed into a Private

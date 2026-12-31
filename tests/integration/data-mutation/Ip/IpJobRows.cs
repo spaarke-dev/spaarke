@@ -69,7 +69,7 @@ internal sealed class IpJobRows
                     row[column] = value;
                 row["modifiedby"] = new EntityReference("systemuser", Application);
                 row["versionnumber"] = (long)row["versionnumber"] + 1;
-                return Task.CompletedTask;
+                return AfterUpdate?.Invoke(fields) is { } reported ? Task.FromException(reported) : Task.CompletedTask;
             });
         app.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => Application);
     }
@@ -98,6 +98,9 @@ internal sealed class IpJobRows
 
     /// <summary>Every update that was stored, in order.</summary>
     public List<(Guid Id, Dictionary<string, object> Fields)> Updates { get; } = [];
+
+    /// <summary>What a stored update reports in place of success, or null. The client's second send of a write that landed reports a version conflict.</summary>
+    public Func<Dictionary<string, object>, Exception?>? AfterUpdate { get; set; }
 
     /// <summary>Every read of one row by its id, with the token it was given.</summary>
     public System.Collections.Concurrent.ConcurrentBag<(Guid Id, CancellationToken Token)> Reads { get; } = [];

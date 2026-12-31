@@ -66,7 +66,7 @@ public sealed class DecisionRecordWriterBillingSeamTests : IClassFixture<SignalW
         });
         return new DecisionRecordWriter(
             client, ownership, coreAncestors, sysadmin.Object, recordTypes, TimeProvider.System, NullLogger<DecisionRecordWriter>.Instance,
-            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+            new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing, new Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp(new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(sysadmin.Object, coreAncestors, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance)));
     }
 
     [Fact]

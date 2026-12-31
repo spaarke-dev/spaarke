@@ -39,6 +39,12 @@ internal sealed class OnboardingTables : IGenericEntityService
     /// <summary>What the question about field permissions fails with.</summary>
     public Exception? PermissionFault { get; set; }
 
+    /// <summary>The name of the one role this identity holds.</summary>
+    public string RoleName { get; set; } = "Spaarke Onboarding Migration";
+
+    /// <summary>What a read of the identity's roles fails with.</summary>
+    public Exception? RolesFault { get; set; }
+
     /// <summary>The tables of which a row may be updated.</summary>
     public HashSet<string> Writable { get; } = [Batches, Runs];
 
@@ -120,7 +126,15 @@ internal sealed class OnboardingTables : IGenericEntityService
         var found = new EntityCollection();
         if (query.EntityName is "systemuser" or "role")
         {
-            found.Entities.Add(new Entity(query.EntityName, Me));
+            found.Entities.Add(new Entity(query.EntityName, Me) { ["name"] = RoleName });
+        }
+        else if (query.EntityName == "systemuserroles")
+        {
+            found.Entities.Add(RolesFault is null ? new Entity(query.EntityName, Guid.NewGuid()) { ["roleid"] = Me } : throw RolesFault);
+        }
+        else if (query.EntityName == "teammembership")
+        {
+            // No team: the role comes to the user itself.
         }
         else if (query.EntityName == "fieldpermission")
         {

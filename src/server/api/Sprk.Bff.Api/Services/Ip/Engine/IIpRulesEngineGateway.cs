@@ -152,12 +152,13 @@ internal interface IIpRulesEngineGateway
 
     /// <summary>
     /// Says that a fact of right <paramref name="rightId"/> changed (<see cref="IpFactsChangeKind"/>): its filing date, its national-phase entry date, its parent,
-    /// its filing type, or the base date of its creating Action while both dates stay; or that the right descends from one whose filing date, parent or filing
-    /// type changed.
+    /// its filing type, its family, or the base date of its creating Action while both dates stay; or that the right descends from one whose filing date, parent or
+    /// filing type changed.
     /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
     /// <paramref name="passStartedOn"/> is when the pass started that tells of the right: UTC, a whole second, the same value on every repeat in that pass.
-    /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
-    /// implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>.
+    /// <paramref name="actingUserId"/> is the person who made the change, for information only: an implementation reads the right and judges it as the application, and
+    /// records nothing of what follows as that person's decision. Neither implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>, while
+    /// the setting of the filing date's copy or that of the engine's renewals is on.
     /// </summary>
     /// <remarks>
     /// The same right, change and pass start is the same request. A later pass has another start, and an implementation reads the right's facts again for it.

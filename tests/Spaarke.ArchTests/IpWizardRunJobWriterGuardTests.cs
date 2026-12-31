@@ -14,7 +14,8 @@ namespace Spaarke.ArchTests;
 /// no other service writes links as the application through it.</item>
 /// <item><b>The job and its writer touch Dataverse only as pinned.</b> The link writer references only <c>RetrieveMultipleAsync</c>,
 /// <c>CreateAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (it reads, creates links, and asks who it is for the
-/// D3 rule; never an update, upsert, delete or transaction), and the job only <c>RetrieveMultipleAsync</c> (it reads the run's rights; its
+/// D3 rule; never an update, upsert, delete or transaction; the shared after-create step it awaits, <c>CoreAncestorAfterWriteRestamp</c>, #4948,
+/// writes the stamp column only), and the job only <c>RetrieveMultipleAsync</c> (it reads the run's rights; its
 /// writes go through the run writer, pinned by <see cref="IpWizardRunBindingGuardTests"/>, and the link writer).</item>
 /// </list>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review).

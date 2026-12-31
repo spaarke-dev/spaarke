@@ -72,7 +72,7 @@ public class PlaybookExecutionTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-                Mock.Of<ILogger<CreateTaskNodeExecutor>>()),
+                Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp),
             new SendEmailNodeExecutor(
                 mockTemplateEngine.Object,
                 mockGraphClientFactory.Object,
@@ -114,7 +114,7 @@ public class PlaybookExecutionTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            Mock.Of<ILogger<CreateTaskNodeExecutor>>());
+            Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var executors = new List<INodeExecutor> { createTaskExecutor };
         var registry = new NodeExecutorRegistry(executors, Mock.Of<ILogger<NodeExecutorRegistry>>());
@@ -157,7 +157,7 @@ public class PlaybookExecutionTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-                Mock.Of<ILogger<CreateTaskNodeExecutor>>()),
+                Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp),
             new SendEmailNodeExecutor(
                 mockTemplateEngine.Object,
                 mockGraphClientFactory.Object,
@@ -464,7 +464,7 @@ public class PlaybookExecutionTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            loggerMock.Object);
+            loggerMock.Object, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user writes nothing, so this
         // create is a system run (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
@@ -495,7 +495,7 @@ public class PlaybookExecutionTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            loggerMock.Object);
+            loggerMock.Object, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var context = CreateNodeContext(ExecutorType.CreateTask, @"{""description"":""No subject""}");
 

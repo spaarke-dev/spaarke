@@ -18,7 +18,8 @@ internal sealed record RouteBudget(int Dataverse, int Graph, int ServiceBus, int
 /// bff-performance-r1 task 003 (spec FR-08, P8): the ratchet baseline of per-route call counts and the check a budget test makes
 /// against it. The baseline is <c>route-call-budgets.json</c> (copied next to the test assembly): today's counts, so a change
 /// that makes a route call more, or read one table's metadata twice, fails its route's test. A change may LOWER a number;
-/// RAISING one is a reviewed edit of that file in the same PR, which is the whole point of the ratchet.
+/// RAISING one is a reviewed edit of that file in the same PR, which is the whole point of the ratchet; an entry's <c>_reason</c>
+/// says what its number is made of.
 /// </summary>
 internal static class RouteCallBudgets
 {
