@@ -113,7 +113,7 @@ The reader takes the background caller, the release, the tick's seal check and t
 6. **A Task whose rule is in no slot of the release** is delivered with the slot name `NoSlot`. The runs give the slot when a trusted run planned the Task.
 7. **The runs are a second call.** They are found from the source Actions of the right's Tasks, from the right's Actions of a type that a renewal rule answers, and from the run id a Task records. Only a trusted run counts.
 8. **A run that applied something and does not hold its plan or all of its outcomes** is `renewal_check.run_incomplete`.
-9. **A Task that a trusted run names and that is not among the right's own** is read by its id. One that is there is delivered with the slot, period and member of the run's plan.
+9. **A Task that a trusted run names and that is not among the right's own** is read by its id. One that is there is delivered with the slot, period and member of the run's plan. A Task of the right that is not verified gets the slot, period, member and rule of that plan too, so it is compared where it was planned.
 
 ### Component justification (root CLAUDE.md section 11)
 

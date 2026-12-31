@@ -879,6 +879,27 @@ public sealed class RenewalCheckServiceTests
         page.Counts.SealMismatch.Should().Be(1);
     }
 
+    [Theory(DisplayName = "405l: a changed Task that names another period, member or rule now is the one its trusted run planned: it is reported as changed there, and not as deleted")]
+    [InlineData(EngineEventColumns.MemberKey, "period:2/due")]
+    [InlineData(EngineEventColumns.MemberKey, "period:1/grace")]
+    [InlineData(EngineEventColumns.RuleKey, "RULE-THAT-IS-GONE")]
+    public async Task AChangedTaskThatNamesAnother_IsTheOneItsRunPlanned(string column, string now)
+    {
+        var world = await World.CreateAsync();
+        var tasks = await world.AddPeriodAsync();
+        world.Stored.AddAction();
+        world.AddRunOf(tasks);
+        tasks.Due[column] = now;
+
+        var page = await world.PassAsync();
+
+        var right = page.Rights.Single();
+        right.Findings.Should().ContainSingle().Which.Should().Match<RenewalRecordedFinding>(f =>
+            f.Row.Code == Codes.TaskChangedOutside && f.Row.Period == 1 && f.Row.Key.Slot == world.Slot && f.RowIds.Single() == tasks.Due.Id);
+        page.UnplacedTasks.Should().BeEmpty();
+        page.Counts.SealMismatch.Should().Be(1);
+    }
+
     [Theory(DisplayName = "405l: a changed Task that no trusted run places is given by its id with no right, and its period is not said to be absent")]
     [InlineData("no run")]
     [InlineData("a run that does not name it")]

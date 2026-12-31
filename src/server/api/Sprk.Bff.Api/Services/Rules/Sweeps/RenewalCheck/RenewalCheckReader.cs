@@ -320,9 +320,6 @@ internal sealed partial class RenewalCheckReader
 
     private static Guid NamedRight(Entity row) => row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id ?? Guid.Empty;
 
-    /// <summary>What a trusted run's plan says a Task is.</summary>
-    private sealed record NamedTask(string Slot, int Period, string Member, string RuleKey);
-
     /// <summary>The period and the member a key names, for the four members that have a Task; null for any other key, a period's claim row included.</summary>
     private static (int Period, string Member)? MemberOf(string? memberKey) =>
         RenewalTaskMember.GuardedTaskPeriodOf(memberKey) is { } period && CycleMemberKeys.Read(memberKey) is { Part: { } part } ? (period, part) : null;
@@ -331,7 +328,7 @@ internal sealed partial class RenewalCheckReader
     /// The Task of <paramref name="row"/>; null when it is none: another member, or a held item, which has no Task type yet. The stamps of a verified row are its sealed ones; those
     /// of any other row are what it says now, and decide nothing but which period it is shown under. <paramref name="named"/>, when a trusted run says what the Task is, comes first.
     /// </summary>
-    private static RenewalCheckTask? TaskOf(Entity row, RenewalTaskSealCheck seal, IReadOnlyDictionary<string, string> slots, NamedTask? named)
+    private static RenewalCheckTask? TaskOf(Entity row, RenewalTaskSealCheck seal, IReadOnlyDictionary<string, string> slots, RenewalPlannedTask? named)
     {
         var answer = seal.Ask(row);
         var own = answer.Verified;

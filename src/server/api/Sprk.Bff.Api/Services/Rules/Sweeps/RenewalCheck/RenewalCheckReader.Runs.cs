@@ -36,7 +36,7 @@ internal sealed partial class RenewalCheckReader
             var states = await TrustedRunsAsync(right, release, ct).ConfigureAwait(false);
             var evidence = new List<RenewalRunEvidence>();
             var known = new List<RenewalKnownRun>();
-            var named = new Dictionary<Guid, NamedTask>();
+            var named = new Dictionary<Guid, RenewalPlannedTask>();
             var rightOf = new Dictionary<Guid, Guid>();
             foreach (var (run, state, isAnswered) in states)
             {
@@ -66,7 +66,7 @@ internal sealed partial class RenewalCheckReader
                 Known = known,
                 Tasks = await TasksByIdAsync(right, named, seal, slots, ct).ConfigureAwait(false),
                 RightOfUnverified = rightOf,
-                SlotOfTask = named.ToDictionary(n => n.Key, n => n.Value.Slot),
+                PlannedAs = named,
             };
         }
         catch (Exception ex) when (!IsCancelled(ex, ct))
@@ -158,7 +158,7 @@ internal sealed partial class RenewalCheckReader
     /// its stored plan or its list of outcomes is not whole.
     /// </summary>
     private static RenewalRunEvidence? EvidenceOf(
-        StoredRun run, RulesRunState state, OutcomePlan? plan, IReadOnlyDictionary<string, string> slots, Dictionary<Guid, NamedTask> named)
+        StoredRun run, RulesRunState state, OutcomePlan? plan, IReadOnlyDictionary<string, string> slots, Dictionary<Guid, RenewalPlannedTask> named)
     {
         var recorded = state.RenewalInputs?.Periods ?? [];
         var inProgress = state.Status == RulesRunStatus.InProgress;
@@ -191,7 +191,7 @@ internal sealed partial class RenewalCheckReader
                     else if (outcome.State is not (nameof(IntentState.AlreadyApplied) or nameof(IntentState.NotChosen)))
                         notApplied ??= outcome.Code ?? outcome.State;
                     if (IsThere(outcome) && outcome.EventId is { } task && part.Intent is CreateTaskIntent)
-                        named[task] = new NamedTask(key.Slot, key.Period, member, part.Intent.Rule.RuleKey);
+                        named[task] = new RenewalPlannedTask(key.Slot, key.Period, member, part.Intent.Rule.RuleKey);
                 }
             }
 
@@ -220,7 +220,7 @@ internal sealed partial class RenewalCheckReader
 
     /// <summary>The Tasks of <paramref name="named"/> that are not among the right's own, read by their id. One that is gone is not in the answer.</summary>
     private async Task<IReadOnlyList<RenewalCheckTask>> TasksByIdAsync(
-        RenewalCheckRight right, IReadOnlyDictionary<Guid, NamedTask> named, RenewalTaskSealCheck seal, IReadOnlyDictionary<string, string> slots, CancellationToken ct)
+        RenewalCheckRight right, IReadOnlyDictionary<Guid, RenewalPlannedTask> named, RenewalTaskSealCheck seal, IReadOnlyDictionary<string, string> slots, CancellationToken ct)
     {
         var known = right.Tasks.Select(t => t.Row.Id).ToHashSet();
         var tasks = new List<RenewalCheckTask>();

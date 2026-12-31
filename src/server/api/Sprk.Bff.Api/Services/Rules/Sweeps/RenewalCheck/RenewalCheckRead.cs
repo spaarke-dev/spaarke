@@ -301,8 +301,8 @@ internal sealed record RenewalCheckRight
         };
     }
 
-    /// <summary>The right's Tasks; with <paramref name="runs"/>, with the slots they give and the Tasks they name.</summary>
-    internal IReadOnlyList<RenewalCheckTask> TasksWith(RenewalCheckRuns? runs) => runs is null ? Tasks : [.. runs.WithSlots(Tasks), .. runs.Tasks];
+    /// <summary>The right's Tasks; with <paramref name="runs"/>, with what they planned them as and the Tasks they name.</summary>
+    internal IReadOnlyList<RenewalCheckTask> TasksWith(RenewalCheckRuns? runs) => runs is null ? Tasks : [.. runs.WithPlan(Tasks), .. runs.Tasks];
 }
 
 /// <summary>What one trusted run says about one period of one slot.</summary>
@@ -357,8 +357,8 @@ internal sealed record RenewalCheckRuns
     /// <summary>The right of a Task that is not verified, by its id, as a trusted run gives it. A Task that no trusted run names is not here: nobody knows its right.</summary>
     public IReadOnlyDictionary<Guid, Guid> RightOfUnverified { get; init; } = new Dictionary<Guid, Guid>();
 
-    /// <summary>The slot in which a trusted run planned a Task whose rule is in no slot of the running release, by the Task's id.</summary>
-    public IReadOnlyDictionary<Guid, string> SlotOfTask { get; init; } = new Dictionary<Guid, string>();
+    /// <summary>What the trusted runs of the right planned the Tasks they name as, by the Task's id.</summary>
+    public IReadOnlyDictionary<Guid, RenewalPlannedTask> PlannedAs { get; init; } = new Dictionary<Guid, RenewalPlannedTask>();
 
     internal static RenewalCheckRuns NotRead(string code) => new() { Code = code };
 
@@ -382,10 +382,19 @@ internal sealed record RenewalCheckRuns
         };
     }
 
-    /// <summary><paramref name="tasks"/>, each with the slot a trusted run gives it when the running release gives none.</summary>
-    internal IEnumerable<RenewalCheckTask> WithSlots(IEnumerable<RenewalCheckTask> tasks) =>
-        tasks.Select(t => t.Row.Slot == RenewalCheckTask.NoSlot && SlotOfTask.TryGetValue(t.Row.Id, out var slot) ? t with { Row = t.Row with { Slot = slot } } : t);
+    /// <summary>
+    /// <paramref name="tasks"/> with what a trusted run of the right planned them as. A Task that is not verified gets all of it, because its own stamps may have been changed:
+    /// it is compared where it was planned, and does not read as deleted there. A verified one gets the slot only, and only when the running release gives none.
+    /// </summary>
+    internal IEnumerable<RenewalCheckTask> WithPlan(IEnumerable<RenewalCheckTask> tasks) => tasks.Select(t =>
+        !PlannedAs.TryGetValue(t.Row.Id, out var planned) ? t
+        : t.IsUnverified ? t with { Row = t.Row with { Slot = planned.Slot, Period = planned.Period, Member = planned.Member, RuleKey = planned.RuleKey } }
+        : t.Row.Slot == RenewalCheckTask.NoSlot ? t with { Row = t.Row with { Slot = planned.Slot } }
+        : t);
 }
+
+/// <summary>What a trusted run's plan says a Task is.</summary>
+internal sealed record RenewalPlannedTask(string Slot, int Period, string Member, string RuleKey);
 
 /// <summary>
 /// What is stored about the right's ended periods and their completion Actions, where something is not there: read by <see cref="RenewalCheckReader.ReadCompletionsAsync"/>. Of a right
