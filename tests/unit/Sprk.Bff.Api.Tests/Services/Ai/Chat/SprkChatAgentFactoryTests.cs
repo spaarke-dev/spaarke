@@ -217,7 +217,11 @@ public class SprkChatAgentFactoryTests
         var manifest = new List<ChatSessionFile>
         {
             new("file-001", "contract.pdf", "application/pdf", 1234, "idx-001", DateTimeOffset.UtcNow),
-            new("file-002", "schedule.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 5678, "idx-002", DateTimeOffset.UtcNow)
+            new("file-002", "schedule.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 5678, "idx-002", DateTimeOffset.UtcNow),
+            new("file-003", "notes.txt", "text/plain", 10, "", DateTimeOffset.UtcNow)
+            {
+                TextCheck = new SessionFileCheck("hash", SessionFileCheckState.Refused),
+            },
         };
 
         var contextWithFiles = new ChatContext(
@@ -254,9 +258,10 @@ public class SprkChatAgentFactoryTests
             because: "the manifest suffix is keyed by 'Session Files:' so the LLM can recognize it");
         agent.Context.SystemPrompt.Should().Contain("contract.pdf [fileId file-001]", because: "a name stands with its own id (#470)");
         agent.Context.SystemPrompt.Should().Contain("schedule.docx [fileId file-002]");
+        agent.Context.SystemPrompt.Should().Contain("notes.txt (you cannot use its content; the user can open it) [fileId file-003]");
         agent.Context.SystemPrompt.Should().Contain("fileIds argument",
             because: "post-task-044 the suffix is tool-agnostic — it tells the LLM to pass the session file IDs via the capability tool's fileIds argument");
-        agent.Context.SystemPrompt.Should().Contain("2 uploaded file",
+        agent.Context.SystemPrompt.Should().Contain("3 uploaded file",
             because: "the suffix announces the file count so the LLM can reason about cardinality");
     }
 

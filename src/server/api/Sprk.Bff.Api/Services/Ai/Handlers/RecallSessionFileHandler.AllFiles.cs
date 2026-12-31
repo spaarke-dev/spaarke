@@ -114,6 +114,7 @@ public sealed partial class RecallSessionFileHandler
         CancellationToken cancellationToken)
     {
         var sessionId = context.ChatSessionId.ToString("N");
+        files = await _textCheck.EnsureCheckedAsync(context.TenantId!, sessionId, files, cancellationToken).ConfigureAwait(false);
         var rebuilds = new RebuildAllowance(AllFilesMaxRebuilds);
         var reads = files.Select(f => FileRead.NotRead(f, NotReadFileLimit)).ToArray();
 
@@ -166,6 +167,11 @@ public sealed partial class RecallSessionFileHandler
         RebuildAllowance rebuilds,
         CancellationToken cancellationToken)
     {
+        if (file.IsRefused)
+        {
+            return FileRead.NotRead(file, ReasonNotUsable);
+        }
+
         // A quote is decided by the text alone, so it reads the file's passages and needs no ranking.
         // Otherwise there is no minimum score here: a passage can hold the text and score low, so the score is applied below.
         var isQuote = string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal);
@@ -406,6 +412,7 @@ public sealed partial class RecallSessionFileHandler
 
     private static string InWords(string reason) => reason switch
     {
+        ReasonNotUsable => "the assistant cannot use its content; the user can open it",
         OutcomeSearchUnavailable => "the search did not work",
         TruncationReasonRehydrating => "it is being made searchable again; try again shortly",
         NotReadRebuildFailed => "it is no longer searchable and could not be restored",

@@ -518,6 +518,23 @@ public class DispatchSessionEndpointContractTests : IClassFixture<DispatchSessio
             .Should().Contain(SessionOwnershipFilterExtensions.NotFoundOrNotOwnedErrorCode);
     }
 
+    [Fact]
+    public async Task Post_ForAFileTheAssistantDoesNotUse_SaysSo_AndRunsNothing()
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, fileId: "file-001");
+        _fx.TextSourceMock
+            .Setup(t => t.FetchAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SessionFileText { DisplayName = "file-001.pdf", RefusedNote = "The assistant leaves this file out." });
+
+        var response = await _fx.CreateAuthenticatedClient().PostAsJsonAsync(
+            $"/api/ai/chat/sessions/{TestSessionId}/dispatch", new { bindingId = TestBindingId.ToString() });
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("The assistant leaves this file out.");
+        _fx.Router.LastExecutorOutput.Should().BeNull();
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // AUTH — 401 unauthenticated + 401 missing tid
     // ─────────────────────────────────────────────────────────────────────────

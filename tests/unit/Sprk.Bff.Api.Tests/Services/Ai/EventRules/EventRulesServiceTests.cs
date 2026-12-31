@@ -166,6 +166,19 @@ public class EventRulesServiceTests
     }
 
     [Fact]
+    public async Task FireAsync_ForAFileTheAssistantDoesNotUse_TellsThePerson_AndRunsNothing()
+    {
+        _textSource
+            .Setup(t => t.FetchAsync(TenantId, SessionId, It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SessionFileText { DisplayName = "file-1", RefusedNote = "The assistant leaves this file out." });
+
+        var events = await FireAsync(new[] { "file-1" });
+
+        events.Should().ContainSingle(e => e.Type == "error").Which.Content.Should().Be("The assistant leaves this file out.");
+        _executed.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task FireAsync_ChipsEvent_CarriesBindingChipTransitions_WithBatchFileIdsAndAttachmentFlag()
     {
         var events = await FireAsync(new[] { "file-1" });
