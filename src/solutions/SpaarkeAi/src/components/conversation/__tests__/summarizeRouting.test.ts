@@ -6,7 +6,12 @@
 jest.mock('marked', () => jest.requireActual('../../../../node_modules/marked/lib/marked.umd.js'));
 
 import { renderMarkdown } from '@spaarke/ui-components/services/renderMarkdown';
-import { addSourceFileLines } from '../summarizeRouting';
+import {
+  addSourceFileLines,
+  buildComposeAttachedToAssistantMessage,
+  makeSavedToDmsMessage,
+} from '../summarizeRouting';
+import { buildFilesNotAddedMessage } from '../useAttachments';
 
 describe('addSourceFileLines', () => {
   it('heads a summary with the files it was made from and follows it with each note', () => {
@@ -74,5 +79,18 @@ describe('a file name as the chat renders it', () => {
       'Text.',
       `A note about "${shown}".`,
     ]);
+  });
+
+  const NAME = 'www.example.com_[a](b).pdf';
+
+  it.each<[string, string]>([
+    ['a file opened in Compose', buildComposeAttachedToAssistantMessage(NAME)],
+    ['a saved file', makeSavedToDmsMessage(NAME, 'd1').content],
+    ['a file that was not added', buildFilesNotAddedMessage([NAME], false)],
+  ])('reads as the name in the line for %s', (_line, content) => {
+    const host = render(content);
+
+    expect(host.querySelector('a, em')).toBeNull();
+    expect(host.textContent).toContain(NAME);
   });
 });

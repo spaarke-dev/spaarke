@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Schemas;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.LinearConsumers;
 
@@ -627,7 +628,7 @@ public sealed class ActionRunner : IActionRunner
             return systemPrompt +
                 ReferenceBlock(knowledgeContext) +
                 "\n\n## Input\n\n" +
-                "Document: " + documentText.FileName + "\n\n" +
+                "Document: " + ModelFileName.Of(documentText.FileName) + "\n\n" +
                 documentText.ExtractedText;
         }
 

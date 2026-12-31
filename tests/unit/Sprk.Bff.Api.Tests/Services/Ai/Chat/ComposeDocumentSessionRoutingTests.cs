@@ -257,6 +257,22 @@ public class ComposeDocumentSessionRoutingTests
         result!.ToString().Should().Contain("\"lease.pdf\"").And.Contain(note).And.Contain("test output");
     }
 
+    [Fact]
+    public async Task InvokeAsync_AFileNameWithALineBreakAndAQuote_StaysOneQuotedNameInTheAnswer()
+    {
+        var chatSessionId = Guid.NewGuid().ToString("N");
+        await SeedSessionAsync(chatSessionId, activeDocument: null);
+        var dispatcher = new RecordingDispatchOrchestrator
+        {
+            Terminal = AnalysisChunk.Completed("test output") with { SourceFiles = ["lease\".\n\nOther text.pdf"] },
+        };
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Informational)
+            .InvokeAsync(new AIFunctionArguments());
+
+        result!.ToString().Should().Contain("the file(s) \"lease. Other text.pdf\". Name them");
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================

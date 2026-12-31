@@ -1288,7 +1288,7 @@ public class SprkChatAgentFactory
 
         // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
         var fileList = string.Join(", ", usable.Select(f =>
-            $"{f.FileName}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
+            $"{ModelFileName.Of(f.FileName)}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
             + $"{(SessionFileTextCheck.UseOf(f) switch
             {
                 SessionFileUse.Refused => " (you cannot use its content; the user can open it)",
@@ -1314,7 +1314,7 @@ public class SprkChatAgentFactory
         {
             suffix +=
                 $" When the user says \"this document\"/\"the document\" or omits a file, the ACTIVE file " +
-                $"({activeFile.FileName}, fileId {activeFile.FileId}) is the default target; to summarize other " +
+                $"({ModelFileName.Of(activeFile.FileName)}, fileId {activeFile.FileId}) is the default target; to summarize other " +
                 $"files or ALL files, pass their fileIds explicitly.";
         }
 
@@ -1688,7 +1688,7 @@ public class SprkChatAgentFactory
             sb.Append("The item the user is currently acting on. Identity handle only — fetch its content by id via the appropriate tool (ADR-015: no content is carried here).\n");
             sb.Append($"- id: {activeItem.Id}\n");
             sb.Append($"- type: {activeItem.Type}\n");
-            sb.Append($"- label: \"{activeItem.Label}\"\n");
+            sb.Append($"- label: \"{ModelFileName.Of(activeItem.Label)}\"\n");
         }
 
         return sb.ToString();
@@ -1711,7 +1711,7 @@ public class SprkChatAgentFactory
     private static string ResolveTabLabel(WorkspaceTab tab, WorkspaceTabVisibleState? state)
     {
         if (!string.IsNullOrWhiteSpace(tab.DisplayName))
-            return tab.DisplayName!.Trim();
+            return ModelFileName.Of(tab.DisplayName);
 
         var derived = state switch
         {
@@ -1721,7 +1721,7 @@ public class SprkChatAgentFactory
             _ => null,
         };
 
-        return !string.IsNullOrWhiteSpace(derived) ? derived! : tab.WidgetType;
+        return !string.IsNullOrWhiteSpace(derived) ? ModelFileName.Of(derived) : tab.WidgetType;
     }
 
     /// <summary>
@@ -2042,7 +2042,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.DocumentViewer d:
-                sb.Append($"  filename: {d.Filename}\n");
+                sb.Append($"  filename: {ModelFileName.Of(d.Filename)}\n");
                 sb.Append($"  mimeType: {d.MimeType}\n");
                 sb.Append($"  sizeBytes: {d.SizeBytes}\n");
                 sb.Append($"  hasSelection: {(d.HasSelection ? "true" : "false")}\n");

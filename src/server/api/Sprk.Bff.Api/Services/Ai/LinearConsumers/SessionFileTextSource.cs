@@ -142,8 +142,8 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         }
 
         // Named in the text, so a summary never leaves a file out in silence.
-        var head = usable.Count == 1 ? $"=== File: {usable[0].FileName} ===\n" : string.Empty;
-        var left = string.Concat(leftOut.Select(f => $"\n\n=== File: {f.FileName} ===\n{LeftOutFileText(SessionFileTextCheck.UseOf(f))}"));
+        var head = usable.Count == 1 ? $"=== File: {ModelFileName.Of(usable[0].FileName)} ===\n" : string.Empty;
+        var left = string.Concat(leftOut.Select(f => $"\n\n=== File: {ModelFileName.Of(f.FileName)} ===\n{LeftOutFileText(SessionFileTextCheck.UseOf(f))}"));
         return text with
         {
             ExtractedText = head + text.ExtractedText + left,
@@ -401,13 +401,13 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
     private static string[] ChunkIds(ChatSessionFile file)
         => (file.SearchDocumentIdsCsv ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    private static string BuildMultiFileInlineText(IReadOnlyList<ChatSessionFile> files)
+    internal static string BuildMultiFileInlineText(IReadOnlyList<ChatSessionFile> files)
     {
         var sb = new System.Text.StringBuilder();
         for (var i = 0; i < files.Count; i++)
         {
             if (i > 0) sb.AppendLine();
-            sb.AppendLine($"=== File: {files[i].FileName} ===");
+            sb.AppendLine($"=== File: {ModelFileName.Of(files[i].FileName)} ===");
             sb.AppendLine(files[i].ExtractedText ?? string.Empty);
         }
         return sb.ToString().TrimEnd();
@@ -452,7 +452,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
                 var displayName = fileNameByDocId.TryGetValue(key, out var name)
                     ? name
                     : chunk.DocumentName ?? "unknown-file";
-                sb.AppendLine($"=== File: {displayName} ===");
+                sb.AppendLine($"=== File: {ModelFileName.Of(displayName)} ===");
                 currentGroupKey = key;
             }
             sb.AppendLine(chunk.Content ?? string.Empty);

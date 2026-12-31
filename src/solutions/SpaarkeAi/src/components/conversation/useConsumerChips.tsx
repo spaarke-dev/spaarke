@@ -56,7 +56,7 @@ import {
   isComposeDraftDocument,
   buildDraftDocumentComposeSeed,
 } from "./DocumentUploadedEventStream";
-import { addSourceFileLines, makeLocalAssistantMessage } from "./summarizeRouting";
+import { addSourceFileLines, escapeMarkdown, makeLocalAssistantMessage } from "./summarizeRouting";
 import { isNdaReviewResult } from "./useNdaReviewAdvisoryCommentsBridge";
 import { actionFailureText } from "./actionFailureText";
 import {
@@ -381,7 +381,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               widgetData: { compose: { draft: { html, fileName: title } } },
               displayName: "Compose",
             } as unknown as WorkspacePaneEvent);
-            sayWithNotes(`"${title}" has been prepared in the Compose tab — review and edit it there.`);
+            sayWithNotes(`"${escapeMarkdown(title)}" has been prepared in the Compose tab — review and edit it there.`);
           } else if (isNdaReview) {
             // R7-7: never render the raw analysis JSON — the findings live in the Compose Review
             // Notes + Review Summary. Just confirm completion in the transcript.

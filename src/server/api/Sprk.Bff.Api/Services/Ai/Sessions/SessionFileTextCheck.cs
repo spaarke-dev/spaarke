@@ -72,16 +72,16 @@ public sealed class SessionFileTextCheck
 
     /// <summary>What the person and the model are told of a refused file. The same for every file, without a reason.</summary>
     public static string RefusedNote(string fileName) =>
-        $"The assistant cannot use the content of \"{fileName}\". You can still open the file.";
+        $"The assistant cannot use the content of \"{ModelFileName.Of(fileName)}\". You can still open the file.";
 
     /// <summary>What the person and the model are told of a file whose text could not be checked in full.</summary>
     public static string NotInFullNote(string fileName) =>
-        $"The text of \"{fileName}\" could not be checked in full, for example because it is very long, so the assistant does not use it. "
+        $"The text of \"{ModelFileName.Of(fileName)}\" could not be checked in full, for example because it is very long, so the assistant does not use it. "
         + "You can still open the file, or add the part you need as a smaller file.";
 
     /// <summary>What the person and the model are told of a file that this read did not reach.</summary>
     public static string NotReachedNote(string fileName) =>
-        $"\"{fileName}\" was not read this time and is not part of this answer. Ask again to include it.";
+        $"\"{ModelFileName.Of(fileName)}\" was not read this time and is not part of this answer. Ask again to include it.";
 
     /// <summary>The note of a file that is left out.</summary>
     public static string LeftOutNote(string fileName, SessionFileUse why) => why switch
