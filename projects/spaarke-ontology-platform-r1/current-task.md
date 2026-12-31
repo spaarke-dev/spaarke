@@ -11,12 +11,12 @@
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. It goes into dev build 121 (server only; terms sent). |
-| **Next Action** | Wait for peers: ebilling PR 5065 (billing part of #5028; review if it touches our files), the data onboarding Signals PR (task 041), and the release coordinator's next dev build. |
+| **Next Action** | Wait for: the data onboarding Signals PR (task 041), and the release coordinator's next dev build. |
 
 ## #5028: "who is the caller" not answered says "try again"
 
 - **Our part is merged:** `CallerRecordAccessProbe.GetCallerIdentityAsync` (known / nobody / not answered), used by the commit's first question, the revise-budget
-  plan and the replay. ebilling's part is PR 5065 (https://github.com/spaarke-dev/spaarke/pull/5065), on our method; the issue closes with it.
+  plan and the replay. ebilling's part, PR 5065 (https://github.com/spaarke-dev/spaarke/pull/5065), merged as `14e19b9639` on our method. **#5028 is closed.**
 - **uac-r2's ruling:** 403, 404 and an empty id = nobody; 401, 429, 5xx, a fault, a failed exchange, `{}` or non-JSON = not answered; no token = no.
   A further caller of the method on a write path asks before its first write.
 - Local branch `fix/ontology-5028-caller-not-answered` is merged; its worktree is removed.
