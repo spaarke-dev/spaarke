@@ -4215,3 +4215,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31, PR 5125: AGREE at e82d7de84574a7d06cd628559735b525b9c9dfb5; merges after PR 5126.
 - 2026-12-31, PR 5128 (rules 405m M1): AGREE moved to 4928afe4592ab98625da58321432e41d5fcb4723.
 - 2026-12-31, PR 5114 (onboarding 041 C1): AGREE moved to 872d76c1beccb0efd6aa4f6e72ef21dd971fe0e9; conditions as before.
+
+- 2026-12-31: PR 5124 landed ac592100cdff1c9c6cfc080131dfbd9c641eb124 (tree equals the agreed head). PR 5126 AGREED at 2adf8692a5369532bba698dbe756fb10d75d337e, by reading; merges when all checks are green, before PR 5125. PR 5129 read at c894463bf000f543b7a95739fe79bbeb228fd138: one fix asked (the text of the page), then one independent pass and the fix diff.
