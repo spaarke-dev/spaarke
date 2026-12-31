@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -219,7 +220,8 @@ public partial class IpKeyFieldChangeTests
         _actionEngine.Calls.Should().ContainSingle();
         var line = _changeLog.Entries.Single(e => e.Message.Contains("ip_filing_type.own_action_other_date", StringComparison.Ordinal));
         line.Level.Should().Be(Microsoft.Extensions.Logging.LogLevel.Information);
-        line.Message.Should().Contain(RightId.ToString()).And.Contain(id.ToString()).And.NotContain("2024");
+        line.Message.Should().Contain(RightId.ToString()).And.Contain(id.ToString());
+        NamesYear(line.Message, "2024").Should().BeFalse("ids and codes only");
     }
 
     [Theory]
