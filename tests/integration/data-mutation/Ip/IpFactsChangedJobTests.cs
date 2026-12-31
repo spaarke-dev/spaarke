@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -1360,7 +1361,7 @@ public sealed partial class IpFactsChangedJobTests
 
         Told().Should().Equal(Pct, N(1), N(2));
         Content().Refused.Should().Equal(new IpRefusedRight(Pct, "ip_facts_changed.refused"), new IpRefusedRight(N(1), "ip_engine.no_rule"));
-        _log.Messages.Should().NotContain(m => m.Contains("no code", StringComparison.Ordinal) || m.Contains("2026-", StringComparison.Ordinal), "ids and codes only");
+        _log.Messages.Should().NotContain(m => m.Contains("no code", StringComparison.Ordinal) || NamesYear(m, "2026-"), "ids and codes only");
 
         await RunLate();
         StatusOf().Should().Be(ProcessingJobStatus.Failed, "a closed row with a refused right stays findable");

@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -134,7 +135,7 @@ public sealed partial class IpFactsChangedJobTests
             NotCopied: [new(N(2), SettingOff), new(N(3), SettingOff), new(N(4), SettingOff), new(N(5), SettingOff)]));
         _log.Messages.Should().ContainSingle(m => m.Contains($"Code: {SettingOff}", StringComparison.Ordinal))
             .Which.Should().Contain(ChangeId.ToString("D")).And.Contain(N(2).ToString("D"));
-        _log.Messages.Should().NotContain(m => m.Contains("2026-0", StringComparison.Ordinal), "ids and codes only");
+        _log.Messages.Should().NotContain(m => NamesYear(m, "2026-0"), "ids and codes only");
     }
 
     /// <summary>The late Action alone: its right has the date, and only the move is owed.</summary>

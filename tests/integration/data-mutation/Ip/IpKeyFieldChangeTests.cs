@@ -1219,7 +1219,7 @@ public partial class IpKeyFieldChangeTests
                         PrimaryIdAttribute = table + "id",
                         Privileges = new[] { new { PrivilegeType = "AppendTo", Name = "prvAppendTo" + table } },
                     })
-                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table], OwnershipType = "UserOwned" })));
+                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table], OwnershipType = "UserOwned", Privileges = Array.Empty<object>() })));
             }
 
             if (relativePath.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal))

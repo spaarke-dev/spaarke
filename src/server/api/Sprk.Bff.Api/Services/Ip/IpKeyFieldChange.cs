@@ -692,13 +692,14 @@ internal static partial class IpKeyFieldChange
                 : [];
 
             // After the commit; the hook asks who the caller is and their AppendTo itself, and never throws. A raise that is refused for the
-            // person is said: the write asks no AppendTo on the right, and under another parent the right can have another owner.
+            // person, or not tried because who they are got no answer, is said: the write asks no AppendTo on the right, and under another parent
+            // the right can have another owner.
             IReadOnlyList<KeyChangeNotice> notRaised = [];
             if (action.Raises)
             {
                 var raised = await IpCreatingActionRaiser.AfterStageMoveHookAsync(
                     creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
-                if (raised?.Code == IpCreatingActionRaiser.NotAuthorizedCode)
+                if (raised is { Code: IpCreatingActionRaiser.NotAuthorizedCode } or { CallerNotAnswered: true })
                     notRaised = [KeyChangeNotice.ActionNotCreated];
             }
 
@@ -1064,7 +1065,7 @@ internal static partial class IpKeyFieldChange
             needed |= AccessRights.Append;
 
         string? fault = null;
-        var asked = new CallerQuestions(user);
+        var asked = new IpCallerQuestions(user);
         try
         {
             var me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
