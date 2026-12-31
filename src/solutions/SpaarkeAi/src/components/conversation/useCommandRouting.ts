@@ -151,6 +151,7 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
             content: m.content,
             timestamp: m.timestamp,
           })),
+      confirm: (question: string): boolean => window.confirm(question),
       activeMatterId: entityContext?.matterId ?? null,
       downloadBlob: defaultDownloadBlob,
       // R7 task 094 / FR-18 — `/playbooks` opens the Library (browse mode,

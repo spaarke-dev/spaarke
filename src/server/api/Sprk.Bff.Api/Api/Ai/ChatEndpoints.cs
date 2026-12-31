@@ -692,6 +692,7 @@ public static class ChatEndpoints
         // (singleton) to the frontend ExecutionTraceWidget via "context_event" SSE frames.
         // When the AI services module is not registered (e.g., AI-OFF builds), GetService
         // returns null and the attach + finally are no-ops.
+        string? storingMark = null;
         var contextSseRelay = httpContext.RequestServices
             .GetService<Sprk.Bff.Api.Services.Ai.Telemetry.IContextSseRelay>();
 
@@ -1143,7 +1144,8 @@ public static class ChatEndpoints
                     followups.Count, sessionId);
             }
 
-            // Write done event
+            // Write done event. The page may send its next request from here on, and the turn is stored below.
+            storingMark = await sessionManager.TurnIsBeingStoredAsync(tenantId, sessionId);
             await WriteChatSSEAsync(response, new ChatSseEvent("done", null), cancellationToken);
 
             logger.LogInformation(
@@ -1257,6 +1259,11 @@ public static class ChatEndpoints
         }
         finally
         {
+            if (storingMark is not null)
+            {
+                await sessionManager.TurnIsStoredAsync(tenantId, sessionId, storingMark);
+            }
+
             // R6 DEF-001 / task 095 Phase 3 — Detach the context_event writer so any
             // late-arriving emissions from background continuations (or the singleton
             // emitter reused on a parallel request) cannot write to a disposed response.

@@ -41,6 +41,9 @@ public class ConsoleReturn : IntakeDoorReturnBase
     /// <summary>The bell's fixed title (ADR-015: no content).</summary>
     internal const string BellTitle = "Your request has been reviewed";
 
+    /// <summary>The bell's fixed title when the run had nothing to return: nobody reviewed it yet.</summary>
+    internal const string NothingToReturnTitle = "Your report was sent to docketing";
+
     /// <summary>The bell's fixed body without a request number.</summary>
     internal const string BellBodyWithoutNumber = "The documents are on the request.";
 
@@ -100,6 +103,7 @@ public class ConsoleReturn : IntakeDoorReturnBase
         return documents switch
         {
             Returned.None => number is null ? WithoutDocumentsBodyWithoutNumber : $"No documents are returned with request {number}.",
+            Returned.Nothing => number is null ? NothingToReturnText : $"{NothingToReturnText} Request {number}.",
             Returned.Some => number is null ? SomeReturnedBodyWithoutNumber : $"The result is on request {number}.",
             _ => number is null ? BellBodyWithoutNumber : $"The documents are on request {number}.",
         };
@@ -157,7 +161,8 @@ public class ConsoleReturn : IntakeDoorReturnBase
         await context.WriteMarkerAsync(BellMarker, BellKey(context.RunId), ct).ConfigureAwait(false);
         try
         {
-            await CreateBellAsync(submitter.Value, context.RequestId, BellBody(documents, number), ct).ConfigureAwait(false);
+            await CreateBellAsync(submitter.Value, context.RequestId,
+                documents == Returned.Nothing ? NothingToReturnTitle : BellTitle, BellBody(documents, number), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -184,10 +189,10 @@ public class ConsoleReturn : IntakeDoorReturnBase
     }
 
     /// <summary>The one notification, linked to the request record (the pattern of <c>GrantAccessNotifier</c>).</summary>
-    private Task<Guid> CreateBellAsync(Guid userId, Guid requestId, string body, CancellationToken ct) =>
+    private Task<Guid> CreateBellAsync(Guid userId, Guid requestId, string title, string body, CancellationToken ct) =>
         _notifications.CreateNotificationAsync(
             userId: userId,
-            title: BellTitle,
+            title: title,
             body: body,
             category: BellCategory,
             actionUrl: $"/main.aspx?etn={IntakeRunStore.RequestEntity}&id={requestId:D}&pagetype=entityrecord",

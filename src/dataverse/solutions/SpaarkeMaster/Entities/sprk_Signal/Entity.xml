@@ -1940,6 +1940,14 @@
                   <label description="Policy Retired" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000005" IsHidden="0">
+                <labels>
+                  <label description="Closed - before monitoring" languagecode="1033" />
+                </labels>
+                <Descriptions>
+                  <Description description="No one decided. This was already so when monitoring started." languagecode="1033" />
+                </Descriptions>
+              </option>
             </options>
           </optionset>
           <displaynames>

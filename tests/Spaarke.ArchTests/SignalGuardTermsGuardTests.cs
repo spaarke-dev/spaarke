@@ -26,11 +26,12 @@ public class SignalGuardTermsGuardTests
     private static readonly Regex Flag = new(@"MonitoringFlag(Column|Only)\b|sprk_dontmonitor", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex Terms = new(@"\bSignalGuardTerms\b", RegexOptions.Compiled);
 
-    /// <summary>The declaration, the write refusals, and the one reader.</summary>
+    /// <summary>The declaration, the write refusals, field mapping's list of source columns it never reads past the caller, and the one reader.</summary>
     private static readonly string[] NamesTheFlag =
     [
         "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs",
         Signals + "SignalGuardTerms.cs",
+        "src/server/shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs",
         "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs",
     ];
 

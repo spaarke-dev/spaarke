@@ -43,9 +43,9 @@
          lineage (the batch is a non-secure core, RecordOwnershipResolver.NonSecureCoreRoots). No sprk_recordtype_ref catalog row is
          created: the shared regarding builder writes an untyped pair for a table the catalog does not name. Without the switch the
          section is only reported as SKIPPED and nothing about the lookup is read or written.
-      F  sprk_signal (ONLY with -IncludeSignalBaselinedValue; task 041): the option 100000005 "Baselined" on the local choice
-         sprk_resolutiontype, by an option insert. Values 100000000-100000004 are never touched; exit 2 before any write when 100000005
-         holds another label or "Baselined" stands at another value. Without the switch the section is only reported as SKIPPED and
+      F  sprk_signal (ONLY with -IncludeSignalBaselinedValue; task 041): the option 100000005 "Closed - before monitoring" (in code: Baselined) on
+         the local choice sprk_resolutiontype, by an option insert. Values 100000000-100000004 are never touched; exit 2 before any write when 100000005
+         holds another label or "Closed - before monitoring" stands at another value. Without the switch the section is only reported as SKIPPED and
          nothing about sprk_signal is read or written. With the switch EVERY live run publishes sprk_signal, also when the option is there:
          an option that was inserted while its publish failed cannot be told from a published one, and a second run must complete it.
 
@@ -100,7 +100,7 @@
     "Spaarke Ontology Service".
 
 .PARAMETER IncludeSignalBaselinedValue
-    Also run section F (option 100000005 "Baselined" on sprk_signal.sprk_resolutiontype). Applied in an environment before any BFF build
+    Also run section F (option 100000005 "Closed - before monitoring" on sprk_signal.sprk_resolutiontype). Applied in an environment before any BFF build
     that writes the value is active there. Every live run with this switch publishes sprk_signal.
 
 .PARAMETER SolutionUniqueName
@@ -175,7 +175,8 @@ $DecisionBatchCascade = @{
 $Signal = 'sprk_signal'
 $ResolutionColumn = 'sprk_resolutiontype'
 $BaselinedValue = 100000005
-$BaselinedLabel = 'Baselined'
+$BaselinedLabel = 'Closed - before monitoring'
+$BaselinedDescription = 'No one decided. This was already so when monitoring started.'
 
 $JobTypeColumn = 'sprk_jobtype'
 $JobTypeValue = 8
@@ -818,7 +819,7 @@ try {
     elseif ($baselinedDecision -eq 'Skip') { $script:Skipped.Add("$Signal.$ResolutionColumn=$BaselinedValue"); Write-Host "  skipped  option $BaselinedValue '$BaselinedLabel' (present)" -ForegroundColor Yellow }
     else {
         Add-OptionValue -Tally "$Signal.$ResolutionColumn=$BaselinedValue" -Description "$BaselinedValue '$BaselinedLabel' on $Signal.$ResolutionColumn" -Body @{
-            EntityLogicalName = $Signal; AttributeLogicalName = $ResolutionColumn; Value = $BaselinedValue; Label = (New-Label $BaselinedLabel); SolutionUniqueName = $SolutionUniqueName
+            EntityLogicalName = $Signal; AttributeLogicalName = $ResolutionColumn; Value = $BaselinedValue; Label = (New-Label $BaselinedLabel); Description = (New-Label $BaselinedDescription); SolutionUniqueName = $SolutionUniqueName
         }
     }
 

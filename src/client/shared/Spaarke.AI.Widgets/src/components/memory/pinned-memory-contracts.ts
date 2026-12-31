@@ -61,7 +61,7 @@ export const PIN_TYPES: ReadonlyArray<{ value: PinType; label: string; hint: str
   {
     value: 'matter-fact',
     label: 'Matter fact',
-    hint: 'A fact about a specific matter. Requires a matter selection below.',
+    hint: 'A fact about a specific matter. Everyone who uses the assistant on that matter gets this text. Requires a matter selection below.',
   },
 ] as const;
 

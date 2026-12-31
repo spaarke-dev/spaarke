@@ -2135,6 +2135,9 @@ role, privilege and depth on the Stored File and nothing else. `scripts/onboardi
 place and `scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -Verify`, run by an account with the System Administrator role, exits 0 there before that BFF build is
 active, and no record is flagged before it did. The script creates the column and its profiles on DEV only; parameters, profiles and
 members: [`onboarding-landing-contract.md`](../data-model/onboarding-landing-contract.md).
+The first SpaarkeMaster release after 1.6.0.0 carries the ten columns, the three profiles and the closing reason "Closed - before
+monitoring"; the members of the profiles never travel in a solution. No customer gets a BFF build that reads the column through a
+provisioning run before the H7b that adds those members is live there.
 
 A BFF build whose Signal evaluation reads the column evaluates nothing and writes no Signal until it proves its reads. In every environment:
 
