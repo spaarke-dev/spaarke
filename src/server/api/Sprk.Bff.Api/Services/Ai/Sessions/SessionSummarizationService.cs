@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Sprk.Bff.Api.Services.Ai.Chat;
 
 namespace Sprk.Bff.Api.Services.Ai.Sessions;
 
@@ -153,7 +154,7 @@ public class SessionSummarizationService : ISessionSummarizationService
     private static string BuildConversationText(IReadOnlyList<SessionMessage> messages)
     {
         var sb = new StringBuilder();
-        foreach (var msg in messages)
+        foreach (var msg in messages.ForModel())
         {
             var roleLabel = msg.Role?.ToLowerInvariant() switch
             {

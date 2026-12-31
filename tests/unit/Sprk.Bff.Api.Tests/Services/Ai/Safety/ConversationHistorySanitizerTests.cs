@@ -234,6 +234,20 @@ public class ConversationHistorySanitizerTests
         result.Messages[0].Content.Should().Be(ConversationHistorySanitizer.PrivacyPlaceholder);
     }
 
+    [Fact]
+    public void StripRetrievedContent_KeepsTheMarkOfATurnThatWasNotAnswered()
+    {
+        var history = BuildHistory(
+            UserMessage("one") with { Unanswered = true },
+            RetrievalMessage("text") with { Unanswered = true },
+            AssistantMessage("two"));
+
+        var result = _sut.StripRetrievedContent(history, fromTurnIndex: 2);
+
+        result.WasModified.Should().BeTrue();
+        result.Messages.Select(m => m.Unanswered).Should().Equal(true, true, false);
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================
