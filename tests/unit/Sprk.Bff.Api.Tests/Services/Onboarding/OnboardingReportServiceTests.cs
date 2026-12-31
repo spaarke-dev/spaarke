@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -232,19 +233,23 @@ public sealed class OnboardingReportServiceTests
     // ── The validation report ────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The job's own report of a batch with a record in every list; <c>ValidateDedupeTests</c> of the job's tests holds the stage to it.</summary>
-    private static readonly string JobsReport = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Services", "Onboarding", "Fixtures", "validation-report-with-records.json"));
+    private static readonly string JobsReport = ReportOf("with-records");
+
+    /// <summary>The job's own reports; <c>ValidateShownReportTests</c> of the job's tests holds the stage to the other three.</summary>
+    private static string ReportOf(string name) =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Services", "Onboarding", "Fixtures", $"validation-report-{name}.json"));
 
     private const string Policy = """{"policy":"of the batch"}""";
     private static readonly string PolicyHash = ImportBatchStateMachine.PolicyHashOf(Policy);
 
     /// <summary>A batch whose last validation wrote the job's report: it blocks and the batch is Staged, or, changed so, does not and it is Validated.</summary>
-    private static (World World, Entity Validation) Validated(bool blocks, Action<JsonObject>? change = null)
+    private static (World World, Entity Validation) Validated(bool blocks, Action<JsonObject>? change = null, string? jobs = null, bool isMapStopped = false)
     {
         var world = new World(hasNote: false);
         world.Runs.Clear();
-        var (extract, map) = (world.AddRun("extract", ImportBatchStageRuns.StatusCompleted), world.AddRun("map", ImportBatchStageRuns.StatusCompleted));
+        var (extract, map) = (world.AddRun("extract", ImportBatchStageRuns.StatusCompleted), world.AddRun("map", isMapStopped ? ImportBatchStageRuns.StatusFailed : ImportBatchStageRuns.StatusCompleted));
         var validation = world.AddRun("validate", blocks ? ImportBatchStageRuns.StatusFailed : ImportBatchStageRuns.StatusCompleted);
-        var report = JsonNode.Parse(JobsReport)!.AsObject();
+        var report = JsonNode.Parse(jobs ?? JobsReport)!.AsObject();
         (report["batchId"], report["extractRunId"], report["mapRunId"]) = (Batch.ToString("D"), extract.Id.ToString("D"), map.Id.ToString("D"));
         if (!blocks) (report["blocked"], report["triggerPolicyHash"]) = (false, PolicyHash);
         change?.Invoke(report);
@@ -297,11 +302,191 @@ public sealed class OnboardingReportServiceTests
             .And.OnlyContain(entry => entry!["cannotBeConfirmed"]!.GetValueKind() == System.Text.Json.JsonValueKind.True);
         dedupe["unconfirmed"]!.ToJsonString().Should().Be(before["unconfirmed"]!.ToJsonString());
 
-        // Everything outside that section stands as the job wrote it.
-        foreach (var section in shown.Report["sections"]!.AsObject().Where(section => section.Key != "dedupe"))
+        // The sections that say nothing of a record, a person or the environment's set-up stand as the job wrote them.
+        foreach (var section in shown.Report["sections"]!.AsObject().Where(section => section.Key is not ("dedupe" or "environment.role" or "environment.automations")))
         {
             section.Value!.ToJsonString().Should().Be(JsonNode.Parse(JobsReport)!["sections"]![section.Key]!.ToJsonString());
         }
+
+        shown.Report["profile"]!["generic"]!["sets"]!.AsArray().Should().NotBeEmpty();
+        shown.Report["profile"]!["generic"]!["sets"]!.AsArray().SelectMany(set => set!["columns"]!.AsArray())
+            .Should().NotBeEmpty().And.OnlyContain(column => string.Join(',', column!.AsObject().Select(member => member.Key)) == "name,nulls,nullRate,moreValues");
+        text.Should().NotContain("Zebra-Title").And.NotContain("Ibis-Name");
+    }
+
+    /// <summary>Every code of the contract that is about a person and not among the reasons that are shown.</summary>
+    private static readonly string[] PersonCodes = [.. typeof(PersonAnswersContract).GetFields().Where(field => field.IsLiteral && field.FieldType == typeof(string))
+        .Select(field => (string)field.GetRawConstantValue()!).Where(code => code.Contains('-') && !code.Contains(' '))
+        .Except([PersonAnswersContract.CauseReadFailed, PersonAnswersContract.CauseReadUnproven])];
+
+    private static async Task<(OnboardingValidationReport Shown, JsonNode Sections, string Text)> ShownAsync(
+        string name, Action<JsonObject>? change = null, bool isMapStopped = false)
+    {
+        var (world, _) = Validated(blocks: true, change, ReportOf(name), isMapStopped);
+        var (outcome, shown) = await world.ReadReportAsync();
+        outcome.Should().Be(OnboardingReportOutcome.Ok);
+        return (shown!, shown!.Report["sections"]!, System.Text.Json.JsonSerializer.Serialize(shown));
+    }
+
+    [Fact]
+    public async Task TheUsersThatCannotBeUsed_StandInOneGroup_AndNoReasonOfTheirsIsAnywhereInTheAnswer()
+    {
+        PersonCodes.Should().Contain([PersonAnswersContract.UserDisabled, PersonAnswersContract.ContactLinked, PersonAnswersContract.CauseRecordIncomplete]).And.HaveCountGreaterThan(8);
+        var (shown, sections, text) = await ShownAsync("with-people");
+
+        var users = sections["unresolvedUsers"]!;
+        users.AsObject().Select(member => member.Key).Should().BeEquivalentTo(["guests", "user-unmapped", "lookAtUserAndContact"]);
+        users["guests"]!["entries"]!.ToJsonString().Should().Be("""["Owl-User"]""");
+        users["user-unmapped"]!["entries"]!.ToJsonString().Should().Be("""[{"count":1,"user":"Nobody-User"}]""");
+        users["lookAtUserAndContact"]!["entries"]!.ToJsonString().Should().Be(
+            """[{"user":"Gnu-User","count":1},{"user":"Newt-User","count":1},{"user":"Vole-User","count":1}]""");
+        (users["lookAtUserAndContact"]!["total"]!.GetValue<long>(), sections["owners"]!["tables"]!["sprk_matter"]!["noActingUser"]!.ToJsonString()).Should().Be(
+            (3, """{"creator-blank":1,"user-unmapped":1,"lookAtUserAndContact":1}"""));
+        sections["people"]!["tables"]!["sprk_matter"]!["columns"]!["sprk_assignedattorney1"]!["refused"]!.ToJsonString().Should().Be("""{"lookAtUserAndContact":2}""");
+        var findings = sections["schema"]!["tables"]!["sprk_matter"]!["findings"]!;
+        findings["entries"]!.AsArray().Select(entry => $"{entry!["code"]} {entry["count"]} {entry["field"]}").Should().BeEquivalentTo(
+            ["user-unmapped 1 sprk_assignedattorney2", "code-unmapped 1 statuscode", "lookAtUserAndContact 3 sprk_assignedattorney2"]);
+        findings["total"]!.GetValue<long>().Should().Be(3);
+
+        PersonCodes.Where(code => ReportOf("with-people").Contains($"\"{code}\"")).Should().HaveCountGreaterThan(3, "the job's report has them");
+        PersonCodes.Where(code => text.Contains(code)).Should().BeEmpty();
+        shown.LeftOut.Should().Contain(part => part.StartsWith("sections.unresolvedUsers:")).And.Contain(part => part.StartsWith("sections: under findings"));
+    }
+
+    [Fact]
+    public async Task ReasonsOfUsersBeyondTheList_AndNewOnes_AreFoldedToo()
+    {
+        var (_, sections, text) = await ShownAsync("with-people", report =>
+        {
+            var users = report["sections"]!["unresolvedUsers"]!.AsObject();
+            users["sample-new-cause"] = JsonNode.Parse("""{"total":250,"entries":[{"user":"Emu-User","count":2,"shortened":true,"extra":"Quill"}]}""");
+            users["leftOut"] = JsonNode.Parse("""{"user-disabled":5,"user-unmapped":4,"sample-new-cause":6}""");
+            report["sections"]!["people"]!["causes"] = JsonNode.Parse("""{"record-incomplete":2,"read-failed":1,"tied-by-key":3,"sample-new-cause":1}""");
+        });
+
+        sections["unresolvedUsers"]!["leftOut"]!.ToJsonString().Should().Be("""{"user-unmapped":4,"lookAtUserAndContact":11}""");
+        sections["unresolvedUsers"]!["lookAtUserAndContact"]!["total"]!.GetValue<long>().Should().Be(253);
+        sections["unresolvedUsers"]!["lookAtUserAndContact"]!["entries"]!.AsArray()[0]!.ToJsonString().Should().Be("""{"user":"Emu-User","count":2,"shortened":true}""");
+        sections["people"]!["causes"]!.ToJsonString().Should().Be("""{"read-failed":1,"tied-by-key":3,"lookAtUserAndContact":3}""");
+        text.Should().NotContain("sample-new-cause").And.NotContain("record-incomplete").And.NotContain("Quill");
+    }
+
+    [Fact]
+    public async Task TheEnvironment_IsShownByStateCodesAndCounts_WithoutANameOrAnId()
+    {
+        var (_, sections, text) = await ShownAsync("with-people");
+
+        sections["environment.role"]!.ToJsonString().Should().Be(
+            """{"state":"could not be checked","gaps":{"total":2,"listedByCode":{"other_team":1,"unplanned_role":1}},"unread":1}""");
+        sections["environment.automations"]!.ToJsonString().Should().Be(
+            """{"state":"gaps","gaps":{"total":3,"listedByCode":{"cloud_flows_open":1,"no_disposition":2}},"unread":0,"items":2,"notFound":1,"cloudFlows":1,"microsoftSteps":1}""");
+        ReportOf("with-people").Should().Contain("Sample unplanned role").And.Contain("Sample step").And.Contain("00000000-0000-0000-0000-000000000f02");
+        text.Should().NotContainAny("Sample unplanned role", "Sample step", "Sample process", "Sample flow", "00000000-0000-0000-0000-0000000000", "the privileges of contact", "Same name");
+    }
+
+    [Fact]
+    public async Task TheValuesOfACodeList_AreShownWithTheirCounts_AndAtMostTwoHundred()
+    {
+        var (_, sections, _) = await ShownAsync("with-people");
+        sections["unmappedCodeValues"]!.ToJsonString().Should().Be(JsonNode.Parse(ReportOf("with-people"))!["sections"]!["unmappedCodeValues"]!.ToJsonString());
+
+        (_, sections, _) = await ShownAsync("with-people", report => report["sections"]!["unmappedCodeValues"]!["status"]!["unmapped"] = new JsonObject
+        {
+            ["total"] = 300,
+            ["entries"] = new JsonArray([.. Enumerable.Range(0, 250).Select(number => (JsonNode)new JsonObject { ["value"] = $"V{number}", ["count"] = 1 })]),
+        });
+        var unmapped = sections["unmappedCodeValues"]!["status"]!["unmapped"]!;
+        (unmapped["entries"]!.AsArray().Count, unmapped["total"]!.GetValue<int>()).Should().Be((200, 300));
+    }
+
+    [Theory]
+    [InlineData("with-records", false)]
+    [InlineData("with-people", false)]
+    [InlineData("users-undecided", true)]
+    [InlineData("code-lists-invalid", true)]
+    public async Task AReportOfTheJob_HasNoPartThatIsNotKnown(string name, bool isMapStopped)
+    {
+        (await ShownAsync(name, isMapStopped: isMapStopped)).Shown.LeftOut.Should().Equal(OnboardingReportView.AlwaysLeftOut);
+    }
+
+    [Fact]
+    public async Task APartThatIsNotKnown_IsLeftOut_AndNamed()
+    {
+        var (shown, _, text) = await ShownAsync("with-people", report =>
+        {
+            foreach (var part in new[] { report, report["sections"]!.AsObject(), report["profile"]!.AsObject() })
+            {
+                part["sampleNew"] = "Quill";
+            }
+        });
+
+        shown.LeftOut.Should().Equal([.. OnboardingReportView.AlwaysLeftOut,
+            "sampleNew: not known to this answer", "sections.sampleNew: not known to this answer", "profile.sampleNew: not known to this answer"]);
+        text.Should().NotContain("Quill");
+    }
+
+    [Fact]
+    public async Task AProfileThatWasTooLarge_IsShownAsItsSize()
+    {
+        var (shown, _, _) = await ShownAsync("with-people", report => report["profile"]!["generic"] = JsonNode.Parse("""{"omitted":true,"bytes":9,"sha256":"ab","values":"Quill"}"""));
+
+        shown.Report["profile"]!["generic"]!.ToJsonString().Should().Be("""{"omitted":true,"bytes":9,"sha256":"ab"}""");
+    }
+
+    // ── After a map that stopped ─────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AMapThatStoppedForItsUsers_ShowsThem_AndThatTheOtherChecksDidNotRun()
+    {
+        var (shown, sections, text) = await ShownAsync("users-undecided", isMapStopped: true);
+
+        shown.CanBeApproved.Should().BeFalse();
+        shown.Report["notRun"]!.AsObject().Should().NotBeEmpty().And.OnlyContain(check => check.Value!.GetValue<string>() == "ONBOARDING_USERS_UNDECIDED");
+        var users = sections["unresolvedUsers"]!;
+        users.AsObject().Select(member => member.Key).Should().BeEquivalentTo(["cause-unknown", "configuration", "read-failed", "lookAtUserAndContact"]);
+        users["lookAtUserAndContact"]!["entries"]!.ToJsonString().Should().Be("""[{"user":"Gnu-User"},{"user":"Owl-User"}]""");
+        PersonCodes.Where(code => text.Contains(code)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AMapThatStoppedForACodeList_ShowsItsErrors()
+    {
+        var (shown, sections, _) = await ShownAsync("code-lists-invalid", isMapStopped: true);
+
+        shown.CanBeApproved.Should().BeFalse();
+        shown.Report["notRun"]!.AsObject().Should().NotBeEmpty().And.OnlyContain(check => check.Value!.GetValue<string>() == "ONBOARDING_CODE_LISTS_INVALID");
+        var error = sections["unmappedCodeValues"]!["errors"]!["entries"]!.AsArray().Should().ContainSingle().Subject!;
+        (error["list"]!.GetValue<string>(), error["target"]!.GetValue<string>()).Should().Be(("status", "99123"));
+    }
+
+    [Theory]
+    [InlineData("another code")]
+    [InlineData("every check ran")]
+    [InlineData("a later map")]
+    [InlineData("a later map that was not validated")]
+    [InlineData("a later extract that failed")]
+    [InlineData("no note")]
+    public async Task AFailedMapThatTheReportIsNotAbout_ShowsNone(string what)
+    {
+        var (world, validation) = Validated(blocks: true, jobs: ReportOf("users-undecided"), isMapStopped: true, change: report =>
+        {
+            if (what == "another code") report["notRun"]!["dedupe"] = "ONBOARDING_MAPPING_SOURCE_UNKNOWN";
+            if (what == "every check ran") report["notRun"] = new JsonObject();
+            if (what == "a later map") report["mapRunId"] = Guid.NewGuid().ToString("D");
+        });
+        if (what == "a later map that was not validated") world.AddRun("map", ImportBatchStageRuns.StatusFailed);
+        if (what == "a later extract that failed") world.AddRun("extract", ImportBatchStageRuns.StatusFailed);
+        if (what == "no note") validation["sprk_result"] = null;
+
+        (await world.ReadReportAsync()).Should().Be((OnboardingReportOutcome.LastRunFailed, (OnboardingValidationReport?)null));
+    }
+
+    [Fact]
+    public async Task ABatchThatIsNotStaged_ShowsNoReportAfterAFailedMap()
+    {
+        var (world, _) = Validated(blocks: false, isMapStopped: true);
+
+        (await world.ReadReportAsync()).Outcome.Should().Be(OnboardingReportOutcome.LastRunFailed);
     }
 
     private static IEnumerable<string> MembersBelow(JsonNode node) => node switch

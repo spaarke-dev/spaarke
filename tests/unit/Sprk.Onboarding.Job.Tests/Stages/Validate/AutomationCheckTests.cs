@@ -133,6 +133,22 @@ public sealed class AutomationCheckTests
         return result.Content;
     }
 
+    /// <summary>The section of an environment with a step, a process and a cloud flow without a disposition; the same at every call.</summary>
+    internal static Task<JsonObject> SectionWithFindingsAsync()
+    {
+        var world = new AutomationCheckTests();
+        world._steps.Add(Step("Sample step", "sprk_matter"));
+        world._workflows.AddRange([Workflow("Sample process", 0), Workflow("Sample flow", 5)]);
+        var number = 0;
+        foreach (var item in world._steps.Concat(world._workflows))
+        {
+            item.Id = new Guid($"00000000-0000-0000-0000-000000000f0{++number}");
+        }
+
+        world._items[new Guid("00000000-0000-0000-0000-000000000f09")] = new("0", false, "Sample reason.", null, null);
+        return world.CheckAsync();
+    }
+
     private static string State(JsonObject section) => section["state"]!.GetValue<string>();
 
     private static List<JsonObject> Entries(JsonNode? list, bool isById = false) =>

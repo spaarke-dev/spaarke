@@ -124,7 +124,9 @@ public class OnboardingReportService(
                 return (OnboardingReportOutcome.RunOpen, null);
             }
 
-            if (isStaged ? stageRuns.EndsInAFailedExtractOrMap : stageRuns.EndsInAFailedRun)
+            // A Staged batch: a map that stopped is what its report is about, when that report states exactly this map run.
+            var failedMap = isStaged && EndsFailed(ImportBatchStageRuns.MapStage);
+            if (isStaged ? EndsFailed(ImportBatchStageRuns.ExtractStage) : stageRuns.EndsInAFailedRun)
             {
                 return (OnboardingReportOutcome.LastRunFailed, null);
             }
@@ -139,7 +141,7 @@ public class OnboardingReportService(
             var hash = isStaged ? await runs.ReadBlockedReportHashAsync(validation.RunId, batchId, ct).ConfigureAwait(false) : batch.ReportHash;
             if (hash is null)
             {
-                return (OnboardingReportOutcome.NoReport, null);
+                return (failedMap ? OnboardingReportOutcome.LastRunFailed : OnboardingReportOutcome.NoReport, null);
             }
 
             var staged = await reports.ReadVerifiedAsync(batchId, hash, ct).ConfigureAwait(false);
@@ -153,13 +155,13 @@ public class OnboardingReportService(
             var version = report["mappingVersion"]!.GetValue<int>();
             var policyHash = report["triggerPolicyHash"]?.GetValue<string>();
             if (report["batchId"]!.GetValue<Guid>() != batchId || report["extractRunId"]!.GetValue<Guid>() != extract.RunId
-                || report["mapRunId"]!.GetValue<Guid>() != map.RunId || report["blocked"]!.GetValue<bool>() != isStaged
+                || report["mapRunId"]!.GetValue<Guid>() != map.RunId || (failedMap && !IsOfAStoppedMap(report)) || report["blocked"]!.GetValue<bool>() != isStaged
                 || (isStaged ? policyHash is not null
                     : version != batch.MappingVersion || policyHash is null || string.IsNullOrEmpty(batch.TriggerPolicy)
                         || !string.Equals(policyHash, ImportBatchStateMachine.PolicyHashOf(batch.TriggerPolicy), StringComparison.OrdinalIgnoreCase)))
             {
                 logger.LogWarning("Import batch {BatchId}: the staged validation report is not about its last extract and map run", batchId);
-                return (OnboardingReportOutcome.Changed, null);
+                return (failedMap ? OnboardingReportOutcome.LastRunFailed : OnboardingReportOutcome.Changed, null);
             }
 
             if (OnboardingReportView.Of(report) is not { } view)
@@ -169,7 +171,9 @@ public class OnboardingReportService(
             }
 
             return (OnboardingReportOutcome.Ok, new OnboardingValidationReport(
-                batchId, hash, version, policyHash, isStaged ? false : null, OnboardingReportView.LeftOut, view.MatchedNotShown, ApprovalNote, view.Report));
+                batchId, hash, version, policyHash, isStaged ? false : null, view.LeftOut, view.MatchedNotShown, ApprovalNote, view.Report));
+
+            bool EndsFailed(string stage) => stageRuns.Latest.TryGetValue(stage, out var last) && last.Status == ImportBatchStageRuns.StatusFailed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -177,6 +181,10 @@ public class OnboardingReportService(
             return (OnboardingReportOutcome.Unavailable, null);
         }
     }
+
+    /// <summary>Whether the report says of checks that they did not run, and of each that the map stopped for its users or its code lists.</summary>
+    private static bool IsOfAStoppedMap(JsonObject report) => report["notRun"]!.AsObject() is { Count: > 0 } notRun
+        && notRun.All(check => check.Value!.GetValue<string>() is "ONBOARDING_USERS_UNDECIDED" or "ONBOARDING_CODE_LISTS_INVALID");
 
     /// <summary>Where the batch's last extract found its source unreadable. An unexpected fault is <see cref="OnboardingReportOutcome.Unavailable"/>.</summary>
     public virtual async Task<(OnboardingReportOutcome Outcome, OnboardingExtractRefusal? Refusal)> ReadExtractRefusalAsync(

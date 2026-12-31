@@ -121,9 +121,20 @@ First start on dev, in this order, each with its dry run through uac-r2 and on t
 - **Validated and later:** the hash on the batch's row.
 - **Draft, Failed, RolledBack:** nothing to show.
 
-An open run, unclear runs and a newest Failed run are refused as on an approval. The report must state the batch, its last extract and map run, and whether it blocks; for a Validated or later batch also the row's mapping version and the hash of the row's policy (`sprk_triggerpolicy`; the hash column is empty until an approval). The answer holds `reportHash`, `mappingVersion`, `triggerPolicyHash` (null when it blocks), `canBeApproved` (false when it blocks, otherwise absent), `leftOut`, `matchedNotShown`, a note that an approval is for the whole report, and the report.
+An open run, unclear runs and a newest Failed run are refused as on an approval, with one exception: for a Staged batch whose newest map run is Failed, the blocked report is shown when it states exactly that map run and the last extract, and says of the checks that did not run that the map stopped for its users (`ONBOARDING_USERS_UNDECIDED`) or its code lists (`ONBOARDING_CODE_LISTS_INVALID`). `match-pairs` and the approval keep refusing after such a map. The report must state the batch, its last extract and map run, and whether it blocks; for a Validated or later batch also the row's mapping version and the hash of the row's policy (`sprk_triggerpolicy`; the hash column is empty until an approval). The answer holds `reportHash`, `mappingVersion`, `triggerPolicyHash` (null when it blocks), `canBeApproved` (false when it blocks, otherwise absent), `leftOut`, `matchedNotShown`, a note that an approval is for the whole report, and the report.
 
-`OnboardingReportView` leaves out of `sections.dedupe`: every `recordId`, every `state`, the reason in `cannotBeConfirmed`, `kind` in `droppedWithRecord`, and the entries of `matched` whose action is `refused` (`matchedNotShown` counts the listed ones; the list's `total` stays). A section of another form is not shown at all. A report of the real checks with a record in every list (`validation-report-with-records.json`) holds the filter: a new member that names a record fails the test. A count per record, or a list of the rows behind a count, is a new question to uac-r2.
+`OnboardingReportView` is an allow-list: a top-level member, a section or a profile contributor that it does not know is left out and named in `leftOut`. A new entry goes to uac-r2 first. What it changes in the parts it knows:
+
+| Part | Shown |
+|---|---|
+| `profile.generic` | per column its name, `nulls`, `nullRate`, `moreValues`; no value |
+| `sections.dedupe` | without every `recordId`, every `state`, the reason in `cannotBeConfirmed`, `kind` in `droppedWithRecord`, and the entries of `matched` whose action is `refused` (`matchedNotShown` counts the listed ones; the list's `total` stays) |
+| `sections.unmappedCodeValues` | the values with their counts, at most 200 per list and outcome; the errors of a code list |
+| `sections.unresolvedUsers` | by reason only for `user-unmapped`, `read-failed`, `read-unproven`, `configuration` and `cause-unknown`; all others in the one group `lookAtUserAndContact`, with their names and row counts; `guests` |
+| `leftOut` in that section, `noActingUser` in `sections.owners`, `causes` and `refused` in `sections.people`, `findings` of every section's tables | the same group instead of the reasons it holds; the `creator-` reasons and `tied-by-key` stay |
+| `sections.environment.role`, `sections.environment.automations` | `state`, the codes of the gaps with their counts, and totals; no name and no id |
+
+A part of another form is not shown, and with it the whole report. Four reports that the job's own tests write hold the view (`validation-report-with-records`, `-with-people`, `-users-undecided`, `-code-lists-invalid`): a new part, or a reason that reaches the answer another way, fails a test. A count per record, or a list of the rows behind a count, is a new question to uac-r2.
 
 ## 7. Placement and component justification
 
