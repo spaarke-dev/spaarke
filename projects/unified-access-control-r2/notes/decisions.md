@@ -4205,3 +4205,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31, PR 5122 landed 7c6b6e63e610f3f69791c95e37dc5842d6b2adfa; landed check passed. One Opus pass on 7d70f925c9; its fixes (3c213be873) were covered by my own read. #5123 before docketing and the email door are both on.
 - 2026-12-31, consolidation-r1's next PRs agreed in shape, conditions by message: the summarize and gate routes use the same check of the conversation's records as the other chat routes; then the attached text; then the summary names its file.
 - 2026-12-31, PR 5124 (texts the assistant saves) read whole at 1f03bec728aee32667884969a15567c027d745e4: one fix asked by message, no AGREE yet.
+- 2026-12-31, PR 5125 (attached text) read whole at af7b7b5255f07ae3b6d81fe5abaed8e18ecd2ee9: behaviour accepted, one small text fix asked by message; merges after the routes PR.
