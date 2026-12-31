@@ -10,8 +10,8 @@
 |---|---|
 | **Task** | #5028: "who is the caller" not answered says try again (owner: "Yes fix both", 2026-12-31; ebilling has the same go). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | Our part is written and committed in worktree `C:\wt5028`, branch `fix/ontology-5028-caller-not-answered`, local HEAD `5dac9fef90` (master `4bd8b74469` merged in). Pushed so far: only `453a3312b5`. No PR yet. |
-| **Next Action** | 1. Read the full ArchTests result for `5dac9fef90` (it was running; if lost, run it again, one run at a time on this PC). 2. Re-check the fix diff `453a3312b5..b74432231e` (one scoped Sonnet review). 3. Push, open the PR, bind it with ccd_pr. 4. Send the full SHA to uac-r2 (reviews all) and ebilling (merges it into PR 5065). |
+| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) is open at `5dac9fef9041cb9d21c9ed653d2f7631cf556604` (worktree `C:\wt5028`). The re-check of the fix diff found nothing. uac-r2 is asked to review; ebilling has the SHA for PR 5065. |
+| **Next Action** | 1. Read the local ArchTests result for `5dac9fef90` (background run; if lost, run again, one at a time on this PC). 2. Put the ArchTests result and the publish size (worktrees `C:\ps28a` = PR, `C:\ps28b` = master `4bd8b74469`; both ours, remove after) into the PR text. 3. After uac-r2 agrees at the full SHA and all checks are clean: merge, send ebilling the landed SHA, remove `C:\wt5028`. |
 
 ## #5028: our part
 
