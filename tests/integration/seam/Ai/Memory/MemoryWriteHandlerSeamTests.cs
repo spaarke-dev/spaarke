@@ -1,5 +1,8 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Core.Auth;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.Memory;
@@ -28,10 +31,10 @@ public class MemoryWriteHandlerSeamTests
     public async Task RecordScopeCapture_RecordsAiDerivedProvenanceEnvelope_AndSurfacesItOnRead()
     {
         var store = new FakeMemoryItemStore();
-        var (handler, tool) = Build(store);
         var matterId = Guid.NewGuid();
+        var (handler, tool) = Build(store, Matter(matterId));
         var sessionId = Guid.NewGuid();
-        var ctx = RecordContext(sessionId, matterId,
+        var ctx = RecordContext(sessionId,
             Args("record", "keyFact", "Governing law", "New York"));
 
         var result = await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
@@ -62,16 +65,16 @@ public class MemoryWriteHandlerSeamTests
     public async Task RepeatedCaptureSameFactTypeAndKey_SupersedesTheFact_NoDuplicateAccumulation()
     {
         var store = new FakeMemoryItemStore(TimeProvider.System);
-        var (handler, tool) = Build(store);
         var matterId = Guid.NewGuid();
+        var (handler, tool) = Build(store, Matter(matterId));
 
         var first = await handler.ExecuteChatAsync(
-            RecordContext(Guid.NewGuid(), matterId, Args("record", "keyFact", "Governing law", "New York")),
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "New York")),
             tool, CancellationToken.None);
         first.Success.Should().BeTrue();
 
         var second = await handler.ExecuteChatAsync(
-            RecordContext(Guid.NewGuid(), matterId, Args("record", "keyFact", "Governing law", "California")),
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "California")),
             tool, CancellationToken.None);
         second.Success.Should().BeTrue();
 
@@ -136,7 +139,7 @@ public class MemoryWriteHandlerSeamTests
         var result = await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("subject");
+        result.ErrorMessage.Should().Be(MemoryWriteHandler.NoRecordDetail);
         store.All.Should().BeEmpty();
     }
 
@@ -147,11 +150,11 @@ public class MemoryWriteHandlerSeamTests
     public async Task Capture_IsNotBlockedByProvenance_TrustLevelCarriedButInert()
     {
         var store = new FakeMemoryItemStore();
-        var (handler, tool) = Build(store);
         var matterId = Guid.NewGuid();
+        var (handler, tool) = Build(store, Matter(matterId));
 
         var result = await handler.ExecuteChatAsync(
-            RecordContext(Guid.NewGuid(), matterId, Args("record", "party", "Opposing counsel", "Dewey Cheatem")),
+            RecordContext(Guid.NewGuid(), Args("record", "party", "Opposing counsel", "Dewey Cheatem")),
             tool, CancellationToken.None);
 
         result.Success.Should().BeTrue("provenance is METADATA, not a gate — the write always proceeds (FR-B-08)");
@@ -166,10 +169,10 @@ public class MemoryWriteHandlerSeamTests
     public async Task RecordScopeCapture_WithDataverseFieldMirrorKey_RelaysHonestRejection_NothingStored()
     {
         var store = new FakeMemoryItemStore();
-        var (handler, tool) = Build(store);
+        var (handler, tool) = Build(store, Matter(Guid.NewGuid()));
 
         var result = await handler.ExecuteChatAsync(
-            RecordContext(Guid.NewGuid(), Guid.NewGuid(), Args("record", "keyFact", "sprk_matternumber", "M-1001")),
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "sprk_matternumber", "M-1001")),
             tool, CancellationToken.None);
 
         result.Success.Should().BeFalse("record memory holds derived knowledge, not a raw Dataverse-field mirror (FR-B-01)");
@@ -177,11 +180,153 @@ public class MemoryWriteHandlerSeamTests
         store.All.Should().BeEmpty();
     }
 
+    // =====================================================================================
+    // Who may store a fact on a record, and on which: the record of the stored chat, with the person's AppendTo on it
+    // =====================================================================================
+    public static TheoryData<AccessRights?, string> NotEnough => new()
+    {
+        { AccessRights.Read, MemoryWriteHandler.RecordNotAllowedDetail },
+        { AccessRights.None, MemoryWriteHandler.RecordNotAllowedDetail },
+        { null, MemoryWriteHandler.RecordNotAnsweredDetail },
+    };
+
+    [Theory]
+    [MemberData(nameof(NotEnough))]
+    public async Task RecordScopeCapture_StoresNothing_WithoutTheRightOnTheRecord(AccessRights? rights, string detail)
+    {
+        var store = new FakeMemoryItemStore();
+        var texts = SavedTexts.AllPass;
+        var (handler, tool) = Build(store, Matter(Guid.NewGuid()), new FixedRights(rights), texts);
+
+        var result = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "New York")), tool, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(detail);
+        store.All.Should().BeEmpty();
+        texts.Checked.Should().BeEmpty("the right is asked before the text is checked");
+    }
+
+    [Fact]
+    public async Task RecordScopeCapture_AsksAsThePersonOnTheRecordOfTheChat()
+    {
+        var project = Guid.NewGuid();
+        var rights = new FixedRights(AccessRights.AppendTo);
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, new ChatHostContext("sprk_project", project.ToString()), rights);
+
+        var result = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Stage", "Two")), tool, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        rights.Asked.Should().Equal(("person", "sprk_projects", project));
+        (await store.GetForRecordAsync(new ChatHostContext("sprk_project", project.ToString()).EntityType, project.ToString()))
+            .Should().ContainSingle("the reader looks for it under the type of the chat");
+    }
+
+    [Fact]
+    public async Task RecordScopeCapture_DoesNotReplaceAFact_WithoutTheRight()
+    {
+        var matterId = Guid.NewGuid();
+        var rights = new FixedRights(AccessRights.AppendTo);
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, Matter(matterId), rights);
+        await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "New York")), tool, CancellationToken.None);
+
+        rights.Rights = AccessRights.Read;
+        var second = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "California")), tool, CancellationToken.None);
+
+        second.Success.Should().BeFalse();
+        rights.Asked.Should().HaveCount(2, "the right is asked on every write");
+        (await store.GetForRecordAsync("matter", matterId.ToString())).Should().ContainSingle().Which.Fact.Value.Should().Be("New York");
+    }
+
+    [Theory]
+    [InlineData("matter", "11111111-1111-1111-1111-111111111111")]
+    [InlineData("project", "22222222-2222-2222-2222-222222222222")]
+    [InlineData("contact", "22222222-2222-2222-2222-222222222222")]
+    [InlineData("project", null)]
+    [InlineData(null, "11111111-1111-1111-1111-111111111111")]
+    [InlineData(null, "no id")]
+    public async Task RecordScopeCapture_StoresNothing_WhenTheArgumentsNameAnotherRecord(string? type, string? id)
+    {
+        var rights = new FixedRights(AccessRights.AppendTo);
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, Matter(Guid.Parse("22222222-2222-2222-2222-222222222222")), rights);
+
+        var result = await handler.ExecuteChatAsync(RecordContext(Guid.NewGuid(), ArgsNaming(type, id)), tool, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(MemoryWriteHandler.OtherRecordDetail);
+        store.All.Should().BeEmpty();
+        rights.Asked.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("matter", "{22222222-2222-2222-2222-22222222222A}")]
+    [InlineData("sprk_matter", null)]
+    public async Task RecordScopeCapture_Stores_WhenTheArgumentsNameTheRecordOfTheChat(string? type, string? id)
+    {
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, Matter(Guid.Parse("22222222-2222-2222-2222-22222222222a")));
+
+        var result = await handler.ExecuteChatAsync(RecordContext(Guid.NewGuid(), ArgsNaming(type, id)), tool, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        store.All.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("contact", "22222222-2222-2222-2222-222222222222")]
+    [InlineData("sprk_analysisoutput", "22222222-2222-2222-2222-222222222222")]
+    [InlineData("matter", "no id")]
+    [InlineData("matter", "00000000-0000-0000-0000-000000000000")]
+    public async Task RecordScopeCapture_StoresNothing_WhenTheChatIsNotAboutARecordThatKeepsFacts(string type, string id)
+    {
+        var store = new FakeMemoryItemStore();
+        var (handler, tool) = Build(store, new ChatHostContext(type, id));
+
+        var result = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args("record", "keyFact", "Governing law", "New York")), tool, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(MemoryWriteHandler.NoRecordDetail);
+        store.All.Should().BeEmpty("it is not stored under the person instead");
+    }
+
+    [Theory]
+    [InlineData("record", "refused", SavedTextCheck.RefusedDetail)]
+    [InlineData("record", "not in full", SavedTextCheck.NoAnswerDetail)]
+    [InlineData("record", "no answer", SavedTextCheck.NoAnswerDetail)]
+    [InlineData("user", "refused", SavedTextCheck.RefusedDetail)]
+    [InlineData("user", "no answer", SavedTextCheck.NoAnswerDetail)]
+    public async Task Capture_StoresNothing_WhenTheTextIsNotPassed(string scope, string answer, string detail)
+    {
+        var store = new FakeMemoryItemStore();
+        var texts = SavedTexts.Answering(answer);
+        var (handler, tool) = Build(store, Matter(Guid.NewGuid()), texts: texts);
+
+        var result = await handler.ExecuteChatAsync(
+            RecordContext(Guid.NewGuid(), Args(scope, "keyFact", "Governing law", "New York")), tool, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(detail);
+        store.All.Should().BeEmpty();
+        texts.Checked.Should().ContainSingle().Which.Should().ContainAll("Governing law", "New York");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────────────
 
-    private static (MemoryWriteHandler handler, AnalysisTool tool) Build(IMemoryItemStore store)
+    private static ChatHostContext Matter(Guid id) => new("matter", id.ToString());
+
+    private static (MemoryWriteHandler handler, AnalysisTool tool) Build(
+        IMemoryItemStore store, ChatHostContext? host = null, FixedRights? rights = null, SavedTexts? texts = null)
     {
-        var handler = new MemoryWriteHandler(store, TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
+        var handler = new MemoryWriteHandler(
+            store, new HostedSessions(host), rights ?? new FixedRights(AccessRights.Read | AccessRights.AppendTo),
+            FixedRights.Request(), (texts ?? SavedTexts.AllPass).Check, TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
         var tool = new AnalysisTool
         {
             Id = Guid.NewGuid(),
@@ -196,11 +341,11 @@ public class MemoryWriteHandlerSeamTests
         return (handler, tool);
     }
 
-    private static ChatInvocationContext RecordContext(Guid sessionId, Guid matterId, string argsJson) => new()
+    // Without a record, like the context of a call that was confirmed later: the record comes from the stored chat.
+    private static ChatInvocationContext RecordContext(Guid sessionId, string argsJson) => new()
     {
         ChatSessionId = sessionId,
         TenantId = Tenant,
-        MatterId = matterId,
         UserId = UserId,
         ToolArgumentsJson = argsJson,
     };
@@ -212,6 +357,9 @@ public class MemoryWriteHandlerSeamTests
         UserId = userId,
         ToolArgumentsJson = argsJson,
     };
+
+    private static string ArgsNaming(string? subjectType, string? subjectId) => System.Text.Json.JsonSerializer.Serialize(
+        new { scope = "record", factType = "keyFact", key = "Stage", value = "Two", subjectType, subjectId });
 
     private static string Args(string scope, string factType, string key, string value) =>
         $$"""{"scope":"{{scope}}","factType":"{{factType}}","key":"{{key}}","value":"{{value}}"}""";

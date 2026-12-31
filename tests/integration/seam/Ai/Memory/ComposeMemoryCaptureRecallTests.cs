@@ -35,7 +35,7 @@ public sealed class ComposeMemoryCaptureRecallTests
     public async Task Capture_ThenRecall_RoundTripsRecordScopeInsightsThroughTheStore()
     {
         var store = new FakeMemoryItemStore();
-        var sut = new ComposeMemoryCapture(store, NullLogger<ComposeMemoryCapture>.Instance);
+        var sut = new ComposeMemoryCapture(store, SavedTexts.AllPass.Check, NullLogger<ComposeMemoryCapture>.Instance);
         var documentId = Guid.NewGuid().ToString();
 
         var insights = new List<ComposeInsight>
@@ -76,7 +76,7 @@ public sealed class ComposeMemoryCaptureRecallTests
     public async Task Capture_RepeatedSameKey_SupersedesRatherThanDuplicates()
     {
         var store = new FakeMemoryItemStore();
-        var sut = new ComposeMemoryCapture(store, NullLogger<ComposeMemoryCapture>.Instance);
+        var sut = new ComposeMemoryCapture(store, SavedTexts.AllPass.Check, NullLogger<ComposeMemoryCapture>.Instance);
         var documentId = Guid.NewGuid().ToString();
 
         static ComposeInsight Term(string value) =>
@@ -92,4 +92,53 @@ public sealed class ComposeMemoryCaptureRecallTests
         recalled.Should().ContainSingle();
         recalled[0].Fact.Value.Should().Be("New York");
     }
+
+    // A capture checks its texts together in one call; a refused one does not drop the others.
+    [Fact]
+    public async Task Capture_LeavesOutTheRefusedInsight_AndKeepsTheOthers()
+    {
+        var store = new FakeMemoryItemStore();
+        var texts = SavedTexts.Refusing("two");
+        var documentId = Guid.NewGuid().ToString();
+
+        var outcome = await new ComposeMemoryCapture(store, texts.Check, NullLogger<ComposeMemoryCapture>.Instance)
+            .CaptureRecordInsightsAsync(SubjectType, documentId, [Term("A", "one"), Term("B", "two"), Term("C", "three")],
+                new ComposeMemoryProvenance { TenantId = Tenant }, CancellationToken.None);
+
+        outcome.Count.Should().Be(2);
+        (await store.GetForRecordAsync(SubjectType, documentId)).Select(i => i.Fact.Key).Should().BeEquivalentTo("A", "C");
+        texts.Checked.Should().HaveCount(4, "one check of all three, then one of each");
+    }
+
+    [Fact]
+    public async Task Capture_ChecksAllInsightsInOneCall_WhenNoneIsRefused()
+    {
+        var store = new FakeMemoryItemStore();
+        var texts = SavedTexts.AllPass;
+
+        await new ComposeMemoryCapture(store, texts.Check, NullLogger<ComposeMemoryCapture>.Instance)
+            .CaptureRecordInsightsAsync(SubjectType, Guid.NewGuid().ToString(), [Term("A", "one"), Term("B", "two")],
+                new ComposeMemoryProvenance { TenantId = Tenant }, CancellationToken.None);
+
+        texts.Checked.Should().ContainSingle().Which.Should().ContainAll("A", "one", "B", "two");
+        store.All.Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData("not in full")]
+    [InlineData("no answer")]
+    public async Task Capture_StoresNothing_WhenTheCheckGaveNoFullAnswer(string answer)
+    {
+        var store = new FakeMemoryItemStore();
+
+        var outcome = await new ComposeMemoryCapture(store, SavedTexts.Answering(answer).Check, NullLogger<ComposeMemoryCapture>.Instance)
+            .CaptureRecordInsightsAsync(SubjectType, Guid.NewGuid().ToString(), [Term("A", "one")],
+                new ComposeMemoryProvenance { TenantId = Tenant }, CancellationToken.None);
+
+        outcome.Count.Should().Be(0);
+        store.All.Should().BeEmpty();
+    }
+
+    private static ComposeInsight Term(string key, string value) =>
+        new("defined-term", key, value, MemoryOrigin.AiDerived, null, null, null);
 }
