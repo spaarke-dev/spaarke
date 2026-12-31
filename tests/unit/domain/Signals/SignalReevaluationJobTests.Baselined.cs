@@ -410,6 +410,27 @@ public partial class SignalReevaluationJobTests
     }
 
     [Theory]
+    [InlineData(null)] // control: nothing holds, the repair writes it
+    [InlineData(ImportBatchStatus.Loaded)]
+    [InlineData(ImportBatchStatus.RolledBack)] // an end without its person
+    public async Task Run_TheRecordOfAnEarlierClosure_IsNotWritten_WhileARowOfAnOpenBatchHolds(ImportBatchStatus? status)
+    {
+        var (h, signal) = WithOpenSignalOnAMatter(SignalWriter.LaneDo);
+        h.Org.CreateFaultFor = entity => entity.LogicalName == "sprk_decisionrecord" ? new InvalidOperationException("Simulated create failure.") : null;
+        ResultCount(await h.RunAsync(), "closureRecordFailures").Should().Be(1, "precondition: closed, and not recorded yet");
+        h.Org.CreateFaultFor = null;
+        if (status is { } open) h.Sysadmin.WitnessRows["sprk_communication"].Add(Communication(h.Sysadmin.Guard.Batch(open, named: false)));
+        h.Clock.Advance(TimeSpan.FromDays(1));
+
+        var result = await h.RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        ResultCount(result, "guardLeftOut").Should().Be(status is null ? 0 : 1);
+        h.Org.DecisionRecordRows.Should().HaveCount(status is null ? 1 : 0);
+        StatusOf(h, signal).Should().Be(SignalWriter.SignalStatusResolved);
+    }
+
+    [Theory]
     [InlineData(SignalWriter.LaneDecide)]
     [InlineData(SignalWriter.LaneDo)]
     public async Task Run_OnlyAFlaggedRowHolds_TheOpenSignalClosesConditionCleared(int lane)

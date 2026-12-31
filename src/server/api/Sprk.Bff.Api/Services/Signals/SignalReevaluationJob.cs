@@ -454,7 +454,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             // The subject itself counts, but the rows that satisfy an exists clause belong to a batch that has not ended: not judged either.
             // A failed read ends the policy's pass here, with nothing closed.
             foreach (var held in await HeldByOpenBatchesAsync(
-                spec, run, evaluation, unjudged, notMonitored, confinedTo, read, ct).ConfigureAwait(false))
+                spec, run, lane, isThreshold, evaluation, unjudged, notMonitored, confinedTo, read, ct).ConfigureAwait(false))
             {
                 unjudged.Add(held);
                 counts.GuardLeftOut++;
@@ -603,15 +603,18 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
-    /// <summary>Data-onboarding task 041: the subjects of an open Signal that are no hit only because an <c>exists</c> clause is satisfied by rows
-    /// of an import batch that has not ended (<see cref="SignalEvaluator.HeldByRowsOfAnOpenBatchAsync"/>). No such Signal: no query.</summary>
+    /// <summary>Data-onboarding task 041: the subjects that are no hit only because an <c>exists</c> clause is satisfied by rows of an import
+    /// batch that has not ended (<see cref="SignalEvaluator.HeldByRowsOfAnOpenBatchAsync"/>). Asked only of those with a Signal this pass can
+    /// change (<see cref="ChangesWhenConditionIsFalse"/>). No such Signal: no query.</summary>
     private async Task<IReadOnlyList<(string, Guid)>> HeldByOpenBatchesAsync(
-        SignalEvaluationPolicy spec, SignalEvaluationRun run, SignalEvaluation evaluation, IReadOnlySet<(string, Guid)> unjudged,
-        IReadOnlySet<(string, Guid)> notMonitored, SubjectScope? confinedTo, IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
+        SignalEvaluationPolicy spec, SignalEvaluationRun run, int lane, bool isThreshold, SignalEvaluation evaluation,
+        IReadOnlySet<(string, Guid)> unjudged, IReadOnlySet<(string, Guid)> notMonitored, SubjectScope? confinedTo, IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
     {
         var hits = evaluation.Hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
+        var retryFrom = _timeProvider.GetUtcNow().UtcDateTime - ConditionClearedRecordRetryWindow;
         var asked = existing
-            .Where(s => s.IsOpen && s.SubjectEntity == evaluation.SubjectEntity && (confinedTo is not { } own || s.SubjectId == own.Id))
+            .Where(s => ChangesWhenConditionIsFalse(s, lane, isThreshold, retryFrom)
+                && s.SubjectEntity == evaluation.SubjectEntity && (confinedTo is not { } own || s.SubjectId == own.Id))
             .Select(s => (s.SubjectEntity, s.SubjectId))
             .Where(s => !hits.Contains(s) && !unjudged.Contains(s) && !notMonitored.Contains(s))
             .Select(s => s.SubjectId)
@@ -628,21 +631,26 @@ public sealed class SignalReevaluationJob : IScheduledJob
     private static string? DueColumnOf(int lane, string table) =>
         lane == SignalWriter.LaneDo ? SignalWriter.DueDateColumnBySubject.GetValueOrDefault(table) : null;
 
+    /// <summary>What a pass writes for a Signal when its subject's condition is false: an open one is closed; an Acted or Baselined one is marked
+    /// cleared (a Decide-lane Threshold only); a ConditionCleared one may still get its record (the Do lane only, within
+    /// <see cref="ConditionClearedRecordRetryWindow"/>, one that links an earlier record included).</summary>
+    private static bool ChangesWhenConditionIsFalse(ExistingSignal signal, int lane, bool isThreshold, DateTime retryFrom) =>
+        signal.IsOpen
+        || (isThreshold && lane == SignalWriter.LaneDecide
+            && signal.Resolution is SignalWriter.ResolutionActed or SignalWriter.ResolutionBaselined && !signal.ClearedObserved)
+        || (lane == SignalWriter.LaneDo && IsConditionClearedClosureInWindow(signal, retryFrom));
+
     /// <summary>The subjects of <paramref name="existing"/> that a guard term leaves out of the run (<see cref="SignalGuardTerms"/>), which
-    /// term, and their date in the Do lane. Asked only of those whose Signals this pass can change when their condition is false: an open one is
-    /// closed; an Acted or Baselined one is marked cleared (a Decide-lane Threshold only); a ConditionCleared one may still get its record (the
-    /// Do lane only, within <see cref="ConditionClearedRecordRetryWindow"/>, one that links an earlier record included).</summary>
+    /// term, and their date in the Do lane. Asked only of those with a Signal this pass can change
+    /// (<see cref="ChangesWhenConditionIsFalse"/>).</summary>
     private async Task<IReadOnlyList<((string, Guid) Subject, SignalGuardVerdict Verdict, DateTime? DueDate)>> LeftOutSubjectsAsync(
         SignalEvaluationRun run, int lane, bool isThreshold, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> unjudged,
         IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
     {
         var judged = hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
-        var marks = isThreshold && lane == SignalWriter.LaneDecide;
         var retryFrom = _timeProvider.GetUtcNow().UtcDateTime - ConditionClearedRecordRetryWindow;
         var asked = existing
-            .Where(s => s.IsOpen
-                || (marks && s.Resolution is SignalWriter.ResolutionActed or SignalWriter.ResolutionBaselined && !s.ClearedObserved)
-                || (lane == SignalWriter.LaneDo && IsConditionClearedClosureInWindow(s, retryFrom)))
+            .Where(s => ChangesWhenConditionIsFalse(s, lane, isThreshold, retryFrom))
             .Select(s => (s.SubjectEntity, s.SubjectId))
             .Where(s => !judged.Contains(s) && !unjudged.Contains(s))
             .Distinct();

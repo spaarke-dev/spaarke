@@ -150,7 +150,9 @@ internal sealed class SignalEvaluationProbe
     private const string MayBeUnsecured = ImportBatchStore.StatusColumn;
 
     // Metadata, kept once it answered yes: a table keeps its columns, their field security and its Read privilege. The batch table's columns
-    // are not among them (RequireBatchEndReadableAsync).
+    // are not among them (RequireBatchEndReadableAsync). The kept answer covers the import batch lookup of the landing tables and the event's
+    // source column too, as NOT secured: securing one of them is agreed with uac-r2 first, and every process that evaluates is restarted in the
+    // same step.
     private volatile bool _columnsAsExpected;
     private volatile TablePrivilege? _batchRead;
 
