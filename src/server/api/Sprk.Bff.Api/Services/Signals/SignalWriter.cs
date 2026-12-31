@@ -432,7 +432,7 @@ public sealed partial class SignalWriter
     public const int ResolutionBaselined = 100000005;
 
     /// <summary>The system closures (FR-16): written by the evaluator, never by a human, so no Decision Record.</summary>
-    private static readonly FrozenSet<int> SystemResolutions =
+    internal static readonly FrozenSet<int> SystemResolutions =
         new[] { ResolutionConditionCleared, ResolutionSuperseded, ResolutionPolicyRetired, ResolutionBaselined }.ToFrozenSet();
 
     // Optimistic-concurrency refusal (ConcurrencyVersionMismatch): the row changed since the evaluator read it.
@@ -981,8 +981,10 @@ public sealed partial class SignalWriter
     /// never closed a second time; that case returns <see cref="SignalCloseOutcome.ChangedSinceRead"/> and writes nothing.
     /// A failure is logged at Error (<see cref="OntologyWriterEvents.WriteRefused"/>), metered and rethrown.
     /// </summary>
+    /// <param name="withDueDate">True: the same write also sets <c>sprk_duedate</c> to <paramref name="dueDate"/>, empty when that is null.</param>
     internal async Task<SignalCloseOutcome> CloseAsync(
-        Guid signalId, string? rowVersion, int resolutionType, string policyCode, CancellationToken ct = default)
+        Guid signalId, string? rowVersion, int resolutionType, string policyCode, CancellationToken ct = default,
+        bool withDueDate = false, DateTime? dueDate = null)
     {
         if (signalId == Guid.Empty)
             throw new ArgumentException("signalId must not be Guid.Empty.", nameof(signalId));
@@ -1003,6 +1005,10 @@ public sealed partial class SignalWriter
             ["sprk_resolvedon"] = nowUtc,
             ["sprk_lastevaluated"] = nowUtc,
         };
+        if (withDueDate)
+        {
+            fields["sprk_duedate"] = dueDate is { } due ? due : null!;
+        }
 
         try
         {

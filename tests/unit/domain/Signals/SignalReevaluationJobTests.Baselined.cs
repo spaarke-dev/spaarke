@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Ontology;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
 using Xunit.Abstractions;
+using Ownership = Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Tests.Domain.Signals;
 
@@ -182,12 +183,141 @@ public partial class SignalReevaluationJobTests
         h.Org.DecisionRecordRows.Should().BeEmpty();
     }
 
+    /// <summary>A To Do whose Signal was raised on its date of October 1, now due <paramref name="due"/> and flagged.</summary>
+    private static async Task<Harness> WithToDoMovedAndFlagged(DateTime due)
+    {
+        var owner = new EntityReference("systemuser", UserId);
+        var h = new Harness().WithTodoPolicy().WithTodo(TodoId, due: new DateTime(2026, 10, 1), owner: owner);
+        await h.RunAsync();
+        h.WithTodo(TodoId, due: due, owner: owner);
+        SubjectOf(h, TodoId)[SignalGuardTerms.FlagColumn] = true;
+        h.Org.ResetCounts();
+        return h;
+    }
+
+    [Fact]
+    public async Task Run_ADoSignalWhoseDateMovedTheDayItWasFlagged_ClosesWithTheNewDate_SoClearingTheFlagRaisesNothing()
+    {
+        var moved = new DateTime(2026, 10, 3);
+        var h = await WithToDoMovedAndFlagged(moved);
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        var signal = h.Org.Rows.Values.Should().ContainSingle().Subject;
+        signal.GetAttributeValue<OptionSetValue>("sprk_resolutiontype")!.Value.Should().Be(SignalWriter.ResolutionBaselined);
+        h.Org.ConditionalUpdates.Should().ContainSingle("one write").Which.Fields.Keys.Should().BeEquivalentTo(
+            "sprk_signalstatus", "sprk_resolutiontype", "sprk_resolvedon", "sprk_lastevaluated", "sprk_duedate");
+        signal.GetAttributeValue<DateTime?>("sprk_duedate").Should().Be(moved);
+
+        SubjectOf(h, TodoId)[SignalGuardTerms.FlagColumn] = false;
+        (await h.RunAsync()).Success.Should().BeTrue();
+        h.Org.Rows.Should().ContainSingle("the date is the one it was closed on");
+
+        h.WithTodo(TodoId, due: moved.AddDays(1), owner: new EntityReference("systemuser", UserId));
+        (await h.RunAsync()).Success.Should().BeTrue();
+        h.Org.Rows.Should().HaveCount(2, "control: a date moved after it raises");
+    }
+
+    [Fact]
+    public async Task Run_ADoSignalOfAFlaggedRecordWithNoDate_ClosesWithAnEmptyDate_SoClearingTheFlagRaisesNothing()
+    {
+        var h = WithEvent(source: null);
+        var signal = h.Org.SeedSignal(Key(EventPolicyCode, "sprk_event", EventId, 1), SignalWriter.SignalStatusOpen, due: new DateTime(2026, 10, 1),
+            policyId: h.Sysadmin.PolicyIdOf(EventPolicyCode), versionId: h.Sysadmin.CurrentVersionOf(EventPolicyCode));
+        SubjectOf(h, EventId)[SignalGuardTerms.FlagColumn] = true;
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        h.Org.ConditionalUpdates.Should().ContainSingle().Which.Fields.Should().ContainKey("sprk_duedate").WhoseValue.Should().BeNull();
+        h.Org.Rows[signal].GetAttributeValue<OptionSetValue>("sprk_resolutiontype")!.Value.Should().Be(SignalWriter.ResolutionBaselined);
+
+        SubjectOf(h, EventId)[SignalGuardTerms.FlagColumn] = false;
+        (await h.RunAsync()).Success.Should().BeTrue();
+        h.Org.Rows.Should().ContainSingle();
+    }
+
+    // ── Which closed Signals the left-out read asks about ─────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(SignalWriter.LaneDecide, SignalWriter.ResolutionActed, 1, false)]
+    [InlineData(SignalWriter.LaneDecide, SignalWriter.ResolutionBaselined, 1, false)]
+    [InlineData(SignalWriter.LaneDecide, SignalWriter.ResolutionConditionCleared, 1, false)]
+    [InlineData(SignalWriter.LaneDo, SignalWriter.ResolutionActed, 1, false)]
+    [InlineData(SignalWriter.LaneDo, SignalWriter.ResolutionConditionCleared, 1, true)]  // may still get its record
+    [InlineData(SignalWriter.LaneDo, SignalWriter.ResolutionConditionCleared, 8, false)] // past the window
+    public async Task Guard_AClosedSignal_IsAskedAbout_OnlyWhereThePassCanStillWriteForIt(int lane, int resolution, int closedDaysAgo, bool asked)
+    {
+        var (h, signal) = WithOpenSignalOnAMatter(lane);
+        h.Org.Rows[signal]["sprk_signalstatus"] = new OptionSetValue(SignalWriter.SignalStatusResolved);
+        h.Org.Rows[signal]["sprk_resolutiontype"] = new OptionSetValue(resolution);
+        h.Org.Rows[signal]["sprk_resolvedon"] = RunAt.UtcDateTime.AddDays(-closedDaysAgo);
+        h.Org.Rows[signal]["sprk_lastevaluated"] = RunAt.UtcDateTime.AddDays(-closedDaysAgo);
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        h.Sysadmin.Guard.LeftOutAsked.Should().HaveCount(asked ? 1 : 0);
+    }
+
+    // ── The Decision Record repair ────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)] // the closure links an earlier reminder
+    [InlineData(true, true)]
+    public async Task Run_TheRecordOfAnEarlierClosure_IsNotWrittenForARecordFlaggedSince(bool linksAReminder, bool flagged)
+    {
+        var (h, signal) = linksAReminder ? Two(ToDoWithAReminderCompletedByAColleague()) : ToDoCompletedByAColleague();
+        var link = h.Org.Rows[signal].GetAttributeValue<EntityReference>("sprk_decisionrecord")?.Id;
+        h.Org.CreateFaultFor = entity => entity.LogicalName == "sprk_decisionrecord" ? new InvalidOperationException("Simulated create failure.") : null;
+        ResultCount(await h.RunAsync(), "closureRecordFailures").Should().Be(1, "precondition: closed, and not recorded yet");
+        h.Org.CreateFaultFor = null;
+        h.Sysadmin.SubjectRows["sprk_todo"] = [new Entity("sprk_todo", TodoId) { ["sprk_todoid"] = TodoId, [SignalGuardTerms.FlagColumn] = flagged }];
+        h.Clock.Advance(TimeSpan.FromDays(1));
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        h.Org.DecisionRecordRows.Should().HaveCount(flagged ? 0 : 1, "control: not flagged, the repair writes it");
+        if (flagged) (h.Org.Rows[signal].GetAttributeValue<EntityReference>("sprk_decisionrecord")?.Id).Should().Be(link);
+
+        static (Harness, Guid) Two((Harness H, Guid SignalId, Guid ReminderId) three) => (three.H, three.SignalId);
+    }
+
+    [Theory]
+    [InlineData(1, false, true)] // controls
+    [InlineData(1, true, true)]
+    [InlineData(4, false, false)]
+    [InlineData(4, true, false)]
+    public async Task Run_TheRecordOfAnEarlierClosure_IsNotWrittenForAHistoryEvent(int source, bool linksAReminder, bool recorded)
+    {
+        var h = WithEvent(source, body: """{"type":"Existence","subject":"sprk_event","when":{"sprk_duedate":{"null":true}},"all":[]}""");
+        SubjectOf(h, EventId)["sprk_duedate"] = new DateTime(2026, 10, 1); // the rule does not hold
+        h.Sysadmin.Person(OtherUserId);
+        h.Sysadmin.LastChange[EventId] = (OtherUserId, RunAt.UtcDateTime.AddDays(-2));
+        var closed = RunAt.UtcDateTime.AddDays(-1);
+        var signal = h.Org.SeedSignal(Key(EventPolicyCode, "sprk_event", EventId, 1), SignalWriter.SignalStatusResolved, SignalWriter.ResolutionConditionCleared,
+            resolvedOn: closed, lastEvaluated: closed, policyId: h.Sysadmin.PolicyIdOf(EventPolicyCode), versionId: h.Sysadmin.CurrentVersionOf(EventPolicyCode));
+        h.Org.Rows[signal]["createdon"] = RunAt.UtcDateTime.AddDays(-3);
+        if (linksAReminder)
+        {
+            var reminder = ForeignReminderRecord(Guid.NewGuid(), createdBy: WriterOrg.WriterUserId);
+            reminder.Attributes.Remove("sprk_regardingtodo");
+            reminder["sprk_regardingevent"] = new EntityReference("sprk_event", EventId);
+            h.Sysadmin.DecisionRecords[reminder.Id] = reminder;
+            h.Org.Rows[signal]["sprk_decisionrecord"] = reminder.ToEntityReference();
+        }
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        h.Org.DecisionRecordRows.Should().HaveCount(recorded ? 1 : 0);
+    }
+
     // ── History events ────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static Harness WithEvent(int? source, EntityReference? batch = null)
+    private static Harness WithEvent(int? source, EntityReference? batch = null, string body = EventBody)
     {
         var h = new Harness();
-        h.Sysadmin.AddPolicy(EventPolicyCode, SignalWriter.LaneDo, true, EventBody, "This event is waiting.");
+        h.Sysadmin.AddPolicy(EventPolicyCode, SignalWriter.LaneDo, true, body, "This event is waiting.");
         var row = new Entity("sprk_event", EventId) { ["sprk_eventid"] = EventId, ["statuscode"] = new OptionSetValue(659490001) };
         if (source is { } value) row[MigrationGuard.EventSourceColumn] = new OptionSetValue(value);
         if (batch is not null) row[SignalGuardTerms.BatchColumn] = batch;
@@ -477,28 +607,41 @@ public partial class SignalReevaluationJobTests
     [InlineData("baselined")]
     [InlineData("clearedMark")]
     [InlineData("policyRetired")]
+    [InlineData("reown")]
     public async Task Proof_WhateverTheFirstWriteIs_ItIsProvenRightBefore(string first)
     {
-        var h = FirstWriteIs(first);
+        var h = await FirstWriteIs(first);
+        var earlier = h.Sysadmin.Guard.Proof;
         (await h.RunAsync()).Success.Should().BeTrue();
-        (h.Org.CreateCalls + h.Org.ConditionalUpdates.Count).Should().BeGreaterThan(0, "control: proven, the write goes out");
-        h.Sysadmin.Guard.Proof.Should().Be(2, "one at the start and one before the first write, however many writes there are");
+        (h.Org.CreateCalls + h.Org.ConditionalUpdates.Count + h.ReownApi.ConditionalWrites.Count).Should().BeGreaterThan(0, "control: proven, the write goes out");
+        (h.Sysadmin.Guard.Proof - earlier).Should().Be(2, "one at the start and one before the first write, however many writes there are");
 
-        var refused = FirstWriteIs(first);
+        var refused = await FirstWriteIs(first);
         refused.Sysadmin.Guard.FlagNotGranted.Add("sprk_budget");
-        refused.Sysadmin.Guard.During = proof => proof >= 2;
+        refused.Sysadmin.Guard.During = proof => proof >= earlier + 2;
         var result = await refused.RunAsync();
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain(SignalEvaluationRefusedException.Code);
-        refused.Sysadmin.Guard.Proof.Should().Be(2, "one refusal ends the run");
+        (refused.Sysadmin.Guard.Proof - earlier).Should().Be(2, "one refusal ends the run");
         ShouldHaveWrittenNothing(refused);
+        refused.ReownApi.ConditionalWrites.Should().BeEmpty();
         refused.Org.DecisionRecordRows.Should().BeEmpty();
         refused.Log.Should().ContainSingle(e => e.EventId.Id == OntologyWriterEvents.EvaluationRefused.Id);
     }
 
-    private static Harness FirstWriteIs(string first)
+    private static async Task<Harness> FirstWriteIs(string first)
     {
+        if (first == "reown")
+        {
+            // The owner answer of a To Do moved since its Signal was raised (an earlier run): the only write is the new owner.
+            var r = new Harness().WithTodoPolicy().WithTodo(TodoId, due: new DateTime(2026, 10, 1), owner: new EntityReference("systemuser", UserId));
+            await r.RunAsync();
+            r.Ownership.AnswerFor[TodoId] = Ownership.RecordOwnerResolution.Owned(OtherTeamId);
+            r.Org.ResetCounts();
+            return r;
+        }
+
         if (first == "raise") return new Harness().WithPathBPolicy().WithMatterHit(MatterId);
         if (first == "clearedMark")
         {
@@ -585,10 +728,11 @@ public partial class SignalReevaluationJobTests
 
         var (first, later) = await Count(10);
 
-        // One proof: the own user, eleven tables (one read each, two through a team), the held privileges. Two proofs and one page of batches.
-        var proof = 1 + (11 * (throughTeam ? 2 : 1)) + 1;
+        // One proof: the own user, eleven tables (one read each, two through a team), the batch table's columns, the held privileges. Two
+        // proofs and one page of batches.
+        var proof = 1 + (11 * (throughTeam ? 2 : 1)) + 1 + 1;
         later.Should().Be((2 * proof) + 1);
-        first.Should().Be(later + 5 + 1, "five tables' columns and the batch table's privileges, once in a process");
+        first.Should().Be(later + 10 + 1, "ten tables' columns and the batch table's privileges, once in a process");
         (await Count(1)).Should().Be((first, later));
     }
 }

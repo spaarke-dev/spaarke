@@ -1,7 +1,9 @@
 using FluentAssertions;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Ontology;
@@ -265,12 +267,97 @@ public partial class SignalReevaluationJobTests
     }
 
     [Fact]
-    public async Task Proof_ABatchWhoseStatusIsNotReadable_NothingIsEvaluatedOrWritten()
+    public async Task Proof_ABatchWithAStatusThatIsNotKnown_NothingIsEvaluatedOrWritten()
     {
         var (h, _) = WithSomethingToCreateAndToClose();
-        h.Sysadmin.Guard.Batches.Add(new Entity(ImportBatchStore.EntityName, Guid.NewGuid()));
+        h.Sysadmin.Guard.Batches.Add(new Entity(ImportBatchStore.EntityName, Guid.NewGuid()) { [ImportBatchStore.StatusColumn] = new OptionSetValue(1) });
 
         await ShouldBeRefusedAsync(h, SignalEvaluationProbe.BatchesIncomplete);
+    }
+
+    [Fact]
+    public async Task Guard_ABatchReadWithoutAStatus_IsNotEnded_IsLoggedOncePerRun_AndTheRunGoesOn()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId).WithMatterHit(OtherMatterId).WithTodoPolicy();
+        var batch = h.Sysadmin.Guard.Batch(ImportBatchStatus.Released); // its person is there; only the status is not
+        h.Sysadmin.Guard.Batches.Single()[ImportBatchStore.StatusColumn] = null;
+        SubjectOf(h, OtherMatterId)[SignalGuardTerms.BatchColumn] = BatchRef(batch);
+
+        var result = await h.RunAsync();
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        h.Org.CreatedPayloads.Should().ContainSingle("its rows stay out; a row of no batch is judged as before")
+            .Which.GetAttributeValue<string>("sprk_dedupekey").Should().Contain(Lower(MatterId));
+        ResultCount(result, "batchesWithoutStatus").Should().Be(1);
+        ResultCount(result, "batchesWithoutPerson").Should().Be(0);
+        h.Log.Should().ContainSingle(e => e.Message.Contains(MigrationGuard.BatchUnreadableCode) && e.Message.Contains(batch.ToString("D")))
+            .Which.Level.Should().Be(LogLevel.Warning);
+    }
+
+    // ── Field security of the columns the run judges by ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Proof_TheBatchStatusIsNotSecured_NeedsNoProfile_WhileThePersonsKeepTheirs()
+    {
+        var (h, _) = WithSomethingToCreateAndToClose();
+        h.Sysadmin.Guard.BatchColumnSecured = (column, _) => column != ImportBatchStore.StatusColumn;
+        h.Sysadmin.Guard.BatchColumnNotGranted.Add(ImportBatchStore.StatusColumn);
+
+        (await h.RunAsync()).Success.Should().BeTrue();
+
+        h.Org.CreatedPayloads.Should().ContainSingle();
+        h.Sysadmin.Guard.Proof.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Proof_TheBatchStatusIsSecuredBetweenTheTwoProofs_WithoutAProfile_NoSignalIsWritten()
+    {
+        var (h, open) = WithSomethingToCreateAndToClose();
+        h.Sysadmin.Guard.BatchColumnSecured = (column, proof) => column != ImportBatchStore.StatusColumn || proof >= 2;
+        h.Sysadmin.Guard.BatchColumnNotGranted.Add(ImportBatchStore.StatusColumn);
+
+        var result = await h.RunAsync();
+
+        h.Sysadmin.Fetches.Should().NotBeEmpty("precondition: the first proof held and the rule was evaluated");
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain(SignalEvaluationProbe.BatchEndNotProven);
+        ShouldHaveWrittenNothing(h);
+        StatusOf(h, open).Should().Be(SignalWriter.SignalStatusOpen);
+    }
+
+    [Theory]
+    [InlineData("fault", SignalEvaluationProbe.ReadFaulted)]
+    [InlineData("columnMissing", SignalEvaluationProbe.BatchEndNotProven)]
+    [InlineData("securityUnknown", SignalEvaluationProbe.BatchEndNotProven)]
+    public async Task Proof_TheBatchStatusMetadataIsNotAnswered_NothingIsEvaluatedOrWritten(string answer, string reason)
+    {
+        var (h, _) = WithSomethingToCreateAndToClose();
+        if (answer == "fault") h.Sysadmin.Guard.BatchMetadataFault = new TimeoutException("Dataverse timed out.");
+        if (answer == "columnMissing") h.Sysadmin.Guard.BatchColumnMissing.Add(ImportBatchStore.StatusColumn);
+        if (answer == "securityUnknown") h.Sysadmin.Guard.BatchColumnSecured = (column, _) => column == ImportBatchStore.StatusColumn ? null : true;
+
+        await ShouldBeRefusedAsync(h, reason);
+    }
+
+    [Theory] // the profiles still grant Read on the column
+    [InlineData(ImportBatchStore.ReleasedByColumn)]
+    [InlineData(ImportBatchStore.RolledBackByColumn)]
+    public async Task Proof_APersonColumnThatIsNotSecured_NothingIsEvaluatedOrWritten(string person)
+    {
+        var (h, _) = WithSomethingToCreateAndToClose();
+        h.Sysadmin.Guard.BatchColumnSecured = (column, _) => column != person;
+
+        await ShouldBeRefusedAsync(h, SignalEvaluationProbe.BatchEndNotProven);
+    }
+
+    [Theory] // the profiles still grant Read on the column
+    [MemberData(nameof(FlagTables))]
+    public async Task Proof_AFlagColumnThatIsNotSecured_NothingIsEvaluatedOrWritten(string table)
+    {
+        var (h, _) = WithSomethingToCreateAndToClose();
+        h.Sysadmin.Guard.FlagNotSecured.Add(table);
+
+        await ShouldBeRefusedAsync(h, SignalEvaluationProbe.FlagNotProven);
     }
 
     [Fact]
@@ -376,6 +463,25 @@ public partial class SignalReevaluationJobTests
 
         if (retried) await run.Should().ThrowAsync<InvalidOperationException>();
         else (await run()).Success.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Proof_Refused_ThenProvenButFailed_TheHealthCheckNoLongerSaysRefused()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+        async Task<string?> Refused() => await h.Cache.GetStringAsync(SignalReevaluationJob.RefusedCacheKey);
+        h.Sysadmin.Guard.FlagNotGranted.Add("sprk_matter");
+        await h.RunAsync();
+        (await Refused()).Should().NotBeNull("precondition");
+
+        h.Sysadmin.Guard.FlagNotGranted.Clear();
+        h.Sysadmin.FetchFaultOn = _ => new TimeoutException("Dataverse timed out.");
+        (await h.RunAsync()).Success.Should().BeFalse("precondition: proven, and failed");
+
+        (await Refused()).Should().BeNull();
+        var health = await new SignalEvaluatorHealthCheck(h.Cache, new ConfigurationBuilder().Build(), h.Clock).CheckHealthAsync(new HealthCheckContext());
+        health.Status.Should().Be(HealthStatus.Unhealthy, "no run has succeeded yet");
+        health.Data.Should().NotContainKey("code");
     }
 
     [Fact]

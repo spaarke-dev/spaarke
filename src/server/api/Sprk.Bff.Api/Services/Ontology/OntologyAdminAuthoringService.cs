@@ -742,7 +742,8 @@ public sealed partial class OntologyAdminAuthoringService
     /// Per readable hit: <c>open</c> when the caller can read an open Signal of the policy on its subject; <c>suppressed</c> when a
     /// readable Signal on its grain (its core record, or the item itself without one) carries a live <c>sprk_suppresseduntil</c>, or,
     /// in the Decide lane, its latest episode was dismissed inside the quiet window, or its latest episode is Baselined (the condition was
-    /// taken as the starting point, so its still holding raises nothing); otherwise <c>new</c>. A PREVIEW of the nightly
+    /// taken as the starting point, so its still holding raises nothing); otherwise <c>new</c>. A Baselined subject shows <c>suppressed</c> even
+    /// when newer evidence or a moved date would raise it. A PREVIEW of the nightly
     /// planner over the caller's rows, not the planner itself (task 101 notes, known limit).
     /// </summary>
     internal static OntologyDryRunResult Classify(

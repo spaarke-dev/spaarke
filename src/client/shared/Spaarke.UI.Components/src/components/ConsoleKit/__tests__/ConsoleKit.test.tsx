@@ -158,6 +158,10 @@ describe('Console state table', () => {
     expect(resolveConsoleState('Superseded')).toBe('Superseded');
     expect(resolveConsoleState('PolicyRetired')).toBe('RuleRetired');
     expect(resolveConsoleState('Baselined')).toBe('Baselined');
+    expect(CONSOLE_STATE_BADGES.Baselined).toMatchObject({
+      label: 'Closed - before monitoring',
+      description: 'No one decided. This was already so when monitoring started.',
+    });
   });
 });
 

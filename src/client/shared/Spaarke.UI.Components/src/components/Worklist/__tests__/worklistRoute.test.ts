@@ -255,7 +255,9 @@ describe('closed and suppressed text', () => {
     expect(closedLineText(item({ resolutionType: 'PolicyRetired' }), 'closedToday', TODAY)).toBe(
       'Closed - rule retired'
     );
-    expect(closedLineText(item({ resolutionType: 'Baselined' }), 'closedToday', TODAY)).toBe('Baselined');
+    expect(closedLineText(item({ resolutionType: 'Baselined' }), 'closedToday', TODAY)).toBe(
+      'Closed - before monitoring'
+    );
     const day = new Date('2026-10-02T12:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
     expect(
       closedLineText(item({ resolutionType: 'Dismissed', resolvedOn: '2026-10-02T12:00:00Z' }), 'closedEarlier', TODAY)

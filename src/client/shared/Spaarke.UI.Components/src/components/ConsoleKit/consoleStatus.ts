@@ -1,5 +1,5 @@
 /**
- * consoleStatus — the nine Console states and their StatusBadge tones, in ONE table.
+ * consoleStatus — the Console states and their StatusBadge tones, in ONE table.
  *
  * Spaarke Console kit (spaarke-ontology-platform-r1 task 057, D-24; reconciliation R-4, R-14, R-15).
  * There is deliberately no StatusChip component: a state is a `StatusBadge` with a label and a tone, and
@@ -63,9 +63,9 @@ export const CONSOLE_STATE_BADGES: Readonly<Record<ConsoleState, ConsoleStateBad
     description: 'The rule was retired; nothing was decided.',
   },
   Baselined: {
-    label: 'Baselined',
+    label: 'Closed - before monitoring',
     tone: 'neutral',
-    description: 'No one decided. The condition was taken as the starting point.',
+    description: 'No one decided. This was already so when monitoring started.',
   },
   Authorized: { label: 'Authorized', tone: 'success', description: 'Approved at the gate; the action ran.' },
   Denied: { label: 'Denied', tone: 'critical', description: 'Declined at the gate; nothing ran.' },

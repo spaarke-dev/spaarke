@@ -149,8 +149,8 @@ public class WorklistGridConfigurationTests
             new Condition("sprk_resolvedon", "last-x-hours", (windowDays * 24).ToString(), Array.Empty<string>()));
     }
 
-    /// <summary>Data-onboarding task 041: a Baselined Signal was never work to close, so neither closed set lists it. The Decided set takes the
-    /// closed-earlier query's other conditions (SignalReadService), so it is left out there too; a row with no resolution stays.</summary>
+    /// <summary>Data-onboarding task 041: a Baselined Signal was never work to close, so neither closed set lists it; a row with no resolution
+    /// stays. The Decided set does not take this filter over (SignalReadService): it lists by a person's Decision Record.</summary>
     [Fact]
     public void ClosedSets_LeaveOutBaselined_AndOnlyBaselined()
     {

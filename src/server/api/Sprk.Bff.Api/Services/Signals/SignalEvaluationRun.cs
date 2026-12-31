@@ -26,9 +26,10 @@ public sealed class SignalEvaluationRun
     private SignalEvaluationRefusedException? _refused;
     private CancellationTokenSource? _stop;
 
-    internal SignalEvaluationRun(IReadOnlySet<Guid> endedBatches, Func<CancellationToken, Task> prove, int batchesWithoutPerson = 0)
+    internal SignalEvaluationRun(IReadOnlySet<Guid> endedBatches, Func<CancellationToken, Task> prove, int batchesWithoutPerson = 0, int batchesWithoutStatus = 0)
     {
         BatchesWithoutPerson = batchesWithoutPerson;
+        BatchesWithoutStatus = batchesWithoutStatus;
         EndedBatches = endedBatches ?? throw new ArgumentNullException(nameof(endedBatches));
         _prove = prove ?? throw new ArgumentNullException(nameof(prove));
     }
@@ -38,6 +39,9 @@ public sealed class SignalEvaluationRun
 
     /// <summary>The batches whose status is an end but that name no person for it; their rows do not count.</summary>
     internal int BatchesWithoutPerson { get; }
+
+    /// <summary>The batches read without a status; their rows do not count.</summary>
+    internal int BatchesWithoutStatus { get; }
 
     /// <summary>Whether this code is in the writing part of this run (<see cref="WriteAsync{T}"/>).</summary>
     internal bool IsWriting => ReferenceEquals(Writing.Value, this);
@@ -117,6 +121,8 @@ public sealed class SignalEvaluationRefusedException : Exception
 /// each of its tables and on the three batch columns that say how a batch ended, from a field security profile (a right that comes only from
 /// an administrator role does not count), Read on every import batch, and the columns that need no profile present.
 /// </summary>
+/// <remarks>A column that needs a profile must also be field-secured, whatever permission a profile holds on it. <see cref="MayBeUnsecured"/>
+/// is the one exception.</remarks>
 internal sealed class SignalEvaluationProbe
 {
     internal const string FlagNotProven = "flag_read_not_proven";
@@ -138,19 +144,26 @@ internal sealed class SignalEvaluationProbe
     private static readonly string[] BatchEndColumns =
         [ImportBatchStore.StatusColumn, ImportBatchStore.ReleasedByColumn, ImportBatchStore.RolledBackByColumn];
 
-    // Metadata, kept once it answered yes: a table keeps its columns and its Read privilege.
-    private volatile bool _plainColumnsPresent;
+    /// <summary>The one column that is accepted without field security: <see cref="ImportBatchStore.StatusColumn"/> of
+    /// <see cref="ImportBatchStore.EntityName"/>. While it is secured it needs a profile like the others. No other column and no other table:
+    /// a second one is agreed with uac-r2 first.</summary>
+    private const string MayBeUnsecured = ImportBatchStore.StatusColumn;
+
+    // Metadata, kept once it answered yes: a table keeps its columns, their field security and its Read privilege. The batch table's columns
+    // are not among them (RequireBatchEndReadableAsync).
+    private volatile bool _columnsAsExpected;
     private volatile TablePrivilege? _batchRead;
 
     private readonly Action<SignalEvaluationRefusedException> _report;
-    private readonly Action<Guid, ImportBatchStatus> _reportPersonMissing;
+    private readonly Action<Guid, ImportBatchStatus?> _reportNoEnd;
 
     /// <param name="report">Told of every refusal, once, so no path has to report its own.</param>
-    /// <param name="reportPersonMissing">Told of every batch whose status is an end but that names no person for it, once per run.</param>
+    /// <param name="reportNoEnd">Told, once per run, of every batch whose status is an end but that names no person for it, and of every batch
+    /// read without a status (null).</param>
     internal SignalEvaluationProbe(
-        IGenericEntityService entities, Action<SignalEvaluationRefusedException> report, Action<Guid, ImportBatchStatus> reportPersonMissing)
+        IGenericEntityService entities, Action<SignalEvaluationRefusedException> report, Action<Guid, ImportBatchStatus?> reportNoEnd)
     {
-        _reportPersonMissing = reportPersonMissing ?? throw new ArgumentNullException(nameof(reportPersonMissing));
+        _reportNoEnd = reportNoEnd ?? throw new ArgumentNullException(nameof(reportNoEnd));
         _report = report ?? throw new ArgumentNullException(nameof(report));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _permissions = new SdkColumnReadPermissionSource(entities);
@@ -162,18 +175,18 @@ internal sealed class SignalEvaluationProbe
     internal async Task<SignalEvaluationRun> BeginAsync(Guid? alsoCounted, CancellationToken ct)
     {
         await ProveAsync(ct).ConfigureAwait(false);
-        var (batches, withoutPerson) = await AskAsync(EndedBatchesAsync, ct).ConfigureAwait(false);
+        var (batches, withoutPerson, withoutStatus) = await AskAsync(EndedBatchesAsync, ct).ConfigureAwait(false);
         if (alsoCounted is { } own)
         {
             batches.Add(own);
         }
 
-        return new SignalEvaluationRun(batches, ProveAsync, withoutPerson);
+        return new SignalEvaluationRun(batches, ProveAsync, withoutPerson, withoutStatus);
     }
 
     private Task ProveAsync(CancellationToken ct) => AskAsync<object?>(async token =>
     {
-        await RequirePlainColumnsAsync(token).ConfigureAwait(false);
+        await RequireColumnsAsync(token).ConfigureAwait(false);
 
         var me = await _permissions.ReadOwnUserIdAsync(token).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The connection's own Dataverse user could not be read.");
@@ -182,7 +195,7 @@ internal sealed class SignalEvaluationProbe
             await RequireProvenAsync(me, table, [SignalGuardTerms.FlagColumn], FlagNotProven, token).ConfigureAwait(false);
         }
 
-        await RequireProvenAsync(me, ImportBatchStore.EntityName, BatchEndColumns, BatchEndNotProven, token).ConfigureAwait(false);
+        await RequireBatchEndReadableAsync(me, token).ConfigureAwait(false);
 
         // The privilege's name comes from the table's metadata, never built (IGenericEntityService.GetTablePrivilegesAsync).
         var read = _batchRead ??= (await _entities.GetTablePrivilegesAsync(ImportBatchStore.EntityName, token).ConfigureAwait(false))
@@ -205,17 +218,45 @@ internal sealed class SignalEvaluationProbe
         }
     }
 
-    /// <summary>The columns the terms judge by that are not field-secured, so no profile speaks of them: present, and still not secured.</summary>
-    private async Task RequirePlainColumnsAsync(CancellationToken ct)
+    /// <summary>The three columns that say how a batch ended. Whether each is field-secured is read from the published metadata in every proof,
+    /// never kept: the status may be secured between two proofs of one run. No answer about a column is a refusal.</summary>
+    private async Task RequireBatchEndReadableAsync(Guid me, CancellationToken ct)
     {
-        if (_plainColumnsPresent)
+        var columns = await _entities.GetColumnMetadataAsync(ImportBatchStore.EntityName, ct).ConfigureAwait(false);
+        var secured = new List<string>();
+        foreach (var name in BatchEndColumns)
+        {
+            var isSecured = columns.GetValueOrDefault(name)?.IsSecured;
+            if (isSecured == true)
+            {
+                secured.Add(name);
+            }
+            else if (isSecured is null || name != MayBeUnsecured)
+            {
+                throw new SignalEvaluationRefusedException(BatchEndNotProven, $"{ImportBatchStore.EntityName}: {name}");
+            }
+        }
+
+        await RequireProvenAsync(me, ImportBatchStore.EntityName, [.. secured], BatchEndNotProven, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The columns the terms judge by, on each of their tables: the flag present and field-secured, so that a profile's permission on
+    /// it counts, and the others present and not secured, because no profile is asked about them.</summary>
+    private async Task RequireColumnsAsync(CancellationToken ct)
+    {
+        if (_columnsAsExpected)
         {
             return;
         }
 
-        foreach (var table in SignalGuardTerms.BatchTables.Order(StringComparer.Ordinal))
+        foreach (var table in SignalGuardTerms.FlagTables.Order(StringComparer.Ordinal))
         {
             var columns = await _entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+            if (columns.GetValueOrDefault(SignalGuardTerms.FlagColumn)?.IsSecured != true)
+            {
+                throw new SignalEvaluationRefusedException(FlagNotProven, $"{table}: {SignalGuardTerms.FlagColumn}");
+            }
+
             foreach (var name in SignalGuardTerms.ColumnsFor(table).Where(c => c != SignalGuardTerms.FlagColumn))
             {
                 // A field-secured column would need its own proof; the landing schema creates these without field security.
@@ -226,13 +267,13 @@ internal sealed class SignalEvaluationProbe
             }
         }
 
-        _plainColumnsPresent = true;
+        _columnsAsExpected = true;
     }
 
-    /// <summary>The ids of the batches that <see cref="ImportBatchStatuses.EndOf"/> calls Released or Rolled back, and how many name no person
-    /// for their end. Every batch is read, not only the ones a filter on the status returns: a row whose status names none makes the answer
-    /// incomplete.</summary>
-    private async Task<(HashSet<Guid> Ended, int WithoutPerson)> EndedBatchesAsync(CancellationToken ct)
+    /// <summary>The ids of the batches that <see cref="ImportBatchStatuses.EndOf"/> calls Released or Rolled back, how many name no person for
+    /// their end, and how many came back without a status, which is no end either. Every batch is read, not only the ones a filter on the
+    /// status returns: a stored value that names no status makes the answer incomplete.</summary>
+    private async Task<(HashSet<Guid> Ended, int WithoutPerson, int WithoutStatus)> EndedBatchesAsync(CancellationToken ct)
     {
         var query = new QueryExpression(ImportBatchStore.EntityName)
         {
@@ -242,7 +283,7 @@ internal sealed class SignalEvaluationProbe
         query.AddOrder(ImportBatchStore.EntityName + "id", OrderType.Ascending);
 
         var ended = new HashSet<Guid>();
-        var withoutPerson = 0;
+        int withoutPerson = 0, withoutStatus = 0;
         for (var page = 1; page <= MaxBatchPages; page++)
         {
             ct.ThrowIfCancellationRequested();
@@ -250,9 +291,17 @@ internal sealed class SignalEvaluationProbe
                 ?? throw new InvalidOperationException($"The import batch read returned no result for page {page}.");
             foreach (var row in result.Entities)
             {
-                if (!ImportBatchStatuses.TryFromOptionValue(row.GetAttributeValue<OptionSetValue>(ImportBatchStore.StatusColumn)?.Value, out var status))
+                var stored = row.GetAttributeValue<OptionSetValue>(ImportBatchStore.StatusColumn)?.Value;
+                if (stored is null)
                 {
-                    throw new SignalEvaluationRefusedException(BatchesIncomplete, "a batch has no readable status");
+                    withoutStatus++;
+                    _reportNoEnd(row.Id, null);
+                    continue;
+                }
+
+                if (!ImportBatchStatuses.TryFromOptionValue(stored, out var status))
+                {
+                    throw new SignalEvaluationRefusedException(BatchesIncomplete, "a batch has a status that is not known");
                 }
 
                 var end = ImportBatchStatuses.EndOf(
@@ -266,13 +315,13 @@ internal sealed class SignalEvaluationProbe
                 else if (end == ImportBatchEnd.PersonMissing)
                 {
                     withoutPerson++;
-                    _reportPersonMissing(row.Id, status);
+                    _reportNoEnd(row.Id, status);
                 }
             }
 
             if (!result.MoreRecords)
             {
-                return (ended, withoutPerson);
+                return (ended, withoutPerson, withoutStatus);
             }
 
             query.PageInfo.PageNumber = page + 1;

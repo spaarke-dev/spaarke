@@ -127,6 +127,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             var run = await _evaluator.BeginRunAsync(cancellationToken).ConfigureAwait(false);
             counts.BatchesWithoutPerson = run.BatchesWithoutPerson;
+            counts.BatchesWithoutStatus = run.BatchesWithoutStatus;
             return await run.WriteAsync(token => ExecuteAsync(run, context, counts, started, token), cancellationToken).ConfigureAwait(false);
         }
         catch (SignalEvaluationRefusedException refused)
@@ -168,6 +169,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             counts.PolicyFailures++;
             Finish(context, counts, started, success: false);
+            await ClearRefusalAsync(cancellationToken).ConfigureAwait(false);
             // The host retries this attempt (ADR-036 A1 rule 4) unless it is the last (the host passes its limit in the context, so the job
             // stays host-neutral, A1 rule 7): the Console must not read a retried attempt as the outcome.
             await RecordLastRunAsync(
@@ -208,6 +210,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             await RecordLastSuccessAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        await ClearRefusalAsync(cancellationToken).ConfigureAwait(false);
         await RecordLastRunAsync(success, retrying: false, cancellationToken).ConfigureAwait(false);
 
         return new JobRunResult(
@@ -416,6 +419,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 evaluation = evaluation with { Hits = WithContextEvidence(evaluation.Hits, subject, contextEvidence) };
             }
 
+            var isThreshold = RuleBodySchemaValidator.TryParseRuleType(spec.RuleType, out var ruleType) && ruleType == RuleType.Threshold;
             counts.Hits += evaluation.Hits.Count;
             // D-120 (task 025b): a subject the rule could not judge (an input absent) is neither a hit nor observed false.
             var unjudged = new HashSet<(string, Guid)>();
@@ -432,9 +436,16 @@ public sealed class SignalReevaluationJob : IScheduledJob
             // Data-onboarding task 041: a subject a guard term leaves out was not judged either. Asked only of the subjects this pass would
             // otherwise take for "condition false". Every read of this step comes before the pass's first write.
             var notMonitored = new HashSet<(string, Guid)>();
-            foreach (var (subjectKey, verdict) in await LeftOutSubjectsAsync(run, evaluation.Hits, unjudged, read, ct).ConfigureAwait(false))
+            var dueDates = new Dictionary<(string, Guid), DateTime?>();
+            foreach (var (subjectKey, verdict, dueDate) in await LeftOutSubjectsAsync(
+                run, lane, isThreshold, evaluation.Hits, unjudged, read, ct).ConfigureAwait(false))
             {
-                if (verdict is SignalGuardVerdict.Flagged or SignalGuardVerdict.HistoryEvent) notMonitored.Add(subjectKey);
+                if (verdict is SignalGuardVerdict.Flagged or SignalGuardVerdict.HistoryEvent)
+                {
+                    notMonitored.Add(subjectKey);
+                    if (DueColumnOf(lane, subjectKey.Item1) is not null) dueDates[subjectKey] = dueDate;
+                }
+
                 if (verdict == SignalGuardVerdict.HistoryEvent) continue; // not a subject at all, so not one whose judgement is awaited
                 unjudged.Add(subjectKey);
                 counts.GuardLeftOut++;
@@ -451,7 +462,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
             // Before the supersede below, so a version published in between makes no difference. One whose close did not land stays as it was
             // read; the next pass reads it again.
-            var baselined = await _closure.BaselineInPassAsync(policy.Code, notMonitored, read, ct).ConfigureAwait(false);
+            var baselined = await _closure.BaselineInPassAsync(policy.Code, notMonitored, dueDates, read, ct).ConfigureAwait(false);
             counts.AddBaselined(baselined.Outcome);
             read = baselined.Existing.Where(s => !baselined.NotClosed.Contains(s.Id)).ToList();
             var notBaselined = baselined.Existing.Where(s => baselined.NotClosed.Contains(s.Id)).ToList();
@@ -537,7 +548,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             }
 
             var plan = SignalEpisodePlanner.Plan(lane, evaluation.QuietWindowDays, now, evaluation.Hits, existing, hitPartitions,
-                isThreshold: RuleBodySchemaValidator.TryParseRuleType(spec.RuleType, out var ruleType) && ruleType == RuleType.Threshold,
+                isThreshold: isThreshold,
                 unjudged: unjudged, hitHolders: hitHolders);
             if (superseded.NotClosed.Count > 0)
             {
@@ -578,8 +589,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
             if (lane == SignalWriter.LaneDo)
             {
                 // Task 153 (D-145b): after the redaction, whose conditional writes are planned on the versions read; each link below reads
-                // its Signal again first.
-                await RecordConditionClearedAsync(policy, evaluation.Hits, unjudged, existing, closedNow, now, counts, ct).ConfigureAwait(false);
+                // its Signal again first. A record that is not monitored, or is a history event, gets no record for an earlier closure either.
+                await RecordConditionClearedAsync(
+                    policy, evaluation.Hits, unjudged.Concat(notMonitored).ToHashSet(), existing, closedNow, now, counts, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not SignalEvaluationRefusedException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
@@ -611,26 +623,35 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 .Select(id => (evaluation.SubjectEntity!, id)).ToList();
     }
 
-    /// <summary>The subjects of <paramref name="existing"/> that a guard term leaves out of the run (<see cref="SignalGuardTerms"/>), and which
-    /// term, among those whose Signals a pass changes when their condition is false: an open one is closed, an Acted or Baselined one marked
-    /// cleared, and a ConditionCleared one may still get its record.</summary>
-    private async Task<IReadOnlyList<((string, Guid) Subject, SignalGuardVerdict Verdict)>> LeftOutSubjectsAsync(
-        SignalEvaluationRun run, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> unjudged, IReadOnlyList<ExistingSignal> existing,
-        CancellationToken ct)
+    /// <summary>The column of <paramref name="table"/> that a Signal of the lane is raised again by when it changes
+    /// (<see cref="SignalEpisodePlanner"/>), or null.</summary>
+    private static string? DueColumnOf(int lane, string table) =>
+        lane == SignalWriter.LaneDo ? SignalWriter.DueDateColumnBySubject.GetValueOrDefault(table) : null;
+
+    /// <summary>The subjects of <paramref name="existing"/> that a guard term leaves out of the run (<see cref="SignalGuardTerms"/>), which
+    /// term, and their date in the Do lane. Asked only of those whose Signals this pass can change when their condition is false: an open one is
+    /// closed; an Acted or Baselined one is marked cleared (a Decide-lane Threshold only); a ConditionCleared one may still get its record (the
+    /// Do lane only, within <see cref="ConditionClearedRecordRetryWindow"/>, one that links an earlier record included).</summary>
+    private async Task<IReadOnlyList<((string, Guid) Subject, SignalGuardVerdict Verdict, DateTime? DueDate)>> LeftOutSubjectsAsync(
+        SignalEvaluationRun run, int lane, bool isThreshold, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> unjudged,
+        IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
     {
         var judged = hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
+        var marks = isThreshold && lane == SignalWriter.LaneDecide;
+        var retryFrom = _timeProvider.GetUtcNow().UtcDateTime - ConditionClearedRecordRetryWindow;
         var asked = existing
             .Where(s => s.IsOpen
-                || (s.Resolution is SignalWriter.ResolutionActed or SignalWriter.ResolutionBaselined && !s.ClearedObserved)
-                || (s.Resolution == SignalWriter.ResolutionConditionCleared && s.DecisionRecordId is null))
+                || (marks && s.Resolution is SignalWriter.ResolutionActed or SignalWriter.ResolutionBaselined && !s.ClearedObserved)
+                || (lane == SignalWriter.LaneDo && IsConditionClearedClosureInWindow(s, retryFrom)))
             .Select(s => (s.SubjectEntity, s.SubjectId))
             .Where(s => !judged.Contains(s) && !unjudged.Contains(s))
             .Distinct();
-        var leftOut = new List<((string, Guid), SignalGuardVerdict)>();
+        var leftOut = new List<((string, Guid), SignalGuardVerdict, DateTime?)>();
         foreach (var table in asked.GroupBy(s => s.SubjectEntity, StringComparer.Ordinal))
         {
-            leftOut.AddRange((await _evaluator.LeftOutAsync(run, table.Key, table.Select(s => s.SubjectId).ToList(), ct).ConfigureAwait(false))
-                .Select(row => ((table.Key, row.Id), row.Verdict)));
+            leftOut.AddRange((await _evaluator.LeftOutAsync(
+                    run, table.Key, table.Select(s => s.SubjectId).ToList(), DueColumnOf(lane, table.Key), ct).ConfigureAwait(false))
+                .Select(row => ((table.Key, row.Id), row.Verdict, row.DueDate)));
         }
 
         return leftOut;
@@ -1066,7 +1087,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <para><b>Which closures.</b> (1) Every Signal this pass closed whose subject is not a hit: the condition cleared. A re-file's close (its
     /// subject still a hit, a new episode opens under the new core) is not a satisfied item and gets no record. (2) Retries: a Signal of this
     /// policy that is Resolved as ConditionCleared, was closed within <see cref="ConditionClearedRecordRetryWindow"/>, is the latest episode
-    /// of its subject, whose subject is neither a hit nor unjudged this pass, that is not marked skipped, and that links either no record or
+    /// of its subject, whose subject is neither a hit nor in <paramref name="notJudged"/> this pass, that is not marked skipped, and that links either no record or
     /// (F2) a record that existed before the close and is not this closure's own (a D-128 reminder or inquiry: one read per policy per
     /// pass tells them apart). A Signal linked to its own closure record is never touched again (D-61: a re-run writes nothing).</para>
     /// <para><b>Per Signal.</b> The core record's table (once per type per pass), D-134's assignee for a no-core To Do, the writer's entry
@@ -1074,7 +1095,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// which replaces exactly the record the Signal named when it was closed.</para>
     /// </remarks>
     private async Task RecordConditionClearedAsync(
-        PolicyRow policy, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> unjudged, IReadOnlyList<ExistingSignal> existing,
+        PolicyRow policy, IReadOnlyList<SignalHit> hits, IReadOnlySet<(string, Guid)> notJudged, IReadOnlyList<ExistingSignal> existing,
         IReadOnlyDictionary<Guid, DateTime> closedNow, DateTimeOffset now, RunCounts counts, CancellationToken ct)
     {
         var hitSubjects = hits.Select(h => (h.SubjectEntity, h.SubjectId)).ToHashSet();
@@ -1090,7 +1111,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         foreach (var signal in existing)
         {
             var subject = (signal.SubjectEntity, signal.SubjectId);
-            if (hitSubjects.Contains(subject) || unjudged.Contains(subject))
+            if (hitSubjects.Contains(subject) || notJudged.Contains(subject))
             {
                 // Adversarial pass 2: a closure from an EARLIER pass that is still unlinked, inside the retry window and still its subject's
                 // latest episode, whose subject is a hit again: it leaves the retry set now (a new episode follows), so a record that was not
@@ -1114,10 +1135,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             {
                 candidates.Add((signal, closedOn, signal.DecisionRecordId)); // as read before this pass closed it
             }
-            else if (signal.IsResolved
-                     && signal.Resolution == SignalWriter.ResolutionConditionCleared
-                     && signal.ResolvedOn is { } resolvedOn
-                     && DateTime.SpecifyKind(resolvedOn, DateTimeKind.Utc) >= retryFrom
+            else if (IsConditionClearedClosureInWindow(signal, retryFrom)
                      && latestEpisode[subject] == signal.Episode)
             {
                 (signal.DecisionRecordId is null ? unlinkedRetries : linkedRetries).Add(signal);
@@ -1380,9 +1398,12 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
     /// <summary>Adversarial pass 2: a Signal closed as ConditionCleared within the retry window that links no Decision Record.</summary>
     private static bool IsUnlinkedConditionClearedClosureInWindow(ExistingSignal signal, DateTime retryFrom) =>
+        signal.DecisionRecordId is null && IsConditionClearedClosureInWindow(signal, retryFrom);
+
+    /// <summary>A Signal closed as ConditionCleared within the retry window, whatever it links.</summary>
+    private static bool IsConditionClearedClosureInWindow(ExistingSignal signal, DateTime retryFrom) =>
         signal.IsResolved
         && signal.Resolution == SignalWriter.ResolutionConditionCleared
-        && signal.DecisionRecordId is null
         && signal.ResolvedOn is { } resolvedOn
         && DateTime.SpecifyKind(resolvedOn, DateTimeKind.Utc) >= retryFrom;
 
@@ -1527,7 +1548,6 @@ public sealed class SignalReevaluationJob : IScheduledJob
         {
             await _cache.SetStringAsync(LastSuccessCacheKey,
                 _timeProvider.GetUtcNow().ToString("o", CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
-            await _cache.RemoveAsync(RefusedCacheKey, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -1536,7 +1556,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
-    /// <summary>Data-onboarding task 041: a refused run turns the health check Unhealthy at once; the next succeeded run clears it.</summary>
+    /// <summary>Data-onboarding task 041: a refused run turns the health check Unhealthy at once; the next full run that is not refused clears it
+    /// (<see cref="ClearRefusalAsync"/>).</summary>
     private async Task RecordRefusalAsync(string reason, CancellationToken ct)
     {
         try
@@ -1546,6 +1567,20 @@ public sealed class SignalReevaluationJob : IScheduledJob
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "A refused Signal re-evaluation could not be stored for the health check, which reports it stale instead.");
+        }
+    }
+
+    /// <summary>Data-onboarding task 041: at the end of a full run whose reads were proven, succeeded or failed: whatever is wrong now, it is not
+    /// the refusal.</summary>
+    private async Task ClearRefusalAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _cache.RemoveAsync(RefusedCacheKey, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "An earlier refusal of the Signal re-evaluation could not be cleared; the health check reports it until the next run.");
         }
     }
 
@@ -2080,6 +2115,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
         /// <summary>Data-onboarding task 041: batches whose status is an end but that name no person for it.</summary>
         public int BatchesWithoutPerson;
 
+        /// <summary>Data-onboarding task 041: batches read without a status.</summary>
+        public int BatchesWithoutStatus;
+
         /// <summary>ISS-064: policies whose subject table or a named column is not in this environment's schema (policy code to the
         /// Dataverse fault's capped message). Not a failure: they are excluded from <see cref="IsSuccess"/> and kept visible in the
         /// log (50319), the result JSON and <c>ontology.evaluator.policies_unevaluable</c>.</summary>
@@ -2215,6 +2253,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
             guardLeftOut = GuardLeftOut,
             baselinedClosed = BaselinedClosed,
             batchesWithoutPerson = BatchesWithoutPerson,
+            batchesWithoutStatus = BatchesWithoutStatus,
             unparseableKeys = UnparseableKeys,
             anomalies = Anomalies,
             createsDeferred = CreatesDeferred,

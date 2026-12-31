@@ -36,6 +36,18 @@ internal sealed class SignalGuardAnswers
     /// <summary>Columns of the batch table no profile grants Read on.</summary>
     public HashSet<string> BatchColumnNotGranted { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Tables whose flag column is not field-secured.</summary>
+    public HashSet<string> FlagNotSecured { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a column of the batch table is field-secured, by column and proof; null: the metadata does not say. Default: yes.</summary>
+    public Func<string, int, bool?>? BatchColumnSecured { get; set; }
+
+    /// <summary>Columns the batch table's metadata does not hold.</summary>
+    public HashSet<string> BatchColumnMissing { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The fault of the batch table's metadata read.</summary>
+    public Exception? BatchMetadataFault { get; set; }
+
     /// <summary>The grants come from a team's profile, not from the user's own.</summary>
     public bool ThroughTeam { get; set; }
 
@@ -155,6 +167,18 @@ internal sealed class SignalGuardAnswers
     {
         Reads++;
         var columns = new Dictionary<string, ColumnMetadata>();
+        if (table == ImportBatchStore.EntityName)
+        {
+            if (Applies && BatchMetadataFault is { } fault) throw fault;
+            foreach (var name in BatchEnd.Where(c => !(Applies && BatchColumnMissing.Contains(c))))
+            {
+                columns[name] = new(name, null, true, BatchColumnSecured is { } secured ? secured(name, Proof) : true, null);
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(columns);
+        }
+
+        columns[SignalGuardTerms.FlagColumn] = new(SignalGuardTerms.FlagColumn, "Boolean", true, !FlagNotSecured.Contains(table), null);
         if (!WithoutBatchColumn.Contains(table)) columns[SignalGuardTerms.BatchColumn] = new(SignalGuardTerms.BatchColumn, "Lookup", true, false, null);
         if (table == MigrationGuard.EventTable) columns[SignalGuardTerms.EventSourceColumn] = new(SignalGuardTerms.EventSourceColumn, "Picklist", true, false, null);
         return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(columns);

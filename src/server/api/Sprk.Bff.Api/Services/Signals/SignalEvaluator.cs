@@ -153,7 +153,7 @@ public sealed class SignalEvaluator
         _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         // The connection of every read below, so the proof is about the hit query.
-        _probe = new SignalEvaluationProbe(_entities, ReportRefusal, ReportPersonMissing);
+        _probe = new SignalEvaluationProbe(_entities, ReportRefusal, ReportNoEnd);
     }
 
     /// <summary>
@@ -165,10 +165,22 @@ public sealed class SignalEvaluator
     /// metered.</exception>
     public Task<SignalEvaluationRun> BeginRunAsync(CancellationToken ct = default, Guid? alsoCounted = null) => _probe.BeginAsync(alsoCounted, ct);
 
-    /// <summary>The guard's own code for the same fact (<see cref="MigrationGuard"/>): one Warning per batch and run.</summary>
-    private void ReportPersonMissing(Guid batchId, ImportBatchStatus status) => _logger.LogWarning(
-        "{Code}: import batch {ImportBatchId} is {Status} and names no person for it; its rows do not count in this run of Signal evaluation.",
-        MigrationGuard.BatchPersonMissingCode, batchId, status);
+    /// <summary>The guard's own codes for the same facts (<see cref="MigrationGuard"/>): one Warning per batch and run. A null status: the batch
+    /// came back without one.</summary>
+    private void ReportNoEnd(Guid batchId, ImportBatchStatus? status)
+    {
+        if (status is { } end)
+        {
+            _logger.LogWarning(
+                "{Code}: import batch {ImportBatchId} is {Status} and names no person for it; its rows do not count in this run of Signal evaluation.",
+                MigrationGuard.BatchPersonMissingCode, batchId, end);
+            return;
+        }
+
+        _logger.LogWarning(
+            "{Code}: import batch {ImportBatchId} was read without a status; its rows do not count in this run of Signal evaluation.",
+            MigrationGuard.BatchUnreadableCode, batchId);
+    }
 
     /// <summary>One Error log and one <c>ontology.writer.failures</c> count per refused run, whatever path it is on: the existing
     /// writer-failures alert fires on any count.</summary>
@@ -184,23 +196,31 @@ public sealed class SignalEvaluator
     /// Which of <paramref name="ids"/>, records of <paramref name="table"/>, a guard term leaves out of <paramref name="run"/>, and which term.
     /// The rule did not judge them. A record that no longer exists is not in the answer.
     /// </summary>
-    internal async Task<IReadOnlyList<(Guid Id, SignalGuardVerdict Verdict)>> LeftOutAsync(
-        SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    /// <param name="dueColumn">The table's date column (<see cref="SignalWriter.DueDateColumnBySubject"/>) to read with it, or null; the date is
+    /// taken as <see cref="SignalHit.DueDate"/> takes it.</param>
+    internal async Task<IReadOnlyList<(Guid Id, SignalGuardVerdict Verdict, DateTime? DueDate)>> LeftOutAsync(
+        SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, string? dueColumn, CancellationToken ct)
     {
         var columns = SignalGuardTerms.ColumnsFor(table);
         if (columns.Length == 0)
         {
-            return Array.Empty<(Guid, SignalGuardVerdict)>();
+            return Array.Empty<(Guid, SignalGuardVerdict, DateTime?)>();
         }
 
-        var leftOut = new List<(Guid, SignalGuardVerdict)>();
+        if (dueColumn is not null)
+        {
+            columns = [.. columns, dueColumn];
+        }
+
+        var leftOut = new List<(Guid, SignalGuardVerdict, DateTime?)>();
         foreach (var chunk in ids.Distinct().Chunk(PageSize))
         {
             var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
             query.Criteria.AddCondition(table + "id", ConditionOperator.In, chunk.Cast<object>().ToArray());
             var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
             leftOut.AddRange(rows.Entities
-                .Select(row => (row.Id, Verdict: SignalGuardTerms.Judge(row, run.EndedBatches)))
+                .Select(row => (row.Id, Verdict: SignalGuardTerms.Judge(row, run.EndedBatches),
+                    dueColumn is null ? null : row.GetAttributeValue<DateTime?>(dueColumn)?.Date))
                 .Where(row => row.Verdict != SignalGuardVerdict.Counts));
         }
 

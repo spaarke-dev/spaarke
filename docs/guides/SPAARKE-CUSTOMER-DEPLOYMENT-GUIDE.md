@@ -2136,6 +2136,17 @@ place and `scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonit
 active, and no record is flagged before it did. The script creates the column and its profiles on DEV only; parameters, profiles and
 members: [`onboarding-landing-contract.md`](../data-model/onboarding-landing-contract.md).
 
+A BFF build whose Signal evaluation reads the column evaluates nothing and writes no Signal until it proves its reads. In every environment:
+
+1. the ten flag columns, their profiles, the profile memberships and the option value 100000005 (Baselined) of `sprk_resolutiontype`;
+2. `-Verify`, exit 0;
+3. the BFF build;
+4. the worklist configuration row again, from `config/worklist.gridconfiguration.json`.
+
+`Setup-OnboardingBatchSecurity.ps1 -Apply` secures `sprk_importbatch.sprk_batchstatus` before it grants the profiles. In between, Signal
+evaluation refuses and raises its alert, so run the script when no nightly evaluation is due. The next evaluation after the grants recovers
+by itself.
+
 **Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
 Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use
 data onboarding may take the BFF build without it: only the onboarding routes below need the columns. `sprk_importbatch` must hold three lookups: `sprk_fallbackteam` to

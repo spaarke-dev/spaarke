@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -13,6 +15,9 @@ namespace Spaarke.ArchTests;
 /// must still hold its reference, so a rename cannot leave the guard matching nothing.</para>
 /// <para>That every evaluated query carries the terms is <see cref="PredicateCompilerCallerGuardTests"/>: one compiler, one run object,
 /// one reader of the compiled query.</para>
+/// <para>The Signal writer's connection asks for the run's proof before every write it sends (<see cref="WritesWithoutTheProof"/>). A write is
+/// a create, update, delete, associate or disassociate call, or an execute call in a method that names no request or one that is not a read
+/// (<see cref="ReadRequests"/>).</para>
 /// </remarks>
 public class SignalGuardTermsGuardTests
 {
@@ -68,6 +73,57 @@ public class SignalGuardTermsGuardTests
         Assert.Empty(FilesNaming(Flag, [("a.cs", code)]));
         Assert.Empty(FilesNaming(Terms, [("a.cs", code)]));
     }
+
+    private const string WriterConnection = Signals + "OntologyWriterDataverseClient.cs";
+
+    private static readonly Regex WriteCall = new(@"^(Create|Update|Upsert|Delete|Associate|Disassociate)(Async)?$", RegexOptions.Compiled);
+    private static readonly string[] ReadRequests = ["WhoAmIRequest", "RetrieveRequest"];
+
+    [Fact(DisplayName = "Onboarding 041: every write of the Signal writer's connection asks for the run's proof first")]
+    public void EveryWriteOfTheWritersConnectionAsksForTheProof()
+    {
+        var source = SourceScan.ReadText(SourceScan.ServerSourceFiles().Single(f => SourceScan.Relative(f).Replace('\\', '/') == WriterConnection));
+
+        Assert.Empty(WritesWithoutTheProof(source));
+        // Without the calls to the proof the scan finds each write, so it recognises them all.
+        Assert.Equal(
+            ["AssignAsync", "CreateAsync", "ExecuteTransactionAsync", "UpdateAsync", "UpdateIfRowVersionMatchesAsync"],
+            WritesWithoutTheProof(source.Replace("SignalEvaluationRun.BeforeWriteAsync", "Other.Call", StringComparison.Ordinal)));
+    }
+
+    [Theory(DisplayName = "Onboarding 041: must fire on a write without the proof before it")]
+    [InlineData("public Task A() => S().DeleteAsync(\"t\", id, ct);")]
+    [InlineData("public Task A() => S().ExecuteAsync(new UpsertRequest(), ct);")]
+    [InlineData("public Task A(OrganizationRequest r) => S().ExecuteAsync(r, ct);")]
+    [InlineData("public async Task A() { await S().UpdateAsync(e, ct); await SignalEvaluationRun.BeforeWriteAsync(ct); }")]
+    [InlineData("public async Task A() { _ = SignalEvaluationRun.BeforeWriteAsync(ct); await S().UpdateAsync(e, ct); }")]
+    [InlineData("public async Task A() { if (x) { await SignalEvaluationRun.BeforeWriteAsync(ct); } await S().UpdateAsync(e, ct); }")]
+    [InlineData("public async Task A() { /* await SignalEvaluationRun.BeforeWriteAsync(ct); */ await S().CreateAsync(e, ct); }")]
+    public void TheWriteScanFires(string method) => Assert.Equal("A", Assert.Single(WritesWithoutTheProof($"class C {{ {method} }}")));
+
+    [Theory(DisplayName = "Onboarding 041: must not fire on a read, or on a write with the proof before it")]
+    [InlineData("public Task A() => S().RetrieveMultipleAsync(q, ct);")]
+    [InlineData("public async Task A() { var r = new RetrieveRequest(); await S().ExecuteAsync(r, ct); }")]
+    [InlineData("public async Task A() { await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false); await S().UpdateAsync(e, ct); }")]
+    public void TheWriteScanDoesNotFire(string method) => Assert.Empty(WritesWithoutTheProof($"class C {{ {method} }}"));
+
+    /// <summary>The methods that send a write with no awaited proof as an earlier statement of their own body.</summary>
+    private static string[] WritesWithoutTheProof(string source) =>
+        CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(method =>
+            {
+                var requests = method.DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
+                    .Select(c => c.Type.ToString().Split('.')[^1]).Where(t => t.EndsWith("Request", StringComparison.Ordinal)).ToArray();
+                var readsOnly = requests.Length > 0 && requests.All(ReadRequests.Contains);
+                var write = method.DescendantNodes().OfType<InvocationExpressionSyntax>().FirstOrDefault(call =>
+                    call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: var name }
+                    && (WriteCall.IsMatch(name) || (name is "Execute" or "ExecuteAsync" && !readsOnly)));
+                return write is not null && method.Body?.Statements.Any(s =>
+                    s.Span.End <= write.SpanStart
+                    && s is ExpressionStatementSyntax { Expression: AwaitExpressionSyntax awaited }
+                    && awaited.Expression.ToString().StartsWith("SignalEvaluationRun.BeforeWriteAsync(", StringComparison.Ordinal)) != true;
+            })
+            .Select(method => method.Identifier.ValueText).Order(StringComparer.Ordinal).ToArray();
 
     private static string[] FilesNaming(Regex name, IEnumerable<(string Path, string Text)> files) =>
         files.Where(f => name.IsMatch(EventWriterOnlyColumnsRefusalOnlyGuardTests.CodeText(f.Text)))

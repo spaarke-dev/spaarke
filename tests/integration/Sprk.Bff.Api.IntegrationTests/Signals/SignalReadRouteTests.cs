@@ -1998,7 +1998,8 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         // record's own decided-on date, on the record query.
         var decided = SignalReadService.ParseFetches(json, WorklistSet.Decided)!.Single();
         decided.Should().NotContain("sprk_resolvedon\" operator").And.NotContain("last-x-hours").And.NotContain("not-null");
-        decided.Should().Contain("<condition attribute=\"sprk_resolutiontype\" operator=\"ne\" value=\"100000005\" />", "Baselined is left out of the set");
+        decided.Should().NotContain("sprk_resolutiontype\" operator", "a person's Decision Record keeps its Signal in the set, however the Signal closed");
+        XElement.Parse(decided).Descendants("filter").Should().OnlyContain(f => f.HasElements, "the closed sets' Baselined filter goes as a whole");
         SignalReadService.DecidedRecordsFetch(WriterUser).Replace('\'', '"')
             .Should().Contain("<condition attribute=\"sprk_decidedon\" operator=\"last-x-days\" value=\"90\" />");
         SignalReadService.ParseFetches(json, WorklistSet.Lanes)!.Should().OnlyContain(f => !f.Contains("sprk_decisionrecord"));
@@ -2047,6 +2048,23 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         items[sent].GetProperty("status").GetString().Should().Be("Acknowledged");
         items[sent].GetProperty("decision").GetProperty("number").GetString().Should().Be("DR-00005");
         items[reopened].GetProperty("decision").GetProperty("number").GetString().Should().Be("DR-00006");
+    }
+
+    [Fact]
+    public async Task ASignalWithAnInquiryRecord_LaterBaselined_IsInDecided_AndInNeitherClosedSet()
+    {
+        var world = new World();
+        var m = world.Matter(readers: [Alice]);
+        string[] sets = ["closedToday", "closedEarlier", "decided"];
+        var closed = world.Now.AddSeconds(-1);
+        var baselined = world.Signal(Decide, core: (MatterType, m), sets: sets, resolvedOn: closed, resolution: 100000005,
+            decisionRecord: world.Decision(readers: [Alice], number: "DR-00007", steps: StepsEnvelope));
+        var acted = world.Signal(Decide, core: (MatterType, m), sets: sets, resolvedOn: closed, resolution: 100000000,
+            decisionRecord: world.Decision(readers: [Alice], number: "DR-00008"));
+
+        Ids(await OkAsync(world, Alice, "?set=decided")).Should().BeEquivalentTo([baselined, acted]);
+        Ids(await OkAsync(world, Alice, "?set=closedToday")).Should().Equal(acted);
+        Ids(await OkAsync(world, Alice, "?set=closedEarlier")).Should().NotContain(baselined);
     }
 
     [Fact]
@@ -2807,7 +2825,8 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             Guid? decisionRecord = null,
             int? status = null,
             Guid? policy = null,
-            bool privilegeFlagged = false)
+            bool privilegeFlagged = false,
+            int? resolution = null)
         {
             var id = Guid.NewGuid();
             policy ??= Policy(shortName, workType, severity);
@@ -2830,6 +2849,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                 ["policy.sprk_worktype"] = workType,
                 ["policy.sprk_severity"] = severity,
                 ["sprk_resolvedon"] = resolvedOn?.ToString("o"),
+                ["sprk_resolutiontype"] = resolution,
                 ["sprk_suppresseduntil"] = suppressedUntil?.ToString("o"),
                 ["_sprk_decisionrecord_value"] = decisionRecord,
                 ["sprk_privilegeflagged"] = privilegeFlagged,
@@ -3335,6 +3355,18 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             };
         }
 
+        private static bool ResolutionAllowed(XDocument fetch, Dictionary<string, object?> row)
+        {
+            var conditions = fetch.Descendants("condition").Where(c => (string?)c.Attribute("attribute") == "sprk_resolutiontype").ToList();
+            var stored = row["sprk_resolutiontype"] as int?;
+            return conditions.Count == 0 || conditions.Any(c => (string?)c.Attribute("operator") switch
+            {
+                "null" => stored is null,
+                "ne" => stored is not null && stored != (int)c.Attribute("value")!, // like Dataverse: no value is not "not equal"
+                var other => throw new InvalidOperationException($"unexpected operator {other}"),
+            });
+        }
+
         private DataverseUserResponse SignalPage(XDocument fetch, Guid me)
         {
             var text = fetch.ToString(SaveOptions.DisableFormatting).Replace('\'', '"');
@@ -3377,7 +3409,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                 // Task 045: the Decided query asks for Signals that HAVE a Decision Record, like Dataverse evaluating not-null.
                 .Where(r => set != "decided" || r["_sprk_decisionrecord_value"] is not null)
                 // ...and evaluates the status condition the query carries (in (Acknowledged, Resolved) for decided, eq Resolved for the closed sets).
-                .Where(r => StatusAllowed(fetch, r)).ToList();
+                .Where(r => StatusAllowed(fetch, r))
+                // Data-onboarding task 041: ...and the resolution conditions of its "or" filter.
+                .Where(r => ResolutionAllowed(fetch, r)).ToList();
             var page = int.TryParse(fetch.Root!.Attribute("page")?.Value, out var p) ? p : 1;
             if (DenySignalPagesFrom > 0 && page >= DenySignalPagesFrom)
             {
