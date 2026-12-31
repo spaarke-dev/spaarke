@@ -164,6 +164,8 @@ public class RunDiagnosticsTests
         var state = new RulesRunState { RunId = Guid.NewGuid(), PlanHash = "sha256:" + new string('a', 64), PlanStored = true };
         var inputs = new RenewalInputs(1, 7, "US.PAT.GRANTED", "2023-06-13", Guid.NewGuid(), "asset.dates.grant", [new RenewalPeriodInput("US-PAT-MAINT-FEE", "MAINT", 1, "abc")]);
         state.RenewalInputs = inputs;
+        var pass = new RunCheckPass("MAINT", ["US-PAT-MAINT-FEE", "US-PAT-MAINT-FEE-NEXT"]);
+        state.CheckPass = pass;
         state.Plan = System.Text.Json.JsonDocument.Parse("{\"x\":\"" + new string('p', RulesRunState.MaxLength) + "\"}").RootElement.Clone();
         state.Diagnostics = Enumerable.Range(0, 100).Select(i => new RunDiagnostic("MissingFact", RunDiagnosticSeverity.Review, RuleKey: new string('r', 700) + i)).ToList();
 
@@ -174,6 +176,19 @@ public class RunDiagnosticsTests
         state.PlanHash.Should().NotBeNull("the hash stays when the plan is left out");
         state.DiagnosticsTruncated.Should().BeTrue();
         RulesRunState.TryParse(json)!.RenewalInputs.Should().BeEquivalentTo(inputs, "what the plan was made from stays when the plan is left out (405n)");
+        RulesRunState.TryParse(json)!.CheckPass.Should().BeEquivalentTo(pass, "a check pass that is taken up again is for the same period and slot (405o)");
+    }
+
+    [Fact(DisplayName = "405o: a run that is no check pass says nothing of one, and a delivery that starts anew keeps nothing of an earlier one's")]
+    public void The_check_pass_of_a_run_is_the_deliverys_own()
+    {
+        var state = new RulesRunState { RunId = Guid.NewGuid() };
+        state.Serialize().Should().NotContainEquivalentOf("checkPass");
+        state.CheckPass = new RunCheckPass("MAINT", ["US-PAT-MAINT-FEE"]);
+
+        state.ResetForAttempt();
+
+        state.CheckPass.Should().BeNull();
     }
 
     [Fact]
