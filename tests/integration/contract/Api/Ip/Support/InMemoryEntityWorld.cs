@@ -201,6 +201,8 @@ public sealed class InMemoryEntityWorld
         var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
         foreach (var attribute in row.Attributes.Where(a => selected(a.Key)))
             copy[attribute.Key] = attribute.Value;
+        foreach (var text in row.FormattedValues.Where(f => selected(f.Key)))
+            copy.FormattedValues[text.Key] = text.Value;
         return copy;
     }
 

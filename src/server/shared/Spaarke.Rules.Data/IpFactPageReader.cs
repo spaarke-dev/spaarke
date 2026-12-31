@@ -20,7 +20,7 @@ internal sealed record IpFactPageItem(Guid RightId, JsonElement Document, IReadO
 /// <summary>What <see cref="IpFactPageReader.ReadAsync"/> gives for a page of rights.</summary>
 /// <param name="Items">The documents, in the order the rights were asked for.</param>
 /// <param name="NotRead">Rights without a document that say nothing about themselves: there was no row, or a row of theirs changed while the page was read.</param>
-/// <param name="LeftOut">How many rights are left out because they, or a right or family their facts name, are not ordinary or cannot be told. The number only.</param>
+/// <param name="LeftOut">How many rights are left out because they, or a right or family their facts name, are not ordinary or cannot be told. The number only, for the sum of a run.</param>
 internal sealed record IpFactPage(IReadOnlyList<IpFactPageItem> Items, IReadOnlyList<Guid> NotRead, int LeftOut);
 
 /// <summary>What <see cref="IpFactPageReader.StillOrdinaryAsync"/> gives for the items of a page. A type of its own, so that a page that was not asked about is not stored for one that was.</summary>
@@ -42,7 +42,7 @@ internal sealed record IpFactPageToStore(IReadOnlyList<IpFactPageItem> Items, IR
 /// that was not read makes its right not read; the next run reads it.</para>
 /// <para><b>Before a result is stored</b> the caller asks <see cref="StillOrdinaryAsync"/>.</para>
 /// <para><b>Nothing is an empty answer by accident.</b> Every query is read to its end (<see cref="WholeRead"/>). What was not read throws, and the page is tried again.</para>
-/// <para><b>Logs</b> carry ids and codes, and of the rights left out their number only.</para>
+/// <para><b>Logs</b> carry ids and codes, and nothing of the rights left out. Their number is for a whole run: of a small page it can point to a right.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>IpFactSource</c> of the BFF reads one right, and one that is not ordinary too. Extension: it holds the
 /// questions about a person, which this library may not know, and it asks one right after the other. Cost of doing nothing: the rules job has no facts it may read.</para>
 /// </remarks>
@@ -51,8 +51,9 @@ internal sealed class IpFactPageReader
     /// <summary>The rights in one query for the rows that belong to them.</summary>
     internal const int RightsPerQuery = 100;
 
-    /// <summary>The rights in one query for renewal rows: each adds the ids of its <see cref="IpRenewalRowId.MaxPeriod"/> periods to it.</summary>
-    internal const int RightsPerRenewalQuery = 10;
+    /// <summary>The rights in one query for renewal rows. Each adds its own id and the row ids of its <see cref="IpRenewalRowId.MaxPeriod"/> periods, so five make 1,005 values: SQL Server
+    /// takes at most 2,100 parameters in one query, and Dataverse adds some of its own.</summary>
+    internal const int RightsPerRenewalQuery = 5;
 
     // What a background application's document is built with. Constants, so that no caller can choose otherwise.
     private const bool ReadAsApplication = true;
@@ -136,8 +137,8 @@ internal sealed class IpFactPageReader
         LogHistories(page, histories);
         var items = page.Subjects().Select(s => new IpFactPageItem(
             s.Id, IpFactReadModel.ToElement(IpFactReadModel.Build(WorldOf(s, ofRights, histories, runs), asOf)), s.RightsInDocument(), s.ParentId, s.FamilyId)).ToList();
-        _logger.LogInformation("IP facts of a page read | Documents: {Documents} | NotRead: {NotRead} | LeftOut: {LeftOut}",
-            items.Count, page.NotRead.Count, page.LeftOut.Count);
+        _logger.LogInformation("IP facts of a page read | Documents: {Documents} | NotRead: {NotRead}",
+            items.Count, page.NotRead.Count);
         return new IpFactPage(items, page.NotRead, page.LeftOut.Count);
     }
 

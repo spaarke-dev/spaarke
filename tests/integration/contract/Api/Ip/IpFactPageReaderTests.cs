@@ -244,6 +244,54 @@ public class IpFactPageReaderTests
         await FluentActions.Awaiting(() => ReaderAsync(w, me: Guid.Empty)).Should().ThrowAsync<ArgumentException>();
     }
 
+    [Fact]
+    public async Task ADocument_HoldsTheIdsOfPeopleAndOrganisations_AndNeverAName()
+    {
+        const string Mark = "Name of";
+        var (provider, approver, contact, owner) = (Id(70), Id(71), Id(72), Id(73));
+        var w = Scene().World;
+        w.Row(RightTable, Open)["sprk_annuityproviderid"] = Ref("sprk_organization", provider);
+        w.Row(RightTable, Open)["sprk_approvedbyuserid"] = Ref("systemuser", approver);
+        w.Row(RightTable, Alone)["sprk_approvedbycontactid"] = Ref("contact", contact);
+        w.Add(OwnershipTable, Id(74), ("sprk_rightid", Ref(RightTable, Alone)), ("sprk_contactid", Ref("contact", owner)), ("sprk_ownershiprole", Opt(100000001)));
+        var plain = await (await ReaderAsync(w)).ReadAsync([Open, Alone, Parent], Now, CancellationToken.None);
+
+        Name(w, Mark);
+        var reader = await ReaderAsync(w);
+        w.Entities.Invocations.Clear();
+        w.Questions.Clear();
+        var page = await reader.ReadAsync([Open, Alone, Parent], Now, CancellationToken.None);
+
+        var documents = page.Items.Select(i => i.Document.GetRawText()).ToList();
+        documents.Should().Equal(plain.Items.Select(i => i.Document.GetRawText()));
+        string.Concat(documents).Should().NotContain(Mark);
+        documents[0].Should().ContainAll(new[] { ClientId, Owner, provider, approver }.Select(id => id.ToString("D")));
+        documents[1].Should().ContainAll(new[] { contact, owner }.Select(id => id.ToString("D")));
+
+        // Nobody is looked up, but the creator of a renewal row: whether that user is an application.
+        w.Questions.Select(q => q.Table).Should().NotContain(["sprk_organization", "account", "contact", "systemuser"]);
+        var byId = w.Entities.Invocations.Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync)).Select(i => i.Arguments).ToList();
+        byId.Should().OnlyContain(a => (string)a[0] == "systemuser" && ((string[])a[2]).SequenceEqual(new[] { "applicationid" }));
+        byId.Select(a => (Guid)a[1]).Should().Equal(IpRenewalHistoryCases.Person);
+        w.Entities.Invocations.Select(i => i.Method.Name).Distinct().Should().BeEquivalentTo(
+            [nameof(IGenericEntityService.RetrieveMultipleAsync), nameof(IGenericEntityService.RetrieveAsync)]);
+    }
+
+    /// <summary>Gives every lookup and every choice of every stored row the text Dataverse sends with it.</summary>
+    private static void Name(InMemoryEntityWorld w, string mark)
+    {
+        var number = 0;
+        foreach (var row in IpFactReadList.ByTable.Keys.SelectMany(table => w.IdsOf(table).Select(id => w.Row(table, id))))
+        {
+            foreach (var (column, value) in row.Attributes.Where(a => a.Value is EntityReference or OptionSetValue).ToList())
+            {
+                row.FormattedValues[column] = $"{mark} {++number}";
+                if (value is EntityReference reference)
+                    row[column] = new EntityReference(reference.LogicalName, reference.Id) { Name = row.FormattedValues[column] };
+            }
+        }
+    }
+
     // ── A right that is not ordinary, or has to do with one ─────────────────────────────────────
 
     /// <summary>Each brings in or takes a record that has to do with <see cref="Open"/>, and gives it back to be made restricted.</summary>
@@ -416,6 +464,28 @@ public class IpFactPageReaderTests
         page.LeftOut.Should().Be(1);
         log.Text.Should().Contain(IpRenewalCodes.HistoryUnreadableCode).And.Contain(IpReinstatementRecord.ChangedCode).And.Contain(Open.ToString("D"));
         log.Text.Should().NotContain(Parent.ToString("D")).And.NotContain(Added.ToString("D"));
+    }
+
+    [Fact]
+    public async Task TheNumberOfTheRightsLeftOut_IsInNoLogEntry()
+    {
+        const int Restricted = 7;
+        var scenario = Scene();
+        var rights = Enumerable.Range(300, Restricted).Select(Id).ToList();
+        foreach (var right in rights)
+        {
+            scenario.AddRight(right, OtherFamilyId, "2026-01-01", ("owningteam", Ref("team", OrdinaryTeam)));
+            Restrict(scenario.World.Row(RightTable, right), "secure");
+        }
+
+        var log = new Log();
+        var reader = await ReaderAsync(scenario.World, log: log);
+        var page = await reader.ReadAsync([.. rights, Alone, Unknown], Now, CancellationToken.None);
+        await reader.StillOrdinaryAsync(page, CancellationToken.None);
+
+        page.LeftOut.Should().Be(Restricted);
+        log.Values.Should().Contain(["Documents", "NotRead"], "the page's entry is there");
+        log.Values.Should().NotContain(Restricted.ToString()).And.NotContain("LeftOut").And.NotContain((Restricted + 2).ToString(), "with the size of the page the number could be worked out");
     }
 
     // ── The Secure Record owner team ────────────────────────────────────────────────────────────
@@ -842,8 +912,9 @@ public class IpFactPageReaderTests
 
     [Theory]
     [InlineData(1, 14)]
-    [InlineData(10, 14)]
-    [InlineData(50, 18)]
+    [InlineData(5, 14)]
+    [InlineData(10, 15)]
+    [InlineData(50, 23)]
     public async Task ThePagesQueries_DoNotGrowWithItsRights_ButForTheRenewalRows(int count, int queries)
     {
         var scenario = new IpFactsScenario();
@@ -858,7 +929,8 @@ public class IpFactPageReaderTests
 
         page.Items.Should().HaveCount(count);
         scenario.World.Questions.Count.Should().Be(queries);
-        scenario.World.Questions.Count(q => q.Table == RenewalTable).Should().Be((count + 9) / 10);
+        scenario.World.Questions.Count(q => q.Table == RenewalTable).Should().Be((count + 4) / 5);
+        scenario.World.Questions.Max(q => q.Named.Count).Should().BeLessThanOrEqualTo(5 * (1 + IpRenewalRowId.MaxPeriod), "SQL Server takes at most 2,100 parameters in one query");
     }
 
     [Fact]
@@ -908,7 +980,8 @@ public class IpFactPageReaderTests
         return s;
     }
 
-    private static void MakeOrdinary(InMemoryEntityWorld w)
+    /// <summary>Makes every right and family that is stored now ordinary.</summary>
+    internal static void MakeOrdinary(InMemoryEntityWorld w)
     {
         foreach (var row in new[] { RightTable, FamilyTable }.SelectMany(table => w.IdsOf(table).Select(id => w.Row(table, id))))
         {
@@ -1001,17 +1074,23 @@ public class IpFactPageReaderTests
 
         internal string Text => string.Join('\n', _lines);
 
-        internal ILogger<T> For<T>() => new Of<T>(_lines);
+        /// <summary>The names and the values of every entry, each as text.</summary>
+        internal List<string> Values { get; } = [];
 
-        private sealed class Of<T>(List<string> lines) : ILogger<T>
+        internal ILogger<T> For<T>() => new Of<T>(_lines, Values);
+
+        private sealed class Of<T>(List<string> lines, List<string> values) : ILogger<T>
         {
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => null;
 
             public bool IsEnabled(LogLevel logLevel) => true;
 
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
                 lines.Add($"{logLevel} {formatter(state, exception)} {exception}");
+                values.AddRange(((IEnumerable<KeyValuePair<string, object?>>)state!).SelectMany(v => new[] { v.Key, $"{v.Value}" }));
+            }
         }
     }
 }
