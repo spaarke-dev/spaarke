@@ -39,7 +39,10 @@ namespace Spaarke.ArchTests;
 public class CoreAncestorLookupsSelectGuardTests
 {
     /// <summary>The projects scanned: the BFF and the shared library that declares the list.</summary>
-    private static readonly string[] ScannedRoots = ["src/server/api/Sprk.Bff.Api/", "src/server/shared/Spaarke.Dataverse/"];
+    private static readonly string[] ScannedRoots = ["src/server/api/Sprk.Bff.Api/", "src/server/shared/Spaarke.Dataverse/", RulesDataLibrary.Folder];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(ScannedStatements(), s => RulesDataLibrary.IsSource(s.Relative));
 
     /// <summary>Statements allowed to take the whole list: (file suffix, statement snippet, reason).</summary>
     private static readonly (string File, string Snippet, string Reason)[] Allowed =

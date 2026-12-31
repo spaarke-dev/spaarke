@@ -3,11 +3,8 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
-using Sprk.Bff.Api.Services.Ip.Renewals;
-using Sprk.Bff.Api.Services.Signals;
-using Sprk.Bff.Api.Services.Signals.Actions;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Rules.Data;
 
 /// <summary>What the person states when a right is reinstated: the request's answers, and what a repeat is compared with.</summary>
 /// <param name="StageId">The active stage the right goes to.</param>
@@ -46,7 +43,7 @@ internal sealed record IpReinstatementAnswers(
 /// </summary>
 /// <param name="RightId">The right reinstated.</param>
 /// <param name="RowVersion">Its row version when it was still lapsed; with the right, the record's id (<see cref="IpReinstateDecisionKey"/>).</param>
-/// <param name="ClosedReasonBefore">The closed reason it had: always <see cref="IpRenewalDecisionWriter.LapsedClosedReasonCode"/>.</param>
+/// <param name="ClosedReasonBefore">The closed reason it had: always <see cref="IpRenewalCodes.LapsedClosedReasonCode"/>.</param>
 /// <param name="StageCode">The code of the stage it went to.</param>
 /// <param name="Answers">What the person stated.</param>
 /// <param name="LapsedPeriodOpen">Whether the lapsed period's row was still open; null when none was found.</param>
@@ -60,7 +57,7 @@ internal sealed record IpReinstatementFacts(
     /// <summary>Whether every fact is there and they fit together.</summary>
     internal bool IsComplete() =>
         RightId != Guid.Empty && !string.IsNullOrWhiteSpace(RowVersion) && !string.IsNullOrWhiteSpace(StageCode)
-        && ClosedReasonBefore == IpRenewalDecisionWriter.LapsedClosedReasonCode
+        && ClosedReasonBefore == IpRenewalCodes.LapsedClosedReasonCode
         && Answers.Problem() is null && (Answers.LapsedPeriod is null) == (LapsedPeriodOpen is null);
 
     internal static string Text(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -86,7 +83,7 @@ internal sealed record IpReinstatementFacts(
     /// not, is not the fact. Read as text, so a snapshot that <see cref="Parse"/> cannot read still counts. It says nothing about trust:
     /// <see cref="IpReinstatementRecord.CheckAsync"/> judges every candidate. A record with neither is another decision.</summary>
     internal static bool IsCandidate(string? actionCode, string? snapshot) =>
-        string.Equals(actionCode, DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal)
+        string.Equals(actionCode, DecisionRecordRow.IpReinstateCode, StringComparison.Ordinal)
         || snapshot?.Contains($"\"{ReinstatedOnFact}\"", StringComparison.Ordinal) == true;
 
     /// <summary>The facts in a stored snapshot; null when it is not one this module writes (a fact left out, of another shape, or not fitting).</summary>
@@ -154,7 +151,7 @@ internal abstract record IpReinstatementTrust
 /// </summary>
 /// <remarks>
 /// <para><b>Read as the application.</b> The caller has decided who may ask. Nothing is logged here; the answer is a code (ADR-015).</para>
-/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpRenewalDecisionWriter"/>'s check of a renewal record and
+/// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>IpRenewalDecisionWriter</c>'s check of a renewal record and
 /// <see cref="ApplicationDecisionRecord"/>. Extension: the first is about another record's facts and transition; the second holds what every such
 /// record shares, and this type adds only its code, right, facts and id. Cost of doing nothing: the route and the engine would each decide what
 /// makes this record genuine.</para>
@@ -185,7 +182,7 @@ internal static class IpReinstatementRecord
 
     /// <summary>Reads and checks the record at <paramref name="recordId"/> as one of right <paramref name="rightId"/>. Throws only for the caller's own
     /// cancellation.</summary>
-    /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<see cref="DecisionRecordWriter.WriterUserIdAsync"/>).</param>
+    /// <param name="writerIdentity">The <c>systemuserid</c> of the configured Ontology writer (<c>DecisionRecordWriter.WriterUserIdAsync</c>).</param>
     /// <param name="bffApplicationIds">The BFF's application ids from the server's configuration (<see cref="ApplicationDecisionRecord.CheckAsync"/>).</param>
     internal static async Task<IpReinstatementTrust> ReadAsync(
         IGenericEntityService entities, Func<CancellationToken, Task<Guid>> writerIdentity, IReadOnlySet<Guid> bffApplicationIds, Guid recordId,
@@ -256,7 +253,7 @@ internal static class IpReinstatementRecord
         Guid? Reference(string column) => row.GetAttributeValue<EntityReference>(column)?.Id;
         IpReinstatementTrust No(string code) => new IpReinstatementTrust.NotTrusted(code);
 
-        if (!string.Equals(row.GetAttributeValue<string>(ActionColumn), DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal))
+        if (!string.Equals(row.GetAttributeValue<string>(ActionColumn), DecisionRecordRow.IpReinstateCode, StringComparison.Ordinal))
             return No(OtherActionCode);
         if (rightId == Guid.Empty || Reference(RightColumn) != rightId)
             return No(OtherRightCode);

@@ -49,7 +49,10 @@ public sealed class SubmissionTrackingScopeNotAccessGuardTests
         typeof(ExternalInvoiceSubmissionEndpoints), // ReplacementGate and VisibleSubmissionsAsync
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value, RulesDataLibrary.Assembly];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), Scanned.SelectMany(a => a.GetTypes()));
 
     [Fact(DisplayName = "095c: only the reviewed types name sprk_trackingscope (a new reader must be reviewed: the scope is never an access input)")]
     public void OnlyTheReviewedTypesNameTheColumn()

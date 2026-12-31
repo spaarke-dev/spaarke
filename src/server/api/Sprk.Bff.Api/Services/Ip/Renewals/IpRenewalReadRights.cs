@@ -10,7 +10,7 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// </summary>
 /// <remarks>
 /// <para><b>Asked about the person</b>, whom the caller has identified: the named-principal questions of <see cref="CallerRecordAccessProbe"/>, and
-/// <c>IpRenewalHistorySource.MayReadColumnsAsync</c>. For one request or one read: the answers about the table and the columns are kept.</para>
+/// <c>MayReadColumnsAsync</c>. For one request or one read: the answers about the table and the columns are kept.</para>
 /// <para><b>No answer.</b> The parts throw <see cref="IpFactAccessUnansweredException"/>, as every question of the fact document does. For a route
 /// (<see cref="HeldAsync"/>, <see cref="MayWriteAsync"/>) no answer is no.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the questions were private to <see cref="IpFactSource"/>. Extension: that type reads a
@@ -19,6 +19,34 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// </remarks>
 internal sealed class IpRenewalReadRights
 {
+    /// <summary>The rows' entity set, for the question whether a person holds Read on one of them.</summary>
+    internal const string EntitySet = "sprk_iprenewals";
+
+    /// <summary>The right to read the table, as Dataverse spells it (it compares the case).</summary>
+    internal const string ReadPrivilege = "prvRead" + IpRenewalPeriodWriter.Table;
+
+    /// <summary>Whether <paramref name="person"/> may read every one of <paramref name="columns"/> of the renewal rows. No answer throws: it is not "no".</summary>
+    internal static Task<bool> MayReadColumnsAsync(
+        IGenericEntityService entities, Guid person, IReadOnlyCollection<string> columns, CancellationToken ct) =>
+        MayReadColumnsAsync(entities, person, IpRenewalPeriodWriter.Table, columns, ct);
+
+    /// <summary>
+    /// The same for <paramref name="table"/>: each column that the table's metadata does not say is open has to be proven (<see cref="ColumnReadProof"/>).
+    /// </summary>
+    internal static async Task<bool> MayReadColumnsAsync(
+        IGenericEntityService entities, Guid person, string table, IReadOnlyCollection<string> columns, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(columns);
+        var metadata = await entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+        if (metadata is not { Count: > 0 })
+            throw new InvalidOperationException("The columns of the table were not answered.");
+        var secured = columns.Where(c => metadata.GetValueOrDefault(c)?.IsSecured != false).ToList();
+        var proven = await ColumnReadProof.ProvenAsync(
+            new SdkColumnReadPermissionSource(entities), person, table, secured, orAdministrator: true, ct).ConfigureAwait(false);
+        return secured.All(proven.Contains);
+    }
+
     private readonly CallerRecordAccessProbe _probe;
     private readonly IGenericEntityService _entities;
     private readonly ILogger _logger;
@@ -39,9 +67,9 @@ internal sealed class IpRenewalReadRights
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _tag = tag;
-        Table = new IpFactSource.OneAnswer(IpRenewalHistorySource.EntitySet,
-            ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, IpRenewalHistorySource.ReadPrivilege, ct));
-        Columns = OrNoAnswer(IpRenewalHistorySource.EntitySet, ct => IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, columns, ct));
+        Table = new IpFactSource.OneAnswer(EntitySet,
+            ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, ReadPrivilege, ct));
+        Columns = OrNoAnswer(EntitySet, ct => MayReadColumnsAsync(_entities, person, columns, ct));
     }
 
     internal Guid Person { get; }
@@ -54,7 +82,7 @@ internal sealed class IpRenewalReadRights
 
     /// <summary>Whether they may read every one of <paramref name="columns"/> of <paramref name="table"/>. A fault is no answer.</summary>
     internal IpFactSource.OneAnswer ColumnsOf(string entitySet, string table, IReadOnlyCollection<string> columns) =>
-        OrNoAnswer(entitySet, ct => IpRenewalHistorySource.MayReadColumnsAsync(_entities, Person, table, columns, ct));
+        OrNoAnswer(entitySet, ct => MayReadColumnsAsync(_entities, Person, table, columns, ct));
 
     private IpFactSource.OneAnswer OrNoAnswer(string entitySet, Func<CancellationToken, Task<bool>> mayRead) => new(entitySet, async ct =>
     {
@@ -92,7 +120,7 @@ internal sealed class IpRenewalReadRights
                 .Select(row => row.Id).ToHashSet();
             if (changes is { } changed)
                 rows.Add(changed);
-            var answers = await AnswersAsync(IpRenewalHistorySource.EntitySet, [.. rows], ct).ConfigureAwait(false);
+            var answers = await AnswersAsync(EntitySet, [.. rows], ct).ConfigureAwait(false);
             return answers.Values.All(rights => rights.HasFlag(AccessRights.Read))
                    && (changes is not { } written || answers[written].HasFlag(AccessRights.Write))
                    && await Columns.GetAsync(ct).ConfigureAwait(false);
@@ -105,7 +133,7 @@ internal sealed class IpRenewalReadRights
 
     /// <summary>Whether the person holds Write on the renewal row now. No answer is no.</summary>
     internal async Task<bool> MayWriteAsync(Guid renewalId, CancellationToken ct) =>
-        await _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(Person, IpRenewalHistorySource.EntitySet, renewalId, ct).ConfigureAwait(false) is { } rights
+        await _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(Person, EntitySet, renewalId, ct).ConfigureAwait(false) is { } rights
         && rights.HasFlag(AccessRights.Write);
 
     /// <summary>The person's rights on each of <paramref name="records"/>. Each is asked once, a few at a time, and all are answered before anything is decided, so

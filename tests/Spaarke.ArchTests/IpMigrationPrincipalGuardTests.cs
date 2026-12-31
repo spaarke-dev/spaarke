@@ -23,7 +23,7 @@ public sealed class IpMigrationPrincipalGuardTests
     /// <summary>The namespaces a request reaches IP code through, and the shared cores.</summary>
     private static readonly string[] ScannedNamespaces =
     [
-        "Sprk.Bff.Api.Api.Ip", "Sprk.Bff.Api.Services.Ip", "Sprk.Bff.Api.Api.Mcp", "Spaarke.Dataverse.Ip",
+        "Sprk.Bff.Api.Api.Ip", "Sprk.Bff.Api.Services.Ip", "Sprk.Bff.Api.Api.Mcp", "Spaarke.Dataverse.Ip", RulesDataLibrary.Name,
     ];
 
     private static bool InScope(Type type) =>
@@ -33,12 +33,16 @@ public sealed class IpMigrationPrincipalGuardTests
     public void NoIpOrMcpCode_ConstructsTheMigrationPrincipal()
     {
         var scanned = typeof(Program).Assembly.GetTypes().Concat(typeof(Spaarke.Dataverse.Ip.IpInvariants).Assembly.GetTypes())
+            .Concat(RulesDataLibrary.Types)
             .Where(InScope)
             .ToList();
         Assert.Contains(scanned, t => t.Namespace == "Sprk.Bff.Api.Api.Mcp");
         Assert.Contains(scanned, t => t.Namespace == "Sprk.Bff.Api.Services.Ip");
         // Task 029f: the registration and the fact loaders moved to Spaarke.Dataverse.Ip.Registration; the prefix match above scans them.
         Assert.Contains(scanned, t => t.Namespace == "Spaarke.Dataverse.Ip.Registration" && t.Name == "IpInvariantRegistration");
+        // The IP facts, the renewal history and the reinstatement records are in Spaarke.Rules.Data.
+        Assert.Contains(scanned, t => t == typeof(IpRenewalHistory));
+        Assert.Contains(scanned, t => t == typeof(IpReinstatementReader));
         Assert.Empty(Constructors(scanned));
     }
 

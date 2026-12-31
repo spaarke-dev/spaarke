@@ -733,7 +733,17 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "request's own decided container (ADR-007; ADR-002: the BFF is the only writer). Only a non-secure, non-empty "
             + "decision is used; every other decision refuses before a byte is written (ADR-003 fail-closed). The path is flat and "
             + "carries the request id (intake-{requestId}_{file}), ConflictBehavior.Replace, so a retry of the same click replaces "
-            + "its own item and nothing else's."),
+            + "its own item and nothing else's. For a stored document (task 044) the path also carries an id of the attempt."),
+
+        // ── ADDED 2026-12-30 by spaarke-intake-pipeline-r1 task 044 — a NEW site. ──
+        // Traced backwards: containerId <- the same decision.ContainerId as the upload above; itemId <- handle.Id, the answer of that upload.
+        new SinkSite("Services/Intake/IntakeRequestSubmitService.cs", "DeleteFileAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "the (containerId, handle.Id) THIS attempt just uploaded: containerId from the request's server-derived container, handle.Id from "
+            + "Graph's upload response",
+            "Cleanup of the item this same attempt created under its own name, when its document was not created: only when the document's row "
+            + "names another item or is not there; otherwise the item stays. Never a caller-named item; recycle bin, best effort "
+            + "(ADR-003; ADR-007)."),
 
         // ── ADDED 2026-10-06 by spaarkeai-word-add-in-r1 task 097 (owner option A) — a NEW site. ──
         // Traced backwards: driveId <- ResolveCommunicationContentContainerAsync(speScope, communicationId) <-

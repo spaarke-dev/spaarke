@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Services.Rules.Facts;
 /// is shown of a plan follows their rights on them.
 /// </summary>
 /// <remarks>
-/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="IpRenewalHistorySource"/> answers for any table and columns, and knows
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="IpRenewalReadRights"/> answers for any table and columns, and knows
 /// no fact; <see cref="Execution.Outcomes.Fields.FieldAllowList"/> names the fields a rule may write. (2) Extension: neither can hold the list, the first
 /// is the IP module's and the second is about writes. (3) Cost of doing nothing: each place that explains a plan keeps its
 /// own list and its own question, and they drift apart.
@@ -44,7 +44,7 @@ internal static class RightStatusFacts
     {
         try
         {
-            return await IpRenewalHistorySource.MayReadColumnsAsync(entities, person, IpFamilyInvariant.RightTable, Columns, ct).ConfigureAwait(false);
+            return await IpRenewalReadRights.MayReadColumnsAsync(entities, person, IpFamilyInvariant.RightTable, Columns, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

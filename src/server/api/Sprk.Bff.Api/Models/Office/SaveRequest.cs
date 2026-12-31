@@ -251,6 +251,11 @@ public record EmailMetadata
     /// </remarks>
     public List<SelectedAttachmentReference>? SelectedAttachments { get; init; }
 
+    /// <summary>#4857: set by the server, never read from a request: the names of ticked attachments that
+    /// <c>EmailAttachmentAddPlanner.WithSelectionResolved</c> could not resolve to an attachment of this request.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<string>? SelectedWithoutContent { get; init; }
+
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 141: the saved email's <c>.eml</c> <c>sprk_document</c> this save ADDS attachments to.
     /// When set, the save is an attachments add, not an email save: it creates no <c>.eml</c> and uploads nothing; it adds,

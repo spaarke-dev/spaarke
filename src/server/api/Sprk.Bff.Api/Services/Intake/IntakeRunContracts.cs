@@ -925,8 +925,9 @@ public sealed record IntakeRunAdminView
 /// <summary>One page of <see cref="IntakeRunAdminView"/> rows, newest first.</summary>
 public sealed record IntakeRunAdminPage(IReadOnlyList<IntakeRunAdminView> Runs, bool HasMore);
 
-/// <summary>Task 041: a request a person started from an email, with no current run. Ids and the creation time only.</summary>
-public sealed record IntakeRequestWithoutRun(Guid RequestId, Guid CommunicationId, DateTimeOffset? CreatedOn);
+/// <summary>Tasks 041 and 044: a request a person started, with no current run. Ids and the creation time only.</summary>
+/// <param name="CommunicationId">The email it was started from; null for a stored document submitted from Copilot.</param>
+public sealed record IntakeRequestWithoutRun(Guid RequestId, Guid? CommunicationId, DateTimeOffset? CreatedOn);
 
 /// <summary>How <c>IntakeRunStore.RecordRedriveAsync</c> ended.</summary>
 public enum IntakeRedriveMarkOutcome

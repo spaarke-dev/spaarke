@@ -1,15 +1,19 @@
 extern alias OnboardingJobHost;
 
+using System.Text.Json;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Onboarding;
 using Xunit;
 using ExtractStage = OnboardingJobHost::Sprk.Onboarding.Job.Stages.Extract.ExtractStage;
+using JobInvocation = OnboardingJobHost::Sprk.Onboarding.Job.JobInvocation;
 
 namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-data-onboarding-r1 task 042 (agreed with uac-r2, 2026-12-30): starting a stage is the BFF's. The methods that move a batch to
 /// Staged for a start and that close a run (<see cref="ImportBatchStore.StageForStartAsync"/>, <see cref="ImportBatchStageRuns.CloseOpenAsync"/>,
-/// <see cref="ImportBatchStageRuns.CloseUnstartedAsync"/>) are called by the listed types only, and the person who starts
+/// <see cref="ImportBatchStageRuns.CloseUnstartedAsync"/>), and the call that starts the job in Azure
+/// (<see cref="OnboardingJobStarter.StartAsync"/>), are called by the listed types only, and the person who starts
 /// (<see cref="IImportBatchStageStarter"/>) is given by the listed types only; none of them is the onboarding job's. With
 /// <see cref="StageForRunCallerGuardTests"/> these are the two ways into Staged: <c>TransitionAsync</c> refuses that target.
 /// </summary>
@@ -30,6 +34,7 @@ public class StageStartCallerGuardTests
         (typeof(ImportBatchStore), nameof(ImportBatchStore.StageForStartAsync)),
         (typeof(ImportBatchStageRuns), nameof(ImportBatchStageRuns.CloseOpenAsync)),
         (typeof(ImportBatchStageRuns), nameof(ImportBatchStageRuns.CloseUnstartedAsync)),
+        (typeof(OnboardingJobStarter), nameof(OnboardingJobStarter.StartAsync)),
     ];
 
     /// <summary>The server files that name the batch's status column. Two write it: the store, and the create service (Draft). The others
@@ -67,7 +72,7 @@ public class StageStartCallerGuardTests
             .Select(t => t.FullName!)
             .Order(StringComparer.Ordinal)];
 
-    [Fact(DisplayName = "Task 042: only the listed types move a batch to Staged for a start or close a run")]
+    [Fact(DisplayName = "Task 042: only the listed types move a batch to Staged for a start, close a run or start the job")]
     public void OnlyTheListedTypes_StartAStage() => Assert.Equal(AllowedCallers, Callers(Production));
 
     [Fact(DisplayName = "Task 042: only the listed types give the person who starts a stage, and none is the job's")]
@@ -87,6 +92,24 @@ public class StageStartCallerGuardTests
             .Select(file => SourceScan.Relative(file).Replace('\\', '/'))
             .Order(StringComparer.Ordinal));
 
+    [Fact(DisplayName = "Task 042: the job reads the arguments of a start as the stage, the batch and the run they were made of")]
+    public void TheJob_ReadsTheArgumentsOfAStart()
+    {
+        var (batch, run) = (Guid.NewGuid(), Guid.NewGuid());
+        using var job = JsonDocument.Parse("""{"properties":{"template":{"containers":[{"name":"j","image":"i"}]}}}""");
+        var parse = typeof(ExtractStage).Assembly.GetType("Sprk.Onboarding.Job.JobArguments", throwOnError: true)!.GetMethod("TryParse")!;
+
+        foreach (var stage in ImportBatchStageStarts.Stages)
+        {
+            using var body = JsonDocument.Parse(OnboardingJobStarter.StartBody(job.RootElement, stage, batch, run, out _)!);
+            var args = body.RootElement.GetProperty("containers")[0].GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToArray();
+            object?[] call = [args, null, null];
+
+            Assert.True((bool)parse.Invoke(null, call)!, (string?)call[2]);
+            Assert.Equal(new JobInvocation(stage, batch, run.ToString("D")), call[1]);
+        }
+    }
+
     [Theory(DisplayName = "Task 042 guard control: a file that names the column is found; one that names another status column is not")]
     [InlineData("""fields["sprk_batchstatus"] = new OptionSetValue(100000001);""", true)]
     [InlineData("""{ "SPRK_BatchStatus": 100000001 }""", true)]
@@ -100,7 +123,7 @@ public class StageStartCallerGuardTests
         Type[] fixtures =
         [
             typeof(StageStartControlDirectCall), typeof(StageStartControlInALambda), typeof(StageStartControlUnstarted),
-            typeof(StageStartControlDerivedStore),
+            typeof(StageStartControlDerivedStore), typeof(StageStartControlJobStart),
         ];
 
         Assert.Equal(fixtures.Select(t => t.FullName!).Order(StringComparer.Ordinal), Callers(fixtures.SelectMany(IlCallScan.WithNested)));
@@ -134,6 +157,12 @@ internal static class StageStartControlUnstarted
     internal static Task Run(ImportBatchStageRuns runs, Guid id) => runs.CloseUnstartedAsync(id, id, "CODE", CancellationToken.None);
 }
 
+internal static class StageStartControlJobStart
+{
+    internal static Task Run(OnboardingJobStarter starter, Guid id) =>
+        starter.StartAsync(ImportBatchStageRuns.MapStage, id, id, CancellationToken.None);
+}
+
 internal abstract class StageStartControlDerivedStore() : ImportBatchStore(null!, null!, null!)
 {
     public override Task<ImportBatchTransitionResult> StageForStartAsync(
@@ -143,8 +172,10 @@ internal abstract class StageStartControlDerivedStore() : ImportBatchStore(null!
 
 internal static class StageStartControlOtherUses
 {
-    internal static async Task<string> Run(ImportBatchStore store, ImportBatchStageRuns runs, ImportBatchSnapshot batch, ImportBatchAdoptedRun run)
+    internal static async Task<string> Run(ImportBatchStore store, ImportBatchStageRuns runs, ImportBatchSnapshot batch, ImportBatchAdoptedRun run,
+        OnboardingJobStarter starter)
     {
+        await starter.ReadExecutionAsync(run.RunId, CancellationToken.None);
         await store.StageForRunAsync(batch, run, new HashSet<string>(), CancellationToken.None);
         await runs.ReadBatchRunsAsync(batch.Id, CancellationToken.None);
         await runs.CompleteAsync(run.RunId, batch.Id, ImportBatchStageRunOutcome.Completed, null, CancellationToken.None);

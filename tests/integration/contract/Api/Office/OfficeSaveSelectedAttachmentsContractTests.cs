@@ -71,6 +71,24 @@ public class OfficeSaveSelectedAttachmentsContractTests
     }
 
     [Fact]
+    public async Task ATickedAttachmentTheRequestCannotIdentify_IsQueuedByName_AsNotSaved()
+    {
+        // #4857: otherwise the save would end Completed without it, also when it is the email's only attachment.
+        var email = EmailAttachmentAddPlanner.WithSelectionResolved(new EmailMetadata
+        {
+            Subject = "Status",
+            SenderEmail = "sender@example.com",
+            SelectedAttachments = [new SelectedAttachmentReference { AttachmentId = "gone", FileName = "report.pdf" }],
+        });
+
+        var (payload, _) = await QueueAsync(email);
+
+        payload.HasAttachments.Should().BeTrue();
+        payload.SelectedAttachments.Should().BeEmpty();
+        payload.SelectedWithoutContent.Should().Equal("report.pdf");
+    }
+
+    [Fact]
     public async Task WithoutSelectedAttachments_TheQueuedMessageIsTodays()
     {
         var email = WireEmail("""

@@ -237,6 +237,9 @@ public sealed class SubmissionOverrideOperatorFinishTests
         { "override-release", "unidentified-caller", 503, BlockedSubmissionErrors.CheckUnavailable },
         { "override-closes-and-release", "no-fr51-rights", 403, BlockedSubmissionErrors.NotAuthorized },
         { "return-closes-and-transition", "no-fr51-rights", 403, BlockedSubmissionErrors.NotAuthorized },
+        // #5004: not a missing right, and not unavailable: this finish wrote nothing, so the page must set no new lock.
+        { "override-closes-and-release", "fr51-rights-unanswered", 503, BlockedSubmissionErrors.CheckUnavailable },
+        { "return-closes-and-transition", "fr51-rights-unanswered", 503, BlockedSubmissionErrors.CheckUnavailable },
         { "override-release", "caller-is-the-decider", 409, BlockedSubmissionErrors.OwnDecisionPending },
         { "return-transition", "caller-is-the-decider", 409, BlockedSubmissionErrors.OwnDecisionPending },
         { "override-release", "lookup-fault", 503, BlockedSubmissionErrors.RecordUnavailable },
@@ -280,6 +283,9 @@ public sealed class SubmissionOverrideOperatorFinishTests
             case "no-fr51-rights":
                 w.Probe.Rights = (set, id) => Spaarke.Dataverse.AccessRights.Read;
                 break;
+            case "fr51-rights-unanswered":
+                w.Probe.Rights = (_, _) => null;
+                break;
             case "lookup-fault":
                 // Review round 1: as the real lookup faults (FindBillingDecisionResolvedSetAsync wraps every fault as a refusal).
                 w.FindFaultFor = id => id == SubmissionOverrideService.OverrideDecisionIdFor(World.SubmissionId) ? LookupFailed() : null;
@@ -309,6 +315,12 @@ public sealed class SubmissionOverrideOperatorFinishTests
         refused.Kind.Should().Be(BlockedDecisionKind.Refused);
         refused.StatusCode.Should().Be(status);
         refused.ErrorCode.Should().Be(code);
+        if (code == BlockedSubmissionErrors.CheckUnavailable)
+        {
+            // #5004: a stranded decision has saved a part, so no refusal of its finish says nothing was changed.
+            refused.Detail.Should().NotContainEquivalentOf("nothing was changed");
+        }
+
         if (refusal.StartsWith("operator-record-write", StringComparison.Ordinal))
         {
             // The write was attempted (the recorder was asked) and failed: no record was created, and nothing after it ran.

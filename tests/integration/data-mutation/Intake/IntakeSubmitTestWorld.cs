@@ -52,6 +52,15 @@ internal sealed class IntakeSubmitTestWorld
     /// <summary>True: the row exists (filed on the request) when the create faults, as when a twin of the same click created it first.</summary>
     public bool DocumentCreateFaultLeavesRow { get; set; }
 
+    /// <summary>When set, the write of the document's file columns faults and writes nothing.</summary>
+    public Exception? DocumentUpdateFault { get; set; }
+
+    /// <summary>What the container holds, by item id: one item per path, as an upload that replaces.</summary>
+    public Dictionary<string, (string Path, byte[] Bytes)> StoredFiles { get; } = new();
+
+    /// <summary>Runs once, while a file is uploaded: another press of the same moment.</summary>
+    public Func<Task>? DuringTheUpload { get; set; }
+
     public IntakeSubmitTestWorld(string? containerOfBusinessUnit = ContainerId)
     {
         Indexing
@@ -85,8 +94,14 @@ internal sealed class IntakeSubmitTestWorld
         Bed.Dataverse.Seed(unit);
 
         Spe.Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<ConflictBehavior>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string container, string path, Stream stream, ConflictBehavior conflict, CancellationToken _) =>
+            .Returns(async (string container, string path, Stream stream, ConflictBehavior conflict, CancellationToken _) =>
             {
+                if (DuringTheUpload is { } other)
+                {
+                    DuringTheUpload = null;
+                    await other();
+                }
+
                 using var copy = new MemoryStream();
                 stream.CopyTo(copy);
                 Uploads.Add((container, path, copy.ToArray(), conflict, Bed.Dataverse.Writes.Count));
@@ -96,8 +111,12 @@ internal sealed class IntakeSubmitTestWorld
                     throw fault;
                 }
 
-                return new FileHandleDto("item-1", path, null, copy.Length, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, false, "https://spe.test/item-1", container);
+                var item = StoredFiles.FirstOrDefault(f => f.Value.Path == path).Key ?? $"item-{StoredFiles.Count + 1}";
+                StoredFiles[item] = (path, copy.ToArray());
+                return new FileHandleDto(item, path, null, copy.Length, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, false, $"https://spe.test/{item}", container);
             });
+        Spe.Setup(s => s.DeleteFileAsync(ContainerId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string item, CancellationToken _) => StoredFiles.Remove(item));
 
         Documents.Setup(d => d.CreateDocumentAsync(It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((CreateDocumentRequest request, CancellationToken _) =>
@@ -109,8 +128,14 @@ internal sealed class IntakeSubmitTestWorld
                     throw createFault;
                 }
 
+                if (Bed.Dataverse.All(IntakeRunStore.DocumentEntity).Any(d => d.Id == request.Id!.Value))
+                {
+                    throw new InvalidOperationException("duplicate key");
+                }
+
                 var row = new Entity(IntakeRunStore.DocumentEntity, request.Id!.Value)
                 {
+                    [IntakeRunStore.DocumentItemId] = request.FilePointer?.ItemId,
                     ["statecode"] = new OptionSetValue(0),
                     [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, request.RelatedServiceRequestId!.Value),
                 };
@@ -126,6 +151,11 @@ internal sealed class IntakeSubmitTestWorld
             .Callback((string id, UpdateDocumentRequest update, CancellationToken _) =>
             {
                 Steps.Add(("update-document", Bed.Dataverse.Writes.Count));
+                if (DocumentUpdateFault is { } fault)
+                {
+                    throw fault;
+                }
+
                 var row = Bed.Dataverse.Get(IntakeRunStore.DocumentEntity, Guid.Parse(id));
                 row["sprk_hasfile"] = update.HasFile ?? false;
                 Bed.Dataverse.Seed(row);
@@ -151,7 +181,8 @@ internal sealed class IntakeSubmitTestWorld
         string key = Key, string sourceKey = SourceKey, int? type = FrontDoorIntake.NdaRequestType, string fileName = FileName, string text = SecretText) =>
         Service().SubmitAsync(
             new IntakeSubmission(IntakeSubmitEndpoints.ConsolePass, IntakeChannels.Console, Caller, key, sourceKey, type,
-                new IntakeSubmitFile(fileName, System.Text.Encoding.UTF8.GetBytes(text), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+                new IntakeSubmitFile(fileName, System.Text.Encoding.UTF8.GetBytes(text), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                new IntakeFileOrigin.OwnUpload()),
             "trace-1", CancellationToken.None);
 
     public IReadOnlyList<WriteRecord> Writes => Bed.Dataverse.Writes;

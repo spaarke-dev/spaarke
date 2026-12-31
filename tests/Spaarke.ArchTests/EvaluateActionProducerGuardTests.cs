@@ -47,7 +47,11 @@ public sealed class EvaluateActionProducerGuardTests
     private static readonly Type[] Producers =
         [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder)];
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
 
     /// <summary>The outermost types (not in <see cref="Producers"/>) that create an evaluate-action job or its payload, by form.</summary>
     private static (Type Type, string Form)[] ProducersOutside(IEnumerable<Type> types)
