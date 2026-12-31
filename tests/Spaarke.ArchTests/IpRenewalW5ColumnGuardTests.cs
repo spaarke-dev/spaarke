@@ -23,7 +23,7 @@ namespace Spaarke.ArchTests;
 /// <item><c>IpRenewalDecisionRules</c> and <c>IpRenewalDecisionWriter</c> (W5): write.</item>
 /// <item><c>IpRenewalPeriodWriter</c> (W3): <c>sprk_outcome</c> only, at create (paid by another channel).</item>
 /// <item><c>IpRenewalRules</c>: classification (refused on every generic update).</item>
-/// <item><c>IpFactSource</c>: reads.</item>
+/// <item><c>IpFactRows</c> (Spaarke.Rules.Data): the outcome and the paid date, for the renewal fact <c>IpFactSource</c> reads. <c>IpFactSource</c> names none itself.</item>
 /// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
 /// <item><c>IpRenewalRowReader.cs</c> (rules-engine task 405b): reads <c>sprk_outcome</c>, <c>sprk_paidon</c> and <c>sprk_decidedon</c> of one period's own row, never writes them.
 /// Task 405n: also <c>sprk_decision</c>, <c>sprk_decisionactor</c> and <c>sprk_pipeline</c>, to tell which outcome a row holds and who decided it (a
@@ -50,7 +50,6 @@ public sealed class IpRenewalW5ColumnGuardTests
         // (IpRenewalPeriodWriterCallerGuardTests pins what W3 writes).
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_decision" },
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
-        ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
         // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): how one period ended and when it was paid or decided, from IP's own row of that right
         // and period, for the close of a renewal Task, for IP's completion raise and for a period the plan says is paid by another channel. A read; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
@@ -65,6 +64,8 @@ public sealed class IpRenewalW5ColumnGuardTests
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = All(),
         // The history of a right is judged by the outcome of its rows: the library declares that column and asks for it, and names no other.
         [RulesDataLibrary.Folder + "IpRenewalRowColumns.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
+        // The renewal fact: the outcome and the paid date of a row that was read, and the list a reader asks for them with.
+        [RulesDataLibrary.Folder + "IpFactRows.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_paidon" },
         [RulesDataLibrary.Folder + "IpRenewalHistorySource.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
     };
 

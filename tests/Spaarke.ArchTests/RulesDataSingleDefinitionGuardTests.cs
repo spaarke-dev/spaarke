@@ -80,7 +80,6 @@ public sealed class RulesDataSingleDefinitionGuardTests
         [("shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs", NotFoundCode)] = 2,
         [("shared/Spaarke.Dataverse/Onboarding/ImportBatchStore.cs", NotFoundCode)] = 1,
         [("api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs", ApplicationUserPart)] = 1,
-        [("api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs", PeriodsCovered)] = 1,
         [("api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs", PeriodsCovered)] = 1,
     };
 
