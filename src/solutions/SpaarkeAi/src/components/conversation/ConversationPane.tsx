@@ -1173,7 +1173,8 @@ export function ConversationPane(): React.JSX.Element {
             trigger: force ? "refresh" : "first-open",
             chips: top,
           });
-          if (top.length > 0) {
+          // An answer for a session the user has left is not shown in the one now open.
+          if (top.length > 0 && getSessionId() === sessionId) {
             acceptChipsRef.current(top);
           }
         } catch {
@@ -2666,17 +2667,17 @@ export function ConversationPane(): React.JSX.Element {
     [clearChatSession]
   );
 
-  // Session-created reset — deps key on STABLE reset methods (Step 9.5).
+  // Per-session reset, shared by a created session and a switch to an existing one (History, session_switch,
+  // wizard and restore adoption). Deps key on STABLE reset methods (Step 9.5).
   const { clearRefinementPrompts } = selection;
   const { resetForSession: resetAttachments } = attachments;
   const { resetForSession: resetChips } = chips;
   const { resetForSession: resetEventBatch } = eventBatch;
   // UAT round-4 (item #9): the "Rerun a full analysis" card's own reset.
   const { resetForSession: resetRerunFullAnalysisCard } = rerunFullAnalysisCard;
-  const handleSessionCreated = React.useCallback(
-    (session: IChatSession) => {
-      if (!session?.sessionId) return;
-      setChatSessionId(session.sessionId);
+  const resetAgreementReviewGate = agreementReviewGate.resetForSession;
+  const resetPerSessionState = React.useCallback(
+    (): void => {
       clearRefinementPrompts();
       resetAttachments();
       resetChips();
@@ -2711,7 +2712,7 @@ export function ConversationPane(): React.JSX.Element {
       setNdaReviewConsumerType("nda-review");
       // task 021: a fresh session drops any pending confirmation-gate decision + per-file resolved
       // cache (a new session has no already-oriented files) and any buffered race-safe gate intent.
-      agreementReviewGate.resetForSession();
+      resetAgreementReviewGate();
       setPendingAgreementReview(false);
       // task 023: a fresh session also drops any buffered EXPLICIT-door review intent.
       setPendingExplicitAgreementReview(null);
@@ -2723,14 +2724,22 @@ export function ConversationPane(): React.JSX.Element {
       resetRerunFullAnalysisCard();
     },
     [
-      setChatSessionId,
       clearRefinementPrompts,
       resetAttachments,
       resetChips,
       resetEventBatch,
-      agreementReviewGate,
+      resetAgreementReviewGate,
       resetRerunFullAnalysisCard,
     ]
+  );
+
+  const handleSessionCreated = React.useCallback(
+    (session: IChatSession) => {
+      if (!session?.sessionId) return;
+      setChatSessionId(session.sessionId);
+      resetPerSessionState();
+    },
+    [setChatSessionId, resetPerSessionState]
   );
 
   const handleHeaderCollapse = React.useCallback(() => {
@@ -2789,6 +2798,9 @@ export function ConversationPane(): React.JSX.Element {
 
   const handleSelectHistorySession = React.useCallback(
     (sessionId: string) => {
+      // `onSessionCreated` does not fire for a resumed session, so the previous session's suggestions, file ids and
+      // pending cards are cleared here. Compared with the state, not the ref: two callers below set the ref first.
+      if (sessionId !== chatSessionId) resetPerSessionState();
       setChatSessionId(sessionId);
       startNewSession();
 
@@ -2852,7 +2864,7 @@ export function ConversationPane(): React.JSX.Element {
         }
       })();
     },
-    [setChatSessionId, startNewSession, bffBaseUrl, authenticatedFetch]
+    [chatSessionId, resetPerSessionState, setChatSessionId, startNewSession, bffBaseUrl, authenticatedFetch]
   );
 
   // ai-advanced-capabilities-analysis-hub-r1 task 031 (FR-11): a DIFFERENT pane (the

@@ -294,6 +294,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       // D-043-01: record this Binding as LEARNED usage (feeds the chip-display reorder next render).
       onChipDispatched?.(bindingId);
 
+      const startedInSessionId = getSessionId();
+
       // ADR-015: structural signal only — never the label/binding values.
       console.log("[ConversationPane] consumer chip dispatched");
 
@@ -432,7 +434,8 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               ...(getAppendedLocalChips?.() ?? []),
             ];
           }
-          if (nextChips.length > 0) {
+          // Next steps for a session the user has left are not shown in the one now open.
+          if (nextChips.length > 0 && getSessionId() === startedInSessionId) {
             setConsumerChips(nextChips);
           }
 

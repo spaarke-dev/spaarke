@@ -223,7 +223,7 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
           enqueueAssistantMessage(makeFileStatusMessage(formatClassificationMessage(data), "File classified"));
           // task 022: forward the raw classification so the host can react to docType
           // (e.g. the "Review an NDA" card) — additive, no behavior change if unset.
-          onClassified?.(data);
+          if (getSessionId() === sessionId) onClassified?.(data);
         },
         onOutput: (data) => {
           enqueueAssistantMessage(
@@ -238,7 +238,10 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
         onNotice: (data) => {
           enqueueAssistantMessage(makeLocalAssistantMessage(formatNoticeMessage(data)));
         },
-        onChips,
+        // Chips for a session the user has left are not shown in the one now open.
+        onChips: (raw) => {
+          if (getSessionId() === sessionId) onChips(raw);
+        },
         onError: (message) => {
           // Server `error` content is the safe message by contract.
           enqueueAssistantMessage(makeLocalAssistantMessage(message || EVENT_FAILURE_MESSAGE));
