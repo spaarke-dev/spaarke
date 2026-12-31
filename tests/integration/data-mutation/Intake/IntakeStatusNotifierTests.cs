@@ -749,6 +749,11 @@ public class IntakeStatusNotifierTests
 
         replies.Should().ContainSingle();
         Texts(bed).Should().Equal(IntakeDoorReturnBase.NothingToReturnText);
+        // The double returns the whole row whatever was asked, so the columns of both reads are checked here.
+        bed.Dataverse.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(Spaarke.Dataverse.IGenericEntityService.RetrieveAsync) && (string)i.Arguments[0] == IntakeRunStore.RequestEntity)
+            .Select(i => (string[])i.Arguments[2]).Where(c => c.Contains(IntakeStatusNotifier.RequestSendEmailUpdates))
+            .Should().HaveCount(2).And.OnlyContain(c => c.Contains(IntakeRunStore.RequestChannel));
         Failures(bed, runId).Should().BeEmpty();
     }
 

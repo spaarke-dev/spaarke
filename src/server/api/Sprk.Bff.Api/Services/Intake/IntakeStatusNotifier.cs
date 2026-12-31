@@ -69,7 +69,7 @@ public enum IntakeStatusEmailOutcome
 
 /// <summary>
 /// The requester's status email (spaarke-intake-pipeline-r1 task 020, FR-12): ONE email per stage transition, from the shared legal
-/// mailbox, app-only, threaded, and only when the request's "send email updates" is on and the kill switch is on.
+/// mailbox, app-only, threaded, and only when the kill switch is on and the request's "send email updates" is on (with the one exception below).
 /// </summary>
 /// <remarks>
 /// <para><b>The one email without the opt-in (owner 2026-12-31).</b> A Front Door or email request whose run had nothing to return
@@ -270,8 +270,8 @@ public class IntakeStatusNotifier
             }
             catch (SdapProblemException problem) when (parent is not null && EmailReturn.SendProvablyDidNotGoOut(problem))
             {
-                // The failed reply can take half a minute, so the opt-in and the address are read again: no email when updates were turned off
-                // meanwhile, and none to an address that is no longer the one read before.
+                // The failed reply can take half a minute, so the opt-in and the address are read again: no email that needs the opt-in when
+                // updates were turned off meanwhile, and none to an address that is no longer the one read before.
                 var now = await _entities.RetrieveAsync(
                     IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy], ct).ConfigureAwait(false);
                 if (!MayEmail(now, change))
