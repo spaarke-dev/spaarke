@@ -38,11 +38,12 @@ internal sealed record IpDateToCopy(Guid SourceRightId, string SourceCode, DateO
 /// <remarks>
 /// <para><b>The setting</b> (<see cref="EnabledKey"/>, off by default, read for each request and each run). Off: replacing or clearing the filing date of any
 /// right that other rights can take theirs from (<see cref="IpInternationalFilingDate.GivesItsDate"/>: a PCT application, a European patent) is 503
-/// <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> with <see cref="NotAvailableDetail"/>, and the follow-up does nothing.</para>
+/// <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> with <see cref="NotAvailableDetail"/>, and the follow-up (<see cref="IpFactsChangedJob"/>) copies no date and
+/// moves no Action. The follow-up has a second setting under which it tells the rules engine about changed rights; this one alone decides about the copy.</para>
 /// <para><b>A first date while it is off</b> (<see cref="IsFirstDate"/>). A right that holds no filing date gets one, by the base-date change and by the key-field
 /// change, on the version on which it held none. Nothing is read or copied below it, and the answer has nothing about other rights. Its change request says that
-/// no date was replaced and waits, for as long as it takes, for the first run after the setting and the job are on. The follow-up then gives the date the right
-/// holds at that time to the rights below it that hold none.</para>
+/// no date was replaced. While a right below waits for the date the request stays open, for as long as it takes, until the setting and the job are on. The follow-up
+/// then gives the date the right holds at that time to the rights below it that hold none.</para>
 /// <para><b>One right</b> (<see cref="CopyAsync"/>, the request and <see cref="IpFactsChangedJob"/> alike). The right is read again; it gets the date only
 /// when it is still below the corrected one, still on a route that takes its date from there and holds the replaced date or none. The write is the
 /// application's, conditional on the version read, with the person who corrected the date (<see cref="IpKeyChangePerson"/>). The date is sent within the
@@ -57,8 +58,8 @@ internal sealed record IpDateToCopy(Guid SourceRightId, string SourceCode, DateO
 /// Action, or when it has the date already, an Action of it that runs from the replaced date is moved, while the validation holds the new one, in a transaction of
 /// its own with a change request of its own. When that does not succeed the right has its date and is <see cref="IpDateCopyOutcome.NotYet"/>: the follow-up tries
 /// again.</para>
-/// <para><b>Why a right is not there yet</b> is one of the <c>ip_date_copy.</c> codes, for the log and the follow-up's row only. The answer of a request
-/// says <c>NOT_YET</c>.</para>
+/// <para><b>Why a right is not there yet</b> is one of the <c>ip_date_copy.</c> codes, for the log and the follow-up's row; the administrators' list has
+/// <see cref="SettingOffCode"/> only. The answer of a request says <c>NOT_YET</c>.</para>
 /// <para><b>The request</b> (<see cref="ReadableRightsBelowAsync"/>, <see cref="CopyForCallerAsync"/>). The rights directly below are read
 /// in the order of their ids, up to <see cref="MaxRightsPerRequest"/> rights and <see cref="RequestTimeLimit"/>. The answer
 /// has these rights only, each with its outcome. The creating Action of a validation is read too, and what it holds can make the outcome
@@ -83,7 +84,7 @@ internal static class IpPctFilingDateCorrection
     /// <summary>The longest one request spends on the rights below.</summary>
     internal static readonly TimeSpan RequestTimeLimit = TimeSpan.FromSeconds(10);
 
-    // ── Why a right does not have the date yet: codes for the log and the follow-up's row, never for a person ───────────────────────────
+    // ── Why a right does not have the date yet: codes for the log and the follow-up's row; only the last one is for a person too ─────────
 
     /// <summary>The right, its filing type or its filing date could not be read.</summary>
     internal const string NotReadCode = "ip_date_copy.not_read";
@@ -105,6 +106,11 @@ internal static class IpPctFilingDateCorrection
 
     /// <summary>The creating Action runs from another date than the right holds.</summary>
     internal const string ActionOtherDateCode = "ip_date_copy.action_other_date";
+
+    /// <summary>The setting is off, and the look-up saw nothing else that keeps the date from the right (a reason that only the try to copy finds shows up after
+    /// the setting is on): the follow-up goes on then. No fault, and nothing to correct on a right. The administrators' list has it too
+    /// (<see cref="IpUnfinishedList"/>).</summary>
+    internal const string SettingOffCode = "ip_date_copy.setting_off";
 
     private const string VersionColumn = "versionnumber";
 

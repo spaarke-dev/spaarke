@@ -24,10 +24,10 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class StageStartCallerGuardTests
 {
-    /// <summary>The types that may start a stage. Task 042's start service is the first; until it is there, nobody is.</summary>
-    private static readonly string[] AllowedCallers = [];
+    /// <summary>The types that may start a stage. An entry goes to uac-r2 first.</summary>
+    private static readonly string[] AllowedCallers = [typeof(OnboardingStageStartService).FullName!];
 
-    private static readonly string[] AllowedStarters = [];
+    private static readonly string[] AllowedStarters = ["Sprk.Bff.Api.Services.Onboarding.OnboardingStageStarter"];
 
     private static readonly (Type Owner, string Method)[] Guarded =
     [
