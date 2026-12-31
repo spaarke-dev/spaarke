@@ -1,7 +1,7 @@
 # sprk_renewalcheck (Renewal Check)
 
-> **Project**: spaarke-rules-engine-r1, task 405l
-> **Last Updated**: 2026-12-29
+> **Project**: spaarke-rules-engine-r1, tasks 405l and 405m
+> **Last Updated**: 2026-12-31
 > **Status**: Specified and scripted. **Not live anywhere.** The live apply is a separate step, with the owner's go.
 > **Script**: `scripts/rules/Deploy-RenewalCheckTable.ps1` (idempotent, additive; `-PlanOnly`, `-WhatIf`, `-Apply`, `-Verify`). Proof: `tests/scripts/Deploy-RenewalCheckTable.Tests.ps1` (in-memory Dataverse).
 > **Reader and writer**: `RenewalCheckStore` (`src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/`). Its columns, kinds and lengths are in `RenewalCheckColumns`; `RenewalCheckColumnsTests` compares them with the script.
@@ -41,13 +41,15 @@ Each row's id is computed from what the row is about, so the same thing is alway
 
 | `sprk_kind` | One row for each | The id is computed from |
 |---|---|---|
-| Slot | Right, slot and design item: the remembered period, the state, the inputs fingerprint, and what tasks 405m, 405o and 405p keep | Right, slot, design item |
+| Slot | Right, slot and design item: the remembered period, the state, the inputs fingerprint, and what tasks 405o and 405p keep | Right, slot, design item |
 | Finding | Finding of a right and slot | Right, slot, design item, finding code, period, through period, stored and expected through period, member; and the Task or renewal row for a code that is said once for each |
 | Accepted date | Due date a person set on a Task that was shown and is accepted | Right, slot, design item, Task |
 | Task finding | Open engine Task whose seal is not verified and that no finding of a right names, from the walk over all open engine Tasks. It names the Task and no right | Task |
 | Run state | One for the environment | Fixed |
 | Office count | Office with rights no renewal rule covers | Office code |
 | Identity alert | Application identity | The alert and the current identity |
+| Finding Task | Right with a Task that shows its findings to a person: the Task, how often it was made, its state (`making`, `made`, `quieted`), the hash of the text written last, who the check assigned it to and who the last answer is about | Right |
+| Finding line | Line of that Task: right, period and which Task of the period, never the kind of finding. The date it shows, its state (`shown`, `quiet`, empty when it is gone) and until when it is quiet. No period and no member: the line about the right as a whole | Right, period, member |
 
 A finding that a pass no longer has keeps its row with no first-seen date and 0 passes. When it comes back it is a new finding with a new first-seen date. A finding that differs in one part of its id is another finding.
 
@@ -73,7 +75,7 @@ A right that could not be checked has the state `could_not_check` with the reaso
 
 | Display name | Logical name | Type | Description |
 |---|---|---|---|
-| Row Kind | `sprk_kind` | Choice (local) | What the row is: what is remembered of one right and slot, one finding, one accepted due date, one finding on a single Task, the state of the pass, the count of one office, or the alert about the application identity. Slot 100000000, Finding 100000001, Accepted date 100000002, Task finding 100000003, Run state 100000004, Office count 100000005, Identity alert 100000006. |
+| Row Kind | `sprk_kind` | Choice (local) | What the row is: what is remembered of one right and slot, one finding, one accepted due date, one finding on a single Task, the state of the pass, the count of one office, the alert about the application identity, the Task that shows a right's findings, or one line of that Task. Slot 100000000, Finding 100000001, Accepted date 100000002, Task finding 100000003, Run state 100000004, Office count 100000005, Identity alert 100000006, Finding Task 100000007, Finding line 100000008. |
 | Right Id | `sprk_rightid` | Id (text 36) | The right the row is about. Empty on the rows of the pass, and on a finding whose right is not known. |
 | Slot | `sprk_slot` | Code (text 100) | The renewal slot code. Empty when no slot is expected for the right. |
 | Design Item Id | `sprk_designitemid` | Id (text 36) | The design item of the right the result is about. Empty when it is about the right as a whole. |
@@ -89,31 +91,39 @@ A right that could not be checked has the state `could_not_check` with the reaso
 
 | Display name | Logical name | Type | Description |
 |---|---|---|---|
-| Check State | `sprk_checkstate` | Code (text 64) | The code of what the last pass concluded for the slot. |
+| Check State | `sprk_checkstate` | Code (text 64) | The code of what the last pass concluded for the slot; on a Finding Task or Finding line row its own state. |
 | Reason Code | `sprk_reasoncode` | Code (text 100) | A stable code that says more about the state or the finding. A code, never text a person typed. |
-| Due Date | `sprk_duedate` | Date only | The date that counts: the expected due date, or on a finding of a passed period the last day it can be paid. |
+| Due Date | `sprk_duedate` | Date only | The date that counts: the expected due date, or on a finding of a passed period the last day it can be paid; on a Finding line row the date the line shows. |
 | Stored Date | `sprk_storeddate` | Date only | The due date stored on the row or Task a finding or an accepted date is about. |
 | First Seen On | `sprk_firstseenon` | Date and time (UserLocal) | The start of the pass that first saw the finding. Empty when the last pass did not see it. |
 | Passes Seen | `sprk_passesseen` | Whole number from 0 | 0 when the last pass did not see the finding, 1 after the first pass that saw it, 2 once a pass that started at least an hour later saw it too. Not counted further. |
-| Inputs Fingerprint | `sprk_fingerprint` | Code (text 32) | The fingerprint of the inputs the slot was last planned from. On the run state: the recorded start of sealing that the check saw last, as a UTC time (`2026-11-01T08:00:00Z`). |
+| Inputs Fingerprint | `sprk_fingerprint` | Code (text 32) | The fingerprint of the inputs the slot was last planned from. On a Finding Task row: the hash of the text written last. On the run state: the recorded start of sealing that the check saw last, as a UTC time (`2026-11-01T08:00:00Z`). |
 | Fingerprint Planner Number | `sprk_fingerprintplanner` | Whole number from 0 | The planner number the inputs fingerprint was computed with. |
 
 ### What later tasks keep on the slot row
 
 | Display name | Logical name | Type | Description |
 |---|---|---|---|
-| Cancel Fingerprint | `sprk_cancelfingerprint` | Code (text 32) | The inputs fingerprint at the last cancel of the period (task 405o). |
-| Cancel Fingerprint Planner Number | `sprk_cancelfingerprintplanner` | Whole number from 0 | The planner number the fingerprint at the last cancel was computed with (task 405o). |
 | Attempts | `sprk_attempts` | Whole number from 0 | How many evaluations the check started for the period (task 405o). For display: the attempts that decide are read from the runs. |
 | Last Attempt On | `sprk_lastattempton` | Date and time (UserLocal) | When the check last started an evaluation (task 405o). |
-| Finding Task Id | `sprk_findingtaskid` | Id (text 36) | The Task that shows the findings to a person (task 405m). |
-| Finding Generation | `sprk_findinggeneration` | Whole number from 0 | Raised only when the finding Task was deleted (task 405m). |
-| Notices Due | `sprk_noticesdue` | Whole number from 0 | How many notices were due (task 405m). A number. |
-| Notices Sent | `sprk_noticessent` | Whole number from 0 | How many notices were sent (task 405m). A number. |
 | Acknowledged Period | `sprk_ackperiod` | Whole number from 0 | The period a person acknowledged (task 405p). The right is the row's own. |
 | Acknowledged By | `sprk_ackby` | Id (text 36) | The systemuser id of the person who acknowledged it (task 405p). An id, never a name. |
 | Acknowledged On | `sprk_ackon` | Date and time (UserLocal) | When it was acknowledged (task 405p). |
 | Acknowledged Grace Date | `sprk_ackgracedate` | Date only | The grace date the person acknowledged (task 405p). |
+
+### The finding Task and its lines
+
+| Display name | Logical name | Type | Description |
+|---|---|---|---|
+| Finding Task Id | `sprk_findingtaskid` | Id (text 36) | On a Finding Task row: the Task that shows the findings of the right to a person. |
+| Finding Generation | `sprk_findinggeneration` | Whole number from 0 | On a Finding Task row: 1, and one more each time the finding Task was deleted. |
+| Finding Assignee | `sprk_findingassignee` | Id (text 36) | On a Finding Task row: the contact id the check assigned the Task to. An id, never a name. |
+| Finding Assignee Asked | `sprk_findingasked` | Id (text 36) | On a Finding Task row: the contact id the last answer is about. Empty when there is no answer, and it is then asked again. |
+| Quiet Until | `sprk_quietuntil` | Date only | On a Finding line row: the day a line that is quiet after a cancel comes back. |
+| Notices Due | `sprk_noticesdue` | Whole number from 0 | On a Finding Task row: how many notices were due (task 405m). A number. |
+| Notices Sent | `sprk_noticessent` | Whole number from 0 | On a Finding Task row: how many notices were sent (task 405m). A number. |
+
+These rows are written only in mode Raise with `Rules:IpRenewals:Enabled` on. The Task itself is an ordinary `sprk_event` Task about the right, with a fixed text; the kind of a finding is kept here and is not on the Task. The check writes the Task only when the id stored here, the Task's own mark (`sprk_closuregroup`), its creator and its right all agree.
 
 ### What a replaced row held
 
@@ -153,6 +163,16 @@ A right that could not be checked has the state `could_not_check` with the reaso
 | Count No Seal | `sprk_countnoseal` | Whole number from 0 | In this pass: how many engine Tasks that have no seal. |
 | Count Missing Seal Due Soon | `sprk_countsealduesoon` | Whole number from 0 | In this pass: how many periods due within 30 days among the Tasks whose seal is missing. |
 | Count Missing Seal No Period | `sprk_countsealnoperiod` | Whole number from 0 | In this pass: how many Tasks whose seal is missing and whose period is not known. |
+| Count Finding Tasks Made | `sprk_countfindingmade` | Whole number from 0 | In this pass: how many finding Tasks were made. |
+| Count Finding Tasks Reopened | `sprk_countfindingreopened` | Whole number from 0 | In this pass: how many finding Tasks were opened again. |
+| Count Finding Tasks Closed | `sprk_countfindingclosed` | Whole number from 0 | In this pass: how many finding Tasks were closed because nothing is left. |
+| Count Finding Tasks Not Own | `sprk_countfindingnotown` | Whole number from 0 | In this pass: how many rights have a row at the finding Task's id that is not the check's own Task; nothing was written there. |
+| Count Finding Tasks Without Owner | `sprk_countfindingnoowner` | Whole number from 0 | In this pass: how many finding Tasks were not made because no owner was given. |
+| Count Finding Tasks Not Done | `sprk_countfindingnotdone` | Whole number from 0 | In this pass: how many rights whose finding Task could not be brought up to date; the next pass tries again. |
+| Count Finding Lines Quiet | `sprk_countlinesquiet` | Whole number from 0 | In this pass: how many finding lines are quiet after a cancel. |
+| Count Assignees None | `sprk_countassigneenone` | Whole number from 0 | In this pass: how many finding Tasks have nobody they could be assigned to. |
+| Count Assignees Refused | `sprk_countassigneerefused` | Whole number from 0 | In this pass: how many finding Tasks were not assigned after a definite answer about the person. |
+| Count Assignees Not Answered | `sprk_countassigneenotanswered` | Whole number from 0 | In this pass: for how many finding Tasks it could not be found out who they are assigned to; the next pass asks again. |
 | Missing Seal Earliest Due | `sprk_sealearliestdue` | Date only | The earliest due date among the periods whose Task has no seal. |
 | Seal Check | `sprk_sealcheck` | Choice (local) | Whether every seal the pass asked for could be checked. Not checked: the start of sealing could not be read. Not checked 100000000, Checked 100000001. |
 | Missing Seal Alert | `sprk_sealalert` | Choice (local) | Whether the alert about Tasks with no seal is open. Not raised 100000000, Raised 100000001. |

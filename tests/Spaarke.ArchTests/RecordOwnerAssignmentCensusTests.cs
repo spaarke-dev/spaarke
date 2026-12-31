@@ -252,6 +252,11 @@ public partial class RecordOwnerAssignmentCensusTests
             + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
             + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
             + "and nothing is written. No requester is named, so no creator person is stamped."),
+        new CensusEntry("RenewalFindingTasks.cs", "sprk_event", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 405m: the fixed-body, app-only create of the one Task that lists what to check about a right's renewals (no "
+            + "principal; its one caller is the daily renewal check, RenewalFindingTaskGuardTests). The Task is the right's child "
+            + "(RecordOwnershipContext.ForChild over sprk_regardingipright), so it is owned as the engine's other Tasks of the right are; any answer "
+            + "that is not Owned makes nothing. No requester is named, so no creator person is stamped."),
         new CensusEntry("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, Disposition.Routed,
             "spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions 2026-12-17): THE app-only writer of the rules engine's "
             + "renewal period row (createdonbehalfby null; no principal; its callers pinned empty until rules task 405, "

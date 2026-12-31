@@ -258,6 +258,23 @@ public sealed class Issue3933_EventStateOneOwnerTests : IClassFixture<ExternalTo
     }
 
     [Fact]
+    public void Owner_AnEventOpenedAgain_IsOpen_WithNoCompletionDate_AndTheNewDueDate()
+    {
+        var body = new Dictionary<string, object?>();
+        EventStateColumns.AddOpenedAgain(body, new DateOnly(2026, 12, 9), new DateTimeOffset(2026, 12, 9, 10, 0, 5, TimeSpan.FromHours(-5)));
+
+        body.Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            [EventStateColumns.StatusCode] = EventStatusCode.Open,
+            [EventStateColumns.StateCode] = EventStatusCode.StateActive,
+            [EventStateColumns.CompletedDate] = null,
+            [EventStateColumns.DueDate] = "2026-12-09",
+            [EventStateColumns.RescheduledDate] = "2026-12-09T15:00:05Z",
+            [EventStateColumns.RescheduledByBind] = null,
+        });
+    }
+
+    [Fact]
     public void Owner_ClearingTheDueDate_StillStampsTheReschedule_AndAnEmptyContactIsLeftOut()
     {
         var body = new Dictionary<string, object?>();

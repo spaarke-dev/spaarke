@@ -197,6 +197,10 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.ActionsOf"] = "a query's filter; the ids of its Actions lead to runs, which are judged by the run's own trust, and RenewalCheckReader.PageActionsAsync asks the check about every row of a page before it counts as a completion Action",
         [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.WithoutClaimAsync"] = "names a reason only: a claim row the check refused is said to be there and not verified; ClaimsIn asked the check about every row before",
         [Rules + "Sweeps.RenewalCheck.RenewalCheckReader.HoldersAsync"] = "a query's filter by the period's own key; WithoutActionAsync asks the check about every row it answers",
+        [Rules + "Sweeps.RenewalCheck.Findings.RenewalFindingTasks.RightTask.NoTaskAsync"] = "writes: the body of a new row, which is no engine row and has no seal (task 405m)",
+        [Rules + "Sweeps.RenewalCheck.Findings.RenewalFindingTasks.RightTask.AfterCreateAsync"] = "names the column the after-create step is about (task 405m); RightTask.TaskOf asked who made the row, and of which right it is, before",
+        ["Sprk.Bff.Api.Services.Workspace.TodoGenerationService.QueryAssignedTasksAsync"] =
+            "a query's filter, narrows only (task 405m): leaves out the events that hold the mark of the renewal check's own Task, which is no engine row; such an event gets no To Do",
         [Rules + "Sweeps.Miss.MissNotifier.NotifyAsync"] = "the sweep's row, which MissDecision.Decide verified; the key is a notice's text",
         [Rules + "Evaluation.ActionPlanEvaluator.EvaluateAsync"] = "after TrustedRightOfAsync, which checks the same row",
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",

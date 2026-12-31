@@ -1,6 +1,7 @@
 using NodaTime;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Timeline;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 
@@ -35,5 +36,8 @@ internal sealed record RenewalSlotPlan(ExpectedRenewalResult Expected, string? F
 /// <param name="Slots">One answer for each slot; never empty when <paramref name="State"/> is Planned, and empty otherwise.</param>
 internal sealed record RenewalRightPlan(RenewalRightPlanState State, FactSnapshot? Facts, IReadOnlyList<RenewalSlotPlan> Slots)
 {
+    /// <summary>What the rules were asked with; null when they were not.</summary>
+    public ProjectionContext? AskedWith { get; init; }
+
     internal static RenewalRightPlan NotAsked(RenewalRightPlanState state) => new(state, null, []);
 }

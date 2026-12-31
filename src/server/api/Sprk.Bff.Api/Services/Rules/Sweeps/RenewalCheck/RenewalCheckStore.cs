@@ -164,6 +164,44 @@ internal sealed class RenewalCheckStore
         return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Keeps what the check knows of the right's finding Task and of its lines (task 405m), in one transaction. A stored line that is not in <paramref name="lines"/> keeps its row,
+    /// with no state and no dates. The numbers of the notices are left as they are.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Two lines are the same line (<see cref="SameFindingTwiceCode"/>); nothing was written.</exception>
+    internal async Task<RenewalWriteResult> RecordFindingTaskAsync(
+        Guid rightId, RenewalFindingTaskRow task, IReadOnlyCollection<RenewalFindingLineRow> lines, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var wanted = new WantedRows();
+        var row = wanted.Add(RenewalCheckRowKind.FindingTask, RightKey(rightId));
+        (row[Column.FindingTaskId], row[Column.FindingGeneration], row[Column.CheckState]) = (task.TaskId, task.Generation, task.State);
+        (row[Column.Fingerprint], row[Column.FindingAssignee], row[Column.FindingAsked]) = (task.TextHash, task.Assigned, task.Asked);
+
+        foreach (var line in lines)
+        {
+            var kept = wanted.Add(RenewalCheckRowKind.FindingLine, RightKey(rightId, (Column.Period, line.Period), (Column.Member, line.Member)));
+            kept[Column.CheckState] = line.IsQuiet ? RenewalFindingTaskStates.LineQuiet : RenewalFindingTaskStates.LineShown;
+            (kept[Column.DueDate], kept[Column.QuietUntil]) = (line.ShownDate, line.QuietUntil);
+        }
+
+        foreach (var gone in read.OfRight(rightId, RenewalCheckRowKind.FindingLine).Where(r => !wanted.Has(r.Id)).ToList())
+        {
+            var kept = wanted.AddStored(gone);
+            (kept[Column.CheckState], kept[Column.DueDate], kept[Column.QuietUntil]) = (null, null, null);
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+
+        static Dictionary<string, object?> RightKey(Guid right, params (string Column, object? Value)[] more)
+        {
+            var values = new Dictionary<string, object?>(StringComparer.Ordinal) { [Column.RightId] = Column.ValueOf(Column.RightId, right) };
+            foreach (var (column, value) in more)
+                values[column] = Column.ValueOf(column, value);
+            return values;
+        }
+    }
+
     /// <summary>The rights that could not be checked when the pass that started at <paramref name="passStartedOn"/> asked last, by the rows this application wrote.</summary>
     internal async Task<IReadOnlyList<RenewalNotChecked>> ReadNotCheckedAsync(DateTimeOffset passStartedOn, RenewalIdentityAnswer identity, CancellationToken ct)
     {
@@ -421,6 +459,16 @@ internal sealed class RenewalCheckStore
             HasNoSeal = Column.CountIn(row, Column.CountNoSeal),
             MissingSealDueSoon = Column.CountIn(row, Column.CountSealDueSoon),
             MissingSealNoPeriod = Column.CountIn(row, Column.CountSealNoPeriod),
+            FindingTasksMade = Column.CountIn(row, Column.CountFindingMade),
+            FindingTasksReopened = Column.CountIn(row, Column.CountFindingReopened),
+            FindingTasksClosed = Column.CountIn(row, Column.CountFindingClosed),
+            FindingTasksNotOwn = Column.CountIn(row, Column.CountFindingNotOwn),
+            FindingTasksWithoutOwner = Column.CountIn(row, Column.CountFindingNoOwner),
+            FindingTasksNotDone = Column.CountIn(row, Column.CountFindingNotDone),
+            FindingLinesQuiet = Column.CountIn(row, Column.CountLinesQuiet),
+            FindingAssigneesNone = Column.CountIn(row, Column.CountAssigneeNone),
+            FindingAssigneesRefused = Column.CountIn(row, Column.CountAssigneeRefused),
+            FindingAssigneesNotAnswered = Column.CountIn(row, Column.CountAssigneeNotAnswered),
         },
         SealChecked = IsYes(row, Column.SealCheck),
         MissingSealAlertRaised = IsYes(row, Column.SealAlert),
@@ -452,6 +500,16 @@ internal sealed class RenewalCheckStore
         (Column.CountNoSeal, counts.HasNoSeal),
         (Column.CountSealDueSoon, counts.MissingSealDueSoon),
         (Column.CountSealNoPeriod, counts.MissingSealNoPeriod),
+        (Column.CountFindingMade, counts.FindingTasksMade),
+        (Column.CountFindingReopened, counts.FindingTasksReopened),
+        (Column.CountFindingClosed, counts.FindingTasksClosed),
+        (Column.CountFindingNotOwn, counts.FindingTasksNotOwn),
+        (Column.CountFindingNoOwner, counts.FindingTasksWithoutOwner),
+        (Column.CountFindingNotDone, counts.FindingTasksNotDone),
+        (Column.CountLinesQuiet, counts.FindingLinesQuiet),
+        (Column.CountAssigneeNone, counts.FindingAssigneesNone),
+        (Column.CountAssigneeRefused, counts.FindingAssigneesRefused),
+        (Column.CountAssigneeNotAnswered, counts.FindingAssigneesNotAnswered),
     ];
 
     private static bool IsYes(Entity row, string column) => row.GetAttributeValue<OptionSetValue>(column)?.Value == (int)RenewalYesNo.Yes;
