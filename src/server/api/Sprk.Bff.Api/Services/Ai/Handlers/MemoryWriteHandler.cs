@@ -54,14 +54,15 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// is deferred.
 /// </para>
 /// <para>
-/// <b>Two scopes (task 050)</b>: <c>scope = record</c> keys the item generically to
-/// <c>(subjectType, subjectId)</c> = <c>(entityType, entityId)</c> — defaulting to the record in the
-/// current workspace context (<c>subjectType = "matter"</c>, <c>subjectId</c> = host
-/// <see cref="ChatInvocationContext.MatterId"/>) when the LLM omits them; <c>scope = user</c> keys to
+/// <b>Two scopes (task 050)</b>: <c>scope = record</c> keys the item to the record of the STORED chat (its
+/// <c>HostContext</c>), never to one that the arguments name: arguments that name another record store nothing. Every
+/// write asks, as the person, for the right that a pin on that record needs
+/// (<see cref="PinnedMemoryEndpoints.PinMatterOperation"/>). <c>scope = user</c> keys to
 /// the authenticated principal's <see cref="ChatInvocationContext.UserId"/> (Dataverse
 /// <c>systemuserid</c>) — NEVER an LLM-supplied value. Persistence goes through the generalized
 /// <see cref="IMemoryItemStore"/> (store-before-render; upsert-by-(Type,Key)-per-subject supersession
 /// so a repeated capture for the same key UPDATES the fact rather than accumulating duplicates).
+/// In both scopes the text goes through <see cref="SavedTextCheck"/> first; only a passed text is stored.
 /// </para>
 /// <para>
 /// <b>ADR compliance</b>: ADR-010 (auto-discovered via assembly scan; ZERO manual DI line);
@@ -185,14 +186,14 @@ public sealed class MemoryWriteHandler : IToolHandler
                 Required: true),
             new ToolParameterDefinition(
                 "subjectType",
-                "Record scope only: the entity TYPE (e.g. 'matter', 'project'). Omit to default to the record " +
-                "in the current workspace context. Ignored for user scope.",
+                "Record scope only: omit it. The fact is stored on the record this conversation is about; " +
+                "another entity type stores nothing. Ignored for user scope.",
                 ToolParameterType.String,
                 Required: false),
             new ToolParameterDefinition(
                 "subjectId",
-                "Record scope only: the entity ID. Omit to default to the record in the current workspace context. " +
-                "Never invent an id — omit it to use the record in context. Ignored for user scope.",
+                "Record scope only: omit it. The fact is stored on the record this conversation is about; " +
+                "the id of another record stores nothing. Ignored for user scope.",
                 ToolParameterType.String,
                 Required: false),
             new ToolParameterDefinition(

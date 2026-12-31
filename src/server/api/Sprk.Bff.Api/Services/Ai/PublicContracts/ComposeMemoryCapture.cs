@@ -26,6 +26,7 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <see cref="ComposeMemoryCaptureOutcome.Failed(string)"/> — never thrown — so a caller's Save is never
 /// blocked or failed by memory capture.
 /// </para>
+/// <para><b>Text:</b> only insights whose text <see cref="SavedTextCheck"/> passed are stored; the others are left out.</para>
 /// <para><b>Lifetime:</b> Scoped — registered alongside <see cref="IMemoryItemStore"/> in
 /// <c>AiPersistenceModule</c> (NOT behind the compound-AI gate).</para>
 /// </remarks>
