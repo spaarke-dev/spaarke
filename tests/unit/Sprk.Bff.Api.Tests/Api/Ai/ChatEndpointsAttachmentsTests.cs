@@ -56,13 +56,6 @@ public class ChatEndpointsAttachmentsTests
         ?? throw new MissingMethodException(
             nameof(ChatEndpoints), "ValidateAttachments");
 
-    private static readonly MethodInfo ComposeMessageMethod =
-        typeof(ChatEndpoints).GetMethod(
-            "ComposeMessageWithAttachments",
-            BindingFlags.NonPublic | BindingFlags.Static)
-        ?? throw new MissingMethodException(
-            nameof(ChatEndpoints), "ComposeMessageWithAttachments");
-
     /// <summary>Invokes ValidateAttachments and returns the boxed (int, object)? tuple.</summary>
     private static object? InvokeValidate(IReadOnlyList<ChatMessageAttachment>? attachments)
     {
@@ -74,7 +67,7 @@ public class ChatEndpointsAttachmentsTests
         string message,
         IReadOnlyList<ChatMessageAttachment>? attachments)
     {
-        return (string)ComposeMessageMethod.Invoke(null, [message, attachments])!;
+        return ChatEndpoints.ComposeMessageWithAttachments(message, attachments);
     }
 
     /// <summary>
