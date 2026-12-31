@@ -428,6 +428,102 @@ public partial class IpKeyFieldChangeTests
         json.Should().Contain("sprk_applicationnumber").And.NotContain(IpKeyChangePerson.Column).And.NotContainEquivalentOf("sprk_parentrightid").And.NotContainEquivalentOf("sprk_filingtypeid");
     }
 
+    // ── A value Dataverse does not accept ───────────────────────────────────────────────────────────────────────────────
+
+    private const int PicklistValueOutOfRange = unchecked((int)0x8004431A);
+    private const long UnknownOption = 100000099;
+
+    /// <summary>The application's transaction fails as Dataverse's client reports it: at the request <paramref name="at"/> picks, or naming none.</summary>
+    private List<IReadOnlyList<OrganizationRequest>> RefuseTheWrite(int code, Func<IReadOnlyList<OrganizationRequest>, int?> at)
+    {
+        var sent = new List<IReadOnlyList<OrganizationRequest>>();
+        _appOnly.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+            {
+                sent.Add(requests);
+                var fault = at(requests) is { } index
+                    ? new ExecuteTransactionFault { ErrorCode = code, FaultedRequestIndex = index }
+                    : new OrganizationServiceFault { ErrorCode = code };
+                return Task.FromException(Spaarke.Dataverse.DataverseServiceClientImpl.MapTransactionFailure(
+                    requests, new System.ServiceModel.FaultException<OrganizationServiceFault>(fault, "scripted")));
+            });
+        return sent;
+    }
+
+    private static int IndexOf(IReadOnlyList<OrganizationRequest> requests, Func<OrganizationRequest, bool> which) =>
+        requests.ToList().FindIndex(r => which(r));
+
+    private static int? TheRightsRow(IReadOnlyList<OrganizationRequest> requests) =>
+        IndexOf(requests, r => r is UpdateRequest u && u.Target.Id == RightId);
+
+    /// <summary>The answer the person's own write gives for the same value: 400 with Dataverse's code. The log names the code and never the value.</summary>
+    [Theory]
+    [InlineData("parent", "sprk_entitysize", 0x8004431Au)]
+    [InlineData("type", "sprk_entitysize", 0x8004431Au)]
+    [InlineData("parent", "sprk_register", 0x80044331u)]
+    [InlineData("parent", "sprk_register", 0x80073001u)]
+    public async Task ApplicationWrite_AValueOfTheRightThatIsNotAccepted_Is400_WithDataversesCode(string with, string column, uint code)
+    {
+        PhaseWorld(onPhase: with == "parent", PctOne, "2023-06-01");
+        const string tooLong = "REGISTER-VALUE-THAT-DATAVERSE-FINDS-TOO-LONG";
+        object value = column == "sprk_register" ? tooLong : UnknownOption;
+        var sent = RefuseTheWrite(unchecked((int)code), TheRightsRow);
+
+        var result = await Move(Body(with == "parent" ? Parent(PctTwo) : Type(PhaseType), (column, value)), AnyParentMove());
+
+        Problem(result, StatusCodes.Status400BadRequest, $"0x{code:X8}").ProblemDetails.Detail
+            .Should().Be("Dataverse refused the change as written, so nothing was changed.");
+        sent.Should().ContainSingle().Which.OfType<UpdateRequest>().Single(u => u.Target.Id == RightId).Target.Attributes.Keys.Should().Contain(column);
+        NothingSaved();
+        _moveLog.Messages.Should().Contain(m => m.Contains($"0x{code:X8}", StringComparison.Ordinal));
+        _moveLog.Messages.Should().NotContain(m => m.Contains(tooLong, StringComparison.Ordinal) || m.Contains($"{UnknownOption}", StringComparison.Ordinal));
+    }
+
+    /// <summary>A family is changed on its own, so no option goes with it: the same refusal of the right's row, inside the reparent.</summary>
+    [Fact]
+    public async Task ApplicationWrite_OfAnotherFamily_WhoseRightsRowIsNotAccepted_Is400_WithDataversesCode()
+    {
+        var sent = RefuseTheWrite(PicklistValueOutOfRange, TheRightsRow);
+
+        Problem(await Move(Body(("sprk_familyid", OtherFamily.ToString("D"))), AnyParentMove()), StatusCodes.Status400BadRequest, "0x8004431A");
+
+        sent.Should().ContainSingle();
+        NothingSaved();
+    }
+
+    [Theory]
+    [InlineData("another code", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("the change request row", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("the Action", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("the family the right leaves", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("a fault that names no request", StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)]
+    public async Task ApplicationWrite_AnyOtherRefusal_IsNotAnsweredAsAValueNotAccepted(string what, int status, string code)
+    {
+        var body = Body(Parent(PctTwo));
+        if (what == "the Action")
+            ValidationWithItsAction();
+        else if (what == "the family the right leaves")
+            body = Body(("sprk_familyid", OtherFamily.ToString("D")));
+        else
+            PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        int? named = -1;
+        var sent = RefuseTheWrite(what == "another code" ? unchecked((int)0x80040265) : PicklistValueOutOfRange, requests => what switch
+        {
+            "another code" => named = TheRightsRow(requests),
+            "the change request row" => named = IndexOf(requests, r => r is CreateRequest),
+            "the Action" => named = IndexOf(requests, r => r is UpdateRequest u && u.Target.LogicalName == "sprk_event"),
+            "the family the right leaves" => named = IndexOf(requests, r => r is UpdateRequest u && u.Target.LogicalName == "sprk_ipfamily"),
+            _ => null,
+        });
+
+        Problem(await Move(body, AnyParentMove()), status, code);
+
+        sent.Should().ContainSingle();
+        if (what != "a fault that names no request")
+            named.Should().BeGreaterThanOrEqualTo(0, "the refusal names a request the transaction holds");
+        NothingSaved();
+    }
+
     private void Denied(IResult result)
     {
         Problem(result, StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode).ProblemDetails.Detail.Should().Be(NoPermissionText);
