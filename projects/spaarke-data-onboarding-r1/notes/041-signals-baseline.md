@@ -97,6 +97,9 @@ Agreed with the rules owner; needed before 045 runs a batch whose policy tests s
 - **Reads per hit.** The core record and the owner are derived for every hit, live or not, and again for each Signal written: a few reads each. The record type of a core table is read once per evaluation, no longer per hit; the write still reads it.
 - A date is compared by its stored UTC day; the import compares the day the source shows. A row on the cutoff day can differ.
 - A column the BFF cannot read counts as empty.
+- A rule with one clause held by an old live row and another held only by the cleared record counts as live.
+- A subject the rule cannot judge for want of an input is neither baselined nor counted. It can raise when the input arrives.
+- The Dataverse client can repeat a create by itself. The pass then meets its own Signal, does not count it and stops as failed; the next call goes on. The sum of `Baselined` can be too low by it.
 
 ### Component justification (CLAUDE.md section 11)
 

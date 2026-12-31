@@ -789,7 +789,8 @@ public sealed partial class SignalWriter
                     // visible, not swallowed as an unrelated raw exception.
                     throw new SignalWriterEscalationException(
                         $"Signal {signalId:D} was created but its owner could not be read back to verify.",
-                        OntologyWriterFailureReason.OwnerReadBackFailed, readEx) { RowWritten = true };
+                        OntologyWriterFailureReason.OwnerReadBackFailed, readEx)
+                    { RowWritten = true };
                 }
 
                 EnsureOwnershipMatches(verifyRow, owner, core.Entity is null, signalId, rowWritten: true);
@@ -1878,7 +1879,8 @@ public sealed partial class SignalWriter
                     $"Signal {signalId:D}'s owningteam ({(actualTeamId is { } id ? id.ToString("D") : "null")}) is not " +
                     $"the Secure Record Owners team ({teamId:D}) the ownership resolver chose. Refusing to leave a secure " +
                     "record's Signal with another owner (D-33).",
-                    OntologyWriterFailureReason.SecureOwnerMismatch) { RowWritten = rowWritten };
+                    OntologyWriterFailureReason.SecureOwnerMismatch)
+                { RowWritten = rowWritten };
             }
 
             return;
@@ -1890,7 +1892,8 @@ public sealed partial class SignalWriter
             throw new SignalWriterEscalationException(
                 $"Signal {signalId:D}'s ownerid ({(actualOwner is null ? "null" : $"{actualOwner.LogicalName} {actualOwner.Id:D}")}) is " +
                 $"not the team ({teamId:D}) the ownership resolver chose. Refusing to leave a Signal with another owner (D-130).",
-                noCore ? OntologyWriterFailureReason.NoCoreOwnerMismatch : OntologyWriterFailureReason.OwnerMismatch) { RowWritten = rowWritten };
+                noCore ? OntologyWriterFailureReason.NoCoreOwnerMismatch : OntologyWriterFailureReason.OwnerMismatch)
+            { RowWritten = rowWritten };
         }
     }
 
