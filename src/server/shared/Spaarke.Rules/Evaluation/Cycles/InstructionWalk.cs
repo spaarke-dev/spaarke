@@ -35,7 +35,7 @@ public static class InstructionWalk
         "An instruction from a related record was not applied to this period, because the years may be counted differently there. If nobody has decided yet, please decide for this period.";
 
     // How the fact document says that a right has no level: a first level with these two codes and no from-period.
-    private const string DefaultSource = "DEFAULT";
+    internal const string DefaultSource = "DEFAULT";
 
     /// <summary>
     /// Whether a level that holds an instruction ends the walk, for every period. Asked for each level the walk reaches, before the level is used

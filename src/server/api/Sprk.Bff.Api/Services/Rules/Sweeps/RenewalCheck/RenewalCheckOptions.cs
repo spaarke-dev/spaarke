@@ -12,7 +12,7 @@ internal enum RenewalCheckMode
     /// <summary>Compares and records; writes only <c>sprk_renewalcheck</c>.</summary>
     ReportOnly = 100000001,
 
-    /// <summary>Also raises what it finds (tasks 405m and 405o). Until they land it is <see cref="ReportOnly"/>.</summary>
+    /// <summary>With <c>Rules:IpRenewals:Enabled</c> it also keeps one Task for each right that lists what to check (task 405m). Without it, <see cref="ReportOnly"/>.</summary>
     Raise = 100000002,
 }
 

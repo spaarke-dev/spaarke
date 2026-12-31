@@ -54,6 +54,9 @@ public class RenewalTaskCloseGuardCensusTests
             null),
         ("CommunicationCreateTaskApplyService.StatusMappings", "Sets the status of the Task this service has just created, never of an engine Task.", null),
         ("EngineEventCreator.AddClosed", "Create only: the columns of a new row the engine creates closed, a do-not-pay record (task 405c).", null),
+        ("RenewalFindingTasks.NoTaskAsync", "Create only: the open status of the renewal check's own new Task (task 405m).", null),
+        ("RenewalFindingTasks.WithTaskAsync", "Completes the renewal check's own Task only, known by its computed id, its mark, its creator and its right "
+            + "(task 405m); it is no renewal Task and no notice, and has no source Action.", null),
         ("RecordCreationService.CreateAsync", "Create only: the row is new, and a renewal Task is raised by the engine.", null),
         ("InvoiceFamilyCoreRecordGuard.UpdateExistingAsync", NotAnEvent + "an invoice, its lines or its documents.", null),
         ("InvoiceFamilyLockedWrite.PatchAsCallerAsync", NotAnEvent + "an invoice or a record of its family.", null),

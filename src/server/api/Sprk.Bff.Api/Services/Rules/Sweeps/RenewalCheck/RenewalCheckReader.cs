@@ -233,6 +233,7 @@ internal sealed partial class RenewalCheckReader
                 RightId = rightId,
                 Closed = facts.TryGet(LifecycleFact, out var lifecycle) && string.Equals(lifecycle.Text, ClosedLifecycle, StringComparison.Ordinal),
                 Slots = planned,
+                AskedWith = plan.AskedWith,
                 Tasks = tasks,
                 Rows = [.. rows.AtPeriods.Select(r => new RenewalRowState
                 {

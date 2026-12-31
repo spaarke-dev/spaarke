@@ -130,6 +130,8 @@ public sealed class EventStateWriteOwnerGuardTests
                     (8, Create + " (task 500b: a docket candidate's key, id, channel, band, state, payload and finished marker (No), and the seal, through RecordCreationService's intake route)."),
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] =
                     (4, "Task 500b: the one update of a docket candidate's row: its payload, state and band, and the finished marker (Yes) with a finished payload, on the row version that was read. The row has no rule stamp, so EngineEventWriter does not write it."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/Findings/RenewalFindingTasks.cs"] =
+                    (1, Create + " (task 405m: the mark by which the renewal check knows its own Task, in the closure group; the Task is no engine row and has no other stamp; the mark is written once)."),
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/FieldProvenance.cs"] =
                     (1, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h)."),
             }),
