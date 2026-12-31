@@ -4178,3 +4178,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5109 landed 4c684a49f8, same tree. Dev build 125 = 4c684a49f893cc7116a040f2ad21e91d481561bf agreed (server only, stop-first; way back 124 alone, nothing to count).
 - 2026-12-31: PR 5108 (uploaded files are checked once) AGREED at b699c2734c50d1d560417d1f9830c4cbcfeb19b7; the time limit of a request decides which checks start, a started one is finished.
 - 2026-12-31: Copilot requests on dev: both tries by intake as designed; first full runs of both secure-child jobs after the start succeeded (14:25Z, 14:27Z). Not tried: the card inside Copilot, a person without rights, the stored file.
+- 2026-12-31: PR 5110 landed dd1cab9220 and PR 5113 (guard for AI tools that take a table name) landed 540cdf8991, both the same tree as agreed. A tool that hands a table name on to another service comes to uac-r2.
+- 2026-12-31: 414c c2c: ids of parties and approvers on an ordinary row may stay in the document, ids only; a guard for every writer of the family's earliest priority date.
