@@ -65,3 +65,9 @@ Dev candidate 77 (95f9c76302) carries consolidation-r1's #4074 (typed run argume
 
 ## Build 117 (1e85f4a259), 2026-12-30: check of #5015
 Copilot Chat, the owner's account. Portfolio: answers. Matter finance on MCP-R2-049-TEST: answers, no alerts. Email card: opens with subject, body and matter; Send disabled without a recipient. Nothing was sent, so the "filed" and "not fully saved" messages were not seen live (tests cover both).
+
+## Build 121 (b9906fcb8a), 2026-12-31: check of #5051 (PR #5074)
+Copilot Chat, the owner's account, matter MCP-R2-049-TEST. **PASS.**
+- **One document:** "Document Summary" (`47686eb1-9916-f111-8343-7c1e520aa4df`) on Brightwater Mutual NDA WP3.docx, run `05702ada-8fdc-4004-956d-8d9ca8b39eac`. The start answered in 6.5 s; the run ended at 06:16:54Z, about 12 s after it started. The run widget showed Completed with a summary of the NDA's own text. Results: 1 section, 3,103 bytes. App Insights shows no error.
+- **Two documents in one call:** refused with `playbook.single-document-required`; nothing started. Copilot repeated the message, which says to start one run for each document.
+- **Observations:** Copilot's text answer came before the run ended and said "Running"; the widget updated by itself. No consent prompt was seen before either call, unlike 2026-12-10; why is not established.
