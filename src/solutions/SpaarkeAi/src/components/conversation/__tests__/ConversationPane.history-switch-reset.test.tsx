@@ -11,6 +11,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
+import { ComposeActionBridgeProvider, useComposeActionBridge } from '@spaarke/compose-components';
 import type { ISprkChatProps, IChatMessage, AttachmentChip } from '@spaarke/ui-components';
 import type { RunDocumentUploadedEventOptions } from '../DocumentUploadedEventStream';
 
@@ -103,8 +104,7 @@ jest.mock('@spaarke/ai-widgets', () => {
       );
       return {
       isAuthenticated: true,
-      authenticatedFetch: (...args: unknown[]) =>
-        (authenticatedFetchMock as (...a: unknown[]) => unknown)(...args),
+      authenticatedFetch: authenticatedFetchMock, // one identity: effects depend on it
       getAccessToken: jest.fn(async () => 'token'),
       bffBaseUrl: 'https://test-bff.example.com',
       tenantId: 'test-tenant',
@@ -141,17 +141,27 @@ jest.mock('../../shell/ThreePaneShell', () => ({
 
 // Import AFTER the mocks.
 import { ConversationPane } from '../ConversationPane';
+import { FINISHED_IN_ANOTHER_CHAT_MESSAGE } from '../useConsumerChips';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+const bridgeRef: { current: ReturnType<typeof useComposeActionBridge> | null } = { current: null };
+function BridgeProbe(): null {
+  bridgeRef.current = useComposeActionBridge();
+  return null;
+}
 
 function renderPane(): { bus: PaneEventBus } {
   const bus = new PaneEventBus();
   render(
     <FluentProvider theme={webLightTheme}>
       <PaneEventBusProvider bus={bus}>
-        <ConversationPane />
+        <ComposeActionBridgeProvider>
+          <ConversationPane />
+          <BridgeProbe />
+        </ComposeActionBridgeProvider>
       </PaneEventBusProvider>
     </FluentProvider>
   );
@@ -248,6 +258,32 @@ async function openChat(bus: PaneEventBus, sessionId: string): Promise<void> {
   });
 }
 
+/** The next `/documents` answer waits until the returned function is called. */
+function holdDocumentUpload(): () => Promise<void> {
+  let answer: (value: unknown) => void = () => undefined;
+  authenticatedFetchMock.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+  return () =>
+    act(async () => {
+      answer({ ok: true, status: 202, json: async () => ({ documentId: 'doc-held', status: 'ready' }) });
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+    });
+}
+
+async function registerInCompose(fileName: string): Promise<void> {
+  await act(async () => {
+    void bridgeRef.current!.registerActiveDocument({ docxBytes: new ArrayBuffer(8), fileName });
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  });
+}
+
+const documentUploads = (sessionId: string): unknown[] =>
+  authenticatedFetchMock.mock.calls.filter((c) => String(c[0]).includes(`${sessionId}/documents`));
+
+const activeDocuments = (): unknown[] =>
+  authenticatedFetchMock.mock.calls
+    .filter((c) => String(c[0]).includes('/compose/active-document'))
+    .map((c) => JSON.parse((c[1] as RequestInit).body as string));
+
 /** Chat A with one uploaded file and its suggestion on screen. */
 async function chatAWithASuggestion(): Promise<{ bus: PaneEventBus; run: RunDocumentUploadedEventOptions }> {
   const { bus } = renderPane();
@@ -280,12 +316,82 @@ describe('Opening another chat clears the state of the previous one (#5059)', ()
     const { bus, run } = await chatAWithASuggestion();
     await openChat(bus, SESSION_B);
 
-    await act(async () => run.handlers.onChips?.(CHIPS_A));
+    const messagesBefore = injectedMessages.length;
+
+    await act(async () => {
+      run.handlers.onClassification?.({ fileId: 'doc-1', fileName: 'a.txt', docType: 'Contract', confidence: 0.9 } as never);
+      run.handlers.onNotice?.({ message: 'About a.txt' } as never);
+      run.handlers.onError?.('About a.txt');
+      run.handlers.onChips?.(CHIPS_A);
+    });
 
     expect(screen.queryByTestId(CHIP_A)).toBeNull();
+    expect(injectedMessages).toHaveLength(messagesBefore);
   });
 
-  it('does not show the next steps of an action started in the previous chat', async () => {
+  it('keeps a file that was still being sent in the chat it was sent to', async () => {
+    const { bus } = renderPane();
+    const release = holdDocumentUpload();
+    await uploadBatch([{ id: 'chip-a', filename: 'a.txt' }]);
+    await openChat(bus, SESSION_B);
+
+    await release();
+
+    act(() => jest.advanceTimersByTime(31_000));
+    expect(runEventSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not use the previous chat\'s file for a file of the same name', async () => {
+    const { bus } = await chatAWithASuggestion();
+    await openChat(bus, SESSION_B);
+
+    await registerInCompose('a.txt');
+
+    expect(documentUploads(SESSION_B)).toHaveLength(1);
+    expect(activeDocuments()).toEqual([expect.objectContaining({ sessionId: SESSION_B, sessionFileId: 'doc-2' })]);
+  });
+
+  it('does not make a document opened in the previous chat the active one of the chat now open', async () => {
+    const { bus } = renderPane();
+    const release = holdDocumentUpload();
+    await registerInCompose('c.docx');
+    await openChat(bus, SESSION_B);
+
+    await release();
+
+    expect(documentUploads(SESSION_A)).toHaveLength(1);
+    expect(activeDocuments()).toEqual([]);
+    expect(runEventSpy).not.toHaveBeenCalled();
+  });
+
+  it('suggests again for a tab when the user comes back to its chat', async () => {
+    const { bus } = renderPane();
+    const focus = async (): Promise<void> => {
+      await act(async () => {
+        bus.dispatch('workspace', {
+          type: 'active_widget_changed',
+          widgetType: 'document-viewer',
+          widgetContextType: 'document',
+          tabId: 'tab-1',
+          displayName: 'a.txt',
+        } as never);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+    };
+    const suggestCalls = (): number =>
+      authenticatedFetchMock.mock.calls.filter((c) => String(c[0]).includes(`${SESSION_A}/suggest`)).length;
+    await focus();
+    await focus();
+    expect(suggestCalls()).toBe(1);
+
+    await openChat(bus, SESSION_B);
+    await openChat(bus, SESSION_A);
+    await focus();
+
+    expect(suggestCalls()).toBe(2);
+  });
+
+  it('shows neither the result nor the next steps of an action started in the previous chat, and says so', async () => {
     let finish: (value: unknown) => void = () => undefined;
     dispatchConsumerSpy.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)) as never);
     const { bus } = await chatAWithASuggestion();
@@ -293,11 +399,14 @@ describe('Opening another chat clears the state of the previous one (#5059)', ()
     await openChat(bus, SESSION_B);
 
     await act(async () => {
-      finish({ streamId: 's', status: 'complete', chips: [{ bindingId: 'b-next', label: 'Next step' }] });
+      finish({ streamId: 's', status: 'complete', result: 'Text about a.txt', chips: [{ bindingId: 'b-next', label: 'Next step' }] });
       for (let i = 0; i < 5; i++) await Promise.resolve();
     });
 
     expect(screen.queryByTestId('consumer-chip-b-next')).toBeNull();
+    const said = injectedMessages.map((m) => m.content);
+    expect(said).toContain(FINISHED_IN_ANOTHER_CHAT_MESSAGE);
+    expect(said.join()).not.toContain('Text about a.txt');
   });
 
   it('shows the suggestions of the chat that was opened', async () => {

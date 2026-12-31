@@ -210,6 +210,12 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       typedCommand !== null
     );
 
+    // What arrives for a session the user has left is not shown in the one now open.
+    const isStillOpen = (): boolean => getSessionId() === sessionId;
+    const say = (message: IChatMessage): void => {
+      if (isStillOpen()) enqueueAssistantMessage(message);
+    };
+
     setInFlightEvents((n) => n + 1);
     void runDocumentUploadedEvent({
       bffBaseUrl,
@@ -220,36 +226,33 @@ export function useEventBatch(deps: EventBatchDeps): EventBatchMachine {
       handlers: {
         onClassification: (data) => {
           // P1-5: compact, collapsed-by-default classification entry (was a full chat bubble).
-          enqueueAssistantMessage(makeFileStatusMessage(formatClassificationMessage(data), "File classified"));
+          say(makeFileStatusMessage(formatClassificationMessage(data), "File classified"));
           // task 022: forward the raw classification so the host can react to docType
           // (e.g. the "Review an NDA" card) — additive, no behavior change if unset.
-          if (getSessionId() === sessionId) onClassified?.(data);
+          if (isStillOpen()) onClassified?.(data);
         },
         onOutput: (data) => {
-          enqueueAssistantMessage(
-            makeLocalAssistantMessage(formatEventOutputMarkdown(data.payload))
-          );
+          say(makeLocalAssistantMessage(formatEventOutputMarkdown(data.payload)));
         },
         onConfirmation: (data) => {
           if (typeof data.message === "string" && data.message.length > 0) {
-            enqueueAssistantMessage(makeLocalAssistantMessage(data.message));
+            say(makeLocalAssistantMessage(data.message));
           }
         },
         onNotice: (data) => {
-          enqueueAssistantMessage(makeLocalAssistantMessage(formatNoticeMessage(data)));
+          say(makeLocalAssistantMessage(formatNoticeMessage(data)));
         },
-        // Chips for a session the user has left are not shown in the one now open.
         onChips: (raw) => {
-          if (getSessionId() === sessionId) onChips(raw);
+          if (isStillOpen()) onChips(raw);
         },
         onError: (message) => {
           // Server `error` content is the safe message by contract.
-          enqueueAssistantMessage(makeLocalAssistantMessage(message || EVENT_FAILURE_MESSAGE));
+          say(makeLocalAssistantMessage(message || EVENT_FAILURE_MESSAGE));
         },
       },
     })
       .catch(() => {
-        enqueueAssistantMessage(makeLocalAssistantMessage(EVENT_FAILURE_MESSAGE));
+        say(makeLocalAssistantMessage(EVENT_FAILURE_MESSAGE));
       })
       .finally(() => {
         setInFlightEvents((n) => Math.max(0, n - 1));

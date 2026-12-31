@@ -86,6 +86,11 @@ function extractStringSlot(slots: Record<string, unknown> | undefined, key: stri
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** Said in the conversation now open when an action started in another one finishes. */
+export const FINISHED_IN_ANOTHER_CHAT_MESSAGE =
+  "An action you started in another conversation finished after you left it, so its result is not shown here. " +
+  "If you need it, open that conversation and run the action again.";
+
 export interface ConsumerChipsDeps {
   bffBaseUrl: string;
   /** Fresh access-token getter (Auth v2 / ADR-028). */
@@ -295,6 +300,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       onChipDispatched?.(bindingId);
 
       const startedInSessionId = getSessionId();
+      const hasLeftSession = (): boolean => startedInSessionId !== null && getSessionId() !== startedInSessionId;
 
       // ADR-015: structural signal only — never the label/binding values.
       console.log("[ConversationPane] consumer chip dispatched");
@@ -308,6 +314,11 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
         sessionIdOverride: opts?.sessionIdOverride,
       })
         .then((dispatched) => {
+          // The result belongs to the session it was started in: not its text, tab, card or next steps are shown here.
+          if (hasLeftSession()) {
+            enqueueAssistantMessage(makeLocalAssistantMessage(FINISHED_IN_ANOTHER_CHAT_MESSAGE));
+            return;
+          }
           // nda-r1 follow-up: hand the terminal result to the host's advisory-comments bridge so the
           // "Review an NDA" card path (which dispatches through here, not dispatchComposeAction) also
           // materializes flagged clauses as Compose document comments. Safe no-op for non-NDA shapes.
@@ -434,8 +445,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
               ...(getAppendedLocalChips?.() ?? []),
             ];
           }
-          // Next steps for a session the user has left are not shown in the one now open.
-          if (nextChips.length > 0 && getSessionId() === startedInSessionId) {
+          if (nextChips.length > 0) {
             setConsumerChips(nextChips);
           }
 
@@ -473,7 +483,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           }
         })
         .catch((err: unknown) => {
-          inject(makeLocalAssistantMessage(actionFailureText(err)));
+          if (!hasLeftSession()) inject(makeLocalAssistantMessage(actionFailureText(err)));
         })
         .finally(() => {
           setDispatching(false);

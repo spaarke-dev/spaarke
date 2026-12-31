@@ -2172,6 +2172,8 @@ export function ConversationPane(): React.JSX.Element {
                   classified?: boolean;
                 };
                 const id = uploaded?.documentId;
+                // The user has opened another session: the file belongs to the one it was sent to.
+                if (getSessionId() !== capturedSessionId) return undefined;
                 if (id) activeDocUploadCacheRef.current.set(cacheKey, id);
                 if (id && sourceDocumentId) {
                   const earlierId = activeDocFileIdBySourceRef.current.get(sourceDocumentId);
@@ -2186,13 +2188,15 @@ export function ConversationPane(): React.JSX.Element {
                 return id;
               } finally {
                 // Drop the in-flight entry once settled; on failure a later re-register retries fresh.
-                activeDocUploadInFlightRef.current.delete(cacheKey);
+                if (activeDocUploadInFlightRef.current.get(cacheKey) === uploadPromise) {
+                  activeDocUploadInFlightRef.current.delete(cacheKey);
+                }
               }
             })();
             activeDocUploadInFlightRef.current.set(cacheKey, uploadPromise);
           }
           sessionFileId = await uploadPromise;
-          if (!sessionFileId) return;
+          if (!sessionFileId || getSessionId() !== sessionId) return;
 
           // spaarkeai-compose-r2 (manual Browse ingest ceremony): these bytes were not cached, so they were
           // uploaded. Unless the session file is in the ceremony set (announced by this page, or already held
@@ -2259,6 +2263,7 @@ export function ConversationPane(): React.JSX.Element {
             visible: visible ?? true,
           }),
         });
+        if (getSessionId() !== sessionId) return;
         // Wave 4 (end-to-end revise): publish the document session id REACTIVELY so the named-intent
         // revise effect can fire the dispatch the moment the mount establishes the session (the chip
         // path reads the same value at click time). Only a registration carrying a real document
@@ -2326,11 +2331,21 @@ export function ConversationPane(): React.JSX.Element {
     setQuickStartTab("create");
     setQuickStartOpen(true);
   };
+  // `/new-session` mints the session itself, so `onSessionCreated` does not fire for it either.
+  const resetPerSessionStateRef = React.useRef<() => void>(() => undefined);
+  const adoptCommandSession = React.useCallback(
+    (sessionId: string): void => {
+      resetPerSessionStateRef.current();
+      chatSessionIdRef.current = sessionId;
+      setChatSessionId(sessionId);
+    },
+    [setChatSessionId]
+  );
   const commands = useCommandRouting({
     bffBaseUrl,
     authenticatedFetch,
     chatSessionId,
-    setChatSessionId,
+    setChatSessionId: adoptCommandSession,
     entityContext,
     inject: injection.inject,
     openLibraryModal: playbookOptions.handleOpenLibraryModal,
@@ -2693,6 +2708,8 @@ export function ConversationPane(): React.JSX.Element {
       // spaarkeai-compose-r2: the ingest-ceremony guard is session-scoped (keyed by the session's
       // file ids) — a fresh session must re-run the ceremony for its own re-uploaded files.
       composeIngestCeremonyFiredRef.current.clear();
+      // The strip is empty now, so a tab that had its suggestions gets them again on its next focus.
+      suggestedTabIdsRef.current.clear();
       // Wave 4: a fresh session clears any pending revise flow + the document-session back-fill.
       setReviseChipsPending(false);
       setPendingNamedRevise(null);
@@ -2732,6 +2749,7 @@ export function ConversationPane(): React.JSX.Element {
       resetRerunFullAnalysisCard,
     ]
   );
+  resetPerSessionStateRef.current = resetPerSessionState;
 
   const handleSessionCreated = React.useCallback(
     (session: IChatSession) => {
@@ -2800,7 +2818,11 @@ export function ConversationPane(): React.JSX.Element {
     (sessionId: string) => {
       // `onSessionCreated` does not fire for a resumed session, so the previous session's suggestions, file ids and
       // pending cards are cleared here. Compared with the state, not the ref: two callers below set the ref first.
-      if (sessionId !== chatSessionId) resetPerSessionState();
+      if (sessionId !== chatSessionId) {
+        resetPerSessionState();
+        setPendingDraftDocument(null);
+      }
+      chatSessionIdRef.current = sessionId;
       setChatSessionId(sessionId);
       startNewSession();
 
