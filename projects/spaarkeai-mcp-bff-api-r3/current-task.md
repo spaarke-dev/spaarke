@@ -10,9 +10,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Close-out: 039, then 090 (049, 080, 019 DONE). DEV runs build 118 (`8620de2d16`, with PR 5025 and PR 5029) since 2026-12-30 23:24Z. |
-| **Step** | 039: the DEV look on build 118 is under way, results in `notes/deploy-dev-039.md`. 30 MB, 50 MB (413), three windows, briefing, search and email PASS. Branch `task/mcp-r3-closeout-3`, notes only. |
-| **Next Action** | (1) Playbook run window: retry in Copilot Chat. (2) #4961: asked the release coordinator for one run of five small windows to provoke the 429; without it the issue stays open. (3) Tell the coordinator the look has ended, with results (it also wants one ordinary Copilot request and the create window: both seen). (4) Close #4242, set 039 done (POML, TASK-INDEX, drift check). (5) 090, merge origin/master, one PR. |
+| **Task** | 090 wrap-up (039, 049, 080, 019 DONE). DEV runs build 118 with PR 5025 and PR 5029. |
+| **Step** | 090 step 1 of 10. 039 closed 2026-12-31Z, `notes/deploy-dev-039.md`. Branch `task/mcp-r3-closeout-3`, notes only. |
+| **Next Action** | Run the 090 steps in `tasks/090-*.poml` (its mcp-r2 confirmation is already in decisions.md), then one PR. #4242 closed; #4961 open until its 429 case is seen or accepted as test-only (coordinator asked about five windows). #5051 filed for the owners of the playbook run path. `/devops-project-archive` only after the owner confirms. |
 | **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |

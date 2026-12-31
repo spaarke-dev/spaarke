@@ -17,7 +17,7 @@ Deploy history and go: `deploy-dev-019.md`. The create tools first reached DEV w
 | Spike (d), over the route limit | PASS | Build 118, below |
 | Pre-fill time and query | DONE | `prefill-baseline.md` section 11 |
 | Routing | PASS | `routing-eval-final.md`: create 8/8 in both runs, controls 0/12. No skill needed (`decisions.md`) |
-| Existing windows still open | PARTLY | Decisions list seen (#4883). Briefing, search results, playbook run and email were embedded in the build but not looked at |
+| Existing windows still open | PASS | Decisions list earlier (#4883); briefing, search results, email and playbook run on build 118, below |
 | uac-r2 review | DONE | For the build 111 deploy (`deploy-dev-049.md`) and for PR 5025 at `35c4728d8c` |
 
 ## Test records on DEV (this session's own, all named "MCP R3 TEST ...")
@@ -50,7 +50,11 @@ Release coordinator: live 2026-12-30 23:24:00Z, its watch ended 23:54Z and passe
 | 5 files, 49,986,870 bytes | PASS | One `requests` row, 413 in 32 ms at 00:06:36Z, no tool line. What Cowork shows: `host-file-spikes.md` (d) |
 | Three create windows at once, one 38 KB file each | PASS | Three creates 1.2-1.3 s, pre-fill 22-23 s, AI values in all three forms. About 45 calls in the minute, so no 429: the failure in #4961 was NOT provoked |
 | Briefing, search results, email window | PASS | Opened in Chat. Copilot answered the first search from its own files and drew its own Outlook card for the first email; the Spaarke window came when the connector was named. The email tool takes a matter only, not a project |
-| Playbook run window | OPEN | First try: Copilot reported "a parameter-validation error"; no `spaarke_run_playbook` call reached the server |
+| Playbook run window | PASS, run fails | Opens in Chat and Cowork. The run itself fails for every playbook with an AI analysis step, because the run never loads the document; older than this project: #5051. In one Chat conversation Copilot also refused twice to call the tool; a new conversation worked |
 | `resources/list` | NOT READ | Needs a caller's token. Each window opened instead, so the host reads the resources |
 
 Browser note: in a background tab the form's Next button did not react; with the tab in front it did (a pane effect, not the form).
+
+Server log for the session (00:00-00:22Z): one 413 (the refused create), no 5xx, one Redis timeout exception (`EXPIRE`, over 5 s) that failed no request.
+
+**Status: 039 is closed** with two gaps, both stated above: `resources/list` was not read on DEV, and #4961's 429 case was not provoked live.
