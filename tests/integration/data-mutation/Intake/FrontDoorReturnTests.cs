@@ -926,6 +926,19 @@ public class FrontDoorReturnTests
     }
 
     [Fact]
+    public async Task CopilotReturnAsync_NothingToReturn_SendsOneBell_OverARepeat_AndReleasesNothing()
+    {
+        var entities = Entities();
+        var door = new CopilotTestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
+
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _bells.Should().ContainSingle().Which.GetAttributeValue<string>("title").Should().Be("Your report was sent to docketing");
+        _transactions.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ReturnAsync_NothingToReturn_TheFrontDoorPostsNoMessage_BecauseNobodyApprovedTheRun()
     {
         (await Door().ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);

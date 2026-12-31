@@ -217,6 +217,14 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 [IntakeRunStore.RunStages] = StagesJson,
             }).ConfigureAwait(false);
             await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, ct).ConfigureAwait(false);
+            if (request.IntakeStage == IntakeRequestStages.NeedsTriage)
+            {
+                // An earlier run's triage item is out of date now: it is judged again (and closes) before this run can raise its own, whose
+                // lines an open item would not take over. Best effort: the nightly pass closes it too.
+                await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, IntakeRunStore.RequestEntity, d.RequestId, d.RequestId, d.Job.CorrelationId, ct)
+                    .ConfigureAwait(false);
+            }
+
             state = await WriteAsync(d, IntakeRunStage.Receive, s => s.MarkCompleted(IntakeRunStage.Receive), ct).ConfigureAwait(false);
         }
 
@@ -1175,7 +1183,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 return "outcome_needs_approval";
             }
 
-            if (result.NothingToReturn && result.ReturnPayload.DocumentRoles.Count > 0)
+            if (result.NothingToReturn && HasDocuments(result))
             {
                 return "nothing_to_return_with_documents";
             }
@@ -1194,10 +1202,16 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
         if (bySubject.Any(x => x.UnplacedItems.Count > 0))
         {
-            return bySubject.Any(x => x.ApprovalRequired || x.ReturnPayload.DocumentRoles.Count > 0) ? "unplaced_items_beside_a_return" : null;
+            return bySubject.Any(x => x.ApprovalRequired || HasDocuments(x)) ? "unplaced_items_beside_a_return"
+                : bySubject.Any(x => x.UnplacedItems.Count == 0 && !x.NothingToReturn) ? "document_without_outcome"
+                : null;
         }
 
         return bySubject.Any(x => x.NothingToReturn) && !bySubject.All(x => x.NothingToReturn) ? "nothing_to_return_not_every_document" : null;
+
+        // Output documents and refused edits are for an attorney and the requester; neither of these endings shows them to anyone.
+        static bool HasDocuments(IntakeHarnessPersistResult x) =>
+            x.ReturnPayload.DocumentRoles.Count > 0 || x.DocumentIdsByRole.Count > 0 || x.OutputDocumentId is not null || x.RefusedEdits.Count > 0;
     }
 
     /// <summary>

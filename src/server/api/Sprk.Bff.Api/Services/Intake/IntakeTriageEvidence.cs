@@ -26,7 +26,7 @@ internal static class IntakeTriageEvidence
     /// (<see cref="IntakeHarnessPersistResult.ResultIdsByKind"/>): "docket-candidate-3".</summary>
     internal const string CandidateKindPrefix = "docket-candidate-";
 
-    /// <summary>The lines of <paramref name="state"/>, in document order; a document with nothing filed and nothing left has none.</summary>
+    /// <summary>The lines of <paramref name="state"/>, one for every submitted document, in order.</summary>
     internal static IReadOnlyList<SignalEvidenceRef> Of(IntakeRunState state)
     {
         ArgumentNullException.ThrowIfNull(state);
@@ -45,17 +45,11 @@ internal static class IntakeTriageEvidence
         var lines = new List<SignalEvidenceRef>();
         for (var subject = 0; subject < Math.Min(counts.Count, documents.Count); subject++)
         {
-            var sent = filed.GetValueOrDefault(subject);
-            if (sent == 0 && counts[subject] == 0)
-            {
-                continue;
-            }
-
             var label = counts.Count > 1 ? $"Submitted document {Text(subject + 1)}" : "Submitted document";
             var items = (outputs.UnplacedItems ?? []).Where(item => (item.Subject ?? 0) == subject).ToList();
             lines.Add(new SignalEvidenceRef("document", $"{IntakeRunStore.DocumentEntity}:{documents[subject]:D}", "Fact")
             {
-                Text = $"{label}: {Describe(sent, counts[subject], items)}",
+                Text = $"{label}: {Describe(filed.GetValueOrDefault(subject), counts[subject], items)}",
             });
         }
 

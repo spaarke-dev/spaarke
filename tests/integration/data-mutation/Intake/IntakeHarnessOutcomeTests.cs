@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -218,6 +219,61 @@ public sealed class IntakeHarnessOutcomeTests
         bed.Triggers.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("triage")]
+    [InlineData("status")]
+    public async Task ADeliveryThatEndedLater_RaisesTheSameTriageAgain_AndFilesNothingAgain(string endedAt)
+    {
+        var bed = Bed(Filed(1, new IntakeUnplacedItem(2, "right-not-found")));
+        var runId = await RunAsync(bed);
+        var failures = 0;
+        bed.Dataverse.RunWriteHook = (_, fields) =>
+        {
+            var last = fields.TryGetValue(IntakeRunStore.RunStatus, out var status) && status is OptionSetValue { Value: (int)ProcessingJobStatus.Completed };
+            var marker = fields.TryGetValue(IntakeRunStore.RunState, out var json) && IntakeRunState.Parse(json as string).Markers.ContainsKey(IntakeRunStore.TriageStagedAfterPersistMarker);
+            return (endedAt == "status" ? last : marker) && failures++ == 0 ? new TimeoutException("Test: the write timed out.") : null;
+        };
+
+        (await DeliverAsync(bed, runId)).Status.Should().Be(JobStatus.Failed);
+        (await DeliverAsync(bed, runId)).Status.Should().Be(JobStatus.Completed);
+
+        bed.Harness.PersistCalls.Should().Be(1);
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        bed.Triggers.Distinct().Should().ContainSingle("a repeat sends the same key");
+        bed.TriggerContexts.Select(lines => lines.Single().Text).Distinct().Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ARunThatWasSortedOnceBeforeItRead_GoesToTriageAgain_ForTheItemsNobodyHasSeen()
+    {
+        var bed = Bed(Filed(1, new IntakeUnplacedItem(2, "right-not-found")));
+        var runId = await RunAsync(bed);
+        (await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, CancellationToken.None))
+            .Should().BeTrue();
+        (await bed.Store.RaiseNeedsTriageAsync(IntakeRunTestBed.RequestId, runId, null, CancellationToken.None)).Should().BeTrue();
+        (await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.InReview, makeCurrentRun: false, "sorted", CancellationToken.None))
+            .Should().BeTrue();
+
+        (await DeliverAsync(bed, runId)).Status.Should().Be(JobStatus.Completed);
+
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        bed.TriggerContexts.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(IntakeRequestStages.NeedsTriage, true)]
+    [InlineData(IntakeRequestStages.Submitted, false)]
+    public async Task ANewRunOfARequestThatWaitedForTriage_HasTheOldItemJudgedAgain(int stage, bool judged)
+    {
+        var bed = new IntakeRunTestBed(intakeStage: stage);
+        var runId = await bed.CreateRunAsync();
+
+        await DeliverAsync(bed, runId);
+
+        bed.Triggers.Count(t => t.Kind == SignalTriggerKind.IntakeNeedsTriage).Should().Be(judged ? 1 : 0);
+        bed.RequestStage().Should().Be(IntakeRequestStages.AwaitingApproval);
+    }
+
     // ── Results that do not fit together ───────────────────────────────────────────────────────────────────────
 
     public static TheoryData<string, IntakeHarnessPersistResult[]> Faults()
@@ -235,6 +291,11 @@ public sealed class IntakeHarnessOutcomeTests
             { "unplaced_item_invalid", [Filed(1, new IntakeUnplacedItem(1, "not-read-whole"), new IntakeUnplacedItem(2, "no-office-date"))] },
             { "unplaced_items_beside_a_return", [Filed(1, item) with { ReturnPayload = returns }] },
             { "unplaced_items_beside_a_return", [Filed(1, item), Filed(1) with { ApprovalRequired = true }] },
+            { "unplaced_items_beside_a_return", [Filed(1, item) with { OutputDocumentId = Guid.NewGuid() }] },
+            { "document_without_outcome", [Filed(0), Filed(1, item)] },
+            { "nothing_to_return_with_documents", [AllFiled(1) with { OutputDocumentId = Guid.NewGuid() }] },
+            { "nothing_to_return_with_documents", [AllFiled(1) with { DocumentIdsByRole = new Dictionary<string, Guid> { ["report"] = Guid.NewGuid() } }] },
+            { "nothing_to_return_with_documents", [AllFiled(1) with { RefusedEdits = [new("plan", 1, "text_not_found", "topic")] }] },
             { "nothing_to_return_not_every_document", [AllFiled(1), Filed(1)] },
         };
     }
