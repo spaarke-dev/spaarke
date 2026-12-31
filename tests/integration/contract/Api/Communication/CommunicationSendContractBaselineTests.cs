@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -113,19 +114,26 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
         await AssertSentOnceWithItsIdAsync(response);
     }
 
-    /// <summary>The limit is one for the whole step: each read here ends well within it, all of them together do not.</summary>
+    /// <summary>
+    /// The limit is one for the whole step: each read here takes three quarters of it, so it ends during the second. The reads move the clock
+    /// themselves, so the runner's speed decides nothing (#5096).
+    /// </summary>
     [Fact]
     public async Task Send_TheAfterCreateStepRunsPastItsTimeLimit_StillAnswersTodaysBody_SentOnce_WithTheCreatedId()
     {
         _host.Probe.Grant(MatterSet, Matter, AccessRights.Read | AccessRights.AppendTo);
         var perRead = CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit * 0.75;
         var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new LimitClock();
+        _host.AfterCreateStepTime = clock;
         var reads = 0;
         int? readsWhenTheSendWentOn = null;
-        OnTheStepsReads(_ =>
+        OnTheStepsReads(async _ =>
         {
-            Interlocked.Increment(ref reads);
-            return Task.WhenAny(Task.Delay(perRead), answered.Task);
+            var read = Interlocked.Increment(ref reads);
+            await Task.WhenAny(clock.LimitRuns, answered.Task);
+            clock.Advance(perRead);
+            if (read > 1) await answered.Task; // the limit is over; held until the send has answered
         });
         _host.Entities.Setup(e => e.UpdateAsync(
                 "sprk_communication", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -134,7 +142,8 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
         try
         {
-            var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(association: ("sprk_matter", Matter))));
+            var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(association: ("sprk_matter", Matter))))
+                .WaitAsync(TimeSpan.FromSeconds(60)); // reached only when the send never goes on
 
             readsWhenTheSendWentOn.Should().Be(2, "the second read runs at the time limit, and the send waits for no other");
             await AssertSentOnceWithItsIdAsync(response);
@@ -142,6 +151,21 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
         finally
         {
             answered.SetResult(); // the reads still held end at once
+        }
+    }
+
+    /// <summary>A clock only the test moves, which tells when the step's time limit has started to run.</summary>
+    private sealed class LimitClock : FakeTimeProvider
+    {
+        private readonly TaskCompletionSource _limitRuns = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task LimitRuns => _limitRuns.Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            _limitRuns.TrySetResult();
+            return timer;
         }
     }
 
