@@ -734,6 +734,66 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         rig.Bell.Created.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "#5041: another delivery writes Failed while this run evaluates: this run's own Failed or Rejected neither replaces it nor tells the submitter again")]
+    [InlineData(SubmissionEvaluationKind.Failed)]
+    [InlineData(SubmissionEvaluationKind.RejectedUnreadable)]
+    public async Task ARunThatEnds_AfterAnotherDeliveryFailedTheSubmission_WritesNothing(SubmissionEvaluationKind kind)
+    {
+        var rig = new Rig().HappyPath();
+        rig.Processor.Script = (_, _) =>
+        {
+            FailedByAnotherDelivery(rig);
+            return Task.FromResult(Outcome(kind, "invoice.read.unreadable"));
+        };
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Row.GetAttributeValue<string>("sprk_outcomereasoncode").Should().Be(SubmissionReasonCodes.ProcessingFailed);
+        rig.Notified.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: Failed written between step 0's read and the Processing write stays: nothing is evaluated and nobody is told again")]
+    public async Task ProcessingWrite_NeverReopensASubmissionThatWasJustFailed()
+    {
+        var rig = new Rig().HappyPath();
+        rig.BeforeWrite = () => FailedByAnotherDelivery(rig);
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.StatusWrites.Should().BeEmpty();
+        rig.Row.GetAttributeValue<OptionSetValue>("sprk_processingstatus").Value.Should().Be(Failed);
+        rig.Processor.Calls.Should().BeEmpty();
+        rig.Bell.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5041: any other change before the Processing write is read again and the run goes on")]
+    public async Task ProcessingWrite_AfterAnotherChange_IsWrittenAtTheNewVersion()
+    {
+        var rig = new Rig().HappyPath();
+        rig.BeforeWrite = () =>
+        {
+            if (rig.ConditionalUpdates == 1)
+            {
+                rig.Version++;
+            }
+        };
+
+        (await rig.Build().ProcessAsync(Job(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        rig.ConditionalUpdates.Should().Be(2);
+        rig.StatusWrites.Should().ContainSingle().Which.Status.Should().Be(Processing);
+        rig.Processor.Calls.Should().ContainSingle();
+    }
+
+    private static void FailedByAnotherDelivery(Rig rig)
+    {
+        rig.Row["sprk_processingstatus"] = new OptionSetValue(Failed);
+        rig.Row["sprk_outcomereasoncode"] = SubmissionReasonCodes.ProcessingFailed;
+        rig.Version++;
+    }
+
     [Fact(DisplayName = "#5041: a submission that keeps changing is not marked Failed; the final delivery ends Poisoned and tells nobody")]
     public async Task FinalFailure_OfASubmissionThatKeepsChanging_StopsWithoutWriting()
     {
@@ -743,7 +803,7 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
 
         (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
 
-        rig.ConditionalUpdates.Should().Be(InvoiceSubmissionProcessingJobHandler.FinalFailureReads);
+        rig.ConditionalUpdates.Should().Be(InvoiceSubmissionProcessingJobHandler.StatusWriteReads);
         rig.StatusWrites.Should().BeEmpty();
         rig.Bell.Created.Should().BeEmpty();
         rig.Log.Entries.Should().Contain(e => e.Message.Contains("could not be recorded"));

@@ -102,6 +102,9 @@ public sealed class InvoiceSubmissionProcessingFlowTests
         public Locks Locks { get; } = new();
 
         public Exception? TransactionFault { get; set; }
+
+        /// <summary>#5041: what another copy of the job does after the persister's re-read, just before its commit reaches Dataverse.</summary>
+        public Func<Task>? BeforeCommit { get; set; }
         public int CrashAtSignalWrite { get; set; } = -1;
         public DecisionRecordWriterTests.Harness Records { get; }
         public BillingDecisionRecorder Recorder { get; }
@@ -152,12 +155,27 @@ public sealed class InvoiceSubmissionProcessingFlowTests
                     _ => throw new InvalidOperationException($"unexpected query on {q.EntityName}"),
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
-                .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
+                .Returns(async (IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
                 {
                     Transactions.Add(requests);
+                    if (BeforeCommit is { } before)
+                    {
+                        await before();
+                    }
+
                     if (TransactionFault is { } fault)
                     {
-                        return Task.FromException(fault); // all or nothing: nothing below is applied
+                        throw fault; // all or nothing: nothing below is applied
+                    }
+
+                    for (var index = 0; index < requests.Count; index++)
+                    {
+                        if (requests[index] is UpdateRequest { ConcurrencyBehavior: ConcurrencyBehavior.IfRowVersionMatches } link
+                            && link.Target.LogicalName == FinanceBaseValues.SubmissionEntity
+                            && link.Target.RowVersion != Version.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                        {
+                            throw new DataverseTransactionException("ConcurrencyVersionMismatch", failedRequestIndex: index, outcomeUnknown: false, null);
+                        }
                     }
 
                     foreach (var request in requests)
@@ -183,8 +201,6 @@ public sealed class InvoiceSubmissionProcessingFlowTests
                                 break;
                         }
                     }
-
-                    return Task.CompletedTask;
                 });
             Entities.Setup(e => e.UpdateAsync(FinanceBaseValues.SubmissionEntity, SubmissionId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, Guid _, Dictionary<string, object> fields, CancellationToken _) =>
@@ -915,6 +931,48 @@ public sealed class InvoiceSubmissionProcessingFlowTests
         flow.RecordCreates.Should().Be(1, "exactly one record call");
         flow.Notified.Should().ContainSingle();
         flow.Locks.Held.Should().BeEmpty("the owner released the lock");
+    }
+
+    // ── #5041: a final delivery that never got the lock's answer, beside a copy that is still running ──
+
+    [Theory(DisplayName = "#5041: the final delivery writes Failed while an earlier copy still works: that copy creates no invoice, the submission stays Failed and the submitter is told once")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedWrittenBesideARunningCopy_IsNeverCommittedOver(bool afterTheReRead)
+    {
+        var flow = new Flow(Aged((int)BillingConsequence.Flag));
+        JobOutcome? last = null;
+        async Task FinalDeliveryWithoutTheLock()
+        {
+            flow.Locks.Unavailable = true;
+            last = await flow.BuildHandler().ProcessAsync(FinalJob(), CancellationToken.None);
+            flow.Locks.Unavailable = false;
+        }
+
+        if (afterTheReRead)
+        {
+            flow.BeforeCommit = FinalDeliveryWithoutTheLock;
+        }
+        else
+        {
+            flow.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        var running = flow.BuildHandler().ProcessAsync(Job(), CancellationToken.None);
+        if (!afterTheReRead)
+        {
+            await flow.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await FinalDeliveryWithoutTheLock();
+            flow.Gate!.SetResult();
+        }
+
+        (await running).Status.Should().Be(JobStatus.Completed, "the submission is final: nothing is left to do");
+
+        last!.Status.Should().Be(JobStatus.Poisoned);
+        flow.Status.Should().Be((int)InvoiceSubmissionStatus.Failed);
+        flow.Row.GetAttributeValue<EntityReference>("sprk_invoice").Should().BeNull();
+        flow.CreatedOf("sprk_invoice").Should().BeEmpty();
+        flow.Bells.Should().ContainSingle().Subject.GetAttributeValue<string>("title").Should().Be("Invoice INV-100 could not be processed");
     }
 
     // ── 095b: the submitter's bell, end to end over the REAL after-steps ──

@@ -97,7 +97,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     private static readonly string[] StatusColumns = ["sprk_processingstatus", InvoiceSubmissionPersister.SubmissionInvoice, "versionnumber"];
 
     /// <summary>#5041: how often the final delivery reads the submission again when it changed before Failed was written.</summary>
-    internal const int FinalFailureReads = 5;
+    internal const int StatusWriteReads = 5;
 
     /// <summary>
     /// ebilling-r1 task 092 (review F1): the waits between reads of an upload whose malware scan has no verdict yet, within ONE delivery.
@@ -236,7 +236,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         finally
         {
             // Here, not with the try: when the lock was taken, the failure writes above still run under it. When it was not (its store gave no
-            // answer), TransientAsync's version condition is what keeps this delivery off a copy that is still running (#5041).
+            // answer), the version condition of every status write is what keeps this delivery and a copy that is still running apart (#5041).
             if (heartbeat is not null)
             {
                 await heartbeat.DisposeAsync().ConfigureAwait(false);
@@ -257,7 +257,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         }
     }
 
-    private async Task<JobOutcome> RunAsync(JobContract job, Guid submissionId, Stopwatch stopwatch, CancellationToken ct)
+    private async Task<JobOutcome> RunAsync(JobContract job, Guid submissionId, Stopwatch stopwatch, CancellationToken ct, int read = 1)
     {
         _logger.LogInformation(
             "Invoice submission job {JobId} for submission {SubmissionId}, attempt {Attempt}, correlation {CorrelationId}",
@@ -324,10 +324,18 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         // 1. Processing, persisted before any AI call (ADR-017).
         if (status != (int)InvoiceSubmissionStatus.Processing)
         {
-            await _entities.UpdateAsync(FinanceBaseValues.SubmissionEntity, submissionId, new Dictionary<string, object>
+            try
             {
-                [InvoiceSubmissionPersister.SubmissionStatus] = new OptionSetValue((int)InvoiceSubmissionStatus.Processing),
-            }, ct).ConfigureAwait(false);
+                await WriteStatusIfUnchangedAsync(row, submissionId, new Dictionary<string, object>
+                {
+                    [InvoiceSubmissionPersister.SubmissionStatus] = new OptionSetValue((int)InvoiceSubmissionStatus.Processing),
+                }, ct).ConfigureAwait(false);
+            }
+            catch (DBConcurrencyException) when (read < StatusWriteReads)
+            {
+                // #5041: it changed since step 0c (another delivery may have ended it), so it is read and judged again from there.
+                return await RunAsync(job, submissionId, stopwatch, ct, read + 1).ConfigureAwait(false);
+            }
         }
 
         // 2-5. Evaluate, persist, after-steps. A changed core record (072 part L) re-evaluates once.
@@ -436,6 +444,12 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
                         _logger.LogInformation("Invoice submission job {JobId}: submission {SubmissionId} vanished before it was persisted; nothing to do", job.JobId, submissionId);
                         return Done(job, stopwatch);
 
+                    case SubmissionPersistStatus.AlreadyFinal:
+                        // #5041: the delivery that ended it told the submitter.
+                        _logger.LogWarning("Invoice submission job {JobId}: submission {SubmissionId} was ended by another delivery while this one worked; nothing persisted",
+                            job.JobId, submissionId);
+                        return Done(job, stopwatch);
+
                     case SubmissionPersistStatus.ReEvaluate:
                         current = persisted.CurrentSubmission
                             ?? throw new InvalidOperationException("The persister asked to re-evaluate without the current submission.");
@@ -522,11 +536,16 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         JobContract job, Guid submissionId, SubmissionEvaluationOutcome outcome, Stopwatch stopwatch, CancellationToken ct)
     {
         var code = outcome.ReasonCode ?? SubmissionReasonCodes.ReadUnreadable;
-        await _entities.UpdateAsync(FinanceBaseValues.SubmissionEntity, submissionId, new Dictionary<string, object>
+        var written = await WriteStatusAsync(submissionId, new Dictionary<string, object>
         {
             [InvoiceSubmissionPersister.SubmissionStatus] = new OptionSetValue((int)InvoiceSubmissionStatus.Rejected),
             [InvoiceSubmissionPersister.SubmissionReasonCode] = code,
         }, ct).ConfigureAwait(false);
+        if (written != StatusWrite.Written)
+        {
+            return await NotWrittenAsync(job, submissionId, code, written, stopwatch, ct).ConfigureAwait(false);
+        }
+
         _logger.LogInformation("Invoice submission job {JobId}: submission {SubmissionId} Rejected, document not read ({ReasonCode}); no invoice", job.JobId, submissionId, code);
 
         try
@@ -553,15 +572,30 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     /// </summary>
     private async Task<JobOutcome> FailAsync(JobContract job, Guid submissionId, string reasonCode, bool linked, Stopwatch stopwatch, CancellationToken ct)
     {
-        if (linked)
+        var written = linked ? StatusWrite.Linked : await WriteStatusAsync(submissionId, FailedFields(reasonCode), ct).ConfigureAwait(false);
+        if (written != StatusWrite.Written)
+        {
+            return await NotWrittenAsync(job, submissionId, reasonCode, written, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogWarning("Invoice submission job {JobId}: submission {SubmissionId} Failed ({ReasonCode})", job.JobId, submissionId, reasonCode);
+        await NotifySubmitterAsync(submissionId, SubmissionOutcomeKind.Failed, invoiceId: null).ConfigureAwait(false);
+        return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
+    }
+
+    /// <summary>#5041: this run's end was not written, because another delivery ended, linked or removed the submission first. A linked one is
+    /// left as <see cref="LeaveLinkedSubmissionAsync"/> says; otherwise nothing is left to do, and nobody is told a second time.</summary>
+    private async Task<JobOutcome> NotWrittenAsync(
+        JobContract job, Guid submissionId, string reasonCode, StatusWrite written, Stopwatch stopwatch, CancellationToken ct)
+    {
+        if (written == StatusWrite.Linked)
         {
             return await LeaveLinkedSubmissionAsync(job, submissionId, reasonCode, stopwatch, ct).ConfigureAwait(false);
         }
 
-        _logger.LogWarning("Invoice submission job {JobId}: submission {SubmissionId} Failed ({ReasonCode})", job.JobId, submissionId, reasonCode);
-        await MarkFailedAsync(submissionId, reasonCode, ct).ConfigureAwait(false);
-        await NotifySubmitterAsync(submissionId, SubmissionOutcomeKind.Failed, invoiceId: null).ConfigureAwait(false);
-        return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
+        _logger.LogWarning("Invoice submission job {JobId}: submission {SubmissionId} was ended by another delivery ({State}); this run's {ReasonCode} is not written",
+            job.JobId, submissionId, written, reasonCode);
+        return Done(job, stopwatch);
     }
 
     /// <summary>
@@ -645,44 +679,23 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
 
         try
         {
-            for (var read = 1; ; read++)
+            var written = await WriteStatusAsync(submissionId, FailedFields(reasonCode), ct).ConfigureAwait(false);
+            if (written == StatusWrite.Written)
             {
-                var row = await ReadSubmissionAsync(submissionId, StatusColumns, ct).ConfigureAwait(false);
-                if (row is null)
+                _logger.LogWarning("Invoice submission job {JobId}: final delivery failed; submission {SubmissionId} Failed ({ReasonCode})", job.JobId, submissionId, reasonCode);
+                await NotifySubmitterAsync(submissionId, SubmissionOutcomeKind.Failed, invoiceId: null).ConfigureAwait(false);
+            }
+            else if (written != StatusWrite.Missing)
+            {
+                _logger.LogWarning(
+                    "Invoice submission job {JobId}: final delivery failed ({ReasonCode}); submission {SubmissionId} keeps its state ({State})",
+                    job.JobId, reasonCode, submissionId, written);
+                if (written == StatusWrite.Linked)
                 {
-                    return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
+                    // R3 (D-133): it stays Processing for good (the message is dead-lettered), so the administrator is told. Not a status write.
+                    await AdminAttentionText.NoteAsync(_entities, submissionId, null, AdminAttentionText.StoppedNote(reasonCode), _logger, ct)
+                        .ConfigureAwait(false);
                 }
-
-                var status = row.GetAttributeValue<OptionSetValue>(InvoiceSubmissionPersister.SubmissionStatus)?.Value;
-                var linked = row.GetAttributeValue<EntityReference>(InvoiceSubmissionPersister.SubmissionInvoice) is { Id: var l } && l != Guid.Empty;
-                if (IsTerminal(status) || linked)
-                {
-                    _logger.LogWarning(
-                        "Invoice submission job {JobId}: final delivery failed ({ReasonCode}); submission {SubmissionId} keeps its state (linked: {Linked})",
-                        job.JobId, reasonCode, submissionId, linked);
-                    if (linked && !IsTerminal(status))
-                    {
-                        // R3 (D-133): it stays Processing for good (the message is dead-lettered), so the administrator is told. Not a status write.
-                        await AdminAttentionText.NoteAsync(_entities, submissionId, null, AdminAttentionText.StoppedNote(reasonCode), _logger, ct)
-                            .ConfigureAwait(false);
-                    }
-                }
-                else
-                {
-                    try
-                    {
-                        await MarkFailedIfUnchangedAsync(row, submissionId, reasonCode, ct).ConfigureAwait(false);
-                    }
-                    catch (DBConcurrencyException) when (read < FinalFailureReads)
-                    {
-                        continue;
-                    }
-
-                    _logger.LogWarning("Invoice submission job {JobId}: final delivery failed; submission {SubmissionId} Failed ({ReasonCode})", job.JobId, submissionId, reasonCode);
-                    await NotifySubmitterAsync(submissionId, SubmissionOutcomeKind.Failed, invoiceId: null).ConfigureAwait(false);
-                }
-
-                break;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -695,17 +708,63 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
         return JobOutcome.Poisoned(job.JobId, JobType, reasonCode, job.Attempt, stopwatch.Elapsed);
     }
 
-    /// <summary>
-    /// Invariant: only called before an invoice is linked (every caller checks, or runs before the persister). A linked submission is made
-    /// Failed only by the commit gate's undo (task 094). The write is unconditional - it carries no status or version condition - so the caller
-    /// must hold the submission's lock; the final failure, which may not, uses <see cref="MarkFailedIfUnchangedAsync"/>.
-    /// </summary>
-    private Task MarkFailedAsync(Guid submissionId, string reasonCode, CancellationToken ct) =>
-        _entities.UpdateAsync(FinanceBaseValues.SubmissionEntity, submissionId, FailedFields(reasonCode), ct);
+    /// <summary>What <see cref="WriteStatusAsync"/> did.</summary>
+    private enum StatusWrite
+    {
+        /// <summary>The status is written.</summary>
+        Written,
 
-    /// <summary>#5041: <see cref="MarkFailedAsync"/> at the version of <paramref name="row"/>; <see cref="DBConcurrencyException"/> when it changed since.</summary>
-    private Task MarkFailedIfUnchangedAsync(Entity row, Guid submissionId, string reasonCode, CancellationToken ct) =>
-        _entities.UpdateIfRowVersionMatchesAsync(FinanceBaseValues.SubmissionEntity, submissionId, VersionOf(row), FailedFields(reasonCode), ct);
+        /// <summary>Not written: the submission is already Accepted, Rejected or Failed.</summary>
+        AlreadyFinal,
+
+        /// <summary>Not written: the submission links its invoice. Only the commit gate's undo makes such a submission Failed (task 094).</summary>
+        Linked,
+
+        /// <summary>Not written: the submission no longer exists.</summary>
+        Missing,
+    }
+
+    /// <summary>
+    /// #5041: ends a submission that is still open and links no invoice, at the version just read; one that changed since is read and judged
+    /// again, up to <see cref="StatusWriteReads"/> times. The lock alone does not keep two deliveries apart: a final delivery whose lock could
+    /// not be asked for still writes Failed. So no status of this job is ever written unconditionally.
+    /// </summary>
+    /// <exception cref="DBConcurrencyException">The submission changed at every read; nothing is written.</exception>
+    private async Task<StatusWrite> WriteStatusAsync(Guid submissionId, Dictionary<string, object> fields, CancellationToken ct)
+    {
+        for (var read = 1; ; read++)
+        {
+            var row = await ReadSubmissionAsync(submissionId, StatusColumns, ct).ConfigureAwait(false);
+            if (row is null)
+            {
+                return StatusWrite.Missing;
+            }
+
+            if (IsTerminal(row.GetAttributeValue<OptionSetValue>(InvoiceSubmissionPersister.SubmissionStatus)?.Value))
+            {
+                return StatusWrite.AlreadyFinal;
+            }
+
+            if (row.GetAttributeValue<EntityReference>(InvoiceSubmissionPersister.SubmissionInvoice) is { Id: var linkedId } && linkedId != Guid.Empty)
+            {
+                return StatusWrite.Linked;
+            }
+
+            try
+            {
+                await WriteStatusIfUnchangedAsync(row, submissionId, fields, ct).ConfigureAwait(false);
+                return StatusWrite.Written;
+            }
+            catch (DBConcurrencyException) when (read < StatusWriteReads)
+            {
+            }
+        }
+    }
+
+    /// <summary>The one status write of this job: <paramref name="fields"/> (the status and, when it ends, the reason code) at the version of
+    /// <paramref name="row"/>; <see cref="DBConcurrencyException"/> when the submission changed since.</summary>
+    private Task WriteStatusIfUnchangedAsync(Entity row, Guid submissionId, Dictionary<string, object> fields, CancellationToken ct) =>
+        _entities.UpdateIfRowVersionMatchesAsync(FinanceBaseValues.SubmissionEntity, submissionId, VersionOf(row), fields, ct);
 
     private static Dictionary<string, object> FailedFields(string reasonCode) => new()
     {
@@ -716,7 +775,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     private static string VersionOf(Entity row) =>
         row.TryGetAttributeValue<long>("versionnumber", out var version) && version > 0
             ? version.ToString(CultureInfo.InvariantCulture)
-            : throw new InvalidOperationException("The submission's versionnumber could not be read, so Failed cannot be written safely.");
+            : throw new InvalidOperationException("The submission's versionnumber could not be read, so its status cannot be written safely.");
 
     /// <summary>
     /// Task 095b (owner 2026-11-03): tells the person who submitted that the submission ended. Called only AFTER the final status is committed
@@ -735,6 +794,7 @@ public sealed class InvoiceSubmissionProcessingJobHandler : IJobHandler
     [
         .. SubmissionSnapshot.Columns.Concat([
             InvoiceSubmissionPersister.SubmissionStatus, InvoiceSubmissionPersister.SubmissionInvoice, InvoiceSubmissionPersister.SubmissionReasonCode,
+            "versionnumber",
         ]).Distinct(),
     ];
 
