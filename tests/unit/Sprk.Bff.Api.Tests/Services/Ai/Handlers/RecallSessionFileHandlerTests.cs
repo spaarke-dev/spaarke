@@ -423,6 +423,84 @@ public sealed class RecallSessionFileHandlerTests
     }
 
     // ════════════════════════════════════════════════════════════════════════
+    // #470: the right file is found and searched
+    // ════════════════════════════════════════════════════════════════════════
+
+    private RagSearchOptions? _searched;
+
+    private async Task<ToolResult> RecallAsync(
+        string fileArgument, string[] sessionFileNames, string purpose, string query, string[] passages, string scope = RecallSessionFileHandler.ScopeRelevantSections)
+    {
+        var chatSessionId = Guid.NewGuid();
+        var one = BuildSessionWithFile(chatSessionId);
+        var session = one with
+        {
+            UploadedFiles = sessionFileNames
+                .Select((name, i) => one.UploadedFiles![0] with { FileId = $"id-{i}", FileName = name, SearchDocumentIdsCsv = $"id-{i}_s_0,id-{i}_s_1" })
+                .ToList(),
+        };
+        _ragService
+            .Setup(r => r.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<string, RagSearchOptions, CancellationToken>((_, options, _) => _searched = options)
+            .ReturnsAsync(new RagSearchResponse
+            {
+                Results = passages.Select((text, i) => new RagSearchResult { Id = $"id-0_s_{i}", Content = text, ChunkIndex = i }).ToList(),
+            });
+        var ctx = BuildContext(BuildArgsJson(fileArgument, purpose, query, scope), chatSessionId: chatSessionId);
+        return await CreateHandler(session).ExecuteChatAsync(ctx, BuildRecallTool(), CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData("id-0", RecallSessionFileHandler.ScopeRelevantSections)]
+    [InlineData("id-0", RecallSessionFileHandler.ScopeFullText)]
+    [InlineData("Lease.pdf", RecallSessionFileHandler.ScopeRelevantSections)]
+    [InlineData(" lease.PDF ", RecallSessionFileHandler.ScopeRelevantSections)]
+    public async Task ExecuteChatAsync_FileGivenByIdOrByItsOwnName_SearchesThatFileOnly(string argument, string scope)
+    {
+        var result = await RecallAsync(argument, ["Lease.pdf", "Other.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5.", "Notice is 30 days."], scope);
+
+        result.Success.Should().BeTrue();
+        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.Citations.Should().HaveCount(2);
+        _searched!.SessionFileIds.Should().Equal("id-0");
+        _recentlyDiscussedTracker.Verify(
+            t => t.MarkAsync(DefaultTenantId, It.IsAny<string>(), "id-0", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_NameSharedByTwoFiles_SaysSoAndSearchesNothing()
+    {
+        var result = await RecallAsync("Lease.pdf", ["Lease.pdf", "Lease.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5."]);
+
+        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.TruncationReason
+            .Should().Be(RecallSessionFileHandler.TruncationReasonSharedName);
+        _searched.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_NameOfNoFileInTheSession_GetsTheFixedAnswerAndSearchesNothing()
+    {
+        var result = await RecallAsync("Elsewhere.pdf", ["Lease.pdf"], RecallSessionFileHandler.PurposeAnswerQuestion, "rent", ["The rent is 5."]);
+
+        result.Summary.Should().Be("The file was not found in this conversation.");
+        result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!.TruncationReason
+            .Should().Be(RecallSessionFileHandler.TruncationReasonNotFound);
+        _searched.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("rent is", "The rent is 5.", null)]
+    [InlineData("the amount of rent", "The rent is 5.|Notice is 30 days.", RecallSessionFileHandler.TruncationReasonNoExactMatch)]
+    public async Task ExecuteChatAsync_Quote_PrefersTheExactPhraseAndElseSaysSoAndKeepsTheClosestPassages(string query, string expected, string? reason)
+    {
+        var result = await RecallAsync("id-0", ["Lease.pdf"], RecallSessionFileHandler.PurposeQuote, query, ["The rent is 5.", "Notice is 30 days."]);
+
+        result.Success.Should().BeTrue();
+        var payload = result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!;
+        payload.Citations.Select(c => c.Text).Should().Equal(expected.Split('|'));
+        payload.TruncationReason.Should().Be(reason);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
     // IRecentlyDiscussedTracker.MarkAsync called once per successful recall
     // ════════════════════════════════════════════════════════════════════════
 

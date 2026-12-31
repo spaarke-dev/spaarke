@@ -239,10 +239,25 @@ public sealed class TodoAssigneeOwnerReconciliationJob : IScheduledJob
 
             if (writesEnabled)
             {
-                foreach (var row in stale)
+                var settled = 0;
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await RepairAsync(run, idempotency, row, cancellationToken).ConfigureAwait(false);
+                    foreach (var row in stale)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        await RepairAsync(run, idempotency, row, cancellationToken).ConfigureAwait(false);
+                        settled++;
+                    }
+                }
+                finally
+                {
+                    // #4300: a run that stops here (the claims' store gave no answer, or a cancel) may have saved the full pass's cursor
+                    // already, so the next run would start after these rows: carry them, on top of what is carried now.
+                    if (settled < stale.Count)
+                    {
+                        _carried.UnionWith(run.Unsettled);
+                        _carried.UnionWith(stale.Skip(settled).Select(row => row.TodoId));
+                    }
                 }
             }
 
@@ -996,7 +1011,23 @@ public sealed class TodoAssigneeOwnerReconciliationJob : IScheduledJob
             return;
         }
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(claimKey, RepairClaimDuration, ct).ConfigureAwait(false))
+        var claimOwner = run.Context.RunId.ToString("N");
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(claimKey, claimOwner, RepairClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException)
+        {
+            // #4300: not "held": the claims' store gave no answer, and the next row would wait for the same. The row counts as failed, and the
+            // run stops here and ends as an error; the watermark does not move, and the caller
+            // carries this row and the ones after it, so the next run reads them again.
+            counts.RepairFailures++;
+            run.Unsettled.Add(row.TodoId);
+            throw;
+        }
+
+        if (!claimed)
         {
             counts.ClaimHeld++;
             run.Unsettled.Add(row.TodoId);
@@ -1007,7 +1038,7 @@ public sealed class TodoAssigneeOwnerReconciliationJob : IScheduledJob
         var denied = false;
         try
         {
-            // Check again UNDER the claim: the claim is check-then-set and fails open (#984).
+            // Check again UNDER the claim: another run may have finished this row between the first check and the claim.
             if (await idempotency.IsEventProcessedAsync(markerKey, ct).ConfigureAwait(false))
             {
                 counts.AlreadyApplied++;
@@ -1085,7 +1116,7 @@ public sealed class TodoAssigneeOwnerReconciliationJob : IScheduledJob
                     await idempotency.MarkEventAsProcessedAsync(markerKey, RepairMarkerLifetime, CancellationToken.None).ConfigureAwait(false);
                 if (denied)
                     await idempotency.MarkEventAsProcessedAsync(deniedKey, AccessDeniedBackoff, CancellationToken.None).ConfigureAwait(false);
-                await idempotency.ReleaseProcessingLockAsync(claimKey, CancellationToken.None).ConfigureAwait(false);
+                await idempotency.ReleaseProcessingLockAsync(claimKey, claimOwner, CancellationToken.None).ConfigureAwait(false);
             }
             // The marker and the claim are advisory: a write that stuck is never undone because they did not.
             catch (Exception ex)

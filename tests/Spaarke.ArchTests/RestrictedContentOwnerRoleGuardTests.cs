@@ -12,7 +12,7 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// unified-access-control-r2 task 194b R4b-3 (owner round 131, the 086 ruling), R4b-2c (owner round 136) and R4b-3b
-/// (field-mapping #2399, owner shape A): each customer's top business unit holds two declared, memberless owner teams, each
+/// (field-mapping #2399, owner shape A): each customer's top business unit holds declared, memberless owner teams, each
 /// with its own role, both set up per unit by <c>scripts/Set-CustomerOwnerTeams.ps1</c> (<c>businessUnit</c> is
 /// <c>customer</c>: never the root, never Secure Record). Each role's ONE definition is its config file, and each must hold
 /// Read only, at Basic, on exactly its own declared tables: the rows sit in the customer's top business unit, so any wider
@@ -36,6 +36,9 @@ namespace Spaarke.ArchTests;
 /// <c>customer</c>, <c>assignment: users</c>, <c>isinherited: 0</c>, the billing-admin marker as <c>holderPrivilege</c> and the
 /// org setting it needs, name no team, and list no other table. The script's write paths are scanned too: no path that sets up
 /// this role assigns it to a team.</para>
+/// <para>spaarke-ip-module-r1 task 038 adds the third memberless owner team: <c>config/ip-owner-role.json</c>, Read at Basic on
+/// exactly the IP owner tables (<see cref="RecordOwnershipResolver.IpOwnerTables"/>), under the BFF's compiled team name
+/// (<see cref="IpRecordOwnerTeam.DefaultOwnerTeamName"/>).</para>
 /// The files declare different teams and roles (each pinned by name, none the Secure Record owner role), the owner roles no
 /// table in common, and the script's <c>$DeclaredRoleFiles</c> equals the declared file set (R4b-4: none missing, none extra).
 /// Enforced by: this guard (the live files must give no finding; each seeded bad document must give its finding).
@@ -128,7 +131,26 @@ public class RestrictedContentOwnerRoleGuardTests
         Depth: "Deep",
         HolderPrivilege: BillingAdminAuthorization.WriteRuleSetPrivilege);
 
-    internal static readonly DeclaredRole[] Declared = [RestrictedContent, CustomerConfiguration, BillingRuleReaders];
+    /// <summary>
+    /// spaarke-ip-module-r1 task 038: the memberless IP owner team ("Spaarke IP Record Owners"), Read at Basic on exactly
+    /// <see cref="RecordOwnershipResolver.IpOwnerTables"/>; its own guard is <c>IpOwnerRoleGuardTests</c>. Never a hard-deny table
+    /// (another owner team's).
+    /// </summary>
+    internal static readonly DeclaredRole IpOwner = new(
+        "ip-owner-role.json",
+        IpRecordOwnerTeam.DefaultOwnerTeamName,
+        "the BFF's default",
+        RecordOwnershipResolver.IpOwnerTables,
+        "an IP owner table (RecordOwnershipResolver.IpOwnerTables)",
+        table => RecordOwnershipResolver.RestrictedContentTables.Contains(table, StringComparer.OrdinalIgnoreCase)
+            ? "a hard-deny table (the restricted-content role's)"
+            : null,
+        IpOwnerRoleName);
+
+    /// <summary>Task 038: the IP owner role's name, pinned as the other owner roles' are.</summary>
+    internal const string IpOwnerRoleName = "IP Record Owner";
+
+    internal static readonly DeclaredRole[] Declared = [RestrictedContent, CustomerConfiguration, BillingRuleReaders, IpOwner];
 
     private static string LiveJson(DeclaredRole role) =>
         File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", role.FileName));
@@ -273,6 +295,12 @@ public class RestrictedContentOwnerRoleGuardTests
     }
 
     [Fact]
+    public void TheLiveIpOwnerFile_HoldsReadAtBasic_OnExactlyTheIpOwnerTables_UnderTheBffsTeamName()
+    {
+        Assert.Empty(Findings(LiveJson(IpOwner), IpOwner));
+    }
+
+    [Fact]
     public void TheDeclaredConfigurationTables_AreNeverHardDenyOrCustomerRecordTables()
     {
         Assert.All(CustomerConfigurationTables, table => Assert.Null(CustomerConfiguration.NeverListed(table)));
@@ -344,7 +372,7 @@ public class RestrictedContentOwnerRoleGuardTests
             .SelectMany(r => JsonNode.Parse(LiveJson(r))!["tables"]!.AsArray().Select(e => Text(e!.AsObject(), "logicalName")))
             .ToArray();
         Assert.Equal(tables.Length, tables.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(2, Declared.Count(r => r.IsOwnerTeam)); // non-vacuity: the owner-table check covers both owner roles
+        Assert.Equal(3, Declared.Count(r => r.IsOwnerTeam)); // non-vacuity: the owner-table check covers the three owner roles
     }
 
     [Fact]

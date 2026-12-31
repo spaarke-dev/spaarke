@@ -182,10 +182,10 @@ public class OfficeDocumentCreateAssociationTests
         world.Creates.Should().HaveCount(2, "both attachments become child documents")
             .And.OnlyContain(r => r.Association == new DocumentAssociationBind(Column("sprk_matter"), RecordId))
             .And.OnlyContain(r => r.OwningTeamId == SavedTeamId);
-        world.Updates.Should().OnlyContain(u => CarriesNoAssociation(u.Update) && CarriesNoIndexColumn(u.Update));
+        world.Updates.Should().BeEmpty("the create is complete (#4857)");
     }
 
-    /// <summary>AC-13: an attachment child carries its parent link, and its SPE pointer, in the create; the update carries neither.</summary>
+    /// <summary>AC-13: an attachment child carries its parent link, its SPE pointer and (#4857) the parent's details in its one create.</summary>
     [Fact]
     public async Task Worker_AttachmentChildren_CarryTheirParentLinkAndPointer_InTheCreate()
     {
@@ -200,10 +200,8 @@ public class OfficeDocumentCreateAssociationTests
                                   && r.FilePointer.ItemId.StartsWith("item-")
                                   && r.FilePointer.WebUrl!.StartsWith("https://contoso.sharepoint.com/"));
         world.Creates.Select(r => r.FilePointer!.ItemId).Should().OnlyHaveUniqueItems("each child points at its own upload");
-        world.Updates.Should().HaveCount(2).And.OnlyContain(u => CarriesNoPointerOrParent(u.Update),
-            "the parent link and the pointer are written once, in the create");
-        world.Updates.Should().OnlyContain(u => u.Update.ParentFileName == "Status.eml",
-            "the parent's descriptive details stay in the update");
+        world.Creates.Should().OnlyContain(r => r.AttachmentDetails!.ParentFileName == "Status.eml");
+        world.Updates.Should().BeEmpty("the create is complete (#4857)");
     }
 
     /// <summary>AC-7 on the worker: an account association has no column; the children are created unassociated.</summary>
@@ -216,7 +214,7 @@ public class OfficeDocumentCreateAssociationTests
         (await world.Worker.ProcessAsync(Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         world.Creates.Should().HaveCount(2).And.OnlyContain(r => r.Association == null);
-        world.Updates.Should().OnlyContain(u => CarriesNoAssociation(u.Update));
+        world.Updates.Should().BeEmpty("the create is complete (#4857)");
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────

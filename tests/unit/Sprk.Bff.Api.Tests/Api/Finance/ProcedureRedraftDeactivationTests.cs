@@ -505,7 +505,7 @@ public sealed class ProcedureRedraftDeactivationTests
     public async Task Redraft_WhileTheRunHoldsTheLock_Is409()
     {
         var (w, _) = await ARunStillStoringAsync();
-        (await w.Locks.TryAcquireProcessingLockAsync(BillingRuleDraftJobHandler.LockKeyFor(w.D.Version), BillingRuleDraftJobHandler.LockDuration))
+        (await w.Locks.TryAcquireProcessingLockAsync(BillingRuleDraftJobHandler.LockKeyFor(w.D.Version), "a drafting run", BillingRuleDraftJobHandler.LockDuration))
             .Should().BeTrue();
         w.H.Queries.Clear();
 

@@ -364,6 +364,19 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
             return await ResumeAsync(outcome, linkedId, ct).ConfigureAwait(false);
         }
 
+        // #5041: only a submission that is still Processing gets an invoice. A final status written after this re-read fails the commit's
+        // version condition (RecheckSubmissionAsync).
+        if (AlreadyFinal(submissionId, current) is { } final)
+        {
+            return final;
+        }
+
+        if (StatusOf(current) != InvoiceSubmissionStatus.Processing)
+        {
+            _logger.LogWarning("Invoice submission {SubmissionId}: it is no longer Processing; nothing persisted, retry", submissionId);
+            return Result(SubmissionPersistStatus.Retry, submissionId, SubmissionChangedCode);
+        }
+
         // 072 part L: never persist findings judged under a different core record.
         // Task 095c-3: the firm too. Since sprk_vendororg is no longer required it can be set or cleared between the evaluation and the commit,
         // and a firm decides which steps ran (a no-firm evaluation ran no rule; a firm evaluation judged that firm's data): never persist an
@@ -1569,7 +1582,24 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
         };
     }
 
-    /// <summary>Task 095c-4 (review K4): the conditional submission update failed. Re-read it: gone is SubmissionMissing; a firm or core-record change
+    private static InvoiceSubmissionStatus? StatusOf(Entity submission) =>
+        (InvoiceSubmissionStatus?)submission.GetAttributeValue<OptionSetValue>(SubmissionStatus)?.Value;
+
+    /// <summary>#5041: the answer for a submission another delivery ended; null while it is open.</summary>
+    private SubmissionPersistResult? AlreadyFinal(Guid submissionId, Entity current)
+    {
+        if (StatusOf(current) is not (InvoiceSubmissionStatus.Accepted or InvoiceSubmissionStatus.Rejected or InvoiceSubmissionStatus.Failed))
+        {
+            return null;
+        }
+
+        _logger.LogWarning("Invoice submission {SubmissionId}: another delivery ended it ({Status}) since the evaluation began; nothing persisted",
+            submissionId, StatusOf(current));
+        return new SubmissionPersistResult { Status = SubmissionPersistStatus.AlreadyFinal, SubmissionId = submissionId };
+    }
+
+    /// <summary>Task 095c-4 (review K4): the conditional submission update failed. Re-read it: gone is SubmissionMissing; ended by another delivery
+    /// is AlreadyFinal (#5041); a firm or core-record change
     /// is ReEvaluate; anything else (or a re-read fault) is Retry. Nothing was persisted.</summary>
     private async Task<SubmissionPersistResult> RecheckSubmissionAsync(SubmissionEvaluationOutcome outcome, CancellationToken ct)
     {
@@ -1588,6 +1618,11 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
         if (reread is null)
         {
             return new SubmissionPersistResult { Status = SubmissionPersistStatus.SubmissionMissing, SubmissionId = outcome.SubmissionId };
+        }
+
+        if (AlreadyFinal(outcome.SubmissionId, reread) is { } final)
+        {
+            return final;
         }
 
         if (ChangedSinceEvaluation(outcome, reread) is { } changed)

@@ -52,6 +52,9 @@ public sealed class OnboardingApprovalServiceTests
         public Entity BatchRow { get; set; }
         public bool BatchExists { get; set; } = true;
         public List<Entity> Runs { get; } = [];
+
+        /// <summary>The number of the read of the runs that fails; 0: none.</summary>
+        public int FailedRunRead { get; init; }
         public List<(Guid Id, string Version, Dictionary<string, object> Fields)> Updates { get; } = [];
         public Func<Exception?>? UpdateFault { get; set; }
         public InMemoryBlobGateway Staging { get; } = new();
@@ -155,6 +158,7 @@ public sealed class OnboardingApprovalServiceTests
                     query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_importbatch" && Equals(c.Values[0], Batch));
                     query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype" && c.Operator == ConditionOperator.Equal && Equals(c.Values[0], 8), "only a stage run is counted");
                     RunQueries.Add(query);
+                    if (RunQueries.Count == FailedRunRead) throw new TimeoutException("slow");
                     return Task.FromResult(new EntityCollection(Runs.ToList()));
                 });
         }
@@ -224,7 +228,7 @@ public sealed class OnboardingApprovalServiceTests
 
         public static Entity Run(Guid? person)
         {
-            var run = new Entity("sprk_processingjob", Guid.NewGuid());
+            var run = new Entity("sprk_processingjob", Guid.NewGuid()) { ["sprk_status"] = new OptionSetValue(ImportBatchStageRuns.StatusCompleted) };
             if (person is { } p)
             {
                 run["sprk_createdbyperson"] = new EntityReference("systemuser", p);
@@ -248,7 +252,7 @@ public sealed class OnboardingApprovalServiceTests
         public OnboardingApprovalService Service()
         {
             var reader = new OnboardingStagedReportReader(StagingConfigured ? Staging : null, StagingContainer, MaxReportBytes, NullLogger.Instance);
-            return new OnboardingApprovalService(Store(), Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
+            return new OnboardingApprovalService(Store(), new ImportBatchStageRuns(Entities.Object, TimeProvider.System, NullLogger<ImportBatchStageRuns>.Instance), Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
                 Microsoft.Extensions.Options.Options.Create(Options), Log);
         }
 
@@ -546,6 +550,79 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
+    [Theory(DisplayName = "042 must-fire: a batch whose last extract, map or validate run is Failed is not approved; nothing is written")]
+    [InlineData("extract")]
+    [InlineData("map")]
+    [InlineData("validate")]
+    public async Task ALastRunThatFailed_IsNotPassedOver(string stage)
+    {
+        var world = new World();
+        world.Runs.Add(StageRun(stage, 1, ImportBatchStageRuns.StatusCompleted));
+        world.Runs.Add(StageRun(stage, 2, ImportBatchStageRuns.StatusFailed));
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.LastRunFailed);
+        result.Code.Should().Be("ONBOARDING_LAST_STAGE_RUN_FAILED");
+        world.NothingWritten();
+
+        world.Runs.Add(StageRun(stage, 3, ImportBatchStageRuns.StatusCompleted));
+        (await world.ApproveAsync()).Outcome.Should().Be(OnboardingApprovalOutcome.Approved, "the stage was started again and completed");
+    }
+
+    [Fact(DisplayName = "042: a failed profile stops no approval; runs that are not clear do")]
+    public async Task AFailedProfile_StopsNothing_UnclearRunsDo()
+    {
+        var world = new World();
+        world.Runs.Add(StageRun("profile", 1, ImportBatchStageRuns.StatusFailed));
+        (await world.ApproveAsync()).Outcome.Should().Be(OnboardingApprovalOutcome.Approved);
+
+        world = new World();
+        world.Runs.Add(StageRun("validate", 2, ImportBatchStageRuns.StatusCompleted));
+        var result = await world.ApproveAsync();
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.RunsUnclear);
+        result.Code.Should().Be(ImportBatchStageRuns.RunsUnclearCode);
+        world.NothingWritten();
+    }
+
+    [Theory(DisplayName = "042 must-fire: while a run of the batch is waiting or running, of any stage, nothing is approved")]
+    [InlineData("map", ImportBatchStageRuns.StatusQueued)]
+    [InlineData("validate", ImportBatchStageRuns.StatusRunning)]
+    [InlineData("load", ImportBatchStageRuns.StatusQueued)]
+    public async Task AnOpenRun_IsNotPassedOver(string stage, int status)
+    {
+        var world = new World();
+        world.Runs.Add(StageRun(stage, 1, status));
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.RunOpen);
+        result.Code.Should().Be("ONBOARDING_STAGE_ALREADY_RUNNING");
+        world.NothingWritten();
+    }
+
+    [Theory(DisplayName = "042: a failed read of the runs is this route's own 503; nothing is written")]
+    [InlineData(1)] // who started them
+    [InlineData(2)] // how they ended
+    public async Task AFailedReadOfTheRuns_IsUnavailable(int which)
+    {
+        var world = new World { FailedRunRead = which };
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Unavailable);
+        world.NothingWritten();
+    }
+
+    private static Entity StageRun(string stage, int attempt, int status) =>
+        new("sprk_processingjob", ImportBatchStageRuns.RunIdFor(Batch, stage, attempt))
+        {
+            ["sprk_currentstage"] = stage,
+            ["sprk_idempotencykey"] = ImportBatchStageRuns.IdempotencyKeyFor(Batch, stage, attempt),
+            ["sprk_status"] = new OptionSetValue(status),
+            ["sprk_createdbyperson"] = new EntityReference("systemuser", Stager),
+        };
+
     [Fact(DisplayName = "048 must-fire: with four-eyes on, the batch's creator (who chose its trigger policy) cannot approve; nothing is written")]
     public async Task FourEyesOn_TheCreator_IsRefused()
     {
@@ -578,7 +655,7 @@ public sealed class OnboardingApprovalServiceTests
 
         // The validate start (task 042 step 3): sprk_stagedby becomes the starter, so a request author recorded only there would be lost.
         world.Time.Advance(TimeSpan.FromMinutes(1));
-        (await store.TransitionAsync(Batch, ImportBatchStatus.Staged, null, null, actingPersonId: Validator, CancellationToken.None))
+        (await StartAsync(store, ImportBatchStageRuns.ValidateStage, Validator))
             .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         world.BatchRow.GetAttributeValue<EntityReference>(ImportBatchStore.StagedByColumn).Id.Should().Be(Validator,
             "the validate start overwrote the stager");
@@ -1127,6 +1204,12 @@ public sealed class OnboardingApprovalServiceTests
             .Should().Be(OtherApprover);
     }
 
+    /// <summary>What the start of a stage does to the batch (task 042).</summary>
+    private static async Task<ImportBatchTransitionResult> StartAsync(ImportBatchStore store, string stage, Guid person) =>
+        await store.StageForStartAsync((await store.ReadAsync(Batch, null, CancellationToken.None))!, stage, new Starter(person), voidApproval: true, CancellationToken.None);
+
+    private sealed record Starter(Guid SystemUserId) : IImportBatchStageStarter;
+
     [Fact(DisplayName = "036c review F1 (B): approve, re-map, re-validate with the same report hash and version, approve again: Approved with a NEW record")]
     public async Task AReValidatedBatch_IsApprovedAgain_WithANewRecord()
     {
@@ -1135,7 +1218,7 @@ public sealed class OnboardingApprovalServiceTests
         first.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, first.Detail);
         var store = world.Store();
         world.Time.Advance(TimeSpan.FromHours(1));
-        (await store.TransitionAsync(Batch, ImportBatchStatus.Staged, null, null, actingPersonId: Stager, CancellationToken.None))
+        (await StartAsync(store, ImportBatchStageRuns.ExtractStage, Stager))
             .Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, "a re-map voids the approval");
         world.Time.Advance(TimeSpan.FromHours(1));
         (await store.TransitionAsync(Batch, ImportBatchStatus.Validated, null, new Dictionary<string, object>

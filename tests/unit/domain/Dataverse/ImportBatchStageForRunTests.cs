@@ -53,7 +53,7 @@ public class ImportBatchStageForRunTests
 
     private ImportBatchStageRuns Runs => new(_entities.Object, new FakeTimeProvider(Now), NullLogger<ImportBatchStageRuns>.Instance);
 
-    private static Entity BatchRow(ImportBatchStatus? status = ImportBatchStatus.Draft)
+    private static Entity BatchRow(ImportBatchStatus? status = ImportBatchStatus.Staged)
     {
         var row = new Entity("sprk_importbatch", BatchId) { RowVersion = "7001" };
         if (status is { } value) row["sprk_batchstatus"] = new OptionSetValue((int)value);
@@ -82,13 +82,10 @@ public class ImportBatchStageForRunTests
 
     // ── The move ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Theory]
-    [InlineData(ImportBatchStatus.Draft)]
-    [InlineData(ImportBatchStatus.Staged)]
-    [InlineData(ImportBatchStatus.Validated)]
-    public async Task StageForRun_FromAnAllowedStatus_WritesStatusAndTimeOnly_OnTheVersionThatWasRead(ImportBatchStatus from)
+    [Fact]
+    public async Task StageForRun_FromStaged_WritesStatusAndTimeOnly_OnTheVersionThatWasRead()
     {
-        var result = await Store.StageForRunAsync(await SnapshotAsync(BatchRow(from)), Run(), Proven, CancellationToken.None);
+        var result = await Store.StageForRunAsync(await SnapshotAsync(BatchRow()), Run(), Proven, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, "Staged to Staged is a write too: it starts a new extract");
         var (version, fields) = _updates.Should().ContainSingle().Subject;
@@ -136,7 +133,7 @@ public class ImportBatchStageForRunTests
 
     public static IEnumerable<object[]> OtherStatuses() =>
         Enum.GetValues<ImportBatchStatus>()
-            .Except([ImportBatchStatus.Draft, ImportBatchStatus.Staged, ImportBatchStatus.Validated])
+            .Except([ImportBatchStatus.Staged])
             .Select(status => new object[] { status });
 
     [Theory]

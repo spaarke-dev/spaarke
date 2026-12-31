@@ -121,9 +121,10 @@ public sealed partial class DecisionRecordWriterTests
     }
 
     /// <summary>A harness whose invoice is filed under <see cref="MatterId"/> and whose line under its own project (D-75).</summary>
-    private static Harness BillingHarness(Guid? lineProject = null, IReadOnlySet<DecisionRecordWriter.KeyedEntry>? derivedRecordIds = null)
+    private static Harness BillingHarness(Guid? lineProject = null, IReadOnlySet<DecisionRecordWriter.KeyedEntry>? derivedRecordIds = null,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? restamp = null)
     {
-        var h = WithBillingLookups(new Harness(derivedRecordIds: derivedRecordIds));
+        var h = WithBillingLookups(new Harness(derivedRecordIds: derivedRecordIds, restamp: restamp));
         h.Rows[("sprk_invoice", InvoiceId)] = new Entity("sprk_invoice", InvoiceId) { ["sprk_matter"] = new EntityReference("sprk_matter", MatterId) };
         h.Rows[("sprk_billingevent", LineId)] = new Entity("sprk_billingevent", LineId)
         {

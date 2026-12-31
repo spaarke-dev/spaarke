@@ -80,6 +80,7 @@ public class TodoGenerationAssignedToTests
         // Task 146 (merged after 152): every generated to-do's OWNER comes from the one resolver; the double owns it by
         // a fixed team so these tests stay about the person it is FOR (sprk_assignedto).
         services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(_ownership);
+        services.AddSingleton(new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         var svc = new TodoGenerationService(
             services.BuildServiceProvider(),
             _logger,

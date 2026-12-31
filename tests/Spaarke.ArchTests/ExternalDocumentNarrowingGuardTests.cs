@@ -61,7 +61,11 @@ public class ExternalDocumentNarrowingGuardTests
             "narrowing (pinned above).",
     };
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
 
     /// <summary>The types the 191b ratchet reads: the BFF's and those of the shared library its table lists live in
     /// (<c>src/server/shared/Spaarke.Dataverse</c>).</summary>
@@ -1459,6 +1463,8 @@ public class ExternalDocumentNarrowingGuardTests
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",
+        ["Sprk.Bff.Api.Services.Jobs.Handlers.InvoiceSubmissionProcessingJobHandler::WriteStatusIfUnchangedAsync"] =
+            "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): the processing status and the reason code (two fixed keys, built in this handler), under the row version read (#5041); no document column.",
         // ebilling-r1 (D-104): the rollup's write moved into WriteRollupAsync, whose one caller passes BuildRollupFields.
         ["Sprk.Bff.Api.Services.Finance.FinanceRollupService::WriteRollupAsync"] =
             "Writes its own rollup fields (BuildRollupFields, then BuildPendingSpendFields) to sprk_matter or sprk_project only " +

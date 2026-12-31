@@ -353,7 +353,7 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         var json = ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile);
         CustomerOwnerRoleSet With(string direct) => CustomerOwnerRoleSet.Parse(
             ConfigFile(CustomerOwnerRoleSet.RestrictedContentFile), ConfigFile(CustomerOwnerRoleSet.CustomerConfigurationFile),
-            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), direct);
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.IpOwnerFile), direct);
         var table = DirectDef.Tables[0].PrivilegeName;
 
         H7cCustomerOwnerTeamsHandler.ComputeSetHash(With(json)).Should().Be(H7cCustomerOwnerTeamsHandler.ComputeSetHash(Set));

@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Server;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
@@ -55,6 +57,10 @@ public static class McpModule
             services.AddSingleton<McpToolCatalog>(_ => new NullMcpToolCatalog());
         }
 
+        // One per process: it caps the memory this process spends on large request bodies (McpLargeBodyFilter, #4242).
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<McpLargeBodyGate>();
+
         // AddAuthorizationFilters: the SDK checks each tool's [Authorize] metadata on tools/list (hides it) and tools/call
         // (refuses it) with the request's user (B-7; McpToolAuthorization.ValidateTool makes [Authorize] mandatory and equal to
         // the tool class's own). It evaluates the policy on the caller the A10 filter admitted; it does not re-run a policy's schemes.
@@ -95,6 +101,7 @@ public static class McpModule
                         EmailComposeWidgetResource.Instance,
                         RecordCardWidgetResource.Instance,
                         RecordCreateWidgetResource.Instance,
+                        SubmitRequestWidgetResource.Instance,
                     };
                 }
             };

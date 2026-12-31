@@ -45,7 +45,8 @@ public class TaskActionCoreAssignedToTests
         new RecordOwnershipResolverDouble(),
         IdentityNormalizationFixtures.WithContact(linkedContact).Object,
         Mock.Of<ICommunicationDataverseService>(),
-        _logger);
+        _logger,
+        new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     private static Guid? AssignedTo(Entity e) =>
         e.Contains("sprk_assignedto") && e["sprk_assignedto"] is EntityReference r ? r.Id : null;
@@ -99,7 +100,7 @@ public class TaskActionCoreAssignedToTests
             new RecordOwnershipResolverDouble(),
             IdentityNormalizationFixtures.WithContact(ActingUsersContact).Object,
             Mock.Of<ICommunicationDataverseService>(),
-            Mock.Of<ILogger<CreateTaskNodeExecutor>>());
+            Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var actionId = Guid.NewGuid();
         var result = await executor.ExecuteAsync(new NodeExecutionContext

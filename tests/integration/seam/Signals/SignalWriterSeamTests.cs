@@ -386,7 +386,7 @@ public sealed class SignalWriterSeamTests : IClassFixture<SignalWriterSeamTests.
             Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(
             Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services));
         return new SignalWriter(
-            writerClient, sysadmin, coreAncestors, recordTypes, ownership, scopes, TimeProvider.System, NullLogger<SignalWriter>.Instance);
+            writerClient, sysadmin, coreAncestors, recordTypes, ownership, scopes, TimeProvider.System, NullLogger<SignalWriter>.Instance, new Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp(new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(sysadmin, coreAncestors, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance)));
     }
 
     private static SignalWriteRequest Request(Guid subjectId, string subjectEntity, string displayName) => new(

@@ -59,13 +59,24 @@
         create or update; each writer profile is held by its named application users and nobody else; the platform answers that the writer
         application users can read each column; every column that a change compares with the caller's own read (ComparedOnTheCallersRead
         in the list) is not secured; and the roles Spaarke IP User and Spaarke IP Administrator exist.
-        IpRightBaseDates and IpRightTypeAndParent ask two more, about every enabled user in the environment. Both leave out the Ontology writer, by its
-        application user's id and not by its business unit, and an answer that cannot be read is a FAIL:
-          1. everyone who has Read on sprk_ipright by any role, own or through a team, can read both columns of the target;
+        IpRightStatus, IpRightBaseDates and IpRightTypeAndParent ask two more, about every enabled user in the environment. An answer that cannot
+        be read is a FAIL. The Ontology writer is left out by its application user's id and not by its business unit: of both questions for
+        IpRightBaseDates and IpRightTypeAndParent, whose columns its code neither reads nor writes; of the second one only for IpRightStatus,
+        whose columns it writes and its own profile lets it read:
+          1. everyone who has Read on sprk_ipright by any role, own or through a team, can read every column of the target. The platform's own
+             Support User account (access mode 3, no application id, no Entra object id) is not asked this; it is asked the second question;
           2. nobody of a reserved business unit has Read on sprk_ipright. That includes the Entra group teams (security or Office group) of
              such a unit, whoever is listed as a member: one with a role that gives Read, System Administrator included, or with roles that
              cannot be read, is a FAIL. The other group teams with such a role are counted in one INFO line: their members who never signed in to
              the environment were not asked. Where the roles of one of these teams cannot be read, that line says so; it is no FAIL.
+        These two questions do not depend on a holder of an IP role: exit code 3 means that both were answered and passed.
+        WHEN, the same for these three targets, in any environment outside dev:
+          - before the first IP role is given, -Verify of each ends with 0, or with 3 where "no holder" is the only thing not checked. Any
+            other NOT CHECKED or NOT FULLY CHECKED (an Entra group team) stops, also beside "no holder"; so does every FAIL;
+          - the first IP roles are given to all first holders together, -Verify of every target runs directly afterwards, and only when each
+            ends with 0 are the people told that they can work. Otherwise the role or the team membership is taken back at once;
+          - again when users, roles, team memberships or business units change. A new business unit: its default team needs the reader profile
+            (Set-RecordCreatorPersonSchema.ps1) before its people work with rights; then -Verify.
         IpRightTypeAndParent asks a third: nobody holds Create, Write or Delete on sprk_ipfilingtype_ref, by any role, own or through a team,
         except System Administrators, the application users that the run names, and an application user whose every such right comes from
         the platform's own roles Service Writer, Service Deleter or System Customizer. These are counted per role in one INFO line. One other
@@ -86,7 +97,8 @@
     whose root role cannot be read, is not that role.
     EXIT CODES of -Verify:
       0  both parts passed, for both roles, and no Entra group team has one of them.
-      1  at least one FAIL or MISSING, a read that failed included; also when a role was not checked.
+      1  at least one FAIL or MISSING, a read that failed included; also when a role was not checked. A FAIL on one of the questions about
+         every enabled user is never covered by an accepted 3.
       3  no FAIL, but at least one role was not checked, or not fully. The output says which.
          Not checked, no holder: required next is -Verify again, with no FAIL, before the first IP role is given in the environment; then
          assign the first holders of both IP roles together, and run the full -Verify with exit code 0 before either of them works with the
@@ -134,7 +146,8 @@
     Application (client) id of the Ontology writer's Dataverse application user. It writes the right's status and the person who
     changed it when a close needs a Decision Record, so IpRightStatus and IpRightLastChangedBy require it with -Apply and -Verify. IpRightBaseDates
     requires it with -Verify only, and IpRightTypeAndParent with -Apply and -Verify: the one identity that their questions about every reader leave
-    out. The other targets do not take it. It is another identity than the BFF's, and the one member of its own profile.
+    out. IpRightStatus leaves it out of the question about the reserved business units only. The other targets do not take it. It is another
+    identity than the BFF's, and the one member of its own profile.
 
 .PARAMETER SolutionUniqueName
     The unmanaged solution carrying the profiles and the IP tables. Default SpaarkeMaster.

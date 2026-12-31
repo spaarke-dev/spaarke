@@ -101,6 +101,7 @@ describe('a text for every code', () => {
   const constants = constantsOf([
     path.join(IP, 'IpErrorCodes.cs'),
     path.join(SERVER, 'shared/Spaarke.Dataverse/Ip/IpRefusalCodes.cs'),
+    path.join(SERVER, 'shared/Spaarke.Rules.Data/IpRenewalCodes.cs'),
     path.join(IP, 'Renewals/IpRenewalDecisionRules.cs'),
     path.join(IP, 'Renewals/IpRenewalPeriodRules.cs'),
   ]);

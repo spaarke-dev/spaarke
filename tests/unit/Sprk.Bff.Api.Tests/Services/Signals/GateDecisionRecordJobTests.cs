@@ -14,7 +14,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.Services.Communication; // CapturingLogger<T> / LogEntry (internal, same assembly)
-using Sprk.Bff.Api.Tests.TestInfrastructure; // ReleaseFaultingCache
+using Sprk.Bff.Api.Tests.TestInfrastructure; // LockRedis
 using Xunit;
 using static Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
@@ -45,9 +45,9 @@ public sealed class GateDecisionRecordJobTests
 
         /// <param name="filedUnderMatter">True: the communication is filed under a matter (mocked resolver, Owned). False: it stands alone.</param>
         /// <param name="realResolver">The REAL ownership resolver over an in-memory directory (null: the mocked resolver).</param>
-        /// <param name="cache">The cache under the REAL idempotency service (null: a plain in-memory cache).</param>
+        /// <param name="locks">The lock store under the REAL idempotency service (null: the in-process one).</param>
         /// <param name="time">The idempotency service's clock, for the owner takeover age (null: the system clock).</param>
-        public Rig(bool filedUnderMatter = true, IRecordOwnershipResolver? realResolver = null, IDistributedCache? cache = null, TimeProvider? time = null)
+        public Rig(bool filedUnderMatter = true, IRecordOwnershipResolver? realResolver = null, IProcessingLockStore? locks = null, TimeProvider? time = null)
         {
             Writer = new DecisionRecordWriterTests.Harness(realResolver: realResolver);
             if (filedUnderMatter)
@@ -60,7 +60,7 @@ public sealed class GateDecisionRecordJobTests
 
             Writer.Rows[("sprk_communicationrule", RuleId)] = new Entity("sprk_communicationrule", RuleId) { ["sprk_priority"] = 100 };
             Idempotency = new IdempotencyService(
-                cache ?? new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance, time);
+                new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), locks ?? new InProcessProcessingLockStore(time), NullLogger<IdempotencyService>.Instance, time);
             Handler = new GateDecisionRecordJobHandler(Writer.Writer, Writer.Entities.Object, Idempotency, Log);
         }
 
@@ -217,20 +217,44 @@ public sealed class GateDecisionRecordJobTests
         rig.Log.Entries.Should().Contain(e => e.EventId == GateDecisionRecordEvents.HandlerCompleted && e.Message.Contains("already recorded"));
     }
 
+    [Theory]
+    [InlineData(1, LogLevel.Warning)]
+    [InlineData(JobContract.MaxDeliveryCount, LogLevel.Error)]
+    public async Task AJobWhoseLockCannotBeAskedFor_IsAFailure_WritesNothing_AndItsRedeliveryWritesTheRecord(int deliveryCount, LogLevel level)
+    {
+        // #4300: the take lands, but its answer is lost; the redelivery comes within the minute.
+        var clock = new FakeTimeProvider();
+        var redis = new LockRedis(clock) { LoseAnswerOf = LockRedis.Take };
+        var rig = new Rig(locks: redis.NewStore(), time: clock);
+        var job = Job(Payload(), deliveryCount: deliveryCount);
+
+        var outcome = await rig.Handler.ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed, "never done or poisoned, and never an exception out of the handler");
+        outcome.ErrorMessage.Should().Be(ProcessingLockUnavailableException.JobError);
+        rig.Writer.Created.Should().BeEmpty();
+        rig.Log.Entries.Should().ContainSingle(e => e.EventId == GateDecisionRecordEvents.HandlerFailed).Which.Level.Should().Be(level);
+
+        clock.Advance(TimeSpan.FromSeconds(5));
+        (await rig.Handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        rig.Writer.Created.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task ARedeliveryRefusedByItsOwnLeftoverLock_IsAFailure_WritesNothing_LogsAWarning_AndLeavesTheLockInPlace()
     {
-        // The silent-data-loss path: attempt 1 fails, its lock release hits a cache fault (swallowed), and the broker redelivers the
+        // The silent-data-loss path: attempt 1 fails, its lock release hits a store fault (swallowed), and the broker redelivers the
         // SAME job (same id = same lock owner) inside OwnerTakeoverAge. Before the fix the redelivery was refused and completed.
-        var cache = new ReleaseFaultingCache(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
-        var rig = new Rig(cache: cache, time: new FakeTimeProvider());
+        var clock = new FakeTimeProvider();
+        var redis = new LockRedis(clock);
+        var rig = new Rig(locks: redis.NewStore(), time: clock);
         rig.Writer.Org.Setup(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("dataverse"));
         var job = Job(Payload());
-        cache.FailRemove = true;
+        redis.Refuse = LockRedis.Remove;
 
         var attempt1 = await rig.Handler.ProcessAsync(job, CancellationToken.None);
         attempt1.Status.Should().Be(JobStatus.Failed);
-        cache.FailRemove = false;
+        redis.Refuse = null;
         var before = rig.Log.Entries.Count;
         var lookupsBefore = rig.Writer.Lookups.Count;
 
@@ -252,9 +276,9 @@ public sealed class GateDecisionRecordJobTests
     [Fact]
     public async Task ARedeliveryOnceItsOwnLeftoverLockIsAtLeastTheTakeoverAgeOld_TakesTheLockOver_AndWritesExactlyOneRecord()
     {
-        var cache = new ReleaseFaultingCache(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
         var clock = new FakeTimeProvider();
-        var rig = new Rig(cache: cache, time: clock);
+        var redis = new LockRedis(clock);
+        var rig = new Rig(locks: redis.NewStore(), time: clock);
         var creates = 0;
         rig.Writer.Org.Setup(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Returns<Entity, CancellationToken>((entity, _) =>
@@ -264,10 +288,10 @@ public sealed class GateDecisionRecordJobTests
                 return Task.FromResult(rig.Writer.NewId);
             });
         var job = Job(Payload());
-        cache.FailRemove = true;
+        redis.Refuse = LockRedis.Remove;
 
         (await rig.Handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
-        cache.FailRemove = false;
+        redis.Refuse = null;
 
         clock.Advance(IdempotencyService.OwnerTakeoverAge - TimeSpan.FromMilliseconds(1));
         var tooSoon = await rig.Handler.ProcessAsync(job, CancellationToken.None);

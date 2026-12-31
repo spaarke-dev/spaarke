@@ -313,7 +313,7 @@ public sealed class CoreAncestorResolver
                 "Core-ancestor column probe failed for child target {Entity}; failing closed per NFR-01.",
                 targetEntityLogicalName);
             return CoreAncestorResult.Failed(
-                $"Could not read metadata for child target '{targetEntityLogicalName}': {ex.Message}");
+                $"Could not read metadata for child target '{targetEntityLogicalName}': {ex.GetType().Name}");
         }
 
         var applicable = rootColumns
@@ -349,7 +349,7 @@ public sealed class CoreAncestorResolver
             _logger.LogError(ex,
                 "Core-ancestor read failed for {Entity}({Id}); failing closed per NFR-01.",
                 targetEntityLogicalName, targetRecordId);
-            var failure = $"Failed to read core-ancestor lookups from {targetEntityLogicalName}({targetRecordId}): {ex.Message}";
+            var failure = $"Failed to read core-ancestor lookups from {targetEntityLogicalName}({targetRecordId}): {ex.GetType().Name}";
             // Ontology task 142: a target that does not exist is a data condition, not a fault (still Error, still no write).
             return IsRecordNotFound(ex)
                 ? CoreAncestorResult.Refused(failure, CoreAncestorRefusalKind.NotFound)

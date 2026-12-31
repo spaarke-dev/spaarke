@@ -213,7 +213,7 @@ public sealed class RiActionsViaSeamSeamTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            NullLogger<ActionSeam>.Instance);
+            NullLogger<ActionSeam>.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var outbox = new OutboxService(entity.Object, NullLogger<OutboxService>.Instance);       // REAL outbox
         var delivery = new RecordingDelivery(events);                                             // SignalR boundary
@@ -296,11 +296,11 @@ public sealed class RiActionsViaSeamSeamTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
                 TimeProvider.System,
                 NullLogger<DecisionRecordWriter>.Instance,
-                new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+                new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
             handler = new GateDecisionRecordJobHandler(
                 writer,
                 entity.Object,
-                new IdempotencyService(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance),
+                new IdempotencyService(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance),
                 NullLogger<GateDecisionRecordJobHandler>.Instance);
         }
 

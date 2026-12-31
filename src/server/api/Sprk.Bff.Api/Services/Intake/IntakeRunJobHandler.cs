@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// edited).</b> (a) the payload <c>{requestId, runId}</c>, ids only (invalid: Poisoned); (b) the re-read: a missing run is a
 /// no-op Success, a row that is not this request's intake run is Poisoned without a write; (c) <b>terminal first</b>: a
 /// Completed, Failed or Cancelled run is a no-op Success; (d) the <b>atomic claim</b> (<see cref="IntakeRunStore.TryClaimAsync"/>,
-/// a write conditional on the row version read; never <c>IIdempotencyService</c> alone, #984): a delivery that cannot take
+/// a write conditional on the row version read; never <c>IIdempotencyService</c> alone): a delivery that cannot take
 /// it writes nothing and returns Failure (Poisoned on the final delivery; a refusal on the row version with no live claim, the
 /// sender's own marker write, is re-read and retried once first, #3688); the holder refreshes the claim during every long
 /// await (<see cref="WhileHeartbeatingAsync{T}"/>, review F1), so the same message redelivered mid AI call cannot take the

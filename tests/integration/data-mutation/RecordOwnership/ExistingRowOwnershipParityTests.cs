@@ -71,7 +71,7 @@ public class ExistingRowOwnershipParityTests
             Entities, CoreAncestors,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
             Resolver, services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
-            NullLogger<SignalWriter>.Instance);
+            NullLogger<SignalWriter>.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     /// <summary>The REAL DecisionRecordWriter over this world, through its parity seam
@@ -81,7 +81,7 @@ public class ExistingRowOwnershipParityTests
             NullLogger<OntologyWriterDataverseClient>.Instance),
         Resolver, CoreAncestors, Entities,
         new Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub(Sprk.Bff.Api.Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1),
-        TimeProvider.System, NullLogger<DecisionRecordWriter>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
+        TimeProvider.System, NullLogger<DecisionRecordWriter>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     private static EntityReference Ref(string table, Guid id) => new(table, id);
 

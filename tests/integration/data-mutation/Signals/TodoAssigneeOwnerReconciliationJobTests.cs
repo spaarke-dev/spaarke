@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -118,6 +119,56 @@ public class TodoAssigneeOwnerReconciliationJobTests
         _clock.Advance(TimeSpan.FromMinutes(5));
         var later = await job.ExecuteAsync(Context(), CancellationToken.None);
         Result(later).GetProperty("fullPass").GetBoolean().Should().BeFalse("the day's recompute is done");
+    }
+
+    [Fact(DisplayName = "#4300: the claims' store gives no answer — the row counts as failed, not as held; the run stops there and fails; the next run reads the To Do again")]
+    public async Task ClaimsStoreGivesNoAnswer_RowIsFailed_RunStopsAndFails()
+    {
+        PersonalToDo(modified: BeforeNightly.AddMinutes(-1));
+        LinkAssignee(Eligible(Assignee));
+        var signal = Row("sprk_signal", GeneralTeam);
+        var record = Row("sprk_decisionrecord", GeneralTeam);
+        var redis = new LockRedis { Down = true };
+        var job = Job(writes: "true", claims: redis.NewInstance());
+
+        var run = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeFalse();
+        _webApi.ConditionalWrites.Should().BeEmpty();
+        Result(run).GetProperty("repairFailures").GetInt32().Should().Be(1, "the run stops after the first fault");
+        Result(run).GetProperty("claimHeld").GetInt32().Should().Be(0);
+        redis.Sent(LockRedis.Take).Should().Be(1);
+
+        redis.Down = false;
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var next = await job.ExecuteAsync(Context(), CancellationToken.None);
+        next.Success.Should().BeTrue(next.ErrorMessage);
+        _world.OwnerOf("sprk_signal", signal).Should().Be(DataversePrincipalRef.Team(OtherBuTeam));
+        _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(OtherBuTeam));
+    }
+
+    [Fact(DisplayName = "#4300: the claims' store fails in a nightly pass that was cut off — the rows before the saved cursor are not lost; the next run re-owns them")]
+    public async Task ClaimsStoreFails_InATruncatedNightlyPass_NextRunReownsTheRowsBeforeTheCursor()
+    {
+        PersonalToDo(modified: BeforeNightly.AddDays(-10)); // outside the watermark window: only the nightly pass reads its rows
+        LinkAssignee(Eligible(Assignee));
+        var signals = new[] { Row("sprk_signal", GeneralTeam), Row("sprk_signal", GeneralTeam) };
+        var redis = new LockRedis { Down = true };
+        var job = Job(writes: "true", pageSize: 1, maxPages: 1, claims: redis.NewInstance());
+        _clock.SetUtcNow(BeforeNightly.AddHours(2)); // 03:00 UTC
+
+        var cutOff = await job.ExecuteAsync(Context(), CancellationToken.None);
+        cutOff.Success.Should().BeFalse();
+        Result(cutOff).GetProperty("truncated").GetBoolean().Should().BeTrue("the pass read one of the two rows and saved its cursor");
+        _webApi.ConditionalWrites.Should().BeEmpty();
+
+        redis.Down = false;
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var next = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        Result(next).GetProperty("carriedToDos").GetInt32().Should().Be(1);
+        signals.Should().OnlyContain(s => _world.OwnerOf("sprk_signal", s) == DataversePrincipalRef.Team(OtherBuTeam),
+            "the row before the cursor is read through its carried To Do, the other one by the continued pass");
     }
 
     // ── No single eligible assignee → the To Do's own team ────────────────────────────────────────────────────────────
@@ -667,7 +718,8 @@ public class TodoAssigneeOwnerReconciliationJobTests
 
     private TodoAssigneeOwnerReconciliationJob Job(
         string? writes, string? failingProbeOf = null, bool coreReadFindsNoRow = false, int? pageSize = null, int? maxPages = null,
-        ILogger<CoreAncestorResolver>? coreLogger = null)
+        ILogger<CoreAncestorResolver>? coreLogger = null,
+        IIdempotencyService? claims = null)
     {
         var entities = SecureChildShareWorld.EntitiesOver(() => _world);
         entities
@@ -701,8 +753,8 @@ public class TodoAssigneeOwnerReconciliationJobTests
         services.AddSingleton(entities.Object);
         services.AddScoped(_ => AssignedAccessTestDoubles.Representation(_links));
         services.AddScoped(_ => reconciler);
-        services.AddSingleton<IIdempotencyService>(new IdempotencyService(
-            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance));
+        services.AddSingleton(claims ?? new IdempotencyService(
+            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance));
         services.AddSingleton<IDistributedCache>(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
 
         var settings = new Dictionary<string, string?>();

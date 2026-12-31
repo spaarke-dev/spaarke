@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.Api.Office;
@@ -53,7 +54,8 @@ namespace Sprk.Bff.Api.Tests.Regression;
 /// </list>
 /// <para><b>Why <see cref="RedisLikeCache"/> stands in for Redis.</b> It is shared by the "processes" in a test, as
 /// Redis is shared by instances and outlives them, and its async members refuse a cancelled token before doing any
-/// work, as <c>RedisCache</c>'s do. <c>MemoryDistributedCache</c> does neither.</para>
+/// work, as <c>RedisCache</c>'s do. <c>MemoryDistributedCache</c> does neither. Since #4300 it holds the processed markers; the processing
+/// locks are in <see cref="LockRedis"/>, shared by the same "processes".</para>
 /// </remarks>
 [Trait("status", "new")]
 public class Issue1086_OfficeBackgroundWorkRestartTests
@@ -102,7 +104,7 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
         jobs.Select(j => j.IdempotencyKey).Should().OnlyHaveUniqueItems();
 
         // The trap the dispatcher was built to avoid: the save already processed the document's bare key.
-        var idempotency = new IdempotencyService(new RedisLikeCache(), NullLogger<IdempotencyService>.Instance);
+        var idempotency = new IdempotencyService(new RedisLikeCache(), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance);
         await idempotency.MarkEventAsProcessedAsync($"analysis-{DocumentId}-documentprofile");
         var analysis = SucceedingAnalysis();
 
@@ -125,13 +127,14 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
     {
         var redis = new RedisLikeCache();
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-10-01T12:00:00Z"));
+        var locks = new LockRedis(clock);
         var job = ProfileRequestJob();
 
         // The first process takes the message, starts the profile, and dies.
         var crashed = new BlockingAnalysis();
         try
         {
-            _ = NewHandler(crashed.Service, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance, clock))
+            _ = NewHandler(crashed.Service, locks.NewInstance(redis))
                 .ProcessAsync(job, CancellationToken.None);
             await crashed.Entered;
 
@@ -139,7 +142,7 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
             // (sdap-jobs lockDuration PT5M).
             clock.Advance(TimeSpan.FromMinutes(5));
             var redelivered = SucceedingAnalysis();
-            var outcome = await NewHandler(redelivered.Object, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance, clock))
+            var outcome = await NewHandler(redelivered.Object, locks.NewInstance(redis))
                 .ProcessAsync(job, CancellationToken.None);
 
             redelivered.Verify(
@@ -162,18 +165,19 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
     {
         var redis = new RedisLikeCache();
         var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-10-01T12:00:00Z"));
+        var locks = new LockRedis(clock);
         var job = ProfileRequestJob();
 
         var first = new BlockingAnalysis();
         try
         {
-            _ = NewHandler(first.Service, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance, clock))
+            _ = NewHandler(first.Service, locks.NewInstance(redis))
                 .ProcessAsync(job, CancellationToken.None);
             await first.Entered;
 
             clock.Advance(TimeSpan.FromSeconds(5));
             var duplicate = SucceedingAnalysis();
-            await NewHandler(duplicate.Object, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance, clock))
+            await NewHandler(duplicate.Object, locks.NewInstance(redis))
                 .ProcessAsync(job, CancellationToken.None);
 
             duplicate.Verify(
@@ -191,11 +195,12 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
     public async Task ProfileJob_StoppedGracefully_ReleasesItsLock_SoTheNextJobOnThatKeyRuns()
     {
         var redis = new RedisLikeCache();
+        var locks = new LockRedis();
         var key = $"analysis-{DocumentId}-documentprofile";
         using var stopping = new CancellationTokenSource();
 
         var interrupted = new CancellableAnalysis();
-        var running = NewHandler(interrupted.Service, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance))
+        var running = NewHandler(interrupted.Service, locks.NewInstance(redis))
             .ProcessAsync(ProfileRequestJob(key), stopping.Token);
         await interrupted.Entered;
         stopping.Cancel(); // the graceful stop
@@ -205,7 +210,7 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
 
         // Another producer's job on the same bare key (a save and an attachment both queue it).
         var next = SucceedingAnalysis();
-        await NewHandler(next.Object, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance))
+        await NewHandler(next.Object, locks.NewInstance(redis))
             .ProcessAsync(ProfileRequestJob(key), CancellationToken.None);
 
         next.Verify(
@@ -220,17 +225,18 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
     public async Task ProfileJob_WhileADifferentJobOnTheSameKeyIsRunning_DoesNotRunAlongsideIt()
     {
         var redis = new RedisLikeCache();
+        var locks = new LockRedis();
         var key = $"analysis-{DocumentId}-documentprofile";
 
         var holder = new BlockingAnalysis();
         try
         {
-            _ = NewHandler(holder.Service, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance))
+            _ = NewHandler(holder.Service, locks.NewInstance(redis))
                 .ProcessAsync(ProfileRequestJob(key), CancellationToken.None);
             await holder.Entered;
 
             var other = SucceedingAnalysis();
-            await NewHandler(other.Object, new IdempotencyService(redis, NullLogger<IdempotencyService>.Instance))
+            await NewHandler(other.Object, locks.NewInstance(redis))
                 .ProcessAsync(ProfileRequestJob(key), CancellationToken.None);
 
             other.Verify(

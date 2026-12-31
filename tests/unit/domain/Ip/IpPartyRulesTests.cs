@@ -271,7 +271,7 @@ public class IpPartyRulesTests
 
         var result = IpPartyRules.EffectiveInventors(family, own);
 
-        result.Should().ContainSingle().Which.Should().Match<IpPartyRules.Effective<IpPartyRules.InventorLink>>(e => e.Row.Id == Id(11) && e.Inherited);
+        result.Should().ContainSingle().Which.Should().Match<IpOwnership.Effective<IpPartyRules.InventorLink>>(e => e.Row.Id == Id(11) && e.Inherited);
     }
 
     [Fact]
@@ -287,7 +287,7 @@ public class IpPartyRulesTests
     // Current owners: the to-date, and the right's rows override per role
     // =====================================================================================
 
-    private static IpPartyRules.OwnershipRow Own(int id, long? role, DateOnly? from, DateOnly? to, Guid? family, Guid? right, bool inherited = false) =>
+    private static IpOwnership.OwnershipRow Own(int id, long? role, DateOnly? from, DateOnly? to, Guid? family, Guid? right, bool inherited = false) =>
         new(Id(id), Organization, null, role, 100m, from, to, null, family, right, inherited);
 
     [Fact]
@@ -301,7 +301,7 @@ public class IpPartyRulesTests
             Own(4, 1, new(2025, 1, 1), Today, null, Right),                 // ends today: still current on as-of
         };
 
-        var result = IpPartyRules.CurrentOwners([], rows, Today);
+        var result = IpOwnership.CurrentOwners([], rows, Today);
 
         result.Select(e => e.Row.Id).Should().BeEquivalentTo([Id(2), Id(3), Id(4)]);
     }
@@ -311,7 +311,7 @@ public class IpPartyRulesTests
     {
         var family = new[] { Own(1, 1, new(2020, 1, 1), new(2021, 1, 1), Family, null), Own(2, 1, new(2022, 1, 1), null, Family, null) };
 
-        var result = IpPartyRules.CurrentOwners(family, [], Today);
+        var result = IpOwnership.CurrentOwners(family, [], Today);
 
         result.Should().ContainSingle().Which.Row.Id.Should().Be(Id(2));
         result.Single().Inherited.Should().BeTrue();
@@ -327,7 +327,7 @@ public class IpPartyRulesTests
         };
         var own = new[] { Own(11, 1, new(2025, 1, 1), null, null, Right) };   // applicant, local
 
-        var result = IpPartyRules.CurrentOwners(family, own, Today);
+        var result = IpOwnership.CurrentOwners(family, own, Today);
 
         result.Select(e => (e.Row.Id, e.Inherited)).Should().Equal((Id(11), false), (Id(2), true));
     }
@@ -338,7 +338,7 @@ public class IpPartyRulesTests
         var family = new[] { Own(1, 1, new(2020, 1, 1), null, Family, null) };
         var own = new[] { Own(11, 1, new(2020, 1, 1), new(2022, 1, 1), null, Right) };
 
-        IpPartyRules.CurrentOwners(family, own, Today).Should().BeEmpty("the right records its own chain for that role, and it has ended");
+        IpOwnership.CurrentOwners(family, own, Today).Should().BeEmpty("the right records its own chain for that role, and it has ended");
     }
 
     // =====================================================================================

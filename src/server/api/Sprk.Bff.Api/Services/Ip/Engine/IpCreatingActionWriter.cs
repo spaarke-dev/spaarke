@@ -70,7 +70,8 @@ internal delegate Task<bool> IpDeletedActionMark(IGenericEntityService entities,
 /// (<c>sprk_regardingipright</c>) and the name (the code), plus the owner the resolver answers. <c>RecordTableRules</c> asks no ADR-024 resolver
 /// field of a <c>sprk_event</c>, so none is written. Never written: the origin (<c>sprk_source</c>, 5 is the engine's), the engine's writer-only
 /// stamps, the engine-right lookup, <c>sprk_eventtype_ref</c>, <c>sprk_regardingevent</c>, and any assignee, owner (other than the resolver's),
-/// access or landing column. No <c>RecordRequester</c> is named, so no creator person is stamped either.</para>
+/// access or landing column. No <c>RecordRequester</c> is named, so no creator person is stamped either. The family stamp is not in the body: the
+/// shared after-create step (<see cref="CoreAncestorAfterWriteRestamp"/>, #4948) writes it from the right directly after the create.</para>
 /// <para><b>App-only, never on a user's behalf (ruling 1d).</b> It creates through <see cref="IGenericEntityService"/> as the application, so
 /// <c>createdonbehalfby</c> stays null. It is not a <c>RecordCreationService</c> create: that path takes no caller-chosen id
 /// (<c>RecordCreationRequest.PreChosenId</c> is a <c>FreshRecordId</c>, fresh only, because its create is an upsert by id), and a new
@@ -145,12 +146,17 @@ internal sealed class IpCreatingActionWriter
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
+    private readonly CoreAncestorAfterWriteRestamp _restamp;
     private readonly ILogger<IpCreatingActionWriter> _logger;
 
-    public IpCreatingActionWriter(IGenericEntityService entities, IRecordOwnershipResolver ownership, ILogger<IpCreatingActionWriter> logger)
+    /// <param name="restamp">#4948: the shared step after the create.</param>
+    public IpCreatingActionWriter(
+        IGenericEntityService entities, IRecordOwnershipResolver ownership, CoreAncestorAfterWriteRestamp restamp,
+        ILogger<IpCreatingActionWriter> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
+        _restamp = restamp ?? throw new ArgumentNullException(nameof(restamp));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -205,6 +211,9 @@ internal sealed class IpCreatingActionWriter
             return judged;
         }
 
+        // #4948: a row created directly runs the same after-create step; the Action takes its right's family stamp from it.
+        await _restamp.RestampAfterCreateAsync(Table, id, row.Attributes.Keys.ToArray(), _logger, "[IP-ENGINE] creating action")
+            .ConfigureAwait(false);
         await ReportSecondActionAsync(spec.RightId, id, me, ct).ConfigureAwait(false);
         return new IpCreatingActionWriteResult(IpCreatingActionWriteOutcome.Created, id, CreatedCode, spec.Trigger);
     }

@@ -17,9 +17,10 @@
          Severity is a choice, and FetchXML sorts a choice by its label unless the fetch carries useraworderby="true"; the first
          view carries it.
       2. The main form of sprk_systemalert. The link can be clicked (the column has the format URL since task 023c:
-         run scripts/Set-SystemAlertSchema.ps1 first). Status, handled by and note can be edited; every other field is read-only. The text
-         "Don't enter client or matter names" is the label of the section directly under the note, and the label of "affected"
-         says "may include records you can't open".
+         run scripts/Set-SystemAlertSchema.ps1 first). Status, handled by and note can be edited; every other field is read-only. The label
+         of the note says "don't enter client or matter names" (the app does not draw a section that holds only a text), and the
+         label of "affected" says "may include records you can't open". "What to do" shows several lines (format Text Area, set
+         by the same schema script).
       3. The table as a component of the app sprk_MatterManagement.
       4. One sub area, "System alerts", at the end of the existing group group_admin of the app's site map. It is inserted into
          the site map text, so every other byte stays as it was. The script proves that before writing, reads the site map back
@@ -87,7 +88,7 @@ $MenuGroupId = 'group_admin'
 $SubAreaId = 'subarea_sprk_systemalert'
 $EntryTitle = 'System alerts'
 $FormName = 'System Alert'
-$NoteText = "Don't enter client or matter names"
+$NoteText = "don't enter client or matter names"
 $AffectedText = "may include records you can't open"
 $EditableFields = @('sprk_alertstatus', 'sprk_handledby', 'sprk_note')
 
@@ -124,11 +125,11 @@ $FormFields = [ordered]@{
     sprk_name          = @{ Label = 'Title'; Class = 'Text' }
     sprk_severity      = @{ Label = 'Severity'; Class = 'Choice' }
     sprk_area          = @{ Label = 'Area'; Class = 'Choice' }
-    sprk_whattodo      = @{ Label = 'What To Do'; Class = 'Text' }
+    sprk_whattodo      = @{ Label = 'What To Do'; Class = 'Memo' }
     sprk_link          = @{ Label = 'Link'; Class = 'Url' }
     sprk_alertstatus   = @{ Label = 'Alert Status'; Class = 'Choice' }
     sprk_handledby     = @{ Label = 'Handled By'; Class = 'Lookup' }
-    sprk_note          = @{ Label = 'Note'; Class = 'Memo' }
+    sprk_note          = @{ Label = "Note ($NoteText)"; Class = 'Memo' }
     sprk_firstseen     = @{ Label = 'First Seen'; Class = 'DateTime' }
     sprk_lastseen      = @{ Label = 'Last Seen'; Class = 'DateTime' }
     sprk_timesseen     = @{ Label = 'Times Seen'; Class = 'Whole' }
@@ -137,11 +138,9 @@ $FormFields = [ordered]@{
     sprk_correlationid = @{ Label = 'Correlation Id'; Class = 'Text' }
     sprk_key           = @{ Label = 'Key'; Class = 'Text' }
 }
-# The section without fields is the text under the note, so it has to stay directly after the section that ends with the note.
 $FormSections = @(
     @{ Name = 'sec_alert'; Title = 'Alert'; Fields = @('sprk_name', 'sprk_severity', 'sprk_area', 'sprk_whattodo', 'sprk_link') }
     @{ Name = 'sec_handling'; Title = 'Handling'; Fields = @('sprk_alertstatus', 'sprk_handledby', 'sprk_note') }
-    @{ Name = 'sec_notehint'; Title = $NoteText; Fields = @() }
     @{ Name = 'sec_occurrences'; Title = 'Occurrences'; Fields = @('sprk_firstseen', 'sprk_lastseen', 'sprk_timesseen', 'sprk_affected', 'sprk_reasoncode', 'sprk_correlationid', 'sprk_key') }
 )
 
@@ -231,10 +230,6 @@ function New-FormXml {
             $rows += "<row><cell id=`"{$(New-StableGuid "cell/$f")}`" showlabel=`"true`" rowspan=`"$height`"><labels><label description=`"$(Format-Xml $FormFields[$f].Label)`" languagecode=`"1033`" /></labels>" +
             "<control id=`"$f`" classid=`"$($ClassId[$FormFields[$f].Class])`" datafieldname=`"$f`"$disabled /></cell></row>" + ('<row />' * ($height - 1))
         }
-        if (@($s.Fields).Count -eq 0) {
-            # An empty section is not drawn; a spacer keeps the section, and so its label, on the form.
-            $rows = "<row><cell id=`"{$(New-StableGuid "cell/$($s.Name)")}`" userspacer=`"true`" showlabel=`"false`"><labels><label description=`"`" languagecode=`"1033`" /></labels></cell></row>"
-        }
         $sections += "<section name=`"$($s.Name)`" id=`"{$(New-StableGuid "section/$($s.Name)")}`" IsUserDefined=`"1`" showlabel=`"true`" showbar=`"false`" layout=`"varwidth`" celllabelalignment=`"Left`" celllabelposition=`"Top`" columns=`"1`" labelwidth=`"115`">" +
         "<labels><label description=`"$(Format-Xml $s.Title)`" languagecode=`"1033`" /></labels><rows>$rows</rows></section>"
     }
@@ -258,20 +253,14 @@ function Get-FormProblems([string]$FormXml) {
     }
     $link = $doc.SelectSingleNode("/form/tabs//control[@datafieldname='sprk_link']")
     if ($link -and $link.GetAttribute('classid') -ne $ClassId.Url) { 'the link cannot be clicked' }
-    $affected = @($doc.SelectNodes("/form/tabs//cell[control[@datafieldname='sprk_affected']]"))
-    if ($affected.Count -gt 0) {
-        $without = @($affected | Where-Object { $label = $_.SelectSingleNode('labels/label'); -not $label -or -not $label.GetAttribute('description').Contains($AffectedText) -or $_.GetAttribute('showlabel') -eq 'false' })
-        if ($without.Count -gt 0) { "the label of the affected field does not say '$AffectedText'" }
+    foreach ($hint in @(@{ Field = 'sprk_affected'; Text = $AffectedText }, @{ Field = 'sprk_note'; Text = $NoteText })) {
+        $cells = @($doc.SelectNodes("/form/tabs//cell[control[@datafieldname='$($hint.Field)']]"))
+        $without = @($cells | Where-Object { $label = $_.SelectSingleNode('labels/label'); -not $label -or -not $label.GetAttribute('description').Contains($hint.Text) -or $_.GetAttribute('showlabel') -eq 'false' })
+        if ($without.Count -gt 0) { "the label of the field $($hint.Field) does not say '$($hint.Text)'" }
     }
-    $note = $doc.SelectSingleNode("/form/tabs//control[@datafieldname='sprk_note']")
-    if ($note) {
-        $section = $note.SelectSingleNode('ancestor::section[1]')
-        $last = @($section.SelectNodes('.//control'))[-1]
-        $next = $section.SelectSingleNode('following-sibling::section[1]')
-        $label = if ($next) { $next.SelectSingleNode('labels/label') } else { $null }
-        $under = $last.GetAttribute('datafieldname') -eq 'sprk_note' -and $label -and $label.GetAttribute('description') -ceq $NoteText -and
-        $next.GetAttribute('showlabel') -ne 'false' -and $next.GetAttribute('visible') -ne 'false'
-        if (-not $under) { "the text '$NoteText' does not stand under the note" }
+    $text = $doc.SelectSingleNode("/form/tabs//cell[control[@datafieldname='sprk_whattodo']]")
+    if ($text -and ($text.SelectSingleNode('control').GetAttribute('classid') -ne $ClassId.Memo -or "$($text.GetAttribute('rowspan'))" -notmatch '^([2-9]|\d{2,})$')) {
+        'the field sprk_whattodo has one line, so its text is cut off'
     }
 }
 
@@ -376,10 +365,12 @@ function Get-MissingColumns {
     return @($FormFields.Keys | Where-Object { $have -notcontains $_ })
 }
 
-# The form's link control needs a column with the format URL, which the schema script sets.
-function Get-LinkFormatProblem {
-    $format = (Invoke-Dv "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='sprk_link')/Microsoft.Dynamics.CRM.StringAttributeMetadata?`$select=FormatName").FormatName.Value
-    if ($format -ne 'Url') { "the format of $Table.sprk_link is '$format', expected Url. Run scripts/Set-SystemAlertSchema.ps1 -Apply first." }
+# The form shows a link and a text of several lines only for a column with that format, which the schema script sets.
+function Get-FormatProblems {
+    foreach ($c in @(@{ Name = 'sprk_link'; Format = 'Url' }, @{ Name = 'sprk_whattodo'; Format = 'TextArea' })) {
+        $format = (Invoke-Dv "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$($c.Name)')/Microsoft.Dynamics.CRM.StringAttributeMetadata?`$select=FormatName").FormatName.Value
+        if ($format -ne $c.Format) { "the format of $Table.$($c.Name) is '$format', expected $($c.Format). Run scripts/Set-SystemAlertSchema.ps1 -Apply first." }
+    }
 }
 
 function Get-SiteMapLayers([string]$SiteMapId) {
@@ -508,9 +499,9 @@ try {
             Stop-Refused $text
         }
         Write-Ok "$($FormFields.Count) columns present"
-        $linkProblem = Get-LinkFormatProblem
-        if ($linkProblem) {
-            if ($Verify) { Add-Problem $linkProblem } elseif ($Apply) { Stop-Refused $linkProblem } else { Write-Warn $linkProblem }
+        $formatProblems = @(Get-FormatProblems) -join ' '
+        if ($formatProblems) {
+            if ($Verify) { Add-Problem $formatProblems } elseif ($Apply) { Stop-Refused $formatProblems } else { Write-Warn $formatProblems }
         }
     }
     $solution = @((Invoke-Dv "solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'").value | Where-Object { $_ }) | Select-Object -First 1
@@ -570,7 +561,7 @@ try {
             $formPlan = $form
         }
     }
-    else { Write-Would "main form '$FormName': editable $($EditableFields -join ', '); read-only the other $($FormFields.Count - $EditableFields.Count) fields; '$NoteText' under the note; affected labelled '$($FormFields['sprk_affected'].Label)'" }
+    else { Write-Would "main form '$FormName': editable $($EditableFields -join ', '); read-only the other $($FormFields.Count - $EditableFields.Count) fields; note labelled '$($FormFields['sprk_note'].Label)'; affected labelled '$($FormFields['sprk_affected'].Label)'" }
 
     Write-Step "3. App $AppUniqueName"
     if ($tableInfo -and (Test-TableInApp $app.appmoduleid $tableInfo.MetadataId)) { Write-Ok "$Table is a component of the app" }

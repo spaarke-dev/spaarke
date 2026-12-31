@@ -4,7 +4,7 @@
   "howToExtend": [
     "The tables are exactly RecordOwnershipResolver.IpOwnerTables, which IpOwnerRoleGuardTests ties to the SpaarkeMaster sprk_ip* UserOwned entities, the IP tables in SecureChildLineage and the guard's pending list. Add or remove a table there first (an owner ruling), then here; the guard fails the build while they differ.",
     "'privilegeName' is the Read privilege's name from metadata (EntityDefinitions(LogicalName='x')/Privileges, PrivilegeType eq 'Read'). The casing follows the schema name. The script checks it against metadata and refuses a mismatch.",
-    "Provisioning (task 038b): this file is not yet a declared role file of scripts/Set-CustomerOwnerTeams.ps1 or the control plane. 038b declares it once a published SpaarkeMaster release carries all 10 IP tables; then run, for the customer top business unit that holds 'Spaarke IP Users': scripts/Set-CustomerOwnerTeams.ps1 (dry run), then -Apply (owner go), then -Verify, and scripts/Set-IpPartySchema.ps1 -Verify. Until then a non-secure IP create refuses record_owner_ip_owner_team_unresolved; never make the team or role by hand.",
+    "Provisioning: this is a declared role file of scripts/Set-CustomerOwnerTeams.ps1 and is embedded in the control plane (H7c). Every table listed here must be in the SpaarkeMaster source (OwnerRoleTableSolutionSourceGuardTests) and in the release the environment runs. New environments: H7c. Existing environments, for the customer top business unit that holds 'Spaarke IP Users': scripts/Set-CustomerOwnerTeams.ps1 (dry run), then -Apply (owner go), then -Verify, and scripts/Set-IpPartySchema.ps1 -Verify. A non-secure IP create refuses record_owner_ip_owner_team_unresolved while the unit has no such team; never make the team or role by hand.",
     "Never add a depth, an access type or a member here. The role grants Read at User (Basic) depth and nothing else; the team has no members, ever, and holds no other role. People read IP rows through IP User (held through 'Spaarke IP Users'), never through this role."
   ],
   "teamName": "Spaarke IP Record Owners",
@@ -73,14 +73,14 @@
       "logicalName": "sprk_iprenewal",
       "privilegeName": "prvReadsprk_iprenewal",
       "reason": "A renewal under a right (created from task 063); its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "PENDING: the table's Entity.xml is not yet in SpaarkeMaster; the name is the codified target, as in config/secure-record-owner-role.json. The script checks it against metadata and refuses a mismatch.",
+      "evidence": "The table is in the SpaarkeMaster solution source (Entities/sprk_iprenewal, schema name lower case, user-owned) and in every published release since 1.4.0.1. The name follows config/secure-record-owner-role.json; the script checks it against metadata and refuses a mismatch.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
       "logicalName": "sprk_ipwizardrun",
       "privilegeName": "prvReadsprk_ipwizardrun",
       "reason": "A wizard run row (task 037); nobody reads it natively (K7). Its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "PENDING: the table is created by the task 037 run schema apply; the name is the codified target, as in config/secure-record-owner-role.json on that branch. The script checks it against metadata and refuses a mismatch.",
+      "evidence": "The table is in the SpaarkeMaster solution source (Entities/sprk_ipwizardrun, schema name lower case, user-owned) and in every published release since 1.4.0.1. The name follows config/secure-record-owner-role.json; the script checks it against metadata and refuses a mismatch.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     }
   ]

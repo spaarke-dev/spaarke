@@ -228,7 +228,7 @@ public class OnboardingJobStatusWriteGuardTests
     [InlineData("switch (batch.Status) { case ImportBatchStatus.Released: return; }")]
     [InlineData("var x = batch.Status switch { ImportBatchStatus.Approved => 1, _ => 2 };")]
     [InlineData("if (value == 100000003) return;")]
-    [InlineData("await store.TransitionAsync(batch, ImportBatchStatus.Staged, null, fields, ct);")]
+    [InlineData("await store.TransitionAsync(batch, ImportBatchStatus.Validated, null, fields, ct);")]
     [InlineData("await store.TransitionAsync(batch, passed ? ImportBatchStatus.Validated : ImportBatchStatus.Failed, ct: ct);")]
     [InlineData("await store.TransitionAsync(batchId: id, target: ImportBatchStatus.Loaded, ct: ct);")]
     [InlineData("row[ImportBatchStore.StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Loading);")]

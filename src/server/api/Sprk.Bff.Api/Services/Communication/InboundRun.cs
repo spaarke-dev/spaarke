@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <remarks>
 /// <para>What was done FOR A ROW (a file stored, a notice sent) also carries the row's id: an email whose row was deleted and that is
 /// delivered again gets a new row, and starts over.</para>
-/// <para>The markers and the lock both fail open (a cache fault reads as "no marker" and grants the lock), so neither is the proof that
+/// <para>The markers fail open (a cache fault reads as "no marker") and the run goes on without a lock that cannot be asked for, so neither is the proof that
 /// a file is stored: the per-file checks of the storage step hold without them. Where "no marker" would end the email's processing, it
 /// is believed only of a cache that answers (<see cref="FirstSeenAsync"/>). Without a cache (a bare test host) there is no lock and no
 /// marker. No file name is written to the cache: a stored name is hashed (<see cref="FileKey"/>).</para>
@@ -238,7 +238,8 @@ internal sealed class InboundRun
         await MarkAsync(Started);
     }
 
-    /// <summary>Takes the lock and reads it back: the acquire reads, then writes, so two runs can both be granted it.</summary>
+    /// <summary>Takes the lock (one atomic take, so one of two runs gets it), then renews it. When the lock's store gives no answer, the run
+    /// goes on without the lock unless the renewal sees another run hold it (#4300): the per-file checks hold without it.</summary>
     /// <exception cref="InboundEmailUnfinishedException">Another run holds it.</exception>
     public async Task AcquireAsync(CancellationToken ct)
     {
@@ -247,9 +248,17 @@ internal sealed class InboundRun
             return;
         }
 
-        if (!await _idempotency.TryAcquireProcessingLockAsync(KeyFor(GraphMessageId), _owner, LockDuration, ct))
+        try
         {
-            throw NotAcquired();
+            if (!await _idempotency.TryAcquireProcessingLockAsync(KeyFor(GraphMessageId), _owner, LockDuration, ct))
+            {
+                throw NotAcquired();
+            }
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // Not the end of the check: the store may be back by now, and the renewal below still stops a run whose lock another holds.
+            _logger.LogWarning(ex, "The inbound run's lock could not be asked for.");
         }
 
         await RenewAsync(ct);

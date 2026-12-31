@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Records;
 using Sprk.Bff.Api.Services.Records.Jobs;
 using Sprk.Bff.Api.Tests.Shared.Records;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Regression.Mcp;
@@ -77,8 +78,43 @@ public sealed class RecordPrefillJobIdempotencyTests
         release.SetResult();
         var first = await firstRun;
 
-        duplicate.Status.Should().Be(JobStatus.Completed);
+        duplicate.Status.Should().Be(JobStatus.Failed, "a refused lock is a retry, never done (#4300): the holder may be a dead delivery");
         first.Status.Should().Be(JobStatus.Completed);
+        (await _h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed, "the retry finds the first delivery's marker");
+        _h.AiCallCount.Should().Be(1);
+        (await _h.ReadAsync(draft.DraftId))!.PreFill!.Stage.Should().Be(RecordPreFillStage.Done);
+    }
+
+    [Theory]
+    [InlineData("held")]
+    [InlineData("no answer")]
+    public async Task ARefusedOrUnavailableLock_IsRetried_AndOnTheFinalDeliveryTheDraftSaysFailed(string why)
+    {
+        var draft = await _h.CreateDraftAsync();
+        var job = await _h.QueuedJobAsync(draft);
+        if (why == "held")
+            (await _h.Idempotency.TryAcquireProcessingLockAsync(RecordPrefillJobHandler.IdempotencyKey(draft.DraftId), "another-job", TimeSpan.FromMinutes(5))).Should().BeTrue();
+        _h.LockRedis.Down = why == "no answer";
+
+        (await _h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+        (await _h.ReadAsync(draft.DraftId))!.PreFill!.Stage.Should().Be(RecordPreFillStage.Queued, "a retry is coming");
+
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        (await _h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed, "the processor dead-letters it");
+        _h.AiCallCount.Should().Be(0);
+        (await _h.ReadAsync(draft.DraftId))!.PreFill!.Stage.Should().Be(RecordPreFillStage.Failed);
+    }
+
+    [Fact]
+    public async Task ATakeThatLandedWithoutAnAnswer_DoesNotCostTheRedeliveryItsPreFill()
+    {
+        var draft = await _h.CreateDraftAsync();
+        var job = await _h.QueuedJobAsync(draft);
+        _h.LockRedis.LoseAnswerOf = LockRedis.Take;
+
+        (await _h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+        (await _h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
         _h.AiCallCount.Should().Be(1);
         (await _h.ReadAsync(draft.DraftId))!.PreFill!.Stage.Should().Be(RecordPreFillStage.Done);
     }
@@ -93,7 +129,7 @@ public sealed class RecordPrefillJobIdempotencyTests
         _h.AiAnswer = async ct =>
         {
             // This job's lock expires while the AI runs, and another job takes the key.
-            await _h.Idempotency.ReleaseProcessingLockAsync(key, CancellationToken.None);
+            await _h.Idempotency.ReleaseProcessingLockAsync(key, job.JobId.ToString("N"), CancellationToken.None);
             (await _h.Idempotency.TryAcquireProcessingLockAsync(key, "another-job", TimeSpan.FromMinutes(5), CancellationToken.None)).Should().BeTrue();
             return await gated(ct);
         };

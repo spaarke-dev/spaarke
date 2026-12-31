@@ -281,10 +281,11 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("TaskActionCore.cs", "sprk_event", 1, Disposition.Routed,
             "AI create-task: ForChild over the stamped parents; the caller-supplied owner no longer owns a filed task "
             + "(B2: the assignee belongs in Assigned To, task 152)."),
-        new CensusEntry("IntakeRunStore.cs", "sprk_processingjob", 1, Disposition.Routed,
-            "spaarke-intake-pipeline-r1 task 013: TryCreateRunAsync (task 021 review; was CreateRunAsync), the intake run of a service request (a pass of the orchestrator). "
-            + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
-            + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("DurableRunRowStore.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-ai-platform-consolidation-r1 task 063e: TryCreateRunAsync, the one create of a durable run (job type 7), moved from IntakeRunStore. "
+            + "ForChild over the parents the row names; a run that names none is refused and nothing is written. "
+            + "Its caller today is IntakeRunStore (spaarke-intake-pipeline-r1 tasks 013 and 021): the run of a service request, owned from that request "
+            + "(secure-if-any); a refusal throws IntakeRunOwnerRefusedException. Unlike the Office job row it names a core record, so it is routed, not waived."),
         new CensusEntry("OnboardingStageRunCreator.cs", "sprk_processingjob", 1, Disposition.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): CreateRunAsync, the stage run of an onboarding batch (job type 8, "
             + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
@@ -863,9 +864,9 @@ public partial class RecordOwnerAssignmentCensusTests
             + "invite is refused (sdap.access.registration_owner_unconfigured) when it does not resolve, and the builder throws on an "
             + "empty team. A contact the invite reuses is never re-owned."),
 
-        new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
-            "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
-            + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("DurableRunRowStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-ai-platform-consolidation-r1 task 063e: a durable run is owned from the parents its row names (ForChild, "
+            + "secure-if-any). The write moved from IntakeRunStore (spaarke-intake-pipeline-r1 tasks 013 and 021), whose run names its service request."),
         new OwnerWriteEntry("OnboardingStageRunCreator.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): a stage run is owned from its import batch (ForChild over its "
             + "sprk_importbatch lookup, 036a's approver-team rule); the caller passes no owner and a refusal writes no row."),

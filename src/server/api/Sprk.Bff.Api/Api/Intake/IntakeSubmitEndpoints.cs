@@ -144,7 +144,7 @@ public static class IntakeSubmitEndpoints
         var result = await service.SubmitAsync(
             new IntakeSubmission(
                 ConsolePass, IntakeChannels.Console, new IntakeSubmitCaller(gate.Oid, gate.TenantId), gate.Key, file.FileId, gate.RequestType,
-                new IntakeSubmitFile(file.FileName, bytes, file.ContentType)),
+                new IntakeSubmitFile(file.FileName, bytes, file.ContentType), new IntakeFileOrigin.OwnUpload()),
             http.TraceIdentifier, ct).ConfigureAwait(false);
 
         switch (result.Outcome)

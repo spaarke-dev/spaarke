@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Azure;
 using Azure.Search.Documents;
@@ -14,6 +15,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Mocks;
 using Xunit;
@@ -255,6 +257,112 @@ public sealed class SessionFileLazyReindexSeamTests
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // #470 — a file is found however many other files the session holds.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WithManyOtherChunksInTheSession_RecallAndTheSummaryTextStillReadTheFileAskedFor()
+    {
+        // More than either search returns (5 and 200), and all of them match both queries.
+        _hotIndex.Upsert(Enumerable.Range(0, 250).Select(i => new KnowledgeDocument
+        {
+            Id = $"other_s_{i}",
+            DocumentId = "other",
+            TenantId = TenantA,
+            SessionId = SessionId,
+            FileName = "other.pdf",
+            Content = "The SECTION of another file.",
+            ChunkIndex = 0,
+        }));
+        var file = await UploadAsync(TenantA, DocumentText);
+
+        var recalled = await RecallAsync(TenantA, BuildSession(TenantA, file), file);
+        var text = await new SessionFileTextSource(BuildIndexBackedRagService(), NullLogger<SessionFileTextSource>.Instance)
+            .FetchAsync(TenantA, SessionId, [file], CancellationToken.None);
+
+        recalled.Data!.Value.GetRawText().Should().Contain("INDEMNIFICATION").And.NotContain("another file");
+        text.ExtractedText.Should().Contain("INDEMNIFICATION").And.NotContain("another file");
+    }
+
+    [Fact]
+    public async Task AfterEviction_EveryFileOfTheSessionComesBack_NotOnlyTheFirstOneAskedFor()
+    {
+        var first = await UploadAsync(TenantA, DocumentText);
+        var second = await UploadAsync(TenantA, DocumentText.Replace("INDEMNIFICATION", "CONFIDENTIALITY"), fileId: "second", fileName: "nda.pdf");
+        var session = BuildSession(TenantA, first, second);
+        _hotIndex.EvictSession(TenantA, SessionId);
+
+        var one = await RecallAsync(TenantA, session, first);
+        var summaryText = await new SessionFileTextSource(BuildIndexBackedRagService(), NullLogger<SessionFileTextSource>.Instance, _rehydration)
+            .FetchAsync(TenantA, SessionId, [first, second], CancellationToken.None);
+        _hotIndex.EvictSession(TenantA, SessionId);
+        await RecallAsync(TenantA, session, first);
+        var two = await RecallAsync(TenantA, session, second);
+
+        one.Data!.Value.GetRawText().Should().Contain("INDEMNIFICATION");
+        two.Data!.Value.GetRawText().Should().Contain("CONFIDENTIALITY");
+        summaryText.ExtractedText.Should().Contain("INDEMNIFICATION").And.Contain("CONFIDENTIALITY");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // #5036 — one recall over every file of the session.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AllFiles_AfterEviction_RebuildsUpToTheLimit_AndNamesTheFileItDidNotRead()
+    {
+        var files = new List<ChatSessionFile>();
+        for (var i = 0; i <= RecallSessionFileHandler.AllFilesMaxRebuilds; i++)
+        {
+            files.Add(await UploadAsync(TenantA, DocumentText, fileId: $"file{i}", fileName: $"agreement{i}.pdf"));
+        }
+        _hotIndex.EvictSession(TenantA, SessionId);
+        var extractionsBefore = _textExtractor.Calls;
+
+        var first = await RecallAllFilesAsync(BuildSession(TenantA, [.. files]));
+        var second = await RecallAllFilesAsync(BuildSession(TenantA, [.. files]));
+
+        (_textExtractor.Calls - extractionsBefore).Should().Be(files.Count, "each file is rebuilt once over the two calls");
+        first.Files!.Count(f => f.State == RecallSessionFileHandler.FileStateFound).Should().Be(RecallSessionFileHandler.AllFilesMaxRebuilds);
+        var notRead = first.Files!.Single(f => f.State == RecallSessionFileHandler.FileStateNotRead);
+        notRead.Reason.Should().Be(RecallSessionFileHandler.NotReadRebuildLimit);
+        first.Content.Should().Contain($"{notRead.FileName} (");
+        second.Files!.Should().OnlyContain(f => f.State == RecallSessionFileHandler.FileStateFound);
+        second.AllFilesRead.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AllFiles_WhenTheRebuiltFileIsNotSearchableYet_SaysItWasNotRead()
+    {
+        var file = await UploadAsync(TenantA, DocumentText);
+        _hotIndex.EvictSession(TenantA, SessionId);
+        _hotIndex.WritesAreSearchable = false;
+
+        var payload = await RecallAllFilesAsync(BuildSession(TenantA, file));
+
+        payload.Files!.Should().ContainSingle().Which.Reason.Should().Be(RecallSessionFileHandler.TruncationReasonRehydrating);
+        payload.AllFilesRead.Should().BeFalse();
+        payload.Content.Should().NotContain("None");
+    }
+
+    [Fact]
+    public async Task SummaryText_TakesEachFileFromWhereItIs_AndNamesTheOneThatCannotBeRead()
+    {
+        var lost = await UploadAsync(TenantA, DocumentText, writeDurableCopy: false, fileId: "lost", fileName: "lost.pdf");
+        var durable = await UploadAsync(TenantA, DocumentText.Replace("INDEMNIFICATION", "CONFIDENTIALITY"), fileId: "durable", fileName: "nda.pdf");
+        var justUploaded = lost with { FileId = "new", FileName = "new.pdf", SearchDocumentIdsCsv = "new_s_0", ExtractedText = "NOT SEARCHABLE YET" };
+        _hotIndex.EvictSession(TenantA, SessionId);
+        var indexed = await UploadAsync(TenantA, DocumentText);
+
+        var text = await new SessionFileTextSource(BuildIndexBackedRagService(), NullLogger<SessionFileTextSource>.Instance, _rehydration)
+            .FetchAsync(TenantA, SessionId, [lost, durable, justUploaded, indexed], CancellationToken.None);
+
+        text.ExtractedText.Should().MatchRegex(
+            @"^=== File: lost\.pdf ===\s+\[The text of this file could not be read\.\]\s+=== File: nda\.pdf ===[\s\S]*CONFIDENTIALITY[\s\S]*" +
+            @"=== File: new\.pdf ===\s+NOT SEARCHABLE YET\s+=== File: agreement\.pdf ===[\s\S]*INDEMNIFICATION");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // Harness — production types wired the way ChatDocumentEndpoints wires them.
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -265,24 +373,25 @@ public sealed class SessionFileLazyReindexSeamTests
     /// what makes the chunk ids reproducible, so it is reproduced here rather than paraphrased.
     /// </summary>
     private async Task<ChatSessionFile> UploadAsync(
-        string tenantId, string text, bool writeDurableCopy = true)
+        string tenantId, string text, bool writeDurableCopy = true, string? fileId = null, string fileName = "agreement.pdf")
     {
+        fileId ??= _fileId;
         var bytes = Encoding.UTF8.GetBytes(text);
 
         if (writeDurableCopy)
         {
             (await _durableStore.WriteAsync(
-                    tenantId, SessionId, _fileId, BinaryData.FromBytes(bytes), "application/pdf"))
+                    tenantId, SessionId, fileId, BinaryData.FromBytes(bytes), "application/pdf"))
                 .Should().Be(SessionFileStoreOutcome.Written);
         }
 
         var indexed = await _indexingPipeline.IndexSessionFileAsync(
             document: new ParsedDocument { Text = text, Pages = 0, ExtractedAt = DateTimeOffset.UtcNow },
-            documentId: _fileId,
+            documentId: fileId,
             tenantId: tenantId,
             sessionId: SessionId,
-            fileName: "agreement.pdf",
-            speFileId: _fileId,
+            fileName: fileName,
+            speFileId: fileId,
             cancellationToken: CancellationToken.None);
 
         indexed.KnowledgeChunksIndexed.Should().BeGreaterThan(1,
@@ -290,11 +399,11 @@ public sealed class SessionFileLazyReindexSeamTests
             "about a single chunk and proves much less than it appears to");
 
         var chunkIds = string.Join(",",
-            Enumerable.Range(0, indexed.KnowledgeChunksIndexed).Select(i => $"{_fileId}_s_{i}"));
+            Enumerable.Range(0, indexed.KnowledgeChunksIndexed).Select(i => $"{fileId}_s_{i}"));
 
         return new ChatSessionFile(
-            FileId: _fileId,
-            FileName: "agreement.pdf",
+            FileId: fileId,
+            FileName: fileName,
             ContentType: "application/pdf",
             SizeBytes: bytes.Length,
             SearchDocumentIdsCsv: chunkIds,
@@ -342,6 +451,22 @@ public sealed class SessionFileLazyReindexSeamTests
             CancellationToken.None);
     }
 
+    private async Task<RecallSessionFileHandler.RecallSessionFilePayload> RecallAllFilesAsync(ChatSession session)
+    {
+        var result = await BuildHandler(TenantA, session).ExecuteChatAsync(
+            new ChatInvocationContext
+            {
+                ChatSessionId = _sessionGuid,
+                TenantId = TenantA,
+                DecisionId = Guid.NewGuid(),
+                ToolArgumentsJson = """{"allFiles":true,"purpose":"answer_question","query":"INDEMNIFICATION"}"""
+            },
+            new AnalysisTool { Id = Guid.NewGuid(), Name = "recall_session_file", Type = ToolType.Custom },
+            CancellationToken.None);
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        return result.GetData<RecallSessionFileHandler.RecallSessionFilePayload>()!;
+    }
+
     private RecallSessionFileHandler BuildHandler(string tenantId, ChatSession session)
     {
         var sessionManager = new Mock<ChatSessionManager>(
@@ -379,6 +504,7 @@ public sealed class SessionFileLazyReindexSeamTests
             {
                 var docs = _hotIndex
                     .Query(options.TenantId ?? string.Empty, options.SessionId ?? string.Empty)
+                    .Where(d => options.SessionFileIds is not { } files || files.Contains(d.DocumentId))
                     // RagService issues a match-all "*" when UseKeywordSearch is off (the existence
                     // probe's shape) and the caller's text otherwise. Modelling that distinction is
                     // what lets a test tell "the query matched nothing" apart from "the index is empty"
@@ -492,12 +618,20 @@ public sealed class SessionFileLazyReindexSeamTests
     /// </summary>
     private sealed class FakeSessionFilesIndex
     {
-        private readonly Dictionary<string, KnowledgeDocument> _docs = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, KnowledgeDocument> _docs = new(StringComparer.Ordinal);
 
         public int DocumentCount => _docs.Count;
 
+        /// <summary>False: a write succeeds but a search does not see it yet.</summary>
+        public bool WritesAreSearchable { get; set; } = true;
+
         public void Upsert(IEnumerable<KnowledgeDocument> docs)
         {
+            if (!WritesAreSearchable)
+            {
+                return;
+            }
+
             foreach (var doc in docs)
             {
                 _docs[doc.Id] = doc;
@@ -517,7 +651,7 @@ public sealed class SessionFileLazyReindexSeamTests
         {
             foreach (var id in IdsFor(tenantId, sessionId))
             {
-                _docs.Remove(id);
+                _docs.TryRemove(id, out _);
             }
         }
     }
@@ -530,12 +664,14 @@ public sealed class SessionFileLazyReindexSeamTests
     /// </summary>
     private sealed class CountingTextExtractor : ITextExtractor
     {
-        public int Calls { get; private set; }
+        private int _calls;
+
+        public int Calls => _calls;
 
         public async Task<TextExtractionResult> ExtractAsync(
             Stream fileStream, string fileName, CancellationToken cancellationToken = default)
         {
-            Calls++;
+            Interlocked.Increment(ref _calls);
             using var reader = new StreamReader(fileStream, Encoding.UTF8);
             var text = await reader.ReadToEndAsync(cancellationToken);
             return TextExtractionResult.Succeeded(text, TextExtractionMethod.Native);

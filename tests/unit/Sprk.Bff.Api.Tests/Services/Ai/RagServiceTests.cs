@@ -460,6 +460,35 @@ public class RagServiceTests
         capturedOptions.Filter.Should().NotContain("tenantId eq 'tenant-A' or sessionId");
     }
 
+    [Theory]
+    [InlineData("a", "documentId eq 'a'")]
+    [InlineData("a|b'c", "(documentId eq 'a' or documentId eq 'b''c')")]
+    [InlineData("", "(documentId eq '')")]
+    [InlineData(null, null)]
+    public async Task SearchAsync_WhenSessionFilesAreNamed_LimitsTheQueryToThemInsideTheSession(string? files, string? expected)
+    {
+        SearchOptions? capturedOptions = null;
+        SetupSessionFilesSearchClient(capture: opts => capturedOptions = opts);
+        SetupMockEmbedding();
+
+        await CreateService().SearchAsync("test query", new RagSearchOptions
+        {
+            TenantId = "tenant-A",
+            SessionId = "session-xyz",
+            SessionFileIds = files?.Split('|', StringSplitOptions.RemoveEmptyEntries),
+        });
+
+        capturedOptions!.Filter.Should().StartWith("tenantId eq 'tenant-A' and sessionId eq 'session-xyz'");
+        if (expected is null)
+        {
+            capturedOptions.Filter.Should().NotContain("documentId");
+        }
+        else
+        {
+            capturedOptions.Filter.Should().Contain(expected);
+        }
+    }
+
     [Fact]
     public async Task SearchAsync_WhenSessionIdProvided_DoesNotApplyKnowledgeSourceOrPrivilegeFilters()
     {

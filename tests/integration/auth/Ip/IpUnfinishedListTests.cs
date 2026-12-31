@@ -49,11 +49,13 @@ public sealed class IpUnfinishedListTests
 
     private readonly InMemoryEntityWorld _world = new();
     private readonly CallerOfRights _caller = new();
+    private readonly IpRenewalDecisionWriterTests.CallerDouble _access = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpUnfinishedListTests> _log = new();
     private IpDeletedActionMark? _deletedMark;
 
     public IpUnfinishedListTests()
     {
+        _access.OnRenewals.On(_world.Entities);
         Type(PctType, "WO-PAT-PCT", 659490000, IpBaseDateMap.FilingCode);
         Type(NationalType, "US-PAT-NP", 659490002, IpBaseDateMap.NationalPhaseEntryCode);
         Type(RegionalType, "EP-PAT-RP", 659490004, IpBaseDateMap.NationalPhaseEntryCode);
@@ -121,7 +123,8 @@ public sealed class IpUnfinishedListTests
     }
 
     private Task<IResult> CallAsync() => IpUnfinishedList.ReadAsync(
-        _world.Entities.Object, MistakeReader(_world.Entities.Object), _caller, new FakeTimeProvider(new DateTimeOffset(Now)), _log, "trace", CancellationToken.None, _deletedMark);
+        _world.Entities.Object, MistakeReader(_world.Entities.Object), _caller,
+        IpUnfinishedList.RenewalRightsOf(Person, _access, _world.Entities.Object, _log), new FakeTimeProvider(new DateTimeOffset(Now)), _log, "trace", CancellationToken.None, _deletedMark);
 
     private async Task<IpUnfinishedList.Answer> ReadAsync() =>
         (await CallAsync()).Should().BeOfType<Ok<IpUnfinishedList.Answer>>().Subject.Value!;
@@ -157,6 +160,27 @@ public sealed class IpUnfinishedListTests
         Change(4, old, TimeSpan.FromHours(5));
 
         Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, old, since: Now.AddHours(-5)));
+    }
+
+    /// <summary>An open request that only the setting of the filing date's copy holds back has that code. One that something else holds back too, or whose pass is
+    /// under way, has none.</summary>
+    [Theory]
+    [InlineData("the setting", "ip_date_copy.setting_off")]
+    [InlineData("the setting, in the middle of a pass", null)]
+    [InlineData("another reason", null)]
+    [InlineData("nothing said", null)]
+    public async Task AnOpenRequestThatWaitsForTheSetting_SaysSo(string what, string? code)
+    {
+        var right = RightAt(N(1), PctType, date: New);
+        IpRefusedRight[]? notCopied = what == "nothing said" ? null
+            : [new(N(2), what == "another reason" ? IpPctFilingDateCorrection.NotReadCode : IpPctFilingDateCorrection.SettingOffCode)];
+        var pass = new DateTimeOffset(Now.AddHours(-1));
+        var content = new IpFactsChange(right, [IpFactsChangeKind.FilingDate], Person, Old, NotCopied: notCopied,
+            Place: what.EndsWith("pass", StringComparison.Ordinal) ? new IpFactsPlace(pass, NotAllCopied: true) : null,
+            LastPassOn: what.EndsWith("pass", StringComparison.Ordinal) ? null : pass);
+        Change(1, right, change: row => row["sprk_payload"] = content.ToContent());
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, right, code, Now.AddHours(-2)));
     }
 
     /// <summary>A change that did not happen: the right holds what it held.</summary>
@@ -468,6 +492,122 @@ public sealed class IpUnfinishedListTests
         _world.RemoveWhere(RightTable, r => r.Id == other);
         (await ReadAsync()).OthersExist.Should().BeFalse();
         (await ReadAsync()).Entries.Should().ContainSingle().Which.Kind.Should().Be(kind);
+    }
+
+    // ── The caller's rights on the renewal rows ──────────────────────────────────────────────────────────────────
+
+    /// <summary>One entry of <paramref name="kind"/> about <paramref name="right"/>, and its renewal row.</summary>
+    private Entity AnEntryOf(string kind, Guid right)
+    {
+        var answered = ClosedAt.AddHours(1);
+        var row = Renewal(right, kind == IpUnfinishedList.MistakeNotTrusted ? null : answered);
+        if (kind == IpUnfinishedList.MistakeNotTrusted)
+        {
+            ChangedForAPerson(Store(Record(Mistake(right))));
+            return row;
+        }
+
+        Store(Record(TrueOutcome(Mistake(right), toWrite: answered)));
+        if (kind == IpUnfinishedList.AnswersDiffer)
+        {
+            Store(Record(Mistake(right)));
+            Store(Record(TrueOutcome(Mistake(right), outcome: IpRenewalDecisionKey.OutcomeAbandoned, toWrite: answered)));
+        }
+
+        return row;
+    }
+
+    public static TheoryData<string, string> EachMistakeKindWithout()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var kind in MistakeKinds)
+        {
+            foreach (var what in new[] { "the table", "an answer about the table", "a row", "an answer about a row", "a field-secured column", "an answer about the columns" })
+                data.Add(kind, what);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(EachMistakeKindWithout))]
+    public async Task AMistake_IsListed_OnlyWithTheCallersRightsOnTheRenewalRows_AndElseAsForARightTheyCannotRead(string kind, string what)
+    {
+        var other = RightAt(N(1), PctType, date: New);
+        Change(1, other);
+        var right = RightAt(N(2), DirectType, hidden: true);
+        var row = AnEntryOf(kind, right);
+        var hidden = JsonSerializer.Serialize(await ReadAsync());
+        _caller.Readable[right] = NameOf(right);
+        var all = await ReadAsync();
+        (all.Entries.Select(e => e.Kind).Should().Equal(IpUnfinishedList.ChangeOpen, kind).And.Subject.Count(), all.OthersExist).Should().Be((2, false));
+
+        _access.OnRenewals.Without(what, row.Id);
+        var answer = await ReadAsync();
+
+        answer.Entries.Should().ContainSingle().Which.Kind.Should().Be(IpUnfinishedList.ChangeOpen, "the other kinds do not ask for the renewal rows");
+        (answer.OthersExist, answer.NotRead.Count, answer.NotComplete).Should().Be((true, 0, false));
+        JsonSerializer.Serialize(answer).Should().Be(hidden);
+    }
+
+    /// <summary>What is said of a statement comes from another right too: the rights on the rows of that one are needed as well.</summary>
+    [Fact]
+    public async Task AMistakeThatNamesAnotherRightToo_NeedsTheRightsOnTheRenewalRowsOfBoth()
+    {
+        var (right, other) = (RightAt(N(1), DirectType), RightAt(N(2), DirectType));
+        Renewal(right);
+        var rowOfOther = Renewal(other);
+        ChangedForAPerson(Store(Record(Mistake(right))))["sprk_regardingipright"] = new EntityReference(RightTable, other);
+        (await ReadAsync()).Entries.Should().ContainSingle().Which.Right!.Id.Should().Be(right);
+
+        _access.OnRenewals.Rows[rowOfOther.Id] = AccessRights.None;
+        var answer = await ReadAsync();
+
+        (answer.Entries.Count, answer.OthersExist, answer.NotRead.Count).Should().Be((0, true, 0));
+    }
+
+    [Fact]
+    public async Task TheRenewalRows_AreAskedAboutAsTheCaller_OnceForEachRight_AndOnlyForWhatCouldBeShown()
+    {
+        Change(1, RightAt(N(1), PctType, date: New));
+        await ReadAsync();
+        _access.OnRenewals.Asked.Should().BeEmpty("nothing was found that comes from a renewal row");
+
+        // Two statements about two periods of one right, one about another right, and one about a right the caller can't read.
+        var (right, other, hidden) = (RightAt(N(2), DirectType), RightAt(N(3), DirectType), RightAt(N(4), DirectType, hidden: true));
+        var first = AnEntryOf(IpUnfinishedList.MistakeNotTrusted, right);
+        ChangedForAPerson(Store(Record(Mistake(right, period: 5))))["sprk_actioncode"] = "ip-renewal-pay";
+        var second = AnEntryOf(IpUnfinishedList.SettlementNotTrusted, other);
+        AnEntryOf(IpUnfinishedList.MistakeNotTrusted, hidden);
+
+        var answer = await ReadAsync();
+
+        answer.Entries.Where(e => e.Kind != IpUnfinishedList.ChangeOpen).Select(e => e.Right!.Id).Should().BeEquivalentTo([right, right, other]);
+        _access.OnRenewals.Asked[0].Should().Be((Person, RenewalRowRights.Privilege));
+        _access.OnRenewals.Asked.Skip(1).Should().BeEquivalentTo([(Person, first.Id.ToString("D")), (Person, second.Id.ToString("D"))]);
+    }
+
+    /// <summary>The rows can't be read for the question: the kinds are not read, as for every source, and nothing is said of what was found.</summary>
+    [Fact]
+    public async Task WhenTheRowsOfARightCannotBeReadForTheQuestion_TheKindsAreSaidAsNotRead_AndTheOthersAreShown()
+    {
+        var (right, other) = (RightAt(N(1), DirectType), RightAt(N(2), DirectType));
+        AnEntryOf(IpUnfinishedList.MistakeNotTrusted, right);
+        AnEntryOf(IpUnfinishedList.SettlementNotTrusted, other);
+        var questions = 0;
+        _world.QueryFault = query =>
+        {
+            if (RenewalRowRights.IsWhichRows(query) && ++questions == 1)
+                throw new TimeoutException("the fault's own text");
+        };
+
+        var answer = await ReadAsync();
+
+        questions.Should().Be(2);
+        answer.NotRead.Should().Equal(MistakeKinds);
+        answer.Entries.Should().ContainSingle().Which.Right!.Id.Should().Be(other, "the rows of the other right were read");
+        answer.OthersExist.Should().BeFalse();
+        _log.Entries.Should().NotContain(l => l.Message.Contains("the fault's own text", StringComparison.Ordinal));
     }
 
     [Fact]
