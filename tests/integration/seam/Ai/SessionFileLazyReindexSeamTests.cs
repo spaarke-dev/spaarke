@@ -509,7 +509,8 @@ public sealed class SessionFileLazyReindexSeamTests
         for (var i = 0; i < count; i++)
         {
             files.Add((await UploadAsync(TenantA, $"FILE-TEXT-{i} {DocumentText}", fileId: $"file{i}", fileName: $"file-{i}.pdf"))
-                with { SummaryText = $"FILE-TEXT-{i} summary" });
+                with
+            { SummaryText = $"FILE-TEXT-{i} summary" });
         }
         if (!indexHoldsThem)
         {

@@ -96,7 +96,7 @@ internal static class SessionFileTextReaderControls
     {
         internal static Task Read(
             Sprk.Bff.Api.Services.Ai.Sessions.SessionFileRehydrationService service, Sprk.Bff.Api.Models.Ai.Chat.ChatSessionFile file) =>
-            service.RehydrateAsync("t", "s", file, (_, _) => Task.FromResult(true), null);
+            service.RehydrateAsync("t", "s", file, (_, _) => Task.FromResult(Sprk.Bff.Api.Services.Ai.Sessions.SessionFileUse.Allowed), null);
     }
 
     internal static class NoRead
