@@ -40,6 +40,7 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
     private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _identity;
     private readonly ICommunicationDataverseService _recordTypes;
+    private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp _restamp;
     private readonly ILogger<CreateTaskNodeExecutor> _logger;
     private readonly IServiceScopeFactory? _scopes;
 
@@ -54,6 +55,7 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
         Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService identity,
         ICommunicationDataverseService recordTypes,
         ILogger<CreateTaskNodeExecutor> logger,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp restamp,
         IServiceScopeFactory? scopes = null)
     {
         _scopes = scopes;
@@ -63,6 +65,7 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
         _ownership = ownership; // task 146 — the task's owner (the regarding record's team)
         _identity = identity;
         _recordTypes = recordTypes; // task 156, owner round 8 item 2 — the regarding pair's sprk_recordtype_ref lookup
+        _restamp = restamp; // #4948 — the step after the task's create (TaskActionCore)
         _logger = logger;
     }
 
@@ -349,7 +352,7 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
             // Task 152: the playbook's acting user (PlaybookSchedulerService sets NodeExecutionContext.UserId for
             // per-user runs) is the triggering person — TaskActionCore writes their linked contact to
             // sprk_event.sprk_assignedto so the task reaches them (Created By is the BFF app user).
-            var taskId = await new TaskActionCore(_entityService, _coreAncestors, _ownership, _identity, _recordTypes, _logger).CreateAsync(
+            var taskId = await new TaskActionCore(_entityService, _coreAncestors, _ownership, _identity, _recordTypes, _logger, _restamp).CreateAsync(
                 new TaskActionInput(
                     subject,
                     description,

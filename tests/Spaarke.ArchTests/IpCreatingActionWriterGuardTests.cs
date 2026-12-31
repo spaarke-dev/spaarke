@@ -24,7 +24,7 @@ namespace Spaarke.ArchTests;
 /// only by <c>IpStageChange.ApplyAsync</c>, after the write of a routine move (rules-engine task 405d): never by the reinstatement.</item>
 /// <item><b>Its Dataverse members are pinned.</b> The writer references only <c>RetrieveMultipleAsync</c>, <c>CreateAsync</c>,
 /// <c>GetCurrentIdentityIdAsync</c> and <c>ExecuteTransactionAsync</c> of <c>IGenericEntityService</c> (it reads the rows at the right's ids, creates the
-/// Action, asks who it is for the identity filter, and sends <c>BaseDateUpdate</c> for the Action it just created; never another update, an upsert or a delete), and the raiser only <c>RetrieveMultipleAsync</c> (it reads the right and
+/// Action, asks who it is for the identity filter, and sends <c>BaseDateUpdate</c> for the Action it just created; never another update, an upsert or a delete; the family stamp is written by the shared after-create step it awaits, <c>CoreAncestorAfterWriteRestamp</c>, #4948), and the raiser only <c>RetrieveMultipleAsync</c> (it reads the right and
 /// the filing type's code; its one write is the writer's).</item>
 /// <item><b>B4 engine base-date sync: one update of an existing Action, its base date.</b> The one update of an existing creating Action
 /// (<c>IpCreatingActionWriter.BaseDateUpdate</c>, <c>sprk_basedate</c> only) is built only by <c>IpBaseDateChange.ApplyAsync</c> and by the copy of a corrected

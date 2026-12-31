@@ -58,7 +58,7 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            clock ?? new FakeTimeProvider(new DateTimeOffset(now ?? Now, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+            clock ?? new FakeTimeProvider(new DateTimeOffset(now ?? Now, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         return (h, writer);
     }
 

@@ -50,7 +50,7 @@ internal sealed class StageFixture : IDisposable
     {
         var batch = new Entity(OnboardingTables.Batches, BatchId)
         {
-            ["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Draft),
+            ["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Staged),
             ["sprk_statuschangedon"] = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
             ["sprk_stagedby"] = new EntityReference("systemuser", Person),
             ["sprk_customerid"] = Customer,

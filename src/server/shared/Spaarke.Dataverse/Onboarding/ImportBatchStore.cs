@@ -698,7 +698,7 @@ public class ImportBatchStore
     /// Whether an extract that adopted <paramref name="run"/> may move the batch to Staged (<see cref="StageForRunAsync"/>): the run is
     /// this batch's; the run's person and the batch's stager (<see cref="StagedByColumn"/>) are there and are the same; every column of
     /// <see cref="ApprovalColumns"/> is in <paramref name="provenColumns"/> and is empty (<paramref name="snapshot"/> was read with
-    /// <see cref="ApprovedFallbackTeamColumn"/> among its extra columns); the status is Draft, Staged or Validated; and the read gave a row
+    /// <see cref="ApprovedFallbackTeamColumn"/> among its extra columns); the status is Staged, where the start put it; and the read gave a row
     /// version. Anything missing is false (fail closed).
     /// </summary>
     public static bool MayStageForRun(ImportBatchSnapshot snapshot, ImportBatchAdoptedRun run, IReadOnlySet<string> provenColumns)
@@ -714,7 +714,7 @@ public class ImportBatchStore
             && ApprovalColumns.All(provenColumns.Contains)
             && snapshot.Extra.ContainsKey(ApprovedFallbackTeamColumn)
             && !snapshot.HoldsAnApprovalValue
-            && snapshot.Status is ImportBatchStatus.Draft or ImportBatchStatus.Staged or ImportBatchStatus.Validated
+            && snapshot.Status == ImportBatchStatus.Staged
             && !string.IsNullOrWhiteSpace(snapshot.RowVersion);
     }
 

@@ -2,7 +2,7 @@
 // CustomerOwnerRoleSet.cs
 //
 // #2429 (H7c) — L2's reader of the declared customer roles: config/restricted-content-owner-role.json,
-// config/customer-configuration-owner-role.json and config/billing-rule-readers-role.json, the files
+// config/customer-configuration-owner-role.json, config/billing-rule-readers-role.json and config/ip-owner-role.json, the files
 // scripts/Set-CustomerOwnerTeams.ps1 reads ($DeclaredRoleFiles, in its order). Each is linked into this assembly as an
 // embedded resource (never copied or re-typed), and this type applies the script's Read-Config rules VERBATIM:
 //   - schemaVersion 1; access Read only; businessUnit 'customer' only; a roleName; at least one table; no logicalName or
@@ -32,8 +32,8 @@ using System.Text.Json;
 namespace Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 
 /// <summary>
-/// The declared customer roles (<see cref="RestrictedContent"/>, <see cref="CustomerConfiguration"/> and
-/// <see cref="BillingRuleReader"/>), parsed from the embedded config files, plus the Direct-message owner role
+/// The declared customer roles (<see cref="RestrictedContent"/>, <see cref="CustomerConfiguration"/>,
+/// <see cref="BillingRuleReader"/> and <see cref="IpOwner"/>), parsed from the embedded config files, plus the Direct-message owner role
 /// (<see cref="DirectMessage"/>).
 /// </summary>
 public sealed class CustomerOwnerRoleSet
@@ -47,6 +47,9 @@ public sealed class CustomerOwnerRoleSet
     /// <summary>File name of the directly assigned Billing Rule Reader role (the script's third <c>$DeclaredRoleFiles</c> entry).</summary>
     public const string BillingRuleReaderFile = "billing-rule-readers-role.json";
 
+    /// <summary>File name of the IP owner role (the script's fourth <c>$DeclaredRoleFiles</c> entry; IP task 038).</summary>
+    public const string IpOwnerFile = "ip-owner-role.json";
+
     /// <summary>File name of the Direct-message owner role (the script's <c>$DirectMessageRoleFiles</c>).</summary>
     public const string DirectMessageOwnerFile = "direct-message-owner-role.json";
 
@@ -58,6 +61,9 @@ public sealed class CustomerOwnerRoleSet
 
     /// <summary>Manifest resource name of <see cref="BillingRuleReaderFile"/> (set by <c>LogicalName</c> in the csproj).</summary>
     public const string BillingRuleReaderResourceName = "Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.BillingRuleReadersRole.json";
+
+    /// <summary>Manifest resource name of <see cref="IpOwnerFile"/> (set by <c>LogicalName</c> in the csproj).</summary>
+    public const string IpOwnerResourceName = "Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.IpOwnerRole.json";
 
     /// <summary>Manifest resource name of <see cref="DirectMessageOwnerFile"/> (set by <c>LogicalName</c> in the csproj).</summary>
     public const string DirectMessageOwnerResourceName = "Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.DirectMessageOwnerRole.json";
@@ -92,12 +98,14 @@ public sealed class CustomerOwnerRoleSet
         CustomerOwnerRoleDefinition restrictedContent,
         CustomerOwnerRoleDefinition customerConfiguration,
         CustomerOwnerRoleDefinition billingRuleReader,
+        CustomerOwnerRoleDefinition ipOwner,
         CustomerOwnerRoleDefinition directMessage)
     {
         RestrictedContent = restrictedContent;
         CustomerConfiguration = customerConfiguration;
         BillingRuleReader = billingRuleReader;
-        Definitions = [restrictedContent, customerConfiguration, billingRuleReader];
+        IpOwner = ipOwner;
+        Definitions = [restrictedContent, customerConfiguration, billingRuleReader, ipOwner];
         TeamDefinitions = Definitions.Where(d => !d.IsAssignedToUsers).ToArray();
         UserDefinitions = Definitions.Where(d => d.IsAssignedToUsers).ToArray();
         DirectMessage = directMessage;
@@ -111,6 +119,9 @@ public sealed class CustomerOwnerRoleSet
 
     /// <summary>"Billing Rule Reader" — assigned directly to users (never by H7c, never to a team).</summary>
     public CustomerOwnerRoleDefinition BillingRuleReader { get; }
+
+    /// <summary>"Spaarke IP Record Owners" / "IP Record Owner": the memberless owner of non-secure IP rows (IP task 038).</summary>
+    public CustomerOwnerRoleDefinition IpOwner { get; }
 
     /// <summary>Every definition, in the script's <c>$DeclaredRoleFiles</c> order.</summary>
     public IReadOnlyList<CustomerOwnerRoleDefinition> Definitions { get; }
@@ -151,17 +162,19 @@ public sealed class CustomerOwnerRoleSet
     }
 
     /// <summary>
-    /// Parses and validates the three declared files (the script's order) and the Direct-message file. Throws
+    /// Parses and validates the four declared files (the script's order) and the Direct-message file. Throws
     /// <see cref="InvalidOperationException"/> on anything the script refuses.
     /// </summary>
     public static CustomerOwnerRoleSet Parse(
-        string restrictedContentJson, string customerConfigurationJson, string billingRuleReaderJson, string directMessageOwnerJson)
+        string restrictedContentJson, string customerConfigurationJson, string billingRuleReaderJson, string ipOwnerJson,
+        string directMessageOwnerJson)
     {
         var definitions = new[]
         {
             ParseOne(RestrictedContentFile, restrictedContentJson),
             ParseOne(CustomerConfigurationFile, customerConfigurationJson),
             ParseOne(BillingRuleReaderFile, billingRuleReaderJson),
+            ParseOne(IpOwnerFile, ipOwnerJson),
         };
         var direct = ParseDirect(DirectMessageOwnerFile, directMessageOwnerJson);
 
@@ -193,7 +206,7 @@ public sealed class CustomerOwnerRoleSet
                 string.Join("; ", tableDupes.Select(g => $"{g.Key} ({string.Join(", ", g.Select(x => x.File))})")) + ".");
         }
 
-        return new CustomerOwnerRoleSet(definitions[0], definitions[1], definitions[2], direct);
+        return new CustomerOwnerRoleSet(definitions[0], definitions[1], definitions[2], definitions[3], direct);
     }
 
     private static CustomerOwnerRoleDefinition ParseOne(string file, string json)
@@ -403,6 +416,7 @@ public sealed class CustomerOwnerRoleSet
         => Parse(ReadResource(RestrictedContentResourceName, RestrictedContentFile),
             ReadResource(CustomerConfigurationResourceName, CustomerConfigurationFile),
             ReadResource(BillingRuleReaderResourceName, BillingRuleReaderFile),
+            ReadResource(IpOwnerResourceName, IpOwnerFile),
             ReadResource(DirectMessageOwnerResourceName, DirectMessageOwnerFile));
 
     private static string ReadResource(string resourceName, string file)

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
@@ -32,6 +33,11 @@ public class OnboardingStageRunCreator
     private const string RunEntity = "sprk_processingjob";
     private const string OwnerColumn = "ownerid";
 
+    /// <summary>What the run was asked with: ids, hashes and a number, never content.</summary>
+    internal const string PayloadColumn = "sprk_payload";
+
+    private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
+
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
     private readonly ILogger<OnboardingStageRunCreator> _logger;
@@ -53,6 +59,7 @@ public class OnboardingStageRunCreator
     /// <param name="attempt">The attempt, 1 or more.</param>
     /// <param name="callingPerson">The <c>systemuser</c> id of the person starting the stage (never empty: a run always names who asked).</param>
     /// <param name="ct">Cancellation.</param>
+    /// <param name="voided">The approval that the start voids, when the batch is Approved: the run names it.</param>
     /// <exception cref="ArgumentException">A bad batch, stage or attempt, or no calling person.</exception>
     /// <exception cref="InvalidOperationException">A row with the run's id exists but is not this batch's stage run, or is not owned by
     /// the team the resolver gives now: it is never reused.</exception>
@@ -60,7 +67,7 @@ public class OnboardingStageRunCreator
     /// <exception cref="OnboardingStageRunStartedByAnotherPersonException">The run exists and records another person (or none); it is
     /// not handed to this caller.</exception>
     public virtual async Task<ImportBatchStageRunStart> CreateRunAsync(
-        Guid batchId, string stage, int attempt, Guid callingPerson, CancellationToken ct)
+        Guid batchId, string stage, int attempt, Guid callingPerson, CancellationToken ct, OnboardingVoidedApproval? voided = null)
     {
         var runId = ImportBatchStageRuns.RunIdFor(batchId, stage, attempt); // validates the key before any I/O
         if (callingPerson == Guid.Empty)
@@ -78,6 +85,11 @@ public class OnboardingStageRunCreator
             [ImportBatchStageRuns.IdempotencyKeyColumn] = ImportBatchStageRuns.IdempotencyKeyFor(batchId, stage, attempt),
             [ImportBatchStageRuns.CorrelationColumn] = runId.ToString("D"),
         };
+
+        if (voided is not null)
+        {
+            entity[PayloadColumn] = JsonSerializer.Serialize(new { voidedApproval = voided }, PayloadJson);
+        }
 
         var owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(entity), ct).ConfigureAwait(false);
         if (!owner.IsOwned)
@@ -156,6 +168,9 @@ public class OnboardingStageRunCreator
         }
     }
 }
+
+/// <summary>An approval that a stage start voids, as the batch held it. The Decision Record itself is never changed.</summary>
+public sealed record OnboardingVoidedApproval(Guid? DecisionRecordId, string? ReportHash, string? TriggerPolicyHash, int? MappingVersion);
 
 /// <summary>The stage run's owner team could not be resolved (<see cref="IRecordOwnershipResolver"/> refused); no run was created.</summary>
 public sealed class OnboardingStageRunOwnerRefusedException(Guid runId, string refusalCode)
