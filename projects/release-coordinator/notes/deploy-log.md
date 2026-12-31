@@ -2,6 +2,16 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-31: Dev build 120, `4bd8b744690a3dd15dc8dca5b988256571af66b5`, server and `sprk_ipadministration`
+
+- **Times:** started 04:32:00Z, deploy done 04:33:40Z, read back 04:33:47Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Page `sprk_ipadministration` published 04:34:11Z, live `13a17bcf54cf` = build. Console unchanged `ecece69571ee`. healthz/catalog 200. No setting, schema or role.
+- **New since 119:** #5018 (IP owner team and role: scripts, control plane, not run), #5024 (a row created directly runs the after-create step), #5050 (IP follow-up job also for the renewals setting), #5052 (script), #5049 (data-onboarding, stage start, off), #5047 (ebilling, late failure), #5053 (rre-414), #5056 and #5060 (messaging, emails), #5055 (mcp-r3, create form).
+- **Gates:** full tests SUCCESS (run 52890625800, 15 "Passed!", 0 "Failed!"), three ArchTests parts and BFF seam tests green; AGREE of uac-r2, rules-engine (with rre-414) and IP; 247 setting names unchanged, `OnboardingAdmin:*`, both IP switches and the Copilot door absent; start checks 04:30:47Z: 0 active, 0 writes in 10 minutes, 0 file moves; queues 0 again 04:32:45Z.
+- **onboarding look PASS:** stage start without a token = 401 (04:34Z).
+- **Way back:** server 119 `c3f30e53a5` alone (snapshot `C:/wtbffe-4bd8b74469/deploy/rollback/wwwroot-20261231T033855Z`), nothing to count, the IP locks stay, the page may stay (old one: `sprk_ipadministration-20261230T051152Z.html`); ask uac-r2 first unless dev is down; same start rule.
+- **Looks open:** IP, messaging, ebilling, mcp-r3.
+- **Watch:** running, 04:32Z to 05:04Z.
+
 ## 2026-12-31: Two IP column locks on dev (by uac-r2)
 
 - `IpRightBaseDates` 03:48Z and `IpRightTypeAndParent` 04:00Z, set by uac-r2 on the owner's yes in its session, after IP's test on 119; both `-Verify` runs through with the accepted result (uac-r2's report). No deploy or restart meanwhile.
