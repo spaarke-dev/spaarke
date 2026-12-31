@@ -4133,3 +4133,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: ebilling PR 5065 (#5028, billing part): AGREE at 42a32c3e0620b201ebbda889c9fd7ae8cf1c01ca, green required checks and complete ArchTests; the code `ebilling.decision.check_unavailable` keeps meaning "this attempt wrote nothing".
 - 2026-12-31: rules 414 c2a: the Restricted predicate moves to `AccessPermissionLevels`, the lookups of a right get one definition in Spaarke.Dataverse; own Opus pass, full SHA.
 - 2026-12-31: ebilling PR 5065 landed 14e19b9639457bfe0f52273aa54ff70843943523 (checked); #5028 closed.
+- 2026-12-31: provisioning PR 5081 (`-StopFirst` in Deploy-BffApi.ps1) read at abb0555d67b0b77a8e6b3fb083a7fe715740996b: two changes asked, new head to uac-r2.
