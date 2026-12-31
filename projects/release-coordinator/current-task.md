@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Active** | **Dev build 119 LIVE since 2026-12-31 01:42Z** (`c3f30e53a5f543cae1df816014b87ac65f52797c`, server and tool row RECALL-SESSION-FILE). Watch PASSED 02:14Z. Dev is free for IP's `-Apply` |
-| **Next action** | Wait for IP's messages: `-Apply` done, right before the first right (log it, closes 111), test over. No deploy or restart meanwhile; build 120 may be collected and tested without touching dev |
+| **Next action** | Wait for IP's "test is over". Then the two system-alert scripts, then tell uac-r2 that dev is free for its two locks (unless it wants them first), then build 120 |
 | **Looks of 119 open** | ebilling #5045 (one ordinary decision that closes a finding: waits for a test user's sign-in by the owner), d: one message sent from dev, after-send once (real one from the log). Done: intake #5032 with the door off, ai-consolidation #5042, word-add-in #5044 |
-| **IP** | **DEV IS IP'S: NO DEPLOY OR RESTART until IP writes that its test is over** (IP reports the owner's yes in its session, started after 02:20Z 2026-12-31). Its order: dry run, `-Apply`, first right (log it, closes 111, tell uac-r2 and rules-engine), test, message at the end. NO dev restart from its `-Apply` to the end of its test; it needs no app setting. After it: uac-r2's two locks (IpRightBaseDates, IpRightTypeAndParent; about an hour, no deploy; once set, `-Revert` before any build without #4888). IP goes before any new build |
+| **IP** | **DEV IS IP'S: NO DEPLOY OR RESTART until IP writes that its test is over.** Team (no members) and read-only role made 02:31:03Z 2026-12-31, verified; test on 119 runs. NO dev restart from its `-Apply` to the end of its test; it needs no app setting. After it: uac-r2's two locks (IpRightBaseDates, IpRightTypeAndParent; about an hour, no deploy; once set, `-Revert` before any build without #4888). IP goes before any new build |
 | **After IP's test: system-alert scripts** | Owner's yes 02:31Z 2026-12-31 in admin monitoring's session: one run of each on dev only. Dry runs done 02:33Z from `C:/wtsa-d51e9e9708` (`d51e9e97085a5f6d6ed554928aeede789bc6738b`), exit 0 both, as expected: 1 = only `sprk_whattodo` to TextArea; 2 = only the main form. Then, in order: `Set-SystemAlertSchema.ps1 -Apply`, `-Verify`; `Deploy-SystemAlertUi.ps1` dry run again, `-Apply`, `-Verify`. Stop at exit 2 or anything else. Log it, send commit, exit codes and what was written (counts and codes only). Not during uac-r2's two locks. Remove the worktree with the safe script after |
 | **Queue for 120** (all on master, server only as far as told) | IP #5024 `bd57b616922db48a2474f2fc91de77dd675d77d5` (after-create step for rows created directly; in the path of sending an email, Signals, Decision Records, to-dos; tell IP when live, it says whether an IP create is repeated on it), IP #5018 (038b) `d48d37724b` (scripts, control plane; the control plane deploy still needs the owner's OK in provisioning's session), IP #5050 (both settings off), ebilling #5047 `6524200774410ca9cb8ae3ef6fbb8e87857ace4f` (#5041; tell it when live), data-onboarding #5049 (ask for its terms), messaging #5056 `d51e9e97085a5f6d6ed554928aeede789bc6738b` (issue 5023, server only, uac-r2 agreed; tell it the build number). To come: mcp-r3 #5055 (second fix for #4961), messaging #5060 (server only, should go in the same build as #5056), rre-414 #5053, IP #5052, rules-engine 405l (off by default), ai-consolidation #5021 (063d, after RQST-0035 is through Return and Record), mcp-r2 #5051 (after the owner's yes there). |
 | **How to start a build** | Full tests (`gh workflow run ci-master-full-tests.yml --ref master -f sha=`), worktree, snapshot, `buildNNN.ps1` (8 widgets), AGREE of uac-r2, rules-engine and IP, notices, then the pattern of `start119.sh <HHMMSS>` with `goNNN.ps1` (drop its tool row step): it stops by itself when the network, queues, writes or file moves are not clean. Start two minutes after a five-minute mark, 10 minutes away from 05:00Z and 06:00Z, tell intake first (it stops its reads). Never at the same time as another session's step on dev |
@@ -20,16 +20,16 @@
 | **Background** | Two-hourly session check `8f2ae8da` (`17 */2 * * *`, session-only: look at CronList after a restart). A BFF package takes 20 to 60 minutes; memory on this PC is short. Scripts in `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad`, copies in `C:/code_files/spaarke-restore-points/coordinator-scripts`: `build119.ps1`, `go119.ps1`, `start119.sh`, `pre118.sh [queues]`, `lock118.sh`, `toolrow.py save|show`, `saveweb.py save|show`, `extra109.sh <start> <end>`, `q.py` (KQL), `hum6.py` (survey); watch = `notes/gate-bff-dev.ps1 -Start -End` plus `extra109.sh` and `lock119.sh` |
 | **Uncommitted** | None |
 
-## Way back to 111 (only until IP's first right)
+## Way back to 111: CLOSED
 
-Snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`, together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
+Since IP's first right on dev, about 02:35Z 2026-12-31 (IP's notice). The oldest build left is 112 `5c23b8f816`. uac-r2 and rules-engine told 02:36Z.
 
 ## Other queue
 
 - The status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in).
 - Docketing: the look with real notices and suggestions before `Rules:DocketCandidates:Enabled` anywhere (deploy log).
 - One Outlook save with an attachment (a save was seen 17:27Z on 114; content not read).
-- Worktrees that can go with the safe script: `C:/wtbffe-0e568ee74c`, `C:/wtbffe-edbca08cb3`; after IP's first right also `C:/wtbffe-a8c6a2a492` and `C:/wtbffe-314d0cb403`.
+- Worktrees that can go with the safe script: `C:/wtbffe-0e568ee74c`, `C:/wtbffe-edbca08cb3`, `C:/wtbffe-a8c6a2a492`, `C:/wtbffe-314d0cb403`.
 
 ## IP buttons on dev
 
@@ -72,9 +72,8 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 **Asked and waiting, newest first**
 
-1. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: create the IP team and role on dev (038b). The owner said yes in uac-r2's session (about 21:25Z, "Yes create team"), but IP asks for the yes in ITS OWN session and waits. Holds up IP's test and the ACME cut (recommend yes).
 2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: NEW: make Reasoning the default model for contract reviews in the firm profile on dev (its answers: "yes, use Reasoning" or "keep Standard"; its results are in that session).
-3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: READY since #5038 merged: run its two setup scripts on dev (column format of What To Do, then the form; I would run them; recommend yes). Next there: name the administrator group, give people the role.
+3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: scripts answered yes. Next there: name the administrator group, give people the role.
 4. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: OK the texts of the screen for closing a Task and four timeline labels (asked about 19:23Z; only the owner can judge them).
 5. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` or ontology `local_b4304758-3423-4111-9df5-9f6286f31743` (one answer is enough): NEW: fix #5028 now, "try again" instead of a refusal when the server can't confirm who someone is (recommend yes).
 5b. ebilling, same session: NEW: sign in as a test user in the browser pane, so that it can check one billing decision on build 119 (#5045); not urgent, holds nothing up. It makes no decisions with the owner's account.
