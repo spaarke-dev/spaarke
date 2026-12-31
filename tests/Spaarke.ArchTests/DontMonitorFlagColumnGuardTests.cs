@@ -24,9 +24,9 @@ public class DontMonitorFlagColumnGuardTests
 
     private static readonly (string Name, string Rights, bool AllTables)[] Profiles =
     [
-        ("Spaarke Monitoring Flag Reader", "4/0/0", true),
-        ("Spaarke Monitoring Flag Writer", "4/4/4", true),
-        ("Spaarke Onboarding Monitoring Flag Stamp", "4/4/0", false),
+        ("Spaarke Monitoring Flag Reader", "4/0/0/0", true),
+        ("Spaarke Monitoring Flag Writer", "4/4/4/0", true),
+        ("Spaarke Onboarding Monitoring Flag Stamp", "4/4/0/0", false),
     ];
 
     private static string[] TablesFromCode() =>
@@ -66,11 +66,11 @@ public class DontMonitorFlagColumnGuardTests
         return folder is null ? null : XDocument.Load(Path.Combine(folder, "Entity.xml"));
     }
 
-    /// <summary>Each permission of a profile as <c>table.column read/create/update</c>.</summary>
+    /// <summary>Each permission of a profile as <c>table.column read/create/update/read unmasked</c>.</summary>
     private static string[] Permissions(XElement profile) =>
         profile.Descendants("FieldPermission")
             .Select(p => $"{(string?)p.Element("EntityName")}.{(string?)p.Element("AttributeName")} " +
-                $"{(string?)p.Element("CanRead")}/{(string?)p.Element("CanCreate")}/{(string?)p.Element("CanUpdate")}")
+                $"{(string?)p.Element("CanRead")}/{(string?)p.Element("CanCreate")}/{(string?)p.Element("CanUpdate")}/{(string?)p.Element("CanReadUnmasked")}")
             .Order(StringComparer.Ordinal).ToArray();
 
     [Fact(DisplayName = "Onboarding 041: every table a Signal rule reads carries the secured Don't Monitor column")]
