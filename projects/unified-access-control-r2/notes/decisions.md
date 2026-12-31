@@ -4150,3 +4150,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: IP compared its facts on dev build 122: no difference but the time of reading; test rows removed, the ten IP tables counted at 0. PR 5091 landed as 74fdbe80a65c3051b88825fb4e48b74a5523050f (checked). 414 c2a: change of OntologyWriterBaseDateGuardTests right with one addition; verdict on the full SHA after its complete run.
 - 2026-12-31: dev build 123 = 74fdbe80a65c3051b88825fb4e48b74a5523050f AGREED (server only, usual way, not before 10:45Z; way back server 122 alone).
 - 2026-12-31: PR 5089 AGREED at the merged head 74048dde5f769f9e2bc1a4ab6a59bae3807d7b71 (golden file regenerated: one new reason, none gone), once its run is complete and clean.
+- 2026-12-31: PR 5092 landed as 230cc0317838ceba27f1a8c161c73afc1c477e45 (checked). The dev step of task 041 part A (sprk_dontmonitor on ten tables, three profiles, five memberships, option Baselined) is with the owner.
