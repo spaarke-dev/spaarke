@@ -136,6 +136,8 @@ internal static partial class RecordTableRules
                 // The two base dates are the right's own (the filing date possibly its parent's, IpInternationalFilingDateRule), and so are its filing
                 // type, its parent and its family: never filled by a mapping rule. A create by a person or the family wizard still takes them.
                 .. IpBaseDateRule.BaseDateColumns, IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn,
+                // The priority claim is what a person or an import states about the right: a mapping rule never states it.
+                IpKeyFieldChange.PriorityClaimColumn,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
