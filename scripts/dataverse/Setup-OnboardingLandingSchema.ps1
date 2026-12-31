@@ -60,7 +60,8 @@
       -FlagTables limits an apply to the named tables. All ten and the three profiles are read first: an existing column of another type,
       another default or not secured, a permission that differs from the plan or is not planned, and an unexpected member stop the run before any
       write (exit 2). A permission on a table that is not named is added when that table is.
-      -Verify makes read calls only, on all ten tables: the column, the permissions, the members, and the platform's own answer
+      -Verify makes read calls only, on all ten tables: the column, that it is shared on no single record (principalobjectattributeaccess;
+      a count is printed), the permissions, the members, and the platform's own answer
       (RetrievePrincipalAttributePrivileges) whether each evaluating identity, the Reader's members, can read the column on each table.
       Exit codes of this section: 0 = done, nothing to do, or verified; 1 = error, or a -Verify finding; 2 = refused before any write; 3 = -Verify
       found nothing wrong, but a question could not be asked or was not answered (the reason is printed). 3 is never a pass.
@@ -607,6 +608,12 @@ function Test-FlagSection {
         if ($null -eq $c.Secured -or -not $c.Id -or ($c.Type -eq 'Boolean' -and $null -eq $c.Default)) { $notAsked.Add("the answer about $t.$FlagColumn is incomplete: its security, default or id is not in it"); continue }
         $columnIds[$t] = Format-Id $c.Id
         foreach ($f in @(Get-FlagColumnProblems $t $c)) { $fails.Add($f) }
+        # A share of the column on one record, by the column's metadata id: none is allowed. Every page is read; only the count is printed.
+        try {
+            $shares = Get-DvAll "principalobjectattributeaccessset?`$select=principalobjectattributeaccessid&`$filter=attributeid eq $($columnIds[$t])"
+            if ($shares.Count -gt 0) { $fails.Add("$t.$FlagColumn is shared on single records ($($shares.Count) share(s)); expected none") }
+        }
+        catch { $notAsked.Add("the shares of $t.$FlagColumn on single records could not be read ($(Get-SafeReason $_))") }
     }
 
     $ownIds = @()
@@ -769,7 +776,7 @@ if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiv
             foreach ($x in $v.NotAsked) { Write-Host "  NOT ASKED $x" -ForegroundColor Red }
             if ($v.Fails.Count -gt 0) { $exit = 1; Write-Host "VERIFY FAILED: $($v.Fails.Count) finding(s), $($v.NotAsked.Count) question(s) not answered." -ForegroundColor Red }
             elseif ($v.NotAsked.Count -gt 0) { $exit = 3; Write-Host "VERIFY NOT PROVEN: $($v.NotAsked.Count) question(s) could not be asked or were not answered. This is not a pass." -ForegroundColor Red }
-            else { Write-Host "VERIFY OK: the column, its three profiles, their members and the platform's own answer are as planned on all ten tables in $DataverseUrl" -ForegroundColor Green }
+            else { Write-Host "VERIFY OK: the column, shared on no single record, its three profiles, their members and the platform's own answer are as planned on all ten tables in $DataverseUrl" -ForegroundColor Green }
         }
         else { Invoke-FlagApply }
     }
