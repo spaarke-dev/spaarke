@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 00:20Z.
+> **Last Updated**: 2026-12-31, 01:28Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5). Open, all agreed: #5018 (038b), #5024 (after-create step), #5050 (follow-up job for renewals) |
-| **Next Action** | 1. **Merge each PR when its complete online run on the exact head is clean** (Router, unit-test verdict, three ArchTests parts read from the logs with 0 failed and 0 skipped; both reviewers accept the online run, no local ArchTests needed; pin the merge to the head): **#5018** at 5b412e7ca4 (local ControlPlane 5,665/0, Pester 98/0; PR text still says 5,664 and "the complete run follows"; new head, numbers and SHA to provisioning-r1, SHA to uac-r2). **#5024** at 18d71059c1 (size 46.676 MB, master 46.673; SHA with numbers to uac-r2, messaging-r4 for #5023, ontology-r1, rre-414, data-onboarding-r1). **#5050** at fa4b0287bc (size 46.674 MB; SHA to uac-r2 and rules-engine-r1, which adds the job to the remarks of `IpRenewalsOptions.cs`). A conflict in `projects/` notes only: keep both sides, compare with master, merge, send uac-r2 the SHA; any other conflict goes back to the reviewers. 2. **DEV:** build 118 passed its watch, DEV is free. The owner's yes in THIS session for the IP owner team and its role is asked and open; after it: tell the coordinator, dry run again from `C:\tmp\ip038b-c57f3221a1`, `-Apply` (private notes `ip-dev-check-build-112.md`, `038b-dev-dry-runs-2026-12-30.md`), then the DEV test. 3. **Slice "caller answers"** (`C:\wt\ipcall`, `ip-r1/caller-answers`): an implementer routes five caller questions through one shared class; then one Opus review, PR, SHA to uac-r2. 4. Rules 414's follow-up PR (required record filter) sends its SHA with the IP diff before it merges. 5. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71 (without `MoveOnAsync`, done in #5050) |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals). Open: #5052 (Support User account in the readers check) |
+| **Next Action** | 1. **#5052** at e2078779e9 (71ca3ae840, agreed by uac-r2, plus a merge of master with a conflict in release-order.md only, which needs no new look): merge pinned to that head when the complete online run is clean (Router, unit-test groups, three ArchTests parts read from the logs with 0 failed and 0 skipped); SHA to uac-r2, which then repeats `-Verify IpRightStatus` on DEV. 2. **DEV:** the owner's yes in THIS session for the IP owner team (no members) and its read-only role is asked and open. Build 119 (c3f30e53a5) goes on DEV at 01:32Z on 2026-12-31, watch to about 02:04Z: hold `-Apply` until the coordinator reports its end. Then: tell the coordinator, dry run again from `C:\tmp\ip038b-c57f3221a1`, `-Apply` (private notes `ip-dev-check-build-112.md`, `038b-dev-dry-runs-2026-12-30.md`), the DEV test on the build that is live, and one IP create again on build 120 (#5024). After the test and #5052: uac-r2 sets the two locks. 3. **Slice "caller answers"** (`C:\wt\ipcall`, e0da355c46, not pushed): Opus review and the IP tests run; then fixes, PR, complete online run, size, full SHA to uac-r2 (say: the rights probe without an answer is still 403 in the stage change). 4. **Rules #5053** agreed for IP at 2d68312080; a conflict in the four IP files comes back here; its landed SHA starts the fact `priorityClaim` and slice A. 5. Then DEF-69, the family lock (A3), DEF-66, DEF-70, DEF-71 (without `MoveOnAsync`, done in #5050) |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,10 +19,8 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\iptype` | `ip-r1/facts-job-for-renewals` (fa4b0287bc, #5050) | The follow-up job also runs for the renewals setting; reviewed and agreed | Next Action 1 |
-| `C:\wt\ipcall` | `ip-r1/caller-answers` (local) | A question about the caller without an answer is a fault, at five callers | Next Action 3 |
-| `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (18d71059c1, #5024) | A row created directly runs the after-create step (#4948); all agreements are in | Next Action 1 |
-| `C:\wt\ipstamp` | `ip-r1/owner-team-provisioning` (5b412e7ca4, #5018) | 038b, the IP owner team; all agreements are in | Next Action 1 and 2 |
+| `C:\wt\ipread` | `ip-r1/readers-support-user` (e2078779e9, #5052) | The Support User account is not asked about the columns | Next Action 1 |
+| `C:\wt\ipcall` | `ip-r1/caller-answers` (e0da355c46, local) | A question about the caller without an answer is a fault, at five callers | Next Action 3 |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
