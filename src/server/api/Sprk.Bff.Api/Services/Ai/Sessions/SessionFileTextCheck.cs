@@ -13,25 +13,32 @@ namespace Sprk.Bff.Api.Services.Ai.Sessions;
 /// The prompt check of the text of session files. A text is checked once: at the upload, before it goes to any store, or at
 /// the first read of a file that came in without text. The result is kept on the file's entry in the session, with the hash
 /// of the text it belongs to. Everything that hands a file's text to a model gets its files through
-/// <see cref="EnsureCheckedAsync"/> and leaves out the ones that are <see cref="ChatSessionFile.IsRefused"/>.
+/// <see cref="EnsureCheckedAsync"/> and leaves out the ones that are <see cref="ChatSessionFile.IsRefused"/> or
+/// <see cref="ChatSessionFile.IsNotReached"/>.
 /// </summary>
 /// <remarks>
 /// Checks run while <see cref="PromptShieldChatMiddleware.IsChatPipelineEnabled"/>; a stored result stands. Scoped: within a
-/// request each text is read and checked once. ADR-015: logs carry ids and results, never a file name or text.
+/// request each text is read and checked once, and all checks share one time limit. ADR-015: logs carry ids and results, never a file name or text.
 /// </remarks>
 public sealed class SessionFileTextCheck
 {
     /// <summary>How many files are checked at the same time.</summary>
     private const int MaxFilesAtOnce = 4;
 
-    /// <summary>How long one read of a session's files spends on checks; the results until then are kept.</summary>
-    private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(20);
+    /// <summary>
+    /// How long one request starts checks at a read. A check that was started is finished, so every read gets further: its
+    /// results are kept, and the next read starts with the files that were not reached.
+    /// </summary>
+    internal static readonly TimeSpan ReadTimeLimit = TimeSpan.FromSeconds(20);
 
     /// <summary>The stored texts read in this request, by file id.</summary>
     private readonly ConcurrentDictionary<string, string> _storedTexts = new(StringComparer.Ordinal);
 
-    /// <summary>What was answered in this request, by the hash of the text.</summary>
-    private readonly ConcurrentDictionary<string, SessionFileCheck?> _answers = new(StringComparer.Ordinal);
+    /// <summary>The checks of this request, running or done, by the hash of the text.</summary>
+    private readonly ConcurrentDictionary<string, Lazy<Task<SessionFileCheck?>>> _checks = new(StringComparer.Ordinal);
+
+    /// <summary>When the first read of this request that needed a check began.</summary>
+    private readonly Lazy<long> _readStarted;
 
     private readonly IPromptShieldService? _shield;
     private readonly ChatSessionManager _sessionManager;
@@ -53,6 +60,7 @@ public sealed class SessionFileTextCheck
         TimeProvider? timeProvider = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _readStarted = new Lazy<long>(_timeProvider.GetTimestamp);
         _shield = shield;
         _sessionManager = sessionManager;
         _rehydration = rehydration;
@@ -66,6 +74,14 @@ public sealed class SessionFileTextCheck
     public static string RefusedNote(string fileName) =>
         $"The assistant cannot use the content of \"{fileName}\". You can still open the file.";
 
+    /// <summary>What the person and the model are told of a file that this read did not reach.</summary>
+    public static string NotReachedNote(string fileName) =>
+        $"\"{fileName}\" was not read this time and is not part of this answer. Ask again to include it.";
+
+    /// <summary>The note of a file that is left out: refused, or not reached.</summary>
+    public static string LeftOutNote(ChatSessionFile file) =>
+        file.IsNotReached ? NotReachedNote(file.FileName) : RefusedNote(file.FileName);
+
     public static string HashOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     /// <summary>The result that stands for a text: a refusal of the same text stays, and no answer does not replace a result.</summary>
@@ -75,7 +91,10 @@ public sealed class SessionFileTextCheck
     /// <summary>The stored text of a file as this request read it, so that it is not read again; else null.</summary>
     public string? StoredTextOf(string fileId) => _storedTexts.GetValueOrDefault(fileId);
 
-    /// <summary>Checks a text. Null when there is no result.</summary>
+    /// <summary>
+    /// Checks a text. Null when there is no result. Callers with the same text share one check: it runs on when one of them is
+    /// cancelled, within the time limits of the service.
+    /// </summary>
     public async Task<SessionFileCheck?> CheckTextAsync(string text, CancellationToken cancellationToken)
     {
         if (!_isOn)
@@ -84,12 +103,21 @@ public sealed class SessionFileTextCheck
         }
 
         var hash = HashOf(text);
-        if (_answers.TryGetValue(hash, out var answered))
+        var check = _checks.GetOrAdd(hash, _ => new Lazy<Task<SessionFileCheck?>>(() => ScanAsync(hash, text)));
+        try
         {
-            return answered;
+            return await check.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
+        catch when (check.Value.IsFaulted || check.Value.IsCanceled)
+        {
+            _checks.TryRemove(KeyValuePair.Create(hash, check));
+            throw;
+        }
+    }
 
-        var result = await _shield!.ScanAsync(new PromptShieldRequest(string.Empty, [text]), cancellationToken).ConfigureAwait(false);
+    private async Task<SessionFileCheck?> ScanAsync(string hash, string text)
+    {
+        var result = await _shield!.ScanAsync(new PromptShieldRequest(string.Empty, [text]), CancellationToken.None).ConfigureAwait(false);
         SessionFileCheckState? state = result switch
         {
             { IsBlocked: true } => SessionFileCheckState.Refused,
@@ -97,12 +125,13 @@ public sealed class SessionFileTextCheck
             { InputNotAccepted: true } => SessionFileCheckState.NotInFull,
             _ => null,
         };
-        return _answers[hash] = state is { } known ? new SessionFileCheck(hash, known) : null;
+        return state is { } known ? new SessionFileCheck(hash, known) : null;
     }
 
     /// <summary>
     /// The files with their results, in the same order. A file without one is checked now: its text as the session has it,
-    /// else the text of the stored file.
+    /// else the text of the stored file. A file that the time limit did not reach is marked
+    /// <see cref="ChatSessionFile.IsNotReached"/>.
     /// </summary>
     public async Task<IReadOnlyList<ChatSessionFile>> EnsureCheckedAsync(
         string tenantId, string sessionId, IReadOnlyList<ChatSessionFile> files, CancellationToken cancellationToken)
@@ -113,57 +142,91 @@ public sealed class SessionFileTextCheck
         }
 
         var found = new SessionFileCheck?[files.Count];
-        using var budget = new CancellationTokenSource(ReadBudget, _timeProvider);
-        using var limited = CancellationTokenSource.CreateLinkedTokenSource(budget.Token, cancellationToken);
-        await Parallel.ForEachAsync(
-            Enumerable.Range(0, files.Count).Where(i => !HasResult(files[i])),
-            new ParallelOptions { MaxDegreeOfParallelism = MaxFilesAtOnce, CancellationToken = cancellationToken },
-            async (i, _) =>
-            {
-                try
+        var notReached = new bool[files.Count];
+        IReadOnlyDictionary<string, SessionFileCheck> kept;
+        try
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, files.Count).Where(i => !HasResult(files[i])),
+                new ParallelOptions { MaxDegreeOfParallelism = MaxFilesAtOnce, CancellationToken = cancellationToken },
+                async (i, token) =>
                 {
-                    if (!limited.IsCancellationRequested
-                        && await ReadTextAsync(tenantId, sessionId, files[i], limited.Token).ConfigureAwait(false) is { } text)
+                    if (IsTimeUp())
                     {
-                        found[i] = await CheckTextAsync(text, limited.Token).ConfigureAwait(false);
+                        notReached[i] = true;
+                        return;
                     }
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    _logger.LogWarning(
-                        "Session file check ran out of time: SessionId={SessionId}, FileId={FileId}", sessionId, files[i].FileId);
-                }
-            }).ConfigureAwait(false);
 
-        var results = Enumerable.Range(0, files.Count)
-            .Where(i => found[i] is not null)
-            .ToDictionary(i => files[i].FileId, i => found[i]!, StringComparer.Ordinal);
-        var kept = await KeepAsync(tenantId, sessionId, results).ConfigureAwait(false);
-        return files.Select(f => kept.TryGetValue(f.FileId, out var check) ? f with { TextCheck = check } : f).ToList();
+                    try
+                    {
+                        if (await ReadTextAsync(tenantId, sessionId, files[i], token).ConfigureAwait(false) is { } text)
+                        {
+                            found[i] = await CheckTextAsync(text, token).ConfigureAwait(false);
+                        }
+                    }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                    {
+                        _logger.LogWarning(
+                            "Session file check timed out: SessionId={SessionId}, FileId={FileId}", sessionId, files[i].FileId);
+                    }
+                }).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also when the request was cancelled, so that the next read does not start over.
+            kept = await KeepAsync(
+                tenantId, sessionId,
+                Enumerable.Range(0, files.Count)
+                    .Where(i => found[i] is not null)
+                    .ToDictionary(i => files[i].FileId, i => found[i]!, StringComparer.Ordinal)).ConfigureAwait(false);
+        }
+
+        var left = notReached.Count(n => n);
+        if (left > 0)
+        {
+            _logger.LogInformation(
+                "Session file check stopped at the time limit: SessionId={SessionId}, NotReached={NotReached}", sessionId, left);
+        }
+
+        return files
+            .Select((f, i) => kept.TryGetValue(f.FileId, out var check) ? f with { TextCheck = check }
+                : notReached[i] && !f.IsRefused ? f with { IsNotReached = true }
+                : f)
+            .ToList();
     }
+
+    private bool IsTimeUp() => _timeProvider.GetElapsedTime(_readStarted.Value) >= ReadTimeLimit;
 
     /// <summary>
     /// Whether a text just read again from the stored file may be used: decided by the entry's result when it belongs to this
-    /// text, else by a check now.
+    /// text, else by a check now, when the time limit of the request allows one.
     /// </summary>
-    public async Task<bool> MayUseAsync(
+    public async Task<SessionFileUse> MayUseAsync(
         string tenantId, string sessionId, ChatSessionFile file, string text, CancellationToken cancellationToken)
     {
         if (file.TextCheck is { } known && known.TextHash == HashOf(text))
         {
-            return known.State != SessionFileCheckState.Refused;
+            return UseOf(known);
+        }
+
+        if (_isOn && !_checks.ContainsKey(HashOf(text)) && IsTimeUp())
+        {
+            return file.IsRefused ? SessionFileUse.Refused : SessionFileUse.NotReached;
         }
 
         if (await CheckTextAsync(text, cancellationToken).ConfigureAwait(false) is not { } found)
         {
-            return !file.IsRefused;
+            return file.IsRefused ? SessionFileUse.Refused : SessionFileUse.Allowed;
         }
 
         var kept = await KeepAsync(
             tenantId, sessionId, new Dictionary<string, SessionFileCheck>(StringComparer.Ordinal) { [file.FileId] = found })
             .ConfigureAwait(false);
-        return kept[file.FileId].State != SessionFileCheckState.Refused;
+        return UseOf(kept[file.FileId]);
     }
+
+    private static SessionFileUse UseOf(SessionFileCheck check) =>
+        check.State == SessionFileCheckState.Refused ? SessionFileUse.Refused : SessionFileUse.Allowed;
 
     /// <summary>
     /// Removes what was made from a refused text: the search passages and the cached text. The file itself stays, so it can be
@@ -284,4 +347,14 @@ public sealed class SessionFileTextCheck
 
         return kept;
     }
+}
+
+/// <summary>What <see cref="SessionFileTextCheck.MayUseAsync"/> says of a text.</summary>
+public enum SessionFileUse
+{
+    Allowed,
+    Refused,
+
+    /// <summary>The time limit of the request came before the check. The text is not used now; the next read asks again.</summary>
+    NotReached,
 }

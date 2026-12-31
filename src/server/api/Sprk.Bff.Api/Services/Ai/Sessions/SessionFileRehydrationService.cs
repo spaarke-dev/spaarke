@@ -45,7 +45,10 @@ public enum SessionFileRehydrationOutcome
     Failed,
 
     /// <summary>The text may not be used (<see cref="SessionFileTextCheck"/>). Nothing was indexed and no text is returned.</summary>
-    Refused
+    Refused,
+
+    /// <summary>As <see cref="Refused"/>, but only for this request: its time limit came before the check of the text.</summary>
+    NotReached
 }
 
 /// <summary>
@@ -324,7 +327,7 @@ public sealed class SessionFileRehydrationService
         string tenantId,
         string sessionId,
         ChatSessionFile file,
-        Func<string, CancellationToken, Task<bool>> mayUseText,
+        Func<string, CancellationToken, Task<SessionFileUse>> mayUseText,
         string? textAlreadyRead,
         CancellationToken cancellationToken = default)
     {
@@ -336,9 +339,12 @@ public sealed class SessionFileRehydrationService
             return read;
         }
 
-        return await mayUseText(text, cancellationToken).ConfigureAwait(false)
-            ? await IndexAsync(tenantId, sessionId, file, text, cancellationToken).ConfigureAwait(false)
-            : SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.Refused);
+        return await mayUseText(text, cancellationToken).ConfigureAwait(false) switch
+        {
+            SessionFileUse.Allowed => await IndexAsync(tenantId, sessionId, file, text, cancellationToken).ConfigureAwait(false),
+            SessionFileUse.NotReached => SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.NotReached),
+            _ => SessionFileRehydrationResult.Nothing(SessionFileRehydrationOutcome.Refused),
+        };
     }
 
     /// <summary>

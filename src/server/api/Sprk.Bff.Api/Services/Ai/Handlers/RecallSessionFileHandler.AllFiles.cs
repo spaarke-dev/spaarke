@@ -172,6 +172,11 @@ public sealed partial class RecallSessionFileHandler
             return FileRead.NotRead(file, ReasonNotUsable);
         }
 
+        if (file.IsNotReached)
+        {
+            return FileRead.NotRead(file, ReasonNotReached);
+        }
+
         // A quote is decided by the text alone, so it reads the file's passages and needs no ranking.
         // Otherwise there is no minimum score here: a passage can hold the text and score low, so the score is applied below.
         var isQuote = string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal);
@@ -413,6 +418,7 @@ public sealed partial class RecallSessionFileHandler
     private static string InWords(string reason) => reason switch
     {
         ReasonNotUsable => "the assistant cannot use its content; the user can open it",
+        ReasonNotReached => "it was not read this time; search again to include it",
         OutcomeSearchUnavailable => "the search did not work",
         TruncationReasonRehydrating => "it is being made searchable again; try again shortly",
         NotReadRebuildFailed => "it is no longer searchable and could not be restored",

@@ -632,6 +632,13 @@ public record ChatSessionFile(
     public bool IsRefused => TextCheck is { State: SessionFileCheckState.Refused };
 
     /// <summary>
+    /// Whether the read of this request did not reach the file, so that its text is left out of this answer. Never stored: the
+    /// next read asks again.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsNotReached { get; init; }
+
+    /// <summary>
     /// Precomputed 1-paragraph summary produced by <c>FileSummarizationService</c>
     /// (gpt-4o-mini, chat-routing-redesign-r1 task 068). Marked "NOT authoritative"
     /// by <c>TrustFrameInstructionInjector</c> in the static-prefix trust frame —

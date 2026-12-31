@@ -99,7 +99,7 @@ public sealed class SessionFileLazyReindexSeamTests
 
     private string SessionId => _sessionGuid.ToString("N");
 
-    private static readonly Func<string, CancellationToken, Task<bool>> MayUse = (_, _) => Task.FromResult(true);
+    private static readonly Func<string, CancellationToken, Task<SessionFileUse>> MayUse = (_, _) => Task.FromResult(SessionFileUse.Allowed);
 
     public SessionFileLazyReindexSeamTests()
     {
@@ -426,7 +426,7 @@ public sealed class SessionFileLazyReindexSeamTests
         all.Content.Should().Contain("CONFIDENTIALITY").And.NotContain("INDEMNIFICATION");
         all.Files!.Single(f => f.FileId == file.FileId).Reason.Should().Be(RecallSessionFileHandler.ReasonNotUsable);
         alone.ExtractedText.Should().BeEmpty();
-        alone.RefusedNote.Should().Be(note);
+        alone.LeftOutNote.Should().Be(note);
         both.ExtractedText.Should().Contain("CONFIDENTIALITY").And.Contain("agreement.pdf").And.NotContain("INDEMNIFICATION");
         _hotIndex.Query(TenantA, SessionId).Should().NotContain(d => d.Content!.Contains("INDEMNIFICATION"));
         (await _durableStore.ReadAsync(TenantA, SessionId, file.FileId)).Should().NotBeNull();
@@ -446,7 +446,7 @@ public sealed class SessionFileLazyReindexSeamTests
             .FetchAsync(TenantA, SessionId, [archive], CancellationToken.None);
 
         text.ExtractedText.Should().BeEmpty();
-        text.RefusedNote.Should().Be(SessionFileTextCheck.RefusedNote("agreement.pdf"));
+        text.LeftOutNote.Should().Be(SessionFileTextCheck.RefusedNote("agreement.pdf"));
         _hotIndex.DocumentCount.Should().Be(0);
         sessions.Session!.UploadedFiles![0].IsRefused.Should().BeTrue();
     }
@@ -499,18 +499,201 @@ public sealed class SessionFileLazyReindexSeamTests
         recalled.Content.Should().Be(SessionFileTextCheck.RefusedNote("agreement.pdf"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FilesTheTimeLimitDidNotReach_AreLeftOutAndNamed_AndTheNextReadsReachThem(bool indexHoldsThem)
+    {
+        const int count = 7;
+        var files = new List<ChatSessionFile>();
+        for (var i = 0; i < count; i++)
+        {
+            files.Add((await UploadAsync(TenantA, $"FILE-TEXT-{i} {DocumentText}", fileId: $"file{i}", fileName: $"file-{i}.pdf"))
+                with { SummaryText = $"FILE-TEXT-{i} summary" });
+        }
+        if (!indexHoldsThem)
+        {
+            _hotIndex.EvictSession(TenantA, SessionId);
+        }
+        var sessions = new FakeFileCheck.SessionInMemory(BuildSession(TenantA, [.. files]));
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var shield = new FakeFileCheck
+        {
+            WhileChecking = () =>
+            {
+                time.Advance(SessionFileTextCheck.ReadTimeLimit);
+                return Task.CompletedTask;
+            },
+        };
+        var reads = 0;
+        var before = 0;
+        while (sessions.Session!.UploadedFiles!.Any(f => f.TextCheck is null))
+        {
+            (++reads).Should().BeLessThanOrEqualTo(count);
+            var check = FakeFileCheck.Build(shield, sessions, _rehydration, _indexingPipeline, time: time);
+            var stored = sessions.Session.UploadedFiles!;
+
+            var text = await new SessionFileTextSource(
+                    BuildIndexBackedRagService(), check, NullLogger<SessionFileTextSource>.Instance, _rehydration)
+                .FetchAsync(TenantA, SessionId, stored, CancellationToken.None);
+
+            var after = sessions.Session.UploadedFiles!;
+            after.Count(f => f.TextCheck is not null).Should().BeGreaterThan(before, "each read keeps the results it got");
+            before = after.Count(f => f.TextCheck is not null);
+            foreach (var (file, i) in after.Select((f, i) => (f, i)))
+            {
+                text.ExtractedText.Should().Contain(file.FileName);
+                text.ExtractedText.Contains($"FILE-TEXT-{i} ").Should().Be(file.TextCheck is not null);
+            }
+
+            // The same request asks for one of them by name: no way to its text either.
+            if (after.FirstOrDefault(f => f.TextCheck is null) is { } left)
+            {
+                foreach (var scope in new[] { "relevant_sections", "full_text", "summary" })
+                {
+                    var recalled = await RecallCheckedAsync(shield, sessions, left.FileId, scope, check);
+                    recalled.Content.Should().Be(SessionFileTextCheck.NotReachedNote(left.FileName));
+                    recalled.Citations.Should().BeEmpty();
+                }
+                var all = await RecallCheckedAsync(shield, sessions, fileId: null, check: check);
+                all.AllFilesRead.Should().BeFalse();
+                all.Files!.Single(f => f.FileId == left.FileId).Reason.Should().Be(RecallSessionFileHandler.ReasonNotReached);
+            }
+        }
+
+        reads.Should().BeGreaterThan(1);
+        shield.Checked.Should().HaveCount(count).And.OnlyHaveUniqueItems();
+    }
+
     [Fact]
-    public async Task AReadOfTheFiles_WaitsForTheChecksOnlyForItsTimeBudget()
+    public async Task AFileThatWasNotReached_IsNamedWithoutAReason_WhenItIsTheOnlyOne()
     {
         var file = (await UploadAsync(TenantA, DocumentText)) with { ExtractedText = DocumentText };
-        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
-        var check = FakeFileCheck.Build(new FakeFileCheck { Hangs = true }, new FakeFileCheck.SessionInMemory(BuildSession(TenantA, file)), time: time);
+        var (check, _) = await CheckWithItsTimeUsedUpAsync(new FakeFileCheck(), BuildSession(TenantA, file));
 
-        var reading = check.EnsureCheckedAsync(TenantA, SessionId, [file], CancellationToken.None);
-        reading.IsCompleted.Should().BeFalse();
-        time.Advance(TimeSpan.FromSeconds(20));
+        var text = await new SessionFileTextSource(
+                BuildIndexBackedRagService(), check, NullLogger<SessionFileTextSource>.Instance, _rehydration)
+            .FetchAsync(TenantA, SessionId, [file], CancellationToken.None);
 
-        (await reading.WaitAsync(TimeSpan.FromSeconds(30))).Should().ContainSingle().Which.TextCheck.Should().BeNull();
+        text.ExtractedText.Should().BeEmpty();
+        text.LeftOutNote.Should().Be(SessionFileTextCheck.NotReachedNote("agreement.pdf"))
+            .And.NotBe(SessionFileTextCheck.RefusedNote("agreement.pdf"));
+    }
+
+    [Fact]
+    public async Task AfterTheTimeLimit_AChangedStoredText_IsNeitherCheckedNorIndexedNorUsed()
+    {
+        var file = (await UploadAsync(TenantA, DocumentText)) with
+        {
+            TextCheck = new SessionFileCheck(SessionFileTextCheck.HashOf("another text"), SessionFileCheckState.Passed),
+        };
+        _hotIndex.EvictSession(TenantA, SessionId);
+        var shield = new FakeFileCheck();
+        var (check, sessions) = await CheckWithItsTimeUsedUpAsync(shield, BuildSession(TenantA, file));
+
+        var text = await new SessionFileTextSource(
+                BuildIndexBackedRagService(), check, NullLogger<SessionFileTextSource>.Instance, _rehydration)
+            .FetchAsync(TenantA, SessionId, [file], CancellationToken.None);
+        var recalled = await RecallCheckedAsync(shield, sessions, file.FileId, check: check);
+
+        text.ExtractedText.Should().BeEmpty();
+        text.LeftOutNote.Should().Be(SessionFileTextCheck.NotReachedNote("agreement.pdf"));
+        recalled.TruncationReason.Should().Be(RecallSessionFileHandler.ReasonNotReached);
+        _hotIndex.DocumentCount.Should().Be(0);
+        shield.Checked.Should().NotContain(DocumentText);
+        (await RecallCheckedAsync(shield, sessions, file.FileId)).Content.Should().Contain("INDEMNIFICATION");
+    }
+
+    [Fact]
+    public async Task ARefusedFileThatTheTimeLimitDidNotReach_StaysRefused()
+    {
+        var file = (await UploadAsync(TenantA, DocumentText)) with
+        {
+            ExtractedText = DocumentText,
+            TextCheck = new SessionFileCheck(SessionFileTextCheck.HashOf("another text"), SessionFileCheckState.Refused),
+        };
+        var (check, sessions) = await CheckWithItsTimeUsedUpAsync(new FakeFileCheck(), BuildSession(TenantA, file));
+
+        (await RecallCheckedAsync(new FakeFileCheck(), sessions, file.FileId, check: check))
+            .TruncationReason.Should().Be(RecallSessionFileHandler.ReasonNotUsable);
+    }
+
+    [Fact]
+    public async Task FilesWithTheSameText_ShareOneCheck()
+    {
+        var gate = new TaskCompletionSource();
+        var shield = new FakeFileCheck { WhileChecking = () => gate.Task };
+        ChatSessionFile[] files =
+        [
+            .. Enumerable.Range(0, 4).Select(i => new ChatSessionFile($"same{i}", $"same-{i}.pdf", "application/pdf", 1, "", DateTimeOffset.UtcNow)
+            {
+                ExtractedText = DocumentText,
+            }),
+        ];
+        var sessions = new FakeFileCheck.SessionInMemory(BuildSession(TenantA, files));
+
+        var reading = Check(shield, sessions).EnsureCheckedAsync(TenantA, SessionId, files, CancellationToken.None);
+        await Task.Delay(200);
+        gate.SetResult();
+
+        (await reading.WaitAsync(TimeSpan.FromSeconds(30))).Should().OnlyContain(f => f.TextCheck != null);
+        shield.Checked.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ACancelledCaller_DoesNotEndTheCheckOfAnother()
+    {
+        var gate = new TaskCompletionSource();
+        var shield = new FakeFileCheck { WhileChecking = () => gate.Task };
+        var check = Check(shield, new(null));
+        using var cancelled = new CancellationTokenSource();
+
+        var first = check.CheckTextAsync(DocumentText, cancelled.Token);
+        var second = check.CheckTextAsync(DocumentText, CancellationToken.None);
+        await cancelled.CancelAsync();
+
+        await first.Invoking(t => t).Should().ThrowAsync<OperationCanceledException>();
+        gate.SetResult();
+        (await second.WaitAsync(TimeSpan.FromSeconds(30)))!.State.Should().Be(SessionFileCheckState.Passed);
+        shield.Checked.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ACheckThatFailed_IsNotTheAnswerForTheNextCaller()
+    {
+        var fails = true;
+        var check = Check(
+            new FakeFileCheck { WhileChecking = () => fails ? Task.FromException(new InvalidOperationException()) : Task.CompletedTask },
+            new(null));
+
+        await check.Invoking(c => c.CheckTextAsync(DocumentText, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>();
+        fails = false;
+
+        (await check.CheckTextAsync(DocumentText, CancellationToken.None))!.State.Should().Be(SessionFileCheckState.Passed);
+    }
+
+    [Fact]
+    public async Task ACancelledRead_KeepsTheResultsItGot()
+    {
+        using var cancelled = new CancellationTokenSource();
+        var hanging = new TaskCompletionSource();
+        var calls = 0;
+        var shield = new FakeFileCheck { WhileChecking = () => Interlocked.Increment(ref calls) == 1 ? Task.CompletedTask : hanging.Task };
+        ChatSessionFile[] files =
+        [
+            .. Enumerable.Range(0, 2).Select(i => new ChatSessionFile($"f{i}", $"f-{i}.pdf", "application/pdf", 1, "", DateTimeOffset.UtcNow)
+            {
+                ExtractedText = $"text {i}",
+            }),
+        ];
+        var sessions = new FakeFileCheck.SessionInMemory(BuildSession(TenantA, files));
+
+        var reading = Check(shield, sessions).EnsureCheckedAsync(TenantA, SessionId, files, cancelled.Token);
+        await Task.Delay(200);
+        await cancelled.CancelAsync();
+
+        await reading.Invoking(t => t).Should().ThrowAsync<OperationCanceledException>();
+        sessions.Session!.UploadedFiles!.Count(f => f.TextCheck is not null).Should().Be(1);
     }
 
     [Theory]
@@ -541,11 +724,25 @@ public sealed class SessionFileLazyReindexSeamTests
     private SessionFileTextCheck Check(FakeFileCheck shield, FakeFileCheck.SessionInMemory sessions) =>
         FakeFileCheck.Build(shield, sessions, _rehydration, _indexingPipeline);
 
+    /// <summary>A request whose checks took all the time there is, and its session.</summary>
+    private async Task<(SessionFileTextCheck Check, FakeFileCheck.SessionInMemory Sessions)> CheckWithItsTimeUsedUpAsync(
+        FakeFileCheck shield, ChatSession session)
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var sessions = new FakeFileCheck.SessionInMemory(session);
+        var check = FakeFileCheck.Build(shield, sessions, _rehydration, _indexingPipeline, time: time);
+        var other = new ChatSessionFile("other", "other.pdf", "application/pdf", 1, "", DateTimeOffset.UtcNow) { ExtractedText = "other" };
+        await check.EnsureCheckedAsync(TenantA, SessionId, [other], CancellationToken.None);
+        time.Advance(SessionFileTextCheck.ReadTimeLimit);
+        return (check, sessions);
+    }
+
     private async Task<RecallSessionFileHandler.RecallSessionFilePayload> RecallCheckedAsync(
-        FakeFileCheck shield, FakeFileCheck.SessionInMemory sessions, string? fileId, string scope = "relevant_sections")
+        FakeFileCheck shield, FakeFileCheck.SessionInMemory sessions, string? fileId, string scope = "relevant_sections",
+        SessionFileTextCheck? check = null)
     {
         var handler = new RecallSessionFileHandler(
-            BuildIndexBackedRagService(), sessions, Check(shield, sessions), TimeProvider.System,
+            BuildIndexBackedRagService(), sessions, check ?? Check(shield, sessions), TimeProvider.System,
             NullLogger<RecallSessionFileHandler>.Instance, sessionFileRehydration: _rehydration);
         var result = await handler.ExecuteChatAsync(
             new ChatInvocationContext

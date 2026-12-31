@@ -26,8 +26,8 @@ public sealed class FakeFileCheck : IPromptShieldService
         get { lock (_checked) { return [.. _checked]; } }
     }
 
-    /// <summary>The service does not answer; only a cancellation ends the call.</summary>
-    public bool Hangs { get; set; }
+    /// <summary>What happens while a text is checked, before the answer.</summary>
+    public Func<Task>? WhileChecking { get; set; }
 
     public async Task<PromptShieldResult> ScanAsync(PromptShieldRequest request, CancellationToken ct = default)
     {
@@ -37,9 +37,9 @@ public sealed class FakeFileCheck : IPromptShieldService
             _checked.Add(text);
         }
 
-        if (Hangs)
+        if (WhileChecking is { } wait)
         {
-            await Task.Delay(Timeout.Infinite, ct);
+            await wait().WaitAsync(ct);
         }
 
         return Answer ?? (text.Contains(Marker, StringComparison.Ordinal)

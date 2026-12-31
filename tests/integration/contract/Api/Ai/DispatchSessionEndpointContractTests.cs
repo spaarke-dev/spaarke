@@ -526,7 +526,7 @@ public class DispatchSessionEndpointContractTests : IClassFixture<DispatchSessio
         _fx.TextSourceMock
             .Setup(t => t.FetchAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new SessionFileText { DisplayName = "file-001.pdf", RefusedNote = "The assistant leaves this file out." });
+            .ReturnsAsync(new SessionFileText { DisplayName = "file-001.pdf", LeftOutNote = "The assistant leaves this file out." });
 
         var response = await _fx.CreateAuthenticatedClient().PostAsJsonAsync(
             $"/api/ai/chat/sessions/{TestSessionId}/dispatch", new { bindingId = TestBindingId.ToString() });

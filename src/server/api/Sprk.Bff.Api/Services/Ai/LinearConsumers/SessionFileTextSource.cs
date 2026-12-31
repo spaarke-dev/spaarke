@@ -54,7 +54,7 @@ public sealed record SessionFileText
     public int ChunkCount { get; init; }
 
     /// <summary>What to tell the person when there is no text because the assistant does not use these files; else null.</summary>
-    public string? RefusedNote { get; init; }
+    public string? LeftOutNote { get; init; }
 }
 
 /// <summary>
@@ -118,32 +118,34 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
 
         // Before any text is read: from the entry, the index or the stored copy.
         files = await _textCheck.EnsureCheckedAsync(tenantId, sessionId, files, cancellationToken).ConfigureAwait(false);
-        var refused = files.Where(f => f.IsRefused).ToList();
-        if (refused.Count == 0)
+        var leftOut = files.Where(f => f.IsRefused || f.IsNotReached).ToList();
+        if (leftOut.Count == 0)
         {
             return await ReadUsableFilesAsync(tenantId, sessionId, files, cancellationToken).ConfigureAwait(false);
         }
 
-        var usable = files.Where(f => !f.IsRefused).ToList();
+        var usable = files.Except(leftOut).ToList();
         var text = usable.Count == 0
             ? new SessionFileText { DisplayName = files[0].FileName }
             : await ReadUsableFilesAsync(tenantId, sessionId, usable, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(text.ExtractedText))
         {
-            return text with { RefusedNote = NoteFor(refused) };
+            return text with { LeftOutNote = NoteFor(leftOut) };
         }
 
         // Named in the text, so a summary never leaves a file out in silence.
         var head = usable.Count == 1 ? $"=== File: {usable[0].FileName} ===\n" : string.Empty;
-        var left = string.Concat(refused.Select(f => $"\n\n=== File: {f.FileName} ===\n{RefusedFileText}"));
+        var left = string.Concat(leftOut.Select(f => $"\n\n=== File: {f.FileName} ===\n{LeftOutFileText(f)}"));
         return text with { ExtractedText = head + text.ExtractedText + left, DisplayName = "session-files-combined" };
     }
 
     /// <summary>Stands in a combined text for a file the assistant does not use.</summary>
-    private const string RefusedFileText = "[The assistant cannot use the content of this file.]";
+    private static string LeftOutFileText(ChatSessionFile file) => file.IsNotReached
+        ? "[This file was not read this time and is not part of this answer. Say so to the user.]"
+        : "[The assistant cannot use the content of this file.]";
 
-    private static string NoteFor(IEnumerable<ChatSessionFile> refused) =>
-        string.Join(" ", refused.Select(f => SessionFileTextCheck.RefusedNote(f.FileName)));
+    private static string NoteFor(IEnumerable<ChatSessionFile> leftOut) =>
+        string.Join(" ", leftOut.Select(SessionFileTextCheck.LeftOutNote));
 
     private async Task<SessionFileText> ReadUsableFilesAsync(
         string tenantId, string sessionId, IReadOnlyList<ChatSessionFile> files, CancellationToken cancellationToken)
@@ -287,7 +289,7 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         CancellationToken cancellationToken)
     {
         var read = new List<ChatSessionFile>(files.Count);
-        var refused = new List<ChatSessionFile>();
+        var leftOut = new List<ChatSessionFile>();
         foreach (var file in files)
         {
             var text = file.ExtractedText;
@@ -300,10 +302,10 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
             {
                 var rebuilt = await TryRehydrateAsync(tenantId, sessionId, file, cancellationToken).ConfigureAwait(false);
                 text = rebuilt?.ExtractedText;
-                if (rebuilt?.Outcome == SessionFileRehydrationOutcome.Refused)
+                if (rebuilt?.Outcome is SessionFileRehydrationOutcome.Refused or SessionFileRehydrationOutcome.NotReached)
                 {
-                    refused.Add(file);
-                    text = files.Count > 1 ? RefusedFileText : null;
+                    leftOut.Add(file with { IsNotReached = rebuilt.Outcome == SessionFileRehydrationOutcome.NotReached });
+                    text = files.Count > 1 ? LeftOutFileText(leftOut[^1]) : null;
                 }
             }
             read.Add(file with { ExtractedText = text });
@@ -313,9 +315,9 @@ public sealed class SessionFileTextSource : ISessionFileTextSource
         _logger.LogInformation(
             "SessionFileTextSource: read {FileCount} file(s) one by one, {ChunkCount} chunks, {UnreadableCount} without text. SessionId={SessionId}",
             files.Count, chunks.Count, unreadable, sessionId);
-        if (refused.Count > 0 && unreadable + (files.Count > 1 ? refused.Count : 0) == read.Count)
+        if (leftOut.Count > 0 && unreadable + (files.Count > 1 ? leftOut.Count : 0) == read.Count)
         {
-            return new SessionFileText { DisplayName = files[0].FileName, RefusedNote = NoteFor(refused) };
+            return new SessionFileText { DisplayName = files[0].FileName, LeftOutNote = NoteFor(leftOut) };
         }
         if (unreadable == read.Count)
         {

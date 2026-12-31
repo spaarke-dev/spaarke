@@ -170,7 +170,7 @@ public class EventRulesServiceTests
     {
         _textSource
             .Setup(t => t.FetchAsync(TenantId, SessionId, It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new SessionFileText { DisplayName = "file-1", RefusedNote = "The assistant leaves this file out." });
+            .ReturnsAsync(new SessionFileText { DisplayName = "file-1", LeftOutNote = "The assistant leaves this file out." });
 
         var events = await FireAsync(new[] { "file-1" });
 
