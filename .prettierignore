@@ -82,3 +82,7 @@ src/server/services/Sprk.Onboarding.Job/Sources/Canonical/canonical-manifest.sch
 
 # Golden validation report (spaarke-data-onboarding-r1 task 034): the canonical bytes the job writes, compared byte for byte. Never reformat.
 tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/Fixtures/validation-report.json
+tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/Fixtures/validation-report-with-records.json
+tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/Fixtures/validation-report-with-people.json
+tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/Fixtures/validation-report-users-undecided.json
+tests/unit/Sprk.Onboarding.Job.Tests/Stages/Validate/Fixtures/validation-report-code-lists-invalid.json

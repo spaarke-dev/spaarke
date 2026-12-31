@@ -79,7 +79,7 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
         {
             delimiter = text == "tab" ? '\t'
                 : text is [var one] && one is not ('"' or '\r' or '\n') ? one
-                : throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'delimiter' must be one character, or tab.");
+                : throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'delimiter' must be one character, or tab.", SourceNames.Option("delimiter"));
         }
 
         Encoding encoding = Encoding.UTF8;
@@ -92,7 +92,7 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
             {
-                throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'encoding' names no encoding the job knows.");
+                throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'encoding' names no encoding the job knows.", SourceNames.Option("encoding"));
             }
         }
 

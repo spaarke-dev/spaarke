@@ -88,14 +88,16 @@ internal sealed class CanonicalFormatSourceAdapter(
             }
 
             var descriptor = tables.Find(entry.Table)
-                ?? throw new SourceReadException(SourceErrorCodes.TableUnknown, $"The manifest names the table '{entry.Table}', which cannot be loaded.");
+                ?? throw new SourceReadException(SourceErrorCodes.TableUnknown, $"The manifest names the table '{entry.Table}', which cannot be loaded.",
+                    new SourceNames { Files = [CanonicalFormatGenerator.ManifestFile], Sets = [entry.Table] });
             if (export.Any(table => table.Part.Set == entry.Table))
             {
                 throw Invalid($"The manifest names the table '{entry.Table}' twice.");
             }
 
             var file = listed.GetValueOrDefault(source.Location + entry.File)
-                ?? throw new SourceReadException(SourceErrorCodes.FileMissing, $"The file '{entry.File}' of the table '{entry.Table}' is missing.");
+                ?? throw new SourceReadException(SourceErrorCodes.FileMissing, $"The file '{entry.File}' of the table '{entry.Table}' is missing.",
+                    new SourceNames { Files = [entry.File], Sets = [entry.Table] });
             var expected = CanonicalFormatGenerator.Columns(descriptor);
             await using (var csv = await CsvTable.OpenAsync(files, file, entry.File, CommaUtf8, ct).ConfigureAwait(false))
             {
@@ -129,7 +131,7 @@ internal sealed class CanonicalFormatSourceAdapter(
     {
         if (file is null)
         {
-            throw new SourceReadException(SourceErrorCodes.FileMissing, $"The file '{CanonicalFormatGenerator.ManifestFile}' is missing.");
+            throw new SourceReadException(SourceErrorCodes.FileMissing, $"The file '{CanonicalFormatGenerator.ManifestFile}' is missing.", Manifest);
         }
 
         if (file.Length > MaxManifestBytes)
@@ -152,14 +154,16 @@ internal sealed class CanonicalFormatSourceAdapter(
         if (!string.Equals(manifest.SourceSystem, sourceSystem, StringComparison.Ordinal))
         {
             throw new SourceReadException(
-                SourceErrorCodes.SourceSystemDiffers, $"{CanonicalFormatGenerator.ManifestFile}: 'sourceSystem' is not the source system of the batch.");
+                SourceErrorCodes.SourceSystemDiffers, $"{CanonicalFormatGenerator.ManifestFile}: 'sourceSystem' is not the source system of the batch.", Manifest);
         }
 
         return manifest.Tables.Count > 0 ? manifest : throw Invalid("The manifest names no table.");
     }
 
     private static SourceReadException Invalid(string what) =>
-        new(SourceErrorCodes.ManifestInvalid, $"{CanonicalFormatGenerator.ManifestFile}: {what}");
+        new(SourceErrorCodes.ManifestInvalid, $"{CanonicalFormatGenerator.ManifestFile}: {what}", Manifest);
+
+    private static SourceNames Manifest => new() { Files = [CanonicalFormatGenerator.ManifestFile] };
 
     private static SourceReadException Differs(CanonicalManifestTable entry, IReadOnlyList<string> expected, IReadOnlyList<string> found)
     {
@@ -169,7 +173,9 @@ internal sealed class CanonicalFormatSourceAdapter(
             SourceErrorCodes.ColumnsDiffer,
             $"The columns of the file '{entry.File}' differ from the format of the table '{entry.Table}'. Missing: "
             + $"{Names(expected.Except(found, StringComparer.Ordinal))}. Not in the format: {Names(found.Except(expected, StringComparer.Ordinal))}. "
-            + "The order must be the format's.");
+            + "The order must be the format's.",
+            // The format's own names only: the first line of a file without a header is a row, and its values are no names.
+            new SourceNames { Files = [entry.File], Sets = [entry.Table], Columns = [.. expected.Except(found, StringComparer.Ordinal)] });
     }
 
     private sealed record CanonicalManifest
