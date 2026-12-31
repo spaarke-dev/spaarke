@@ -985,8 +985,11 @@ public static class ChatEndpoints
             // for the per-tenant ai.metering.tokens counter. Counts only (NFR-07).
             long meteredInputTokens = 0;
             long meteredOutputTokens = 0;
+            var turnAnswered = true;
             await foreach (var update in agent.SendMessageAsync(effectiveTurnMessage, history, cancellationToken))
             {
+                turnAnswered &= !PromptShieldChatMiddleware.IsUnansweredTurn(update);
+
                 foreach (var updateContent in update.Contents)
                 {
                     if (updateContent is UsageContent usageContent)
@@ -1074,16 +1077,18 @@ public static class ChatEndpoints
             //       structurally impossible) + 'question' chips that re-enter the grounded loop.
             // Emitted ONLY when non-empty, so absence is meaningful ("nothing relevant"), never a hidden
             // skip. Best-effort (ADR-019): a proposer failure/timeout silently yields no followups and
-            // never breaks the turn.
+            // never breaks the turn. A turn that is not answered gets no follow-up suggestions.
             var effectiveDocumentId = request.DocumentId ?? session.DocumentId;
 
             // (1) Deterministic missing-context action chips (AIPU-058) — fire only when no document is
             //     loaded AND the AI asked for one. Folding these into the grounded menu is a deferred
             //     phase-2; for now they stay deterministic, re-typed as 'action'.
-            var missingContextActionChips = BuildMissingContextActionChips(effectiveDocumentId, fullResponse.ToString());
+            var missingContextActionChips = turnAnswered
+                ? BuildMissingContextActionChips(effectiveDocumentId, fullResponse.ToString())
+                : [];
 
             // (2) The grounded proposer over the conversation tail + the context-scoped candidate menu +
-            //     the active tab's server-derived content. Runs on EVERY turn (no length gate) — cadence
+            //     the active tab's server-derived content. Runs on EVERY answered turn (no length gate) — cadence
             //     is structural. Bounded by a timeout; a failure/timeout silently yields none.
             //     FR-07 (task 050) note preserved: pass request.Message (NOT the augmented attachment
             //     blob) — the followups reason about the user's conceptual question.
@@ -1098,15 +1103,17 @@ public static class ChatEndpoints
                     ? (IReadOnlyCollection<string>)Array.Empty<string>()
                     : WidgetContextTypeResolver.ResolveOpenTabContextTypes(liveTabs);
 
-                grounded = await suggestionService.SuggestForConversationAsync(
-                    sessionId,
-                    tenantId,
-                    request.Message,
-                    fullResponse.ToString(),
-                    request.ActiveContext?.ContextType,
-                    request.ActiveContext?.TabId,
-                    openTabContextTypes,
-                    followupsLinkedCts.Token);
+                grounded = turnAnswered
+                    ? await suggestionService.SuggestForConversationAsync(
+                        sessionId,
+                        tenantId,
+                        request.Message,
+                        fullResponse.ToString(),
+                        request.ActiveContext?.ContextType,
+                        request.ActiveContext?.TabId,
+                        openTabContextTypes,
+                        followupsLinkedCts.Token)
+                    : [];
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -1157,7 +1164,8 @@ public static class ChatEndpoints
                 CreatedAt: DateTimeOffset.UtcNow,
                 SequenceNumber: seqBase + 1);
 
-            var updatedSession = await historyManager.AddMessageAsync(storedSession, userMessage, CancellationToken.None);
+            var updatedSession = await historyManager.AddMessageAsync(
+                storedSession, userMessage, CancellationToken.None, titleFromModel: turnAnswered);
 
             var assistantMessage = new DvChatMessage(
                 MessageId: Guid.NewGuid().ToString("N"),
