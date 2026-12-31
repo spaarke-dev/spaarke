@@ -4157,3 +4157,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5093 (405o part 1) landed as ee4338813edf4745b34b11c67110d78daa82f707 (checked).
 - 2026-12-31 onboarding 041 part C: Signals use the same end-of-batch rule as every other consumer (`ImportBatchStatuses.EndOf`).
 - 2026-12-31: PR 5095 (Briefing fix) landed as 5fb6490a1704be89693b3f8a0b90fdd412cf6228 (checked).
+- 2026-12-31: dev build 123 = 74fdbe80a65c3051b88825fb4e48b74a5523050f live since 10:49:00Z; watch until 11:19Z.
