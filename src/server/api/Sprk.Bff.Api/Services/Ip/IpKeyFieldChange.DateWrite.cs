@@ -24,7 +24,7 @@ internal static partial class IpKeyFieldChange
     [
         IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn, IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn,
         IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn, IpFamilyInvariant.StampColumn, "sprk_entitysize", "sprk_markform", "sprk_kindofmark", "sprk_register",
-        .. IpIdentity.DerivedColumns,
+        PriorityClaimColumn, .. IpIdentity.DerivedColumns,
         IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column,
     ]).ToHashSet(StringComparer.Ordinal);
 

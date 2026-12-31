@@ -43,6 +43,23 @@ public partial class IpKeyFieldChangeTests
         _jobs.Single().Change.PersonId.Should().Be(Caller);
     }
 
+    [Theory]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task ApplicationWrite_WithThePriorityClaim_CarriesItAsAChoice_AndNamesThePerson(int? option)
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        StoredRightRow["sprk_priorityclaim"] = 100000000;
+
+        (await Change(Body(Parent(PctTwo), ("sprk_priorityclaim", option)))).Should().BeOfType<NoContent>();
+
+        var right = WrittenByTheApplication();
+        right.Attributes.Keys.Should().Contain(["sprk_priorityclaim", IpKeyChangePerson.Column]);
+        right.GetAttributeValue<OptionSetValue>("sprk_priorityclaim")?.Value.Should().Be(option);
+        if (option is null)
+            right["sprk_priorityclaim"].Should().BeNull();
+    }
+
     [Fact]
     public async Task ApplicationWrite_WhenTheRightChangedInBetween_Is409_AndIsNotSentAgain()
     {

@@ -382,6 +382,7 @@ public class IpWritePathFoundationTests
     // B4 (owner rule 2026-12-17): the two base dates change only through the typed base-date change (IpBaseDateGenericPathTests has the controls).
     [InlineData("sprk_filingdate")]
     [InlineData("sprk_nationalphaseentrydate")]
+    [InlineData("sprk_priorityclaim")]
     public void RefuseFixedAfterCreateColumns_EveryKeyFieldOfARight_IsRefusedOnAGenericUpdate(string key) =>
         RecordTableRules.RefuseFixedAfterCreateColumns("sprk_ipright", [key])!.RefusalCode
             .Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
