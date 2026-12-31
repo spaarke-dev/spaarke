@@ -422,12 +422,14 @@ curl https://<bff-host>/ping        # Should return 200
 | `-ResourceGroupName` | string | spe-infrastructure-westus2 | Azure resource group |
 | `-AppServiceName` | string | spe-api-dev-67e2xz | Azure App Service name |
 | `-UseSlotDeploy` | switch | $false | **Required for production** — staging slot swap |
-| `-StopFirst` | switch | $false | Direct deploy with downtime and no overlap: stop, deploy, check the files, start. For a build that must not run beside the previous one. Refused with `-UseSlotDeploy` and while another slot is not stopped; a failure leaves the app stopped |
-| `-StopWaitSeconds` | int | 30 | With `-StopFirst`: wait after the stop, so the old process has ended |
+| `-StopFirst` | switch | $false | Direct deploy with downtime and no overlap: stop, prove from the platform's container logs that the old version has ended, deploy, check the files, start. For a build that must not run beside the previous one. Refused with `-UseSlotDeploy`, while another slot is not stopped, and while the app's file service (`<app>.scm.azurewebsites.net`) does not answer; a failure leaves the app stopped |
+| `-StopWaitSeconds` | int | 30 | With `-StopFirst`: wait after the stop before the logs are asked; they are asked again for up to 3 minutes |
 | `-SkipBuild` | switch | $false | Skip dotnet publish, use existing artifacts |
 | `-RollbackOnFailure` | bool | $true | Auto-rollback if post-swap health fails |
 | `-MaxHealthCheckRetries` | int | 12 | Retry count for health checks |
 | `-HealthCheckIntervalSeconds` | int | 5 | Seconds between retries |
+
+The health check counts a `200` answer that is not `Healthy` (for example `Degraded`) as a failed try. A slot deploy can therefore roll back on `Degraded`; before, the script waited without end.
 
 **GATE**: BFF API health check must pass before proceeding to Dataverse deployment.
 

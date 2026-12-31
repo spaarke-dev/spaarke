@@ -43,14 +43,15 @@
     Direct deploy without any overlap of the old and the new version: stop the app, deploy while it is stopped, compare the
     files on the server with the local build, and only then start it. The app is down for the whole step.
     Refused together with -UseSlotDeploy, and refused while another slot of the app is not stopped (that slot would keep
-    another version running beside the new one).
+    another version running beside the new one) or while the platform's container logs cannot be read. Those logs prove that
+    the old process has ended: "Stopped" is only the state Azure was told to reach.
     When anything fails after the stop, the app STAYS STOPPED and the script says so; run the same command again after
     fixing the cause. There is no automatic recovery in this mode.
     With -Environment production it asks for confirmation first, like every direct production deploy.
 
 .PARAMETER StopWaitSeconds
-    With -StopFirst: seconds to wait after the app reads Stopped, so the old process has ended before files are replaced.
-    Must be longer than the app's WEBSITES_CONTAINER_STOP_TIME_LIMIT when that setting is used (the platform allows up to 120).
+    With -StopFirst: seconds to wait after the app reads Stopped, before the platform's logs are asked whether the old
+    process has ended. They are asked again for up to 3 minutes more.
     Default: 30
 
 .PARAMETER HealthCheckPath
@@ -247,6 +248,19 @@ function Get-WebAppState {
     return "$state".Trim()
 }
 
+function Get-InstanceCount {
+    # Instances the app runs on; 0 when it is stopped. Throws when that cannot be read.
+    $ErrorActionPreference = "Continue"
+    $state = Get-WebAppState
+    if ($state -eq 'Stopped') { return 0 }
+    if (-not $state) { throw "the state of '$AppServiceName' cannot be read" }
+    $json = az webapp list-instances --resource-group $ResourceGroupName --name $AppServiceName -o json 2>$null | Out-String
+    if ($LASTEXITCODE -ne 0 -or -not $json.Trim()) { throw "the instances of '$AppServiceName' cannot be read" }
+    $count = @($json | ConvertFrom-Json | ForEach-Object { $_ }).Count
+    if ($count -lt 1) { throw "'$AppServiceName' reads '$state' but shows no instance" }
+    return $count
+}
+
 function Get-FileMismatch {
     # The files of $Hashes (name -> SHA-256) whose copy on the server differs or cannot be read. Empty = every file matches.
     param([hashtable]$Hashes)
@@ -267,6 +281,76 @@ function Get-FileMismatch {
         }
     }
     return $bad
+}
+
+function Get-ContainerLogState {
+    # What the platform's own logs (/home/LogFiles/<date>_<machine>_docker.log) say about the app's containers.
+    # Starts and stops are paired per container and not judged by the last line: a restart ends the OLD container after the
+    # new one has started, so the log of a RUNNING app ends with "stopped" too.
+    # Throws when the logs cannot be read. These logs also hold the start command, so no line of them is ever returned or shown.
+    $token = az account get-access-token --resource https://management.azure.com --query accessToken -o tsv
+    if ($LASTEXITCODE -ne 0 -or -not $token) { throw "no access token for the container logs" }
+    $base = "https://$AppServiceName.scm.azurewebsites.net/api/vfs/LogFiles"
+    $tmp = New-TemporaryFile
+    $machines = @{}
+    try {
+        $names = @()
+        try {
+            Invoke-WebRequest -Uri "$base/" -Headers @{ Authorization = "Bearer $token" } -OutFile $tmp -UseBasicParsing | Out-Null
+            # The app's own containers only: not *_default_docker.log (the app's output) and not *_scm_docker.log (the file service).
+            $names = @(Get-Content $tmp -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { "$($_.name)" } |
+                Where-Object { $_ -match '^\d{4}_\d{2}_\d{2}_[^_]+_docker\.log$' } | Sort-Object)
+            foreach ($name in $names) {
+                $machine = $name.Split('_')[3]
+                if (-not $machines.ContainsKey($machine)) { $machines[$machine] = @{ Open = @{}; LastStop = ''; Ended = $false } }
+                $m = $machines[$machine]
+                Invoke-WebRequest -Uri "$base/$name" -Headers @{ Authorization = "Bearer $token" } -OutFile $tmp -UseBasicParsing | Out-Null
+                foreach ($line in (Get-Content $tmp)) {
+                    if ($line -match '^\S+ Starting container: (\S+?)\.?\s*$') { $m.Open[$Matches[1]] = $true }
+                    elseif ($line -match '^(\S+) Stopping container: (\S+?)\.?\s*$') { $m.Open.Remove($Matches[2]); $m.LastStop = $Matches[1]; $m.Ended = $false }
+                    elseif ($line -match '^\S+ Site: \S+ stopped\.\s*$') { $m.Ended = $true }
+                }
+            }
+        } catch {
+            throw "the container logs cannot be read ($($_.Exception.Message.Split([Environment]::NewLine)[0]))"
+        }
+    } finally {
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    }
+    return $machines
+}
+
+function Get-RunningContainerDoubt {
+    # Why the logs do NOT prove that every container of the app has ended, or $null when they do.
+    # $Before is the log state read before the stop and $Instances the number of instances then (0 = the app was stopped already).
+    param([hashtable]$Before, [int]$Instances)
+
+    try { $now = Get-ContainerLogState } catch { return $_.Exception.Message }
+    foreach ($machine in $now.Keys) {
+        if ($now[$machine].Open.Count -gt 0) { return "$($now[$machine].Open.Count) container(s) on $machine started and not ended" }
+        if ($now[$machine].LastStop -and -not $now[$machine].Ended) { return "the container on $machine is still ending" }
+    }
+    $ended = @($now.Keys | Where-Object { $now[$_].Ended })
+    if ($ended.Count -eq 0) { return "no log says that the app's container has ended" }
+    # A long-running app's start may have left the logs, so "nothing open" alone proves nothing: each instance must show a new end.
+    $new = @($ended | Where-Object { -not $Before.ContainsKey($_) -or $Before[$_].LastStop -ne $now[$_].LastStop })
+    if ($new.Count -lt $Instances) { return "$($new.Count) of $Instances instance(s) show the end of a container since the stop" }
+    return $null
+}
+
+function Wait-ContainersEnded {
+    param([hashtable]$Before, [int]$Instances)
+
+    for ($try = 1; $try -le 19; $try++) {
+        $doubt = Get-RunningContainerDoubt -Before $Before -Instances $Instances
+        if (-not $doubt) {
+            Write-Host "  The platform's logs say that every container of the app has ended" -ForegroundColor Green
+            return
+        }
+        Write-Host "  Not proven yet that the app has ended: $doubt" -ForegroundColor Gray
+        if ($try -lt 19) { Start-Sleep -Seconds 10 }
+    }
+    throw "the platform's logs do not prove that the app has ended: $doubt"
 }
 
 # The MCP App widgets the BFF embeds: ONE list, used by the build loop and by both embed checks below, so a new widget cannot be built
@@ -406,6 +490,53 @@ if ($zipSize -gt 100) {
     Write-Host "  This may indicate stale publish artifacts. Consider a clean build." -ForegroundColor Yellow
 }
 
+# Hashed locally and compared on the server by both direct deploys below.
+$criticalFiles = @(
+    'Sprk.Bff.Api.dll',
+    'Sprk.Bff.Api.exe',
+    'Sprk.Bff.Api.deps.json',
+    'Spaarke.Core.dll',
+    'Spaarke.Dataverse.dll',
+    'web.config'
+)
+
+# --- Pre-deploy: what -StopFirst refuses, before anything is changed ---
+if ($StopFirst) {
+    $localHashes = @{}
+    foreach ($f in $criticalFiles) {
+        $localPath = Join-Path $PublishPath $f
+        if (Test-Path $localPath) { $localHashes[$f] = (Get-FileHash -Algorithm SHA256 -Path $localPath).Hash }
+    }
+    if (-not $localHashes.ContainsKey('Sprk.Bff.Api.dll')) {
+        throw "'$PublishPath' holds no Sprk.Bff.Api.dll. Nothing was stopped or changed."
+    }
+
+    $ErrorActionPreference = "Continue"
+    $slotsJson = az webapp deployment slot list --resource-group $ResourceGroupName --name $AppServiceName -o json 2>$null | Out-String
+    $slotsExitCode = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($slotsExitCode -ne 0 -or -not $slotsJson.Trim()) {
+        throw "Could not read the slots of '$AppServiceName', so another running version cannot be ruled out. Nothing was stopped or changed."
+    }
+    $liveSlots = @($slotsJson | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.state -ne 'Stopped' } | ForEach-Object { $_.name })
+    if ($liveSlots.Count -gt 0) {
+        throw "Slot(s) not stopped on '$AppServiceName': $($liveSlots -join ', '). They would run another version beside the new one. Stop them first (az webapp stop -g $ResourceGroupName -n $AppServiceName --slot <slot>). Nothing was stopped or changed."
+    }
+
+    try {
+        $logs = Get-ContainerLogState
+        $running = Get-InstanceCount
+    } catch {
+        throw "$($_.Exception.Message), so the end of the old version could not be proven. Nothing was stopped or changed."
+    }
+    # A container that the logs show as started and never ended, on a machine that is gone, would fail the check after the stop.
+    $open = ($logs.Values | ForEach-Object { $_.Open.Count } | Measure-Object -Sum).Sum
+    if ($open -gt $running) {
+        throw "The platform's logs show $open running container(s) for $running instance(s) of '$AppServiceName'. Wait until a restart has finished, or find out why. Nothing was stopped or changed."
+    }
+    Write-Host "  Can be stopped first: package complete, no other slot runs, container logs readable ($running instance(s))" -ForegroundColor Green
+}
+
 # --- Pre-deploy: the SPE admin Spaarke-operator marker (unified-access-control-r2 task 165, owner round 49 item 1) ---
 # SpeAdmin__PlatformOperatorEnvironment=true lets the BFF's SPE admin routes that span the whole SharePoint Embedded
 # tenant or a whole container type (security alerts / secure score; container-type permissions / consumers / register)
@@ -484,15 +615,6 @@ foreach ($markerSlot in $markerSlots) {
 # --- Step 3: Deploy ---
 $stepNum++
 
-# Hashed locally and compared on the server by both direct deploys below.
-$criticalFiles = @(
-    'Sprk.Bff.Api.dll',
-    'Sprk.Bff.Api.exe',
-    'Sprk.Bff.Api.deps.json',
-    'Spaarke.Core.dll',
-    'Spaarke.Dataverse.dll',
-    'web.config'
-)
 
 if ($UseSlotDeploy) {
     # Deploy to staging slot
@@ -643,25 +765,11 @@ if ($UseSlotDeploy) {
     # BEFORE the stop; after the stop every failure leaves the app stopped, because a half-written folder must never start.
     Write-Host "[$stepNum/$totalSteps] Stop-first deploy to App Service..." -ForegroundColor Yellow
 
-    $localHashes = @{}
-    foreach ($f in $criticalFiles) {
-        $localPath = Join-Path $PublishPath $f
-        if (Test-Path $localPath) { $localHashes[$f] = (Get-FileHash -Algorithm SHA256 -Path $localPath).Hash }
-    }
-    if (-not $localHashes.ContainsKey('Sprk.Bff.Api.dll')) {
-        throw "'$PublishPath' holds no Sprk.Bff.Api.dll. Nothing was stopped or changed."
-    }
-
-    $ErrorActionPreference = "Continue"
-    $slotsJson = az webapp deployment slot list --resource-group $ResourceGroupName --name $AppServiceName -o json 2>$null | Out-String
-    $slotsExitCode = $LASTEXITCODE
-    $ErrorActionPreference = "Stop"
-    if ($slotsExitCode -ne 0 -or -not $slotsJson.Trim()) {
-        throw "Could not read the slots of '$AppServiceName', so another running version cannot be ruled out. Nothing was stopped or changed."
-    }
-    $liveSlots = @($slotsJson | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.state -ne 'Stopped' } | ForEach-Object { $_.name })
-    if ($liveSlots.Count -gt 0) {
-        throw "Slot(s) not stopped on '$AppServiceName': $($liveSlots -join ', '). They would run another version beside the new one. Stop them first (az webapp stop -g $ResourceGroupName -n $AppServiceName --slot <slot>). Nothing was stopped or changed."
+    try {
+        $before = Get-ContainerLogState
+        $instances = Get-InstanceCount
+    } catch {
+        throw "$($_.Exception.Message). Nothing was stopped."
     }
 
     $downSince = [System.Diagnostics.Stopwatch]::StartNew()
@@ -671,11 +779,13 @@ if ($UseSlotDeploy) {
         if ($LASTEXITCODE -ne 0) { throw "az webapp stop failed (exit $LASTEXITCODE)" }
         $state = Get-WebAppState
         if ($state -ne 'Stopped') { throw "the app reads '$state' after the stop, not 'Stopped'" }
-        Write-Host "  Stopped. Waiting $StopWaitSeconds s for the old process to end..." -ForegroundColor Gray
+        Write-Host "  Stopped. Waiting $StopWaitSeconds s, then asking the platform's logs whether the old process has ended..." -ForegroundColor Gray
         Start-Sleep -Seconds $StopWaitSeconds
+        Wait-ContainersEnded -Before $before -Instances $instances
 
         # --track-status false: with tracking on (the default for Linux) the command waits for a start that cannot come while
         # the app is stopped (same reason as Invoke-ProductionZipDeploy in scripts/provisioning/Deploy-ControlPlane.ps1).
+        # --restart false: the command restarts the app after a deploy by default, which would start files nobody has checked.
         $ErrorActionPreference = "Continue"
         $deployOutput = az webapp deploy `
             --resource-group $ResourceGroupName `
@@ -683,6 +793,7 @@ if ($UseSlotDeploy) {
             --src-path $ZipPath `
             --type zip `
             --track-status false `
+            --restart false `
             --async false 2>&1 | Out-String
         $deployExitCode = $LASTEXITCODE
         $ErrorActionPreference = "Stop"
@@ -695,6 +806,7 @@ if ($UseSlotDeploy) {
         # The app must still be stopped, or the new version may have started on files that nobody has checked.
         $state = Get-WebAppState
         if ($state -ne 'Stopped') { throw "the app reads '$state' after the deploy, not 'Stopped'" }
+        Wait-ContainersEnded -Before $before -Instances $instances
 
         $stepNum++
         Write-Host "[$stepNum/$totalSteps] Verifying the files on the server while the app is stopped..." -ForegroundColor Yellow

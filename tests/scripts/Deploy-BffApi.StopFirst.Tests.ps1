@@ -25,6 +25,30 @@ $global:State = if ($Fault -eq 'already-stopped') { 'Stopped' } else { 'Running'
 $global:Fault = $Fault
 $global:Publish = $Publish
 $global:Deployed = $false
+$global:Polls = 0
+# The platform's log of machine m1, as seen on dev: a restart ends the old container (aaa) AFTER the new one (bbb) has started,
+# so the log of the running app ends with "stopped". One line holds a start command that must never be shown.
+function global:Get-FakeLog([string]$Name) {
+    $f = $global:Fault
+    if ($Name -like '*_m2_*') {
+        '2026-01-02T01:00:00.0Z Starting container: mm2_app.'
+        if ($f -ne 'second-machine-runs' -and $global:State -eq 'Stopped') { '2026-01-02T09:00:00.0Z Stopping container: mm2_app.'; '2026-01-02T09:00:05.0Z Site: app stopped.' }
+        return
+    }
+    if ($Name -like '2026_01_01*') { '2026-01-01T01:00:00.0Z Starting container: aaa_app.'; return }
+    '2026-01-02T01:00:00.0Z docker run -e KEY=SECRET-VALUE app'
+    if ($f -notlike 'old-start-gone*') { '2026-01-02T01:00:01.0Z Starting container: bbb_app.' }
+    if ($f -eq 'stale-container') { '2026-01-02T01:00:01.0Z Starting container: zzz_app.' }
+    '2026-01-02T01:00:20.0Z Stopping container: aaa_app.'
+    '2026-01-02T01:00:25.0Z Container is terminated. Total time elapsed: 5191 ms.'
+    '2026-01-02T01:00:26.0Z Site: app stopped.'
+    if ($global:State -ne 'Stopped' -or $f -in 'never-ends', 'old-start-gone-no-end') { return }
+    if ($f -eq 'ends-late' -and $global:Polls -lt 4) { return }
+    '2026-01-02T09:00:00.0Z Stopping container: bbb_app.'
+    if ($f -eq 'still-ending') { return }
+    '2026-01-02T09:00:05.0Z Site: app stopped.'
+    if ($f -eq 'starts-again' -or ($f -eq 'deploy-starts-container' -and $global:Deployed)) { '2026-01-02T09:01:00.0Z Starting container: ccc_app.' }
+}
 function global:az {
     $global:LASTEXITCODE = 0
     $line = $args -join ' '
@@ -40,12 +64,13 @@ function global:az {
         }
         '^webapp stop' { if ($global:Fault -eq 'stop-fails') { $global:LASTEXITCODE = 1 } elseif ($global:Fault -ne 'stop-ignored') { $global:State = 'Stopped' } }
         '^webapp start' { if ($global:Fault -eq 'start-fails') { $global:LASTEXITCODE = 1 } else { $global:State = 'Running' } }
-        '^webapp show' { if ($global:Fault -eq 'state-unread') { $global:LASTEXITCODE = 3 } else { $global:State } }
+        '^webapp list-instances' { switch ($global:Fault) { 'instances-unread' { $global:LASTEXITCODE = 1 } 'second-machine' { '[{"name":"1"},{"name":"2"}]' } 'second-machine-runs' { '[{"name":"1"},{"name":"2"}]' } default { '[{"name":"1"}]' } } }
+        '^webapp show' { if ($global:Fault -eq 'state-unread' -or ($global:Fault -eq 'state-unread-later' -and $global:State -eq 'Stopped')) { $global:LASTEXITCODE = 3 } else { $global:State } }
         '^webapp deploy ' {
             if ($global:Fault -eq 'deploy-fails') { $global:LASTEXITCODE = 1; 'boom' } else { $global:Deployed = $true }
             if ($global:Fault -eq 'deploy-starts') { $global:State = 'Running' }
         }
-        '^account get-access-token' { if ($global:Fault -eq 'no-token') { $global:LASTEXITCODE = 1 } else { 'token' } }
+        '^account get-access-token' { if ($global:Fault -eq 'no-token' -or ($global:Fault -eq 'no-token-later' -and $global:Deployed)) { $global:LASTEXITCODE = 1 } else { 'token' } }
         'appsettings list' { '[]' }
     }
 }
@@ -54,6 +79,18 @@ function global:Start-Sleep { param([int]$Seconds) Write-Host "SLEEP $Seconds" }
 function global:Invoke-WebRequest {
     param($Uri, $Headers, $OutFile, [switch]$UseBasicParsing, $Method, $InFile, $ContentType)
     if ($Method -eq 'Post') { Write-Host "KUDU-DEPLOY[$global:State]"; $global:Deployed = $true; return }
+    if ("$Uri" -like '*/api/vfs/LogFiles/*') {
+        $name = "$Uri".Split('/')[-1]
+        if ($global:Fault -eq 'logs-unread' -or ($global:Fault -eq 'logs-unread-later' -and $global:State -eq 'Stopped')) { throw '503' }
+        if ($name) { Set-Content $OutFile @(Get-FakeLog $name); return }
+        Write-Host "LOGS[$global:State]"
+        if ($global:State -eq 'Stopped') { $global:Polls++ }
+        $files = @('2026_01_01_m1_docker.log', '2026_01_02_m1_docker.log', '2026_01_02_m1_default_docker.log', '2026_01_02_m1_default_scm_docker.log', 'kudu')
+        if ($global:Fault -like 'second-machine*') { $files += '2026_01_02_m2_docker.log' }
+        if ($global:Fault -eq 'no-logs') { $files = @('kudu') }
+        Set-Content $OutFile (ConvertTo-Json @($files | ForEach-Object { @{ name = $_ } }))
+        return
+    }
     $name = "$Uri".Split('/')[-1]
     Write-Host "FETCH[$global:State] $name"
     if ($global:Fault -eq 'fetch-fails') { throw 'no answer' }
@@ -70,6 +107,7 @@ exit $LASTEXITCODE
         $env:STOPFIRST_TEST_ARGS = $Arguments
         $out = & pwsh -NoProfile -NonInteractive -File $script:Harness -Script $script:Copy `
             -Publish (Join-Path $script:Root 'deploy/api-publish') -Fault $Fault 2>&1
+        ($out -join "`n") | Should -Not -Match 'SECRET-VALUE'
         [pscustomobject]@{ Code = $LASTEXITCODE; Output = (($out | ForEach-Object { "$_" }) -join "`n") }
     }
     $script:Stop = 'AZ\[\w+\]> webapp stop'
@@ -81,13 +119,13 @@ Describe 'Deploy-BffApi -StopFirst' {
     It 'stops, waits, deploys and checks while stopped, then starts and asks for health' {
         $r = Invoke-Deploy '-StopFirst'
         $r.Code | Should -Be 0 -Because $r.Output
-        $r.Output | Should -Match '(?s)AZ\[Running\]> webapp stop.*SLEEP 30.*AZ\[Stopped\]> webapp deploy .*--track-status false.*FETCH\[Stopped\] .*AZ\[Stopped\]> webapp start.*HEALTH\[Running\]'
+        $r.Output | Should -Match '(?s)LOGS\[Running\].*AZ\[Running\]> webapp stop.*SLEEP 30.*LOGS\[Stopped\].*AZ\[Stopped\]> webapp deploy .*--track-status false --restart false.*LOGS\[Stopped\].*FETCH\[Stopped\] .*AZ\[Stopped\]> webapp start.*HEALTH\[Running\]'
         $r.Output | Should -Not -Match 'FETCH\[Running\]'
         [regex]::Matches($r.Output, $script:Start).Count | Should -Be 1
         [regex]::Matches($r.Output, 'FETCH').Count | Should -Be 3
         $r.Output | Should -Match 'Down for \d+ s'
     }
-    It 'accepts <Fault>' -ForEach @(@{ Fault = 'already-stopped' }, @{ Fault = 'slot-stopped' }) {
+    It 'accepts <Fault>' -ForEach @(@{ Fault = 'already-stopped' }, @{ Fault = 'slot-stopped' }, @{ Fault = 'second-machine' }, @{ Fault = 'old-start-gone' }, @{ Fault = 'ends-late' }) {
         (Invoke-Deploy '-StopFirst' $Fault).Code | Should -Be 0
     }
     It 'takes the wait from -StopWaitSeconds' {
@@ -108,6 +146,11 @@ Describe 'Deploy-BffApi -StopFirst' {
     It 'refuses before it stops anything: <Why>' -ForEach @(
         @{ Why = 'another slot runs'; Arguments = '-StopFirst'; Fault = 'slot-running'; Message = 'not stopped on .*: staging\.' }
         @{ Why = 'the slots cannot be read'; Arguments = '-StopFirst'; Fault = 'slot-unread'; Message = 'Could not read the slots' }
+        @{ Why = 'the container logs cannot be read'; Arguments = '-StopFirst'; Fault = 'logs-unread'; Message = 'logs cannot be read \(503\)' }
+        @{ Why = 'there is no access token'; Arguments = '-StopFirst'; Fault = 'no-token'; Message = 'no access token' }
+        @{ Why = 'the state cannot be read'; Arguments = '-StopFirst'; Fault = 'state-unread'; Message = 'the state of .* cannot be read' }
+        @{ Why = 'the instances cannot be read'; Arguments = '-StopFirst'; Fault = 'instances-unread'; Message = 'instances of .* cannot be read' }
+        @{ Why = 'the logs show more containers than instances'; Arguments = '-StopFirst'; Fault = 'stale-container'; Message = '2 running container\(s\) for 1 instance' }
         @{ Why = 'the package has no API'; Arguments = '-StopFirst -PublishPath EMPTY'; Fault = 'none'; Message = 'holds no Sprk.Bff.Api.dll' }
         @{ Why = 'a slot deploy is asked for too'; Arguments = '-StopFirst -UseSlotDeploy'; Fault = 'none'; Message = 'exclude each other' }
     ) {
@@ -116,10 +159,39 @@ Describe 'Deploy-BffApi -StopFirst' {
         ($r.Output -replace '\s+', ' ') | Should -Match $Message
         $r.Output | Should -Not -Match $script:Stop
         $r.Output | Should -Not -Match $script:Deploy
+        $r.Output | Should -Not -Match 'appsettings'   # nothing at all was changed, the operator marker included
+    }
+
+    It 'does not deploy, and leaves the app stopped, when the logs do not prove its end: <Fault>' -ForEach @(
+        @{ Fault = 'never-ends' }, @{ Fault = 'still-ending' }, @{ Fault = 'starts-again' }, @{ Fault = 'second-machine-runs' }
+        @{ Fault = 'old-start-gone-no-end' }, @{ Fault = 'logs-unread-later' }
+    ) {
+        $r = Invoke-Deploy '-StopFirst' $Fault
+        $r.Code | Should -Be 1
+        $r.Output | Should -Match 'do not prove that the app has ended'
+        $r.Output | Should -Match 'is STOPPED and was left that way'
+        [regex]::Matches($r.Output, 'SLEEP 10').Count | Should -Be 18   # asked again for 3 minutes
+        $r.Output | Should -Not -Match $script:Deploy
+        $r.Output | Should -Not -Match $script:Start
+    }
+    It 'does not start the app when a container came up during the deploy' {
+        $r = Invoke-Deploy '-StopFirst' 'deploy-starts-container'
+        $r.Code | Should -Be 1
+        $r.Output | Should -Match $script:Deploy
+        $r.Output | Should -Match 'do not prove that the app has ended'
+        $r.Output | Should -Not -Match 'FETCH'
+        $r.Output | Should -Not -Match $script:Start
+    }
+    It 'does not deploy when there are no container logs at all' {
+        # Running app: no log yet is no reason to refuse before the stop, but it is no proof after it either.
+        $r = Invoke-Deploy '-StopFirst' 'no-logs'
+        $r.Code | Should -Be 1
+        $r.Output | Should -Match 'no log says that the app.s container has ended'
+        $r.Output | Should -Not -Match $script:Deploy
     }
 
     It 'leaves the app stopped and says so: <Fault>' -ForEach @(
-        @{ Fault = 'deploy-fails' }, @{ Fault = 'old-file' }, @{ Fault = 'fetch-fails' }, @{ Fault = 'no-token' }
+        @{ Fault = 'deploy-fails' }, @{ Fault = 'old-file' }, @{ Fault = 'fetch-fails' }, @{ Fault = 'no-token-later' }
     ) {
         $r = Invoke-Deploy '-StopFirst' $Fault
         $r.Code | Should -Be 1
@@ -128,7 +200,7 @@ Describe 'Deploy-BffApi -StopFirst' {
         $r.Output | Should -Not -Match 'KUDU-DEPLOY'
     }
     It 'does not deploy when the app does not read Stopped, and does not claim that it is: <Fault>' -ForEach @(
-        @{ Fault = 'stop-fails' }, @{ Fault = 'stop-ignored' }, @{ Fault = 'state-unread' }
+        @{ Fault = 'stop-fails' }, @{ Fault = 'stop-ignored' }, @{ Fault = 'state-unread-later' }
     ) {
         $r = Invoke-Deploy '-StopFirst' $Fault
         $r.Code | Should -Be 1
@@ -160,7 +232,8 @@ Describe 'Deploy-BffApi without -StopFirst is unchanged' {
         $r = Invoke-Deploy ''
         $r.Code | Should -Be 0 -Because $r.Output
         $r.Output | Should -Match 'AZ\[Running\]> webapp deploy '
-        $r.Output | Should -Not -Match '--track-status'
+        $r.Output | Should -Not -Match '--track-status|--restart'
+        $r.Output | Should -Not -Match 'LOGS'
         $r.Output | Should -Not -Match $script:Stop
         $r.Output | Should -Not -Match 'slot list'
     }
