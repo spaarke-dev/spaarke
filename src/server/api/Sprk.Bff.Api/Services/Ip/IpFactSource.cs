@@ -320,7 +320,7 @@ internal sealed class IpFactSource : IIpFactSource
         var rights = new Dictionary<Guid, IpFactRight> { [subject.Id] = subject };
         IpFactRight? parent = null;
         var nextParent = subject.ParentId;
-        for (var depth = 0; depth < 25 && nextParent is { } pid && !rights.ContainsKey(pid); depth++)
+        for (var read = 0; IpFactAssembly.NextAncestor(rights, nextParent, read) is { } pid; read++)
         {
             if (!await MayShowIdAsync(pid).ConfigureAwait(false))
                 break; // the chain ends where the person cannot read: nothing of it, and nothing above it, is shown
@@ -341,22 +341,19 @@ internal sealed class IpFactSource : IIpFactSource
         var children = childRows.Select(IpFactRows.RightOf).ToList();
 
         // Links: from the subject or its parent (the parent's own priority claims), and into the subject.
-        var linkOwners = new List<Guid> { subject.Id };
-        if (parent is not null)
-            linkOwners.Add(parent.Id);
+        var owners = IpFactAssembly.Owners(subject, parent);
         var linkRows = await WhereAsync(IpFactRows.LinkTable, IpFactRows.LinkColumns,
             q =>
             {
                 var either = new FilterExpression(LogicalOperator.Or);
-                either.AddCondition("sprk_fromrightid", ConditionOperator.In, linkOwners.Cast<object>().ToArray());
+                either.AddCondition("sprk_fromrightid", ConditionOperator.In, owners.Cast<object>().ToArray());
                 either.AddCondition("sprk_torightid", ConditionOperator.Equal, rightId);
                 q.Criteria.AddFilter(either);
             }, ct).ConfigureAwait(false);
         var links = linkRows.Select(IpFactRows.LinkOf).ToList();
 
         // The other ends of the links: those this reader may read.
-        var needed = links.SelectMany(l => new[] { l.FromRightId, l.ToRightId }).OfType<Guid>().Where(i => !rights.ContainsKey(i)).Distinct().ToList();
-        foreach (var row in await ReadableRowsAsync(needed).ConfigureAwait(false))
+        foreach (var row in await ReadableRowsAsync(IpFactAssembly.OtherEnds(links, rights)).ConfigureAwait(false))
             rights[row.Id] = IpFactRows.RightOf(row);
 
         // A user sees a link only when the right at its other end was read for them (each end asked once, whatever its family).
@@ -364,18 +361,17 @@ internal sealed class IpFactSource : IIpFactSource
             links = links.Where(l => IsVisible(subject, l, rights)).ToList();
 
         // Reference rows.
-        var allRights = rights.Values.Concat(children).ToList();
-        var filingTypes = await FilingTypesAsync(allRights.Select(r => r.FilingTypeId), ct).ConfigureAwait(false);
+        var references = IpFactAssembly.ReferencesOf(rights.Values, children, links);
+        var filingTypes = await FilingTypesAsync(references.FilingTypes, ct).ConfigureAwait(false);
         var filingDateParents = await FilingDateParentsAsync(rights, filingTypes, MayShowIdAsync, ct).ConfigureAwait(false);
-        var officeIds = allRights.Select(r => r.OfficeId).Concat(links.Select(l => l.OutsideOfficeId));
-        var offices = (await ByIdsAsync(IpFactRows.OfficeTable, IpFactRows.OfficeIdColumn, IpFactRows.OfficeColumns, officeIds, ct).ConfigureAwait(false))
+        var offices = (await ByIdsAsync(IpFactRows.OfficeTable, IpFactRows.OfficeIdColumn, IpFactRows.OfficeColumns, references.Offices, ct).ConfigureAwait(false))
             .Select(IpFactRows.OfficeOf).ToDictionary(r => r.Id);
-        var stages = (await ByIdsAsync(IpFactRows.StageTable, IpFactRows.StageIdColumn, IpFactRows.StageColumns, allRights.Select(r => r.StageId), ct).ConfigureAwait(false))
+        var stages = (await ByIdsAsync(IpFactRows.StageTable, IpFactRows.StageIdColumn, IpFactRows.StageColumns, references.Stages, ct).ConfigureAwait(false))
             .Select(IpFactRows.StageOf).ToDictionary(r => r.Id);
         var closedReasons = (await ByIdsAsync(IpFactRows.ClosedReasonTable, IpFactRows.ClosedReasonIdColumn, IpFactRows.ClosedReasonColumns,
-            allRights.Select(r => r.ClosedReasonId), ct).ConfigureAwait(false))
+            references.ClosedReasons, ct).ConfigureAwait(false))
             .Select(IpFactRows.ClosedReasonOf).ToDictionary(r => r.Id);
-        var linkTypes = (await ByIdsAsync(IpFactRows.LinkTypeTable, IpFactRows.LinkTypeIdColumn, IpFactRows.LinkTypeColumns, links.Select(l => l.LinkTypeId), ct).ConfigureAwait(false))
+        var linkTypes = (await ByIdsAsync(IpFactRows.LinkTypeTable, IpFactRows.LinkTypeIdColumn, IpFactRows.LinkTypeColumns, references.LinkTypes, ct).ConfigureAwait(false))
             .Select(IpFactRows.LinkTypeOf).ToDictionary(r => r.Id);
 
         // The family, the type-specific rows, the renewal rows and the party rows.
@@ -391,12 +387,8 @@ internal sealed class IpFactSource : IIpFactSource
             q => q.Criteria.AddCondition("sprk_rightid", ConditionOperator.Equal, rightId), ct).ConfigureAwait(false))
             .Select(IpFactRows.DesignItemOf).ToList();
 
-        var renewalOwners = new List<Guid> { subject.Id };
-        if (parent is not null)
-            renewalOwners.Add(parent.Id);
-
-        // The rights of these whose history is judged. For a person: those with Read on all of it (class remarks), the table asked before a row is read.
-        var judged = reader is not null && !await reader.Renewals.Table.GetAsync(ct).ConfigureAwait(false) ? [] : renewalOwners;
+        // The rights of the owners whose history is judged. For a person: those with Read on all of it (class remarks), the table asked before a row is read.
+        var judged = reader is not null && !await reader.Renewals.Table.GetAsync(ct).ConfigureAwait(false) ? [] : owners;
 
         // The judgement W3 enforces (IpRenewalHistory), over the same rows and columns. An unknown application identity or creator fails the
         // read: it is no answer about the history.
@@ -430,9 +422,7 @@ internal sealed class IpFactSource : IIpFactSource
             throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.", new IpReinstatementUnreadException());
 
         // A right without an answer here has a history the person may not read in full.
-        var histories = renewalOwners.ToDictionary(r => r, r => reinstatements.ContainsKey(r)
-            ? IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod)
-            : IpRenewalHistory.Withheld<IpFactRenewal>());
+        var histories = IpFactAssembly.JudgeHistories(owners, renewals, applicationIdentity, creators, reinstatements);
         foreach (var (owner, history) in histories)
         {
             if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)
@@ -443,8 +433,6 @@ internal sealed class IpFactSource : IIpFactSource
         var nextRenewalUnavailable = reader is not null
             && (histories[subject.Id] is not IpRenewalJudgedHistory<IpFactRenewal>.Readable || !await reader.NextRenewalDate.GetAsync(ct).ConfigureAwait(false));
 
-        IReadOnlyList<IpOwnership.OwnershipRow> familyOwners = [];
-        IReadOnlyList<IpOwnership.OwnershipRow> rightOwners = [];
         var ownershipRows = await WhereAsync(IpFactRows.OwnershipTable, IpFactRows.OwnershipColumns, q =>
         {
             var either = new FilterExpression(LogicalOperator.Or);
@@ -454,34 +442,15 @@ internal sealed class IpFactSource : IIpFactSource
             q.Criteria.AddFilter(either);
         }, ct).ConfigureAwait(false);
         var ownership = ownershipRows.Select(IpFactRows.OwnershipOf).ToList();
-        rightOwners = ownership.Where(o => o.RightId == rightId).ToList();
-        familyOwners = ownership.Where(o => o.RightId is null && o.FamilyId is not null && o.FamilyId == subject.FamilyId).ToList();
 
         var linksPending = await LinksPendingAsync(subject, ct).ConfigureAwait(false);
 
-        var world = new IpFactWorld
-        {
-            Subject = subject,
-            ReadAsApplication = userSystemUserId is null,
-            Rights = rights,
-            FilingDateParents = filingDateParents,
-            Children = children,
-            Families = families,
-            FilingTypes = filingTypes,
-            Offices = offices,
-            Stages = stages,
-            ClosedReasons = closedReasons,
-            LinkTypes = linkTypes,
-            Links = links,
-            Classes = classes,
-            DesignItems = designItems,
-            RenewalHistories = histories,
-            NextRenewalUnavailable = nextRenewalUnavailable,
-            Reinstatements = renewalOwners.ToDictionary(r => r, r => reinstatements.GetValueOrDefault(r) ?? new IpLastingReinstatement.None()),
-            FamilyOwnership = familyOwners,
-            RightOwnership = rightOwners,
-            LinksPending = linksPending,
-        };
+        var world = IpFactAssembly.World(
+            subject,
+            readAsApplication: userSystemUserId is null,
+            rights, children, filingDateParents, families, filingTypes, offices, stages, closedReasons, linkTypes, links, classes, designItems, histories,
+            nextRenewalUnavailable,
+            reinstatements, ownership, linksPending);
 
         _logger.LogInformation(
             "IP facts read | RightId: {RightId} | Caller: {CallerKind} | Links: {Links} | Classes: {Classes} | DesignItems: {DesignItems} | LinksPending: {LinksPending}",
@@ -528,10 +497,10 @@ internal sealed class IpFactSource : IIpFactSource
     /// </summary>
     private async Task<bool> LinksPendingAsync(IpFactRight subject, CancellationToken ct)
     {
-        if (!Guid.TryParse(subject.FilingBatchId, out var runId) || runId == Guid.Empty)
+        if (IpFactAssembly.WizardRunIdOf(subject) is not { } runId)
             return false;
         var run = await _runs.FindAsync(runId, ct).ConfigureAwait(false);
-        return run is not null && run.FamilyId == subject.FamilyId && run.Status != IpWizardRunStatus.Completed;
+        return run is not null && IpFactAssembly.LinksPending(subject, run.FamilyId, run.Status == IpWizardRunStatus.Completed);
     }
 
     /// <summary>
@@ -556,10 +525,7 @@ internal sealed class IpFactSource : IIpFactSource
         Dictionary<Guid, IpFactRight> rights, Dictionary<Guid, IpFactFilingType> filingTypes, Func<Guid, Task<bool>> mayShow, CancellationToken ct)
     {
         var ids = new List<Guid>();
-        foreach (var id in rights.Values
-                     .Where(r => r.FilingDate is not null && r.FilingTypeId is { } typeId
-                                 && IpInternationalFilingDate.OriginOf(filingTypes.GetValueOrDefault(typeId)?.Route) != IpFilingDateOrigin.Own)
-                     .Select(r => r.ParentId).OfType<Guid>().Where(id => !rights.ContainsKey(id)).Distinct().ToList())
+        foreach (var id in IpFactAssembly.FilingDateParentIds(rights, filingTypes))
         {
             if (await mayShow(id).ConfigureAwait(false))
                 ids.Add(id);
@@ -569,12 +535,11 @@ internal sealed class IpFactSource : IIpFactSource
             return IpFactFilingDateParents.None;
         var parents = (await ByIdsAsync(RightTable, RightIdColumn, IpFactRows.FilingDateParentColumns, ids, ct).ConfigureAwait(false))
             .Select(IpFactRows.RightOf).ToDictionary(r => r.Id);
-        var types = await FilingTypesAsync(
-            parents.Values.Select(r => r.FilingTypeId).Where(t => t is { } id && !filingTypes.ContainsKey(id)), ct).ConfigureAwait(false);
+        var types = await FilingTypesAsync(IpFactAssembly.MissingFilingTypes(parents.Values, filingTypes), ct).ConfigureAwait(false);
         return new IpFactFilingDateParents(parents, types);
     }
 
-    private async Task<Dictionary<Guid, IpFactFilingType>> FilingTypesAsync(IEnumerable<Guid?> ids, CancellationToken ct) =>
+    private async Task<Dictionary<Guid, IpFactFilingType>> FilingTypesAsync(IEnumerable<Guid> ids, CancellationToken ct) =>
         (await ByIdsAsync(IpFactRows.FilingTypeTable, IpFactRows.FilingTypeIdColumn, IpFactRows.FilingTypeColumns, ids, ct).ConfigureAwait(false))
         .Select(IpFactRows.FilingTypeOf).ToDictionary(r => r.Id);
 
@@ -596,10 +561,6 @@ internal sealed class IpFactSource : IIpFactSource
 
         return rows.FirstOrDefault() ?? throw new IpFamilyUnreadException();
     }
-
-    private async Task<List<Entity>> ByIdsAsync(
-        string table, string idColumn, IReadOnlyList<string> columns, IEnumerable<Guid?> ids, CancellationToken ct) =>
-        await ByIdsAsync(table, idColumn, columns, ids.OfType<Guid>(), ct).ConfigureAwait(false);
 
     private async Task<List<Entity>> ByIdsAsync(
         string table, string idColumn, IReadOnlyList<string> columns, IEnumerable<Guid> ids, CancellationToken ct)
