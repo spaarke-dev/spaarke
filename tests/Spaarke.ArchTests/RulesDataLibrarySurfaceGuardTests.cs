@@ -130,7 +130,6 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["Logger: an information, a warning or an error without an exception"] =
         [
             "Microsoft.Extensions.Logging.LoggerExtensions::LogError(ILogger, String, Object[])",
-            "Microsoft.Extensions.Logging.LoggerExtensions::LogInformation(ILogger, String, Object[])",
             "Microsoft.Extensions.Logging.LoggerExtensions::LogWarning(ILogger, String, Object[])",
         ],
         ["NodaTime: a moment as a date"] = ["NodaTime.Instant::ToDateTimeUtc()"],

@@ -64,6 +64,7 @@ public class IpFilingDateWriterGuardTests
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ParseChange"] = (true, "Reads the request body into the named dates; ApplyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Dataverse.CallerWriteAuthorization::.cctor"] = (false, "The secured columns a person may still name on a new right; the create's own rule decides the date."),
         ["Sprk.Bff.Api.Services.Ip.IpFactSource::ReadCoreAsync"] = (true, "Reads the right and its related rights with the library's list of columns; it sets only its own in-memory maps by id, and writes no row."),
+        ["Spaarke.Rules.Data.IpFactPageReader::ReadRightsAsync"] = (true, "Reads a page of rights and the parents of their filing dates with the library's lists of columns; it sets only its own in-memory maps by id, and writes no row."),
         ["Sprk.Bff.Api.Services.Ip.IpFactsChangedJob::TakersBelowAsync"] = (false,
             "Looks for the rights below that still need the date, or the move of an Action that runs from it; IpPctFilingDateCorrection.CopyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::.cctor"] = (false, "The closed set of columns of the application's write (IpKeyFieldApplicationWriteGuardTests); ApplyAsync decides and writes."),
