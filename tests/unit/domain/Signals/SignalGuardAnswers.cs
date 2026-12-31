@@ -60,6 +60,14 @@ internal sealed class SignalGuardAnswers
     /// <summary>How the connection holds Read on the batch table; null: not at all.</summary>
     public (PrivilegeDepth Depth, bool IsFiltered)? BatchReadHeld { get; set; } = (PrivilegeDepth.Global, false);
 
+    /// <summary>The types of other columns the metadata states, by table and column; null: the metadata does not say.</summary>
+    public Dictionary<(string Table, string Column), string?> ColumnTypes { get; } = new()
+    {
+        [("sprk_matter", "sprk_matterstatus")] = "Picklist",
+        [("sprk_matter", "sprk_mattertype")] = "Lookup",
+        [("sprk_event", "statuscode")] = "Status",
+    };
+
     public HashSet<string> WithoutBatchColumn { get; } = new(StringComparer.Ordinal);
 
     public List<Entity> Batches { get; } = new();
@@ -184,6 +192,7 @@ internal sealed class SignalGuardAnswers
             return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(columns);
         }
 
+        foreach (var ((_, name), type) in ColumnTypes.Where(c => c.Key.Table == table)) columns[name] = new(name, type, true, false, null);
         columns[SignalGuardTerms.FlagColumn] = new(SignalGuardTerms.FlagColumn, "Boolean", true, !FlagNotSecured.Contains(table), null);
         if (!WithoutBatchColumn.Contains(table)) columns[SignalGuardTerms.BatchColumn] = new(SignalGuardTerms.BatchColumn, "Lookup", true, false, null);
         if (table == MigrationGuard.EventTable) columns[SignalGuardTerms.EventSourceColumn] = new(SignalGuardTerms.EventSourceColumn, "Picklist", true, false, null);
