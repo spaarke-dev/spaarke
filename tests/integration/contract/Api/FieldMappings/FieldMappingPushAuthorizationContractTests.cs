@@ -476,6 +476,7 @@ public partial class FieldMappingPushAuthorizationContractTests
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_renewalcheck")]
     [InlineData("sprk_notificationoutbox")]
     public async Task Push_ToATableOnlyItsWriterChanges_Is400_AndNothingIsAsked(string targetEntity)
     {

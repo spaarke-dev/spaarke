@@ -32,6 +32,7 @@ import {
 import { FormModal, type IWizardShellHandle } from '@spaarke/ui-components';
 import {
   CODE_ADJUSTMENT_ID_REUSED,
+  CODE_CHECK_UNAVAILABLE,
   decisionFailureMessage,
   isDecisionIncomplete,
   newAdjustmentId,
@@ -240,8 +241,10 @@ export function AdjustStep() {
       ruleId: sent.rule || null,
       ...noteMember(sent.note),
     });
+    // #5028: the server did not know who was asking, so this send did nothing: it locks nothing (a lock from an earlier send stays, below).
+    const notStarted = !r.ok && r.failure.status === 503 && r.failure.errorCode === CODE_CHECK_UNAVAILABLE;
     // The lock is wizard-level state, so it is kept even if this step was left while the send was out.
-    if (!r.ok && (r.failure.status === 503 || r.failure.status === 0)) lockForm();
+    if (!r.ok && !notStarted && (r.failure.status === 503 || r.failure.status === 0)) lockForm();
     // Review round 2: a SUCCESS is finished even when this step was left while the send was out. The re-read and the reset (or the lock) go
     // through the wizard's form state and the page-level locks, which outlive the step; otherwise the form would keep the saved add's id
     // unlocked and a second send of the same text would file a second adjustment.

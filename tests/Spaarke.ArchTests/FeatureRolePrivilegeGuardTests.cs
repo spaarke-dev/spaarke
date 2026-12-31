@@ -1906,6 +1906,7 @@ public class FeatureRolePrivilegeGuardTests
     private static readonly IReadOnlyDictionary<string, string> WriterOnlyTablesNotYetLive = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["sprk_docketreminder"] = "spaarke-rules-engine-r1: scripts/rules/Deploy-RulesReminderTable.ps1 creates it in task 700, with the owner's go.",
+        ["sprk_renewalcheck"] = "spaarke-rules-engine-r1 task 405l: scripts/rules/Deploy-RenewalCheckTable.ps1 creates it, with the owner's go.",
     };
 
     /// <summary>Writer-only tables in the solution whose owner team's Read is not declared. <paramref name="ownedByTeam"/>: the ones the restricted-content team owns.</summary>

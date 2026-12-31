@@ -331,7 +331,7 @@ public class RecordTableRulesTests
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
-                "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
+                "sprk_rulesimulation", "sprk_docketreminder", "sprk_renewalcheck", "sprk_notificationoutbox");
     }
 
     [Fact]
@@ -415,7 +415,7 @@ public class RecordTableRulesTests
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
-                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
+                "sprk_docketreminder", "sprk_renewalcheck", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
                 // task 063b: the renewal period.

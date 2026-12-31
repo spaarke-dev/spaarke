@@ -101,7 +101,8 @@ describe("auto-promote of a ready chip", () => {
     });
     expect(eventBatch.markEventFilePromotionFailed).toHaveBeenCalledWith("chip-1");
     expect(eventBatch.queueDocumentUploadedEvent).toHaveBeenCalledWith("chip-2", "doc-1");
-    expect(hook.result.current.promotedCount).toBe(1);
+    // The count is state: it can be rendered after the calls above.
+    await waitFor(() => expect(hook.result.current.promotedCount).toBe(1));
     expect(hook.result.current.isPromoting).toBe(false);
 
     // Another file is attached: only that one is sent.

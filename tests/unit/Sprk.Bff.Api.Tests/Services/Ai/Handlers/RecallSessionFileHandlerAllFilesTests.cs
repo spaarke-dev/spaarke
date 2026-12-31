@@ -247,6 +247,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
                 _index.Put("id-1", 1, "Another passage.");
                 break;
             case "the ranker did not score every passage":
+                AddPassages(1, DefaultSectionsTopK + 1);
                 _index.Unranked.Add("id-1");
                 break;
             case "no chunk ids and no results":
@@ -264,6 +265,61 @@ public sealed class RecallSessionFileHandlerAllFilesTests
             (FileStateNoMatch, null, false), (FileStateNotRead, reason, false));
         payload.AllFilesRead.Should().BeFalse();
         payload.Content.Should().NotContain("None").And.Contain("file-1.pdf (");
+    }
+
+    [Fact]
+    public async Task ShortFileThatWasNotRanked_IsHandedOverWhole_AndNoneIsNotSaid()
+    {
+        AddFiles(2);
+        AddPassages(1, DefaultSectionsTopK);
+        _index.Unranked.Add("id-1");
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeAnswerQuestion, Code)));
+
+        payload.Files!.Should().Equal(
+            new RecallFileState("id-0", "file-0.pdf", FileStateNoMatch, null, false),
+            new RecallFileState("id-1", "file-1.pdf", FileStateNotRanked, null, false));
+        payload.Citations.Select(c => (c.Section, c.Page)).Should().Equal(
+            Enumerable.Range(1, DefaultSectionsTopK).Select(page => ((string?)"file-1.pdf", page)));
+        payload.Content.Should().StartWith("Searched 2 of 2 files. Files with a matching passage: 0.")
+            .And.Contain("whole text is below; read it and decide for yourself whether they match: file-1.pdf.")
+            .And.Contain("=== File: file-1.pdf ===").And.NotContain("None");
+        payload.AllFilesRead.Should().BeTrue();
+        payload.TruncationReason.Should().BeNull();
+        _tracker.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ShortFileThatWasNotRanked_AndHasNoMatchForAQuote_IsNoMatch()
+    {
+        AddFiles(1);
+        _index.Unranked.Add("id-0");
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeQuote, Code)));
+
+        payload.Files!.Single().State.Should().Be(FileStateNoMatch);
+    }
+
+    [Theory]
+    [InlineData(20_000)] // never fits
+    [InlineData(9_000)] // fits alone, not next to the match
+    public async Task FileThatWasNotRanked_AndDoesNotFitWhole_IsNotRead_AndDoesNotPushAMatchOut(int passageLength)
+    {
+        AddFiles(2);
+        AddPassages(0, 2);
+        _index.Put("id-0", 0, new string('a', passageLength));
+        _index.Put("id-0", 1, new string('b', passageLength));
+        _index.Unranked.Add("id-0");
+        _index.Put("id-1", 0, Code + new string('c', 20_000));
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeAnswerQuestion, Code)));
+
+        payload.Files!.Select(f => (f.State, f.Reason)).Should().Equal(
+            (FileStateNotRead, NotReadNotRankedNoRoom), (FileStateFound, null));
+        payload.Citations.Should().ContainSingle().Which.Section.Should().Be("file-1.pdf");
+        payload.Content.Should().NotContain("whole text is below")
+            .And.Contain("read this file alone with scope 'full_text'");
+        payload.TruncationReason.Should().Be(TruncationReasonFilesNotRead);
     }
 
     /// <summary>The same states in a one-file recall are an empty result.</summary>
@@ -446,7 +502,9 @@ public sealed class RecallSessionFileHandlerAllFilesTests
 
         var payload = Payload(await RecallAsync(new { fileId = "id-0", purpose = PurposeAnswerQuestion, scope = ScopeFullText, query }));
 
-        _index.Calls.Should().ContainSingle().Which.Query.Should().Be("*");
+        var call = _index.Calls.Should().ContainSingle().Subject;
+        call.Query.Should().Be("*");
+        call.Options.OrderByChunkIndex.Should().BeTrue();
         payload.Citations.Select(c => c.Page).Should().Equal(1, 2, 3);
         payload.ScopeTruncated.Should().BeFalse();
     }

@@ -269,10 +269,8 @@ public class MatchConfirmationService(
     private async Task<Opened> OpenAsync(
         Guid batchId, bool isWhole, Guid person, ClaimsPrincipal? principal, string? bearerToken, CancellationToken ct)
     {
-        var caller = await CallerExternality.ClassifyCallerAsync(principal, callers, identities, ct).ConfigureAwait(false);
-        if (caller.IsExternal || caller.SystemUserId != person
-            || !await ImportBatchPeople.CallerMayReadAsync(probe, bearerToken, batchId, ct).ConfigureAwait(false)
-            || await batches.ReadAsync(batchId, [ImportBatchStore.CreatedByPersonColumn], ct).ConfigureAwait(false) is not { } batch)
+        if (await ImportBatchPeople.OpenForAsync(new(batches, probe, callers, identities), batchId, person, principal, bearerToken, ct)
+                .ConfigureAwait(false) is not { } batch)
         {
             logger.LogInformation("Import batch {BatchId}: its pairs are refused to {PersonId}, who is external or may not read it", batchId, person);
             return new Opened(MatchCallOutcome.NotFound);

@@ -1472,7 +1472,25 @@ public class FinanceEndpointsAuthorizationContractTests
                 return Task.FromException<Guid?>(ThrowOnEveryCall);
             }
 
-            return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) ? null : CallerSystemUserId);
+            return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || IdentityNotAnswered ? null : CallerSystemUserId);
+        }
+
+        /// <summary>#5028: Dataverse does not answer who the caller is (a throttle, a 5xx, a failed exchange). A null
+        /// <see cref="CallerSystemUserId"/> without it is a person with no Dataverse user.</summary>
+        public bool IdentityNotAnswered { get; set; }
+
+        public override Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
+        {
+            SystemUserIdCalls++;
+            if (ThrowOnEveryCall is not null)
+            {
+                return Task.FromException<CallerIdentityAnswer>(ThrowOnEveryCall);
+            }
+
+            return Task.FromResult(
+                string.IsNullOrEmpty(callerBearerToken) ? CallerIdentityAnswer.Nobody
+                : IdentityNotAnswered ? CallerIdentityAnswer.NotAnswered
+                : CallerSystemUserId is { } id ? CallerIdentityAnswer.Known(id) : CallerIdentityAnswer.Nobody);
         }
     }
 

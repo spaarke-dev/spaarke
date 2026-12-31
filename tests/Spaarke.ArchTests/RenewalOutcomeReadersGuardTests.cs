@@ -27,9 +27,12 @@ public sealed class RenewalOutcomeReadersGuardTests
 {
     private const string Fingerprint = "src/server/shared/Spaarke.Rules/Evaluation/Cycles/RenewalInputsFingerprint.cs";
     private const string Comparison = "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalComparison.cs";
+    private const string CheckRead = "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckRead.cs";
+    private const string CheckService = "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckService.cs";
     private const string RowReader = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs";
     private const string Intake = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs";
     private const string InputsReader = "src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RenewalInputsReader.cs";
+    private const string RenewalCheckColumns = "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckColumns.cs";
     private const string ClosureGroup = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/ClosureGroup.cs";
 
     private static readonly string[] EngineFolders = ["src/server/api/Sprk.Bff.Api/Services/Rules/", "src/server/shared/Spaarke.Rules/"];
@@ -47,6 +50,8 @@ public sealed class RenewalOutcomeReadersGuardTests
         (Comparison, "IsOpen(RenewalPeriodOutcome outcome)"),
         (Comparison, "IsNotPayable(RenewalPeriodOutcome outcome)"),
         (Comparison, "Against(RenewalPeriodOutcome outcome, List<RenewalTaskRow> work)"),
+        (CheckRead, "EndOf(RenewalPeriodOutcome outcome)"), // task 405l: how a period ended, for the lists about ended periods; RenewalCheckReaderCompletionsTests has its answer to each
+        (CheckService, "IsAbandoned(RenewalPeriodOutcome outcome)"), // task 405l: which outcomes ask for a closed record; RenewalCheckServiceTests has its answer to each
     ];
 
     /// <summary>The methods that answer from the stored number.</summary>
@@ -149,6 +154,15 @@ public sealed class RenewalOutcomeReadersGuardTests
     [InlineData("row[Column] = new OptionSetValue(1000000061);", false)]
     public void Control_AWrite(string code, bool fires) => Assert.Equal(fires, Writes(ClosureGroup, code).Count > 0);
 
+    [Fact(DisplayName = "405l control: the same number in the kinds of a renewal check row does not fire in its own file; it fires in another file, and any other use fires there")]
+    public void Control_ARenewalCheckRowKind()
+    {
+        Assert.Empty(Writes(RenewalCheckColumns, "IdentityAlert = 100000006,"));
+        Assert.Single(Writes(ClosureGroup, "IdentityAlert = 100000006,"));
+        Assert.Single(Writes(RenewalCheckColumns, "IdentityAlert = 100000006, row[Column] = new OptionSetValue(100000006);"));
+        Assert.Single(Writes(RenewalCheckColumns, "NotPaid = 100000006,"));
+    }
+
     // ── the scan ──
 
     private static string Code(string file) => SourceScan.CodeText(SourceScan.ReadLines(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar))));
@@ -198,6 +212,8 @@ public sealed class RenewalOutcomeReadersGuardTests
         var read = new Regex(@"==\s*IpFactCodes\.OutcomeNotPaid\b|\bIpFactCodes\.OutcomeNotPaid\s*(?==>|\bor\b)", RegexOptions.CultureInvariant);
         if (file == ClosureGroup) // the same number in the list of a Task's closing outcomes
             code = code.Replace("ContentCompletionOutcome.NotApplicable => 100000006", string.Empty, StringComparison.Ordinal);
+        if (file == RenewalCheckColumns) // the same number in the list of the kinds of a sprk_renewalcheck row
+            code = code.Replace("IdentityAlert = 100000006", string.Empty, StringComparison.Ordinal);
         code = read.Replace(code, m => new string(' ', m.Length));
         return Regex.Matches(code, @"\bOutcomeNotPaid\b|\b100_?000_?006\b|""NOT_PAID""", RegexOptions.CultureInvariant)
             .Select(m => file + ":" + SourceScan.LineOf(code, m.Index) + " has " + m.Value).ToList();

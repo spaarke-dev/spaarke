@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.Onboarding;
+
 namespace Sprk.Onboarding.Job.Stages;
 
 /// <summary>
@@ -74,7 +76,7 @@ public static class StageCodes
     public const string BatchTooLarge = "ONBOARDING_BATCH_TOO_LARGE";
 
     /// <summary>The validation report is written, and it blocks: it says why.</summary>
-    public const string ValidationBlocked = "ONBOARDING_VALIDATION_BLOCKED";
+    public const string ValidationBlocked = ImportBatchStageRuns.ValidationBlockedCode;
 
     /// <summary>In the report: the batch has no trigger policy request.</summary>
     public const string TriggerPolicyMissing = "ONBOARDING_TRIGGER_POLICY_MISSING";

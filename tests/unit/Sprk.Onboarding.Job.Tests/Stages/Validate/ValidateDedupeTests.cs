@@ -137,6 +137,54 @@ public class ValidateDedupeTests
         sample.Report()!.Value.Bytes.Should().Equal(report.Bytes);
     }
 
+    /// <summary>
+    /// The file is a report with a record in every list of the section about existing records, each with an id that ends in "ec" and a digit. The
+    /// BFF's tests hold what a person is shown to it: none of these ids. A new member of the report changes the file.
+    /// </summary>
+    [Fact]
+    public async Task Validate_AReportWithARecordInEveryList_IsTheOneThatShowingItIsTestedWith() // task 042 slice 4
+    {
+        const string Names = "PERSON_ID,LAST_NAME\n21,Ibis-Name\n22,Vole-Name\n23,IBIS NAME\n24,Gnu-Name\n25,Emu-Name\n26,Yak-Name\n27,Owl-Name\n28,Elk-Name\n";
+        var cases = Cases.Replace("Otter-Title-That-Is-Too-Long,2026-03-01,11,OPEN,23", "Otter-Title,2026-03-01,11,OPEN,24", StringComparison.Ordinal)
+            .Replace("SHUT,22", "SHUT,27", StringComparison.Ordinal);
+        using var sample = await MappedAsync(persons: Names, cases: cases);
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 100, IsValidForCreate: true));
+        Record(1, "22", "Newt-Name", StageFixture.BatchId);
+        Record(2, null, "gnu name", batch: null);
+        Record(3, null, "emu name", batch: null)[EventStateColumns.StateCode] = new OptionSetValue(1);
+        Record(4, "26", "Yak-Name", Guid.Parse("03400000-0000-4000-8000-0000000000b9"));
+        Record(5, "23", "Newt-Name", StageFixture.BatchId);
+        Record(6, null, "owl name", batch: null);
+        sample.Routes.People.Confirmed = question => question.RecordId == IdOf(6);
+
+        (await sample.ValidateAsync()).Should().Be(StageCodes.ValidationBlocked);
+
+        var (_, written, report) = sample.Report()!.Value;
+        if (Environment.GetEnvironmentVariable("SPRK_WRITE_GOLDEN") is { Length: > 0 } path)
+        {
+            await File.WriteAllBytesAsync(path, written);
+        }
+
+        var dedupe = report["sections"]!["dedupe"]!;
+        foreach (var list in new[] { "matched", "anotherBatch", "droppedWithRecord", "toConfirm", "confirmed" })
+        {
+            dedupe[list]!["entries"]!.AsArray().Should().Contain(entry => entry!["recordId"] != null, list);
+        }
+
+        dedupe["matched"]!["entries"]!.AsArray().Should().Contain(entry => (string?)entry!["action"] == "refused" && (string?)entry["state"] == "inactive");
+        System.Text.Encoding.UTF8.GetString(written).Should().Be(await File.ReadAllTextAsync(
+            Path.Combine(AppContext.BaseDirectory, "Stages", "Validate", "Fixtures", "validation-report-with-records.json")));
+
+        static Guid IdOf(int number) => Guid.Parse($"03400000-0000-4000-8000-000000000ec{number}");
+
+        Entity Record(int number, string? sourceId, string name, Guid? batch)
+        {
+            var record = AddRecord(sample, sourceId, name, batch);
+            record.Id = IdOf(number);
+            return record;
+        }
+    }
+
     [Fact]
     public async Task Validate_AFirmWhoseMainContactIsRefusedOrMissing_IsAcceptedWithoutIt() // D-ON-30
     {
@@ -173,6 +221,7 @@ public class ValidateDedupeTests
 
         SectionCodes(sample).Should().Contain("ONBOARDING_MATCH_UNCONFIRMED");
         var blocked = sample.PairsFile();
+        NotedReport(sample).Should().Be(sample.Report()!.Value.Hash, "task 042: a person may see the report that blocks");
         blocked.Pairs.Should().NotBeEmpty();
         sample.Job.SetStatus(ImportBatchStatus.Staged);
         sample.Routes.People.Confirmed = _ => true;
@@ -182,6 +231,37 @@ public class ValidateDedupeTests
         SectionCodes(sample).Should().NotContain("ONBOARDING_MATCH_UNCONFIRMED");
         sample.Report()!.Value.Json["forTheApprover"]![People]!["confirmedMatches"]!.GetValue<int>().Should().Be(blocked.Pairs.Count);
         sample.PairsFile().Should().BeEquivalentTo(blocked, "a confirmation changes nothing about the pairs");
+    }
+
+    private static string? NotedReport(ValidateSample sample) =>
+        sample.Job.Tables[OnboardingTables.Runs, sample.ValidateRun].GetAttributeValue<string>("sprk_result") is { } noted
+            ? (string?)JsonNode.Parse(noted)!["blockedReport"] : null;
+
+    [Fact]
+    public async Task Validate_WhenTheBlockedReportCannotBeNoted_TheRunEndsTheSame() // task 042
+    {
+        using var sample = await MappedAsync();
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 100, IsValidForCreate: true));
+        sample.Job.Tables.UpdateFault = (_, fields) =>
+            fields.TryGetValue("sprk_result", out var result) && ((string)result).Contains("blockedReport", StringComparison.Ordinal) ? new TimeoutException() : null;
+
+        (await sample.ValidateAsync()).Should().Be(StageCodes.ValidationBlocked);
+
+        NotedReport(sample).Should().BeNull();
+        sample.Report().Should().NotBeNull();
+        sample.PairsFile().Pairs.Should().NotBeEmpty();
+        sample.Job.Status.Should().Be(ImportBatchStatus.Staged);
+    }
+
+    [Fact]
+    public async Task Validate_AReportThatDoesNotBlock_IsNotNotedOnTheRun() // task 042: the batch itself names it
+    {
+        using var sample = await MappedAsync();
+        NameNoLookup(sample);
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        NotedReport(sample).Should().BeNull();
     }
 
     [Fact]

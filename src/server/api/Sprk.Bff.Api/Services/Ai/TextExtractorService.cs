@@ -671,16 +671,6 @@ public class TextExtractorService : ITextExtractor
     {
         using var msg = new Storage.Message(fileStream);
 
-        // Format all recipients
-        string? recipients = null;
-        if (msg.Recipients != null && msg.Recipients.Count > 0)
-        {
-            var recipientList = msg.Recipients
-                .Select(r => r.Email ?? r.DisplayName)
-                .Where(s => !string.IsNullOrEmpty(s));
-            recipients = string.Join(", ", recipientList);
-        }
-
         var body = msg.BodyText ?? StripHtml(msg.BodyHtml);
 
         // Extract attachments from MSG
@@ -717,8 +707,8 @@ public class TextExtractorService : ITextExtractor
         {
             Subject = msg.Subject,
             From = msg.Sender?.Email ?? msg.Sender?.DisplayName,
-            To = recipients,
-            Cc = null, // MsgReader Recipients includes all; To/CC not easily distinguishable
+            To = RecipientsOf(msg, RecipientType.To),
+            Cc = RecipientsOf(msg, RecipientType.Cc),
             Date = msg.SentOn?.DateTime, // MsgReader 6.x returns DateTimeOffset?
             Body = body,
             Attachments = attachments
@@ -728,6 +718,17 @@ public class TextExtractorService : ITextExtractor
             metadata.Subject, metadata.From, metadata.To, metadata.Cc, metadata.Date, body);
 
         return (text, metadata);
+    }
+
+    /// <summary>The recipients of one kind, as an .eml gives them in To and Cc; null when there are none.</summary>
+    private static string? RecipientsOf(Storage.Message msg, RecipientType type)
+    {
+        var addresses = (msg.Recipients ?? [])
+            .Where(r => r.Type == type)
+            .Select(r => string.IsNullOrEmpty(r.Email) ? r.DisplayName : r.Email)
+            .Where(s => !string.IsNullOrEmpty(s));
+        var recipients = string.Join(", ", addresses);
+        return recipients.Length == 0 ? null : recipients;
     }
 
     /// <summary>

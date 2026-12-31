@@ -1092,3 +1092,46 @@ describe("useAgreementReviewGate — UAT round-4 item #9: rerunThorough (the \"R
     expect(deps.dispatchReviewBinding).not.toHaveBeenCalled();
   });
 });
+
+describe("useAgreementReviewGate: a session reset while a step is waiting (#5059)", () => {
+  it("a classification that returns afterwards asks nothing and leaves no pending choice", async () => {
+    let finish: (value: DispatchConsumerResult) => void = () => undefined;
+    classifyDispatcherMock.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const deps = makeDeps();
+    const { result } = renderHook(() => useAgreementReviewGate(deps));
+    let gate: Promise<void> = Promise.resolve();
+    await act(async () => {
+      gate = result.current.runGate("file-old", "old.pdf");
+    });
+
+    act(() => result.current.resetForSession());
+    expect(result.current.classifying).toBe(false);
+    await act(async () => {
+      finish(classifyResult({ isAgreement: true, composite: false, candidates: [{ subDomainKey: "nda", confidence: 0.92 }] }));
+      await gate;
+    });
+    act(() => result.current.handleGateChipAction(LOCAL_CHIP.agreementReviewDepthQuick));
+
+    expect(deps.acceptChips).not.toHaveBeenCalled();
+    expect(deps.enqueueAssistantMessage).not.toHaveBeenCalled();
+    expect(deps.mountFileInCompose).not.toHaveBeenCalled();
+  });
+
+  it("a review that was waiting for its document is not sent", async () => {
+    let found: (id: string | null) => void = () => undefined;
+    const deps = makeDeps({ awaitDocumentSessionId: () => new Promise((resolve) => (found = resolve)) });
+    const { result } = renderHook(() => useAgreementReviewGate(deps));
+    let rerun: Promise<void> = Promise.resolve();
+    await act(async () => {
+      rerun = result.current.rerunThorough("file-old", "nda");
+    });
+
+    act(() => result.current.resetForSession());
+    await act(async () => {
+      found(null);
+      await rerun;
+    });
+
+    expect(deps.dispatchReviewBinding).not.toHaveBeenCalled();
+  });
+});

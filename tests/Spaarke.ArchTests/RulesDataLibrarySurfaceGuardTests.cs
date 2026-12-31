@@ -22,7 +22,7 @@ namespace Spaarke.ArchTests;
 /// parameter types, so <c>ColumnSet(bool)</c> is not <c>ColumnSet(string[])</c>. Exact in both directions.</item>
 /// <item><see cref="PlatformMembers"/>: each member of the platform (<c>System.*</c>), by type and name. None of them opens a file or a connection, starts a process,
 /// keeps a cache or finds a member at run time.</item>
-/// <item><see cref="Tables"/>, <see cref="Columns"/>, <see cref="OtherWords"/>: every text of the code that could be the name of a table or a column. Exact.</item>
+/// <item><see cref="Tables"/>, <see cref="Columns"/>, <see cref="FactColumns"/>, <see cref="OtherWords"/>: every text of the code that could be the name of a table or a column. Exact.</item>
 /// <item><see cref="StaticData"/>: every static field that is not a constant or a readonly simple value, with the reason why it holds constant data. Exact. A static
 /// field that is not readonly fails, listed or not.</item>
 /// <item><see cref="Openings"/>: every interface, and every abstract or virtual member. Exact: an implementation outside the library runs in its flow.</item>
@@ -84,6 +84,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
             "Microsoft.Xrm.Sdk.EntityCollection::get_Entities()",
             "Microsoft.Xrm.Sdk.EntityCollection::get_MoreRecords()",
             "Microsoft.Xrm.Sdk.EntityReference::get_Id()",
+            "Microsoft.Xrm.Sdk.OptionSetValue::get_Value()",
         ],
         ["Logger: a warning or an error without an exception"] =
         [
@@ -175,6 +176,24 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         + "sprk_decisionrecordid sprk_actioncode sprk_regardingipright sprk_confirmedby sprk_factsnapshot "
         + "createdby createdon createdonbehalfby modifiedby modifiedonbehalfby systemuserid applicationid");
 
+    /// <summary>The columns only the facts of a right are made from (<c>IpFactRows</c>): each stands in a list there and in the function next to it.</summary>
+    internal static readonly IReadOnlySet<string> FactColumns = Words(
+        "sprk_affectsfilingdeadline sprk_affectsterm sprk_allowancedate sprk_annuityproviderid sprk_applicationnumbernorm "
+        + "sprk_approvedbycontactid sprk_approvedbyuserid sprk_approvedtofileon sprk_claimed sprk_claimscount sprk_clientid "
+        + "sprk_closedreasonid sprk_code sprk_contactid sprk_contentversion sprk_continuedinlaterfilings sprk_designationdate "
+        + "sprk_earliestprioritydate sprk_entitysize sprk_expirydate sprk_familyid sprk_filingbasis sprk_filingbatchid sprk_filingdate "
+        + "sprk_filingkind sprk_filingtypeid sprk_firstfilingrightid sprk_firstusedate sprk_firstuseincommercedate sprk_fromdate "
+        + "sprk_fromrightid sprk_grantdate sprk_identitydiscriminator sprk_identitynumbernorm sprk_inheritedfromfamily "
+        + "sprk_inheritsdatesfromparent sprk_internationalnumbernorm sprk_iptype sprk_itemnumber sprk_kindofmark sprk_languagecode "
+        + "sprk_lifecycle sprk_linktypeid sprk_locarnoclass sprk_markform sprk_maxclasses sprk_nationalphaseentrydate "
+        + "sprk_nextrenewaldate sprk_niceclass sprk_niceedition sprk_officeid sprk_officekind sprk_oneclassperapplication "
+        + "sprk_onedesignperapplication sprk_organizationid sprk_outsidedate sprk_outsidenumbernorm sprk_outsideofficeid "
+        + "sprk_ownershiprole sprk_paidon sprk_parentrightid sprk_publicationdate sprk_publicationnumbernorm sprk_recordedatofficedate "
+        + "sprk_registrationdate sprk_registrationnumbernorm sprk_renewalhandledatparent sprk_renewalinstruction "
+        + "sprk_renewalinstructionfromperiod sprk_renewalscope sprk_renewalservicestartdate sprk_route sprk_sharepercent sprk_st27state "
+        + "sprk_st3code sprk_stageid sprk_status sprk_subtype sprk_targetfilingdate sprk_todate sprk_torightid sprk_treatyepc "
+        + "sprk_treatyeu sprk_treatyhague sprk_treatymadrid sprk_treatyparis sprk_treatypct sprk_treatyup");
+
     /// <summary>The other lower-case texts: parts of the paths of the facts a right is judged by, and the XML names of <c>WriterCreatedRecord.FetchXmlFilter</c>;
     /// and the start of the key text of a reinstatement's record.</summary>
     internal static readonly IReadOnlySet<string> OtherWords = Words(
@@ -196,6 +215,25 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["IpFactOffice..ctor(Treaties)"] = "a value of a stored office, no columns",
         ["ApplicationDecisionRecord.Columns"] = "the columns that check reads, for a reader's query (StaticData)",
         ["IpReinstatementRecord.Columns"] = "the columns that check reads (StaticData)",
+        ["IpFactRows.RightColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.FilingDateParentColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.LinkColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.OfficeColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.StageColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.ClosedReasonColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.LinkTypeColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.FilingTypeColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.FamilyColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.ClassColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.DesignItemColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.RenewalColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.OwnershipColumns"] = "the columns of one table, for a reader's query (StaticData)",
+        ["IpFactRows.Ref(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
+        ["IpFactRows.Opt(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
+        ["IpFactRows.Date(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
+        ["IpFactRows.Str(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
+        ["IpFactRows.Int(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
+        ["IpFactRows.Flag(column)"] = "which column of a row that was read gives the value; private, and the functions of IpFactRows name it (FactColumns)",
         ["IpRenewalHistorySource.Columns"] = "the columns the judge needs, for a reader's query (StaticData)",
         ["IpLastingReinstatement.Records"] = "the ids of the records that were judged, each with its code, no columns",
         ["Found.Records"] = "the same",
@@ -209,6 +247,19 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["ApplicationDecisionRecord.Columns"] = "the names of the columns the check reads, written once in code; its readers copy them into a query",
         ["IpReinstatementRecord.Columns"] = "the names of the columns the check reads, written once in code; its reader copies them into a query",
         ["IpRenewalHistorySource.Columns"] = "the names of the columns the judge needs, written once in code; its readers copy them into a query",
+        ["IpFactRows.RightColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.FilingDateParentColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.LinkColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.OfficeColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.StageColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.ClosedReasonColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.LinkTypeColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.FilingTypeColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.FamilyColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.ClassColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.DesignItemColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.RenewalColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
+        ["IpFactRows.OwnershipColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
         ["IpFactFilingDateParents.None"] = "the value for \"no parents were read\": two empty sets, open for reading only",
     };
 
@@ -257,6 +308,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         new(W3, "ReadRowsAsync", "RowColumns", W3),
         new(RowReader, "ReadRowAsync", "ValueColumns", RowReader),
         new(RowReader, "ReadRowsAsync", "RowColumns", RowReader),
+        new(RowReader, "ReadRowsAsync", "CheckColumns", RowReader),
         new(RowReader, "ReadRowAsync", "RowColumns", RowReader),
         new(Outcomes + "RenewalMistakeStatements.cs", "ReadRowAsync", "IpRenewalDecisionWriter.PersonCloseRowColumns", W5),
     ];
@@ -340,7 +392,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         return surface.Library.Where(m => !members.Contains(m)).Select(m => $"member: {m}")
             .Concat(surface.Platform.Where(m => !IsListedPlatformMember(m)).Select(m => $"platform member: {m}"))
             .Concat(surface.Fields.Where(f => !PlatformFields.Contains(f)).Select(f => $"field: {f}"))
-            .Concat(surface.Texts.Where(t => CouldBeAName.IsMatch(t) && !Tables.Contains(t) && !Columns.Contains(t) && !OtherWords.Contains(t)).Select(t => $"name: {t}"))
+            .Concat(surface.Texts.Where(t => CouldBeAName.IsMatch(t) && !Tables.Contains(t) && !Columns.Contains(t) && !FactColumns.Contains(t) && !OtherWords.Contains(t)).Select(t => $"name: {t}"))
             .Concat(surface.Texts.Where(t => QueryText.IsMatch(t)).Select(t => $"query text: {t}"))
             .Concat(surface.Refused.Select(r => $"refused: {r}"))
             .Order(StringComparer.Ordinal).ToList();
@@ -359,7 +411,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         return LibraryMembers.Values.SelectMany(m => m).Except(surface.Library).Select(m => $"member: {m}")
             .Concat(PlatformMembers.Keys.Except(platformTypes).Select(t => $"platform type: {t}"))
             .Concat(PlatformFields.Except(surface.Fields).Select(f => $"field: {f}"))
-            .Concat(Tables.Concat(Columns).Concat(OtherWords).Except(surface.Texts).Select(t => $"name: {t}"))
+            .Concat(Tables.Concat(Columns).Concat(FactColumns).Concat(OtherWords).Except(surface.Texts).Select(t => $"name: {t}"))
             .Order(StringComparer.Ordinal).ToList();
     }
 
@@ -440,7 +492,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         Assert.True(unlisted.Count == 0, "Spaarke.Rules.Data uses something that no list has (see Maintenance):\n  " + string.Join("\n  ", unlisted));
         var unused = Unused(surface);
         Assert.True(unused.Count == 0, "Listed but no longer used (remove it):\n  " + string.Join("\n  ", unused));
-        Assert.Empty(Tables.Intersect(Columns).Concat(Tables.Intersect(OtherWords)).Concat(Columns.Intersect(OtherWords)));
+        Assert.Empty(Tables.Intersect(Columns).Concat(Tables.Intersect(OtherWords)).Concat(Columns.Intersect(OtherWords)).Concat(FactColumns.Intersect(Tables.Concat(Columns).Concat(OtherWords))));
     }
 
     [Fact(DisplayName = "414c: every parameter, settable property and field of Spaarke.Rules.Data through which a caller chooses columns or conditions is listed")]
@@ -552,7 +604,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
     [InlineData(typeof(SurfaceReadsByText), "query text: <fetch><entity name='sprk_iprenewal'><all-attributes/></entity></fetch>")]
     [InlineData(typeof(SurfaceCallsAnotherHelper), "member: Spaarke.Dataverse.Ip.IpInternationalFilingDate::GivesItsDate(String)")]
     [InlineData(typeof(SurfaceReadsEveryColumn), "member: Microsoft.Xrm.Sdk.Query.ColumnSet::.ctor(Boolean)")]
-    [InlineData(typeof(SurfaceNamesAnotherColumn), "name: sprk_paidon")]
+    [InlineData(typeof(SurfaceNamesAnotherColumn), "name: sprk_decisionreason")]
     [InlineData(typeof(SurfaceNamesAnotherColumn), "name: accessmode")]
     [InlineData(typeof(SurfaceNamesAnotherColumn), "name: _sprk_paidby_value")]
     [InlineData(typeof(SurfaceNamesAnotherTable), "name: sprk_ipright")]
@@ -659,7 +711,7 @@ internal static class SurfaceReadsEveryColumn
 
 internal static class SurfaceNamesAnotherColumn
 {
-    internal static ColumnSet Run() => new("sprk_paidon", "accessmode", "_sprk_paidby_value");
+    internal static ColumnSet Run() => new("sprk_decisionreason", "accessmode", "_sprk_paidby_value");
 }
 
 internal static class SurfaceNamesAnotherTable

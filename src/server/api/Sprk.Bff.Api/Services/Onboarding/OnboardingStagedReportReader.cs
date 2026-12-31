@@ -26,18 +26,23 @@ public enum OnboardingStagedReportStatus
 
     /// <summary>The report's SHA-256 differs from the batch's report hash; its bytes are not returned.</summary>
     HashMismatch,
+
+    /// <summary>The note was read. No hash vouches for its bytes; the caller compares the batch and run that they state.</summary>
+    Unverified,
 }
 
-/// <summary>The result of reading a batch's staged validation report. <see cref="Content"/> is set only when <see cref="Status"/> is Verified.</summary>
+/// <summary>The result of reading a batch's staged validation report. <see cref="Content"/> is set only when
+/// <see cref="Status"/> is Verified or, for the note, Unverified.</summary>
 public sealed record OnboardingStagedReport(OnboardingStagedReportStatus Status, byte[]? Content = null, string? Sha256 = null);
 
 /// <summary>
-/// The BFF's reads of onboarding staging, two and no more (spaarke-data-onboarding-r1 tasks 036c and 034): a batch's validation report
+/// The BFF's reads of onboarding staging, three and no more (spaarke-data-onboarding-r1 tasks 036c, 034 and 042): a batch's validation report
 /// (<see cref="ReadVerifiedAsync"/>), named by the batch's own report hash, and the pairs that a person may confirm
-/// (<see cref="ReadPairsAsync"/>), named by the hash on the validate run's own row, whose caller compares the batch and map run that the file states. Each path is
-/// built here from the batch id and a hash (<see cref="PathOf"/>, <see cref="PairsPathOf"/>; ArchTests pin them to the job's rules). The size
-/// is checked BEFORE the read, the read is pinned to the blob the size check saw (ETag), and the SHA-256 is compared with the hash before
-/// anything is returned. There is no listing: the BFF's grant on staging would let it read the raw staged rows, and this class is the only
+/// (<see cref="ReadPairsAsync"/>), named by the hash on the validate run's own row, whose caller compares the batch and map run that the file states, and
+/// the note on a refused extract (<see cref="ReadExtractRefusalAsync"/>), which has one fixed name and no hash: a person is shown it and nothing is
+/// decided by it. Each path is built here from the batch id and, for the first two, a hash (<see cref="PathOf"/>, <see cref="PairsPathOf"/>,
+/// <see cref="ExtractRefusalPathOf"/>; ArchTests pin them to the job's rules). The size is checked BEFORE the read, the read is pinned to the blob
+/// the size check saw (ETag), and the SHA-256 is compared with the hash, where there is one, before anything is returned. There is no listing: the BFF's grant on staging would let it read the raw staged rows, and this class is the only
 /// code that reads staging at all.
 /// </summary>
 public partial class OnboardingStagedReportReader
@@ -86,13 +91,16 @@ public partial class OnboardingStagedReportReader
     /// <exception cref="ArgumentException">The empty batch id, or no hash (<see cref="IsReportHash"/>).</exception>
     public static string PairsPathOf(Guid batchId, string pairsHash) => PathOf(batchId, "pairs", pairsHash);
 
+    /// <summary>The blob name of the note on a refused extract of <paramref name="batchId"/>: <c>{batchId}/reports/extract-refusal.json</c>.</summary>
+    /// <exception cref="ArgumentException">The empty batch id.</exception>
+    public static string ExtractRefusalPathOf(Guid batchId) => $"{Known(batchId):D}/reports/extract-refusal.json";
+
+    private static Guid Known(Guid batchId) =>
+        batchId != Guid.Empty ? batchId : throw new ArgumentException("A batch id (a non-empty GUID) is required.", nameof(batchId));
+
     private static string PathOf(Guid batchId, string name, string hash)
     {
-        if (batchId == Guid.Empty)
-        {
-            throw new ArgumentException("A batch id (a non-empty GUID) is required.", nameof(batchId));
-        }
-
+        Known(batchId);
         if (!IsReportHash(hash))
         {
             throw new ArgumentException("A report hash (64 lower-case hex characters) is required.", nameof(hash));
@@ -121,6 +129,19 @@ public partial class OnboardingStagedReportReader
     public virtual Task<OnboardingStagedReport> ReadPairsAsync(Guid batchId, string pairsHash, CancellationToken ct) =>
         ReadAsync(batchId, "pairs", pairsHash, Spaarke.Dataverse.Onboarding.MatchPairs.MaxFileBytes, ct);
 
+    /// <summary>
+    /// Reads the note on the batch's refused extract, at most <see cref="Spaarke.Dataverse.Onboarding.ExtractRefusalNote.MaxBytes"/>. Nothing vouches
+    /// for its bytes: the caller compares the batch and run that it states, shows it and decides nothing by it. Storage faults propagate.
+    /// </summary>
+    /// <param name="batchId">The batch.</param>
+    /// <param name="ct">Cancels the read.</param>
+    public virtual async Task<OnboardingStagedReport> ReadExtractRefusalAsync(Guid batchId, CancellationToken ct)
+    {
+        var (status, content) = await ReadBytesAsync(
+            batchId, "extract-refusal", ExtractRefusalPathOf(batchId), Spaarke.Dataverse.Onboarding.ExtractRefusalNote.MaxBytes, ct).ConfigureAwait(false);
+        return new OnboardingStagedReport(status, content);
+    }
+
     private async Task<OnboardingStagedReport> ReadAsync(Guid batchId, string name, string hash, int maxBytes, CancellationToken ct)
     {
         if (!IsReportHash(hash))
@@ -129,24 +150,43 @@ public partial class OnboardingStagedReportReader
             return new OnboardingStagedReport(OnboardingStagedReportStatus.HashInvalid);
         }
 
-        var path = PathOf(batchId, name, hash);
+        var (status, content) = await ReadBytesAsync(batchId, name, PathOf(batchId, name, hash), maxBytes, ct).ConfigureAwait(false);
+        if (content is null)
+        {
+            return new OnboardingStagedReport(status);
+        }
+
+        var sha = Convert.ToHexStringLower(SHA256.HashData(content));
+        if (!string.Equals(sha, hash, StringComparison.Ordinal))
+        {
+            _logger.LogWarning("Import batch {BatchId}: staged {Report} report does not match its hash; nothing returned", batchId, name);
+            return new OnboardingStagedReport(OnboardingStagedReportStatus.HashMismatch, Sha256: sha);
+        }
+
+        return new OnboardingStagedReport(OnboardingStagedReportStatus.Verified, content, sha);
+    }
+
+    /// <summary>The bytes at <paramref name="path"/>, as <see cref="OnboardingStagedReportStatus.Unverified"/>; or why there are none.</summary>
+    private async Task<(OnboardingStagedReportStatus Status, byte[]? Content)> ReadBytesAsync(
+        Guid batchId, string name, string path, int maxBytes, CancellationToken ct)
+    {
         if (_gateway is null)
         {
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.NotConfigured);
+            return (OnboardingStagedReportStatus.NotConfigured, null);
         }
 
         var properties = await _gateway.GetPropertiesAsync(_container, path, ct).ConfigureAwait(false);
         if (properties is null)
         {
             _logger.LogWarning("Import batch {BatchId}: no staged {Report} report", batchId, name);
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.Missing);
+            return (OnboardingStagedReportStatus.Missing, null);
         }
 
         if (properties.ContentLength > maxBytes)
         {
             _logger.LogWarning("Import batch {BatchId}: staged {Report} report is {Length} bytes, over the cap {Cap}; not read",
                 batchId, name, properties.ContentLength, maxBytes);
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.TooLarge);
+            return (OnboardingStagedReportStatus.TooLarge, null);
         }
 
         Stream? stream;
@@ -158,13 +198,13 @@ public partial class OnboardingStagedReportReader
         {
             // The blob changed after the size check: not the report that was measured, so it is not read.
             _logger.LogWarning("Import batch {BatchId}: staged {Report} report changed during the read; not read", batchId, name);
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.Missing);
+            return (OnboardingStagedReportStatus.Missing, null);
         }
 
         await using var _ = stream;
         if (stream is null)
         {
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.Missing);
+            return (OnboardingStagedReportStatus.Missing, null);
         }
 
         // At most one byte past the measured size (itself within the cap) is read, so the buffer is sized by the report, not by the cap
@@ -178,20 +218,9 @@ public partial class OnboardingStagedReportReader
             total += read;
         }
 
-        if (total > maxBytes)
-        {
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.TooLarge);
-        }
-
-        var content = buffer.AsSpan(0, total).ToArray();
-        var sha = Convert.ToHexStringLower(SHA256.HashData(content));
-        if (!string.Equals(sha, hash, StringComparison.Ordinal))
-        {
-            _logger.LogWarning("Import batch {BatchId}: staged {Report} report does not match its hash; nothing returned", batchId, name);
-            return new OnboardingStagedReport(OnboardingStagedReportStatus.HashMismatch, Sha256: sha);
-        }
-
-        return new OnboardingStagedReport(OnboardingStagedReportStatus.Verified, content, sha);
+        return total > maxBytes
+            ? (OnboardingStagedReportStatus.TooLarge, null)
+            : (OnboardingStagedReportStatus.Unverified, buffer.AsSpan(0, total).ToArray());
     }
 
     [GeneratedRegex("^[0-9a-f]{64}\\z", RegexOptions.CultureInvariant)]

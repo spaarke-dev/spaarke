@@ -403,6 +403,32 @@ describe('Approve', () => {
     expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
   });
 
+  it('#5028: an add refused because the caller could not be checked leaves the form open; after a send that may be saved the lock stays', async () => {
+    const NOT_CHECKED = 'Your user could not be checked right now, so this request did nothing. Try again.';
+    const notChecked = () => failed<never>(problem(503, 'ebilling.decision.check_unavailable', { detail: NOT_CHECKED }));
+    const decision = mockDecisionApi();
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    await fillAdjustment(d);
+    decision.addAdjustment.mockResolvedValueOnce(notChecked());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    expect(await within(d).findByTestId('adjustment-error')).toHaveTextContent(NOT_CHECKED);
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    expect(within(d).getByLabelText('Adjustment value')).toBeEnabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
+
+    decision.addAdjustment.mockResolvedValueOnce(failed(problem(503, 'ebilling.decision.unavailable')));
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat'));
+    decision.addAdjustment.mockResolvedValueOnce(notChecked());
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('adjustment-error')).toHaveTextContent(NOT_CHECKED));
+    expect(within(d).getByLabelText('Adjustment value')).toBeDisabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat');
+    expect(new Set(decision.addAdjustment.mock.calls.map(c => c[1].adjustmentId)).size).toBe(1);
+  });
+
   it('#4351: a Repeat whose rights check got no answer keeps the lock and the id; a definite 403 releases the form', async () => {
     const decision = mockDecisionApi();
     renderDecisions(clean(), decision);
