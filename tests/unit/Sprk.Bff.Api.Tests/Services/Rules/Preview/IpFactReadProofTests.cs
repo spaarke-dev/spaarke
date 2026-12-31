@@ -44,7 +44,7 @@ public class IpFactReadProofTests
 
         static bool Names(Type type, Type named) => type == named || type.GetGenericArguments().Any(a => Names(a, named));
         proof.Assembly.GetTypes().SelectMany(t => t.GetMethods(Declared)).Where(m => Names(m.ReturnType, proof))
-            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}").Should().Equal("IpFactReadProof.ProveAsync");
+            .Select(m => $"{m.DeclaringType!.Name}.{m.Name}").Should().BeEquivalentTo("IpFactReadProof.ProveAsync", "IpFactReadProof.ProveWithAsync");
     }
 
     [Fact]
@@ -217,7 +217,7 @@ public class IpFactReadProofTests
     // ── Nothing is read before ──────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task WithTheSdksOwnSource_OnlyTheOwnUserAndTheProfilesAreRead()
+    public async Task ARunsOwnProof_AsksItsOwnConnection_ForTheOwnUserAndTheProfilesOnly()
     {
         var world = new IpFactProofWorld();
         world.Secured.Add(("sprk_ipright", "sprk_familyid"));
@@ -235,7 +235,7 @@ public class IpFactReadProofTests
                 };
             });
 
-        await IpFactReadProof.ProveAsync(world.Entities.Object, new SdkColumnReadPermissionSource(world.Entities.Object), CancellationToken.None);
+        await IpFactReadProof.ProveAsync(world.Entities.Object, CancellationToken.None);
 
         read.Should().Equal("systemuser", "fieldpermission");
     }

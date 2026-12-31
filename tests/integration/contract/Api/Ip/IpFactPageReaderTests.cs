@@ -468,7 +468,7 @@ public class IpFactPageReaderTests
     }
 
     [Fact]
-    public async Task TheNumberOfTheRightsLeftOut_IsInNoLogEntry()
+    public async Task APageWithRightsLeftOut_LogsNothingOfThem_AndNoNumber()
     {
         const int Restricted = 7;
         var scenario = Scene();
@@ -485,8 +485,7 @@ public class IpFactPageReaderTests
         await reader.StillOrdinaryAsync(page, CancellationToken.None);
 
         page.LeftOut.Should().Be(Restricted);
-        log.Values.Should().Contain(["Documents", "NotRead"], "the page's entry is there");
-        log.Values.Should().NotContain(Restricted.ToString()).And.NotContain("LeftOut").And.NotContain((Restricted + 2).ToString(), "with the size of the page the number could be worked out");
+        log.Text.Should().BeEmpty("with any number of the page the number of those left out could be worked out, and it is for a whole run only");
     }
 
     // ── The Secure Record owner team ────────────────────────────────────────────────────────────
@@ -871,8 +870,24 @@ public class IpFactPageReaderTests
         await reader.Invoking(r => r.ReadAsync([Open], Now, CancellationToken.None)).Should().ThrowAsync<IpFactsNotReadException>();
     }
 
+    /// <summary>With two applications of the BFF, a cut-off look-up of the first must not pass as "no such user" and make the change that of a stranger.</summary>
     [Fact]
-    public async Task AQueryWithATop_IsSentAsItIs_AndNoAnswerThrows()
+    public async Task ACutOffLookUpOfOneOfTwoApplications_Throws_AndIsNotAStrangersChange()
+    {
+        var scenario = Scene();
+        var w = scenario.World;
+        var (first, second, user, other) = (Id(50), Id(51), Id(52), Id(53));
+        w.Add("systemuser", user, ("applicationid", first));
+        w.Add("systemuser", other, ("applicationid", second));
+        w.Row(RecordTable, w.IdsOf(RecordTable).Single())["modifiedby"] = Ref("systemuser", user);
+        w.AnswerFault = (query, answer) => query.EntityName == "systemuser" && answer.Entities.Any(u => u.Id == user) ? new EntityCollection { MoreRecords = true } : answer;
+
+        var reader = await ReaderAsync(w, bffApplicationIds: new HashSet<Guid> { first, second });
+        await reader.Invoking(r => r.ReadAsync([Open], Now, CancellationToken.None)).Should().ThrowAsync<IpFactsNotReadException>();
+    }
+
+    [Fact]
+    public async Task AQueryWithATop_IsSentAsItIs_AndNoAnswerOrACutOffOneThrows()
     {
         var w = new InMemoryEntityWorld();
         foreach (var number in Enumerable.Range(100, 3))
@@ -885,8 +900,11 @@ public class IpFactPageReaderTests
         firstTwo.Entities.Should().HaveCount(2);
         firstTwo.MoreRecords.Should().BeTrue("the caller judges it");
         w.Questions.Should().ContainSingle().Which.Page.Should().Be(0, "a query cannot have a top and pages");
-        w.AnswerFault = (_, _) => null;
-        await service.Invoking(s => s.RetrieveMultipleAsync(new QueryExpression(RightTable) { TopCount = 2 })).Should().ThrowAsync<IpFactsNotReadException>();
+        foreach (var answer in new[] { null, new EntityCollection { MoreRecords = true }, new EntityCollection([new Entity(RightTable, Id(100))]) { MoreRecords = true } })
+        {
+            w.AnswerFault = (_, _) => answer;
+            await service.Invoking(s => s.RetrieveMultipleAsync(new QueryExpression(RightTable) { TopCount = 2 })).Should().ThrowAsync<IpFactsNotReadException>();
+        }
     }
 
     [Fact]
@@ -1116,23 +1134,17 @@ public class IpFactPageReaderTests
 
         internal string Text => string.Join('\n', _lines);
 
-        /// <summary>The names and the values of every entry, each as text.</summary>
-        internal List<string> Values { get; } = [];
+        internal ILogger<T> For<T>() => new Of<T>(_lines);
 
-        internal ILogger<T> For<T>() => new Of<T>(_lines, Values);
-
-        private sealed class Of<T>(List<string> lines, List<string> values) : ILogger<T>
+        private sealed class Of<T>(List<string> lines) : ILogger<T>
         {
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => null;
 
             public bool IsEnabled(LogLevel logLevel) => true;
 
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            {
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
                 lines.Add($"{logLevel} {formatter(state, exception)} {exception}");
-                values.AddRange(((IEnumerable<KeyValuePair<string, object?>>)state!).SelectMany(v => new[] { v.Key, $"{v.Value}" }));
-            }
         }
     }
 }

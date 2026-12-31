@@ -12,6 +12,8 @@ namespace Spaarke.Rules.Data;
 /// organisation and without a filter (<see cref="HeldPrivilege.ReachesEveryRow"/>).</para>
 /// <para><b>The proof is an object.</b> Only <see cref="ProveAsync"/> makes one, when everything is proven, and it holds the connection it was made for
 /// (<see cref="Entities"/>). What reads for a run takes the proof and no connection, so nothing is read before it or over another connection.</para>
+/// <para><b>One connection.</b> A run calls <see cref="ProveAsync"/>, which asks who the user is and what its profiles grant over the connection that it proves. Another source of these
+/// answers is for tests only (<see cref="ProveWithAsync"/>, held by <c>RulesDataLibraryBoundaryGuardTests</c>): with one, the proof could be about another user than the one that reads.</para>
 /// <para><b>Whatever is not proven or not answered</b> throws <see cref="IpRunCannotStartException"/> with the table and the columns. No row of a table of the list is read here, but
 /// the user's own by <c>SdkColumnReadPermissionSource</c>.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="ColumnReadProof"/> (one table's secured columns), and the onboarding job's <c>RoleCheck</c>, which
@@ -45,10 +47,13 @@ internal sealed class IpFactReadProof
 
     /// <summary>The proof, when everything is proven.</summary>
     /// <param name="entities">The run's own connection.</param>
-    /// <param name="permissions">Answers for the same connection (<c>SdkColumnReadPermissionSource</c> over <paramref name="entities"/>).</param>
     /// <param name="ct">The caller's own cancellation; it ends the proof as such.</param>
     /// <exception cref="IpRunCannotStartException">Something is not proven, or not answered.</exception>
-    internal static async Task<IpFactReadProof> ProveAsync(IGenericEntityService entities, IColumnReadPermissionSource permissions, CancellationToken ct)
+    internal static Task<IpFactReadProof> ProveAsync(IGenericEntityService entities, CancellationToken ct) =>
+        ProveWithAsync(entities, new SdkColumnReadPermissionSource(entities), ct);
+
+    /// <summary><see cref="ProveAsync"/> with the answers about the user from <paramref name="permissions"/>. For tests; no other code of <c>src/server</c> calls it.</summary>
+    internal static async Task<IpFactReadProof> ProveWithAsync(IGenericEntityService entities, IColumnReadPermissionSource permissions, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(permissions);

@@ -315,6 +315,25 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         "System.Memory", "System.Runtime", "System.Security.Cryptography", "System.ServiceModel.Primitives", "System.Text.Json", "System.Xml.XDocument",
     ];
 
+    /// <summary>"file: count" for every use of the start proof with another source of the user's permissions.</summary>
+    internal static List<string> ProofsWithAnotherSource(IEnumerable<(string File, string Code)> files) =>
+        files.Select(f => (f.File, Count: Regex.Matches(f.Code, @"\bProveWithAsync\b").Count)).Where(f => f.Count > 0).Select(f => $"{f.File}: {f.Count}").ToList();
+
+    [Fact(DisplayName = "414c: the start proof takes the user's permissions from the connection it proves; no code of src/server gives it another source")]
+    public void TheStartProof_AsksTheConnectionItProves() =>
+        Assert.Equal(["src/server/shared/Spaarke.Rules.Data/IpFactReadProof.cs: 2"], // ProveAsync, which makes the source over its own connection, and the method
+            ProofsWithAnotherSource(SourceScan.ServerSourceFiles().Select(f => (SourceScan.Relative(f).Replace('\\', '/'), SourceScan.CodeText(SourceScan.ReadLines(f))))));
+
+    [Fact(DisplayName = "414c control: a proof with another source fires, also when the method is kept as a delegate; a comment and the run's own proof do not")]
+    public void Control_AProofWithAnotherSourceFires()
+    {
+        static List<string> In(params string[] lines) => ProofsWithAnotherSource([("New.cs", SourceScan.CodeText(lines))]);
+
+        Assert.Single(In("await IpFactReadProof.ProveWithAsync(entities, new SdkColumnReadPermissionSource(other), ct);"));
+        Assert.Single(In("var prove = IpFactReadProof.ProveWithAsync;"));
+        Assert.Empty(In("// ProveWithAsync is for tests", "await IpFactReadProof.ProveAsync(entities, ct);"));
+    }
+
     [Fact(DisplayName = "414c: Spaarke.Rules.Data references exactly the listed assemblies")]
     public void ItReferencesOnlyTheListedAssemblies() =>
         Assert.Equal(DirectReferences, AssemblyReferenceWalk.ReferencesOf(RulesDataLibrary.Name).Order(StringComparer.Ordinal));

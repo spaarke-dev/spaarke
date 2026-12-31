@@ -79,6 +79,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
             "Spaarke.Dataverse.IGenericEntityService::GetColumnMetadataAsync(String, CancellationToken)",
             "Spaarke.Dataverse.IGenericEntityService::GetHeldPrivilegesAsync(Guid, IReadOnlyCollection`1, CancellationToken)",
             "Spaarke.Dataverse.IGenericEntityService::GetTablePrivilegesAsync(String, CancellationToken)",
+            "Spaarke.Dataverse.SdkColumnReadPermissionSource::.ctor(IGenericEntityService)",
             "Spaarke.Dataverse.TablePrivilege::get_Id()",
             "Spaarke.Dataverse.TablePrivilege::get_Name()",
             "Spaarke.Dataverse.TablePrivilege::get_Right()",

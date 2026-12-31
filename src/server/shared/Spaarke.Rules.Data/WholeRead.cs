@@ -88,7 +88,8 @@ internal sealed class IpFactsNotReadException(string message) : InvalidOperation
 /// </summary>
 /// <remarks>
 /// <para><b>A query with a top</b> is sent as it is, because its caller asks for the first rows and not for all of them (<see cref="IpSecureTeam"/> and
-/// <see cref="ApplicationDecisionRecord"/> ask for two, to know that it is not one). That caller judges the answer, <c>MoreRecords</c> included. No answer throws here too.</para>
+/// <see cref="ApplicationDecisionRecord"/> ask for two, to know that it is not one). That caller judges the answer. No answer throws here too, and so do fewer rows than the top
+/// when there are more: that is not "the first rows".</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>WriteRefusingEntityService</c> of the BFF, which this library may not reference and which does not
 /// follow pages. Extension: <c>IpRightParents</c> and <see cref="IpRenewalHistorySource"/> send their own queries and take a service. Cost of doing nothing: a parent on a page that
 /// was not fetched would look like a parent that does not exist.</para>
@@ -102,9 +103,10 @@ internal sealed class WholeReadService(IGenericEntityService entities) : IGeneri
     public async Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return query.TopCount is null
-            ? new([.. await WholeRead.RowsAsync(_entities, query, ct).ConfigureAwait(false)])
-            : await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw WholeRead.NotWhole(query, "no answer");
+        if (query.TopCount is not { } top)
+            return new([.. await WholeRead.RowsAsync(_entities, query, ct).ConfigureAwait(false)]);
+        var first = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw WholeRead.NotWhole(query, "no answer");
+        return first.MoreRecords && first.Entities.Count < top ? throw WholeRead.NotWhole(query, "fewer rows than asked for, and more to come") : first;
     }
 
     /// <summary>One record by its id.</summary>

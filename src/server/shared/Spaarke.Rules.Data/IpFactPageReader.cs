@@ -42,7 +42,7 @@ internal sealed record IpFactPageToStore(IReadOnlyList<IpFactPageItem> Items, IR
 /// that was not read makes its right not read; the next run reads it.</para>
 /// <para><b>Before a result is stored</b> the caller asks <see cref="StillOrdinaryAsync"/>.</para>
 /// <para><b>Nothing is an empty answer by accident.</b> Every query is read to its end (<see cref="WholeRead"/>). What was not read throws, and the page is tried again.</para>
-/// <para><b>Logs</b> carry ids and codes, and nothing of the rights left out. Their number is for a whole run: of a small page it can point to a right.</para>
+/// <para><b>Logs</b> carry ids and codes, and nothing of the rights left out. No number of a page is logged: with the others it tells how many were left out, which is for a whole run only.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <c>IpFactSource</c> of the BFF reads one right, and one that is not ordinary too. Extension: it holds the
 /// questions about a person, which this library may not know, and it asks one right after the other. Cost of doing nothing: the rules job has no facts it may read.</para>
 /// </remarks>
@@ -139,8 +139,6 @@ internal sealed class IpFactPageReader
         LogHistories(page, histories);
         var items = page.Subjects().Select(s => new IpFactPageItem(
             s.Id, IpFactReadModel.ToElement(IpFactReadModel.Build(WorldOf(s, ofRights, histories, runs), asOf)), s.RightsInDocument(), s.ParentId, s.FamilyId)).ToList();
-        _logger.LogInformation("IP facts of a page read | Documents: {Documents} | NotRead: {NotRead}",
-            items.Count, page.NotRead.Count);
         return new IpFactPage(items, page.NotRead, page.LeftOut.Count);
     }
 

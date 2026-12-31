@@ -56,7 +56,7 @@ internal sealed class IpFactProofWorld : IColumnReadPermissionSource
 
     internal int HeldAsked { get; private set; }
 
-    internal Task<IpFactReadProof> ProveAsync(CancellationToken ct = default) => IpFactReadProof.ProveAsync(Entities.Object, this, ct);
+    internal Task<IpFactReadProof> ProveAsync(CancellationToken ct = default) => IpFactReadProof.ProveWithAsync(Entities.Object, this, ct);
 
     private bool Breaks(string what, string? table = null) => Broken == what && BrokenTable == table;
 
