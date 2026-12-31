@@ -362,6 +362,9 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
     /// <summary>Task 021c-2: when set, the refused edits the persist step reports for a subject (else <see cref="RefusedEdits"/> for every subject).</summary>
     public Func<int, IReadOnlyList<IntakeRefusedEdit>>? RefusedEditsOf { get; set; }
 
+    /// <summary>When set, what the persist step answers for a subject instead of its ordinary result (which it is given).</summary>
+    public Func<int, IntakeHarnessPersistResult, IntakeHarnessPersistResult>? ResultOf { get; set; }
+
     public string Key { get; } = key;
 
     public bool CanHandle(IntakeHarnessRoute route) => true;
@@ -413,13 +416,14 @@ internal sealed class RecordingHarness(string key, bool externalEngineSteps = fa
             CreatedDocuments.Add(output); // deterministic id: a repeat creates nothing new
         }
 
-        return Task.FromResult(new IntakeHarnessPersistResult
+        var result = new IntakeHarnessPersistResult
         {
             DocumentIdsByRole = new Dictionary<string, Guid> { ["redline"] = output },
             OutputDocumentId = output,
             ReturnPayload = new IntakeHarnessReturnPayload { DocumentRoles = ["redline"] },
             RefusedEdits = RefusedEditsOf?.Invoke(request.Subject) ?? RefusedEdits,
-        });
+        };
+        return Task.FromResult(ResultOf?.Invoke(request.Subject, result) ?? result);
     }
 }
 
@@ -445,6 +449,9 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
     /// <summary>The <see cref="IntakeReturnContext.WithoutDocuments"/> of each call, in order.</summary>
     public List<bool> WithoutDocuments { get; } = new();
 
+    /// <summary>The <see cref="IntakeReturnContext.NothingToReturn"/> of each call, in order.</summary>
+    public List<bool> NothingToReturn { get; } = new();
+
     public Task<IntakeDoorReturnOutcome> ReturnAsync(IntakeReturnContext context, CancellationToken cancellationToken)
     {
         lock (Keys)
@@ -453,6 +460,7 @@ internal sealed class RecordingDoor(int channel) : IIntakeDoorReturn
             SubjectCounts.Add(context.SubjectCount);
             Subjects.Add(context.SubjectDocumentIds);
             WithoutDocuments.Add(context.WithoutDocuments);
+            NothingToReturn.Add(context.NothingToReturn);
         }
 
         return Task.FromResult(HoldWith is { } code ? IntakeDoorReturnOutcome.Held(code, HoldDetail) : IntakeDoorReturnOutcome.Returned);
