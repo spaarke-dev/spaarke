@@ -1,27 +1,22 @@
 using System.Reflection;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
-using Sprk.Bff.Api.Services.Rules.Interactive;
 using Xunit;
 
 namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1, uac-r2 pre-master ruling (2026-12-13): a plan evaluated over the development-only synthetic IP portfolio
-/// (<c>FactSource.Synthetic</c>) is never applied by a person. Two paths could apply one, and each refuses it before it writes anything:
-/// <list type="bullet">
-/// <item>the interactive commit (<see cref="InteractiveRulesService.CommitAsync"/>) asks the evaluation's <c>SyntheticFacts</c> and answers
-/// <see cref="InteractiveCodes.SyntheticFacts"/> before <c>RecordAndExecuteAsync</c> (its only writer: the run row, then the executor);</item>
-/// <item>the closure confirm (<c>ClosureService.ConfirmCoreAsync</c>), which reads no facts, asks <see cref="ClosureService.RunFactSourceRefusal"/>
+/// (<c>FactSource.Synthetic</c>) is never applied by a person. One path could apply one, and it refuses it before it writes anything:
+/// the closure confirm (<c>ClosureService.ConfirmCoreAsync</c>), which reads no facts, asks <see cref="ClosureService.RunFactSourceRefusal"/>
 /// over the fact source its run recorded, before <see cref="RunRecorder.BeginConfirmationAsync"/> (its first write); that check answers
 /// <see cref="ClosureCodes.SyntheticFacts"/> for <c>Synthetic</c> and <see cref="ClosureCodes.FactSourceUnknown"/> for anything else it does not know
-/// (fail closed).</item>
-/// </list>
+/// (fail closed).
 /// </summary>
 /// <remarks>
 /// <para><b>What is pinned (IL).</b> <see cref="IlCallScan"/> reads the compiled body (an async method's <c>MoveNext</c>): the check is referenced,
 /// in IL order before the write, and the refusal code is loaded. A comment, a string in another method or a <c>nameof</c> does not count. The unit
-/// tests (<c>InteractiveRulesServiceTests</c>, <c>ClosureConfirmServiceTests</c>) prove the behaviour; this guard keeps the checks from being
+/// tests (<c>ClosureConfirmServiceTests</c>) prove the behaviour; this guard keeps the checks from being
 /// removed or moved after the write.</para>
 /// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over the <c>SyntheticGuardControl*</c> fixtures:
 /// a check before the write passes; no check, a check after the write, or no refusal code fires. Enforced by: this guard (ArchTests in CI and the
@@ -37,21 +32,6 @@ public class SyntheticFactsRefusalGuardTests
 
     private static MethodInfo Getter(Type type, string property) =>
         type.GetProperty(property, All)?.GetMethod ?? throw new InvalidOperationException($"{type.FullName}.{property} is missing.");
-
-    [Fact(DisplayName = "uac-r2 pre-master: the interactive commit asks SyntheticFacts and refuses with synthetic_facts BEFORE its only writer")]
-    public void TheInteractiveCommit_RefusesSyntheticFacts_BeforeItWrites()
-    {
-        var evaluated = typeof(InteractiveRulesService).GetNestedType("Evaluated", BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("InteractiveRulesService.Evaluated is missing.");
-
-        var problems = Problems(
-            Method(typeof(InteractiveRulesService), nameof(InteractiveRulesService.CommitAsync)),
-            check: Getter(evaluated, "SyntheticFacts"),
-            write: Method(typeof(InteractiveRulesService), "RecordAndExecuteAsync"),
-            codes: [InteractiveCodes.SyntheticFacts]);
-
-        Assert.True(problems.Count == 0, "InteractiveRulesService.CommitAsync must refuse a synthetic plan before it records or executes anything:\n" + string.Join("\n", problems));
-    }
 
     [Fact(DisplayName = "uac-r2 pre-master: the closure confirm asks RunFactSourceRefusal on its run's recorded source BEFORE its first write")]
     public void TheClosureConfirm_RefusesASyntheticRun_BeforeItWrites()
@@ -81,7 +61,7 @@ public class SyntheticFactsRefusalGuardTests
     {
         var check = Getter(typeof(SyntheticGuardControlEvaluation), nameof(SyntheticGuardControlEvaluation.SyntheticFacts));
         var write = Method(typeof(SyntheticGuardControlEvaluation), nameof(SyntheticGuardControlEvaluation.WriteAsync));
-        string[] codes = [InteractiveCodes.SyntheticFacts];
+        string[] codes = [ClosureCodes.SyntheticFacts];
 
         Assert.Empty(Problems(Method(typeof(SyntheticGuardControlChecksFirst), "CommitAsync"), check, write, codes));
         foreach (var type in new[] { typeof(SyntheticGuardControlNoCheck), typeof(SyntheticGuardControlChecksAfterWrite), typeof(SyntheticGuardControlNoCode), typeof(SyntheticGuardControlNameOnly) })
@@ -133,7 +113,7 @@ internal static class SyntheticGuardControlChecksFirst
     {
         await Task.Yield();
         if (evaluation.SyntheticFacts)
-            return InteractiveCodes.SyntheticFacts;
+            return ClosureCodes.SyntheticFacts;
         await evaluation.WriteAsync();
         return null;
     }
@@ -156,7 +136,7 @@ internal static class SyntheticGuardControlChecksAfterWrite
     internal static async Task<string?> CommitAsync(SyntheticGuardControlEvaluation evaluation)
     {
         await evaluation.WriteAsync();
-        return evaluation.SyntheticFacts ? InteractiveCodes.SyntheticFacts : null;
+        return evaluation.SyntheticFacts ? ClosureCodes.SyntheticFacts : null;
     }
 }
 
@@ -179,6 +159,6 @@ internal static class SyntheticGuardControlNameOnly
     internal static async Task<string?> CommitAsync(SyntheticGuardControlEvaluation evaluation)
     {
         await evaluation.WriteAsync();
-        return nameof(SyntheticGuardControlEvaluation.SyntheticFacts) + nameof(InteractiveCodes.SyntheticFacts);
+        return nameof(SyntheticGuardControlEvaluation.SyntheticFacts) + nameof(ClosureCodes.SyntheticFacts);
     }
 }

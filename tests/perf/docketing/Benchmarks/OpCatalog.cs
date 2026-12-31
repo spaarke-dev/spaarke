@@ -45,7 +45,7 @@ internal sealed class OpCatalog
     internal int IndexOneAction(int i)
     {
         var (v, trigger) = Pick(i);
-        var rules = Fixture.Index.RulesForAction(trigger, []);
+        var rules = Fixture.Index.RulesForAction(trigger, [], []);
         return Count(Evaluator.Evaluate(Fixture.Context(v, trigger, rules)));
     }
 
@@ -63,7 +63,7 @@ internal sealed class OpCatalog
         var total = 0;
         foreach (var (trigger, _) in Key.Triggers)
         {
-            var rules = Fixture.Index.RulesForAction(trigger, []);
+            var rules = Fixture.Index.RulesForAction(trigger, [], []);
             total += Count(Evaluator.Evaluate(Fixture.Context(v, trigger, rules)));
         }
 
@@ -84,7 +84,7 @@ internal sealed class OpCatalog
         {
             foreach (var (trigger, _) in Key.Triggers)
             {
-                var rules = allTriggers ? Fixture.Index.RulesForAction(trigger, []) : Key.Candidates;
+                var rules = allTriggers ? Fixture.Index.RulesForAction(trigger, [], []) : Key.Candidates;
                 var plan = Evaluator.Evaluate(Fixture.Context(v, trigger, rules));
                 evaluations++;
                 intents += plan.Intents.Count;

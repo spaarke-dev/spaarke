@@ -248,7 +248,7 @@ internal sealed class CandidateResumer
 
     private async Task<Step> StopAsync(DocketCandidate candidate, string reason, CancellationToken ct)
     {
-        var stored = await _store.ReplaceAsync(candidate with { FinishTries = Stop, StopReason = reason }, candidate.Version, ct).ConfigureAwait(false);
+        var stored = await _store.ReplaceAsync(CandidateActionRecorder.StoppedFor(candidate, reason), candidate.Version, ct).ConfigureAwait(false);
         if (stored.Outcome != CandidateStoreOutcome.Replaced)
             return Step.Skipped;
         _logger.LogError("[RULES-INTAKE] candidate {CandidateId} of right {RightId}: its confirmation is not finished and is not tried again ({Reason}); a person has to confirm it again.",

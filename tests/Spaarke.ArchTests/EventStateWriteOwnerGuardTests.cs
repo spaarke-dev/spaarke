@@ -131,7 +131,7 @@ public sealed class EventStateWriteOwnerGuardTests
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] =
                     (4, "Task 500b: the one update of a docket candidate's row: its payload, state and band, and the finished marker (Yes) with a finished payload, on the row version that was read. The row has no rule stamp, so EngineEventWriter does not write it."),
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/FieldProvenance.cs"] =
-                    (1, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h)."),
+                    (2, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h), and so is the id of a close in the outcome's entry (task 408b-2)."),
             }),
     ];
 

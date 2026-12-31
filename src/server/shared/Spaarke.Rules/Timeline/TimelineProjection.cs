@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using NodaTime;
 
 namespace Spaarke.Rules.Timeline;
@@ -121,6 +122,13 @@ public sealed class TimelineProjection
 
     /// <summary>The projected items, by date and then rule key, member key and step (ordinal). Each is typed <see cref="TimelineItemStatus.Projected"/>.</summary>
     public required IReadOnlyList<ProjectedItem> Items { get; init; }
+
+    /// <summary>
+    /// The Tasks a person left out (<see cref="ProjectionContext.TaskChoices"/>), in the order of <see cref="Items"/>; no item, and in no count. Not part of the serialized
+    /// projection: the host says for whom they are.
+    /// </summary>
+    [JsonIgnore]
+    public IReadOnlyList<ProjectedLeftOutTask> LeftOut { get; init; } = [];
 
     /// <summary>The possible next steps of the right's open blocks: open block order, then the order of <see cref="NextStepKind"/> inside a block.</summary>
     public required IReadOnlyList<NextStep> NextSteps { get; init; }

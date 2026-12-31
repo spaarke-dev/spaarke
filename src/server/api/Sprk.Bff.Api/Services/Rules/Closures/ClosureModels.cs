@@ -4,6 +4,7 @@ using System.Text;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Closures;
@@ -26,6 +27,52 @@ public sealed class ClosureOptions
 internal static class ClosureCodes
 {
     internal const string InvalidRequest = "rules.closure.invalid_request";
+
+    /// <summary>
+    /// Task 408b-2: a close that names Tasks its completion Action would not create, while no close takes them (<see cref="TaskChoiceDoor.ClosingAcceptsAList"/>). The same answer whatever is named.
+    /// Nothing is read or written.
+    /// </summary>
+    internal const string LeaveOutNotAvailable = "rules.closure.leave_out_not_available";
+
+    /// <summary>
+    /// Task 408b-2: a bulk close, a confirm, or the close of a renewal task or a notice names Tasks to leave out. None ever takes them. Answered after the caller's rights on the Task and its Action.
+    /// Nothing is written.
+    /// </summary>
+    internal const string LeaveOutNotAccepted = "rules.closure.leave_out_not_accepted";
+
+    /// <summary>Task 408b-2: the caller may not change the right, which a list needs. Nothing is written.</summary>
+    internal const string RightNotWritable = "rules.closure.right_not_writable";
+
+    /// <summary>Task 408b-2: the list is malformed. Nothing is written.</summary>
+    internal const string LeaveOutInvalid = "rules.closure.leave_out_invalid";
+
+    /// <summary>Task 408b-2: the list names a Task twice. Nothing is written.</summary>
+    internal const string LeaveOutDuplicate = "rules.closure.leave_out_duplicate";
+
+    /// <summary>Task 408b-2: a Task of the list is not one the plan can leave out as it is now. Nothing is written.</summary>
+    internal const string LeaveOutNotAsPlanned = "rules.closure.leave_out_not_as_planned";
+
+    /// <summary>Task 408b-2: a Task of the list needs a reason. Nothing is written.</summary>
+    internal const string LeaveOutReasonNeeded = "rules.closure.leave_out_reason_needed";
+
+    /// <summary>Task 408b-2: the list is more than one record holds. Nothing is written.</summary>
+    internal const string LeaveOutTooLarge = "rules.closure.leave_out_too_large";
+
+    /// <summary>Task 408b-2: no owner is decided for the completion Action. Nothing is written.</summary>
+    internal const string LeaveOutOwnerNotDecided = "rules.closure.leave_out_owner_not_decided";
+
+    /// <summary>Task 408b-2: the completion Action of the Task is recorded already, or a person deleted it. Nothing is written.</summary>
+    internal const string LeaveOutTooLate = "rules.closure.leave_out_too_late";
+
+    /// <summary>
+    /// Task 408b-2: the request has a list and the Task is closed already with the outcome it names. The answer depends on nothing else: neither on how or by whom the Task was closed, nor on
+    /// what was left out then. Nothing is written. The same close without a list is a repeat (<see cref="TaskCloseResponse.Repeated"/>).
+    /// </summary>
+    internal const string LeaveOutAlreadyClosed = "rules.closure.leave_out_already_closed";
+
+    /// <summary>Task 408b-2: the list could not be checked or kept now, or a preview could not be made. Nothing is closed; the same request may be sent again.</summary>
+    internal const string LeaveOutUnavailable = "rules.closure.leave_out_unavailable";
+
     internal const string InvalidOutcome = "rules.closure.invalid_outcome";
     internal const string FutureCompletion = "rules.closure.future_completion";
     internal const string CompletionBeforeTask = "rules.closure.completion_before_task";
@@ -247,7 +294,8 @@ internal static class ClosureCodes
 /// <c>rules.renewal.version_required</c>); optional for any other. When given, the item is confirmed at that version only (409
 /// <c>rules.renewal.item_updated</c>, with the new version and dates).
 /// </param>
-public sealed record TaskConfirmRequest(Guid? RightId, string? Version = null);
+/// <param name="LeaveOut">Refused when it names anything (<see cref="ClosureCodes.LeaveOutNotAccepted"/>).</param>
+public sealed record TaskConfirmRequest(Guid? RightId, string? Version = null, IReadOnlyList<LeaveOutRequest>? LeaveOut = null);
 
 /// <summary>A confirmation as recorded: ids and the state (no content, ADR-015).</summary>
 /// <param name="TaskId">The item confirmed.</param>
@@ -303,13 +351,27 @@ internal static class ConfirmationRunId
 /// The completion date; today in the caller's time zone when absent. Never after that day (design 8.7). Task 405b: a renewal due or grace Task closed as
 /// Completed must name it while renewals are switched on (<see cref="ClosureCodes.CompletedDateRequired"/>).
 /// </param>
-public sealed record TaskCloseRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate);
+/// <param name="LeaveOut">
+/// The Tasks of the completion Action's plan that are not created. Refused when it names anything while <see cref="TaskChoiceDoor.ClosingAcceptsAList"/> is off
+/// (<see cref="ClosureCodes.LeaveOutNotAvailable"/>). For a Task that is closed already with the same outcome it changes nothing and is refused (<see cref="ClosureCodes.LeaveOutAlreadyClosed"/>): what was left out was decided at the close.
+/// </param>
+public sealed record TaskCloseRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate, IReadOnlyList<LeaveOutRequest>? LeaveOut = null);
+
+/// <summary>What a close of one Task would bring (<c>POST /api/rules/tasks/{id}/close/preview</c>, task 408b-2): the close's own request without its list. Writes nothing.</summary>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="TaskCloseRequest"/>. (2) Extension: it has <c>leaveOut</c>, which a preview does not take. (3) Cost of doing nothing: a
+/// list sent to the preview would be dropped without a word.
+/// </remarks>
+/// <param name="Outcome">As <see cref="TaskCloseRequest.Outcome"/>.</param>
+/// <param name="RightId">As <see cref="TaskCloseRequest.RightId"/>.</param>
+/// <param name="CompletedDate">As <see cref="TaskCloseRequest.CompletedDate"/>. The dates of the plan count from it, so the close must name the same one.</param>
+public sealed record TaskClosePreviewRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate);
 
 /// <summary>A bulk quick close (<c>POST /api/rules/tasks/close-bulk</c>).</summary>
 public sealed record TaskBulkCloseRequest(IReadOnlyList<TaskBulkCloseItem>? Items);
 
-/// <summary>One Task of a bulk quick close.</summary>
-public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? RightId, DateOnly? CompletedDate);
+/// <summary>One Task of a bulk quick close. <paramref name="LeaveOut"/> is refused when it names anything (<see cref="ClosureCodes.LeaveOutNotAccepted"/>).</summary>
+public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? RightId, DateOnly? CompletedDate, IReadOnlyList<LeaveOutRequest>? LeaveOut = null);
 
 /// <summary>A close as recorded: ids, the outcome and status names, counts and the completion state (no content, ADR-015).</summary>
 /// <param name="TaskId">The Task closed.</param>
@@ -387,6 +449,12 @@ internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Gui
     /// Task 405n: whether the caller can read another Task, asked AS THE CALLER, so an answer names it only then. Null, no, unknown or a fault: it is not named.
     /// </summary>
     internal Func<Guid, CancellationToken, Task<bool>>? CanRead { get; init; }
+
+    /// <summary>Task 408b-2: whether the caller can change a right, asked AS THE CALLER. Only a close with a list asks. Null, no, unknown or a fault: they cannot.</summary>
+    internal Func<Guid, CancellationToken, Task<bool>>? CanWriteRight { get; init; }
+
+    /// <summary>Task 408b-2: the signed-in person, as whom the plan of a close with a list is made. Null: no list is taken.</summary>
+    internal System.Security.Claims.ClaimsPrincipal? User { get; init; }
 }
 
 /// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>

@@ -354,9 +354,13 @@ internal sealed class MissWorld
     public ILogger<CompletionActionEnqueuer> ActionsLogger { get; set; } = NullLogger<CompletionActionEnqueuer>.Instance;
 
     /// <summary>The completion enqueuer (its TaskMissed path) over this store.</summary>
+    /// <summary>When set, the run recorder of <see cref="Actions"/>.</summary>
+    public Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder? CompletionRuns { get; set; }
+
     public CompletionActionEnqueuer Actions() => new(
         Dataverse.Object, Creator, Jobs.Object, new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
-        Evaluation.TrustedRightTestSupport.Over(Dataverse.Object), ActionsLogger)
+        Evaluation.TrustedRightTestSupport.Over(Dataverse.Object),
+        CompletionRuns ?? new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(Dataverse.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), ActionsLogger)
     {
         ReleaseSource = (id, _) =>
         {

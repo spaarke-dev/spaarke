@@ -23,10 +23,8 @@ namespace Spaarke.ArchTests;
 /// empty, and a caller is added only under uac-r2 review.</item>
 /// </list>
 /// <para><b>Who is listed.</b> Rules task 405a added its executor method for <c>RaiseRenewalIntent</c>, <c>RaiseRenewalHandler.RaiseAsync</c> (named
-/// <c>ApplyAsync</c> until task 405n, which gave it the guard's proof to take), to both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService.CommitAsync</c>
-/// (the in-request commit through <c>IPlanExecutor</c>) is NEVER listed (uac-r2 condition e): it reaches the handler only through the executor,
-/// is acceptable only while RightSource is unset (<c>RightSourceWiringGuardTests</c>), and if RightSource is ever wired, W3 and 405 go back to
-/// uac-r2 first.</para>
+/// <c>ApplyAsync</c> until task 405n, which gave it the guard's proof to take), to both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService</c>
+/// (the in-request path, which runs no plan) is NEVER listed (uac-r2 condition e).</para>
 /// <para><b>Receivers.</b> The writer implements no interface, is sealed, and nothing derives from it; the payload is a sealed class (no record copy
 /// constructor) with exactly one constructor, private. Both pinned below, so a call cannot hide behind an interface or a subclass.</para>
 /// <para><b>No way round the two pins</b> (uac-r2 pass 1 F3). <c>newobj IpRenewalPeriod::.ctor</c> appears only inside <c>FromIntent</c>, so a
@@ -78,13 +76,13 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
-    /// review); <c>InteractiveRulesService.CommitAsync</c> never.
+    /// review); <c>InteractiveRulesService</c> never.
     /// </summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedWriterCallers = new HashSet<MemberSig> { RaiseRenewalRaise };
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriod.FromIntent</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
-    /// review); <c>InteractiveRulesService.CommitAsync</c> never.
+    /// review); <c>InteractiveRulesService</c> never.
     /// </summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedFactoryCallers = new HashSet<MemberSig> { RaiseRenewalRaise };
 
@@ -392,7 +390,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         problems.AddRange(DeclarationProblems(module, WriteAsync, "pinned target"));
 
         Assert.True(problems.Count == 0, "uac-r2 condition 1/a: the W3 writer is app-only and takes no principal; a caller is added only under uac-r2 "
-                                         + "review (rules task 405a's RaiseRenewalHandler.RaiseAsync; never InteractiveRulesService.CommitAsync):\n  "
+                                         + "review (rules task 405a's RaiseRenewalHandler.RaiseAsync; never InteractiveRulesService):\n  "
                                          + string.Join("\n  ", problems));
         Assert.Equal([RaiseRenewalRaise.ToString()], AllowedWriterCallers.Select(c => c.ToString()));
     }

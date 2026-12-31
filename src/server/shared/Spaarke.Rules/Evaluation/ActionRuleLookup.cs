@@ -53,19 +53,20 @@ public sealed class ActionRuleLookup
     /// The rules an evaluation of an Action of type <paramref name="actionTypeCode"/> with <paramref name="openBlocks"/> reads, in the order
     /// of the list the lookup was built over. Pass the open blocks the <see cref="EvaluationContext"/> gets: a block whose rule is left out
     /// would be reported as content the release does not have. Pass <see cref="EvaluationContext.LeftOut"/> as <paramref name="leftOut"/> too: without its rule
-    /// a block that is not open is not reported at all.
+    /// a block that is not open is not reported at all. There is no default: a caller whose evaluation gets no left-out Tasks says so with an empty list.
     /// </summary>
-    public IReadOnlyList<CompiledRule> For(string actionTypeCode, IReadOnlyList<OpenBlock> openBlocks, IReadOnlyList<LeftOutBlock>? leftOut = null)
+    public IReadOnlyList<CompiledRule> For(string actionTypeCode, IReadOnlyList<OpenBlock> openBlocks, IReadOnlyList<LeftOutBlock> leftOut)
     {
         ArgumentException.ThrowIfNullOrEmpty(actionTypeCode);
         ArgumentNullException.ThrowIfNull(openBlocks);
-        if (openBlocks.Count == 0 && leftOut is not { Count: > 0 })
+        ArgumentNullException.ThrowIfNull(leftOut);
+        if (openBlocks.Count == 0 && leftOut.Count == 0)
         {
             return _rulesByTrigger.TryGetValue(actionTypeCode, out var triggered) ? triggered : [];
         }
 
         var indexes = new SortedSet<int>(_byTrigger.TryGetValue(actionTypeCode, out var own) ? own : []);
-        foreach (var ruleKey in openBlocks.Select(block => block.RuleKey).Concat((leftOut ?? []).Select(block => block.RuleKey)))
+        foreach (var ruleKey in openBlocks.Select(block => block.RuleKey).Concat(leftOut.Select(block => block.RuleKey)))
         {
             if (_byKey.TryGetValue(ruleKey, out var versions))
             {

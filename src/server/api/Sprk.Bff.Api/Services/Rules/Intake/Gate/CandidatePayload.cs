@@ -120,6 +120,7 @@ internal static class CandidatePayload
         && candidate.ActionEntry is >= 1 and <= DocketCandidate.MaxActionEntries
         && candidate.StoppedConfirmation?.By != Guid.Empty
         && KnownActionsAreDefined(candidate)
+        && TaskChoiceIsDefined(candidate)
         && (candidate.Original is null || IsDefined(candidate.Original));
 
     // Only a confirmation names the Actions that were there: at least one, each once.
@@ -127,6 +128,11 @@ internal static class CandidatePayload
         candidate.KnownActionEventIds is not { } known
         || (candidate.State is CandidateState.Confirmed or CandidateState.Corrected
             && known.Count > 0 && !known.Contains(Guid.Empty) && known.Distinct().Count() == known.Count);
+
+    // Only a confirmation has one. Whether it is this confirmation's is asked where it is used (CandidateTaskChoice.IsOf): a choice that is not does not make the row unusable.
+    private static bool TaskChoiceIsDefined(DocketCandidate candidate) =>
+        candidate.TaskChoice is not { } choice
+        || (candidate.State is CandidateState.Confirmed or CandidateState.Corrected && choice.Tasks.All(t => t is not null));
 
     private static JsonSerializerOptions CreateOptions()
     {

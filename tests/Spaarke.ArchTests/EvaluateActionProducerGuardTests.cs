@@ -40,12 +40,51 @@ namespace Spaarke.ArchTests;
 /// the candidate's right (<c>CallerRecordAccessProbe</c>, by <c>CandidateAuthorization.DecideRecordAsync</c>), on confirm, on correct and on finishing one. The
 /// recorder records only a stored confirmation that names its person, and creates the Action itself. Tested in <c>CandidateDispositionsTests</c> and
 /// <c>CandidateAccessAuthTests</c>. The recorder is reached only through the dispositions, pinned below.</para>
+/// <para>Task 408b-2: a person can leave out Tasks when an Action is recorded, and the first run of that Action has to find the choice. So each submit of a producer keeps the choice first, or
+/// <see cref="NoChoice"/> says why there can be none; a new producer does one of the two.</para>
 /// <para>Task 405o: the job of a check pass, whose pass key is reserved, is made by a factory of its own (<see cref="EvaluateActionJobHandler.CreateCheckPassJob"/>). Nothing calls it yet, pinned below:
 /// a caller is added with what it checks before it starts a pass.</para>
 /// Enforced by: this IL scan (CI and the Stop hook), with a must-fire control per form and must-not-fire controls.
 /// </summary>
 public sealed class EvaluateActionProducerGuardTests
 {
+    /// <summary>The methods that submit an evaluation without keeping a choice first, each with why the Action can have none.</summary>
+    private static readonly IReadOnlyDictionary<string, string> NoChoice = new SortedDictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["CompletionActionEnqueuer.RecordMissAsync"] = "The Action of a passed date: no person records it, so nobody can leave anything out.",
+        ["IpActionEntry.RaiseAsync"] = "IP's own Action. An engine row (EvaluateActionJobHandler.ClaimsEngine) is refused there, so it never submits a completion Action or a candidate's whose choice is still to come.",
+    };
+
+    /// <summary>The methods of <paramref name="types"/> that submit an evaluation of an Action and do not call <c>KeepChoiceAsync</c> before it.</summary>
+    private static string[] SubmitsWithoutAChoice(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .GroupBy(r => (r.Caller, r.CallerMethod))
+            .Where(body => body.Any(r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateJob)))
+            .Where(body => !body.TakeWhile(r => r.Target.Name != nameof(JobSubmissionService.SubmitJobAsync)).Any(r => r.Target.Name == "KeepChoiceAsync"))
+            .Select(body => $"{IlCallScan.Outermost(body.Key.Caller).Name}.{IlCallScan.SourceMethodName(body.Key.Caller, body.Key.CallerMethod)}")
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "408b-2: every submit of an Action's evaluation keeps what a person left out first, or is listed with why there can be nothing")]
+    public void EverySubmit_KeepsTheChoiceFirst()
+    {
+        var found = SubmitsWithoutAChoice(BffTypes.Value.Where(t => IlCallScan.Outermost(t) != typeof(EvaluateActionJobHandler)));
+        Assert.True(found.SequenceEqual(NoChoice.Keys, StringComparer.Ordinal),
+            "An evaluation that starts before the choice row is there creates the Tasks a person left out. Keep the choice before SubmitJobAsync, or list the method in NoChoice with why there can be none. Found:\n"
+            + string.Join("\n", found));
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(IpActionEntry))),
+            r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.ClaimsEngine));
+    }
+
+    [Fact(DisplayName = "408b-2 controls: a submit without the choice, and one before it, fire; one after it does not")]
+    public void TheChoiceScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(ChoiceControlNone), typeof(ChoiceControlAfter) })
+            Assert.Equal(new[] { $"{control.Name}.Run" }, SubmitsWithoutAChoice(IlCallScan.WithNested(control)));
+        Assert.Empty(SubmitsWithoutAChoice(IlCallScan.WithNested(typeof(ChoiceControlBefore))));
+    }
+
     /// <summary>The handler (with its partial parts and nested types), its payload record, and the three producers (task 412: the IP entry point; task 500b: the recorder of a docket candidate's Action).</summary>
     private static readonly Type[] Producers =
         [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder)];
@@ -329,4 +368,34 @@ internal sealed class CandidateRecorderControlDirect(CandidateActionRecorder rec
 internal static class CandidateRecorderControlQuiet
 {
     internal static string Name() => nameof(ICandidateActionRecorder.RecordAsync);
+}
+
+/// <summary>MUST FIRE: a submit that keeps no choice.</summary>
+internal static class ChoiceControlNone
+{
+    internal static async Task Run(JobSubmissionService jobs) => await jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(null!, "c"), default);
+}
+
+/// <summary>MUST FIRE: the choice is kept after the submit.</summary>
+internal static class ChoiceControlAfter
+{
+    internal static async Task Run(JobSubmissionService jobs)
+    {
+        await jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(null!, "c"), default);
+        await KeepChoiceAsync();
+    }
+
+    private static Task KeepChoiceAsync() => Task.CompletedTask;
+}
+
+/// <summary>MUST NOT FIRE: the choice is kept first.</summary>
+internal static class ChoiceControlBefore
+{
+    internal static async Task Run(JobSubmissionService jobs)
+    {
+        await KeepChoiceAsync();
+        await jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(null!, "c"), default);
+    }
+
+    private static Task KeepChoiceAsync() => Task.CompletedTask;
 }

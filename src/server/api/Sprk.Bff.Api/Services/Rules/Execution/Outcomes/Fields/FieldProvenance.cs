@@ -57,6 +57,16 @@ internal sealed record FieldProvenanceEntry
     public string? DecidedOn { get; init; }
 
     /// <summary>
+    /// Task 408b-2: the server-made id of a close that left out Tasks, on the <c>sprk_completionoutcome</c> entry of the Task that was closed. Written in the close's own transaction, together
+    /// with the close record that has the same id; a close without a list has none. Read by <see cref="FieldProvenance.CloseIdOf"/>.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="ClosedBy"/> and <see cref="ClosedOn"/>, the person and the day. (2) Extension: two closes of one Task on one day
+    /// by one person have both the same, so they cannot tell the closes apart. (3) Cost of doing nothing: what was left out at one close would be used for another.
+    /// </remarks>
+    public string? CloseId { get; init; }
+
+    /// <summary>
     /// Task 409b: the person (system user id) who confirmed a held item, on the <c>sprk_confirmationstate</c> entry. There is no confirmed-by
     /// column; this is where the confirmer is recorded.
     /// </summary>
@@ -69,6 +79,10 @@ internal sealed record FieldProvenanceEntry
     /// <see cref="FieldProvenance.SourceActionIdOf"/> for <see cref="SourceDeletedAction"/>; it names no person and no value.
     /// </summary>
     public string? SourceAction { get; init; }
+
+    /// <summary>Members this version does not know. A write of another entry keeps them as they are.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; init; }
 
     /// <summary>An entry for <paramref name="value"/> written now by <paramref name="source"/> in <paramref name="run"/>.</summary>
     internal static FieldProvenanceEntry For(FieldValueSource source, object value, Guid run) => new()
@@ -160,14 +174,16 @@ internal static class FieldProvenance
     }
 
     /// <summary>The entries of a stored column, or <see langword="null"/> when it is absent or cannot be read (fail closed: unknown).</summary>
-    internal static IReadOnlyDictionary<string, FieldProvenanceEntry>? Read(string? stored)
+    internal static IReadOnlyDictionary<string, FieldProvenanceEntry>? Read(string? stored) => DocumentOf(stored)?.Fields;
+
+    private static Document? DocumentOf(string? stored)
     {
         if (string.IsNullOrWhiteSpace(stored))
             return null;
         try
         {
             var document = JsonSerializer.Deserialize<Document>(stored, Json);
-            return document is { V: Version, Fields: { } fields } ? fields : null;
+            return document is { V: Version, Fields: not null } ? document : null;
         }
         catch (JsonException)
         {
@@ -200,20 +216,23 @@ internal static class FieldProvenance
     /// <summary>
     /// The column text with <paramref name="entries"/> set (each replaces the field's earlier entry; other fields' entries are kept). A stored
     /// text that cannot be read is replaced: its fields then read as unknown, which holds (fail closed). Throws when the result would not fit. A source
-    /// Action id the stored text does not give strictly (<see cref="SourceActionIdOf"/>) is not kept, so a write never turns it into one.
+    /// Action id or a close id the stored text does not give strictly (<see cref="SourceActionIdOf"/>, <see cref="CloseIdOf"/>) is not kept, so a write never turns it into one.
     /// </summary>
     internal static string With(string? stored, IEnumerable<(string Column, FieldProvenanceEntry Entry)> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         var fields = new SortedDictionary<string, FieldProvenanceEntry>(StringComparer.Ordinal);
-        foreach (var (column, entry) in Read(stored) ?? new Dictionary<string, FieldProvenanceEntry>())
+        var before = DocumentOf(stored);
+        foreach (var (column, entry) in before?.Fields ?? [])
             fields[column] = entry;
         if (fields.TryGetValue(EngineEventColumns.SourceAction, out var source) && source.SourceAction is not null && SourceActionIdOf(stored) is null)
             fields[EngineEventColumns.SourceAction] = source with { SourceAction = null };
+        if (fields.TryGetValue(EngineEventColumns.CompletionOutcome, out var closed) && closed.CloseId is not null && CloseIdOf(stored) is null)
+            fields[EngineEventColumns.CompletionOutcome] = closed with { CloseId = null };
         foreach (var (column, entry) in entries)
             fields[column] = entry;
 
-        var text = JsonSerializer.Serialize(new Document { V = Version, Fields = new Dictionary<string, FieldProvenanceEntry>(fields, StringComparer.Ordinal) }, Json);
+        var text = JsonSerializer.Serialize(new Document { V = Version, Fields = new Dictionary<string, FieldProvenanceEntry>(fields, StringComparer.Ordinal), Unknown = before?.Unknown }, Json);
         return text.Length <= MaxLength
             ? text
             : throw new InvalidOperationException($"engine_write.provenance_too_long: the field provenance would exceed {MaxLength} characters.");
@@ -224,7 +243,16 @@ internal static class FieldProvenance
     /// exactly one id in that entry, written as the engine writes it. A name that occurs twice (in any case), a text that cannot be read, and an empty or
     /// other id give null.
     /// </summary>
-    internal static Guid? SourceActionIdOf(string? stored)
+    internal static Guid? SourceActionIdOf(string? stored) => IdOf(stored, EngineEventColumns.SourceAction, "sourceAction");
+
+    /// <summary>
+    /// The id of the close with a list that the Task was closed with (<see cref="FieldProvenanceEntry.CloseId"/>), or null. Read as strictly as <see cref="SourceActionIdOf"/>: a text that
+    /// gives it twice, or in another spelling, gives none.
+    /// </summary>
+    internal static Guid? CloseIdOf(string? stored) => IdOf(stored, EngineEventColumns.CompletionOutcome, "closeId");
+
+    /// <summary>The one id in the member <paramref name="member"/> of the one entry on <paramref name="column"/>, or null.</summary>
+    private static Guid? IdOf(string? stored, string column, string member)
     {
         if (string.IsNullOrWhiteSpace(stored))
             return null;
@@ -233,8 +261,8 @@ internal static class FieldProvenance
             using var document = JsonDocument.Parse(stored);
             return Only(document.RootElement, "v") is { ValueKind: JsonValueKind.Number } version && version.TryGetInt32(out var number) && number == Version
                    && Only(document.RootElement, "fields") is { } fields
-                   && Only(fields, EngineEventColumns.SourceAction) is { } entry
-                   && Only(entry, "sourceAction") is { ValueKind: JsonValueKind.String } text
+                   && Only(fields, column) is { } entry
+                   && Only(entry, member) is { ValueKind: JsonValueKind.String } text
                    && Guid.TryParseExact(text.GetString(), "D", out var id) && id != Guid.Empty
                    && string.Equals(text.GetString(), id.ToString("D"), StringComparison.Ordinal)
                 ? id
@@ -278,5 +306,8 @@ internal static class FieldProvenance
         public int V { get; init; }
 
         public Dictionary<string, FieldProvenanceEntry>? Fields { get; init; }
+
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? Unknown { get; init; }
     }
 }

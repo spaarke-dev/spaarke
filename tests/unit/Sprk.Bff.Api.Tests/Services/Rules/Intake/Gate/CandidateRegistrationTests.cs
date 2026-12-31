@@ -91,6 +91,14 @@ public sealed class CandidateRegistrationTests
         var schedule = provider.GetServices<ScheduledJobRegistration>().Should().ContainSingle(r => r.Job is CandidateResumeJob).Subject;
         schedule.Enabled.Should().BeFalse();
         schedule.CronSchedule.Should().Be(CandidateResumeJob.DefaultCronSchedule);
+
+        // Task 408b-2: the finisher of closes is there in both states of the flag, with its one source and a schedule of its own, switched off.
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Sprk.Bff.Api.Services.Rules.Closures.TaskCloseFinisher));
+        scope.ServiceProvider.GetServices<Sprk.Bff.Api.Services.Rules.Closures.ITaskCloseSource>().Should().ContainSingle()
+            .Which.Should().BeOfType<Sprk.Bff.Api.Services.Rules.Closures.ListedCloseSource>();
+        var finish = provider.GetServices<ScheduledJobRegistration>().Should().ContainSingle(r => r.Job is Sprk.Bff.Api.Services.Rules.Closures.TaskCloseFinishJob).Subject;
+        (finish.Enabled, finish.CronSchedule).Should().Be((false, "12,27,42,57 * * * *"));
+        scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Rules.Evaluation.TaskChoiceDoor>().Should().Match<Sprk.Bff.Api.Services.Rules.Evaluation.TaskChoiceDoor>(d => !d.ClosingTakesAList && !d.IsOpen);
     }
 
     private static IConfiguration Flag(string? value) =>
@@ -124,10 +132,10 @@ public sealed class CandidateRegistrationTests
         var services = new ServiceCollection();
         services.AddSingleton(Flag("true"));
         var recorder = new CandidateActionRecorder(
-            (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), world.Mock.Object, world.Store(),
+            (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), world.Mock.Object, world.Store(), world.Register,
             (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), world.Lease, TimeProvider.System, NullLogger<CandidateActionRecorder>.Instance);
         services.AddScoped(_ => new CandidateResumer(
-            world.Store(), new CandidateDispositions(world.Store(), new FakeCandidateAccess(), recorder, TimeProvider.System, NullLogger<CandidateDispositions>.Instance),
+            world.Store(), new CandidateDispositions(world.Store(), new FakeCandidateAccess(), recorder, ClosedDoor.New(), TimeProvider.System, NullLogger<CandidateDispositions>.Instance),
             recorder, world.Notifier(new FakeCandidateAccess()), TimeProvider.System, NullLogger<CandidateResumer>.Instance));
         services.AddScoped(_ => new CandidateRegisterCheck(
             world.Store(), world.Register, recorder, new FakeCandidateAccess(), world.Notifier(new FakeCandidateAccess()), world.Mock.Object, TimeProvider.System,

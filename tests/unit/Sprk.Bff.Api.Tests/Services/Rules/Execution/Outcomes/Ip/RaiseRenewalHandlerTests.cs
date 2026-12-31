@@ -1163,7 +1163,7 @@ public sealed class RaiseRenewalHandlerTests
         };
         var actions = new CompletionActionEnqueuer(close.Rig.Dataverse.Object, close.Rig.Claims, close.Rig.Jobs.Object,
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(close.Rig.Dataverse.Object),
-            NullLogger<CompletionActionEnqueuer>.Instance)
+            new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(close.Rig.Dataverse.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance)
         { ReleaseSource = (_, _) => Task.FromResult(_release()) };
         var open = Intent(Closures.RenewalClosureTestRig.Period);
         await Executor().ExecuteAsync(Request(Plan(open), right: right), CancellationToken.None);
@@ -1474,7 +1474,7 @@ public sealed class RaiseRenewalHandlerTests
         var rows = world?.Dataverse.Object ?? new Mock<IGenericEntityService>(MockBehavior.Strict).WithNoMarks().Object;
         return new CompletionActionEnqueuer(rows, _claims, RenewalReleaseTestData.Jobs(_submitted, () => _failSubmit),
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(rows),
-            NullLogger<CompletionActionEnqueuer>.Instance)
+            new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(rows, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance)
         {
             TrustedRightSource = world?.TrustedRight,
             ReleaseSource = (id, _) => id == Release ? Task.FromResult(_release()) : throw new InvalidOperationException("the run's own release only"),

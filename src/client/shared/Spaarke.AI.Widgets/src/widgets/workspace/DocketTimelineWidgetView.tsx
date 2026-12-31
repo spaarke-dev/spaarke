@@ -10,6 +10,9 @@
  * alone), an estimated one also says "Estimated", and one dated before the as-of date says only "Check: may be overdue". The model
  * (`DocketTimelineWidgetModel.ts`) holds those rules.
  *
+ * The Tasks a person left out when recording an Action are a group of their own under the entries, never among the coming Tasks and in no
+ * count. Why one was left out is read only when the reader opens it, is plain text, and is kept only while it is open.
+ *
  * Access is the server's: every read is as the caller. A right or family the caller may not read is "not available" (never partial
  * data), and the family route's 503 before an IP family source exists is "not available yet" (never an empty timeline). Nothing here
  * counts records the caller cannot see.
@@ -33,9 +36,11 @@ import {
 import {
   FAMILY_UNAVAILABLE_CODE,
   RULE_ASSURANCE_NOT_VERIFIED,
+  RULE_LEFT_OUT_TEXT,
   RuleProvenancePanel,
   thinScrollbarStyle,
   type RuleFamilyTimeline,
+  type RuleLeftOutReason,
   type RuleRightTimeline,
   type RulesReadFailure,
   type RulesReadService,
@@ -44,9 +49,11 @@ import {
   ESTIMATED_LABEL,
   MAY_BE_OVERDUE_LABEL,
   PROJECTED_LABEL,
+  buildLeftOut,
   buildNextSteps,
   buildNotes,
   buildRows,
+  type LeftOutRow,
   type TimelineRow,
   type TimelineTarget,
 } from './DocketTimelineWidgetModel';
@@ -140,6 +147,7 @@ const useStyles = makeStyles({
   date: { fontWeight: tokens.fontWeightSemibold, fontVariantNumeric: 'tabular-nums' },
   meta: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
   explain: { alignSelf: 'flex-start' },
+  reason: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   section: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalXS },
   plainList: {
     margin: 0,
@@ -228,6 +236,62 @@ const Row: React.FC<{ row: TimelineRow; onExplain: (row: TimelineRow) => void }>
   );
 };
 
+/** The words for an answer about a reason. */
+function reasonText(answer: RuleLeftOutReason | null): string {
+  if (answer === null) return RULE_LEFT_OUT_TEXT.reading;
+  if (answer.state === 'shown') return RULE_LEFT_OUT_TEXT.reason(answer.reason);
+  return answer.state === 'none' ? RULE_LEFT_OUT_TEXT.noReason : RULE_LEFT_OUT_TEXT.cannotBeShown;
+}
+
+const LeftOutTask: React.FC<{ row: LeftOutRow; service: RulesReadService }> = ({ row, service }) => {
+  const styles = useStyles();
+  const [open, setOpen] = React.useState(false);
+  const [answer, setAnswer] = React.useState<RuleLeftOutReason | null>(null);
+  // Counts the clicks: an answer that arrives after the row was closed, or opened again, is not kept.
+  const asked = React.useRef(0);
+
+  const toggle = (): void => {
+    const now = ++asked.current;
+    setAnswer(null);
+    setOpen(!open);
+    if (open) return;
+    void service.getLeftOutReason(row.task).then(result => {
+      if (asked.current === now) setAnswer(result);
+    });
+  };
+  const label = open ? RULE_LEFT_OUT_TEXT.hideReason : RULE_LEFT_OUT_TEXT.showReason;
+
+  return (
+    <li className={styles.card} data-testid="docket-timeline-left-out-task">
+      <div className={styles.cardTop}>
+        <Text className={styles.date}>{row.date}</Text>
+        <Text weight="semibold">{row.title}</Text>
+      </div>
+      <Text>{row.line}</Text>
+      {row.memberLabel ? <Text className={styles.meta}>{row.memberLabel}</Text> : null}
+      {row.hasReason ? (
+        <Button
+          className={styles.explain}
+          appearance="transparent"
+          size="small"
+          aria-expanded={open}
+          aria-label={`${label}: ${row.title}, ${row.date}`}
+          onClick={toggle}
+        >
+          {label}
+        </Button>
+      ) : (
+        <Text className={styles.meta}>{RULE_LEFT_OUT_TEXT.noReason}</Text>
+      )}
+      {open ? (
+        <Text role="status" className={styles.reason} data-testid="docket-timeline-left-out-reason">
+          {reasonText(answer)}
+        </Text>
+      ) : null}
+    </li>
+  );
+};
+
 export const DocketTimelineWidgetView: React.FC<DocketTimelineWidgetViewProps> = ({ target, service, className }) => {
   const styles = useStyles();
   const [includeProjected, setIncludeProjected] = React.useState(true);
@@ -237,7 +301,7 @@ export const DocketTimelineWidgetView: React.FC<DocketTimelineWidgetViewProps> =
 
   React.useEffect(() => {
     let current = true;
-    setState({ kind: 'loading' });
+    setState({ kind: 'loading' }); // Takes the whole view away, with every reason a reader has open.
     const read =
       target.kind === 'right'
         ? service
@@ -264,6 +328,7 @@ export const DocketTimelineWidgetView: React.FC<DocketTimelineWidgetViewProps> =
       const projections = [{ rightId: value.rightId, projection: value.projection }];
       return {
         rows: buildRows(value.entries, { asOf: value.asOf, includeProjected: value.includeProjected }),
+        leftOut: buildLeftOut([{ rightId: value.rightId, leftOut: value.leftOutByPerson }]),
         nextSteps: buildNextSteps(projections),
         notes: buildNotes(value.diagnostics, projections),
         asOf: value.asOf,
@@ -279,6 +344,10 @@ export const DocketTimelineWidgetView: React.FC<DocketTimelineWidgetViewProps> =
           includeProjected: value.includeProjected,
           memberOrder: order,
         }),
+        leftOut: buildLeftOut(
+          value.members.map(m => ({ rightId: m.rightId, leftOut: m.leftOutByPerson })),
+          order
+        ),
         nextSteps: buildNextSteps(projections, order),
         notes: buildNotes(value.diagnostics, projections, order),
         asOf: value.asOf,
@@ -336,6 +405,23 @@ export const DocketTimelineWidgetView: React.FC<DocketTimelineWidgetViewProps> =
                 ))}
               </ol>
             )}
+
+            {view.leftOut.length > 0 ? (
+              <section
+                className={styles.section}
+                aria-label={RULE_LEFT_OUT_TEXT.heading}
+                data-testid="docket-timeline-left-out"
+              >
+                <Text as="h3" weight="semibold">
+                  {RULE_LEFT_OUT_TEXT.heading}
+                </Text>
+                <ul className={styles.list}>
+                  {view.leftOut.map(row => (
+                    <LeftOutTask key={row.key} row={row} service={service} />
+                  ))}
+                </ul>
+              </section>
+            ) : null}
 
             {view.nextSteps.length > 0 ? (
               <section className={styles.section} aria-label="Possible next steps">

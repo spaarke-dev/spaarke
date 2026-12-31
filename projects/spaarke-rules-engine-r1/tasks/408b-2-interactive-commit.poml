@@ -1,60 +1,47 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="408b-2" project="spaarke-rules-engine-r1">
   <metadata>
-    <title>Interactive commit from the server's own right</title>
+    <title>Choice of Tasks: a person sees the Tasks an Action would bring and may leave some out</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
-    <gate>BLOCKED on the owner's decision on Q2 (what a commit does when the background plan differs from the preview). uac-r2 wants a short shape before any code, then two passes. Not a switch-on condition.</gate>
-    <status>blocked</status>
+    <gate>None. The switches stay off when this merges: TaskChoiceDoor.AppliedByTheExecutor and TaskChoiceDoor.ClosingAcceptsAList.</gate>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
-    <rigor-reason>Tags include bff-api and auth: part B turns on interactive commit, a write path authorized by a server-derived right.</rigor-reason>
+    <rigor-reason>Tags include bff-api and auth: what a person leaves out decides which Tasks the engine creates.</rigor-reason>
     <model-tier>opus</model-tier>
-    <model-tier-reason>Security-sensitive: the first production RightSource, guarded by an IL ArchTest and several uac-r2 rulings.</model-tier-reason>
+    <model-tier-reason>Security-sensitive: the preview is read as the caller, and a reason is shown only to people who may open the Action and its right.</model-tier-reason>
     <effort>high</effort>
-    <parallel-group>gated</parallel-group>
+    <parallel-group>serial</parallel-group>
     <parallel-safe>true</parallel-safe>
     <deps>408b-1</deps>
     <tags>bff-api, auth, dataverse, testing</tags>
-    <estimated-effort>part B: 6-8 hours after the gate opens</estimated-effort>
+    <estimated-effort>one PR</estimated-effort>
   </metadata>
 
-  <prompt>Part A is done: the lock on an engine or system Action's right, family and type (EngineEventRegardingLock; uac-r2 accepted 3fc66ddf3b; merged). Part B: turn interactive commit on by giving InteractiveRulesService (and ClosureService, the same seam) a production ActionRightSource that answers from the server's own record of the Action's right, never from the request body. Do not start part B until the gate holds.</prompt>
+  <prompt>The person who records a suggested Action, or closes a Task whose close records an Action, sees the Tasks that would follow and may leave some out (owner 2026-12-29). A reason is required for a Task with a legal deadline. The background evaluation creates the others. The first design of this task, a commit endpoint that writes the plan itself (part B below in the history), is withdrawn: the background path is the only one that creates Tasks.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the rules engine's interactive, closure and evaluation services and in the BFF's record authorization filters.</role>
-  <goal>A production ActionRightSource is wired into InteractiveRulesService and ClosureService through DI. It answers Matches only for the Action's own trusted right; a different right is the uniform 404; no trusted right is Unavailable (503). Commit re-evaluates with background-path facts after the caller checks. RightSourceWiringGuardTests is changed in the same diff to allow exactly this wiring.</goal>
+  <goal>One preview (TaskChoicePreview) and one stored choice (RunRecorder.TaskChoice) serve both doors. The executor applies the choice (TaskChoices.Apply); a choice that cannot be used creates every Task and puts the case on the administrators' list. A close with a list that was interrupted is finished by a scheduled job.</goal>
 
   <context>
     <background>
-      Part A (done, merged): `Services/Rules/Execution/EngineEventRegardingLock.cs`, its call sites and census (`EngineEventRegardingLockCensusTests`); notes/task-408b-action-right-lock.md.
-
-      What changed since this POML was first written (2026-12-11). The code is the source of truth:
-      - Do not trust `sprk_regardingipright` alone; a person can write it. The 413a-4 ruling (b) and the guard's precondition (1) name the trusted right: the right recorded on the Action's own intact `rules.evaluate` run, checked against the link. That is `ActionPlanEvaluator.CheckRightAsync`, which already has the `ActionRightSource` shape.
-      - The engine never writes `sprk_regardingipright` on its own rows; it stamps `sprk_engineright` (`EngineEventColumns`, `EngineRightStampGuardTests`). The original step 3, "EngineEventCreator sets sprk_regardingipright", is withdrawn.
-      - The background job's payload-right check exists already: `EvaluateActionJobHandler.ActionRightOfAsync` (411c R3). For an engine-claiming Action it uses the K3-trusted `sprk_engineright`; for a person's Action, its `sprk_regardingipright`.
-      - The uac-r2 408b pass 2 ruling (`ip-contract-alignment.md` §17, line "Ruling (binding on part B)"): part B anchors only on `EngineEventColumns.IsEngineStamped` rows, never on origin 1; it derives the family from the right and never trusts the family stamp.
-      - The commit already ships its 503 `rules.interactive.commit_unavailable` and the uniform 404 for `Mismatch` (task 408). Each preview carries the constant `rules.preview.caller_scoped_facts` diagnostic. CommitAsync reads open blocks (411).
+      The owner's decisions, the terms and the texts are recorded with the project. The commit endpoint (InteractiveRulesService.CommitAsync and its route) and its right source are removed: nothing in the product called it. FR-16's commit is met by recording the Action, after which the background evaluation creates its Tasks; its preview stays.
     </background>
     <relevant-files>
-      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Interactive/InteractiveRulesService.cs (RightSource wiring, commit re-evaluation with FactCaller.ForBackgroundRun)</file>
-      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Interactive.cs and RulesModule.Closures.cs (DI wiring only)</file>
-      <file role="modify">tests/Spaarke.ArchTests/RightSourceWiringGuardTests.cs (same diff)</file>
-      <file role="modify">tests/integration/auth/Rules/InteractiveAuthTests.cs, ClosureAuthTests.cs (same diff)</file>
-      <file role="canonical-reference">ActionPlanEvaluator.CheckRightAsync; EvaluateActionJobHandler.ActionRightOfAsync; EngineEventColumns.ReadEngineRight (K3)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/ (TaskChoice*, RunRecorder.TaskChoice.cs, RunRecorder.CloseChoice.cs)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/PlanExecutor.TaskChoice.cs; Execution/Intake/CandidateActionRecorder.cs; Execution/Outcomes/Events/CompletionActionEnqueuer.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ (ClosureService, TaskCloseFinisher, TaskCloseFinishJob)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DocketTaskChoice/, DocketClosing/; Spaarke.AI.Widgets DocketReview*</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Plans (TaskChoices, LeftOutTasks)</file>
     </relevant-files>
     <dependencies>
-      <dependency task="408" status="complete">ActionRightSource seam, the 503 refusal and the uniform 404 for Mismatch.</dependency>
-      <dependency task="408b part A" status="complete">The lock (uac-r2 accepted 3fc66ddf3b).</dependency>
-      <dependency task="409c" status="pending">The close checks the caller's Read/Write on the source Action before recording the completion Action (guard precondition, first sentence).</dependency>
-      <dependency task="uac-r2 rulings" status="pending">The open questions listed under escalation.</dependency>
+      <dependency task="408b-1" status="complete">The close and the confirmation from the server's own right.</dependency>
     </dependencies>
   </context>
 
   <constraints>
-    <constraint source="RightSourceWiringGuardTests.Preconditions (uac-r2 2026-12-13, 2026-12-17)">Scope: the whole of part B. Every precondition in that constant holds before the first production `set_RightSource`, and the guard plus ClosureAuthTests and InteractiveAuthTests change in the same diff.</constraint>
-    <constraint source="uac-r2 (413a-4 ruling (b); guard precondition 1)">Scope: the right source. Answer Matches only for the Action's own trusted right; never trust `sprk_regardingipright` alone.</constraint>
-    <constraint source="uac-r2 408b pass 2 ruling">Scope: which Actions may commit. Only `IsEngineStamped` rows (origin 1 gets 503/422); family derived from the right, never the family stamp. Reconcile this with the guard's CheckRightAsync wording before building (open question Q1).</constraint>
-    <constraint source="uac-r2 (guard precondition 3)">Scope: commit. Re-evaluate with FactCaller.ForBackgroundRun AFTER the caller checks (internal caller, Write on the Action, Read/Write on the source Action), never instead of them; the caller-path evaluation is preview only.</constraint>
-    <constraint source="418 review K1">Scope: commit. Before commit is turned on, PlanExecutor refuses when a settings loader is registered but nothing was loaded (verify on master; build it if absent).</constraint>
-    <constraint source="project">Scope: all of part B. K3 trust rule for engine rows: engine-stamped AND IsAppCreated; never fall back to a person-writable column.</constraint>
-    <constraint source="ADR-002, ADR-015, bff-extensions">Server-side write path only; ids and codes in logs; Placement Justification, publish-size delta against a fresh master build and a clean CVE scan in the notes and PR.</constraint>
+    <constraint source="owner 2026-12-29">A reason is required for a Task that is Mandatory, or Recommended with a legal deadline category, or that cannot be classified; optional otherwise.</constraint>
+    <constraint source="project">The preview is made as the caller and says so when a fact is not known; a list is compared with that plan, and a list that does not match is refused before anything is written.</constraint>
+    <constraint source="project">K3 trust rule for engine rows: engine-stamped AND created by the application; never a person-writable column.</constraint>
+    <constraint source="ADR-002, ADR-015, bff-extensions">Server-side write path only; ids and codes in logs, never a reason; Placement Justification, publish-size delta and a clean CVE scan in the PR.</constraint>
   </constraints>
 
   <knowledge>
@@ -74,43 +61,38 @@
   </knowledge>
 
   <steps mode="directional">
-    <step order="1">Part A: done (lock, call sites, census, uac-r2 two passes, merged).</step>
-    <step order="2">Gate check: confirm 409c is merged, every guard precondition holds, the 418 K1 refusal exists, and uac-r2 has answered Q1-Q4. If any of these fails, stop and report.</step>
-    <step order="3">Part B: wire the agreed right source into both services through DI. Re-evaluate commit with background-path facts after the caller checks. Update the guard and the auth tests in the same diff.</step>
-    <step order="4">Tests and seeding proofs, gates, notes; send the diff to uac-r2 for two passes.</step>
-    <step order="5">Update TASK-INDEX.md to ✅ [done] and run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="1">The evaluator's part (merged): spaarke-dev/spaarke#4909.</step>
+    <step order="2">Store, preview, both doors, executor, finisher, timeline, administrators' list and screens, with the switches off.</step>
+    <step order="3">Two review passes, fixes, full tests, size and CVE; one PR.</step>
+    <step order="4">After the merge: the schema of the environments, then the switches in later releases.</step>
   </steps>
 
   <escalation>
-    <trigger>Q1 (uac-r2): which right does the commit trust? The candidates are CheckRightAsync (the intact evaluate run agreeing with the link; named by the guard), ActionRightOfAsync (K3 engine right, or the person's link; used by the background job), or the pass 2 ruling's "IsEngineStamped rows only". Engine Actions carry no evaluate run of their own about a link they never have (411 notes: they come back RightLinkMismatch in CheckRightAsync).</trigger>
-    <trigger>Q2 (uac-r2 with the owner; the guard's OPEN DESIGN QUESTION): when the background re-evaluation's plan differs from the caller's preview (because of rights the caller cannot see), what does commit do, and how do the Tasks it writes avoid showing that caller a date derived from hidden rights?</trigger>
-    <trigger>Q3 (uac-r2; 411 design choice 3): a block-affected plan always differs from the preview, which reads no blocks. Is the answer a caller-scoped open-block source in the preview, or one constant refusal?</trigger>
-    <trigger>Q4 (uac-r2; 411 design choice 4): do recalculation change sets computed with app-only open blocks count as "shown to a person"?</trigger>
-    <trigger>If uac-r2 objects to the part B diff, STOP and bring the objection to the owner before merging.</trigger>
+    <trigger>A switch is turned on in a release of its own, with the owner's go for each environment.</trigger>
   </escalation>
 
   <justification>
-    <existing>InteractiveRulesService.RightSource / ClosureService.RightSource (the seam), ActionPlanEvaluator.CheckRightAsync and EvaluateActionJobHandler.ActionRightOfAsync (right derivations).</existing>
-    <extension>Yes: part B adds no new derivation. It wires an existing one, chosen by Q1, into the existing seam.</extension>
-    <cost-of-doing-nothing>Interactive commit, quick close and confirm all answer 503 in production (FR-16, FR-19).</cost-of-doing-nothing>
+    <existing>The stored suggestion and its preview, the run rows (sprk_processingjob), the scheduled-job framework (ADR-036), DocketReviewCard and QuickCloseButton.</existing>
+    <extension>Yes: rows, preview and screens are extended. New are the stored choice (nothing kept what a person did not want) and the finisher job (no job looked at a close again).</extension>
+    <cost-of-doing-nothing>A person cannot keep the engine from creating Tasks nobody wants, or has to close each of them afterwards.</cost-of-doing-nothing>
   </justification>
 
   <outputs>
-    <output type="code">the RightSource wiring and the commit re-evaluation; the guard change</output>
-    <output type="test">auth tests for commit and close with the production source; seeding proofs</output>
-    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-408b-action-right-lock.md (part B section)</output>
+    <output type="code">the choice of Tasks at both doors, the executor's part, the finisher, the screens</output>
+    <output type="test">unit, auth, ArchTests and client tests for each rule</output>
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Part A (met): re-file and re-type are refused on origin 1 and 5 rows through each path family; origin 0 is unaffected; a read fault or missing row refuses; the census fires and passes; WorkProductRecordPersister refuses the four columns.</criterion>
-    <criterion testable="true">Commit and close with the Action's own trusted right proceed. A different right is the uniform 404 and nothing is written. No trusted right gives 503 and nothing is written.</criterion>
-    <criterion testable="true">A request body right that equals only `sprk_regardingipright` (rewritten by a person) and not the trusted right is refused (must-fire).</criterion>
-    <criterion testable="true">Commit executes the background-fact plan only after the caller checks; a caller without Read/Write on the source Action is refused before any evaluation.</criterion>
-    <criterion testable="true">RightSourceWiringGuardTests allows exactly the new wiring and still fires on any other setter (must-fire and must-not-fire controls).</criterion>
-    <criterion testable="true">BFF build, the Rules unit filter, the auth tests and the full ArchTests pass; uac-r2's answers to Q1-Q4 and its two passes are recorded in the notes.</criterion>
+    <criterion testable="true">With a switch off, that door refuses a list before it reads anything, its preview says that Tasks cannot be left out, and recording or closing works as before.</criterion>
+    <criterion testable="true">With it on, exactly the Tasks of the list are not created; the timeline shows them with who and when, and the reason only to people who may read the Action and its right.</criterion>
+    <criterion testable="true">A list that does not match the plan the caller sees, or lacks a required reason, is refused and nothing is written.</criterion>
+    <criterion testable="true">A choice that is not trusted, or is not for this close, is never applied; the case is on the administrators' list.</criterion>
+    <criterion testable="true">A close that was interrupted after its list was stored is finished by the job, or listed; a later close without a list gives every Task.</criterion>
+    <criterion testable="true">TaskChoiceDoorGuardTests keeps each switch a literal of its own, true only when the executor applies the choice (and, for the closings, when the finisher is registered).</criterion>
+    <criterion testable="true">BFF build, the complete unit tests, the auth tests, the full ArchTests and the client suites pass; two review passes are done.</criterion>
   </acceptance-criteria>
 
-  <notes>Split from 408b by uac-r2 on 2026-12-22: the close and the confirm are 408b-1 and have their own right source, so every mention of ClosureService or of the close below belongs to 408b-1; this task is InteractiveRulesService only. Created 2026-12-11 from the 408 review F1. Rewritten 2026-12-22 against master d3446e4eb4: part A done; part B re-based on the rulings since then (413a-4 (b), uac-r2 pass 2, the 2026-12-13/17 guard preconditions, 411c R3) and blocked on 409c and Q1-Q4. The original part B text ("derive the right from the stored sprk_regardingipright"; "EngineEventCreator sets sprk_regardingipright") is withdrawn.</notes>
+  <notes>Split from 408b on 2026-12-22 and rewritten on 2026-12-31 for the owner's decision of 2026-12-29. The close and the confirmation of 408b-1 are in their own task; part A, the lock on an engine Action's right, is done (notes/task-408b-action-right-lock.md). The earlier text is in git.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -392,6 +392,34 @@ internal sealed class RenewalCheckReaderWorld
         return row.Id;
     }
 
+    /// <summary>Task 408b-2: the row that keeps which Tasks a person left out when <paramref name="action"/> was recorded. It names the Action and the right as an evaluation does.</summary>
+    internal void AddTaskChoice(Guid action, int period, Guid? right = null)
+    {
+        var about = right ?? RightA;
+        var state = new RulesRunState
+        {
+            RunId = RunRecorder.RunIdFor(action, about, RunRecorder.TaskChoicePassKey),
+            ActionEventId = action,
+            RightId = about,
+            PassKey = RunRecorder.TaskChoicePassKey,
+            Status = RulesRunStatus.Completed,
+            TaskChoice = new RunTaskChoice
+            {
+                ChosenBy = Person,
+                ChosenAt = "2026-12-01T09:00:00Z",
+                Tasks = [new RunLeftOutTask { RuleKey = FeeRule, RuleVersion = 1, MemberKey = CycleMemberKeys.Of(period) + "/due", RightId = about }],
+            },
+        };
+        Put(new Entity(RunRecorder.RunEntity, state.RunId)
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation),
+            [RunRecorder.StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.Completed),
+            [RunRecorder.ResultColumn] = state.Serialize(),
+            ["sprk_payload"] = $"{{\"actionEventId\":\"{action:D}\"}}",
+            ["modifiedon"] = new DateTime(2026, 12, 1, 9, 5, 0, DateTimeKind.Utc),
+        });
+    }
+
     private static OutcomePlan PlanOf(Guid action, int period)
     {
         var rule = RenewalWorld.RuleOf(FeeRule, 1);

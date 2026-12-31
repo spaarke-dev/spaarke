@@ -63,12 +63,18 @@ public static class CycleMemberKeys
     }
 
     /// <summary>
+    /// Whether <paramref name="memberKey"/> is written as a period's key, also one that <see cref="Read"/> cannot read: for a caller that must never take a renewal
+    /// period's Task for another Task.
+    /// </summary>
+    public static bool IsOfPeriod(string? memberKey) => memberKey is not null && memberKey.StartsWith(PeriodPrefix, StringComparison.Ordinal);
+
+    /// <summary>
     /// The period, mark and part <paramref name="memberKey"/> names; null when it is no period's key, or has a mark that is not one. A marked key has one spelling, so its
     /// period has no leading zero.
     /// </summary>
     public static CycleMemberKey? Read(string? memberKey)
     {
-        if (memberKey is null || !memberKey.StartsWith(PeriodPrefix, StringComparison.Ordinal))
+        if (memberKey is null || !IsOfPeriod(memberKey))
         {
             return null;
         }

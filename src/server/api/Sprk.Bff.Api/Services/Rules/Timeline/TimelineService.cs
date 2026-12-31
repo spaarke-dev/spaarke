@@ -8,12 +8,14 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Timeline;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Rules.Timeline;
 
@@ -35,6 +37,14 @@ namespace Sprk.Bff.Api.Services.Rules.Timeline;
 /// <para><b>Budget (NFR-02, M9: a 30-member family in 5 s at p95).</b> A family is read with one events query and one settings and release load,
 /// and the members are projected one after another; a family of more than <see cref="MaxFamilyMembers"/> members is refused (422) rather than run
 /// over the budget. There is no cache (the brief allows one only if M9 shows it is needed); the elapsed time of each call is logged as a number.</para>
+/// <para><b>Tasks a person left out (task 408b-2).</b> When projected items are asked for, the choices of the rights' Actions are read as the application, and each left-out Task
+/// is given to the projection only when <see cref="LeftOutTaskVisibility"/> says that this caller may see it; the Actions it asks about are the ones just read as the caller, so
+/// that read is its answer about them. It is then no projected item but one of
+/// <see cref="RightTimelineResponse.LeftOutByPerson"/>. For anybody else the timeline is the one without the choice. Choices that cannot be read refuse the call, as recorded
+/// events that cannot be read do; so do more than <see cref="RunRecorder.MaxTaskChoices"/> (5,000) choice rows on the rights of one call, trusted or not. A call covers at most
+/// <see cref="MaxFamilyMembers"/> rights, so that takes more than 166 Actions with a left-out Task on every one of 30 rights; the recorded events of a call are refused above the
+/// same number (<see cref="ActualEventReader.MaxRows"/>), and a family has hundreds. Who left a listed Task out is named as the caller reads that person's row; a name that cannot be
+/// read is absent, and the timeline is shown all the same. The projection reads no open task blocks, so it is not given what was left out of those either (<c>EvaluationContext.LeftOut</c>).</para>
 /// <para><b>Logs (ADR-015, ADR-044).</b> Ids, counts, codes and exception type names only.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>InteractiveRulesService</c> evaluates one Action on request and
 /// writes nothing, and <c>TimelineProjector</c> is the pure projection; nothing assembles a right's recorded and projected items. (2) Extension:
@@ -52,6 +62,9 @@ public sealed class TimelineService
     private readonly DocketingSettingsStore _settings;
     private readonly IFamilyMemberSource _families;
     private readonly CorrectedCompletionActions _corrected;
+    private readonly RunRecorder _runs;
+    private readonly LeftOutTaskVisibility _leftOut;
+    private readonly IDataverseUserClient _user;
     private readonly TimeProvider _time;
     private readonly ILogger<TimelineService> _logger;
 
@@ -63,6 +76,9 @@ public sealed class TimelineService
         DocketingSettingsStore settings,
         IFamilyMemberSource families,
         CorrectedCompletionActions corrected,
+        RunRecorder runs,
+        LeftOutTaskVisibility leftOut,
+        IDataverseUserClient user,
         TimeProvider time,
         ILogger<TimelineService> logger)
     {
@@ -72,6 +88,9 @@ public sealed class TimelineService
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _families = families ?? throw new ArgumentNullException(nameof(families));
         _corrected = corrected ?? throw new ArgumentNullException(nameof(corrected));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
+        _leftOut = leftOut ?? throw new ArgumentNullException(nameof(leftOut));
+        _user = user ?? throw new ArgumentNullException(nameof(user));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -94,7 +113,7 @@ public sealed class TimelineService
             return TimelineResult<RightTimelineResponse>.Refused(TimelineRefusal.NotFound);
         }
 
-        var built = await BuildAsync(resolved.Value, includeProjected, now, ct).ConfigureAwait(false);
+        var built = await BuildAsync(resolved.Value, includeProjected, user, now, ct).ConfigureAwait(false);
         if (built.Refusal is { } buildRefusal)
         {
             return TimelineResult<RightTimelineResponse>.Refused(buildRefusal);
@@ -103,7 +122,10 @@ public sealed class TimelineService
         var member = built.Value!.Members[0];
         _logger.LogInformation("[RULES-TIMELINE] right {RightId}: {Entries} entr(ies), projected={IncludeProjected}, {ElapsedMs} ms", rightId, member.Entries.Count, includeProjected, clock.ElapsedMilliseconds);
         return TimelineResult<RightTimelineResponse>.Ok(new RightTimelineResponse(
-            rightId, built.Value.AsOfText, includeProjected, member.Entries, member.Suppressed, member.View, TimelineDiagnostic.For(includeProjected, built.Value.NextDatesNotChecked)));
+            rightId, built.Value.AsOfText, includeProjected, member.Entries, member.Suppressed, member.View, TimelineDiagnostic.For(includeProjected, built.Value.NextDatesNotChecked))
+        {
+            LeftOutByPerson = member.LeftOut,
+        });
     }
 
     /// <summary>The timeline of a family as the caller: its members' timelines merged in date order.</summary>
@@ -143,7 +165,7 @@ public sealed class TimelineService
             return TimelineResult<FamilyTimelineResponse>.Refused(TimelineRefusal.NotFound);
         }
 
-        var built = await BuildAsync(resolved.Value, includeProjected, now, ct).ConfigureAwait(false);
+        var built = await BuildAsync(resolved.Value, includeProjected, user, now, ct).ConfigureAwait(false);
         if (built.Refusal is { } buildRefusal)
         {
             return TimelineResult<FamilyTimelineResponse>.Refused(buildRefusal);
@@ -155,12 +177,12 @@ public sealed class TimelineService
             familyId, members.Count, entries.Count, includeProjected, clock.ElapsedMilliseconds);
         return TimelineResult<FamilyTimelineResponse>.Ok(new FamilyTimelineResponse(
             familyId, built.Value.AsOfText, includeProjected,
-            members.Select(m => new FamilyTimelineMember(m.RightId, m.Suppressed, m.View)).ToList(), entries, TimelineDiagnostic.For(includeProjected, built.Value.NextDatesNotChecked)));
+            members.Select(m => new FamilyTimelineMember(m.RightId, m.Suppressed, m.View) { LeftOutByPerson = m.LeftOut }).ToList(), entries, TimelineDiagnostic.For(includeProjected, built.Value.NextDatesNotChecked)));
     }
 
     private sealed record ResolvedRight(Guid RightId, Spaarke.Rules.Evaluation.FactSnapshot Facts);
 
-    private sealed record MemberTimeline(Guid RightId, IReadOnlyList<TimelineEntry> Entries, int Suppressed, TimelineProjectionView? View);
+    private sealed record MemberTimeline(Guid RightId, IReadOnlyList<TimelineEntry> Entries, int Suppressed, TimelineProjectionView? View, IReadOnlyList<TimelineLeftOutTask>? LeftOut = null);
 
     private sealed record Built(string AsOfText, IReadOnlyList<MemberTimeline> Members, bool NextDatesNotChecked);
 
@@ -205,7 +227,8 @@ public sealed class TimelineService
     }
 
     /// <summary>Steps two to four: the recorded events, then (when asked) the release, the settings and the projection of each right.</summary>
-    private async Task<(Built? Value, TimelineRefusal? Refusal)> BuildAsync(IReadOnlyList<ResolvedRight> rights, bool includeProjected, Instant now, CancellationToken ct)
+    private async Task<(Built? Value, TimelineRefusal? Refusal)> BuildAsync(
+        IReadOnlyList<ResolvedRight> rights, bool includeProjected, ClaimsPrincipal user, Instant now, CancellationToken ct)
     {
         var read = await _actual.ReadAsync(rights.Select(r => r.RightId).ToList(), ct).ConfigureAwait(false);
         if (read.Outcome != ActualEventsOutcome.Ok)
@@ -220,8 +243,15 @@ public sealed class TimelineService
         ReleaseBundleContent? content = null;
         ProjectionSettings? settings = null;
         string? releaseKeyForLog = null;
+        IReadOnlyList<StoredTaskChoice> choices = [];
         if (includeProjected)
         {
+            if (await ChoicesForAsync(read, user, ct).ConfigureAwait(false) is not { } shown)
+            {
+                return (null, ActualRefusal(ActualEventsOutcome.Unavailable));
+            }
+
+            choices = shown;
             var load = await _store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
             if (load.State != RuleStoreLoadState.Loaded || load.Index is not { } index)
             {
@@ -273,6 +303,8 @@ public sealed class TimelineService
                     CalendarKnownAt = now,
                     OpenBlocks = OpenBlocksOf(actual),
                     RecordedActions = RecordedActionsOf(actual.Where(e => !corrections.ContainsKey(e.EventId)).ToList()),
+                    TaskChoices = choices.Where(c => c.RightId == right.RightId).Select(c => c.ToChoice()).ToList(),
+                    RightId = right.RightId.ToString("D", CultureInfo.InvariantCulture),
                 }, settings!);
             }
             catch (ArgumentException ex)
@@ -300,11 +332,101 @@ public sealed class TimelineService
             }
 
             var entries = TimelineMerger.Merge(right.RightId, actual, projection, items, out var suppressed, corrections);
-            members.Add(new MemberTimeline(right.RightId, entries, suppressed, view));
+            members.Add(new MemberTimeline(right.RightId, entries, suppressed, view, TimelineMerger.LeftOut(actual, projection, choices)));
         }
 
         var nextDatesNotChecked = corrections.Values.Any(c => c != TimelineDiagnostic.ActionCorrected);
-        return (new Built(LocalDatePattern.Iso.Format(asOf), members, nextDatesNotChecked), null);
+        return (new Built(LocalDatePattern.Iso.Format(asOf), await WithNamesAsync(members, ct).ConfigureAwait(false), nextDatesNotChecked), null);
+    }
+
+    /// <summary>
+    /// Task 408b-2: <paramref name="members"/> with the name of each person who left out a listed Task, all read in one request as the caller. A name that is not in the answer, and
+    /// every name when the read failed, stays absent.
+    /// </summary>
+    private async Task<IReadOnlyList<MemberTimeline>> WithNamesAsync(IReadOnlyList<MemberTimeline> members, CancellationToken ct)
+    {
+        var people = members.SelectMany(m => m.LeftOut ?? []).Select(l => l.LeftOutBy).Distinct().ToList();
+        if (people.Count == 0)
+        {
+            return members;
+        }
+
+        var names = new Dictionary<Guid, string>();
+        try
+        {
+            var response = await _user.GetAsync($"systemusers?$select=systemuserid,fullname&$filter={SignalReadService.InFilter("systemuserid", people)}", ct).ConfigureAwait(false);
+            if (!response.IsSuccess)
+            {
+                _logger.LogWarning("[RULES-TIMELINE] the names of {Count} person(s) could not be read ({Code}); shown without", people.Count, response.ErrorCode);
+                return members;
+            }
+
+            foreach (var row in response.Body!.Value.GetProperty("value").EnumerateArray())
+            {
+                if (row.TryGetProperty("systemuserid", out var id) && id.TryGetGuid(out var person) && row.TryGetProperty("fullname", out var name)
+                    && name.GetString() is { } text && !string.IsNullOrWhiteSpace(text))
+                {
+                    names[person] = text.Trim();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] the names of {Count} person(s) could not be read ({ExceptionType}); shown without", people.Count, ex.GetType().Name);
+            return members;
+        }
+
+        return members.Select(m => m with { LeftOut = m.LeftOut?.Select(l => l with { LeftOutByName = names.GetValueOrDefault(l.LeftOutBy) }).ToList() }).ToList();
+    }
+
+    /// <summary>
+    /// Task 408b-2: the choices made for the Actions among the events of <paramref name="read"/>, with only the Tasks this caller may see were left out; null when they could not be read.
+    /// </summary>
+    private async Task<IReadOnlyList<StoredTaskChoice>?> ChoicesForAsync(ActualEventsResult read, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var actions = read.Events.Where(e => e.Kind == ActualEventKind.Action).Select(e => (e.EventId, e.RightId)).ToHashSet();
+        if (actions.Count == 0)
+        {
+            return [];
+        }
+
+        TaskChoicesOfRights? found;
+        try
+        {
+            found = await _runs.FindTaskChoicesAsync(actions.Select(a => a.RightId).Distinct().ToList(), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] the Tasks left out could not be read ({ExceptionType}); nothing returned", ex.GetType().Name);
+            return null;
+        }
+
+        if (found is null)
+        {
+            _logger.LogWarning("[RULES-TIMELINE] the Tasks left out are more than one read covers; nothing returned");
+            return null;
+        }
+
+        _leftOut.ShownTo(user, read);
+        var shown = new List<StoredTaskChoice>();
+        foreach (var choice in found.Choices.Where(c => actions.Contains((c.ActionId, c.RightId))))
+        {
+            var tasks = new List<RunLeftOutTask>();
+            foreach (var task in choice.Choice.Tasks)
+            {
+                if (await _leftOut.MayShowAsync(user, choice.ActionId, task.RightId, ct).ConfigureAwait(false))
+                {
+                    tasks.Add(task);
+                }
+            }
+
+            if (tasks.Count > 0)
+            {
+                shown.Add(choice with { Choice = choice.Choice with { Tasks = tasks } });
+            }
+        }
+
+        return shown;
     }
 
     /// <summary>
@@ -368,12 +490,14 @@ public sealed class TimelineService
     internal static IReadOnlyList<OpenBlock> OpenBlocksOf(IReadOnlyList<ActualEvent> actual)
     {
         var byId = actual.ToDictionary(e => e.EventId);
-        return OpenBlockGrouping.Group(
-            actual
-                .Where(e => e is { EngineStamped: true, Kind: ActualEventKind.Task, BlockId: not null, RuleKey: not null, RuleVersion: not null, MemberKey: not null })
-                .Select(e => new OpenBlockRow(e.EventId, e.BlockId!, e.RuleKey!, CreatingVersionOf(e), e.MemberKey!, e.StatusCode, e.DueDate, e.CompletedDate, e.SourceActionId)),
-            id => byId.GetValueOrDefault(id)?.BaseDate);
+        return OpenBlockGrouping.Group(actual.Select(BlockRowOf).OfType<OpenBlockRow>(), id => byId.GetValueOrDefault(id)?.BaseDate);
     }
+
+    /// <summary>The block member <paramref name="e"/> is (<see cref="OpenBlocksOf"/> remarks), or null when it is none.</summary>
+    internal static OpenBlockRow? BlockRowOf(ActualEvent e) =>
+        e is { EngineStamped: true, Kind: ActualEventKind.Task, BlockId: not null, RuleKey: not null, RuleVersion: not null, MemberKey: not null }
+            ? new OpenBlockRow(e.EventId, e.BlockId, e.RuleKey, CreatingVersionOf(e), e.MemberKey, e.StatusCode, e.DueDate, e.CompletedDate, e.SourceActionId)
+            : null;
 
     /// <summary>The version that created the Task (<see cref="OpenBlocksOf"/> remarks): from its intent key, else the stamped version.</summary>
     private static int CreatingVersionOf(ActualEvent e) =>
