@@ -10,7 +10,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Start moved from 01:32Z to 01:42Z:** this PC's network dropped for a moment at 01:27Z. The new start script stops by itself when the network or a check gives no clean answer.
 - **Way back:** the saved tool row first (`C:/code_files/spaarke-restore-points/dev/rows/RECALL-SESSION-FILE-20261231T002555Z.json`), then server 118 `8620de2d16` (snapshot `C:/wtbffe-c3f30e53a5/deploy/rollback/wwwroot-20261231T002510Z`); nothing to count; ask uac-r2 first unless dev is down; same start rule.
 - **intake #5032 PASS with the door off** (from 01:46Z): both submit tools answer INTAKE_DISABLED (503), also when repeated; no new request, run or document in Dataverse (the file storage was not looked at). These 503 are expected in the watch.
-- **Looks open:** ai-consolidation, word-add-in, ebilling, one sent message.
+- **ai-consolidation #5042 PASS:** 20-file chat, the right file found twice (9 and 14, 20 of 20 read, quoted exactly); a text in none of them answered with none, and that 4 of 20 could not be fully checked. 3-file chat right too, but read file by file, so not over the new path. Follow-ups, not blocking: #5058 (4 files came back without a ranking score), #5059 (Console keeps the suggestions of the previous chat; not from this build).
+- **Looks open:** word-add-in (02:20Z), ebilling (needs a test user's sign-in), one sent message.
 - **Watch:** running, 01:42Z to 02:14Z.
 
 ## 2026-12-30: Dev build 118, `8620de2d16eba529c5a7980023523e130fcf0b90`, server only
