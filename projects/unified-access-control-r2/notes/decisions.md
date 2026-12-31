@@ -4227,3 +4227,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5128 landed 97ef3d86c74c2b4190aac1508a594d72f02c8def and PR 5127 landed bf744c354dd2d1e0a96f3d17f17faea5a58e24d3, trees as agreed. PR 5130 (rules 408b-2): content agreed at 6257124c9fa37d6d3af6d321abec69e8000c201b; it has to take master in first, the new head is checked before it merges. Both doors stay closed; each opens by its own PR and review.
 
 - 2026-12-31: PR 5129 on dev goes server first, Console straight after in the same run, people reload; no change to the PR. Other environments: server and Console together, open pages reloaded or closed (details by message). PRs 5124 and 5129 also go back together.
+
+- 2026-12-31: PR 5130 AGREED at 4283074a795689890b9f511d751ec21201937fae (master merged in, only that merge is new); landed SHA awaited.
