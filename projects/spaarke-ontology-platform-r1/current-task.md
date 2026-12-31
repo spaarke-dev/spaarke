@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-31 (#5028 our part merged; dev on build 120) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-31 (#5028 our part merged; dev on build 121) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -10,8 +10,8 @@
 |---|---|
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
-| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. It goes into dev build 121 (server only; terms sent). |
-| **Next Action** | Wait for: the data onboarding Signals PR (task 041), and the release coordinator's next dev build. |
+| **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Live in build 121; **checked on dev 2026-12-31, PASS** (one decision and an identical repeat: one record, `replayed` true, no warnings). |
+| **Next Action** | Wait for: the data onboarding Signals PR (task 041), and dev build 122. |
 
 ## #5028: "who is the caller" not answered says "try again"
 
@@ -32,12 +32,13 @@
 - **IP module PR 5024 (#4948, after-create step):** merged as `bd57b61692`. Its change in `DecisionRecordWriter.cs` and `SignalWriter.cs` is as agreed at `e3745bbe15`.
   Live since build 120; **checked on dev 2026-12-31, PASS**: a new Signal on an event got its matter link in the same second from the shared step (the
   reconcile job set it about five minutes later before); a new Decision Record had the right matter at create and the step wrote nothing. No warnings. Test records deleted.
-- **Next check, after build 121 is live:** one normal decision on our own marked test record and a repeat of it (PR 5078). Assign the test task to a person first: an
-  unassigned one is re-owned to the team by the repair job and is then nobody's own work (404 by D-141).
+- **Tip for a live decision check:** assign the test task to a person first. An unassigned one is re-owned to the team by the repair job and is then nobody's own
+  work (404 by D-141). The "no answer" case of #5028 cannot be produced on dev; tests cover it.
 
 ## Dev BFF
 
-- **Live: build 120** = `4bd8b74469` (2026-12-31 04:33Z; the coordinator's watch passed 05:04Z). Before it: 118 `8620de2d16` (PR 5022), 119 `c3f30e53a5` (PR 5045).
+- **Live: build 121** = `b9906fcb8a1f1ebb86d90bacd930a9cb1b2c708f` (2026-12-31 06:13:57Z; the coordinator's watch runs to 06:44Z). In our files only PR 5078 since 120
+  (`4bd8b74469`). ebilling's PR 5065 comes with build 122.
   In our files 117 to 120 has only PRs 5022, 5024, 5045 and 5048 (IP classes moved out); all read, no problem.
 - **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
   lost on restart. Check job runs in telemetry, not in that table.
