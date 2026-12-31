@@ -47,7 +47,13 @@ public sealed record PromptShieldResult(
     public bool AuthRefused { get; init; }
 
     /// <summary>
-    /// Convenience factory: safe result (not blocked).
+    /// True when the text itself is why it was not checked in full: the service refused a part of it (HTTP 400 / 413), or it needs more
+    /// calls than one scan may make. Always implies <see cref="FailedOpen"/>. Kept distinct because the same text ends the same way again.
+    /// </summary>
+    public bool InputNotAccepted { get; init; }
+
+    /// <summary>
+    /// Convenience factory: safe result (not blocked). Only when every part of the text was answered.
     /// </summary>
     public static PromptShieldResult Safe(double latencyMs) =>
         new(false, PromptShieldBlockReason.None, null, [], latencyMs);
@@ -65,6 +71,10 @@ public sealed record PromptShieldResult(
     /// </summary>
     public static PromptShieldResult FailOpenAuthRefused(double latencyMs) =>
         new(false, PromptShieldBlockReason.None, null, [], latencyMs) { FailedOpen = true, AuthRefused = true };
+
+    /// <summary>Fail-open result when the text itself could not be checked in full. Callers MUST log a warning first.</summary>
+    public static PromptShieldResult FailOpenInputNotAccepted(double latencyMs) =>
+        new(false, PromptShieldBlockReason.None, null, [], latencyMs) { FailedOpen = true, InputNotAccepted = true };
 }
 
 /// <summary>

@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Chat.SseEventTypes;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -828,6 +829,7 @@ public static class ChatEndpoints
                 // R3 task 011 (FR-04): the {id,type,label} active-item handle → the ONE active-item
                 // slot in the block (ADR-015 id-not-content — no content ever).
                 activeItem: activeItem,
+                turnScanInput: BuildTurnScanInput(effectiveTurnMessage, effectiveMessage, request.Message, request.Attachments),
                 cancellationToken: cancellationToken);
 
             // Convert session history to AI framework messages for context
@@ -3513,6 +3515,29 @@ public static class ChatEndpoints
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// The parts of the message that the agent gets, for the prompt check: the typed message, and as documents each attached file
+    /// (with its name) and the elicitation frame, which carries earlier tool arguments.
+    /// </summary>
+    internal static ChatTurnScanInput BuildTurnScanInput(
+        string turnMessage,
+        string messageWithAttachments,
+        string typedMessage,
+        IReadOnlyList<ChatMessageAttachment>? attachments)
+    {
+        var documents = (attachments ?? []).Select(a => $"{a.Filename}\n{a.TextContent}").ToList();
+
+        var frame = turnMessage.EndsWith(messageWithAttachments, StringComparison.Ordinal)
+            ? turnMessage[..^messageWithAttachments.Length]
+            : turnMessage;
+        if (frame.Length > 0)
+        {
+            documents.Add(frame);
+        }
+
+        return new ChatTurnScanInput(turnMessage, typedMessage, documents);
     }
 
     /// <summary>

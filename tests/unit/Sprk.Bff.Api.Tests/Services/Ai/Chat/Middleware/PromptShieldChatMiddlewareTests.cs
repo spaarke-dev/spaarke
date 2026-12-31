@@ -194,6 +194,31 @@ public class PromptShieldChatMiddlewareTests
     // Harness
     // =====================================================================================
 
+    // =====================================================================================
+    // (f) the parts of a composed message: typed text as the prompt, everything else as documents
+    // =====================================================================================
+    [Theory]
+    [InlineData("composed", "typed", 1)]
+    [InlineData("another message", "another message", 0)] // not the message that the parts belong to: scanned whole
+    public async Task SendMessageAsync_ScansThePartsOfItsOwnMessage_AndAnyOtherMessageWhole(
+        string message, string expectedPrompt, int expectedDocuments)
+    {
+        PromptShieldRequest? scanned = null;
+        var shield = new Mock<IPromptShieldService>();
+        shield.Setup(s => s.ScanAsync(It.IsAny<PromptShieldRequest>(), It.IsAny<CancellationToken>()))
+              .Callback<PromptShieldRequest, CancellationToken>((r, _) => scanned = r)
+              .ReturnsAsync(PromptShieldResult.Safe(1.0));
+        var root = new ServiceCollection().AddScoped(_ => shield.Object).BuildServiceProvider();
+        var middleware = new PromptShieldChatMiddleware(
+            new FakeInnerAgent(["ok"]), root, new SafetyPerimeterSignal(), SessionId, NullLogger.Instance,
+            new ChatTurnScanInput("composed", "typed", ["a.txt\nfile text"]));
+
+        await DrainAsync(middleware.SendMessageAsync(message, [], CancellationToken.None));
+
+        scanned!.UserMessage.Should().Be(expectedPrompt);
+        (scanned.Documents?.Count ?? 0).Should().Be(expectedDocuments);
+    }
+
     private static PromptShieldChatMiddleware BuildMiddleware(
         FakeInnerAgent inner,
         SafetyPerimeterSignal signal,
