@@ -46,7 +46,7 @@ internal sealed record SqlSourceTable(string Schema, string Name, IReadOnlyList<
             .Select(table => new SqlSourceTable(
                 table.Key.Schema,
                 table.Key.Table,
-                [.. table.Select(Read)],
+                [.. table.Select(column => Read(column, rows))],
                 [.. rows.Where(row => (row.Schema, row.Table) == table.Key && row.KeyOrdinal is not null).OrderBy(row => row.KeyOrdinal).Select(row => row.Column)]))
             .ToList();
 
@@ -72,7 +72,7 @@ internal sealed record SqlSourceTable(string Schema, string Name, IReadOnlyList<
         return tables;
     }
 
-    private static SqlSourceColumn Read(SqlCatalogColumn column) => new(column.Column, column.Type switch
+    private static SqlSourceColumn Read(SqlCatalogColumn column, IReadOnlyList<SqlCatalogColumn> catalog) => new(column.Column, column.Type switch
     {
         "char" or "varchar" or "nchar" or "nvarchar" or "text" or "ntext" or "xml" => SqlValueKind.Text,
         "tinyint" or "smallint" or "int" or "bigint" => SqlValueKind.Whole,
@@ -89,6 +89,10 @@ internal sealed record SqlSourceTable(string Schema, string Name, IReadOnlyList<
         _ => throw new SourceReadException(
             SourceErrorCodes.ColumnTypeUnsupported,
             $"The column '{column.Column}' of '{column.Table}' has the type '{column.Type}', which has no text form. List the tables to read without it, or give a view that converts it.",
-            new SourceNames { Sets = [column.Table], Columns = [column.Column] }),
+            new SourceNames
+            {
+                Sets = [column.Table],
+                ColumnPositions = [1 + catalog.Where(other => (other.Schema, other.Table) == (column.Schema, column.Table)).TakeWhile(other => other != column).Count()],
+            }),
     });
 }

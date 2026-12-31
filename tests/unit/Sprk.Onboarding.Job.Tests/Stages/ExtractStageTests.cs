@@ -304,7 +304,8 @@ public class ExtractStageTests
         await RefusesAsync(fixture, "ONBOARDING_SOURCE_UNREADABLE", run);
 
         (await NoteAsync(fixture)).Should().Be(
-            $"{{\"formatVersion\":1,\"runId\":\"{run:D}\",\"code\":\"header-repeated\",\"files\":[\"CASES.csv\"],\"sets\":[],\"columns\":[\"CASE_ID\"],\"cut\":false}}");
+            $"{{\"formatVersion\":1,\"batchId\":\"{StageFixture.BatchId:D}\",\"runId\":\"{run:D}\",\"code\":\"header-repeated\",\"files\":[\"CASES.csv\"],"
+            + "\"sets\":[],\"columns\":[],\"columnPositions\":[1,2],\"options\":[],\"cut\":false}");
     }
 
     [Fact]
@@ -366,11 +367,11 @@ public class ExtractStageTests
     public async Task Note_CutsWhatIsTooMuch_AndSaysSo()
     {
         using var fixture = await StageFixture.WithSourceAsync();
-        var name = new string('a', ExtractRefusalReport.MaxNameLength - 1) + "\U0001F600b";
+        var name = new string('a', ExtractRefusalNote.MaxNameLength - 1) + "\U0001F600b";
         var refusal = new SourceReadException("columns-differ", "never written", new SourceNames
         {
             Files = [name],
-            Columns = [.. Enumerable.Range(1, ExtractRefusalReport.MaxNames + 1).Select(number => $"c{number}")],
+            Columns = [.. Enumerable.Range(1, ExtractRefusalNote.MaxNames + 1).Select(number => $"c{number}")],
         });
 
         await ExtractRefusalReport.WriteAsync(
@@ -378,9 +379,31 @@ public class ExtractStageTests
 
         var note = System.Text.Json.Nodes.JsonNode.Parse((await NoteAsync(fixture))!)!;
         ((bool)note["cut"]!).Should().BeTrue();
-        ((string)note["files"]![0]!).Should().Be(name[..(ExtractRefusalReport.MaxNameLength - 1)]);
-        note["columns"]!.AsArray().Should().HaveCount(ExtractRefusalReport.MaxNames);
+        ((string)note["files"]![0]!).Should().Be(name[..(ExtractRefusalNote.MaxNameLength - 1)]);
+        note["columns"]!.AsArray().Should().HaveCount(ExtractRefusalNote.MaxNames);
         note.ToJsonString().Should().NotContain("never written");
+    }
+
+    [Fact]
+    public async Task Note_FullOfNamesOutsideAscii_IsStillOneThatCanBeRead()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        string[] names = [.. Enumerable.Repeat(new string('\u540D', ExtractRefusalNote.MaxNameLength), ExtractRefusalNote.MaxNames)];
+        var refusal = new SourceReadException("columns-differ", "", new SourceNames
+        {
+            Files = names,
+            Sets = names,
+            Columns = names,
+            Options = names,
+            ColumnPositions = [.. Enumerable.Repeat(int.MaxValue, ExtractRefusalNote.MaxNames)],
+        });
+
+        await ExtractRefusalReport.WriteAsync(
+            fixture.Staging, StageFixture.BatchId, Guid.NewGuid(), refusal, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        var bytes = (await fixture.Staging.Inner.GetReportAsync(StageFixture.BatchId, StagingReportName.ExtractRefusal))!.ToArray();
+        bytes.Length.Should().BeGreaterThan(128 * 1024).And.BeLessThanOrEqualTo(ExtractRefusalNote.MaxBytes);
+        ExtractRefusalNote.Read(bytes)!.Sets.Should().Equal(names);
     }
 
     [Theory]

@@ -1,0 +1,600 @@
+{
+  "batchId": "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9",
+  "blocked": true,
+  "blockingChecks": ["dedupe", "people"],
+  "checkedAtVerify": [
+    "I-1 core ancestor backstop",
+    "I-12 assigned-to access",
+    "I-4 document container",
+    "I-7 membership junction"
+  ],
+  "extractRunId": "66a5ff7d-4cfe-5966-9429-595b9e1de10c",
+  "fallbackTeam": "03400000-0000-4000-8000-0000000000a1",
+  "fallbackTeamPeople": 3,
+  "forTheApprover": {
+    "contact": {
+      "confirmedMatches": 1,
+      "decidedAtLoad": 0,
+      "externalAccessNotKnown": {},
+      "filedInSecondPass": 0,
+      "otherContacts": {},
+      "otherTables": {},
+      "rulesDecidedAtLoad": null,
+      "severalParents": 0,
+      "underBatchParent": 0
+    },
+    "sprk_matter": {
+      "confirmedMatches": 0,
+      "decidedAtLoad": 0,
+      "externalAccessNotKnown": { "sprk_assignedattorney1": 0 },
+      "filedInSecondPass": 0,
+      "otherContacts": { "sprk_assignedattorney1": 4 },
+      "otherTables": { "sprk_assignedattorney1": 0 },
+      "rulesDecidedAtLoad": null,
+      "severalParents": 0,
+      "underBatchParent": 0
+    },
+    "sprk_organization": {
+      "confirmedMatches": 0,
+      "decidedAtLoad": null,
+      "externalAccessNotKnown": null,
+      "filedInSecondPass": null,
+      "otherContacts": null,
+      "otherTables": null,
+      "rulesDecidedAtLoad": null,
+      "severalParents": null,
+      "underBatchParent": null
+    }
+  },
+  "mapRunId": "27c88943-6815-56e8-a12b-a77f9b1086db",
+  "mappingHash": "db370492a38d089b2e5aaefdceef2a95851af3fec955ca1645ef85190055d70f",
+  "mappingVersion": 1,
+  "notBuilt": ["environment.automations", "environment.role"],
+  "notRun": {},
+  "profile": {
+    "generic": {
+      "sets": [
+        {
+          "columns": [
+            {
+              "moreValues": false,
+              "name": "CASE_ID",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 1, "value": "1" },
+                { "count": 1, "value": "2" },
+                { "count": 1, "value": "3" },
+                { "count": 1, "value": "5" }
+              ]
+            },
+            {
+              "moreValues": false,
+              "name": "KIND",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [{ "count": 4, "value": "PAT" }]
+            },
+            {
+              "moreValues": false,
+              "name": "TITLE",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 1, "value": "Lynx-Title" },
+                { "count": 1, "value": "Otter-Title" },
+                { "count": 1, "value": "Walrus-Title" },
+                { "count": 1, "value": "Zebra-Title" }
+              ]
+            },
+            {
+              "moreValues": false,
+              "name": "OPENED",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 2, "value": "2026-03-01" },
+                { "count": 1, "value": "2019-01-02" },
+                { "count": 1, "value": "2026-02-01" }
+              ]
+            },
+            {
+              "moreValues": false,
+              "name": "CLIENT",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 2, "value": "10" },
+                { "count": 2, "value": "11" }
+              ]
+            },
+            {
+              "moreValues": false,
+              "name": "STATE",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 3, "value": "OPEN" },
+                { "count": 1, "value": "SHUT" }
+              ]
+            },
+            {
+              "moreValues": false,
+              "name": "PERSON",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 1, "value": "21" },
+                { "count": 1, "value": "23" },
+                { "count": 1, "value": "24" },
+                { "count": 1, "value": "27" }
+              ]
+            }
+          ],
+          "errors": 0,
+          "key": "set_001",
+          "name": "CASES",
+          "rows": 4
+        },
+        {
+          "columns": [
+            {
+              "moreValues": false,
+              "name": "CLIENT_ID",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 1, "value": "10" },
+                { "count": 1, "value": "11" }
+              ]
+            }
+          ],
+          "errors": 0,
+          "key": "set_002",
+          "name": "CLIENTS",
+          "rows": 2
+        },
+        {
+          "columns": [
+            {
+              "moreValues": false,
+              "name": "PERSON_ID",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 1, "value": "21" },
+                { "count": 1, "value": "22" },
+                { "count": 1, "value": "23" },
+                { "count": 1, "value": "24" },
+                { "count": 1, "value": "25" },
+                { "count": 1, "value": "26" },
+                { "count": 1, "value": "27" },
+                { "count": 1, "value": "28" }
+              ]
+            },
+            {
+              "moreValues": false,
+              "name": "LAST_NAME",
+              "nullRate": 0,
+              "nulls": 0,
+              "values": [
+                { "count": 1, "value": "Elk-Name" },
+                { "count": 1, "value": "Emu-Name" },
+                { "count": 1, "value": "Gnu-Name" },
+                { "count": 1, "value": "IBIS NAME" },
+                { "count": 1, "value": "Ibis-Name" },
+                { "count": 1, "value": "Owl-Name" },
+                { "count": 1, "value": "Vole-Name" },
+                { "count": 1, "value": "Yak-Name" }
+              ]
+            }
+          ],
+          "errors": 0,
+          "key": "set_003",
+          "name": "PEOPLE",
+          "rows": 8
+        }
+      ]
+    }
+  },
+  "rowsCsv": {
+    "name": "rows-2a357f3a4769beb1ed6025e288f64722183a76885b65abaec2c6358ba81bc6bf.csv",
+    "rows": 9,
+    "sha256": "2a357f3a4769beb1ed6025e288f64722183a76885b65abaec2c6358ba81bc6bf"
+  },
+  "schemaVersion": 1,
+  "sections": {
+    "dedupe": {
+      "anotherBatch": {
+        "entries": [{ "part": 0, "recordId": "03400000-0000-4000-8000-000000000ec4", "row": 6, "table": "contact" }],
+        "total": 1
+      },
+      "codes": {
+        "entries": [
+          "ONBOARDING_DROPPED_ROW_HAS_RECORD",
+          "ONBOARDING_MATCH_UNCONFIRMED",
+          "onboarding.row_owned_by_other_batch"
+        ],
+        "total": 3
+      },
+      "confirmed": {
+        "entries": [
+          {
+            "action": "skip",
+            "part": 0,
+            "recordId": "03400000-0000-4000-8000-000000000ec6",
+            "row": 7,
+            "rule": "by_name",
+            "state": "active",
+            "table": "contact"
+          }
+        ],
+        "total": 1
+      },
+      "confirmedByTable": { "contact": 1 },
+      "decided": {
+        "contact": {
+          "dropped": 1,
+          "repointed": 0,
+          "skipped": 2,
+          "updatesByKey": 0,
+          "updatesBySourceKey": 1,
+          "updatesOfAnotherBatch": 1
+        },
+        "sprk_matter": {
+          "dropped": 0,
+          "repointed": 1,
+          "skipped": 0,
+          "updatesByKey": 0,
+          "updatesBySourceKey": 0,
+          "updatesOfAnotherBatch": 0
+        },
+        "sprk_organization": {
+          "dropped": 0,
+          "repointed": 0,
+          "skipped": 0,
+          "updatesByKey": 0,
+          "updatesBySourceKey": 0,
+          "updatesOfAnotherBatch": 0
+        }
+      },
+      "droppedWithRecord": {
+        "entries": [
+          {
+            "kind": "sourceKey",
+            "part": 0,
+            "recordId": "03400000-0000-4000-8000-000000000ec5",
+            "row": 3,
+            "table": "contact"
+          }
+        ],
+        "total": 1
+      },
+      "matched": {
+        "entries": [
+          {
+            "action": "skip",
+            "part": 0,
+            "recordId": "03400000-0000-4000-8000-000000000ec2",
+            "row": 4,
+            "rule": "by_name",
+            "state": "active",
+            "table": "contact"
+          },
+          {
+            "action": "refused",
+            "part": 0,
+            "recordId": "03400000-0000-4000-8000-000000000ec3",
+            "row": 5,
+            "rule": "by_name",
+            "state": "inactive",
+            "table": "contact"
+          },
+          {
+            "action": "skip",
+            "part": 0,
+            "recordId": "03400000-0000-4000-8000-000000000ec6",
+            "row": 7,
+            "rule": "by_name",
+            "state": "active",
+            "table": "contact"
+          }
+        ],
+        "total": 3
+      },
+      "movedOther": 0,
+      "notes": {
+        "skipped": "A row that names a skipped row belongs to the record on that row\u0027s line of the decision list.",
+        "undo": "A record that was there before the batch is not deleted when the batch is undone, and its values are not put back."
+      },
+      "tables": {
+        "contact": {
+          "findings": {
+            "entries": [
+              { "code": "ONBOARDING_DUPLICATE_DROPPED", "count": 1, "field": "by_name" },
+              { "code": "ONBOARDING_RECORD_INACTIVE", "count": 1, "field": "by_name" },
+              { "code": "ONBOARDING_RECORD_SKIPPED", "count": 2, "field": "by_name" },
+              { "code": "ONBOARDING_DROPPED_ROW_HAS_RECORD", "count": 1, "field": "sprk_sourceid" },
+              { "code": "onboarding.row_owned_by_other_batch", "count": 1, "field": "sprk_sourceid" }
+            ],
+            "total": 5
+          },
+          "rejected": 1,
+          "rows": 8
+        },
+        "sprk_matter": {
+          "findings": {
+            "entries": [{ "code": "ONBOARDING_MATCH_UNCONFIRMED", "count": 2, "field": "sprk_assignedattorney1" }],
+            "total": 1
+          },
+          "rejected": 0,
+          "rows": 4
+        }
+      },
+      "toConfirm": {
+        "entries": [
+          {
+            "action": "drop",
+            "cannotBeConfirmed": "secureOrNotDecided",
+            "differsIn": { "entries": [], "total": 0 },
+            "part": 0,
+            "row": 3,
+            "rule": "by_name",
+            "standingPart": 0,
+            "standingRow": 1,
+            "table": "contact"
+          },
+          {
+            "action": "skip",
+            "part": 0,
+            "recordId": "03400000-0000-4000-8000-000000000ec2",
+            "row": 4,
+            "rule": "by_name",
+            "state": "active",
+            "table": "contact"
+          }
+        ],
+        "total": 2
+      },
+      "unconfirmed": {
+        "entries": [
+          { "column": "sprk_assignedattorney1", "kind": "moved", "part": 0, "row": 2, "table": "sprk_matter" },
+          { "column": "sprk_assignedattorney1", "kind": "record", "part": 0, "row": 4, "table": "sprk_matter" }
+        ],
+        "total": 2
+      },
+      "unconfirmedKinds": { "differs": 0, "moved": 1, "record": 1 },
+      "unsupported": { "entries": [], "total": 0 }
+    },
+    "environment.automations": { "state": "not checked: the load refuses until this is asked again" },
+    "environment.role": { "state": "not checked: the load refuses until this is asked again" },
+    "fieldMapping": {
+      "blocks": { "entries": [], "total": 0 },
+      "codes": { "entries": [], "total": 0 },
+      "countsRejectedRows": true,
+      "pairs": { "entries": [], "total": 0 },
+      "rules": { "entries": [], "total": 0 },
+      "rulesHash": "e081dcafe62e9fe940edef2e54a099d24c0a70889686b269a85d4371caa80b30",
+      "tables": {}
+    },
+    "invariants": { "standIn": true },
+    "ownerAnswers": {
+      "codes": { "entries": [], "total": 0 },
+      "conferringColumns": {
+        "contact": { "entries": ["sprk_assignedattorney1", "sprk_sampleperson"], "total": 2 },
+        "sprk_matter": { "entries": ["sprk_assignedattorney1", "sprk_sampleperson"], "total": 2 }
+      }
+    },
+    "owners": {
+      "codes": { "entries": [], "total": 0 },
+      "countsRejectedRows": true,
+      "tables": {
+        "contact": {
+          "decidedAtLoad": 0,
+          "existingRecord": 0,
+          "fallback": { "no_owner_source": 5 },
+          "filedInSecondPass": 0,
+          "findings": { "entries": [], "total": 0 },
+          "noActingUser": {},
+          "parentUnknown": 0,
+          "refused": {},
+          "rejected": 0,
+          "rows": 8,
+          "secure": 0,
+          "severalParents": 0,
+          "teams": {},
+          "undecided": 0,
+          "underBatchParent": {
+            "decidedAtLoad": 0,
+            "existingRecord": 0,
+            "fallback": {},
+            "parentUnknown": 0,
+            "refused": {},
+            "secure": 0,
+            "teams": {},
+            "undecided": 0,
+            "unreadable": 0
+          },
+          "unreadable": 0
+        },
+        "sprk_matter": {
+          "decidedAtLoad": 0,
+          "existingRecord": 0,
+          "fallback": { "no_owner_source": 4 },
+          "filedInSecondPass": 0,
+          "findings": { "entries": [], "total": 0 },
+          "noActingUser": { "creator-not-mapped": 4 },
+          "parentUnknown": 0,
+          "refused": {},
+          "rejected": 0,
+          "rows": 4,
+          "secure": 0,
+          "severalParents": 0,
+          "teams": {},
+          "undecided": 0,
+          "underBatchParent": {
+            "decidedAtLoad": 0,
+            "existingRecord": 0,
+            "fallback": {},
+            "parentUnknown": 0,
+            "refused": {},
+            "secure": 0,
+            "teams": {},
+            "undecided": 0,
+            "unreadable": 0
+          },
+          "unreadable": 0
+        },
+        "sprk_organization": { "state": "not asked" }
+      },
+      "undecided": 0
+    },
+    "people": {
+      "causes": { "tied-by-key": 2 },
+      "codes": { "entries": ["ONBOARDING_PERSON_UNDECIDED"], "total": 1 },
+      "countsRejectedRows": true,
+      "tables": {
+        "contact": { "columns": {}, "findings": { "entries": [], "total": 0 }, "rejected": 0, "rows": 8 },
+        "sprk_matter": {
+          "columns": {
+            "sprk_assignedattorney1": {
+              "changed": 0,
+              "createdByBatch": 2,
+              "externalAccessNotKnown": 0,
+              "externalAccessRemoved": 0,
+              "matched": 0,
+              "otherContacts": 4,
+              "otherTables": 0,
+              "parentUnknown": 0,
+              "refused": {},
+              "rows": 4,
+              "tiedByKey": 2,
+              "undecided": 2,
+              "unreadable": 0,
+              "users": 0
+            }
+          },
+          "findings": { "entries": [], "total": 0 },
+          "rejected": 0,
+          "rows": 4
+        },
+        "sprk_organization": { "state": "not asked" }
+      }
+    },
+    "plausibility": { "laterPasses": { "entries": [], "total": 0 }, "tables": {} },
+    "referential": {
+      "loadedWithout": { "tables": {} },
+      "rejectedParents": { "tables": {} },
+      "tables": { "sprk_matter": { "findings": { "entries": [], "total": 0 }, "rejected": 0, "rows": 4 } }
+    },
+    "schema": {
+      "tables": {
+        "contact": { "findings": { "entries": [], "total": 0 }, "rejected": 0, "rows": 8 },
+        "sprk_matter": { "findings": { "entries": [], "total": 0 }, "rejected": 0, "rows": 4 },
+        "sprk_organization": { "findings": { "entries": [], "total": 0 }, "rejected": 0, "rows": 2 }
+      }
+    },
+    "sourceKeys": { "rows": 14, "tables": {} },
+    "triggerPolicy": { "preset": "initial-import", "recordCutoff": "2026-01-01" },
+    "unmappedCodeValues": {},
+    "unresolvedUsers": {},
+    "volume": {
+      "differences": { "entries": [], "total": 0 },
+      "entities": {
+        "entries": [
+          {
+            "entity": "clients",
+            "filtered": 0,
+            "in": 2,
+            "mapped": 2,
+            "set": "CLIENTS",
+            "table": "sprk_organization",
+            "withFieldError": 0
+          },
+          {
+            "entity": "people",
+            "filtered": 0,
+            "in": 8,
+            "mapped": 8,
+            "set": "PEOPLE",
+            "table": "contact",
+            "withFieldError": 0
+          },
+          {
+            "entity": "matters",
+            "filtered": 0,
+            "in": 4,
+            "mapped": 4,
+            "set": "CASES",
+            "table": "sprk_matter",
+            "withFieldError": 0
+          }
+        ],
+        "total": 3
+      },
+      "unreadable": { "entries": [], "total": 0 },
+      "unreadableRows": { "entries": [], "total": 0 },
+      "warnings": { "entries": [], "total": 0 }
+    }
+  },
+  "tables": {
+    "contact": {
+      "accepted": 4,
+      "baselined": 4,
+      "contentSha256": "21106e2a1b3e409ced7ccbab05b29bd3e42f138a14cd5d01db717181e38c2998",
+      "creates": 2,
+      "decisionsSha256": "7c8db2888cb399f720ab16f98bf704400fa513f8bc68dbc89327fd1cccfcd628",
+      "decisionsTable": "d7c8db2888cb399f720ab16f98bf70440_contact",
+      "dontMonitor": 0,
+      "dropped": 1,
+      "filtered": 0,
+      "in": 8,
+      "live": 0,
+      "mapped": 8,
+      "mappedTable": "m27c88943681556e8a12ba77f9b1086db_contact",
+      "rejected": 1,
+      "skipped": 2,
+      "updates": 2,
+      "warned": 4
+    },
+    "sprk_matter": {
+      "accepted": 4,
+      "baselined": 1,
+      "contentSha256": "4fda3f411ea05dcd75271ea03447eb7d8600ff019a17d8ef47b07c3a42dcb88b",
+      "creates": 4,
+      "decisionsSha256": "35103b62dd314c94313490fed996c2f2fe7e9f88f3819004f747a1987315b87f",
+      "decisionsTable": "d35103b62dd314c94313490fed996c2f2_sprk_matter",
+      "dontMonitor": 1,
+      "dropped": 0,
+      "filtered": 0,
+      "in": 4,
+      "live": 2,
+      "mapped": 4,
+      "mappedTable": "m27c88943681556e8a12ba77f9b1086db_sprk_matter",
+      "rejected": 0,
+      "skipped": 0,
+      "updates": 0,
+      "warned": 2
+    },
+    "sprk_organization": {
+      "accepted": 2,
+      "baselined": 2,
+      "contentSha256": "496f068bfaa56e53c26f80d0eed83527cdfbc2c85224f7eeed71d72476975375",
+      "creates": 2,
+      "decisionsSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "decisionsTable": "de3b0c44298fc1c149afbf4c8996fb924_sprk_organization",
+      "dontMonitor": 0,
+      "dropped": 0,
+      "filtered": 0,
+      "in": 2,
+      "live": 0,
+      "mapped": 2,
+      "mappedTable": "m27c88943681556e8a12ba77f9b1086db_sprk_organization",
+      "rejected": 0,
+      "skipped": 0,
+      "updates": 0,
+      "warned": 0
+    }
+  },
+  "triggerPolicyHash": null
+}

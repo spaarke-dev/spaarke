@@ -17,7 +17,7 @@ internal static class SourceChecks
     {
         if (source.Options.Keys.Where(name => !known.Contains(name, StringComparer.Ordinal)).Order(StringComparer.Ordinal).FirstOrDefault() is { } name)
         {
-            throw new SourceReadException(SourceErrorCodes.OptionUnknown, $"There is no option '{name}'.");
+            throw new SourceReadException(SourceErrorCodes.OptionUnknown, $"There is no option '{name}'.", SourceNames.Option(name));
         }
     }
 
@@ -25,7 +25,7 @@ internal static class SourceChecks
     public static bool Flag(SourceReference source, string name, bool fallback) =>
         !source.Options.TryGetValue(name, out var text) ? fallback
         : bool.TryParse(text, out var value) ? value
-        : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{name}' must be true or false.");
+        : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{name}' must be true or false.", SourceNames.Option(name));
 
     /// <summary>The files under the location with one of the extensions, each named after its set: the file without folder and extension.</summary>
     public static async Task<SourceParts> FilesAsync(ISourceFiles files, string location, string[] extensions, CancellationToken ct)
@@ -71,17 +71,21 @@ internal static class SourceChecks
         {
             if (string.IsNullOrWhiteSpace(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.", names);
+                throw new SourceReadException(SourceErrorCodes.HeaderEmpty, $"Column {i + 1} of {where} has no name.", names with { ColumnPositions = [i + 1] });
             }
 
             if (!SourceText.IsText(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.", names);
+                throw new SourceReadException(SourceErrorCodes.HeaderUnreadable, $"The name of column {i + 1} of {where} holds a character that is no text.",
+                    names with { ColumnPositions = [i + 1] });
             }
 
             if (!seen.Add(columns[i]))
             {
-                throw new SourceReadException(SourceErrorCodes.HeaderRepeated, $"The column name '{columns[i]}' stands twice in {where}.", names with { Columns = [columns[i]] });
+                throw new SourceReadException(SourceErrorCodes.HeaderRepeated, $"The column name '{columns[i]}' stands twice in {where}.", names with
+                {
+                    ColumnPositions = [.. Enumerable.Range(1, columns.Count).Where(number => string.Equals(columns[number - 1], columns[i], StringComparison.OrdinalIgnoreCase))],
+                });
             }
         }
     }

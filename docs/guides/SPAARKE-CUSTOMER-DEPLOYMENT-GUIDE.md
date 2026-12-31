@@ -2097,7 +2097,7 @@ Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them y
 | Setting | Meaning |
 |---|---|
 | `OnboardingAdmin__BatchApproverTeamId` | **Required** to configure approval: the batch approver team's id (an Owner team in the customer's business-unit subtree). `OnboardingAdmin__BatchApproverTeamName` and `OnboardingAdmin__BatchApproverBusinessUnitId` may be set beside it (they then narrow the id) but never instead of it: a name and business unit without the id stop the BFF at start (uac-r2 gate K-a, 2026-12-09), because a renamed team, and another team given its name, would change who may approve. It is the same team that owns the approval record, the report file and the stage runs (task 036a). |
-| `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads exactly one blob per batch, `{batchId}/reports/validation-{report hash}.json` (named by the batch's own report hash), and never the staged rows. |
+| `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads three files of a batch and never the staged rows: `{batchId}/reports/validation-{hash}.json`, the pairs file of its last validation (both named by a hash that Dataverse holds), and `{batchId}/reports/extract-refusal.json`. |
 | `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
 | `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. The job's `Validation__MaxReportBytes` has the same default and must not be higher than this. |
 | `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run), created it, wrote its trigger policy request, or chose or cleared its fallback team cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
@@ -2203,6 +2203,11 @@ may not approve the batch. The body is empty, or `{ "voidApproval": true }`.
   a run of the batch is waiting or running.
 - A run that stays open for another reason (a status nobody set here, or an execution that never reaches an end) holds the batch until a
   system administrator has looked at the execution in Azure, stopped it, and set the run to Failed.
+- Before an approval, and when a validation ends as `ONBOARDING_VALIDATION_BLOCKED`: `GET /api/admin/onboarding/batches/{batchId}/validation-report` shows the report, with the `reportHash`, `mappingVersion` and `triggerPolicyHash` that an approval names. The approval is for the whole report; `leftOut` names what the answer does not show, such as the ids of records that were there before. `canBeApproved` is false when the report blocks. 409: a run is open, the last one failed for another reason, or the batch must be validated again.
+- An extract that ends as `ONBOARDING_SOURCE_UNREADABLE`: `GET /api/admin/onboarding/batches/{batchId}/extract-refusal` says where. It names
+  files, source sets and options, and gives a column by its position in the source, from 1, or by its name when the mapping or the format
+  states it; never a value. A member of the approver team who can read the batch may ask, also whoever staged it. 404
+  `ONBOARDING_REPORT_NOT_STORED`: the last extract did not end that way, another run is open, or the report could not be written.
 
 **Confirming matches.** Some rows of an import count as the same as a record or as another row only when a person says so (task 034). While
 the batch is Staged, a member of the batch approver team who can read the batch looks at them with

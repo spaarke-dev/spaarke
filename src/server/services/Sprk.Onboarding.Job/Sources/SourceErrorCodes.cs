@@ -55,7 +55,11 @@ internal sealed class SourceReadException(string code, string message, SourceNam
     public SourceNames Names { get; } = names ?? SourceNames.None;
 }
 
-/// <summary>The files, sets and columns a refusal is about, by name. Never a cell value, an option, or a text of a server or a library.</summary>
+/// <summary>
+/// What a refusal is about: files, sets and options by name, columns by name when the mapping or the format names them, else by position.
+/// What the first line of a file holds is never given by name: without a header that line is a row. Never a cell's or an option's value, or a
+/// text of a server or a library.
+/// </summary>
 internal sealed record SourceNames
 {
     public static readonly SourceNames None = new();
@@ -64,5 +68,14 @@ internal sealed record SourceNames
 
     public IReadOnlyList<string> Sets { get; init; } = [];
 
+    /// <summary>Names from the mapping or the format only.</summary>
     public IReadOnlyList<string> Columns { get; init; } = [];
+
+    /// <summary>Columns of the source, counted from 1.</summary>
+    public IReadOnlyList<int> ColumnPositions { get; init; } = [];
+
+    public IReadOnlyList<string> Options { get; init; } = [];
+
+    /// <summary>A refusal about an option of the mapping.</summary>
+    public static SourceNames Option(string name) => new() { Options = [name] };
 }

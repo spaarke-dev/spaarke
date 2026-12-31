@@ -1,33 +1,24 @@
 using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Sources;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Stages.Extract;
 
 /// <summary>
-/// The note <c>extract-refusal.json</c>: which file, set or columns made an extract refuse its source (task 042 slice 4, terms of uac-r2 of
-/// 2026-12-26). It is for people. This class alone writes and removes it, no stage reads it and nothing is decided by it.
+/// Writes and removes the note on a refused source (<see cref="ExtractRefusalNote"/>, task 042 slice 4). This class alone does; no stage reads
+/// the note and nothing is decided by it.
 /// </summary>
-/// <remarks>
-/// It holds the run, the source code and names (<see cref="SourceNames"/>). The exception's message is not in it. A name longer than
-/// <see cref="MaxNameLength"/> is cut, and of more than <see cref="MaxNames"/> names of a kind the first are kept; <c>cut</c> says that
-/// either happened.
-/// </remarks>
+/// <remarks>The exception's message is not in the note. What is over the note's limits is left out or shortened, and the note says so.</remarks>
 internal static class ExtractRefusalReport
 {
-    public const int FormatVersion = 1;
-
-    public const int MaxNames = 50;
-
-    public const int MaxNameLength = 128;
-
     /// <summary>Writes the note in place of an earlier one. A fault is logged and goes no further: the run ends with its own code.</summary>
     public static async Task WriteAsync(IStagingStore staging, Guid batchId, Guid runId, SourceReadException refusal, ILogger logger, CancellationToken ct)
     {
         try
         {
             await staging.PutReportAsync(
-                batchId, StagingReportName.ExtractRefusal, BinaryData.FromObjectAsJson(Of(runId, refusal), ExtractReader.Json), overwrite: true, ct).ConfigureAwait(false);
+                batchId, StagingReportName.ExtractRefusal, BinaryData.FromBytes(Of(batchId, runId, refusal).ToBytes()), overwrite: true, ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -40,18 +31,32 @@ internal static class ExtractRefusalReport
     public static Task RemoveAsync(IStagingStore staging, Guid batchId, CancellationToken ct) =>
         staging.RemoveReportAsync(batchId, StagingReportName.ExtractRefusal, ct);
 
-    private static Content Of(Guid runId, SourceReadException refusal)
+    private static ExtractRefusalNote Of(Guid batchId, Guid runId, SourceReadException refusal)
     {
         var names = refusal.Names;
-        IReadOnlyList<string>[] kinds = [names.Files, names.Sets, names.Columns];
-        return new Content(FormatVersion, runId, refusal.Code, Cut(names.Files), Cut(names.Sets), Cut(names.Columns),
-            kinds.Any(kind => kind.Count > MaxNames || kind.Any(name => name.Length > MaxNameLength)));
+        IReadOnlyList<string>[] kinds = [names.Files, names.Sets, names.Columns, names.Options];
+        return new ExtractRefusalNote
+        {
+            FormatVersion = ExtractRefusalNote.CurrentFormat,
+            BatchId = batchId,
+            RunId = runId,
+            Code = refusal.Code,
+            Files = Cut(names.Files),
+            Sets = Cut(names.Sets),
+            Columns = Cut(names.Columns),
+            ColumnPositions = [.. names.ColumnPositions.Take(ExtractRefusalNote.MaxNames)],
+            Options = Cut(names.Options),
+            Cut = names.ColumnPositions.Count > ExtractRefusalNote.MaxNames
+                || kinds.Any(kind => kind.Count > ExtractRefusalNote.MaxNames || kind.Any(name => name.Length > ExtractRefusalNote.MaxNameLength)),
+        };
     }
 
-    private static string[] Cut(IReadOnlyList<string> names) =>
-        [.. names.Take(MaxNames).Select(name => name.Length <= MaxNameLength ? name
-            : name[..(char.IsHighSurrogate(name[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength)])];
+    private static string[] Cut(IReadOnlyList<string> names) => [.. names.Take(ExtractRefusalNote.MaxNames).Select(Shortened)];
 
-    private sealed record Content(
-        int FormatVersion, Guid RunId, string Code, IReadOnlyList<string> Files, IReadOnlyList<string> Sets, IReadOnlyList<string> Columns, bool Cut);
+    /// <summary>At most <see cref="ExtractRefusalNote.MaxNameLength"/> characters, without half of a character that takes two.</summary>
+    private static string Shortened(string name)
+    {
+        const int Limit = ExtractRefusalNote.MaxNameLength;
+        return name.Length <= Limit ? name : name[..(char.IsHighSurrogate(name[Limit - 1]) ? Limit - 1 : Limit)];
+    }
 }

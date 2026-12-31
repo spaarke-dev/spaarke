@@ -105,13 +105,25 @@ Two full review passes over slices 1 to 3 with the role of task 047 (2026-12-30)
 | 1 | Shared store: the BFF's move into Staged with its clearing, closing a run, the open runs of a batch; the person columns locked against generic writes; ArchTests | None: no caller |
 | 2 | `OnboardingJobStarter` and its options: read, start, list | None: not configured |
 | 3 | The service and the route, the rollback role check, census and ledger entries, contract and auth tests, guide | 503 until the job is configured |
-| 4 | The `extract-refusal` report: written by the job, read through the validation report's route | None until a job runs |
+| 4 | Two reports for a person: `extract-refusal`, written by the job, and `validation-report` | None until a job runs |
 
 Slices 1 and 2 merge on their own after one review pass each and uac-r2's agreement at the full SHA. Slice 3 merges only after two full adversarial passes over slices 1 to 3 together with task 047's role, and a complete run. Slice 4 adds a third staging read by the BFF and goes to uac-r2 on its own. Setting `JobResourceId`, deploying the role of task 047 and the first start on dev are live steps: each with a what-if or dry run, and on the owner's go.
 
 First start on dev, in this order, each with its dry run through uac-r2 and on the owner's go: the fallback-team columns (049), then `JobResourceId` and `MigrationApplicationUserId`, then the start. Check then: `MigrationApplicationUserId` is the user the job itself reports as its own, and Read on roles, users and teams is proven for the BFF's user and for the job's.
 
-**Slice 4, the job's half.** `ExtractRefusalReport` writes `{batchId}/reports/extract-refusal.json` after `MayStageForRun` said yes, when the source cannot be read: format version, run id, source code, and the files, sets and columns by name (50 of a kind, 128 characters each; `cut` says that something was left out). The exception carries the names as fields of their own; its message is not written. When the columns of a canonical file differ, only the format's missing names are given. A failed write is logged and changes nothing. The next extract that succeeds removes the note after its summary. A guard allows the name in the path rule and in this one class.
+**Slice 4, the note.** `ExtractRefusalReport` writes `{batchId}/reports/extract-refusal.json` after `MayStageForRun` said yes, when the source cannot be read. Its content is one type for the job and the BFF, `ExtractRefusalNote`: format version, batch id, run id, source code, and names of files, sets, options and columns, plus positions of columns (50 of a kind, 128 characters each; `cut` says that something was left out). A column's name is given only when it comes from the mapping or the format; what the first line of a file holds is given by position. An option is named, never what it holds. The exception carries the names as fields of their own; its message is not written, and no name is logged. A failed write is logged and changes nothing. The next extract that succeeds removes the note after its summary.
+
+**Slice 4, reading it.** `GET batches/{batchId}/extract-refusal`, behind the approve route's filter and `ImportBatchPeople.OpenForAsync`, one check for every route that shows a batch's rows or reports: not flagged external, the person whom the filter resolved, their own Read on the batch. The batch's creator and those who staged it may look. The batch's runs are read first: the note is shown when no run is open, the last extract is Failed, and the note states this batch and that run. Everything else is a 404 of its own; what could not be read is a 503. The BFF has three staging reads by name, and an ArchTest counts them.
+
+**Slice 4, the validation report.** `GET batches/{batchId}/validation-report`, behind the same filter and check. The bytes are shown only when they have the hash they are asked for, and the hash never comes from the request:
+
+- **Staged:** the hash that the last validation noted on its run. The job notes it (`sprk_result`, `blockedReport` beside `pairs`) only for a report that blocks; the run is Failed with exactly `ONBOARDING_VALIDATION_BLOCKED`. When the note fails, the run ends the same and there is no report to show. No approval reads this note (ArchTest).
+- **Validated and later:** the hash on the batch's row.
+- **Draft, Failed, RolledBack:** nothing to show.
+
+An open run, unclear runs and a newest Failed run are refused as on an approval. The report must state the batch, its last extract and map run, and whether it blocks; for a Validated batch also the row's mapping version and policy hash. The answer holds `reportHash`, `mappingVersion`, `triggerPolicyHash` (null when it blocks), `canBeApproved` (false when it blocks, otherwise absent), `leftOut`, `matchedNotShown`, a note that an approval is for the whole report, and the report.
+
+`OnboardingReportView` leaves out of `sections.dedupe`: every `recordId`, every `state`, the reason in `cannotBeConfirmed`, `kind` in `droppedWithRecord`, and the entries of `matched` whose action is `refused` (`matchedNotShown` counts the listed ones; the list's `total` stays). A section of another form is not shown at all. A report of the real checks with a record in every list (`validation-report-with-records.json`) holds the filter: a new member that names a record fails the test. A count per record, or a list of the rows behind a count, is a new question to uac-r2.
 
 ## 7. Placement and component justification
 
