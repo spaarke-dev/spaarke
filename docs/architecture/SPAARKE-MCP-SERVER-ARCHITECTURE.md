@@ -1,7 +1,7 @@
 # Spaarke MCP Server Architecture
 
 > **Last Reviewed**: 2026-12-30
-> **Last Updated**: 2026-12-30 (Ask tools, widgets and durable runs, `spaarkeai-mcp-bff-api-r2`)
+> **Last Updated**: 2026-12-30 (record tools `spaarkeai-mcp-bff-api-r3`; the full list of tool groups)
 > **Purpose**: How the BFF hosts Spaarke's MCP server (`/mcp/{area}`), who may call it, and how the Decide lane and Decision wizard reach Microsoft 365 Copilot Chat and Cowork through it.
 
 ---
@@ -32,10 +32,13 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 | Ask tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/{Search,Documents,Playbooks,Analysis,Tasks,Portfolio,Briefing,MatterSummary,Finance,Email}/` | [The Ask tools](#the-ask-tools-search-documents-playbooks-analysis-tasks-portfolio-briefing-matters-email) |
 | Tool helpers | the `Decisions` folder | `DecisionToolCall.cs` (closed-argument check, telemetry line), `PlanAndLookupToolSupport.cs` (row bounds), `DecideLaneCategories.cs`, `DecisionsTextSummary.cs` |
 | Record tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/` | Create, view and update a matter or project ([The record tools](#the-record-tools-create-view-and-update-a-matter-or-project)); staged state in `Services/Records/` |
+| Rules tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/` | Read-only: `spaarke_compute_deadlines`, `spaarke_list_applicable_rules`, `spaarke_explain_deadline` |
+| Agreement tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/` | `spaarke_review_agreement` and `spaarke_summarize_redline` start a detached run (`ModelCallableWrites`); `spaarke_get_agreement_review` reads it |
+| Intake tools | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Intake/` | Submit a request from Copilot; the submit itself is app-only |
 | Widget resource | `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/DecisionsWidgetResource.cs` | Serves `ui://spaarke/decisions.html` through `resources/read` |
 | Widget source | `src/client/widgets/spaarke-decisions/` | The single-file React widget (lane and wizard) |
 | Rate limit | `src/server/api/Sprk.Bff.Api/Infrastructure/DI/RateLimitingModule.cs` | The `mcp` policy |
-| Plugin package | `src/solutions/CopilotPlugins/spaarke/` | Skills only; carries the `spaarke-decisions` skill |
+| Plugin package | `src/solutions/CopilotPlugins/spaarke/` | Skills only: `spaarke-briefing`, `spaarke-decisions`, `spaarke-email`, `spaarke-search`, `spaarke-tasks` |
 | Route and tool guard | `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs`, tool rows in `RouteAuthorizationGuardTests.Mcp.{Area}.cs` | The `McpRoutes` ledger and the rules; `McpTools` is the concatenation of one partial per area |
 | Long-running results | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpLongRunning.cs` | FR-14 start `{ runId, status, consoleLink }` and status `{ runId, status, progress?, result? }` builders; the 30 s budget |
 
@@ -104,7 +107,7 @@ A token that passes but resolves to no Dataverse `systemuser` reaches the tool, 
 - `[Authorize]` is on the tool class, and the metadata the SDK enforces equals it (the tool is built from a static method of its own class).
 - The policy is in `McpToolAuthorization.AllowedToolPolicies`: bare `[Authorize]` or `SystemAdmin`. No authentication scheme is named and no anonymity metadata is present. A named policy must be registered.
 - `ReadOnly` is set explicitly, and a title is set.
-- A tool that is not read-only is app-only (`_meta.ui.visibility` is exactly `["app"]`): no model-callable write tool in v1.
+- A tool that is not read-only is app-only (`_meta.ui.visibility` is exactly `["app"]`), unless it is a reversible write with a retry key named in `ModelCallableWrites`. A tool named in `AppOnlyTools` is always app-only.
 
 `RouteAuthorizationGuardTests.Mcp.cs` checks the same rules in source and by reflection. **Stated limit:** the SDK's per-tool filter evaluates policy requirements on the user the A10 filter admitted; it does not re-run a policy's own authentication schemes.
 
@@ -202,6 +205,8 @@ Added by `spaarkeai-mcp-bff-api-r3`. All eight are in area `legal-operations`, b
 - **Update** goes through `RecordUpdateService` with `If-Match` on the row version read at staging. A record that changed since is `record.changed`, and nothing is written.
 - **Once per draft.** Both saves are keyed by the draft id, not by `idempotencyKey`, so a double press writes once. A write whose outcome is unknown is never repeated.
 - **Files that share a name** are both kept: the document keeps the user's name and the stored file gets a free one (`StagedDocumentPersistService`).
+
+**While a widget waits for a file.** The create form and the record card poll `spaarke_get_record_draft` with one shared helper, `src/client/widgets/shared/mcp/boundedPoll.ts`: every 2 seconds, 8 seconds for one read, 55 seconds in all. All of a user's open windows share the `mcp` policy's 60 calls a minute, so about four forms opened together reach it. While reads get no answer the poll goes on for up to 90 seconds, so that the limit can clear (#4961). Use the helper for any new widget that waits on a job.
 
 **Finding the record.** An id is decided by the caller's own Read right. A number or exact title is looked up in the caller record search and, when that has no exact match or one by title only, in Dataverse as the caller, because the search index lags behind new records. The Dataverse lookup checks at most 5 matches within 10 seconds. No fuzzy match is taken. A record the caller cannot read gives the same answer as one that does not exist.
 
@@ -312,7 +317,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 | Depends on | Auth | `AuthorizationModule` default workforce scheme; ADR-028 A10 | The A10 filter narrows the shared scheme without changing it |
 | Depends on | Dataverse | `IDataverseUserClient` (OBO) through the capability | Tools never hold an app-only fallback |
 | Consumed by | Microsoft 365 Copilot Chat and Cowork | The connector "Spaarke MCP" → `/mcp/legal-operations` | Registered once per tenant |
-| Consumed by | Plugin package `spaarke` | Skill `spaarke-decisions` calls `spaarke_show_decisions` | Skills only; no connector in the package |
+| Consumed by | Plugin package `spaarke` | Each skill calls the connector's tools, for example `spaarke-decisions` calls `spaarke_show_decisions` | Skills only; no connector in the package |
 
 ## Design Decisions
 
