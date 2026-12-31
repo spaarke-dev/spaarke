@@ -703,6 +703,7 @@ jobs:
   # Also scripts/Migrate-DirectMessagesToOwnerTeam.ps1 (field-mapping-server-write-path-r1 task 054c): the field-security
   # precondition, the Stamp pair rule, the Move assign invariant and the Direct team checks, over the same kind of mock.
   # Also tests/scripts/Deploy-ControlPlane.Tests.ps1: the script does not make the Worker live while production's API stays behind.
+  # Also tests/scripts/Deploy-BffApi.StopFirst.Tests.ps1: -StopFirst never runs two versions at once and leaves the app stopped on a failure.
   # Also three ribbon and publish script suites that no job ran before (2026-12-08): tests/scripts/Test-NativeCreateSurfaces.Tests.ps1
   # (field-mapping-server-write-path-r1: the generator output and the surface config agree for every NativeCreate table),
   # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
@@ -808,6 +809,7 @@ jobs:
             'tests/scripts/Set-IpFieldSecurity.Tests.ps1'
             'tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1'
             'tests/scripts/Deploy-ControlPlane.Tests.ps1'
+            'tests/scripts/Deploy-BffApi.StopFirst.Tests.ps1'
             'tests/scripts/Set-IpFactsChangedJobType.Tests.ps1'
             'tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1'
             'tests/scripts/IpSchemaChecks.Tests.ps1'
