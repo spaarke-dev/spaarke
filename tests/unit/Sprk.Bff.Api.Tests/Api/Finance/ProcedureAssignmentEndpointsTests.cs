@@ -854,6 +854,20 @@ public sealed class ProcedureAssignmentEndpointsTests
         host.NoWrites();
     }
 
+    [Theory(DisplayName = "#5028: a procedure assignment whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is written")]
+    [MemberData(nameof(AllRoutes))]
+    public async Task EveryCreateRoute_ADeciderNotAnswered_Is503_BeforeTheService(string url, string _)
+    {
+        await using var host = await Host.StartAsync();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.Client.SendAsync(Post(url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeReadFailed);
+        host.NoWrites();
+    }
+
     [Theory(DisplayName = "084h-2 S7 must-fire: on every DELETE route an unresolved decider is 403 assignment.decider_unresolved, before the service")]
     [MemberData(nameof(RemovalRoutes))]
     public async Task EveryRemovalRoute_AnUnresolvedDecider_Is403_BeforeTheService(string method, string url, string _)
@@ -868,6 +882,28 @@ public sealed class ProcedureAssignmentEndpointsTests
         {
             response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
             (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeDeciderUnresolved, "the 403 shape every Forbidden uses");
+            host.NoWrites();
+        }
+        else
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK, "must-not-fire: the read-only preview names no decider");
+        }
+    }
+
+    [Theory(DisplayName = "#5028: a procedure removal whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is written")]
+    [MemberData(nameof(RemovalRoutes))]
+    public async Task EveryRemovalRoute_ADeciderNotAnswered_Is503_BeforeTheService(string method, string url, string _)
+    {
+        await using var host = await Host.StartAsync();
+        StoredRowOverrides(host, new OverrideSubject(PolicySet, PolicyId));
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.Client.SendAsync(Send(method, url));
+
+        if (method == "DELETE")
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureAssignmentService.CodeReadFailed);
             host.NoWrites();
         }
         else

@@ -346,6 +346,21 @@ public sealed class InvoiceAdjustmentEndpointsAuthorizationContractTests
         host.Entities.VerifyNoOtherCalls();
     }
 
+    [Theory(DisplayName = "#5028: an adjustment whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    [MemberData(nameof(WriteRoutes))]
+    public async Task Writes_WhenTheIdentityIsNotAnswered_Return503_AndReadNothing(string method, string url, object? body)
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(Request(method, url, body));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(LineDecisionCodes.CheckUnavailable);
+        host.Entities.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task Add_Succeeds_With200_TheReviewerIsTheCallersOwnSystemUser_AndTheBodyCarriesNoAmount()
     {

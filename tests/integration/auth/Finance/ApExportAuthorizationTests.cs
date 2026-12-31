@@ -480,6 +480,21 @@ public sealed class ApExportAuthorizationTests
         host.World.Dataverse.Log.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#5028: an export whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is written")]
+    public async Task CallerNotAnswered_Is503()
+    {
+        await using var host = await Host.StartAsync();
+        var a = host.World.AddInvoice("INV-A");
+        host.World.GrantEverything();
+        host.World.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync("POST", ids: [a.Id]);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(ApExportCodes.Unavailable);
+        host.World.Dataverse.Log.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "150: a selection that includes an invoice that is not Approved is 400 selection_refused with a reason per invoice")]
     public async Task NotApproved_Is400_WithReasons()
     {

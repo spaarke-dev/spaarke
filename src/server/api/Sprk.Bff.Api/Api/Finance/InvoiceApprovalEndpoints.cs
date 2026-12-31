@@ -141,10 +141,12 @@ public static class InvoiceApprovalEndpoints
     private static async Task<IResult> AssignFirm(
         Guid invoiceId, [FromBody] AssignFirmRequest request, [FromServices] InvoiceAssignFirmService service, HttpContext httpContext, CancellationToken ct)
     {
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } caller)
+        var (caller, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, AssignFirmCodes.DeciderUnresolved, "Your user could not be identified, so the firm was not set.",
+            AssignFirmCodes.CheckUnavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                AssignFirmCodes.DeciderUnresolved, "Your user could not be identified, so the firm was not set.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var result = await service.SetFirmAsync(
@@ -192,10 +194,12 @@ public static class InvoiceApprovalEndpoints
         Guid invoiceId, InvoiceApprovalRequest? body, InvoiceApprovalService service, HttpContext httpContext,
         [FromServices] EbillingNotificationEnqueuer? notifications, CancellationToken ct)
     {
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } caller)
+        var (caller, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, InvoiceApprovalCodes.DeciderUnresolved, "Your user could not be identified, so the invoice was not approved.",
+            InvoiceApprovalCodes.CheckUnavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                InvoiceApprovalCodes.DeciderUnresolved, "Your user could not be identified, so the invoice was not approved.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var result = await service.ApproveAsync(invoiceId, caller, body?.Note, TokenHelper.ExtractBearerTokenOrNull(httpContext), ct);

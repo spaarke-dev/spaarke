@@ -217,10 +217,12 @@ public static class ApExportEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, ApExportCodes.InvalidRequest, "A request body is required.");
         }
 
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } systemUserId)
+        var (systemUserId, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was exported.",
+            ApExportCodes.Unavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was exported.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var result = await service.CreateBatchAsync(request, Caller(httpContext), systemUserId, ct);
@@ -256,10 +258,12 @@ public static class ApExportEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, ApExportCodes.InvalidFormat, "The format must be csv or json.");
         }
 
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } systemUserId)
+        var (systemUserId, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was served.",
+            ApExportCodes.Unavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was served.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var logger = loggerFactory.CreateLogger(typeof(ApExportEndpoints).FullName!);
@@ -304,10 +308,12 @@ public static class ApExportEndpoints
     private static async Task<IResult> EmailToAp(
         Guid batchId, ApExportEmailRequest? request, ApExportDeliveryService service, HttpContext httpContext, CancellationToken ct)
     {
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } systemUserId)
+        var (systemUserId, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was sent.",
+            ApExportCodes.Unavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                ApExportCodes.CallerUnresolved, "Your user could not be identified, so nothing was sent.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         var result = await service.EmailAsync(batchId, request, systemUserId, httpContext, ct);

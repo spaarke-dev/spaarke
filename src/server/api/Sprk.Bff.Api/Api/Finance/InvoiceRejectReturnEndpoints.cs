@@ -92,10 +92,12 @@ public static class InvoiceRejectReturnEndpoints
         EbillingNotificationEnqueuer? notifications, CancellationToken ct)
     {
         // The decider is the caller (never request input); an unproven identity is refused before anything is read or written.
-        if (await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct) is not { } caller)
+        var (caller, unidentified) = await FinanceCaller.IdentifyAsync(
+            httpContext, InvoiceRejectReturnCodes.DeciderUnresolved, "Your user could not be identified, so the decision was not recorded.",
+            InvoiceRejectReturnCodes.CheckUnavailable, ct);
+        if (unidentified is not null)
         {
-            return ProblemDetailsHelper.Forbidden(
-                InvoiceRejectReturnCodes.DeciderUnresolved, "Your user could not be identified, so the decision was not recorded.", httpContext.TraceIdentifier);
+            return unidentified;
         }
 
         // Task 132 (EB-D-258): a reviewer-confirmed notice the firm screen refuses (or that is too long) would be dropped by the job with the decision

@@ -112,9 +112,10 @@ public static class InvoiceAdjustmentEndpoints
             return InvoiceLineReviewEndpoints.Refused(StatusCodes.Status400BadRequest, AdjustmentCodes.InvalidRequest, "A request body is required.");
         }
 
-        if (await ReviewerAsync(httpContext, ct) is not { } reviewer)
+        var (reviewer, unidentified) = await ReviewerAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return ReviewerUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.AddAsync(
@@ -126,21 +127,19 @@ public static class InvoiceAdjustmentEndpoints
         Guid invoiceId, Guid lineId, [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RemoveAdjustmentRequest? body,
         InvoiceAdjustmentService service, HttpContext httpContext, CancellationToken ct)
     {
-        if (await ReviewerAsync(httpContext, ct) is not { } reviewer)
+        var (reviewer, unidentified) = await ReviewerAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return ReviewerUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.RemoveAsync(new RemoveAdjustmentCommand(invoiceId, lineId, reviewer, body?.Note), ct);
         return ToResult(result, httpContext);
     }
 
-    /// <summary>The caller's <c>systemuserid</c> from the caller's own token (<c>WhoAmI</c> on the OBO token); null means the identity is unproven (fail closed).</summary>
-    private static async Task<Guid?> ReviewerAsync(HttpContext httpContext, CancellationToken ct) =>
-        await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct);
-
-    private static IResult ReviewerUnresolved(HttpContext httpContext) =>
-        ProblemDetailsHelper.Forbidden(AdjustmentCodes.ReviewerUnresolved, "Your user could not be identified, so the change was not made.", httpContext.TraceIdentifier);
+    /// <summary>The caller's <c>systemuserid</c> from the caller's own token, or the answer to return (<see cref="FinanceCaller"/>).</summary>
+    private static Task<(Guid SystemUserId, IResult? Refusal)> ReviewerAsync(HttpContext httpContext, CancellationToken ct) =>
+        FinanceCaller.IdentifyAsync(httpContext, AdjustmentCodes.ReviewerUnresolved, "Your user could not be identified, so the change was not made.", LineDecisionCodes.CheckUnavailable, ct);
 
     private static IResult ToResult(AdjustmentResult result, HttpContext httpContext) => result.IsApplied
         ? TypedResults.Ok(new AdjustmentResponse(result.Adjustment, result.RemovedLineId, result.Totals, result.AlreadyApplied))

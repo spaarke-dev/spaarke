@@ -205,6 +205,21 @@ public sealed class InvoiceRejectReturnEndpointsAuthorizationContractTests
         host.World.Entities.Invocations.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "#5028: a reject or return whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    [MemberData(nameof(Routes))]
+    public async Task WhenTheIdentityIsNotAnswered_Returns503_AndReadsNothing(string route)
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(route);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(InvoiceRejectReturnCodes.CheckUnavailable);
+        host.World.Entities.Invocations.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "104 FR-35 SEEDED: a caller WITH Write on the invoice who is not an eligible approver gets 403 not_eligible and nothing is written")]
     [MemberData(nameof(Routes))]
     public async Task WriteButNotEligible_Is403_AndWritesNothing(string route)

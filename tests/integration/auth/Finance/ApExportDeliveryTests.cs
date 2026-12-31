@@ -96,6 +96,23 @@ public sealed class ApExportDeliveryTests
     // Email to AP: success
     // =========================================================================================
 
+    [Theory(DisplayName = "#5028: an email whose 'who is the caller' question is not answered is 503 with the code the dialog reads as try again; a person with no user stays 403; nothing is sent")]
+    [InlineData(true, HttpStatusCode.ServiceUnavailable, "errorCode", ApExportCodes.Unavailable)]
+    [InlineData(false, HttpStatusCode.Forbidden, "reasonCode", ApExportCodes.CallerUnresolved)]
+    public async Task Email_WithoutAKnownCaller(bool notAnswered, HttpStatusCode status, string member, string code)
+    {
+        var (batchId, host) = await ExportedAsync();
+        await using var _ = host;
+        host.World.Probe.IdentityNotAnswered = notAnswered;
+        host.World.Probe.CallerSystemUserId = null;
+
+        var response = await host.SendAsync(HttpMethod.Post, EmailUrl(batchId), body: new { });
+
+        response.StatusCode.Should().Be(status);
+        (await BodyOf(response))[member]!.GetValue<string>().Should().Be(code);
+        SentToApOf(host, batchId).Should().BeNull();
+    }
+
     [Fact(DisplayName = "151c-1a: Email to AP sends both stored files as the user, summarises the batch, sets the date once and answers the shape 151c-1b calls")]
     public async Task Email_Succeeds_AndSetsTheDate()
     {

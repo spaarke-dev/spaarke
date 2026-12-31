@@ -60,6 +60,22 @@ public sealed class ApExportDownloadTests
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
     }
 
+    [Theory(DisplayName = "#5028: a download whose 'who is the caller' question is not answered is 503 try again; a person with no user stays 403")]
+    [InlineData(true, HttpStatusCode.ServiceUnavailable, "errorCode", ApExportCodes.Unavailable)]
+    [InlineData(false, HttpStatusCode.Forbidden, "reasonCode", ApExportCodes.CallerUnresolved)]
+    public async Task Download_WithoutAKnownCaller(bool notAnswered, HttpStatusCode status, string member, string code)
+    {
+        var (batchId, host) = await ExportedAsync();
+        await using var _ = host;
+        host.World.Probe.IdentityNotAnswered = notAnswered;
+        host.World.Probe.CallerSystemUserId = null;
+
+        var response = await host.SendAsync(HttpMethod.Get, Url(batchId, "csv"));
+
+        response.StatusCode.Should().Be(status);
+        System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync())![member]!.GetValue<string>().Should().Be(code);
+    }
+
     [Fact(DisplayName = "151a: the download serves the file stored at export - a later change to the invoice does not change the bytes (never regenerated)")]
     public async Task Download_IsTheStoredFile_NeverRegenerated()
     {

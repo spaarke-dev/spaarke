@@ -146,6 +146,49 @@ public sealed class CallerWhoAmIMemoIsolationTests
         probe.WhoAmIsFor("alice-dv").Should().Be(2, "one failed ask, one successful ask, then the remembered success");
     }
 
+    [Theory(DisplayName = "#5028: only a 403 is a person with no user; anything else that names nobody is 'not answered', and the old question denies either way")]
+    [InlineData(HttpStatusCode.Forbidden, "", CallerUserAnswer.NoUser)]
+    [InlineData(HttpStatusCode.Unauthorized, "", CallerUserAnswer.NotAnswered)]
+    [InlineData(HttpStatusCode.TooManyRequests, "", CallerUserAnswer.NotAnswered)]
+    [InlineData(HttpStatusCode.InternalServerError, "", CallerUserAnswer.NotAnswered)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "", CallerUserAnswer.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "not json", CallerUserAnswer.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "{}", CallerUserAnswer.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "{\"UserId\":\"00000000-0000-0000-0000-000000000000\"}", CallerUserAnswer.NotAnswered)]
+    public async Task GetCallerUser_TellsNoUserFromNotAnswered(HttpStatusCode status, string body, CallerUserAnswer expected)
+    {
+        var probe = new WireProbe();
+        probe.Users["alice-dv"] = Alice;
+
+        await InRequestAsync(NewRequest("alice"), async () =>
+        {
+            probe.FailNextWhoAmI = (status, body);
+            var answer = await probe.GetCallerUserAsync("alice");
+            answer.Answer.Should().Be(expected);
+            answer.SystemUserId.Should().BeNull();
+
+            probe.FailNextWhoAmI = (status, body);
+            (await probe.GetCallerSystemUserIdAsync("alice")).Should().BeNull();
+
+            (await probe.GetCallerUserAsync("alice")).Should().Be(CallerUser.Known(Alice), "a failure is not remembered");
+            (await probe.GetCallerSystemUserIdAsync("alice")).Should().Be(Alice);
+        });
+
+        probe.WhoAmIsFor("alice-dv").Should().Be(3, "the two questions share one remembered answer");
+    }
+
+    [Fact(DisplayName = "#5028: a request without a token is a refusal and asks nothing; a failed exchange is 'not answered'")]
+    public async Task GetCallerUser_WithoutATokenOrAnExchange()
+    {
+        var probe = new WireProbe { ExchangeFails = true };
+
+        (await probe.GetCallerUserAsync(null)).Answer.Should().Be(CallerUserAnswer.NoUser);
+        (await probe.GetCallerUserAsync(" ")).Answer.Should().Be(CallerUserAnswer.NoUser);
+        (await probe.GetCallerUserAsync("alice")).Answer.Should().Be(CallerUserAnswer.NotAnswered);
+        probe.WhoAmIsFor("alice-dv").Should().Be(0);
+        CallerUser.Known(Guid.Empty).Answer.Should().Be(CallerUserAnswer.NotAnswered, "an empty id names nobody");
+    }
+
     [Fact]
     public async Task OutsideARequest_NothingIsRemembered_EveryQuestionAsks()
     {
@@ -324,6 +367,8 @@ public sealed class CallerWhoAmIMemoIsolationTests
 
         public Guid? WhoAmIBusinessUnit { get; init; }
 
+        public bool ExchangeFails { get; init; }
+
         /// <summary>The next WhoAmI answers this instead (once).</summary>
         public (HttpStatusCode Status, string Body)? FailNextWhoAmI { get; set; }
 
@@ -344,7 +389,7 @@ public sealed class CallerWhoAmIMemoIsolationTests
         public Task<Guid?> WhoAmIUnder(string dataverseToken) => ResolveCallerSystemUserIdAsync(dataverseToken, CancellationToken.None);
 
         protected override Task<string?> ExchangeForDataverseTokenAsync(string callerBearerToken, string context, CancellationToken ct) =>
-            Task.FromResult<string?>($"{callerBearerToken}-dv");
+            Task.FromResult(ExchangeFails ? null : $"{callerBearerToken}-dv");
 
         protected override async Task<(HttpStatusCode Status, string Body)> SendWhoAmIRequestAsync(string dataverseToken, CancellationToken ct)
         {

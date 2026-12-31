@@ -71,7 +71,7 @@ public class ExternalPlaneNoOboGuardTests
     private static readonly (Regex Pattern, string Why)[] Forbidden =
     {
         (new Regex(
-                @"\b(GetCallerRightsAsync|GetCallerRightsForRecordsAsync|GetCallerRightsForRecordsOrUnknownAsync|GetCallerRightsForAuthorizationGateAsync|GetCallerRightsForAuthorizationGateOrUnknownAsync|CallerHoldsPrivilegeAsync|CallerPrivilegeAnswerAsync|GetCallerSystemUserIdAsync)\b",
+                @"\b(GetCallerRightsAsync|GetCallerRightsForRecordsAsync|GetCallerRightsForRecordsOrUnknownAsync|GetCallerRightsForAuthorizationGateAsync|GetCallerRightsForAuthorizationGateOrUnknownAsync|CallerHoldsPrivilegeAsync|CallerPrivilegeAnswerAsync|GetCallerSystemUserIdAsync|GetCallerUserAsync)\b",
                 RegexOptions.CultureInvariant),
             "a token-taking (OBO) CallerRecordAccessProbe question — use GetPrincipalRightsAppOnlyOrUnknownAsync / "
             + "PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync with the resolved systemuser (ExternalProjectDataEndpoints.CallerRightsReader)"),
@@ -453,6 +453,7 @@ public class ExternalPlaneNoOboGuardTests
     [InlineData("var rights = await probe.GetCallerRightsForAuthorizationGateAsync(token, \"sprk_projects\", id, ct);")]
     [InlineData("var rights = await probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(token, \"sprk_projects\", id, ct);")]
     [InlineData("var me = await probe.GetCallerSystemUserIdAsync(token, ct);")]
+    [InlineData("var me = await probe.GetCallerUserAsync(token, ct);")]
     [InlineData("Func<string?, string, Guid, CancellationToken, Task<AccessRights>> ask = probe.GetCallerRightsAsync;")]
     [InlineData("var result = await app.AcquireTokenOnBehalfOf(scopes, new UserAssertion(token)).ExecuteAsync(ct);")]
     [InlineData("var graph = await graphFactory.ForUserAsync(httpContext, ct);")]

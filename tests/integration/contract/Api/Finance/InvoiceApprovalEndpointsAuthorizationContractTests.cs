@@ -208,6 +208,20 @@ public sealed class InvoiceApprovalEndpointsAuthorizationContractTests
         host.World.Entities.Invocations.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#5028: an approve whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    public async Task Approve_WhenTheIdentityIsNotAnswered_Returns503_AndReadsNothing()
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantAll();
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync("POST", "approve");
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(InvoiceApprovalCodes.CheckUnavailable);
+        host.World.Entities.Invocations.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "103 FR-35 SEEDED: a caller WITH Write on the invoice who is not an eligible approver gets 403 not_eligible and nothing is written")]
     public async Task Approve_WriteButNotEligible_Is403_AndWritesNothing()
     {

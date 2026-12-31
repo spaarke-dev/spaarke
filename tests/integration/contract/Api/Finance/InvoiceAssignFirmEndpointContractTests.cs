@@ -283,6 +283,21 @@ public sealed class InvoiceAssignFirmEndpointContractTests
         host.World.Entities.Invocations.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "#5028: a set firm whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    public async Task DeciderNotAnswered_Is503()
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantInvoiceWrite();
+        host.GrantFirm(AccessRights.Read | AccessRights.AppendTo);
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(new { firmId = Firm });
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(AssignFirmCodes.CheckUnavailable);
+        host.World.Entities.Invocations.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "095d-1b: the service's refusals reach the caller with their status and stable code (not linked 403, not held 409, gone 404 uniform)")]
     public async Task ServiceRefusals_KeepTheirStatusAndCode()
     {
