@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Services.Ai.Sessions;
 /// The prompt check of the text of session files. A text is checked once: at the upload, before it goes to any store, or at
 /// the first read of a file that came in without text. The result is kept on the file's entry in the session, with the hash
 /// of the text it belongs to. Everything that hands a file's text to a model gets its files through
-/// <see cref="EnsureCheckedAsync"/> and leaves out the ones that are <see cref="ChatSessionFile.IsRefused"/> or
+/// <see cref="EnsureCheckedAsync"/> and leaves out the ones that are <see cref="ChatSessionFile.IsNotUsable"/> or
 /// <see cref="ChatSessionFile.IsNotReached"/>.
 /// </summary>
 /// <remarks>
@@ -74,13 +74,26 @@ public sealed class SessionFileTextCheck
     public static string RefusedNote(string fileName) =>
         $"The assistant cannot use the content of \"{fileName}\". You can still open the file.";
 
+    /// <summary>What the person and the model are told of a file whose text could not be checked in full.</summary>
+    public static string NotInFullNote(string fileName) =>
+        $"The text of \"{fileName}\" could not be checked in full, for example because it is very long, so the assistant does not use it. "
+        + "You can still open the file, or add the part you need as a smaller file.";
+
     /// <summary>What the person and the model are told of a file that this read did not reach.</summary>
     public static string NotReachedNote(string fileName) =>
         $"\"{fileName}\" was not read this time and is not part of this answer. Ask again to include it.";
 
-    /// <summary>The note of a file that is left out: refused, or not reached.</summary>
-    public static string LeftOutNote(ChatSessionFile file) =>
-        file.IsNotReached ? NotReachedNote(file.FileName) : RefusedNote(file.FileName);
+    /// <summary>The note of a file that is left out.</summary>
+    public static string LeftOutNote(string fileName, SessionFileUse why) => why switch
+    {
+        SessionFileUse.NotReached => NotReachedNote(fileName),
+        SessionFileUse.NotInFull => NotInFullNote(fileName),
+        _ => RefusedNote(fileName),
+    };
+
+    /// <summary>Whether the text of a file from <see cref="EnsureCheckedAsync"/> may be used, and if not, why.</summary>
+    public static SessionFileUse UseOf(ChatSessionFile file) =>
+        file.IsNotReached ? SessionFileUse.NotReached : UseOf(file.TextCheck);
 
     public static string HashOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
@@ -190,7 +203,7 @@ public sealed class SessionFileTextCheck
 
         return files
             .Select((f, i) => kept.TryGetValue(f.FileId, out var check) ? f with { TextCheck = check }
-                : notReached[i] && !f.IsRefused ? f with { IsNotReached = true }
+                : notReached[i] && !f.IsNotUsable ? f with { IsNotReached = true }
                 : f)
             .ToList();
     }
@@ -211,12 +224,12 @@ public sealed class SessionFileTextCheck
 
         if (_isOn && !_checks.ContainsKey(HashOf(text)) && IsTimeUp())
         {
-            return file.IsRefused ? SessionFileUse.Refused : SessionFileUse.NotReached;
+            return file.IsNotUsable ? UseOf(file.TextCheck) : SessionFileUse.NotReached;
         }
 
         if (await CheckTextAsync(text, cancellationToken).ConfigureAwait(false) is not { } found)
         {
-            return file.IsRefused ? SessionFileUse.Refused : SessionFileUse.Allowed;
+            return UseOf(file.TextCheck);
         }
 
         var kept = await KeepAsync(
@@ -225,11 +238,15 @@ public sealed class SessionFileTextCheck
         return UseOf(kept[file.FileId]);
     }
 
-    private static SessionFileUse UseOf(SessionFileCheck check) =>
-        check.State == SessionFileCheckState.Refused ? SessionFileUse.Refused : SessionFileUse.Allowed;
+    private static SessionFileUse UseOf(SessionFileCheck? check) => check?.State switch
+    {
+        SessionFileCheckState.Refused => SessionFileUse.Refused,
+        SessionFileCheckState.NotInFull => SessionFileUse.NotInFull,
+        _ => SessionFileUse.Allowed,
+    };
 
     /// <summary>
-    /// Removes what was made from a refused text: the search passages and the cached text. The file itself stays, so it can be
+    /// Removes what was made from a text that is not used: the search passages and the cached text. The file itself stays, so it can be
     /// opened. Best effort: the readers go by the result on the entry.
     /// </summary>
     /// <param name="passageCount">How many passages the entry named; they are removed by id, before the search for others.</param>
@@ -255,11 +272,11 @@ public sealed class SessionFileTextCheck
         }
     }
 
-    /// <summary>The entry with this result. A refused file keeps nothing that was made from its text.</summary>
+    /// <summary>The entry with this result. A file that is not used keeps nothing that was made from its text.</summary>
     public static ChatSessionFile WithCheck(ChatSessionFile file, SessionFileCheck? found)
     {
         var updated = file with { TextCheck = Merge(file.TextCheck, found) };
-        return updated.IsRefused
+        return updated.IsNotUsable
             ? updated with
             {
                 ExtractedText = null,
@@ -339,7 +356,7 @@ public sealed class SessionFileTextCheck
         {
             _logger.LogInformation(
                 "Session file checked: SessionId={SessionId}, FileId={FileId}, State={State}", sessionId, fileId, check.State);
-            if (check.State == SessionFileCheckState.Refused)
+            if (UseOf(check) != SessionFileUse.Allowed)
             {
                 await RemoveTextCopiesAsync(tenantId, sessionId, fileId, passages.GetValueOrDefault(fileId)).ConfigureAwait(false);
             }
@@ -354,6 +371,9 @@ public enum SessionFileUse
 {
     Allowed,
     Refused,
+
+    /// <summary>The text could not be checked in full.</summary>
+    NotInFull,
 
     /// <summary>The time limit of the request came before the check. The text is not used now; the next read asks again.</summary>
     NotReached,

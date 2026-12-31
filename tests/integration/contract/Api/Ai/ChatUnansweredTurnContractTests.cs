@@ -107,6 +107,34 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
         (await ReadSessionAsync(sessionId))!.Title.Should().Be(ChatUnansweredTurnHost.ModelTitle);
     }
 
+    [Fact]
+    public async Task ATurn_IsMarkedWhileItIsStored_AndNotAfterwards()
+    {
+        var sessionId = await CreateSessionAsync();
+        var whileStored = new List<bool>();
+        Fixture.WhileNaming = async () => whileStored.Add(await IsBeingStoredAsync(sessionId));
+
+        try
+        {
+            (await SendAsync(sessionId, "What does the file say?", "An ordinary file.")).Should().EndWith("done");
+        }
+        finally
+        {
+            Fixture.WhileNaming = null;
+        }
+
+        whileStored.Should().Equal(true);
+        (await IsBeingStoredAsync(sessionId)).Should().BeFalse();
+        (await ReadSessionAsync(sessionId))!.Messages.Should().HaveCount(2);
+    }
+
+    private async Task<bool> IsBeingStoredAsync(string sessionId)
+    {
+        using var scope = Fixture.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Ai.Chat.ChatSessionManager>()
+            .IsTurnBeingStoredAsync(ChatMessageStreamingFixture.TenantId, sessionId, CancellationToken.None);
+    }
+
     private async Task<string> CreateSessionAsync()
     {
         using var scope = Fixture.Services.CreateScope();
@@ -154,7 +182,11 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
     {
         Completions
             .Setup(c => c.GetCompletionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(ModelTitle);
+            .Returns(async () =>
+            {
+                await (WhileNaming?.Invoke() ?? Task.CompletedTask);
+                return ModelTitle;
+            });
         Actions
             .Setup(a => a.RunAsync(
                 It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
@@ -200,6 +232,9 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
     }
 
     public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Runs while the first answered turn is stored: its title is made then.</summary>
+    public Func<Task>? WhileNaming { get; set; }
 
     public Mock<IOpenAiClient> Completions { get; } = new(MockBehavior.Loose);
 

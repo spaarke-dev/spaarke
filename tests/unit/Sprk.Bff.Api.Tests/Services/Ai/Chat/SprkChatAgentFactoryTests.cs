@@ -222,6 +222,10 @@ public class SprkChatAgentFactoryTests
             {
                 TextCheck = new SessionFileCheck("hash", SessionFileCheckState.Refused),
             },
+            new("file-004", "archive.pdf", "application/pdf", 10, "", DateTimeOffset.UtcNow)
+            {
+                TextCheck = new SessionFileCheck("hash", SessionFileCheckState.NotInFull),
+            },
         };
 
         var contextWithFiles = new ChatContext(
@@ -259,9 +263,10 @@ public class SprkChatAgentFactoryTests
         agent.Context.SystemPrompt.Should().Contain("contract.pdf [fileId file-001]", because: "a name stands with its own id (#470)");
         agent.Context.SystemPrompt.Should().Contain("schedule.docx [fileId file-002]");
         agent.Context.SystemPrompt.Should().Contain("notes.txt (you cannot use its content; the user can open it) [fileId file-003]");
+        agent.Context.SystemPrompt.Should().Contain("archive.pdf (its text could not be checked in full,").And.Contain("[fileId file-004]");
         agent.Context.SystemPrompt.Should().Contain("fileIds argument",
             because: "post-task-044 the suffix is tool-agnostic — it tells the LLM to pass the session file IDs via the capability tool's fileIds argument");
-        agent.Context.SystemPrompt.Should().Contain("3 uploaded file",
+        agent.Context.SystemPrompt.Should().Contain("4 uploaded file",
             because: "the suffix announces the file count so the LLM can reason about cardinality");
     }
 

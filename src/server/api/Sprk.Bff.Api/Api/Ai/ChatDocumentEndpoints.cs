@@ -644,11 +644,11 @@ public static class ChatDocumentEndpoints
         }
 
         // 8c. The text is checked before it goes to any store. The same text that was checked before keeps its result. A
-        // refused text is stored nowhere; the file is, so the person can open it.
+        // text that is refused or could not be checked in full is stored nowhere; the file is, so the person can open it.
         var textResult = repeated?.TextCheck is { } known && known.TextHash == contentHash
             ? known
             : await textCheck.CheckTextAsync(extractionResult.Text, httpContext.RequestAborted);
-        var isRefused = textResult is { State: SessionFileCheckState.Refused };
+        var isLeftOut = textResult is { State: not SessionFileCheckState.Passed };
 
         // 9. Store extracted text in Redis with session-scoped TTL (ADR-009, NFR-06 + FR-05)
         // ADR-015: Do NOT log extracted text content — only metadata
@@ -658,7 +658,7 @@ public static class ChatDocumentEndpoints
 
         try
         {
-            if (!isRefused)
+            if (!isLeftOut)
             {
                 await cache.SetAsync(
                     tenantId, DocTextResource, docCacheId, CacheVersion,
@@ -869,7 +869,7 @@ public static class ChatDocumentEndpoints
                 //
                 // chat-routing-redesign-r1 task 074 — indexing stopwatch for context.upload_indexed.
                 var indexingStopwatch = Stopwatch.StartNew();
-                var indexingResult = isRefused ? new IndexingResult() : await ragIndexingPipeline.IndexSessionFileAsync(
+                var indexingResult = isLeftOut ? new IndexingResult() : await ragIndexingPipeline.IndexSessionFileAsync(
                     document: parsedDocument,
                     documentId: documentId,
                     tenantId: tenantId,
@@ -924,7 +924,7 @@ public static class ChatDocumentEndpoints
                     SearchDocumentIdsCsv: searchDocumentIdsCsv,
                     UploadedAt: DateTimeOffset.UtcNow)
                 {
-                    ExtractedText = isRefused ? null : extractionResult.Text,
+                    ExtractedText = isLeftOut ? null : extractionResult.Text,
                     TextCheck = textResult,
                     SourceDocumentId = sourceDocumentId,
                     ContentHash = contentHash,
@@ -1033,7 +1033,7 @@ public static class ChatDocumentEndpoints
                         ragIndexingPipeline, logger);
                 }
 
-                if (updatedFiles.Find(f => f.FileId == listedFileId) is { IsRefused: true })
+                if (updatedFiles.Find(f => f.FileId == listedFileId) is { IsNotUsable: true })
                 {
                     await textCheck.RemoveTextCopiesAsync(
                         tenantId, sessionId, listedFileId,
