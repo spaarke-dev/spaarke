@@ -343,7 +343,7 @@ public sealed class PolicyVersionValidator
     /// <param name="pv">The policy version's identity + the four column values this check needs.</param>
     /// <param name="subjectId">Optional: narrow the compiled predicate to one subject record (event-triggered
     /// runs). <c>null</c> = all subjects; <see cref="Guid.Empty"/> is a caller bug and throws.</param>
-    /// <param name="run">The run the predicate is for (<see cref="SignalEvaluator.BeginRunAsync"/>): its batches go into the guard terms.</param>
+    /// <param name="run">The run the predicate is for (<see cref="SignalEvaluator.BeginRunAsync"/>): its batches, and the one record it counts despite its flag, go into the guard terms.</param>
     /// <param name="withBatchTerm">False: rows of a batch that has not ended are read too. Only <see cref="SignalEvaluator.HeldByRowsOfAnOpenBatchAsync"/>
     /// asks for that.</param>
     /// <param name="compiled">The compiled predicate on success; <c>null</c> on refusal.</param>
@@ -364,7 +364,7 @@ public sealed class PolicyVersionValidator
                 "subjectId must not be Guid.Empty; pass null to evaluate every subject.", nameof(subjectId));
         }
 
-        var (result, candidate) = ValidateForPrepare(pv, subjectId, run.EndedBatches, withBatchTerm);
+        var (result, candidate) = ValidateForPrepare(pv, subjectId, run.EndedBatches, withBatchTerm, run.DespiteFlag);
         return Conclude(pv, result, candidate, out compiled);
     }
 
@@ -398,13 +398,13 @@ public sealed class PolicyVersionValidator
     /// no meter (each caller does its own).
     /// </summary>
     private (PolicyVersionValidationResult Result, CompiledPredicate? Compiled) ValidateForPrepare(
-        PolicyVersionSnapshot pv, Guid? subjectId, IReadOnlyCollection<Guid>? endedBatches, bool withBatchTerm = true)
+        PolicyVersionSnapshot pv, Guid? subjectId, IReadOnlyCollection<Guid>? endedBatches, bool withBatchTerm = true, (string Table, Guid Id)? despiteFlag = null)
     {
         try
         {
             return ValidateInternal(
                 pv.RuleType, pv.RuleBody, pv.MessageTemplate, subjectId, forOntologyEvaluation: true, expectedDomain: null, authoring: false,
-                endedBatches: endedBatches, withBatchTerm: withBatchTerm);
+                endedBatches: endedBatches, withBatchTerm: withBatchTerm, despiteFlag: despiteFlag);
         }
         catch (Exception)
         {
@@ -689,7 +689,7 @@ public sealed class PolicyVersionValidator
     private (PolicyVersionValidationResult Result, CompiledPredicate? Compiled) ValidateInternal(
         string? ruleTypeRaw, string? ruleBodyJson, string? messageTemplate, Guid? subjectId, bool forOntologyEvaluation,
         RuleDomain? expectedDomain, bool authoring, int? billingConsequence = null, IReadOnlyCollection<Guid>? endedBatches = null,
-        bool withBatchTerm = true)
+        bool withBatchTerm = true, (string Table, Guid Id)? despiteFlag = null)
     {
         try
         {
@@ -768,7 +768,7 @@ public sealed class PolicyVersionValidator
                 // Finding F2: the schema was evaluated just above -- do not evaluate it a second time inside
                 // the compiler. This is the ONLY production caller of a PredicateCompiler.Compile* method
                 // (PredicateCompilerCallerGuardTests).
-                compiled = _compiler.CompileSchemaValidated(ruleBodyJson!, subjectId, ruleType, endedBatches, withBatchTerm);
+                compiled = _compiler.CompileSchemaValidated(ruleBodyJson!, subjectId, ruleType, endedBatches, withBatchTerm, despiteFlag);
             }
             catch (PredicateCompilationException ex)
             {

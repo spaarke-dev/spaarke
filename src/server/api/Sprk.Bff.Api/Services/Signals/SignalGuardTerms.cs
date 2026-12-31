@@ -23,6 +23,8 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// the batches again and picks the row up.</para>
 /// <para><b>History events.</b> Of <c>sprk_event</c> only, whatever the batch's status; no other table's source column is judged. The columns
 /// and the value are <see cref="MigrationGuard"/>'s.</para>
+/// <para><b>One record despite its flag.</b> A run that is about one flagged record (<see cref="SignalEvaluationRun.DespiteFlag"/>) lets that id,
+/// and no other, past the flag's term, as a subject and in an <c>exists</c> clause. The other terms hold for it as for any row.</para>
 /// <para><b>Two lists in code.</b> The flag's tables equal the tables whose <c>RecordTableRule</c> refuses the flag (a unit test pins it), and
 /// the batch's tables are the landing tables a rule can read (<see cref="MigrationGuard.LandingTables"/>,
 /// pinned the same way). This file is the one place that reads the flag column
@@ -71,11 +73,16 @@ internal static class SignalGuardTerms
     /// of the table, for the subject's root filter or inside an <c>exists</c> link's filter.</summary>
     /// <param name="endedBatches">The batches whose rows count; empty: only rows of no batch do.</param>
     /// <param name="withBatchTerm">False: without the batch term, the other terms as they are.</param>
-    internal static IEnumerable<XElement> For(string table, IReadOnlyCollection<Guid> endedBatches, bool withBatchTerm = true)
+    /// <param name="despiteFlag">The one record that counts whatever its flag says; null: none.</param>
+    internal static IEnumerable<XElement> For(
+        string table, IReadOnlyCollection<Guid> endedBatches, bool withBatchTerm = true, (string Table, Guid Id)? despiteFlag = null)
     {
         if (FlagTables.Contains(table))
         {
-            yield return EmptyOr(FlagColumn, NotEqual(FlagColumn, "1"));
+            yield return EmptyOr(FlagColumn, NotEqual(FlagColumn, "1"), despiteFlag is { } record && record.Table == table
+                ? new XElement("condition",
+                    new XAttribute("attribute", table + "id"), new XAttribute("operator", "eq"), new XAttribute("value", record.Id.ToString("D")))
+                : null);
         }
 
         if (table == MigrationGuard.EventTable)
@@ -115,10 +122,10 @@ internal static class SignalGuardTerms
     private static XElement NotEqual(string column, string value) =>
         new("condition", new XAttribute("attribute", column), new XAttribute("operator", "ne"), new XAttribute("value", value));
 
-    private static XElement EmptyOr(string column, XElement? condition) =>
+    private static XElement EmptyOr(string column, params XElement?[] conditions) =>
         new("filter", new XAttribute("type", "or"),
             new XElement("condition", new XAttribute("attribute", column), new XAttribute("operator", "null")),
-            condition);
+            conditions);
 }
 
 /// <summary>What <see cref="SignalGuardTerms.Judge"/> answers about one row.</summary>

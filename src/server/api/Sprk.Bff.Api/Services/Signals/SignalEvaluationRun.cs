@@ -26,8 +26,11 @@ public sealed class SignalEvaluationRun
     private SignalEvaluationRefusedException? _refused;
     private CancellationTokenSource? _stop;
 
-    internal SignalEvaluationRun(IReadOnlySet<Guid> endedBatches, Func<CancellationToken, Task> prove, int batchesWithoutPerson = 0, int batchesWithoutStatus = 0)
+    internal SignalEvaluationRun(
+        IReadOnlySet<Guid> endedBatches, Func<CancellationToken, Task> prove, int batchesWithoutPerson = 0, int batchesWithoutStatus = 0,
+        (string Table, Guid Id)? despiteFlag = null)
     {
+        DespiteFlag = despiteFlag;
         BatchesWithoutPerson = batchesWithoutPerson;
         BatchesWithoutStatus = batchesWithoutStatus;
         EndedBatches = endedBatches ?? throw new ArgumentNullException(nameof(endedBatches));
@@ -36,6 +39,9 @@ public sealed class SignalEvaluationRun
 
     /// <summary>The batches whose rows count, read once at the start of the run.</summary>
     internal IReadOnlySet<Guid> EndedBatches { get; }
+
+    /// <summary>The one record that counts in this run although it is flagged; null for every run but that record's own baseline pass.</summary>
+    internal (string Table, Guid Id)? DespiteFlag { get; }
 
     /// <summary>The batches whose status is an end but that name no person for it; their rows do not count.</summary>
     internal int BatchesWithoutPerson { get; }
@@ -172,9 +178,9 @@ internal sealed class SignalEvaluationProbe
     }
 
     /// <summary>Proves the reads and reads the batches that have ended, every page. <paramref name="alsoCounted"/> is one batch whose rows count
-    /// although it has not ended.</summary>
+    /// although it has not ended, <paramref name="despiteFlag"/> one record that counts although it is flagged.</summary>
     /// <exception cref="SignalEvaluationRefusedException">Anything is not proven, not answered, incomplete or faulted.</exception>
-    internal async Task<SignalEvaluationRun> BeginAsync(Guid? alsoCounted, CancellationToken ct)
+    internal async Task<SignalEvaluationRun> BeginAsync(Guid? alsoCounted, (string Table, Guid Id)? despiteFlag, CancellationToken ct)
     {
         await ProveAsync(ct).ConfigureAwait(false);
         var (batches, withoutPerson, withoutStatus) = await AskAsync(EndedBatchesAsync, ct).ConfigureAwait(false);
@@ -183,7 +189,7 @@ internal sealed class SignalEvaluationProbe
             batches.Add(own);
         }
 
-        return new SignalEvaluationRun(batches, ProveAsync, withoutPerson, withoutStatus);
+        return new SignalEvaluationRun(batches, ProveAsync, withoutPerson, withoutStatus, despiteFlag);
     }
 
     private Task ProveAsync(CancellationToken ct) => AskAsync<object?>(async token =>

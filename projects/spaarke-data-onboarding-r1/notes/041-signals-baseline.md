@@ -1,6 +1,6 @@
 # 041 — Signals baseline and Don't Monitor: plan against the code of 2026-12-30
 
-Status: part A (scripts, write refusal) is merged; nothing live. C1 (evaluator) is built, not merged. B and C2 are not built. Agreed with ontology-r1, uac-r2 and ebilling-r1.
+Status: part A (scripts, write refusal) is merged; nothing live. C1 (evaluator) and C2 (baseline pass) are built, not merged. B is not built. The plan is agreed with ontology-r1, uac-r2 and ebilling-r1.
 
 ## What holds
 
@@ -28,6 +28,7 @@ Status: part A (scripts, write refusal) is merged; nothing live. C1 (evaluator) 
 - Planner: Baselined behaves like Acted in the Decide lane and is checked before the `CoreChanged` branch; the Do lane's due-date rule is unchanged; without a dated witness the hit stays silent and is counted in `NoDatedEvidence`.
 - A Baselined write sets `sprk_resolvedon` and `sprk_lastevaluated` to the same time in one write, and in the Do lane the subject's current due date (empty when it has none).
 - Flagging a record with an open Signal closes that Signal as Baselined, without a Decision Record of its own. The record repair writes none for a subject that is left out, or for a history event, either.
+- Known limit: a ConditionCleared closure whose record is held back by an open batch leaves the retry when the batch stays open longer than `ConditionClearedRecordRetryWindow`. It then never gets its record, and nothing is logged. A missing record is preferred to a false one; it needs a failed record write shortly before the import.
 - Baselined is a system closure: a person's decision whose review started before it lands and re-closes the Signal; a review started after it gets 409.
 - Baselined is left out of `closedToday` and `closedEarlier`. "Decided" keeps a Signal with a person's Decision Record, whatever closed it later. `OntologyAdminAuthoringService.Classify` and the client maps in `consoleStatus.ts` and `worklistService.ts` learn the value.
 - Rollback (062) uses no status between Released and Rolled back.
@@ -50,3 +51,46 @@ Status: part A (scripts, write refusal) is merged; nothing live. C1 (evaluator) 
 - No eBilling path reads the flag, and it stays out of the external projection. No form gets it without telling ebilling first.
 - Create paths do not set it. The dev step proves with one ordinary create, by an identity without Create on the column, that the row gets the default No.
 - On dev the column comes from our script only; no import of SpaarkeMaster for it while #3859 is not on master. The export PR touches the `sprk_invoice` source: agree the merge order with ebilling first.
+
+## C2: the baseline pass (`SignalBaseline`)
+
+Built 2026-12-31. Nothing calls it yet; 045 calls `BaselineBatchAsync`, 046 `BaselineRecordAsync`. No endpoint, no job, and no DI registration: a class without a caller needs none, so 045 adds it.
+
+### What it does
+
+- **Batch.** Refuses unless the batch is in Baselining and the policy's own hash, the caller's hash and the hash on the batch are the same. Evaluates the enabled policies in the order of their codes with that one batch counting, and writes a Baselined Signal for each hit that is not live: status, resolution, `sprk_resolvedon` and `sprk_lastevaluated` (equal) in the one create. No Work Item, no Decision Record, no roll-up, no change to any other Signal.
+- **Record.** The run counts that one flagged id, as a subject and inside `exists`; the batch and history terms still hold for it. Only the subjects that depend on it are evaluated: the record itself, and the record each `exists` clause over its table joins it to. A record that is not flagged is left alone, because its conditions count already. The flag stays; 046 clears it.
+- **Live.** Decide lane: the subject is live and, when the hit has dated witnesses, at least one of those is. Do lane and Threshold: the subject alone. A row outside the scope is live. A Do item due today (UTC) or later stays live where `OpenFutureDoLaneLive` says so. A Do item due before today is baselined and listed, also when the trigger policy makes its subject live.
+- **Witnesses** come in `SignalHit.Witnesses`, every page, with an empty date as null. `Evidence` is unchanged.
+- **Facts.** Read by id, only for the hits and their dated witnesses. A choice compares as its option number, a text trimmed, a lookup through the match column of the row it names. Blank is a missing code. A row that does not come back, a lookup without a match column, or another type of value fails the policy.
+- **Result.** `Completed`, `More` (cap reached), `Busy`, `Refused` or `Failed`, with the counts and the past-due list (policy code, table, id) of this call only. A policy that is not done is in neither the will-raise count nor the list, so the calls of one pass add up. The cursor is the code of the policy to go on with. A pass stops at the first policy that fails.
+- **Repeating** writes nothing twice.
+
+### Decisions
+
+- **Lease.** The nightly run holds no lease per policy; the scheduler holds one lease for the job, for the whole run. The pass takes that same lease, renews it before a write, and stops as `Busy` when it is lost. A scheduled run that falls due meanwhile is skipped by the scheduler, not postponed. Event triggers and the re-evaluation after a publish take no lease; when one of them writes the same episode first, the pass leaves that Signal as it is and stops, and the next call goes on.
+- **No mute and no quiet window** for the hits that are not live: both only delay a raise, so without this the Signal would come later.
+- **Will-raise is an upper bound**: a suppression in force is not taken off.
+- **Refused** counts the hits the writer refuses (no owner or core record, also when reading it failed). They are not baselined and raise later, so the caller repeats the pass or shows them before it goes on.
+- A policy that no pass evaluates (tenant scope, a matter scope on another table, a column this environment does not have) is passed over. A policy without a version in force, or with an invalid rule, fails the pass.
+
+### Known limits
+
+- A witness dated after the pass is newer than any baseline and raises once its row counts. It is baselined once, not at every call.
+- A date is compared by its stored UTC day; the import compares the day the source shows. A row on the cutoff day can differ.
+- A column that is empty and one the BFF may not read look the same. The policy's columns are not checked for field security.
+
+### Open questions
+
+1. Where the caller gets the match column of each code lookup. It is in the mapping version, which only the onboarding staging holds, and `OnboardingStagedReportReader` has three fixed reads. Built: a required input (`codeColumns`).
+2. The import compares a reference lookup by its record id (`PolicyStep.MonitoringOf`), the pass by its match column. Until both use one form, the counts the approver saw can differ from the pass.
+3. Whether a past-due Do item of a live subject is baselined (built) or raises.
+
+### Component justification (CLAUDE.md section 11)
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| `SignalBaseline` with `SignalBaselineResult`, `SignalBaselineOutcome`, `SignalBaselineItem` | `SignalReevaluationJob` evaluates every policy, but raises | A scheduled job may not depend on the lease (`WorkloadPlacementGuardTests`), and which hits are live is a question of the import; the evaluation, planning and writing are the job's (`BaselinePolicyAsync`) | A release or a cleared flag raises a Signal for every old condition |
+| `SignalWitness`, `SignalHit.Witnesses` | `SignalHit.Evidence` holds the latest row per clause and is stored on the Signal | A property on the hit, filled only for a baseline pass | A clause with one old and one new row is judged by one of them |
+| `SignalWriteRequest.Baselined` | `SignalWriter.WriteAsync` creates open Signals | A property on the request | Create and then close leaves open Signals behind when it stops halfway |
+| `despiteFlag` on `BeginRunAsync` | `alsoCounted`, the same for a batch | A second optional argument; `SignalBaselineRunGuardTests` allows both in `SignalBaseline` only | The flagged record stays hidden from its own pass and raises when the flag is cleared |

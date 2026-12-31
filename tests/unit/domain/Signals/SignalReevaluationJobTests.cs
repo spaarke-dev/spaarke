@@ -3089,6 +3089,14 @@ public partial class SignalReevaluationJobTests
         {
             ["sprk_communication"] = new(),
         };
+        /// <summary>Data-onboarding task 041: the rows a code lookup names, the reads by id a baseline pass sent, and the rows it is not given.</summary>
+        public List<Entity> CodeRows { get; } = new();
+        public List<QueryExpression> FactReads { get; } = new();
+        public HashSet<Guid> FactsWithheld { get; } = new();
+
+        /// <summary>Data-onboarding task 041: the witness read answered in pages of this size; null: in one.</summary>
+        public int? WitnessPageSize { get; set; }
+
         public List<string> Fetches { get; } = new();
         public int WriteCalls { get; private set; }
 
@@ -3360,11 +3368,23 @@ public partial class SignalReevaluationJobTests
         public Task<EntityCollection> RetrieveMultipleAsync(QueryExpression query, CancellationToken ct = default)
         {
             if (FaultOn?.Invoke(query) is { } fault) throw fault;
-            if (Guard.Answer(query, table => SubjectRows.GetValueOrDefault(table) ?? new()) is { } guarded) return Task.FromResult(guarded);
+            if (Guard.Answer(query, table => (SubjectRows.GetValueOrDefault(table) ?? []).Concat(WitnessRows.GetValueOrDefault(table) ?? [])) is { } guarded) return Task.FromResult(guarded);
             if (query.EntityName is "sprk_invoice" or "sprk_invoiceapproval"
                 || (query.EntityName == "sprk_decisionrecord" && query.LinkEntities.Any(l => l.LinkToEntityName == "sprk_invoice")))
             {
                 return Task.FromResult(Spend.Answer(query)); // task 165b-4: counted spend's row and keyed reads
+            }
+
+            // Data-onboarding task 041: the baseline pass's reads by id (rows with their batch, and the rows their code lookups name).
+            if (query.Criteria.Conditions is [{ Operator: ConditionOperator.In } byRowId] && byRowId.AttributeName == query.EntityName + "id"
+                && (CodeRows.Any(r => r.LogicalName == query.EntityName) || query.ColumnSet.Columns.Contains(SignalGuardTerms.BatchColumn)))
+            {
+                FactReads.Add(query);
+                return Task.FromResult(new EntityCollection(CodeRows
+                    .Concat(SubjectRows.GetValueOrDefault(query.EntityName) ?? [])
+                    .Concat(WitnessRows.GetValueOrDefault(query.EntityName) ?? [])
+                    .Where(r => r.LogicalName == query.EntityName && byRowId.Values.Contains(r.Id) && !FactsWithheld.Contains(r.Id))
+                    .Select(r => Project(query, r)).ToList()));
             }
 
             object? Value(string attribute) => query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == attribute)?.Values[0];
@@ -3633,8 +3653,10 @@ public partial class SignalReevaluationJobTests
                 if ((string?)or.Attribute("type") == "and") return HoldsOrFilters(row, new XElement("owner", or));
                 return or.Elements("condition").Any(c =>
                 {
-                    var actual = row.GetAttributeValue<object>((string)c.Attribute("attribute")!) switch
+                    var column = (string)c.Attribute("attribute")!;
+                    var actual = (column == row.LogicalName + "id" ? row.Id : row.GetAttributeValue<object>(column)) switch
                     {
+                        Guid id => id.ToString("D"),
                         null => null,
                         bool b => b ? "1" : "0",
                         EntityReference e => e.Id.ToString("D"),
@@ -3645,6 +3667,7 @@ public partial class SignalReevaluationJobTests
                     {
                         "null" => actual is null,
                         "ne" => actual is not null && actual != (string)c.Attribute("value")!,
+                        "eq" => actual == (string)c.Attribute("value")!,
                         "in" => actual is not null && c.Elements("value").Any(v => v.Value == actual),
                         var op => throw new NotSupportedException($"Operator {op} is not modelled in an or filter."),
                     };
@@ -3779,6 +3802,15 @@ public partial class SignalReevaluationJobTests
                 var path = join.Attribute("attribute")!.Value;
                 var ids = join.Elements("value").Select(v => Guid.Parse(v.Value)).ToHashSet();
                 foreach (var row in witnesses.Where(w => HoldsOrFilters(w, entity) && ids.Contains(w.GetAttributeValue<EntityReference>(path)!.Id))) result.Entities.Add(row);
+                if (WitnessPageSize is { } size)
+                {
+                    var page = int.Parse((string?)XElement.Parse(fetch.Query).Attribute("page") ?? "1", System.Globalization.CultureInfo.InvariantCulture);
+                    result = new EntityCollection(result.Entities.Skip((page - 1) * size).Take(size).ToList())
+                    {
+                        MoreRecords = result.Entities.Count > page * size,
+                        PagingCookie = $"<cookie page=\"{page}\" />",
+                    };
+                }
             }
 
             return Task.FromResult(result);

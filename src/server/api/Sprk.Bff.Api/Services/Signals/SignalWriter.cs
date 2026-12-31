@@ -117,6 +117,11 @@ public sealed record SignalWriteRequest(
     /// AI output. It is not part of the dedupe key, the sentence or any fingerprint. A text that fails the rules is refused by the preflight
     /// (<see cref="SignalWriteRefusal.FirmReasonInvalid"/>), which only a caller that bypasses the mapper can reach.</summary>
     public string? FirmReason { get; init; }
+
+    /// <summary>Data-onboarding task 041: true creates the Signal already closed as <see cref="SignalWriter.ResolutionBaselined"/>, in the one
+    /// create: nobody is asked to decide it, and it gets no Decision Record. When the key exists already, nothing is written. Set only by a
+    /// baseline pass (<see cref="SignalReevaluationJob.BaselinePolicyAsync"/>).</summary>
+    public bool Baselined { get; init; }
 }
 
 /// <summary>The result of one <see cref="SignalWriter.WriteAsync"/> call.</summary>
@@ -678,6 +683,15 @@ public sealed partial class SignalWriter
             {
                 signalId = await _writerClient.CreateAsync(entity, ct).ConfigureAwait(false);
                 created = true;
+            }
+            catch (Exception ex) when (request.Baselined && DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex))
+            {
+                // Another run wrote this episode after the pass read the policy's Signals. It is not touched: a later sprk_lastevaluated on a
+                // resolved Signal would read as "seen cleared" (ExistingSignal.ClearedObserved).
+                _logger.LogInformation(
+                    "Signal for policy {PolicyCode}, subject {SubjectEntity} {SubjectId} was not baselined: episode {Episode} exists already.",
+                    request.PolicyCode, subjectEntity, cleanSubjectId, request.Episode);
+                return new SignalWriteResult(Guid.Empty, false, matterId, Guid.Empty) { CoreRecordEntity = core.Entity, CoreRecordId = core.Id };
             }
             catch (Exception ex) when (DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex))
             {
@@ -1934,6 +1948,12 @@ public sealed partial class SignalWriter
         entity["sprk_signalstatus"] = new OptionSetValue(SignalStatusOpen);
         entity["sprk_firstdetected"] = nowUtc.UtcDateTime;
         entity["sprk_lastevaluated"] = nowUtc.UtcDateTime;
+        if (request.Baselined)
+        {
+            entity["sprk_signalstatus"] = new OptionSetValue(SignalStatusResolved);
+            entity["sprk_resolutiontype"] = new OptionSetValue(ResolutionBaselined);
+            entity["sprk_resolvedon"] = nowUtc.UtcDateTime; // equal to sprk_lastevaluated, so it does not read as seen cleared
+        }
 
         // Task 143 (D-130): the resolver's team IN the create, on every path (secure, ordinary core, no-core), written by uac-r2's
         // own ApplyTo (the one censused owner write; the writer holds Assign), which also stamps the person who asked (D-135).
