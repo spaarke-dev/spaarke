@@ -10,10 +10,11 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// The dispatch seam and the context binder read what is stored on the record that a conversation is about. Every caller of one of
+/// The dispatch seam, the context binder and the chat agent read what is stored on the record that a conversation is about. Every caller of one of
 /// them is listed here with the route handler it serves, and each of those handlers takes a body that
 /// <see cref="AiAuthorizationFilter"/> evaluates the conversation's records for (its routes are proven by
-/// ChatContextAuthorizationContractTests). A new caller is a decision for the owner of access control (projects/INDEX.md,
+/// ChatContextAuthorizationContractTests). A Compose dispatch runs in the document session, which has to be about the same record
+/// (ComposeDocumentSessionRoutingTests). A new caller is a decision for the owner of access control (projects/INDEX.md,
 /// unified-access-control-r2).
 /// </summary>
 public sealed partial class ChatRecordContextRouteGuardTests
@@ -42,6 +43,13 @@ public sealed partial class ChatRecordContextRouteGuardTests
         [Orchestrator + ".ResolveFileOperandAsync"] = [Message, Dispatch, Summarize, Gate],
     };
 
+    /// <summary>Who builds a chat agent, which reads through the binder.</summary>
+    private static readonly Dictionary<string, string[]> AgentCallers = new()
+    {
+        [Message] = [Message],
+        [Chat + "AdvisoryCapabilityRunner.RunAsync"] = [Message, Dispatch, Summarize, Gate],
+    };
+
     [Fact(DisplayName = "Every caller of the dispatch seam and of the context binder is listed, and no entry is stale")]
     public void EveryCallerIsListed()
     {
@@ -49,6 +57,7 @@ public sealed partial class ChatRecordContextRouteGuardTests
 
         Assert.Equal(DispatchCallers.Keys.Order(StringComparer.Ordinal), MethodsThat(module.Types, IsDispatch));
         Assert.Equal(BinderCallers.Keys.Order(StringComparer.Ordinal), MethodsThat(module.Types, IsBind));
+        Assert.Equal(AgentCallers.Keys.Order(StringComparer.Ordinal), MethodsThat(module.Types, IsAgent));
     }
 
     [Fact(DisplayName = "Every route handler behind them takes a body that the chat-context evaluation is keyed on")]
@@ -57,7 +66,7 @@ public sealed partial class ChatRecordContextRouteGuardTests
         var evaluated = (Type[])typeof(AiAuthorizationFilter)
             .GetField("ChatContextRequestTypes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
 
-        Assert.All(DispatchCallers.Values.Concat(BinderCallers.Values).SelectMany(h => h).Distinct(), handler =>
+        Assert.All(DispatchCallers.Values.Concat(BinderCallers.Values).Concat(AgentCallers.Values).SelectMany(h => h).Distinct(), handler =>
         {
             var dot = handler.LastIndexOf('.');
             var method = typeof(Program).Assembly.GetType(handler[..dot])!
@@ -67,10 +76,11 @@ public sealed partial class ChatRecordContextRouteGuardTests
     }
 
     [Theory(DisplayName = "The scan finds a call in an async method and in a lambda, and nothing else")]
-    [InlineData("Dispatches", true, false)]
-    [InlineData("BindsInLambda", false, true)]
-    [InlineData("Neither", false, false)]
-    public void Controls(string method, bool dispatches, bool binds)
+    [InlineData("Dispatches", true, false, false)]
+    [InlineData("BindsInLambda", false, true, false)]
+    [InlineData("BuildsAnAgent", false, false, true)]
+    [InlineData("Neither", false, false, false)]
+    public void Controls(string method, bool dispatches, bool binds, bool builds)
     {
         using var module = ModuleDefinition.ReadModule(typeof(ChatRecordContextRouteControls).Assembly.Location);
         TypeDefinition[] type = [module.GetType(typeof(ChatRecordContextRouteControls).FullName)];
@@ -78,9 +88,13 @@ public sealed partial class ChatRecordContextRouteGuardTests
 
         Assert.Equal(dispatches, MethodsThat(type, IsDispatch).Contains(name));
         Assert.Equal(binds, MethodsThat(type, IsBind).Contains(name));
+        Assert.Equal(builds, MethodsThat(type, IsAgent).Contains(name));
     }
 
     private static bool IsDispatch(MethodReference m) => m.DeclaringType.FullName == Orchestrator && m.Name == "DispatchAsync";
+
+    private static bool IsAgent(MethodReference m) =>
+        m.DeclaringType.FullName == typeof(SprkChatAgentFactory).FullName && m.Name == nameof(SprkChatAgentFactory.CreateAgentAsync);
 
     /// <summary>The interface method and the one of the class behind it.</summary>
     private static bool IsBind(MethodReference m) =>
@@ -128,6 +142,9 @@ internal static class ChatRecordContextRouteControls
 
     internal static Func<Task> BindsInLambda(IContextBinder binder, ContextBindingRequest request) =>
         async () => await binder.BindAsync(request, default);
+
+    internal static Task BuildsAnAgent(SprkChatAgentFactory factory) =>
+        factory.CreateAgentAsync(string.Empty, string.Empty, null, string.Empty);
 
     internal static string Neither(SessionDispatchOrchestrator orchestrator) => orchestrator.ToString()!;
 }

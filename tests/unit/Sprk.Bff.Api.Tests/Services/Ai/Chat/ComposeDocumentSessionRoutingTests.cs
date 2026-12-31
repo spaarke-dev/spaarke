@@ -87,6 +87,33 @@ public class ComposeDocumentSessionRoutingTests
         dispatcher.LastRequest!.SessionId.Should().Be(sameOwner ? documentSessionId : chatSessionId);
     }
 
+    /// <summary>The dispatch reads what is stored on the record of its session; the caller was asked about the chat's record.</summary>
+    [Theory]
+    [InlineData("sprk_matter", "A", "matter", "A", true)]
+    [InlineData("sprk_matter", "A", "sprk_matter", "B", false)]
+    [InlineData("sprk_matter", "A", "sprk_project", "A", false)]
+    [InlineData("sprk_matter", "A", null, null, false)]
+    [InlineData(null, null, "sprk_matter", "A", true)] // a document session about no record reads none
+    public async Task InvokeAsync_ComposeDispositionBinding_UsesADocumentSessionAboutTheSameRecordOnly(
+        string? documentType, string? documentRecord, string? chatType, string? chatRecord, bool dispatched)
+    {
+        var ids = new Dictionary<string, Guid> { ["A"] = Guid.NewGuid(), ["B"] = Guid.NewGuid() };
+        var (chatSessionId, documentSessionId) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        await SeedSessionAsync(documentSessionId, activeDocument: null,
+            host: documentType is null ? null : new ChatHostContext(documentType, ids[documentRecord!].ToString("D")));
+        await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
+                Source: ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSessionId),
+            host: chatType is null ? null : new ChatHostContext(chatType, ids[chatRecord!].ToString("B").ToUpperInvariant()));
+        var dispatcher = new RecordingDispatchOrchestrator();
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Compose)
+            .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
+
+        dispatcher.LastRequest?.SessionId.Should().Be(documentSessionId);
+        dispatcher.DispatchCount.Should().Be(dispatched ? 1 : 0);
+        (result!.ToString() == BindingCapabilityTool.DocumentOfAnotherRecord).Should().Be(!dispatched);
+    }
+
     [Fact]
     public async Task InvokeAsync_ComposeDispositionBindingWithNoDocumentSessionRegistered_FailsSoftToChatSession()
     {
@@ -181,7 +208,7 @@ public class ComposeDocumentSessionRoutingTests
     // Helpers
     // =========================================================================
 
-    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null)
+    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null, ChatHostContext? host = null)
     {
         var now = DateTimeOffset.UtcNow;
         var session = new ChatSession(
@@ -191,7 +218,8 @@ public class ComposeDocumentSessionRoutingTests
             PlaybookId: null,
             CreatedAt: now,
             LastActivity: now,
-            Messages: new List<Sprk.Bff.Api.Models.Ai.Chat.ChatMessage>())
+            Messages: new List<Sprk.Bff.Api.Models.Ai.Chat.ChatMessage>(),
+            HostContext: host)
         {
             OwnerOid = owner ?? TestSessionOwner.Oid,
             ActiveDocument = activeDocument,

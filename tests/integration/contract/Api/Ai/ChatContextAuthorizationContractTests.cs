@@ -981,6 +981,23 @@ public class ChatContextAuthorizationContractTests
         ((int)response.StatusCode).Should().NotBe(StatusCodes.Status403Forbidden);
         (await host.ReadSessionAsync(session))!.HostContext.Should().BeNull();
         host.Access.Calls.Should().BeEmpty();
+        host.Dispatch.Calls.Should().Be(route == StoredContextRoute.RejectGate ? 0 : 1);
+        (await host.IsPendingAsync(session, gate)).Should().Be(
+            route is StoredContextRoute.Summarize or StoredContextRoute.SummarizeWithoutBody);
+    }
+
+    [Fact]
+    public async Task Gate_WithoutABody_Is400_AndUsesNothingUp()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = host.SeedSession(hostContext: Host("sprk_matter", host.Readable(Matters)));
+        var gate = await host.SuspendAsync(session);
+        var request = Request(StoredContextRoute.ConfirmGate, session, gate);
+        request.Content = null;
+
+        (await host.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        (await host.IsPendingAsync(session, gate)).Should().BeTrue();
     }
 
     // =========================================================================================

@@ -289,14 +289,26 @@ public sealed class BindingCapabilityTool : AIFunction
             {
                 var currentSession = await ResolveCurrentSessionAsync(sessionManager, cancellationToken).ConfigureAwait(false);
                 var documentSessionId = currentSession?.ActiveDocument?.DocumentSessionId;
-                if (!string.IsNullOrWhiteSpace(documentSessionId)
-                    && await IsOtherOwnersSessionAsync(sessionManager, currentSession!, documentSessionId, cancellationToken).ConfigureAwait(false))
+                var documentSession = string.IsNullOrWhiteSpace(documentSessionId)
+                    ? null
+                    : await sessionManager.GetSessionReportingFaultsAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false);
+                if (documentSession is not null && !string.Equals(documentSession.OwnerOid, currentSession!.OwnerOid, StringComparison.Ordinal))
                 {
                     // The id is the browser's. Only a document session of the same owner is used.
                     _logger.LogWarning(
                         "[agent-turn.capability] the document session belongs to another owner; the dispatch stays in the chat session — " +
                         "binding={BindingId} chatSession={ChatSessionId}",
                         _binding.BindingId, _sessionId);
+                }
+                else if (documentSession?.HostContext is { } record && !IsSameRecord(record, currentSession!.HostContext))
+                {
+                    // The dispatch reads what is stored on the record of the session it runs in. The caller was asked about the
+                    // record of this conversation, so a document session about another one is not used.
+                    _logger.LogWarning(
+                        "[agent-turn.capability] the document session is about another record; nothing was dispatched — " +
+                        "binding={BindingId} chatSession={ChatSessionId}",
+                        _binding.BindingId, _sessionId);
+                    return DocumentOfAnotherRecord;
                 }
                 else if (!string.IsNullOrWhiteSpace(documentSessionId))
                 {
@@ -603,11 +615,17 @@ public sealed class BindingCapabilityTool : AIFunction
         return null;
     }
 
-    /// <summary>Whether <paramref name="documentSessionId"/> is a session of somebody other than the owner of <paramref name="session"/>.</summary>
-    private async Task<bool> IsOtherOwnersSessionAsync(
-        ChatSessionManager sessionManager, ChatSession session, string documentSessionId, CancellationToken cancellationToken) =>
-        await sessionManager.GetSessionAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false) is { } document
-        && !string.Equals(document.OwnerOid, session.OwnerOid, StringComparison.Ordinal);
+    /// <summary>What the model is told when the open document belongs to a conversation about another record.</summary>
+    internal const string DocumentOfAnotherRecord =
+        "Nothing was done: the document that is open was opened for another record than the one this conversation is about now. "
+        + "Tell the user this, and that opening the document again in this conversation makes it available here.";
+
+    private static bool IsSameRecord(ChatHostContext record, ChatHostContext? other) =>
+        other is not null
+        && string.Equals(record.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase)
+        && (Guid.TryParse(record.EntityId, out var a) && Guid.TryParse(other.EntityId, out var b)
+            ? a == b
+            : string.Equals(record.EntityId, other.EntityId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Yields <paramref name="sessionId"/> then its GUID "N"/"D" normalizations (when parseable).</summary>
     private static IEnumerable<string> EnumerateSessionIdForms(string sessionId)

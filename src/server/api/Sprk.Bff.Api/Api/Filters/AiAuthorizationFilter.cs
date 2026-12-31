@@ -443,6 +443,10 @@ public class AiAuthorizationFilter : IEndpointFilter
                             ["correlationId"] = httpContext.TraceIdentifier,
                         });
 
+                case null when dtoType == typeof(GateResolveRequest):
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status400BadRequest, title: "Bad Request", detail: "A request body is required.");
+
                 default:
                     // A chat route whose body this filter cannot read: never a pass-through (ADR-003).
                     return Deny(httpContext, userId, "the chat request body could not be read");
