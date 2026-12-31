@@ -371,6 +371,24 @@ public partial class IpKeyFieldChangeTests
         _actions.Should().BeEmpty();
     }
 
+    /// <summary>The raise's own question who the caller is, after the write, gets no answer: the change is saved, and the answer says that the Action is missing.</summary>
+    [Theory]
+    [InlineData(StatusCodes.Status503ServiceUnavailable)]
+    [InlineData(null)]
+    public async Task AnActiveRightWithoutAnAction_WhoseRaiseGetsNoAnswerWhoTheCallerIs_IsSaved_AndSaysSo(int? status)
+    {
+        ActionWorld(FilingType);
+        var asked = 0;
+        _caller.OnGet = path => path != "WhoAmI()" || ++asked == 1 ? null
+            : status is { } answered ? DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.ServiceError, "Scripted.")
+            : throw new TimeoutException("scripted");
+
+        Says(await ChangeType(EntryType), ("ip_filing_type.action_not_created", NoActionCreatedText));
+
+        asked.Should().Be(2);
+        _actions.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(PlannedLifecycle)]
     [InlineData(ClosedLifecycle)]

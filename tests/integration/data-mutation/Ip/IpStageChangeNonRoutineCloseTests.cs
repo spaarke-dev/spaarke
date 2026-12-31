@@ -293,11 +293,11 @@ public sealed class IpStageChangeNonRoutineCloseTests
     }
 
     [Fact]
-    public async Task AnAppendToQuestionThatFaults_IsTheSame403_AndNothingIsWritten()
+    public async Task AnAppendToQuestionWithoutAnAnswer_Is503_AndNothingIsWritten()
     {
         _caller.OnGet = path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal) ? throw new HttpRequestException("transport") : null;
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
+        Problem(await Change(AbandonClose), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
         NothingWritten();
     }
 

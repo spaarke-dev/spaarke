@@ -16,8 +16,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (c) (uac-r2 rulings 2026-12-22): the stage change is checked AS THE CALLER, then written by the application. Who the
 /// caller is and their Write and Append on the right, then the comparison of the stored status with the application's read of it
-/// (<c>IpStoredStatusCheckTests</c>), come before any rule; AppendTo on every row the write binds comes after the rules; one 403 for
-/// denied, unknown and faulted; one answer for an approver who does not exist or is out of the caller's reach; then one write, conditional on the
+/// (<c>IpStoredStatusCheckTests</c>), come before any rule; AppendTo on every row the write binds comes after the rules; one 403 for a right
+/// that is denied, or that the probe cannot tell; 503 for who the caller is or an AppendTo without an answer; one answer for an approver who does not exist or is out of the caller's reach; then one write, conditional on the
 /// version read first.
 /// </summary>
 public partial class IpStageChangeTests
@@ -178,25 +178,146 @@ public partial class IpStageChangeTests
         _log.Messages.Should().Contain(m => m.Contains("Column: sprk_closedreasonid") && m.Contains(NotFiled.ToString("D")));
     }
 
-    [Fact]
-    public async Task Access_AnAppendToQuestionThatFaults_IsTheOne403()
-    {
-        _caller.OnGet = path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
-            ? throw new HttpRequestException("transport")
-            : null;
+    // =====================================================================================
+    // Who the caller is, and AppendTo: a question without an answer is 503, never a "no"
+    // =====================================================================================
 
-        TheOne403(await ChangeLogged(To(Filed)), IpStageChange.AppendToFaultedCode);
+    /// <summary>Scripts the answer to one question: a status, a success with <paramref name="body"/>, or with neither a time-out.</summary>
+    private void Answers(Func<string, bool> question, int? status, string? body = null) =>
+        _caller.OnGet = path => !question(path) ? null
+            : body is not null ? DataverseUserResponse.Ok(200, JsonDocument.Parse(body).RootElement.Clone())
+            : status is { } answered ? DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.ServiceError, "Scripted.")
+            : throw new TimeoutException("scripted");
+
+    private void NotVerified(IResult result, string why)
+    {
+        Problem(result, StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode).ProblemDetails.Detail
+            .Should().Be("Dataverse could not be reached, so nothing was changed. Try again in a few minutes.");
+        _writes.Should().BeEmpty("a change that could not be verified writes nothing");
+        _caller.Reads.Should().NotContain(ApplicationWrote);
+        _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain($"Access: {why} |");
+    }
+
+    [Theory]
+    [InlineData(503, null, IpStageChange.RightUnknownCode)]
+    [InlineData(429, null, IpStageChange.RightUnknownCode)]
+    [InlineData(401, null, IpStageChange.RightUnknownCode)]
+    [InlineData(null, null, IpStageChange.RightFaultedCode)]
+    [InlineData(200, "{}", IpStageChange.RightUnknownCode)]
+    [InlineData(200, """{"UserId":"x"}""", IpStageChange.RightUnknownCode)]
+    public async Task Access_WhoTheCallerIs_WithoutAnAnswer_Is503(int? status, string? body, string why)
+    {
+        Answers(path => path == "WhoAmI()", status, body);
+
+        NotVerified(await ChangeLogged(To(Filed)), why);
+        _asked.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(403)]
+    [InlineData(404)]
+    public async Task Access_WhoTheCallerIs_Refused_IsTheOne403(int status)
+    {
+        Answers(path => path == "WhoAmI()", status);
+
+        TheOne403(await ChangeLogged(To(Filed)), IpStageChange.RightUnknownCode);
+    }
+
+    private static bool AsksOfTheStage(string question, string path) => question switch
+    {
+        "the table" => path == "EntityDefinitions(LogicalName='sprk_ipstage_ref')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges",
+        "the privilege" => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal),
+        _ => path == $"sprk_ipstage_refs({Filed:D})?$select=sprk_ipstage_refid",
+    };
+
+    [Theory]
+    [InlineData("the privilege", 503, null)]
+    [InlineData("the privilege", 429, null)]
+    [InlineData("the privilege", 401, null)]
+    [InlineData("the privilege", 200, "{}")]
+    [InlineData("the table", 503, null)]
+    [InlineData("the table", 200, """{"OwnershipType":null}""")]
+    [InlineData("the table", 403, null)] // the rights question's 400 is an answer only once the definition says how the table is owned
+    [InlineData("the row", 503, null)]
+    [InlineData("the row", 200, "{}")]
+    public async Task Access_AnAppendToQuestionWithoutAnAnswer_Is503(string question, int? status, string? body)
+    {
+        Answers(path => AsksOfTheStage(question, path), status, body);
+
+        NotVerified(await ChangeLogged(To(Filed)), IpStageChange.AppendToFaultedCode);
     }
 
     [Fact]
-    public async Task Access_AnAppendToQuestionDataverseDoesNotAnswer_IsTheOne403_NeverAllowed()
+    public async Task Access_AnAppendToQuestionThatTimesOut_Is503()
     {
-        _caller.OnGet = path => path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal)
-            ? DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "Scripted fault.")
-            : null;
+        Answers(path => AsksOfTheStage("the privilege", path), status: null);
 
-        // Known limit: the shared AppendTo check reads an unanswered question as "not held", so the log cannot tell the two apart.
+        NotVerified(await ChangeLogged(To(Filed)), IpStageChange.AppendToFaultedCode);
+    }
+
+    [Theory]
+    [InlineData("the privilege", 403)]
+    [InlineData("the privilege", 404)]
+    [InlineData("the row", 403)]
+    [InlineData("the row", 404)]
+    public async Task Access_AnAppendToQuestionThatIsRefused_IsTheOne403(string question, int status)
+    {
+        Answers(path => AsksOfTheStage(question, path), status);
+
         TheOne403(await ChangeLogged(To(Filed)), IpStageChange.AppendToRefusedCode);
+    }
+
+    private static bool AsksRightsOnRecord(string path, Guid id) =>
+        path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) && path.Contains(id.ToString("D"), StringComparison.OrdinalIgnoreCase);
+
+    [Fact]
+    public async Task Access_AStage_WhoseTableHasNoRightsOnItsRecords_IsAnsweredByThePrivilege()
+    {
+        (await Change(To(Filed))).Should().BeOfType<NoContent>();
+
+        _caller.Reads.Should().Contain(r => AsksRightsOnRecord(r, Filed), "that question is answered 400 for this table")
+            .And.Contain(r => AsksOfTheStage("the privilege", r));
+        _writes.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(IpStageChange.ContactApproverColumn, 503)]
+    [InlineData(IpStageChange.ContactApproverColumn, 400)] // a user-owned table has rights on its records: this 400 is no answer
+    [InlineData(IpStageChange.UserApproverColumn, 503)]
+    public async Task Access_AnApproverQuestionWithoutAnAnswer_Is503_NeverNotFound(string column, int status)
+    {
+        var approver = column == IpStageChange.ContactApproverColumn ? ClientContact : OtherUser;
+        Answers(path => column == IpStageChange.ContactApproverColumn
+            ? AsksRightsOnRecord(path, approver)
+            : path.Contains("prvAppendTosystemuser", StringComparison.Ordinal), status);
+
+        NotVerified(await ChangeLogged(ApprovedBy(column, approver)), IpStageChange.AppendToFaultedCode);
+    }
+
+    /// <summary>The stage's table says it is organization-owned only after the approver's rights were refused with a 400: that is the stage's answer, never the
+    /// approver's.</summary>
+    [Fact]
+    public async Task Access_OneLookupsTable_NeverAnswersForAnothersQuestion()
+    {
+        var approverRefused = new TaskCompletionSource();
+        var caller = new Moq.Mock<IDataverseUserClient>(Moq.MockBehavior.Strict);
+        caller.Setup(c => c.GetAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<CancellationToken>())).Returns(async (string path, CancellationToken ct) =>
+        {
+            if (AsksOfTheStage("the table", path))
+                await approverRefused.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            if (AsksRightsOnRecord(path, ClientContact))
+                return DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest, "Scripted.");
+            if (path.StartsWith("EntityDefinitions(LogicalName='contact')?", StringComparison.Ordinal))
+                approverRefused.TrySetResult(); // asked once the 400 was taken in
+            return await _caller.GetAsync(path, ct);
+        });
+        _caller.Rows[$"sprk_ipstage_refs({ApprovedToFile:D})"]["sprk_ipstage_refid"] = ApprovedToFile.ToString("D");
+
+        var result = await IpStageChange.ApplyAsync(RightId,
+            JsonSerializer.SerializeToElement(ApprovedBy(IpStageChange.ContactApproverColumn, ClientContact)), caller.Object, _appOnly.Object, Access, _log,
+            "trace-def40c", CancellationToken.None, new FixedClock(Now));
+
+        NotVerified(result, IpStageChange.AppendToFaultedCode);
     }
 
     // =====================================================================================

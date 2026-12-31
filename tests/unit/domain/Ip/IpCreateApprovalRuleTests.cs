@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -74,6 +75,99 @@ public class IpCreateApprovalRuleTests
         var act = () => Check(Me, ct: request.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private const string Privilege = "prvAppendTosystemuser";
+
+    /// <summary>The questions about the approving user, the acting person, whose table has no rights on its records: each is answered with what it asks for
+    /// but <paramref name="which"/>, which gets <paramref name="status"/> (200 with <paramref name="body"/>).</summary>
+    private void ApproverQuestions(string ownership, string? which = null, int status = 200, string? body = null) =>
+        _caller.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((string path, CancellationToken _) =>
+        {
+            var (name, answer) = path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) ? ("the rights", null)
+                : path.StartsWith("EntityDefinitions(", StringComparison.Ordinal) ? ("the table",
+                    $$"""{"OwnershipType":"{{ownership}}","PrimaryIdAttribute":"systemuserid","Privileges":[{"PrivilegeType":"AppendTo","Name":"{{Privilege}}"}]}""")
+                : path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal) ? ("the privilege",
+                    $$"""{"RolePrivileges":[{"Depth":"Global","BusinessUnitId":"{{Me:D}}","PrivilegeName":"{{Privilege}}"}]}""")
+                : ((string, string?))("the row", $$"""{"systemuserid":"{{Me:D}}","_businessunitid_value":"{{Me:D}}"}""");
+            if (name == which)
+                return status == 200 ? Ok(body!) : DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "Scripted.");
+            return answer is null ? DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest, "Scripted.") : Ok(answer);
+        });
+
+    private static DataverseUserResponse Ok(string body) => DataverseUserResponse.Ok(200, JsonDocument.Parse(body).RootElement.Clone());
+
+    [Theory]
+    [InlineData("OrganizationOwned")]
+    [InlineData("BusinessOwned")]
+    public async Task AnApproverWhoseTableHasNoRightsOnItsRecords_IsAnsweredByThePrivilege(string ownership)
+    {
+        ApproverQuestions(ownership);
+
+        var result = await Check(Me);
+
+        result.Refusal.Should().BeNull();
+        result.AdditionalColumns.Keys.Should().Contain(IpStageChange.UserApproverColumn);
+    }
+
+    [Theory]
+    [InlineData("the table", 503, null)]
+    [InlineData("the table", 403, null)] // the rights question's 400 is an answer only once the definition says how the table is owned
+    [InlineData("the table", 200, "{}")]
+    [InlineData("the privilege", 503, null)]
+    [InlineData("the privilege", 200, "{}")]
+    [InlineData("the row", 503, null)]
+    [InlineData("the row", 200, "{}")]
+    public async Task AnAppendToQuestionWithoutAnAnswer_IsCheckFailed_NeverNotFound(string which, int status, string? body)
+    {
+        ApproverQuestions("BusinessOwned", which, status, body);
+
+        var refusal = (await Check(Me)).Refusal;
+
+        refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        refusal.LogCode.Should().Be(IpCreateApprovalRule.AppendToFaultedCode);
+    }
+
+    /// <summary>A table with rights on its records: the rights question is the answer, so without one the approver is not confirmed.</summary>
+    [Theory]
+    [InlineData(503, null)]
+    [InlineData(429, null)]
+    [InlineData(401, null)]
+    [InlineData(400, null)]
+    [InlineData(200, "{}")]
+    public async Task ARightsQuestionWithoutAnAnswer_IsCheckFailed_NeverNotFound(int status, string? body)
+    {
+        ApproverQuestions("UserOwned", "the rights", status, body);
+
+        var refusal = (await Check(Me)).Refusal;
+
+        refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        refusal.LogCode.Should().Be(IpCreateApprovalRule.AppendToFaultedCode);
+    }
+
+    [Theory]
+    [InlineData(403, null)]
+    [InlineData(404, null)]
+    [InlineData(200, """{"AccessRights":"ReadAccess"}""")]
+    public async Task ARightsAnswerWithoutAppendTo_IsNotFound(int status, string? body)
+    {
+        ApproverQuestions("UserOwned", "the rights", status, body);
+
+        (await Check(Me)).Refusal.Should().Be(PreWriteRefusal.NotFound() with { LogCode = IpCreateApprovalRule.AppendToRefusedCode });
+    }
+
+    [Theory]
+    [InlineData("the privilege", 403)]
+    [InlineData("the privilege", 404)]
+    [InlineData("the row", 403)]
+    [InlineData("the row", 404)]
+    public async Task AnAppendToQuestionThatIsRefused_IsNotFound(string which, int status)
+    {
+        ApproverQuestions("BusinessOwned", which, status);
+
+        var refusal = (await Check(Me)).Refusal;
+
+        refusal.Should().Be(PreWriteRefusal.NotFound() with { LogCode = IpCreateApprovalRule.AppendToRefusedCode });
     }
 
     [Theory]
