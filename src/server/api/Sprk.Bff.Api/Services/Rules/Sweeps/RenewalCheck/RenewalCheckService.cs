@@ -7,13 +7,14 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 405l: checks one page of rights. It reads what is remembered and what is there (<see cref="RenewalCheckReader"/>), compares the two for every slot
-/// (<see cref="RenewalComparison"/>) and records what it found (<see cref="RenewalCheckStore"/>). It starts nothing, tells nobody, and writes only <c>sprk_renewalcheck</c>,
-/// whatever the mode of the check is.
+/// (<see cref="RenewalComparison"/>) and records what it found (<see cref="RenewalCheckStore"/>). It starts nothing and writes only <c>sprk_renewalcheck</c>. When the tick
+/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right.
 /// </summary>
 /// <remarks>
 /// <para><b>Which slots.</b> The slots that are expected today; the slots the check has a row for and that are not expected any more, asked as "nothing is due", so that what was
@@ -124,7 +125,27 @@ internal sealed class RenewalCheckService
 
             var write = await _store.RecordAsync(records, stored, tick.Identity, ct).ConfigureAwait(false);
             if (write.IsKept)
-                return page.Count(right, check, records, write);
+            {
+                var recorded = page.Count(right, check, records, write);
+                if (tick.FindingTasks is { } tasks)
+                {
+                    // After the record: a fault of this step is counted there, and changes neither the record nor the answer about the right.
+                    var notChecked = records.Any(IsNotCompared);
+                    page.Count(await tasks.KeepAsync(
+                        new RenewalFindingWork(
+                            right.RightId,
+                            () => RenewalFindingLines.Of(
+                                right, runs, check.Tasks, write.Findings, stored.FindingLines(right.RightId), page.Today, tick.MissingSealAlertOpen, notChecked),
+                            stored, page.Today)
+                        {
+                            NotChecked = notChecked,
+                        },
+                        tick, ct).ConfigureAwait(false));
+                }
+
+                return recorded;
+            }
+
             _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] What was found about right {RightId} was not recorded ({Outcome}).", right.RightId, write.Outcome);
         }
         catch (Exception ex) when (!IsCancelled(ex, ct))
@@ -134,6 +155,13 @@ internal sealed class RenewalCheckService
 
         return await NotCheckedAsync(right.RightId, RenewalServiceReasons.NotRecorded, stored: null, tick, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// A part of the right was not compared: a period that was not checked, a history that cannot be relied on, or a plan that could not be made. That nothing was found there
+    /// does not say that nothing is left.
+    /// </summary>
+    private static bool IsNotCompared(RenewalCheckRecord record) =>
+        record.NotChecked is not null || record.Outcome.Results.Any(r => r.Code is RenewalCheckCodes.HistoryUnreadable or RenewalCheckCodes.CouldNotPlan);
 
     /// <summary>A result that the runs may change, or a finding of the check itself. With a history that cannot be relied on nothing is compared, so no run changes that.</summary>
     private static bool Differs(RenewalCheckRecord record) =>
@@ -476,6 +504,10 @@ internal sealed class RenewalCheckService
         }
 
         /// <summary>Counts what was recorded of one right, once it is recorded.</summary>
+        internal LocalDate Today => today;
+
+        internal void Count(RenewalPassCounts more) => _counts = _counts.Plus(more);
+
         internal RenewalRightResult Count(RenewalCheckRight right, RightCheck check, IReadOnlyList<RenewalCheckRecord> records, RenewalWriteResult write)
         {
             var findings = write.Findings.Select(f => f.Row).ToList();

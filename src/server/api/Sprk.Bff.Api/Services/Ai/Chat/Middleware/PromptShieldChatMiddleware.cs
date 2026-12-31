@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
@@ -20,6 +21,9 @@ namespace Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 ///   — this middleware adds NO new timeout.</item>
 ///   <item>If an injection is DETECTED → HARD BLOCK: yields one coherent assistant message through the
 ///   normal token channel and <c>yield break</c>s, so the inner agent (LLM + tool loop) never runs.</item>
+///   <item>If the text was NOT ACCEPTED IN FULL → the attached texts are left out, the longest first, until what is left passes a
+///   scan of its own. The person is told which ones, and exactly the scanned message goes on. When the message without any of them is
+///   not accepted either, the turn is not answered.</item>
 ///   <item>Otherwise records THIS turn's <see cref="PromptShieldResult.FailedOpen"/> verdict on the
 ///   shared signal so the confirmation gate's overlay-2 probe sees a degraded perimeter and gates
 ///   WRITES to confirm-required (reads/drafts stay fail-open per D-F0(b)).</item>
@@ -69,6 +73,18 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     internal const string InjectionBlockedMessage =
         "Your message could not be processed due to a security policy violation. " +
         "Please rephrase and try again.";
+
+    /// <summary>What is said when the message without any attached text could not be scanned in full.</summary>
+    internal const string MessageTooLongMessage =
+        "Your message is too long to be checked, so it was not answered. Please send a shorter message.";
+
+    /// <summary>What is said when the message has a length that can be checked and was not accepted for the check.</summary>
+    internal const string MessageNotCheckedMessage =
+        "Your message could not be checked, so it was not answered. Please change it or try again.";
+
+    /// <summary>What is said of an attached text that can be checked by itself, but not in one message with the others.</summary>
+    internal static string LeftOutTogetherNote(string fileName) =>
+        $"\"{fileName}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
 
     /// <summary>Marks the update that ends a turn without an answer (<see cref="IsUnansweredTurn"/>).</summary>
     private const string UnansweredTurnKey = "spaarke.turn.unanswered";
@@ -141,7 +157,24 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
 
         // Scan happens in a helper (no yield in its try/catch). ScanAsync fails open internally, so a
         // null result here means "no scan available" (service missing) — treated as not-blocked, not-degraded.
-        var shieldResult = await ScanAsync(message, cancellationToken).ConfigureAwait(false);
+        // The parts belong to one composed message. For any other message the whole text is the prompt: never less is scanned.
+        var turn = _turnInput?.ComposedMessage == message ? _turnInput : new ChatTurnScanInput(message, message, []);
+        var shieldResult = await ScanAsync(turn, cancellationToken).ConfigureAwait(false);
+
+        var fitsOneScan = ChatTurnScanInput.FitsOneScan(turn.TypedMessage, turn.Documents);
+        if (shieldResult is { InputNotAccepted: true })
+        {
+            // Attached text that was not scanned in full is not used. What is left has to pass a scan of its own.
+            foreach (var less in turn.WithFewerFiles())
+            {
+                turn = less;
+                shieldResult = await ScanAsync(turn, cancellationToken).ConfigureAwait(false);
+                if (shieldResult is not { InputNotAccepted: true })
+                {
+                    break;
+                }
+            }
+        }
 
         if (shieldResult is { IsBlocked: true })
         {
@@ -152,13 +185,16 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             // Coherent user-facing response via the NORMAL token channel: the endpoint's stream loop
             // renders update.Text as a `token` SSE event, so the user sees an ordinary assistant message
             // — never a protocol-level error frame or a silent hang. The inner LLM/tool loop is skipped.
-            var blockUpdate = new ChatResponseUpdate
-            {
-                Role = ChatRole.Assistant,
-                AdditionalProperties = new AdditionalPropertiesDictionary { [UnansweredTurnKey] = true },
-            };
-            blockUpdate.Contents.Add(new TextContent(InjectionBlockedMessage));
-            yield return blockUpdate;
+            yield return UnansweredUpdate(InjectionBlockedMessage);
+            yield break;
+        }
+
+        if (shieldResult is { InputNotAccepted: true })
+        {
+            _logger.LogWarning(
+                "[F-8][prompt-shield] message not scanned in full — turn not answered, session={SessionId}", _sessionId);
+            yield return UnansweredUpdate(
+                ChatTurnScanInput.FitsOneScan(turn.TypedMessage, turn.Documents) ? MessageNotCheckedMessage : MessageTooLongMessage);
             yield break;
         }
 
@@ -178,11 +214,30 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 _sessionId, shieldResult.LatencyMs);
         }
 
+        if (turn.LeftOutFiles.Count > 0)
+        {
+            _logger.LogInformation(
+                "[F-8][prompt-shield] attached text left out — session={SessionId} files={FileCount} leftOut={LeftOutCount}",
+                _sessionId, turn.FileNames.Count + turn.LeftOutFiles.Count, turn.LeftOutFiles.Count);
+
+            // Said here and not left to the model.
+            yield return TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone && !fitsOneScan ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
+        }
+
         // Pass every token through UNCHANGED (the middleware never mutates the inner stream).
-        await foreach (var update in _inner.SendMessageAsync(message, history, cancellationToken).ConfigureAwait(false))
+        await foreach (var update in _inner.SendMessageAsync(turn.ComposedMessage, history, cancellationToken).ConfigureAwait(false))
         {
             yield return update;
         }
+    }
+
+    private static ChatResponseUpdate TextUpdate(string text) => new(ChatRole.Assistant, text);
+
+    private static ChatResponseUpdate UnansweredUpdate(string text)
+    {
+        var update = TextUpdate(text);
+        update.AdditionalProperties = new AdditionalPropertiesDictionary { [UnansweredTurnKey] = true };
+        return update;
     }
 
     /// <summary>
@@ -191,7 +246,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     /// not-degraded). Any scope/resolution fault fails OPEN (returns a FailedOpen result) so a shield
     /// infrastructure error can never silently drop the turn.
     /// </summary>
-    private async Task<PromptShieldResult?> ScanAsync(string message, CancellationToken ct)
+    private async Task<PromptShieldResult?> ScanAsync(ChatTurnScanInput turn, CancellationToken ct)
     {
         try
         {
@@ -207,11 +262,9 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 return null;
             }
 
-            // The parts belong to one composed message. For any other message the whole text is the prompt: never less is scanned.
-            var parts = _turnInput?.ComposedMessage == message ? _turnInput : null;
-            var docs = new List<string>(parts?.Documents ?? []);
+            var docs = new List<string>(turn.Documents);
             docs.AddRange(ExtractSourceDocuments());
-            var request = new PromptShieldRequest(parts?.TypedMessage ?? message, docs.Count > 0 ? docs : null);
+            var request = new PromptShieldRequest(turn.TypedMessage, docs.Count > 0 ? docs : null);
             return await shield.ScanAsync(request, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

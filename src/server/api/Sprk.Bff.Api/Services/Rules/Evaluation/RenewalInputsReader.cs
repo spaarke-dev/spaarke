@@ -509,7 +509,7 @@ internal class RenewalInputsReader
         if (!read.UnavailableFacts.Contains("renewal", StringComparer.Ordinal) && !Agrees(snapshot.Facts, rightId, rows))
             return RenewalRightPlan.NotAsked(RenewalRightPlanState.RowsDiffer);
 
-        var slots = ExpectedRenewal.For(new ProjectionContext
+        var context = new ProjectionContext
         {
             Facts = snapshot.Facts,
             Rules = release.Content.Rules,
@@ -519,8 +519,11 @@ internal class RenewalInputsReader
             Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = release.Content.ReleaseId },
             AsOf = now.InUtc().Date,
             CalendarKnownAt = now,
-        });
-        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. slots.Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))]);
+        };
+        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
+        {
+            AskedWith = context,
+        };
 
         string? FingerprintNow(ExpectedRenewalResult slot) =>
             slot is { Slot: { } name, Period: { } period } && UnknownNeighbours(read, period) is null

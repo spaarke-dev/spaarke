@@ -1536,6 +1536,13 @@ public sealed class TodoGenerationService : IScheduledJob
                 type.AddCondition("sprk_eventtypecode", ConditionOperator.Null);
                 type.AddCondition("sprk_eventtypecode", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode);
 
+                // Rules engine task 405m: the daily renewal check keeps its own Tasks up to date, so they get no To Do. An event without a mark stays.
+                var mark = query.Criteria.AddFilter(LogicalOperator.Or);
+                mark.AddCondition(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.ClosureGroup, ConditionOperator.Null);
+                mark.AddCondition(
+                    Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.ClosureGroup, ConditionOperator.DoesNotBeginWith,
+                    Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings.RenewalFindingTasks.MarkStart);
+
                 // Deterministic order — the same as Rules 1 and 3 (DataverseWebApiService.BuildEventQueryUrl): due date
                 // ascending, newest first, then the id as the final tiebreak, so pages never overlap or skip rows.
                 query.AddOrder("sprk_duedate", OrderType.Ascending);

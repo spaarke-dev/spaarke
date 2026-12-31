@@ -177,7 +177,7 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Ai/StandaloneChatContextEndpoints.cs", Scope.RouteLevelGate,
             "standalone chat context built from an in-memory field catalog."),
         new GovernedFile("Api/Ai/SummarizeSessionEndpoint.cs", Scope.RouteLevelGate,
-            "chat-summarize on an owned session (SessionOwnershipFilter)."),
+            "chat-summarize on an owned session (SessionOwnershipFilter; the records of the conversation: AiAuthorizationFilter)."),
 
         // ---- admin, insights, memory, notifications ----
         new GovernedFile("Api/Admin/JobsEndpoints.cs", Scope.RouteLevelGate,
@@ -1913,9 +1913,10 @@ public partial class RouteAuthorizationGuardTests
         // the same form still passes through on every other route, so the form stays here and earns no credit: the five
         // chat-context routes (S-18, S-23..S-25, S-53) are resolved in the ledger by declaration where the route is otherwise
         // credited (SessionOwnershipFilter) and stay Pending 164 where it is not (S-18, S-24). spaarkeai-mcp-bff-api-r2 task
-        // 001 removed S-18's route (the legacy agent message route) and its request body, so four chat-context bodies remain.
+        // 001 removed S-18's route (the legacy agent message route) and its request body, so four chat-context bodies remained; the summarize and gate
+        // bodies make six.
         new NonDecidingAttachment("AddAiAuthorizationFilter", "Api/Filters/AiAuthorizationFilter.cs", "164",
-            "Outside the four chat-context request bodies (task 164 r1) it decides only for DocumentAnalysisRequest / Guid "
+            "Outside the six chat-context request bodies it decides only for DocumentAnalysisRequest / Guid "
             + "arguments and returns next otherwise; no handler binds DocumentAnalysisRequest, and the one Guid binder passes an "
             + "ANALYSIS id it authorizes as a document.",
             "if (documentIds.Count == 0) return await next(context) (AiAuthorizationFilter.cs:84) and zero handlers bind DocumentAnalysisRequest"),

@@ -5,7 +5,7 @@
   "_comment_riskprofile": "Confirmation Policy v2 (FR-A1-03, task 032/044) catalog-declared risk factors — DATA extending sprk_sideeffectclass. Consumed by GateRiskProfile.FromConfiguration + RiskTierResolver; NEVER a runtime model judgment. A memory item is a REVERSIBLE, user-erasable, internal (never externally visible) capture of DERIVED knowledge — it is NOT a system-of-record row (recordOfTruthImpact=false; the Context Binder reads live Dataverse fields directly per FR-B-04, so memory never mirrors them). tier=1 + reversible=true + all impact factors false ⇒ RiskTierResolver factor-floor = Tier0, so the declared Tier 1 stands ⇒ GateDecisionProjector ⇒ Execute (silent, no dialog, no Undo chip). Origin-independent: Tier 0/1 auto-execute regardless of origin, so AI-initiated capture never depends on origin classification. Overlay 1 (injection-suspect / content-safety) STILL fires first and forces a dialog — the partial residual control while the hard untrusted-origin ban is DEFERRED to a separate governance project.",
   "_comment_deferred_governance": "DEFERRED to a separate governance project (documented boundary, NOT implemented here): the untrusted-origin ban, semantic-retrieval trust boundary, poisoning evals, and trustLevel ENFORCEMENT. The provenance envelope (source/bindingId/ledgerRef/trustLevel) is recorded at capture time as METADATA that DESCRIBES each item — it does NOT gate the write. The interim controls are: the FR-B-03 user review/delete surface (task 052), subject-partition scope isolation (task 050), and content-safety on the turn. trustLevel is carried but NOT acted on (FR-B-08).",
   "_comment_provenance": "Every write records source='ai-derived' (memory.write is AI-initiated — the assistant captures salient facts automatically), bindingId='loop' (the reserved loop binding the gate ledger uses for loop-executed tools), sessionId (the chat session), and trustLevel (carried, inert). These are surfaced on read (GetForRecord/GetForUser return the full MemoryItem envelope) so the FR-B-03 review/delete surface can act on provenance.",
-  "_comment_scope": "Two scopes (task 050): scope='record' keys the item to a generic (subjectType, subjectId) = (entityType, entityId) — defaults to the record in the current workspace context (subjectType='matter', subjectId=host MatterId) when subjectType/subjectId are omitted; scope='user' keys to the authenticated principal's userId (Dataverse systemuserid), NEVER an LLM-supplied value — the handler sources it from the session principal.",
+  "_comment_scope": "Two scopes (task 050): scope='record' keys the item to a generic (subjectType, subjectId) = (entityType, entityId) — always the record that the conversation is about, read from the stored session; subjectType/subjectId are not needed, and a call that names another record is not stored; scope='user' keys to the authenticated principal's userId (Dataverse systemuserid), NEVER an LLM-supplied value — the handler sources it from the session principal.",
   "_comment_consumption": "Read by scripts/Seed-TypedHandlers.ps1 (add a $RowFiles entry keyed 'MemoryWriteHandler'). Idempotent — UPSERT by sprk_handlerclass + sprk_toolcode with sprk_name 'SYS-%' filter. LIVE Dataverse seeding is a GATE-DEPLOY step at task 069 prep (mirror-first here; seed constant+row atomically at the gate).",
   "sprk_name": "SYS-Memory Write",
   "sprk_toolcode": "MEMORY-WRITE",
@@ -32,11 +32,11 @@
       },
       "subjectType": {
         "type": "string",
-        "description": "Record scope only: the entity TYPE the fact is about (e.g. 'matter', 'project', 'invoice'). Omit to default to the record in the current workspace context ('matter'). Ignored for user scope."
+        "description": "Omit. A record fact always goes to the record this conversation is about; a call that names another record is not stored. Ignored for user scope."
       },
       "subjectId": {
         "type": "string",
-        "description": "Record scope only: the entity ID the fact is about. Omit to default to the record in the current workspace context. Ignored for user scope. Never invent an id — omit it to use the record in context."
+        "description": "Omit. A record fact always goes to the record this conversation is about; a call that names another record is not stored. Ignored for user scope."
       },
       "factType": {
         "type": "string",

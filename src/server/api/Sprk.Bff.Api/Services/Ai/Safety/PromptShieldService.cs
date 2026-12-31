@@ -197,8 +197,9 @@ public sealed class PromptShieldService : IPromptShieldService
             result.IsBlocked, result.BlockReason, docCount, parts, chars, result.LatencyMs);
 
     /// <summary>
-    /// At least one part has no answer. The request proceeds (fail-open) and the scan is recorded once, under its gravest cause:
-    /// refused identity, then the text itself, then the time limit, then any other failure.
+    /// At least one part has no answer. The scan is recorded once, under its gravest cause: refused identity, then the text itself,
+    /// then the time limit, then any other failure. The caller decides what happens: the chat uses a text that was not accepted in
+    /// full only as far as a scan of its own accepts it, and goes on after the other causes.
     /// </summary>
     private PromptShieldResult NotCheckedInFull(
         CallAnswer[] answers, int parts, TimeSpan limit, int docCount, long chars, double latencyMs)
@@ -221,7 +222,7 @@ public sealed class PromptShieldService : IPromptShieldService
         {
             _logger.LogWarning(
                 "PromptShield scan not complete: the text was not accepted in full (HTTP {StatusCode}, code={ErrorCode}). " +
-                "Failing open. parts={Parts}, answered={Answered}, maxParts={MaxParts}, chars={Chars}, docCount={DocCount}, latencyMs={LatencyMs:F1}",
+                "The caller decides what is used. parts={Parts}, answered={Answered}, maxParts={MaxParts}, chars={Chars}, docCount={DocCount}, latencyMs={LatencyMs:F1}",
                 refused?.StatusCode, refused?.ErrorCode ?? "-", parts, answered, MaxCalls, chars, docCount, latencyMs);
             return Record("input", AiTelemetry.ShieldOutcomeFailedOpenInput, PromptShieldResult.FailOpenInputNotAccepted(latencyMs));
         }

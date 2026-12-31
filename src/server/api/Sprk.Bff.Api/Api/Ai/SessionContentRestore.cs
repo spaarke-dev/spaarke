@@ -312,21 +312,17 @@ internal static class SessionContentRestore
 
         if (SessionLedger.StoredFileOf(source) is { } file)
         {
-            return StateOf(await ChatContextFilter(httpContext).DecideStoredSpeDocumentReadAsync(httpContext, file.ItemId, file.DriveId).ConfigureAwait(false));
+            return StateOf(await AiAuthorizationFilter.ForCaller(httpContext).DecideStoredSpeDocumentReadAsync(httpContext, file.ItemId, file.DriveId).ConfigureAwait(false));
         }
 
         if (SessionLedger.RecordOf(source) is { } record)
         {
-            return StateOf(await ChatContextFilter(httpContext).DecideStoredRecordReadAsync(httpContext, record.EntitySet, record.RecordId).ConfigureAwait(false));
+            return StateOf(await AiAuthorizationFilter.ForCaller(httpContext).DecideStoredRecordReadAsync(httpContext, record.EntitySet, record.RecordId).ConfigureAwait(false));
         }
 
         logger.LogWarning("Session ledger: what a row belongs to could not be read (reason=source_unreadable)");
         return Unavailable;
     }
-
-    private static AiAuthorizationFilter ChatContextFilter(HttpContext httpContext) => new(
-        httpContext.RequestServices.GetRequiredService<IAiAuthorizationService>(),
-        httpContext.RequestServices.GetService<ILogger<AiAuthorizationFilter>>());
 
     private static Task<FinanceCheckVerdict> DecideDocumentAsync(
         HttpContext httpContext, Guid documentId, ILogger logger, CancellationToken ct) =>

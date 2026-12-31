@@ -123,6 +123,7 @@ public class DirectCreateRestampGuardTests
     [InlineData("TodoGenerationService.cs", 1)]
     [InlineData("TaskActionCore.cs", 1)]
     [InlineData("IpCreatingActionWriter.cs", 1)]
+    [InlineData("RenewalFindingTasks.cs", 1)]
     [InlineData("IpWizardLinkWriter.cs", 1)]
     [InlineData("EmailUploadCaptureService.cs", 1)]
     [InlineData("IncomingCommunicationProcessor.cs", 1)]

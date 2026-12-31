@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
@@ -19,7 +20,8 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.RenewalCheck;
 
 /// <summary>
 /// Task 405l: ticks of the real <see cref="RenewalCheckJob"/>, each a new instance with a new scope, over the two in-memory tables of <see cref="RenewalCheckServiceWorld"/> behind one
-/// Dataverse. That one has no write but the check's own table, so a tick that wrote anything else would fail. Everything between the job and Dataverse is real.
+/// Dataverse. That one has no write but the check's own table and, in mode Raise, the Tasks of
+/// <see cref="RenewalFindingWorld"/>, so a tick that wrote anything else would fail. Everything between the job and Dataverse is real.
 /// </summary>
 internal sealed class RenewalCheckJobWorld
 {
@@ -28,6 +30,7 @@ internal sealed class RenewalCheckJobWorld
     private RenewalCheckJobWorld(RenewalCheckServiceWorld world)
     {
         World = world;
+        Finding = new RenewalFindingWorld(world);
         Release = world.Stored.Release;
         Table.Clock = Clock;
         var table = Table.Dataverse;
@@ -37,11 +40,11 @@ internal sealed class RenewalCheckJobWorld
         _dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string name, Guid id, string[] columns, CancellationToken ct) => Counted(() => (name == "systemuser" ? table : Stored.Dataverse).RetrieveAsync(name, id, columns, ct)));
         _dataverse.Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
-            .Returns((Entity row, CancellationToken ct) => Counted(() => table.CreateAsync(row, ct)));
+            .Returns((Entity row, CancellationToken ct) => Counted(() => (row.LogicalName == Column.Table ? table : Finding.Dataverse).CreateAsync(row, ct)));
         _dataverse.Setup(d => d.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) => Counted(async () =>
             {
-                await table.ExecuteTransactionAsync(requests, ct);
+                await (requests.OfType<UpdateRequest>().Any(r => r.Target.LogicalName != Column.Table) ? Finding.Dataverse : table).ExecuteTransactionAsync(requests, ct);
                 return true;
             }));
     }
@@ -53,6 +56,9 @@ internal sealed class RenewalCheckJobWorld
     internal static RenewalIdentityAnswer App { get; } = RenewalIdentityAnswer.NotChanged(Rights.App);
 
     internal RenewalCheckServiceWorld World { get; }
+
+    /// <summary>The world of the Tasks that show findings (task 405m): the only writes of an event there are here.</summary>
+    internal RenewalFindingWorld Finding { get; }
 
     internal Rights Stored => World.Stored;
 
@@ -92,6 +98,7 @@ internal sealed class RenewalCheckJobWorld
         services.AddScoped<RenewalCheckIdentity>();
         services.AddScoped(_ => Stored.Reader());
         services.AddScoped<RenewalCheckService>();
+        services.AddScoped(_ => Finding.Tasks());
         services.AddScoped<RenewalCheckSweep>();
         await using var provider = services.BuildServiceProvider(validateScopes: true);
         var result = await new RenewalCheckJob(provider.GetRequiredService<IServiceScopeFactory>(), Clock)

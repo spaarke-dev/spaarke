@@ -301,8 +301,7 @@ public sealed class RenewalCheckStoreTests
 
         var slot = (await ReadAsync()).Slot(Key)!;
         Assert.Equal(new RenewalAcknowledgement(7, RenewalCheckWorld.Person, Day1, Due), slot.Acknowledgement);
-        Assert.Equal((2, Day1, TaskA, 1, 3, 2), (slot.Attempts, slot.LastAttemptOn!.Value, slot.FindingTaskId!.Value, slot.FindingGeneration, slot.NoticesDue, slot.NoticesSent));
-        Assert.Equal(new RenewalStoredFingerprint("beef", 8), slot.CancelFingerprint);
+        Assert.Equal((2, Day1), (slot.Attempts, slot.LastAttemptOn!.Value));
     }
 
     [Fact]
@@ -358,8 +357,8 @@ public sealed class RenewalCheckStoreTests
         var slot = (await ReadAsync()).Slot(Key)!;
         Assert.Equal((8, RenewalCheckCodes.Start), (slot.ExpectedPeriod, slot.State));
         Assert.Equal(
-            (null, null, null, 0, null, null, 0, 0, 0),
-            (slot.Acknowledgement, slot.Fingerprint, slot.CancelFingerprint, slot.Attempts, slot.LastAttemptOn, slot.FindingTaskId, slot.FindingGeneration, slot.NoticesDue, slot.NoticesSent));
+            (null, null, 0, null),
+            (slot.Acknowledgement, slot.Fingerprint, slot.Attempts, slot.LastAttemptOn));
         var row = _world.Row(SlotId());
         Assert.Equal(old.GetAttributeValue<EntityReference>("createdby").Id.ToString(), row[Column.ReplacedCreator]);
         Assert.Equal(old.GetAttributeValue<EntityReference>("modifiedby").Id.ToString(), row[Column.ReplacedModifier]);
@@ -748,8 +747,7 @@ public sealed class RenewalCheckStoreTests
     private static (string, object?)[] LaterColumns() =>
     [
         (Column.AckPeriod, 7), (Column.AckBy, RenewalCheckWorld.Person.ToString("D")), (Column.AckOn, Day1.UtcDateTime), (Column.AckGraceDate, Due.ToDateTimeUnspecified()),
-        (Column.Attempts, 2), (Column.LastAttemptOn, Day1.UtcDateTime), (Column.FindingTaskId, TaskA.ToString("D")), (Column.FindingGeneration, 1),
-        (Column.NoticesDue, 3), (Column.NoticesSent, 2), (Column.CancelFingerprint, "beef"), (Column.CancelFingerprintPlanner, 8),
+        (Column.Attempts, 2), (Column.LastAttemptOn, Day1.UtcDateTime),
     ];
 
     /// <summary>The slot's row, complete, in the three ways that make it someone else's.</summary>

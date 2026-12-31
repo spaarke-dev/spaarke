@@ -34,14 +34,11 @@ public class ComposeDocumentSessionRoutingTests
         """{"type":"object","properties":{"revisionIntent":{"type":"string","enum":["align-clauses","flag-risks","improve-clarity","custom"]}},"required":["revisionIntent"]}""";
 
     private readonly InMemoryTenantCache _cache = new();
-    private readonly ChatSessionManager _sessionManager;
+    private readonly Sessions _sessionManager;
 
     public ComposeDocumentSessionRoutingTests()
     {
-        _sessionManager = new ChatSessionManager(
-            _cache,
-            new Mock<IChatDataverseRepository>().Object,
-            new Mock<ILogger<ChatSessionManager>>().Object);
+        _sessionManager = new Sessions(_cache);
     }
 
     [Fact]
@@ -49,6 +46,7 @@ public class ComposeDocumentSessionRoutingTests
     {
         var chatSessionId = Guid.NewGuid().ToString("N");
         var documentSessionId = Guid.NewGuid().ToString("N");
+        await SeedSessionAsync(documentSessionId, activeDocument: null);
         await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
             Source: ActiveDocumentIdentity.SourceComposeDirect,
             SessionFileId: "file-1",
@@ -86,6 +84,70 @@ public class ComposeDocumentSessionRoutingTests
             .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
 
         dispatcher.LastRequest!.SessionId.Should().Be(sameOwner ? documentSessionId : chatSessionId);
+    }
+
+    /// <summary>
+    /// The dispatch reads what is stored on the record of its session; the caller was asked about the chat's record. The same record:
+    /// ReopenedSessionContentContractTests.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_matter", "A", "sprk_matter", "B", false)]
+    [InlineData("sprk_matter", "A", "sprk_project", "A", false)]
+    [InlineData("sprk_matter", "A", null, null, false)]
+    [InlineData(null, null, "sprk_matter", "A", true)] // a document session about no record reads none
+    public async Task InvokeAsync_ComposeDispositionBinding_UsesADocumentSessionAboutTheSameRecordOnly(
+        string? documentType, string? documentRecord, string? chatType, string? chatRecord, bool dispatched)
+    {
+        var ids = new Dictionary<string, Guid> { ["A"] = Guid.NewGuid(), ["B"] = Guid.NewGuid() };
+        var (chatSessionId, documentSessionId) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        await SeedSessionAsync(documentSessionId, activeDocument: null,
+            host: documentType is null ? null : new ChatHostContext(documentType, ids[documentRecord!].ToString("D")));
+        await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
+                Source: ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSessionId),
+            host: chatType is null ? null : new ChatHostContext(chatType, ids[chatRecord!].ToString("B").ToUpperInvariant()));
+        var dispatcher = new RecordingDispatchOrchestrator();
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Compose)
+            .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
+
+        dispatcher.LastRequest?.SessionId.Should().Be(documentSessionId);
+        dispatcher.DispatchCount.Should().Be(dispatched ? 1 : 0);
+        (result!.ToString() == BindingCapabilityTool.DocumentOfAnotherRecord).Should().Be(!dispatched);
+    }
+
+    /// <summary>There is a document to ask about and no request to ask it for.</summary>
+    [Fact]
+    public async Task InvokeAsync_ComposeDispositionBinding_DispatchesNothing_WithoutARequest()
+    {
+        var (chatSessionId, documentSessionId) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        await SeedSessionAsync(documentSessionId, activeDocument: null, documentId: Guid.NewGuid().ToString("D"));
+        await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
+            Source: ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSessionId));
+        var dispatcher = new RecordingDispatchOrchestrator();
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Compose)
+            .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
+
+        dispatcher.DispatchCount.Should().Be(0);
+        result!.ToString().Should().Be(BindingCapabilityTool.DocumentNotAvailable);
+    }
+
+    [Theory]
+    [InlineData(false)] // no session under the registered id
+    [InlineData(true)] // the read of it throws
+    public async Task InvokeAsync_ComposeDispositionBinding_DispatchesNothing_WhenTheDocumentSessionIsNotReadable(bool readThrows)
+    {
+        var (chatSessionId, documentSessionId) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        _sessionManager.Unreadable = readThrows ? documentSessionId : null;
+        await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
+            Source: ActiveDocumentIdentity.SourceComposeDirect, SessionFileId: "file-1", DocumentSessionId: documentSessionId));
+        var dispatcher = new RecordingDispatchOrchestrator();
+
+        var result = await CreateTool(chatSessionId, dispatcher, BindingDisposition.Compose)
+            .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
+
+        dispatcher.DispatchCount.Should().Be(0);
+        result!.ToString().Should().Be(BindingCapabilityTool.DocumentNotAvailable);
     }
 
     [Fact]
@@ -199,17 +261,18 @@ public class ComposeDocumentSessionRoutingTests
     // Helpers
     // =========================================================================
 
-    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null)
+    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null, ChatHostContext? host = null, string? documentId = null)
     {
         var now = DateTimeOffset.UtcNow;
         var session = new ChatSession(
             SessionId: sessionId,
             TenantId: TenantId,
-            DocumentId: null,
+            DocumentId: documentId,
             PlaybookId: null,
             CreatedAt: now,
             LastActivity: now,
-            Messages: new List<Sprk.Bff.Api.Models.Ai.Chat.ChatMessage>())
+            Messages: new List<Sprk.Bff.Api.Models.Ai.Chat.ChatMessage>(),
+            HostContext: host)
         {
             OwnerOid = owner ?? TestSessionOwner.Oid,
             ActiveDocument = activeDocument,
@@ -244,7 +307,7 @@ public class ComposeDocumentSessionRoutingTests
 
         var services = new ServiceCollection();
         services.AddScoped(_ => dispatcher);
-        services.AddScoped(_ => _sessionManager);
+        services.AddScoped<ChatSessionManager>(_ => _sessionManager);
 
         return new BindingCapabilityTool(
             binding,
@@ -252,6 +315,18 @@ public class ComposeDocumentSessionRoutingTests
             TenantId,
             sessionId,
             Mock.Of<ILogger>());
+    }
+
+    /// <summary>The real manager; the read of one session can be made to fail.</summary>
+    private sealed class Sessions(InMemoryTenantCache cache) : ChatSessionManager(
+        cache, Mock.Of<IChatDataverseRepository>(), Mock.Of<ILogger<ChatSessionManager>>())
+    {
+        public string? Unreadable { get; set; }
+
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(string tenantId, string sessionId, CancellationToken ct = default) =>
+            sessionId == Unreadable
+                ? throw new InvalidOperationException("The store did not answer.")
+                : base.GetSessionReportingFaultsAsync(tenantId, sessionId, ct);
     }
 
     /// <summary>

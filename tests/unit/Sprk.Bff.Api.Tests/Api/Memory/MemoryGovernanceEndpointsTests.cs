@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Api.Memory;
 using Sprk.Bff.Api.Services.Ai.Audit;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Memory;
@@ -69,7 +70,7 @@ public class MemoryGovernanceEndpointsTests
 
         // Act
         var result = await MemoryGovernanceEndpoints.SeedUserMemoryAsync(
-            request, Ctx(), store.Object, authorizer.Object, NullLogger<MemoryListResponse>.Instance, default);
+            request, Ctx(), store.Object, authorizer.Object, SavedTexts.AllPass.Check, NullLogger<MemoryListResponse>.Instance, default);
 
         // Assert — persisted as a User-scope, source=user item keyed by the caller's own systemuserid.
         var ok = result.Should().BeOfType<Ok<MemoryItemDto>>().Subject;
@@ -105,7 +106,7 @@ public class MemoryGovernanceEndpointsTests
 
         // Act
         await MemoryGovernanceEndpoints.SeedUserMemoryAsync(
-            request, Ctx(), store.Object, authorizer.Object, NullLogger<MemoryListResponse>.Instance, default);
+            request, Ctx(), store.Object, authorizer.Object, SavedTexts.AllPass.Check, NullLogger<MemoryListResponse>.Instance, default);
 
         // Assert — the persisted subject is the SERVER-RESOLVED caller systemuserid, full stop.
         captured!.UserId.Should().Be(SystemUserId.ToString());
@@ -121,7 +122,7 @@ public class MemoryGovernanceEndpointsTests
             .ReturnsAsync((Guid?)null);
 
         var result = await MemoryGovernanceEndpoints.SeedUserMemoryAsync(
-            new MemorySeedRequest("keyFact", "k", "v", null), Ctx(), store.Object, authorizer.Object,
+            new MemorySeedRequest("keyFact", "k", "v", null), Ctx(), store.Object, authorizer.Object, SavedTexts.AllPass.Check,
             NullLogger<MemoryListResponse>.Instance, default);
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
@@ -136,10 +137,28 @@ public class MemoryGovernanceEndpointsTests
 
         var result = await MemoryGovernanceEndpoints.SeedUserMemoryAsync(
             new MemorySeedRequest("keyFact", "Assistant preferences", "   ", null), Ctx(),
-            store.Object, authorizer.Object, NullLogger<MemoryListResponse>.Instance, default);
+            store.Object, authorizer.Object, SavedTexts.AllPass.Check, NullLogger<MemoryListResponse>.Instance, default);
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         store.Verify(s => s.UpsertAsync(It.IsAny<MemoryItem>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("refused", StatusCodes.Status422UnprocessableEntity)]
+    [InlineData("not in full", StatusCodes.Status503ServiceUnavailable)]
+    [InlineData("no answer", StatusCodes.Status503ServiceUnavailable)]
+    public async Task SeedUserMemory_StoresNothing_WhenTheTextIsNotPassed(string answer, int status)
+    {
+        var store = new Mock<IMemoryItemStore>(MockBehavior.Strict);
+        var authorizer = new Mock<IMemoryAccessAuthorizer>();
+        authorizer.Setup(a => a.ResolveCallerUserSubjectAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SystemUserId);
+
+        var result = await MemoryGovernanceEndpoints.SeedUserMemoryAsync(
+            new MemorySeedRequest("keyFact", "Assistant preferences", "Prefers bullet points", null), Ctx(), store.Object,
+            authorizer.Object, SavedTexts.Answering(answer).Check, NullLogger<MemoryListResponse>.Instance, default);
+
+        result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(status);
     }
 
     [Fact]
@@ -157,7 +176,7 @@ public class MemoryGovernanceEndpointsTests
 
         // Act
         var result = await MemoryGovernanceEndpoints.SeedUserMemoryAsync(
-            request, Ctx(), store.Object, authorizer.Object, NullLogger<MemoryListResponse>.Instance, default);
+            request, Ctx(), store.Object, authorizer.Object, SavedTexts.AllPass.Check, NullLogger<MemoryListResponse>.Instance, default);
 
         // Assert — the write is a single upsert (the store keys by (scope,Type,Key) so it supersedes, not dupes).
         var ok = result.Should().BeOfType<Ok<MemoryItemDto>>().Subject;
