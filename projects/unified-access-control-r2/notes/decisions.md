@@ -4247,3 +4247,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - **2026-12-31, dev build 127: AGREE moved to 072bb1ce0676451d2655c51d7616a59259cbfa1e** (adds 5131 and 5133), terms and way back as for 8ebd0689bb. 405m M2/M3 shape v2 agreed.
 
 - 2026-12-31: PR 5134: AGREE moved to 2eada8ffb86f2d524d7b0f3838f8536d6ccc7e9a (one commit: a count), conditions as before.
+
+- 2026-12-31: PR 5135 (consolidation-r1, document names and notes as plain words): AGREE at 7b2a447e9d53f3dd794c778d3dfd2fccbe7801e7 when green. A small follow-up does the same for record names.
