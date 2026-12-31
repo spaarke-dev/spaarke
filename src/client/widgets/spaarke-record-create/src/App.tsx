@@ -60,7 +60,8 @@ import {
 import { createMcpDataService, searchLookup } from './adapters/mcpDataService';
 import { createMcpUploadService } from './adapters/mcpUploadService';
 import { BFF_BASE_URL, COMMIT_TOOL, createNavPropFetch, createRecordCreateFetch } from './adapters/recordCreateFetch';
-import { DRAFT_TOOL, usePrefillProgress, type PrefillProgressOptions } from './progress/usePrefillProgress';
+import { DRAFT_TOOL, usePrefillProgress } from './progress/usePrefillProgress';
+import type { PollOptions } from '../../shared/mcp/boundedPoll';
 import { PrefillProgress } from './progress/PrefillProgress';
 
 const useStyles = makeStyles({
@@ -190,7 +191,7 @@ interface CreateSurfaceProps {
   draft: RecordDraft;
   initialFormValues: Record<string, string>;
   transport: WidgetMcpTransport;
-  pollOptions?: PrefillProgressOptions;
+  pollOptions?: PollOptions;
 }
 
 function CreateSurface({ draft, initialFormValues, transport, pollOptions }: CreateSurfaceProps) {
@@ -368,7 +369,7 @@ function DraftLoader({
 }: {
   draftId: string;
   callTimeoutMs: number;
-  pollOptions?: PrefillProgressOptions;
+  pollOptions?: PollOptions;
 }) {
   const styles = useStyles();
   const transport = useWidgetMcpTransport({ timeoutMs: callTimeoutMs });
@@ -430,7 +431,7 @@ function DraftLoader({
 export interface AppProps {
   resultWaitMs?: number;
   callTimeoutMs?: number;
-  pollOptions?: PrefillProgressOptions;
+  pollOptions?: PollOptions;
 }
 
 function Shell({ resultWaitMs = RESULT_WAIT_MS, callTimeoutMs = CALL_TIMEOUT_MS, pollOptions }: AppProps) {

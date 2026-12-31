@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-29
+> **Last Updated**: 2026-12-30
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,13 +10,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Close-out: 049 (live checks), then 080 and 090. Build 110 (`314d0cb403`) is LIVE on DEV with PR #4863 and PR #4870. |
-| **Step** | Routing eval run 1 done 2026-12-29 (`notes/routing-eval-final.md`): show 7/8, create 8/8, controls 0/12 misrouted, update 6/8 (bar 7/8 MISSED). Fix on branch `task/mcp-r3-closeout-2`: `UpdateRecordTool.Description` now tells Copilot to call it for attorney etc., plus a contract test. |
-| **Next Action** | (1) Tests (`UpdateRecordTool`, `Mcp.Records`) green, commit, PR, get mcp-r2 OK (owns `Api/Mcp`), merge when all checks pass. (2) Ask the release coordinator to deploy DEV. (3) Eval run 2: U1-U8 again, U7 in Chat and Cowork. (4) Write up 049 (also 019, 039), 080, 090. |
-| **Build 110 checks 2026-12-29 07:15-07:25 local** | Wording PASS: after Save, "Is that change saved?" is answered yes with the new value and a note that search lags. 30 MB create PASS on files: host hung up at 29.6 s (499), server saved 5 of 5, the form asked again (86 ms), one Finish, PRJ-000059 `ed604f27-b22d-4644-b785-375e3e9c6d2b`. Time still about 30 s. No-file create PRJ-000060 `3a9587c9-c8b4-4491-b630-a07bccb0214c`, 1.2 s. Seen once, cause unknown: Copilot opened the decisions list twice with no user message after the 30 MB create (#4883); not repeated on the short create. |
+| **Task** | 090 wrap-up (039, 049, 080, 019 DONE). DEV runs build 118 with PR 5025 and PR 5029. |
+| **Step** | 090 steps 1-4 running: three read-only agents (code review, test-diet, doc drift; doc drift has reported: README/plan/CLAUDE.md stale, runbook and two skills stale, CAPABILITY-INDEX row 78 "used by chat" wrong). #4242 and #4249 closed, #5051 filed. `notes/lessons-learned.md` written. |
+| **Next Action** | 090: README, plan, CLAUDE.md, defer-issues, test-diet report and deploy notes written. Left: C# test results, close-out PR from `task/mcp-r3-closeout-3`, merge when green, DEV deploy by the release coordinator, try #4961 again (ask it before any burst), close #4961, mark 090 done + drift check, owner's OK for `/devops-project-archive`. |
+| **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |
-| **Owner decision 2026-12-29** | A create with about 30 MB of files may take longer than 30 s (NFR-01): ACCEPTED, `notes/decisions.md`. Tell the owner: two unsent Outlook drafts from the eval are in their mailbox (MAT-000127, PRJ-000060). |
+| **Owner decision 2026-12-29** | A create with about 30 MB of files may take longer than 30 s (NFR-01): ACCEPTED, `notes/decisions.md`. The owner knows of two unsent Outlook drafts from run 1; run 2 made up to two more (same records). |
 
 DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055, PRJ-000057.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
@@ -47,7 +47,7 @@ Cowork file upload in the browser: use the input with id `upload-file-button`; t
 Server times: create_record 1.7-2.5 s; update_record 7.2 s; commit 3.5 s (no file), 9.5 s (37 KB); save 0.9 s; show 2.8 s; find_records 4.1 s.
 Not tested live: an email attachment with a repeated name (tests only). Observation, not filed: an update with a file pre-ticks the changes the AI proposes (could go under #4624).
 Unexplained: 2026-12-24T16:36:34Z one `spaarke_save_record_changes` on MAT-000127; only the Save button sends it. Not seen again.
-Test records on DEV (this session's own): MAT-000126 to MAT-000129, PRJ-000051 to PRJ-000053, their documents, task `91d3d155-58b8-41eb-89e4-1c6116bee677`, two Document Summary runs. Also PRJ-000054 to PRJ-000060, MAT-000130, tasks `382613ab-7ba1-44c0-b1f4-7e675b6bb4da` and `988c3cf6-b775-4e6e-be5d-67f640c2aa7b`.
+Test records on DEV (this session's own): MAT-000126 to MAT-000129, PRJ-000051 to PRJ-000053, their documents, task `91d3d155-58b8-41eb-89e4-1c6116bee677`, two Document Summary runs. Also PRJ-000054 to PRJ-000060, MAT-000130, tasks `382613ab-7ba1-44c0-b1f4-7e675b6bb4da` `988c3cf6-b775-4e6e-be5d-67f640c2aa7b`, `c892fbbc-95c2-4784-b295-6512533b0ecd`, `a2d3852e-9ce4-4b12-b0d4-163ec8a13dae`.
 Cowork file attach: use the FIRST `input[type=file]` (`upload-file-button`), before opening the + menu; the labelled one leaves "Remove attachments to send".
 Browser: set the viewport to 1280x900 first; at the pane's own size clicks inside the window do not land. After a page load the Copilot sidebar is open: Chat (485,491), Cowork (545,491), box (740,443). Waits on text do not work there; use fixed waits.
 
@@ -65,12 +65,12 @@ Browser: set the viewport to 1280x900 first; at the pane's own size clicks insid
 - One local ArchTests run at a time on this PC (system monitor).
 
 ## After the checks
-- #4242 memory, latency under load (mcp-r2 wants it), eval run 2.
-- Tell the communication owner: `AttachmentDocumentAssociationRung` also matches `sprk_documentname`, capped at 25 unordered rows (promised to mcp-r2).
-- 080 docs (main session, touches `.claude/`; include 043's reason codes), then 090 wrap-up (`/test-diet`; project CLAUDE.md section 2 names the old single `Mcp.Records.cs` ledger).
+- Latency under load for mcp-r2: create_record 2.9-3.7 s and pre-fill 36.5-39.3 s with four 30 MB creates at once (commit under load not measured). Sent 2026-12-30.
+- 090 wrap-up (`/test-diet`; project CLAUDE.md section 2 names the old single `Mcp.Records.cs` ledger).
 - Open issues: #4242, #4250, #4251, #4258, #4270, #4273, #4274, #4275, #4586, #4624, #4633. gh `project` scope for Board #2.
 
 ## Gotchas
+- After a tool description change Copilot can use its saved copy for one turn: open one throwaway chat before testing.
 - PR 4566 is merged: new code goes on a new branch from fresh `origin/master`. This branch has master merged in as of 2026-12-24 and carries project notes only.
 - Widgets that compile UIC sources must build in a clean checkout with only the widget's own npm install.
 

@@ -145,7 +145,7 @@ export interface IAiPrefillConfig {
    * The consumer applies these to its form state.
    */
   onApply: (fields: IResolvedPrefillFields, prefilledFieldNames: string[]) => void;
-  /** Timeout in ms (default: 60000). BFF has 45s playbook timeout + extraction time. */
+  /** Timeout in ms (default: 60000; {@link HOST_FILES_TIMEOUT_MS} for `hostStagedFiles`). BFF has 45s playbook timeout + extraction time. */
   timeout?: number;
   /** Skip pre-fill if true (e.g., form already has initial values from a prior mount). */
   skipIfInitialized?: boolean;
@@ -157,6 +157,12 @@ export interface IAiPrefillConfig {
   /** Log prefix for console messages (default: 'AiPrefill'). */
   logPrefix?: string;
 }
+
+/**
+ * The default timeout for files the host holds. The host polls for the answer and gives up by itself, after 90 s at most
+ * (`src/client/widgets/shared/mcp/boundedPoll.ts`, #4961); this is the backstop behind it.
+ */
+export const HOST_FILES_TIMEOUT_MS = 95_000;
 
 // ---------------------------------------------------------------------------
 // Hook
@@ -183,7 +189,7 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
     fieldExtractor,
     lookupResolvers,
     onApply,
-    timeout = 60_000,
+    timeout = hostStagedFiles && hostStagedFiles.length > 0 ? HOST_FILES_TIMEOUT_MS : 60_000,
     skipIfInitialized = false,
     logPrefix = 'AiPrefill',
     session,

@@ -369,7 +369,7 @@ it('ends the poll at the wall-clock bound when a draft read never answers', asyn
   const host = scriptedHost({ drafts: [draftWith({ files: TWO_FILES, preFill: stage('queued') }), 'gate'] });
   render(
     <McpHostContext.Provider value={host.connection}>
-      <App pollOptions={{ intervalMs: 5, maxAttempts: 20, maxWaitMs: 200 }} />
+      <App pollOptions={{ intervalMs: 5, maxAttempts: 20, maxWaitMs: 200, graceMs: 50 }} />
     </McpHostContext.Provider>
   );
   expect(await screen.findByText(END_MESSAGES.timed_out)).toBeInTheDocument();
