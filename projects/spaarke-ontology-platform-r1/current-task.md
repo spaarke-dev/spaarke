@@ -85,7 +85,9 @@
     `sprk_resolutiontype` has no 100000005 on dev: schema first (owner's go, in their session), then BFF, then the worklist configuration.
   - **PR C1 = https://github.com/spaarke-dev/spaarke/pull/5114: we agreed at `d313013ac987fd91bb9300efd018cd93ec2421ab`** (2026-12-31), on condition that all checks are green
     there (still running then); no blocking finding. Not merged before their dev step (flag columns, option 100000005, `-Verify` 0) and the schema export. A new head: read its diff only.
-    Open question to them, not a condition: the ended-batch id list in every rule query has no cap (two lists of 500 accepted on dev, real limit unknown).
+    Id-list question answered: they measured 2 x 20,000 ids accepted on dev through the SDK; stated as a known limit in their note.
+    **Our agreement does not cover the coming new head.** Read its diff: the second read must ask about the same Signals as the first (open; Acted or Baselined not yet
+    marked in a Decide-lane Threshold; Do-lane ConditionCleared within the retry window). We missed this: such a closure got a Decision Record while an open batch's row held the condition.
     Still to come: times on dev (one trigger, one on-demand run); PR C2.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
