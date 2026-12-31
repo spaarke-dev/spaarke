@@ -40,9 +40,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// with the application's read of it (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>). After the rules, AppendTo is asked
 /// as the caller on every row the write binds (<see cref="CheckedWrite"/>: stage, closed reason, approving user or contact, taken from the write's
 /// own lookups). Then ONE application write of <see cref="StageChangeColumns"/> at most, conditional on the version read first
-/// (<see cref="WriteStageAsync"/>). A right that is denied, or that the probe cannot tell, is one 403 <c>record_creation.denied</c>, told apart in the log only;
-/// who the caller is or an AppendTo that gets no answer (<see cref="IpCallerQuestions"/>) is 503; an approver who is unknown or out of the
-/// caller's reach is one 404 that says so. Both writers take a <see cref="CheckedWrite"/>, which only its check can
+/// (<see cref="WriteStageAsync"/>). Any question about the caller (who they are, their Write and Append on the right, an AppendTo) that gets no answer
+/// is 503 <c>record_creation.dataverse</c>; a "no" is one 403 <c>record_creation.denied</c>, told apart in the log only; an approver who is unknown or
+/// out of the caller's reach is one 404 that says so. Both writers take a <see cref="CheckedWrite"/>, which only its check can
 /// make, so a write without the check does not compile (guard: <c>IpStageChangeAppWriteGuardTests</c>). Known limit: a right can change between the
 /// check and the write, within one request; a change of the record itself is refused by its version.</para>
 /// <para><b>Leaving Planned needs a base date (task 062, owner decision 2026-12-17).</b> A routine move out of Planned is refused with
@@ -405,8 +405,8 @@ internal static partial class IpStageChange
     internal const string AppendToRefusedCode = "append_to_refused";
     internal const string AppendToFaultedCode = "append_to_faulted";
 
-    /// <summary>The one answer when the caller's permission is denied, or their rights on the right are unknown or faulted: a 403 that never says which.
-    /// The log does (<paramref name="why"/>, with the column and row a refused lookup named).</summary>
+    /// <summary>The one answer to a "no": a 403 or 404 to who the caller is, Write or Append on the right not held, or an AppendTo refused. A 403
+    /// that never says which. The log does (<paramref name="why"/>, with the column and row a refused lookup named).</summary>
     private static IResult NotConfirmed(
         Guid id, string why, ILogger logger, string traceId, string? column = null, Guid? target = null, string? fault = null)
     {
@@ -416,8 +416,8 @@ internal static partial class IpStageChange
             "Your permission to make this change could not be confirmed, so nothing was changed.", traceId);
     }
 
-    /// <summary>The answer when who the caller is, or an AppendTo, got no answer: a fault (503, the key-field change's), never a "no". The log says
-    /// which (<paramref name="why"/>).</summary>
+    /// <summary>The answer when who the caller is, their rights on the right, or an AppendTo got no answer: a fault (503, the key-field change's), never
+    /// a "no". The log says which (<paramref name="why"/>).</summary>
     private static IResult NotAnswered(Guid id, string why, ILogger logger, string traceId, string? column = null, string? fault = null)
     {
         logger.LogWarning("[IP-STAGE-CHANGE] {Id}: a question about the caller was not answered; nothing was changed | Access: {Access} | Column: {Column} | Fault: {Fault} (traceId={TraceId})",
@@ -462,22 +462,25 @@ internal static partial class IpStageChange
 
             if (asked.OneWasNotAnswered)
                 return (null, NotAnswered(id, RightUnknownCode, logger, traceId));
-            if (me.Failure is not null || access is null)
+            if (me.Failure is not null)
                 return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
+            if (access is null)
+                return (null, NotAnswered(id, RightUnknownCode, logger, traceId));
 
             try
             {
-                var answers = await access.Probe.GetCallerRightsForRecordsOrUnknownAsync(access.CallerBearerToken, [("sprk_iprights", id)], ct)
+                // The gate's question: None for a right that is denied or not there, null when Dataverse gave no answer.
+                var answer = await access.Probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(access.CallerBearerToken, "sprk_iprights", id, ct)
                     .ConfigureAwait(false);
-                if (answers is not { Count: 1 } || answers[0] is not { } rights)
-                    return (null, NotConfirmed(id, RightUnknownCode, logger, traceId));
+                if (answer is not { } rights)
+                    return (null, NotAnswered(id, RightUnknownCode, logger, traceId));
 
                 if (!rights.HasFlag(AccessRights.Write) || !rights.HasFlag(AccessRights.Append))
                     return (null, NotConfirmed(id, RightDeniedCode, logger, traceId));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                return (null, NotConfirmed(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
+                return (null, NotAnswered(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
             }
 
             var (confirmed, unconfirmed) = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-STAGE-CHANGE]", traceId, ct).ConfigureAwait(false);

@@ -81,19 +81,54 @@ public class IpCreateApprovalRuleTests
 
     /// <summary>The questions about the approving user, the acting person, whose table has no rights on its records: each is answered with what it asks for
     /// but <paramref name="which"/>, which gets <paramref name="status"/> (200 with <paramref name="body"/>).</summary>
-    private void ApproverQuestions(string ownership, string? which = null, int status = 200, string? body = null) =>
+    private void ApproverQuestions(string ownership, string? which = null, int status = 200, string? body = null, string depth = "Global") =>
         _caller.Setup(c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((string path, CancellationToken _) =>
         {
             var (name, answer) = path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) ? ("the rights", null)
                 : path.StartsWith("EntityDefinitions(", StringComparison.Ordinal) ? ("the table",
                     $$"""{"OwnershipType":"{{ownership}}","PrimaryIdAttribute":"systemuserid","Privileges":[{"PrivilegeType":"AppendTo","Name":"{{Privilege}}"}]}""")
                 : path.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal) ? ("the privilege",
-                    $$"""{"RolePrivileges":[{"Depth":"Global","BusinessUnitId":"{{Me:D}}","PrivilegeName":"{{Privilege}}"}]}""")
+                    $$"""{"RolePrivileges":[{"Depth":"{{depth}}","BusinessUnitId":"{{(depth == "Deep" ? UnitAbove : Me):D}}","PrivilegeName":"{{Privilege}}"}]}""")
+                : path.StartsWith("businessunits?", StringComparison.Ordinal) ? ("the units", $$"""{"value":[{"businessunitid":"{{Me:D}}"}]}""")
                 : ((string, string?))("the row", $$"""{"systemuserid":"{{Me:D}}","_businessunitid_value":"{{Me:D}}"}""");
             if (name == which)
                 return status == 200 ? Ok(body!) : DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "Scripted.");
             return answer is null ? DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest, "Scripted.") : Ok(answer);
         });
+
+    /// <summary>The unit a Deep privilege is anchored at, above the approving user's: the list of units under it is then asked.</summary>
+    private static readonly Guid UnitAbove = Guid.Parse("a0640000-0000-4000-8000-0000000000bd");
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"value":null}""")]
+    public async Task AListAnsweredWithoutItsList_IsCheckFailed_NeverNotFound(string list)
+    {
+        ApproverQuestions("BusinessOwned", "the units", body: list, depth: "Deep");
+
+        var refusal = (await Check(Me)).Refusal;
+
+        refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        refusal.LogCode.Should().Be(IpCreateApprovalRule.AppendToFaultedCode);
+    }
+
+    [Fact]
+    public async Task AListOfUnits_IsAnAnswer_EmptyOrNot()
+    {
+        ApproverQuestions("BusinessOwned", depth: "Deep");
+        (await Check(Me)).Refusal.Should().BeNull();
+
+        ApproverQuestions("BusinessOwned", "the units", body: """{"value":[]}""", depth: "Deep");
+        (await Check(Me)).Refusal.Should().Be(PreWriteRefusal.NotFound() with { LogCode = IpCreateApprovalRule.AppendToRefusedCode });
+    }
+
+    [Fact]
+    public async Task ADefinitionWithAnEmptyListOfPrivileges_IsAnAnswer_NotFound()
+    {
+        ApproverQuestions("BusinessOwned", "the table", body: """{"OwnershipType":"BusinessOwned","Privileges":[]}""");
+
+        (await Check(Me)).Refusal.Should().Be(PreWriteRefusal.NotFound() with { LogCode = IpCreateApprovalRule.AppendToRefusedCode });
+    }
 
     private static DataverseUserResponse Ok(string body) => DataverseUserResponse.Ok(200, JsonDocument.Parse(body).RootElement.Clone());
 
@@ -114,6 +149,7 @@ public class IpCreateApprovalRuleTests
     [InlineData("the table", 503, null)]
     [InlineData("the table", 403, null)] // the rights question's 400 is an answer only once the definition says how the table is owned
     [InlineData("the table", 200, "{}")]
+    [InlineData("the table", 200, """{"OwnershipType":"BusinessOwned"}""")] // the privileges the question selects are not in it
     [InlineData("the privilege", 503, null)]
     [InlineData("the privilege", 200, "{}")]
     [InlineData("the row", 503, null)]

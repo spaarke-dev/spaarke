@@ -149,12 +149,12 @@ public sealed class IpStageChangeNonRoutineCloseTests
         ["sprk_continuedinlaterfilings"] = false,
     };
 
-    /// <summary>The caller's rights on the right, as <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/> answers them
+    /// <summary>The caller's rights on the right, as <see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync"/> answers them
     /// (null: unknown).</summary>
     private void Rights(AccessRights? right) =>
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync("caller-token", It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .Callback<string?, IReadOnlyList<(string, Guid)>, CancellationToken>((_, targets, _) => _asked.Add(targets))
-            .ReturnsAsync(new AccessRights?[] { right });
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller-token", It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<string?, string, Guid, CancellationToken>((_, entitySet, id, _) => _asked.Add([(entitySet, id)]))
+            .ReturnsAsync(right);
 
     private Task<IResult> Change(object body, bool wired = true, CancellationToken ct = default, ILogger? log = null) =>
         IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
@@ -256,8 +256,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     [InlineData(AccessRights.Read | AccessRights.Append)] // lacks Write on the right
     [InlineData(AccessRights.Read | AccessRights.Write)] // lacks Append on the right
     [InlineData(AccessRights.None)] // Dataverse said no
-    [InlineData(null)] // no answer
-    public async Task ACallerWithoutWriteAndAppendOnTheRight_IsTheOne403_BeforeAnyRule_AndNothingIsWritten(AccessRights? right)
+    public async Task ACallerWithoutWriteAndAppendOnTheRight_IsTheOne403_BeforeAnyRule_AndNothingIsWritten(AccessRights right)
     {
         Rights(right);
 
@@ -282,12 +281,12 @@ public sealed class IpStageChangeNonRoutineCloseTests
     }
 
     [Fact]
-    public async Task AProbeThatFaults_IsTheSame403_AndNothingIsWritten()
+    public async Task AProbeThatFaults_Is503_AndNothingIsWritten()
     {
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), "sprk_iprights", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("transport"));
 
-        Problem(await Change(AbandonClose), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode);
+        Problem(await Change(AbandonClose), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode);
         NoRuleWasReached();
         NothingWritten();
     }

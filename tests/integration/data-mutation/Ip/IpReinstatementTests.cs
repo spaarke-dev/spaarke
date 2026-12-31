@@ -216,8 +216,8 @@ public sealed partial class IpReinstatementTests
     };
 
     private void Rights(AccessRights? right) =>
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync("caller-token", It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new AccessRights?[] { right });
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller-token", "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(right);
 
     private EntityCollection Answer(QueryExpression query)
     {
@@ -447,8 +447,8 @@ public sealed partial class IpReinstatementTests
 
     [Theory]
     [InlineData(AccessRights.Read | AccessRights.Append)]
-    [InlineData(null)]
-    public async Task ThePreview_ForACallerWithoutWrite_IsTheOne403_BeforeTheHistoryIsRead(AccessRights? rights)
+    [InlineData(AccessRights.None)]
+    public async Task ThePreview_ForACallerWithoutWrite_IsTheOne403_BeforeTheHistoryIsRead(AccessRights rights)
     {
         Rights(rights);
 
@@ -817,8 +817,7 @@ public sealed partial class IpReinstatementTests
     [InlineData(AccessRights.Read | AccessRights.Append)]
     [InlineData(AccessRights.Read | AccessRights.Write)]
     [InlineData(AccessRights.None)]
-    [InlineData(null)]
-    public async Task ACallerWithoutWriteAndAppend_IsTheOne403_BeforeAnyRuleAndTheHistory(AccessRights? rights)
+    public async Task ACallerWithoutWriteAndAppend_IsTheOne403_BeforeAnyRuleAndTheHistory(AccessRights rights)
     {
         Rights(rights);
         StoreRight(ClosedStage, Closed, Abandoned, version: 9); // every later rule would refuse this one too

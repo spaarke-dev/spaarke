@@ -144,9 +144,9 @@ public static class IpEndpoints
                 "surrendered, stop prosecution) is written with its Decision Record in one transaction. A right that is closed as lapsed is moved to an " +
                 "active stage only by a reinstatement, once that is available (400 ip_stage.reinstatement_required), and so is one given another closed reason although its renewals " +
                 "show a lapse (404 ip_record_not_found without the rights on those renewals, 503 ip_reinstatement.history_unreadable when they cannot be read). Before any write the caller's AppendTo on " +
-                "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
-                "record_creation.denied, one answer for both, but a question about who the caller is or about an AppendTo that Dataverse did not answer is 503 " +
-                "and nothing is written; an approver who is not found or not available to the caller is 404 " +
+                "the stage, the closed reason and the approver is confirmed as the caller. A question about the caller (who they are, their Write and Append on the right, " +
+                "an AppendTo) that Dataverse does not answer is 503 record_creation.dataverse and nothing is written. A permission that is refused is 403 " +
+                "record_creation.denied; an approver who is not found or not available to the caller is 404 " +
                 "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
                 "right changed in between); 500 ip_save_not_confirmed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)
@@ -166,7 +166,8 @@ public static class IpEndpoints
                 "office's decision (yyyy-MM-dd; not in the future, not before the right's filing date or national-phase entry date, and not before the " +
                 "due date of the lapsed period: 400 ip_reinstatement.invalid). Answers the lapsed renewal period (null when none is found), its due date, " +
                 "whether it is still open, whether the right has renewal rows for design items, and the right's row version. Writes nothing. The " +
-                "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied); then 409 ip_reinstatement.not_available, " +
+                "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied when refused; 503 record_creation.dataverse when who " +
+                "they are or those rights get no answer); then 409 ip_reinstatement.not_available, " +
                 "before anything else is read, until the rules engine takes a reinstatement. Then 404 ip_record_not_found without Read on the right's renewals. A renewal history that " +
                 "cannot be read is 503 ip_reinstatement.history_unreadable.")
             .Produces<IpStageChange.ReinstatementPreview>(StatusCodes.Status200OK)
@@ -185,7 +186,8 @@ public static class IpEndpoints
                 "stageId (an active stage, not Will lapse), reinstatedOn (as for the preview), fee (PAID, NOT_PAID or NOT_APPLICABLE), feeDate (the paid date with PAID; " +
                 "the date to pay by or follow up with NOT_PAID), feeDateKind (PAY_BY or FOLLOW_UP, with NOT_PAID only), shownLapsedPeriod (the " +
                 "period the preview answered, null when none was found) and rowVersion (the version the preview answered). Every check of the stage " +
-                "change runs first, as the caller. Until the rules engine takes a reinstatement the answer after the caller's access is 409 " +
+                "change runs first, as the caller; a question about the caller (who they are, their Write and Append on the right, an AppendTo) that " +
+                "Dataverse does not answer is 503 record_creation.dataverse and nothing is written. Until the rules engine takes a reinstatement the answer after the caller's access is 409 " +
                 "ip_reinstatement.not_available, for a repeat too, and nothing is read of the right's renewals or records. Then 404 ip_record_not_found without Read on the right's renewals. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +
                 "that changed is 409 ip_change_conflict. The same request sent again by the same person answers 204 and writes nothing; any other " +
                 "request for the same version is 409 ip_reinstatement.already_reinstated. 500 ip_reinstatement.not_confirmed: the right may already be " +

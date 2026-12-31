@@ -6,7 +6,7 @@ using Sprk.Bff.Api.Services.RecordCreation;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// The person's client for questions only: it notes whether one of them got no answer, which the shared checks answer like a right that is missing. It writes
+/// The person's client for questions only: it notes whether one of them got no answer. A question without an answer is a fault, never a "no". It writes
 /// nothing: every write throws.
 /// </summary>
 /// <remarks>
@@ -50,7 +50,8 @@ internal sealed class IpCallerQuestions(IDataverseUserClient user) : IDataverseU
     }
 
     /// <summary>Whether a success carries what <paramref name="question"/> asked for: the person's id, the rights, a list of privileges that answers for each one named, how a
-    /// table is owned, or the id a row was asked for (its one selected column). A list of rows is read by the check that asked for it: an empty one is an answer.</summary>
+    /// table is owned (and its privileges, where the question selects them), the id a row was asked for (its one selected column), or a list's <c>value</c> array. An
+    /// empty list is an answer; its rows are read by the check that asked for it.</summary>
     private static bool Readable(string question, JsonElement? body)
     {
         if (body is not { ValueKind: JsonValueKind.Object } answer)
@@ -64,10 +65,11 @@ internal sealed class IpCallerQuestions(IDataverseUserClient user) : IDataverseU
 
         var parts = question.Split('?', 2);
         if (!parts[0].EndsWith(')'))
-            return true;
+            return HasArray(answer, "value");
+        var selected = parts[^1].Replace("$select=", string.Empty, StringComparison.Ordinal);
         return parts[0].StartsWith("EntityDefinitions(", StringComparison.Ordinal)
-            ? Text(answer, "OwnershipType") is not null
-            : HasId(answer, parts[^1].Replace("$select=", string.Empty, StringComparison.Ordinal));
+            ? Text(answer, "OwnershipType") is not null && (!selected.Split(',').Contains("Privileges") || HasArray(answer, "Privileges"))
+            : HasId(answer, selected);
     }
 
     private static string[] PrivilegesNamedIn(string question)
@@ -77,6 +79,8 @@ internal sealed class IpCallerQuestions(IDataverseUserClient user) : IDataverseU
     }
 
     private static bool HasId(JsonElement body, string name) => Guid.TryParse(Text(body, name), out var id) && id != Guid.Empty;
+
+    private static bool HasArray(JsonElement body, string name) => body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array;
 
     private static string? Text(JsonElement? body, string name) =>
         body is { ValueKind: JsonValueKind.Object } root && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
