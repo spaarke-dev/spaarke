@@ -52,6 +52,22 @@ public sealed class SystemAlertCodesTests
         OpenPlaces(code.Link ?? "").Should().BeEmpty();
     }
 
+    // FR-24, the daily renewal check. The texts are agreed, so a change of them is a decision.
+    [Fact]
+    public void TheDailyRenewalCheck_HasItsThreeCodes_WithoutSubjectOrLink()
+    {
+        SystemAlertCode[] codes = [SystemAlertCode.RulesRenewalCheckNotFinished, SystemAlertCode.RulesRenewalCheckLook, SystemAlertCode.RulesRenewalFindingsUnassigned];
+
+        codes.Select(code => (code.Name, code.Severity, code.Title)).Should().Equal(
+            ("rules:renewal-check-not-finished", SystemAlertSeverity.Critical, "The daily renewal check has not finished"),
+            ("rules:renewal-check-look", SystemAlertSeverity.Warning, "The daily renewal check needs a look"),
+            ("rules:renewal-findings-unassigned", SystemAlertSeverity.Warning, "Renewal findings have nobody assigned"));
+        codes.Should().OnlyContain(code => code.SubjectKind == AlertSubjectKind.None && code.Link == null);
+        codes[1].WhatToDo.Should().Be("Search the application log for the correlation id of this alert to see what the check found, and correct the cause. "
+            + "Close the alert when this is done; it does not close by itself.");
+        codes[2].WhatToDo.Should().Contain("\"" + Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings.RenewalFindingText.Title + "\"", "the text names the tasks as they are called");
+    }
+
     [Fact]
     public void For_SameJob_GivesTheSameKeyAndTheFixedRowId()
     {
@@ -86,7 +102,27 @@ public sealed class SystemAlertCodesTests
     public void Reasons_ShownCodes_HoldNoneThatBelongsToTheGeneralCode() =>
         SystemAlertReason.All.Select(reason => reason.Code).Where(BelongsToTheGeneralCode).Should().BeEmpty();
 
+    // The same rule for what the row of an alert shows: its code and its title.
+    [Fact]
+    public void AlertCodesAndTitles_HoldNoneThatBelongsToTheGeneralCode() =>
+        SystemAlertCode.All.SelectMany(code => new[] { code.Name, code.Title }).Where(BelongsToTheGeneralCode).Should().BeEmpty();
+
     [Theory]
+    [InlineData("rules:renewal-tasks-unsealed", true)]
+    [InlineData("Renewal rows with an identity mismatch", true)]
+    [InlineData("rules:renewal-rows-replaced", true)]
+    [InlineData("Records of the check were replaced", true)]
+    [InlineData("rules:renewal-tasks-changed", true)]
+    [InlineData("Renewal Tasks changed", true)]
+    [InlineData("A renewal Task was altered", true)]
+    [InlineData("rules:renewal-task-modified", true)]
+    [InlineData("Renewal replacement Tasks are not yet planned", false)]
+    [InlineData("The rows of the check are unchanged", false)]
+    [InlineData("AI tool runs have changed sharply", false)]
+    [InlineData("rules:renewal-check-not-finished", false)]
+    [InlineData("rules:renewal-findings-unassigned", false)]
+    [InlineData("rules:renewal-check-look", false)]
+    [InlineData("The daily renewal check needs a look", false)]
     [InlineData(RunRecorder.TamperedCode, true)]
     [InlineData(ExecutorCodes.SealRefused, true)]
     [InlineData(EvaluateActionJobHandler.EngineActionUntrustedCode, true)]
@@ -102,7 +138,12 @@ public sealed class SystemAlertCodesTests
 
     private static bool BelongsToTheGeneralCode(string code) =>
         code == ExecutorCodes.SealRefused
-        || new[] { "tampered", "untrusted", "seal", "identity", "mismatch" }.Any(word => code.Contains(word, StringComparison.OrdinalIgnoreCase));
+        || new[] { "tampered", "untrusted", "seal", "identity", "mismatch" }.Any(word => code.Contains(word, StringComparison.OrdinalIgnoreCase))
+        || HasWord(code, "replaced|altered|modified")
+        || (HasWord(code, "changed") && HasWord(code, "tasks?|records?|rows?"));
+
+    private static bool HasWord(string text, string words) =>
+        System.Text.RegularExpressions.Regex.IsMatch(text, $"(?<![a-z])({words})(?![a-z])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     [Fact]
     public void QueueAndReason_ValueOnTheList_GiveTheListedValue()

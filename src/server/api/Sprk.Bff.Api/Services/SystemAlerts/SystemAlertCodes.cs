@@ -120,6 +120,42 @@ public sealed class SystemAlertCode
         whatToDo: "Rules runs stopped and need a look. The server log has the reason, at the times shown. "
             + "Close the alert when this is done; it does not close by itself.");
 
+    // The daily renewal check (FR-24; spaarke-rules-engine-r1 task 405m). No subject and no link.
+
+    /// <summary><c>rules:renewal-check-not-finished</c>: the daily renewal check is late. Raised and resolved by the sweep, since a check that does not run cannot report itself.</summary>
+    public static readonly SystemAlertCode RulesRenewalCheckNotFinished = Define(
+        SystemAlertArea.Rules,
+        kind: "renewal-check-not-finished",
+        SystemAlertSeverity.Critical,
+        AlertSubjectKind.None,
+        title: "The daily renewal check has not finished",
+        whatToDo: "No complete check of all renewals ended in the last 26 hours. Make sure the check is switched on, and search the application log "
+            + "for its last run. The alert closes by itself after the next complete check.");
+
+    /// <summary>
+    /// <c>rules:renewal-check-look</c>: a complete pass of the check found something for an administrator. One general code; the log line with
+    /// its correlation id has the rest. It never has a number, and a person closes it.
+    /// </summary>
+    public static readonly SystemAlertCode RulesRenewalCheckLook = Define(
+        SystemAlertArea.Rules,
+        kind: "renewal-check-look",
+        SystemAlertSeverity.Warning,
+        AlertSubjectKind.None,
+        title: "The daily renewal check needs a look",
+        whatToDo: "Search the application log for the correlation id of this alert to see what the check found, and correct the cause. "
+            + "Close the alert when this is done; it does not close by itself.");
+
+    /// <summary><c>rules:renewal-findings-unassigned</c>: open Tasks of the renewal check that are assigned to nobody. One total, closed by a complete pass with none.</summary>
+    public static readonly SystemAlertCode RulesRenewalFindingsUnassigned = Define(
+        SystemAlertArea.Rules,
+        kind: "renewal-findings-unassigned",
+        SystemAlertSeverity.Warning,
+        AlertSubjectKind.None,
+        title: "Renewal findings have nobody assigned",
+        whatToDo: "Some renewal findings are assigned to nobody, so they are in nobody's Daily Briefing. In the list of events, open the view "
+            + "\"All Tasks Open\", add the column Assigned To, and find the tasks \"Check the renewals of this IP right\" with nobody in it. "
+            + "Assign them to someone who can open the right. The alert closes by itself when a complete check finds none.");
+
     // The codes of fired Azure alerts (FR-26): no subject and no link. AzureAlertReader says which alert rule has which code.
 
     public static readonly SystemAlertCode AzureAiFailureRate = Azure(

@@ -110,6 +110,7 @@ public sealed class RenewalCheckJob : IScheduledJob
                 findingAssigneesNone = state.Counts.FindingAssigneesNone,
                 findingAssigneesRefused = state.Counts.FindingAssigneesRefused,
                 findingAssigneesNotAnswered = state.Counts.FindingAssigneesNotAnswered,
+                findingTasksUnassigned = state.Counts.FindingTasksUnassigned,
             },
             sealsChecked = state.SealChecked,
             missingSealAlert = new

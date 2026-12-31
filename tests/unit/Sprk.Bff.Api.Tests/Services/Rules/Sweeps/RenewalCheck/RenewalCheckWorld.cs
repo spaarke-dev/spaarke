@@ -74,6 +74,9 @@ internal sealed class RenewalCheckWorld
 
     internal Exception? IdentityFault { get; set; }
 
+    /// <summary>Told of each read of a table.</summary>
+    internal Action<QueryExpression>? Seen { get; set; }
+
     /// <summary>Thrown by the read of a table with this name, from the given read on.</summary>
     internal (string Table, int FromRead, Exception Fault)? ReadFault { get; set; }
 
@@ -174,6 +177,7 @@ internal sealed class RenewalCheckWorld
     private EntityCollection Read(QueryExpression query)
     {
         Reads++;
+        Seen?.Invoke(query);
         if (ReadFault is { } fault && fault.Table == query.EntityName && Reads >= fault.FromRead)
             throw fault.Fault;
         if (query.EntityName == Column.Table && ReadFaultOf?.Invoke() is { } instead)

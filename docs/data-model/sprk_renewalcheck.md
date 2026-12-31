@@ -67,6 +67,7 @@ A right that could not be checked has the state `could_not_check` with the reaso
 - **The identity question** (`RenewalCheckIdentity`) is asked at the start of every tick. "Changed" stops the check and keeps one alert row for the current identity.
 - **The state of the pass** is written after each page, on the version that was read. A row that another writer changed meanwhile is not written over, and the tick ends.
 - **The alert states are on the run-state row**: the missing seals (`sprk_sealalert`, with the two counts, the periods due soon, the earliest due date and the Tasks with no known period) and the rows that were not the application's own (`sprk_countignored`, `sprk_countreplaced`; each new row names what it replaced). The numbers are those of the pass so far: they are complete when `sprk_passendedon` is set and `sprk_sealcheck` is Checked.
+- **System alerts.** After a complete pass in mode Raise, with `Rules:IpRenewals:Enabled`, the check raises `rules:renewal-check-look` when it found something for an administrator, and `rules:renewal-findings-unassigned` with `sprk_countfindingunassigned`. The job `system-alert-sweep` reads only `sprk_passstartedon`, `sprk_passendedon`, `sprk_firsttryon` and who wrote the row, for `rules:renewal-check-not-finished`. See the [monitoring guide](../guides/MONITORING-AND-ALERTING-GUIDE.md).
 - **Active and inactive rows are read alike.** The check never sets a row inactive.
 
 ## Fields
@@ -120,8 +121,6 @@ A right that could not be checked has the state `could_not_check` with the reaso
 | Finding Assignee | `sprk_findingassignee` | Id (text 36) | On a Finding Task row: the contact id the check assigned the Task to. An id, never a name. |
 | Finding Assignee Asked | `sprk_findingasked` | Id (text 36) | On a Finding Task row: the contact id the last answer is about. Empty when there is no answer, and it is then asked again. |
 | Quiet Until | `sprk_quietuntil` | Date only | On a Finding line row: the day a line that is quiet after a cancel comes back. |
-| Notices Due | `sprk_noticesdue` | Whole number from 0 | On a Finding Task row: how many notices were due (task 405m). A number. |
-| Notices Sent | `sprk_noticessent` | Whole number from 0 | On a Finding Task row: how many notices were sent (task 405m). A number. |
 
 These rows are written only in mode Raise with `Rules:IpRenewals:Enabled` on. The Task itself is an ordinary `sprk_event` Task about the right, with a fixed text; the kind of a finding is kept here and is not on the Task. The check writes the Task only when the id stored here, the Task's own mark (`sprk_closuregroup`), its creator and its right all agree.
 
@@ -141,6 +140,7 @@ These rows are written only in mode Raise with `Rules:IpRenewals:Enabled` on. Th
 |---|---|---|---|
 | Pass Started On | `sprk_passstartedon` | Date and time (UserLocal) | When the pass started. Run state and office counts; on a Slot row with no slot the pass that could not check the right last, on a Task finding the last pass that saw it. |
 | Pass Ended On | `sprk_passendedon` | Date and time (UserLocal) | When the pass was complete; empty while it is not. |
+| First Try On | `sprk_firsttryon` | Date and time (UserLocal) | When the first try since the last complete pass started; a pass that starts again keeps it. Empty when the last pass is complete. |
 | Right Position | `sprk_rightposition` | Id (text 36) | The id of the last row the walk over rights has done in this pass; empty at its beginning. |
 | Right Walk Done On | `sprk_rightwalkdoneon` | Date and time (UserLocal) | When the walk over rights was complete in this pass; empty while it is not. |
 | Task Position | `sprk_taskposition` | Id (text 36) | The id of the last row the walk over open engine Tasks has done in this pass; empty at its beginning. |
@@ -173,6 +173,7 @@ These rows are written only in mode Raise with `Rules:IpRenewals:Enabled` on. Th
 | Count Assignees None | `sprk_countassigneenone` | Whole number from 0 | In this pass: how many finding Tasks have nobody they could be assigned to. |
 | Count Assignees Refused | `sprk_countassigneerefused` | Whole number from 0 | In this pass: how many finding Tasks were not assigned after a definite answer about the person. |
 | Count Assignees Not Answered | `sprk_countassigneenotanswered` | Whole number from 0 | In this pass: for how many finding Tasks it could not be found out who they are assigned to; the next pass asks again. |
+| Count Finding Tasks Unassigned | `sprk_countfindingunassigned` | Whole number from 0 | In this pass: how many open finding Tasks are assigned to nobody. |
 | Missing Seal Earliest Due | `sprk_sealearliestdue` | Date only | The earliest due date among the periods whose Task has no seal. |
 | Seal Check | `sprk_sealcheck` | Choice (local) | Whether every seal the pass asked for could be checked. Not checked: the start of sealing could not be read. Not checked 100000000, Checked 100000001. |
 | Missing Seal Alert | `sprk_sealalert` | Choice (local) | Whether the alert about Tasks with no seal is open. Not raised 100000000, Raised 100000001. |
