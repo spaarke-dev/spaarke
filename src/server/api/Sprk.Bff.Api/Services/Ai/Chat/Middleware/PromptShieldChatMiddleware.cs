@@ -96,6 +96,13 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     internal static bool IsUnansweredTurn(ChatResponseUpdate update) =>
         update.AdditionalProperties?.ContainsKey(UnansweredTurnKey) == true;
 
+    /// <summary>Marks an update whose text the page shows as plain words.</summary>
+    private const string PlainWordsKey = "spaarke.turn.plain-words";
+
+    /// <summary>Whether the page shows the text of <paramref name="update"/> as plain words. The text itself is as written.</summary>
+    internal static bool IsPlainWords(ChatResponseUpdate update) =>
+        update.AdditionalProperties?.ContainsKey(PlainWordsKey) == true;
+
     private readonly ISprkChatAgent _inner;
     private readonly IServiceProvider _rootServices;
     private readonly SafetyPerimeterSignal _signal;
@@ -221,7 +228,9 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 _sessionId, turn.FileNames.Count + turn.LeftOutFiles.Count, turn.LeftOutFiles.Count);
 
             // Said here and not left to the model.
-            yield return TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone && !fitsOneScan ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
+            var note = TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone && !fitsOneScan ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
+            note.AdditionalProperties = new AdditionalPropertiesDictionary { [PlainWordsKey] = true };
+            yield return note;
         }
 
         // Pass every token through UNCHANGED (the middleware never mutates the inner stream).

@@ -36,7 +36,7 @@ import type { INextStepChip } from './OutcomeCard';
 import { SprkChatDocumentStatus } from './SprkChatDocumentStatus';
 import { PlanPreviewCard } from './PlanPreviewCard';
 import type { PlanStep } from './PlanPreviewCard';
-import { renderMarkdown as renderMarkdownHtml, SPRK_MARKDOWN_CSS } from '../../services/renderMarkdown';
+import { escapeMarkdown, renderMarkdown as renderMarkdownHtml, SPRK_MARKDOWN_CSS } from '../../services/renderMarkdown';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Markdown CSS injection (shared with SprkChatMessageRenderer, idempotent)
@@ -526,10 +526,16 @@ export const SprkChatMessage: React.FC<ISprkChatMessageExtendedProps> = ({
   // During streaming, render as plain text to avoid re-parsing on every token.
   const markdownHtml = React.useMemo(() => {
     if (isAssistant && !isStreaming && message.content && !(citations && citations.length > 0)) {
-      return renderMarkdownHtml(message.content);
+      // A plain-words lead is its own paragraph; the rest is markdown. The other renderings are plain text already.
+      const plain = message.metadata?.plainLength ?? 0;
+      return renderMarkdownHtml(
+        plain > 0
+          ? `${escapeMarkdown(message.content.slice(0, plain))}\n\n${message.content.slice(plain)}`
+          : message.content
+      );
     }
     return null;
-  }, [message.content, isAssistant, isStreaming, citations]);
+  }, [message.content, message.metadata?.plainLength, isAssistant, isStreaming, citations]);
 
   // ── Structured response rendering ──────────────────────────────────────────
 

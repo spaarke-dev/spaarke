@@ -83,8 +83,21 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
             .And.NotContain("xxx").And.NotContain("THE-END");
         JsonSerializer.Serialize(Fixture.Actions.Invocations.Concat(Fixture.Completions.Invocations)
             .SelectMany(i => i.Arguments).Where(a => a is string or BoundInputs)).Should().NotContain("xxx");
-        (await ReadSessionAsync(sessionId))!.Messages.Select(m => m.Content).Should().Equal(
-            "What does the file say?", SessionFileTextCheck.NotInFullNote("file.txt") + "\n\nAn answer.");
+        var lead = SessionFileTextCheck.NotInFullNote("file.txt") + "\n\n";
+        var stored = (await ReadSessionAsync(sessionId))!.Messages;
+        stored.Select(m => m.Content).Should().Equal("What does the file say?", lead + "An answer.");
+        stored.Select(m => m.PlainLength).Should().Equal(0, lead.Length);
+
+        // The note's token and the history say that the note is plain words; nothing else does.
+        _lastFrames.Where(f => f.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+                && data.TryGetProperty("plainWords", out _))
+            .Should().ContainSingle().Which.GetProperty("content").GetString().Should().Be(lead);
+        using var client = SignedInClient();
+        using var history = JsonDocument.Parse(await client.GetStringAsync($"/api/ai/chat/sessions/{sessionId}/history"));
+        var messages = history.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        messages[0].TryGetProperty("plainLength", out _).Should().BeFalse();
+        messages[1].GetProperty("plainLength").GetInt32().Should().Be(lead.Length);
+        messages[1].GetProperty("content").GetString().Should().Be(lead + "An answer.");
     }
 
     [Fact]
@@ -181,20 +194,29 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
             .GetSessionAsync(ChatMessageStreamingFixture.TenantId, sessionId);
     }
 
-    private async Task<List<string>> SendAsync(string sessionId, string message, string fileText)
+    private List<JsonElement> _lastFrames = [];
+
+    private HttpClient SignedInClient()
     {
-        using var client = Fixture.CreateClient();
+        var client = Fixture.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", "test-token");
         client.DefaultRequestHeaders.Add(StreamingFakeAuthHandler.CallerHeader, _caller);
+        return client;
+    }
+
+    private async Task<List<string>> SendAsync(string sessionId, string message, string fileText)
+    {
+        using var client = SignedInClient();
         using var response = await client.PostAsJsonAsync($"/api/ai/chat/sessions/{sessionId}/messages", new
         {
             message,
             attachments = new[] { new { filename = "file.txt", contentType = "text/plain", textContent = fileText } },
         });
         var body = await response.Content.ReadAsStringAsync();
-        return body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
-            .Select(frame => JsonDocument.Parse(frame["data: ".Length..]).RootElement.GetProperty("type").GetString()!)
+        _lastFrames = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+            .Select(frame => JsonDocument.Parse(frame["data: ".Length..]).RootElement.Clone())
             .ToList();
+        return _lastFrames.Select(f => f.GetProperty("type").GetString()!).ToList();
     }
 }
 
