@@ -22,7 +22,7 @@ public sealed class InMemoryEntityWorld
     {
         Entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression query, CancellationToken _) => Run(query));
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => Answered(query));
         Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ApplicationIdentity);
         Entities.Setup(e => e.GetColumnMetadataAsync("sprk_iprenewal", It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => IpFactSource.RenewalColumns.ToDictionary(c => c, c => new ColumnMetadata(c, null, null, SecuredRenewalColumns.Contains(c), null)));
@@ -58,6 +58,12 @@ public sealed class InMemoryEntityWorld
 
     /// <summary>Every query run, in order (table names only), so a test can see what was read.</summary>
     public List<string> Queried { get; } = [];
+
+    /// <summary>Every query run, as it was sent and with the ids of the rows it was answered with, in order.</summary>
+    public List<Question> Questions { get; } = [];
+
+    /// <summary>One query: its table, its columns, its page (0: it asked for none), every id a condition of it names, and the ids of the rows in the answer.</summary>
+    public sealed record Question(string Table, IReadOnlyList<string> Columns, int Page, IReadOnlyList<Guid> Named, IReadOnlyList<Guid> Rows);
 
     /// <summary>Every <c>systemuser</c> read by id (what the user is), in order. A user the world does not hold is Dataverse's not-found.</summary>
     public List<Guid> UsersRead { get; } = [];
@@ -110,6 +116,16 @@ public sealed class InMemoryEntityWorld
     /// <summary>A date column value (Dataverse returns a date-only column as a DateTime at midnight).</summary>
     public static DateTime Day(string iso) => DateTime.SpecifyKind(DateTime.Parse(iso, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
 
+    private EntityCollection Answered(QueryExpression query)
+    {
+        var answer = Run(query);
+        Questions.Add(new Question(query.EntityName, [.. query.ColumnSet.Columns], query.PageInfo?.PageNumber ?? 0, [.. IdsIn(query.Criteria)], [.. answer.Entities.Select(e => e.Id)]));
+        return AnswerFault is { } fault ? fault(query, answer)! : answer;
+    }
+
+    private static IEnumerable<Guid> IdsIn(FilterExpression filter) =>
+        filter.Conditions.SelectMany(c => c.Values.OfType<Guid>()).Concat(filter.Filters.SelectMany(IdsIn));
+
     private EntityCollection Run(QueryExpression query)
     {
         Queried.Add(query.EntityName);
@@ -128,6 +144,7 @@ public sealed class InMemoryEntityWorld
         {
             var size = Math.Min(PageSize, page.Count);
             result.MoreRecords = matches.Count > page.PageNumber * size;
+            result.PagingCookie = result.MoreRecords ? $"after page {page.PageNumber}" : null;
             matches = matches.Skip((page.PageNumber - 1) * size).Take(size).ToList();
         }
 
@@ -166,6 +183,9 @@ public sealed class InMemoryEntityWorld
 
     /// <summary>Runs before each query is answered: a test throws here what a read of that table would.</summary>
     public Action<QueryExpression>? QueryFault { get; set; }
+
+    /// <summary>Changes the answer to a query before it is given: a test breaks a page off here, or gives no answer (null).</summary>
+    public Func<QueryExpression, EntityCollection, EntityCollection?>? AnswerFault { get; set; }
 
     /// <summary>The row an inner link of <paramref name="row"/> leads to; <c>null</c>: none, so the row is not in the answer.</summary>
     private Entity? Linked(Entity row, LinkEntity link)
