@@ -46,7 +46,7 @@
     another version running beside the new one).
     When anything fails after the stop, the app STAYS STOPPED and the script says so; run the same command again after
     fixing the cause. There is no automatic recovery in this mode.
-    With -Environment production it does not ask for confirmation: the switch itself is the choice for downtime.
+    With -Environment production it asks for confirmation first, like every direct production deploy.
 
 .PARAMETER StopWaitSeconds
     With -StopFirst: seconds to wait after the app reads Stopped, so the old process has ended before files are replaced.
@@ -188,9 +188,13 @@ Write-Host "================================================================" -F
 Write-Host ""
 
 # Warn if deploying to production without slot deploy
-if ($Environment -eq "production" -and -not $UseSlotDeploy -and -not $StopFirst) {
+if ($Environment -eq "production" -and -not $UseSlotDeploy) {
     Write-Host "  WARNING: Production deployment without staging slot!" -ForegroundColor Red
-    Write-Host "  This will cause downtime. Use -UseSlotDeploy for zero-downtime." -ForegroundColor Red
+    if ($StopFirst) {
+        Write-Host "  -StopFirst: the app will be DOWN for the whole step." -ForegroundColor Red
+    } else {
+        Write-Host "  This will cause downtime. Use -UseSlotDeploy for zero-downtime." -ForegroundColor Red
+    }
     Write-Host ""
     $confirm = Read-Host "  Continue without slot deploy? (y/N)"
     if ($confirm -ne "y") {

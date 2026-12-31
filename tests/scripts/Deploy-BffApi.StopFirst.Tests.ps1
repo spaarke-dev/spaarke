@@ -49,6 +49,7 @@ function global:az {
         'appsettings list' { '[]' }
     }
 }
+function global:Read-Host { param($Prompt) Write-Host "ASK $Prompt"; if ($global:Fault -eq 'answer-no') { 'N' } else { 'y' } }
 function global:Start-Sleep { param([int]$Seconds) Write-Host "SLEEP $Seconds" }
 function global:Invoke-WebRequest {
     param($Uri, $Headers, $OutFile, [switch]$UseBasicParsing, $Method, $InFile, $ContentType)
@@ -92,10 +93,16 @@ Describe 'Deploy-BffApi -StopFirst' {
     It 'takes the wait from -StopWaitSeconds' {
         (Invoke-Deploy '-StopFirst -StopWaitSeconds 77').Output | Should -Match 'SLEEP 77'
     }
-    It 'does not ask in production, and names the downtime' {
+    It 'asks in production before it touches anything, and names the downtime' {
         $r = Invoke-Deploy '-StopFirst -Environment production -ResourceGroupName rg-x -AppServiceName app-x'
         $r.Code | Should -Be 0 -Because $r.Output
-        $r.Output | Should -Match 'DOWNTIME'
+        $r.Output | Should -Match '(?s)DOWN for the whole step.*ASK .*webapp stop'
+        $r.Output | Should -Not -Match '(?s)AZ\[.*ASK '
+    }
+    It 'changes nothing in production when the answer is no' {
+        $r = Invoke-Deploy '-StopFirst -Environment production -ResourceGroupName rg-x -AppServiceName app-x' 'answer-no'
+        $r.Output | Should -Match 'cancelled'
+        $r.Output | Should -Not -Match 'AZ\['
     }
 
     It 'refuses before it stops anything: <Why>' -ForEach @(
