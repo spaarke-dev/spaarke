@@ -240,14 +240,20 @@ public sealed class PromptShieldPartsTests
         service.Calls.Should().HaveCountLessThanOrEqualTo(PromptShieldService.MaxCallsAtOnce);
     }
 
-    [Fact]
-    public async Task Scan_OneCall_EndsAtTheConfiguredLimit()
+    [Theory]
+    [InlineData(false, 50, 1_000, true)] // typed message alone: the configured limit
+    [InlineData(true, 50, 300, false)] // with a document: longer than the configured limit
+    [InlineData(true, 50, 30_000, true)] // with a document: still a limit
+    [InlineData(true, 10_000, 2_500, false)] // a longer configured limit counts for documents too
+    public async Task Scan_OneCall_EndsAtItsLimit(bool withDocument, int configuredMs, int answerAfterMs, bool timesOut)
     {
-        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromSeconds(30) };
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(answerAfterMs) };
+        var request = new PromptShieldRequest("hello", withDocument ? ["name.txt\ntext"] : null);
 
-        var result = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("hello")).WaitAsync(TimeSpan.FromSeconds(20));
+        var result = await Shield(service, configuredMs).ScanAsync(request).WaitAsync(TimeSpan.FromSeconds(20));
 
-        result.FailedOpen.Should().BeTrue();
+        service.Calls.Should().ContainSingle();
+        result.FailedOpen.Should().Be(timesOut);
         result.InputNotAccepted.Should().BeFalse();
     }
 

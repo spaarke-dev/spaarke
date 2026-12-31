@@ -80,13 +80,19 @@ public sealed class PromptShieldService : IPromptShieldService
     internal static readonly TimeSpan LongScanTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
+    /// Least time limit of a scan that is one call and carries documents: such a call is often full, and the slowest full call
+    /// measured was 1.0 s.
+    /// </summary>
+    internal static readonly TimeSpan DocumentCallTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// The most calls that one scan makes. A scan of this size is 6% of what the service allows in 10 seconds (1,000 calls, S0).
     /// </summary>
     internal const int MaxCalls = 64;
 
     internal const int MaxCallsAtOnce = 8;
 
-    /// <summary>Hard deadline for a scan that is one call. See <see cref="DefaultTimeoutMs"/>.</summary>
+    /// <summary>Hard deadline for a scan of a typed message alone that is one call. See <see cref="DefaultTimeoutMs"/>.</summary>
     private readonly TimeSpan _callTimeout;
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
@@ -120,7 +126,7 @@ public sealed class PromptShieldService : IPromptShieldService
 
         var plan = PromptShieldCallPlan.Build(request);
         var calls = plan.Count > MaxCalls ? plan.Take(MaxCalls).ToList() : plan;
-        var limit = calls.Count == 1 ? _callTimeout : LongScanTimeout;
+        var limit = LimitFor(calls);
 
         var answers = await CallAllAsync(calls, limit, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -160,6 +166,16 @@ public sealed class PromptShieldService : IPromptShieldService
         }
 
         return NotCheckedInFull(answers, plan.Count, limit, docCount, chars, latencyMs);
+    }
+
+    private TimeSpan LimitFor(IReadOnlyList<PromptShieldCallPlan.Call> calls)
+    {
+        if (calls.Count > 1)
+        {
+            return LongScanTimeout;
+        }
+
+        return calls[0].Documents.Count > 0 && _callTimeout < DocumentCallTimeout ? DocumentCallTimeout : _callTimeout;
     }
 
     private void LogComplete(PromptShieldResult result, int docCount, int parts, long chars) =>
