@@ -452,6 +452,24 @@ internal class RenewalInputsReader
     }
 
     /// <summary>
+    /// The inputs of a check pass (task 405o) before it is planned: <paramref name="facts"/> as the pass read them, with the right's renewal rows, read for this call. The rows are read here, so the
+    /// job compares fingerprints and reads no renewal row itself. A read that faults is thrown.
+    /// </summary>
+    /// <param name="facts">The right's facts, as the pass read them.</param>
+    /// <param name="releaseContentHash">The content hash of the release the pass runs under.</param>
+    /// <param name="actionTypeCode">The Action's type code.</param>
+    /// <param name="actionBaseDate">The Action's base date.</param>
+    /// <param name="rightId">The Action's right.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    internal async Task<RenewalInputsRead> ReadWithFactsAsync(
+        Facts.FactSnapshot facts, string releaseContentHash, string actionTypeCode, LocalDate actionBaseDate, Guid rightId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return new RenewalInputsRead(
+            actionTypeCode, actionBaseDate, rightId, releaseContentHash, facts.Facts, await IpRenewalRowReader.ReadRightAsync(_entities, rightId, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
     /// What <paramref name="release"/> expects of every slot of the right now, for a caller that has no Action (task 405l): the planner of every other renewal plan
     /// (<see cref="ExpectedRenewal.For"/>), the right's facts, read for this call, and the fingerprint every other plan's inputs get. No Action recorded the date a
     /// period is counted from, so the fingerprint has no recorded date. Nothing is written, and the renewal switch is not asked.
