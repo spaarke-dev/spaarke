@@ -27,6 +27,7 @@ public sealed class SessionFileTextReaderGuardTests
     private static readonly string[] Others =
     [
         "Sprk.Bff.Api.Api.Ai.ChatDocumentEndpoints",
+        "Sprk.Bff.Api.Services.Ai.Sessions.SessionPersistenceService",
         Check,
     ];
 
