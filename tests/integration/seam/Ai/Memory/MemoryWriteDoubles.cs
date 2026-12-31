@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 
@@ -96,6 +97,11 @@ internal sealed class FixedRights(AccessRights? rights) : CallerRecordAccessProb
         Asked.Add((callerBearerToken, entitySet, recordId));
         return Task.FromResult(Rights);
     }
+
+    /// <summary>Knows one person: the object id and the systemuserid that belongs to it.</summary>
+    public static ISystemUserIdentityResolver Person(string objectId, string systemUserId) =>
+        Mock.Of<ISystemUserIdentityResolver>(i =>
+            i.ResolveSystemUserIdAsync(objectId, It.IsAny<CancellationToken>()) == Task.FromResult<Guid?>(Guid.Parse(systemUserId)));
 
     /// <summary>The request of a person whose token is "person".</summary>
     public static IHttpContextAccessor Request()

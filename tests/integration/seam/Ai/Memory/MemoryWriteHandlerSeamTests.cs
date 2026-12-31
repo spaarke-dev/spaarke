@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -7,6 +8,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Identity;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
@@ -22,7 +24,8 @@ namespace Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 public class MemoryWriteHandlerSeamTests
 {
     private const string Tenant = "tenant-memory-057";
-    private const string UserId = "9b0e6a1e-0000-4000-8000-000000000001"; // Dataverse systemuserid shape
+    private const string UserId = "9b0e6a1e-0000-4000-8000-000000000001"; // the Entra object id of the caller
+    private const string SystemUserId = "5d2c7f10-0000-4000-8000-000000000001";
 
     // =====================================================================================
     // Provenance envelope recorded at capture time + surfaced on read (criteria 5 + 6)
@@ -102,9 +105,34 @@ public class MemoryWriteHandlerSeamTests
             tool, CancellationToken.None);
         ok.Success.Should().BeTrue();
 
-        (await store.GetForUserAsync(UserId)).Should().ContainSingle().Which.Fact.Value.Should().Be("Bluebook");
+        (await store.GetForUserAsync(SystemUserId)).Should().ContainSingle().Which.Fact.Value.Should().Be("Bluebook");
+        (await store.GetForUserAsync(UserId)).Should().BeEmpty("nothing reads a person's facts by the object id");
         // Scope isolation: the user-scope fact never leaks into a record read.
-        (await store.GetForRecordAsync("matter", UserId)).Should().BeEmpty();
+        (await store.GetForRecordAsync("matter", SystemUserId)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UserScopeCapture_StoresNothing_WhenTheCallerIsNotResolved(bool noAnswer)
+    {
+        var store = new FakeMemoryItemStore();
+        var identities = new Mock<ISystemUserIdentityResolver>();
+        if (noAnswer)
+        {
+            identities.Setup(i => i.ResolveSystemUserIdAsync(UserId, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("no answer"));
+        }
+
+        var (handler, tool) = Build(store, identities: identities.Object);
+
+        var result = await handler.ExecuteChatAsync(
+            UserContext(Guid.NewGuid(), UserId, Args("user", "keyFact", "Preferred citation style", "Bluebook")),
+            tool, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(MemoryWriteHandler.UserNotResolvedDetail);
+        store.All.Should().BeEmpty();
     }
 
     [Fact]
@@ -358,11 +386,11 @@ public class MemoryWriteHandlerSeamTests
 
     private static (MemoryWriteHandler handler, AnalysisTool tool) Build(
         IMemoryItemStore store, ChatHostContext? host = null, FixedRights? rights = null, SavedTexts? texts = null,
-        bool sessionCannotBeRead = false)
+        bool sessionCannotBeRead = false, ISystemUserIdentityResolver? identities = null)
     {
         var handler = new MemoryWriteHandler(
             store, new HostedSessions(host, sessionCannotBeRead), rights ?? new FixedRights(AccessRights.Read | AccessRights.AppendTo),
-            FixedRights.Request(), (texts ?? SavedTexts.AllPass).Check, TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
+            FixedRights.Request(), identities ?? FixedRights.Person(UserId, SystemUserId), (texts ?? SavedTexts.AllPass).Check, TimeProvider.System, NullLogger<MemoryWriteHandler>.Instance);
         var tool = new AnalysisTool
         {
             Id = Guid.NewGuid(),

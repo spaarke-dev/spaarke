@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -59,8 +60,8 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// <c>HostContext</c>), never to one that the arguments name: arguments that name another record store nothing. Every
 /// write asks, as the person, for the right that a pin on that record needs
 /// (<see cref="PinnedMemoryEndpoints.PinMatterOperation"/>). <c>scope = user</c> keys to
-/// the authenticated principal's <see cref="ChatInvocationContext.UserId"/> (Dataverse
-/// <c>systemuserid</c>) — NEVER an LLM-supplied value. Persistence goes through the generalized
+/// the <c>systemuserid</c> of the authenticated principal (<see cref="ChatInvocationContext.UserId"/> is the Entra object id), the
+/// key under which these facts are recalled, listed and deleted — NEVER an LLM-supplied value. Persistence goes through the generalized
 /// <see cref="IMemoryItemStore"/> (store-before-render; upsert-by-(Type,Key)-per-subject supersession
 /// so a repeated capture for the same key UPDATES the fact rather than accumulating duplicates).
 /// In both scopes the text goes through <see cref="SavedTextCheck"/> first; only a passed text is stored.
@@ -142,10 +143,14 @@ public sealed class MemoryWriteHandler : IToolHandler
     internal const string RecordChangedDetail =
         "This conversation is about another record now, so nothing was stored.";
 
+    /// <summary>What is said when the person's own key could not be found, so that the fact would not be recalled.</summary>
+    internal const string UserNotResolvedDetail = "This could not be stored for you right now. Try again shortly.";
+
     private readonly IMemoryItemStore _memoryItemStore;
     private readonly ChatSessionManager _sessionManager;
     private readonly CallerRecordAccessProbe _accessProbe;
     private readonly IHttpContextAccessor _requests;
+    private readonly ISystemUserIdentityResolver _identities;
     private readonly SavedTextCheck _textCheck;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<MemoryWriteHandler> _logger;
@@ -155,6 +160,7 @@ public sealed class MemoryWriteHandler : IToolHandler
         ChatSessionManager sessionManager,
         CallerRecordAccessProbe accessProbe,
         IHttpContextAccessor requests,
+        ISystemUserIdentityResolver identities,
         SavedTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<MemoryWriteHandler> logger)
@@ -163,6 +169,7 @@ public sealed class MemoryWriteHandler : IToolHandler
         _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
         _accessProbe = accessProbe ?? throw new ArgumentNullException(nameof(accessProbe));
         _requests = requests ?? throw new ArgumentNullException(nameof(requests));
+        _identities = identities ?? throw new ArgumentNullException(nameof(identities));
         _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -340,15 +347,33 @@ public sealed class MemoryWriteHandler : IToolHandler
         }
         else
         {
-            // User scope: the subject is the authenticated principal — NEVER an LLM-supplied value (ADR-028 systemuserid).
-            userId = context.UserId;
-            if (string.IsNullOrWhiteSpace(userId))
+            // User scope: the subject is the authenticated principal — NEVER an LLM-supplied value.
+            if (string.IsNullOrWhiteSpace(context.UserId))
             {
                 return Fail(tool, startedAt,
                     "User-scope memory needs an authenticated user. Authenticate the session before capturing user memory. " +
                     "Nothing was captured.",
                     ToolErrorCodes.ValidationFailed);
             }
+
+            // Stored under the systemuserid, the key that recall, the list and the delete read (ADR-042).
+            Guid? systemUserId;
+            try
+            {
+                systemUserId = await _identities.ResolveSystemUserIdAsync(context.UserId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "MemoryWriteHandler ({Correlation}) could not resolve the caller", correlationLogId);
+                systemUserId = null;
+            }
+
+            if (systemUserId is not { } resolved || resolved == Guid.Empty)
+            {
+                return Fail(tool, startedAt, UserNotResolvedDetail, ToolErrorCodes.DependencyUnavailable);
+            }
+
+            userId = resolved.ToString("D");
         }
 
         var use = await _textCheck.CheckAsync(args.Key, args.Value, cancellationToken).ConfigureAwait(false);
