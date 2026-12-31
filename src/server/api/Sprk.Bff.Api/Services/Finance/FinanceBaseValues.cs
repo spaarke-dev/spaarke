@@ -108,7 +108,7 @@ public static class FinanceBaseValues
         (InvoiceReviewReadService.DecisionRecordEntity, InvoiceApproveRecord.ActionCodeColumn),
         (InvoiceReviewReadService.DecisionRecordEntity, InvoiceLineOrigin.RecordSteps),
         (InvoiceReviewReadService.DecisionRecordEntity, Signals.DecisionRecordWriter.CreatedByColumn),
-        (InvoiceReviewReadService.DecisionRecordEntity, Signals.WriterCreatedRecord.CreatedOnBehalfByColumn),
+        (InvoiceReviewReadService.DecisionRecordEntity, WriterCreatedRecord.CreatedOnBehalfByColumn),
         (EligibleApproverResolver.ApprovalEntity, EligibleApproverResolver.ApprovalInvoice),
         (InvoiceEntity, InvoiceTotalAmount),
         (InvoiceEntity, InvoiceApprovedTotal),

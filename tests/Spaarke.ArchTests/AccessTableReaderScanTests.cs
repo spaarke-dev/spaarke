@@ -189,6 +189,15 @@ public class AccessTableReaderScanTests
         Assert.True(stale.Count == 0, "Listed but no longer named (remove them): " + string.Join(", ", stale));
     }
 
+    [Fact(DisplayName = "#2253 K3 control (must fire): the scan reads the library Spaarke.Rules.Data, and a new table named there is not covered")]
+    public void ATableNamedInTheLibrary_IsSeen()
+    {
+        Assert.Contains(ScanServer(), hit => hit.Table == "systemuser" && RulesDataLibrary.IsSource(hit.File));
+
+        var planted = Assert.Single(Scan(RulesDataLibrary.Folder + "NewReader.cs", "private const string GrantTable = \"sprk_newaccesstable\";"));
+        Assert.False(IsCovered(planted.Table));
+    }
+
     [Fact(DisplayName = "#2253 K3: no table is both refused whole and listed as not access")]
     public void NoTable_IsBothRefusedAndListed()
     {
@@ -230,6 +239,7 @@ public class AccessTableReaderScanTests
             .SelectMany(d => Directory.EnumerateFiles(d, "*.cs", SearchOption.AllDirectories))
             .ToList();
         Assert.NotEmpty(files);
+        files.AddRange(RulesDataLibrary.SourceFiles());
         return files.SelectMany(f => Scan(SourceScan.Relative(f), File.ReadAllText(f))).ToList();
     }
 

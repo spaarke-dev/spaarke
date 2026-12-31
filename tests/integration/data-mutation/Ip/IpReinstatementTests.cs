@@ -182,7 +182,7 @@ public sealed partial class IpReinstatementTests
         return new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => harness.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             harness.Ownership.Object, coreAncestors, harness.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
@@ -1142,7 +1142,8 @@ public sealed partial class IpReinstatementTests
             .Callback<Guid, Guid, Guid?, IpCreatingTrigger, Guid, CancellationToken>((_, right, _, trigger, person, _) => raised.Add((right, trigger, person)))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
         return new IpCreatingActionRaiser(entities.Object, _probe.Object,
-            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _gateway.Object, NullLogger<IpCreatingActionRaiser>.Instance);
     }
 

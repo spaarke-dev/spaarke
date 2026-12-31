@@ -2900,7 +2900,7 @@ public partial class InvoiceSubmissionAfterStepsTests
             new Mock<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(MockBehavior.Strict).Object,
             new Mock<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(MockBehavior.Strict).Object,
             TimeProvider.System,
-            NullLogger<SignalWriter>.Instance);
+            NullLogger<SignalWriter>.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     [Fact(DisplayName = "049 F1-3 (real SignalWriter): an over-long sentence is caught at persist; a plan stored before the fix is refused by the real writer, recorded, and the record still happens")]
@@ -3004,7 +3004,7 @@ public partial class InvoiceSubmissionAfterStepsTests
             new Mock<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(MockBehavior.Strict).Object,
             new Mock<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(MockBehavior.Strict).Object,
             TimeProvider.System,
-            NullLogger<SignalWriter>.Instance);
+            NullLogger<SignalWriter>.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
     private static readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.EntityColumnProbe LineColumns = (_, _) =>
         Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(["sprk_project", "sprk_matter", "sprk_regardingworkassignment"], StringComparer.OrdinalIgnoreCase));

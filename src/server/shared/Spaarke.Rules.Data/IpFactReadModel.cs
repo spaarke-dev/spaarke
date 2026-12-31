@@ -4,19 +4,18 @@ using System.Text.Json.Nodes;
 using NodaTime;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation.Cycles;
-using Sprk.Bff.Api.Services.Ip.Renewals;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Rules.Data;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.13.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
-/// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
+/// (<c>IpFactSource</c>) and <c>GET /api/ip/rights/{id}/facts</c> (<c>IpFactEndpoints</c>).
 /// </summary>
 /// <remarks>
 /// <para><b>Pure.</b> No caller, no reader, no clock and no I/O: <see cref="Build"/> takes a <see cref="IpFactWorld"/> (the right, the rows
 /// it needs and the reference rows they name) and returns the document, so every contract rule is a plain unit test over fixtures. WHO may
-/// see the right, and which related rights the caller may see, is decided before the world is built (<see cref="IpFactSource"/>); a right
+/// see the right, and which related rights the caller may see, is decided before the world is built (<c>IpFactSource</c>); a right
 /// the caller cannot read never reaches this class, so no document with nulled facts exists.</para>
 /// <para><b>Contract style.</b> Codes are upper-case (<c>UTILITY_MODEL</c>, <c>IN_FORCE</c>, <c>PCT_NATIONAL_PHASE</c>); a filing-type, office,
 /// stage, closed-reason or link-type code is the reference row's own code, unchanged. GUIDs are bare lowercase (ADR-044); dates are
@@ -24,7 +23,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Rules fixed here.</b> <c>dates.earliestPriority</c> is the earliest date over the right's OUTGOING claimed priority and benefit
 /// links, null with no claim (never the filing date). <c>dates.nationalPhaseEntry</c> is null on every route except
 /// <c>PCT_NATIONAL_PHASE</c> and <c>REGIONAL_PCT_PHASE</c> and never falls back to the filing date (1.4.0). <c>status.closedReasonContinued</c>
-/// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
+/// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpOwnership.CurrentOwners"/>: a right's own rows of a
 /// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>), by <see cref="IpFactCodes.InstructionChain"/> (1.6.0, task 064c-1: the resolver W5 also uses; <c>belowFromPeriod</c> is what resolves before the from-period; <c>endedBy</c>, 1.13.0, is the parent or family level that ends the look-up). <c>renewalScope</c>
 /// (1.5.0, task 064h) resolves right, then family, then <c>ENGINE_MANAGED</c> (<c>DEFAULT</c>), by the helper W3 and W5 use; an unknown value is <c>OFF</c>.</para>
 /// <para><b>Filing dates (1.11.0, 1.12.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
@@ -40,11 +39,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Reinstatement (1.9.0).</b> <c>renewal.reinstatement</c> is the right's latest reinstatement and the skip limit of them all (<see cref="IpReinstatementReader"/>), left out when
 /// there is none; a right with one has a <c>renewal</c> object even when no row counts. One that is not trusted is left out and named in
 /// <c>unavailableFacts</c> (<see cref="ReinstatementPath"/>), and the rest of <c>renewal</c> stays. One that cannot be read now gives
-/// no document: <see cref="IpFactSource"/> fails the read.</para>
+/// no document: <c>IpFactSource</c> fails the read.</para>
 /// <para><b>Next renewal date.</b> For a person, <c>dates.nextRenewal</c> follows the right's renewal facts (<see cref="IpFactWorld.NextRenewalUnavailable"/>): it is then
 /// null and named in <c>unavailableFacts</c>, whether or not the right has a date, beside <c>renewal</c> when that is named.</para>
 /// <para><b><c>unavailableFacts</c></b> lists all of these, and is absent when it would be empty.</para>
-/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpPartyRules"/> (effective owners, reused) and the engine's
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpOwnership"/> (effective owners, reused) and the engine's
 /// <c>IpFactDocument</c> (the one reader, not changed); no producer of the document exists. (2) Extension: neither can build the document
 /// from the IP tables. (3) Cost of doing nothing: the rules engine has no facts to evaluate (contract 1.4.0, FR-21).</para>
 /// </remarks>
@@ -417,7 +416,7 @@ internal static class IpFactReadModel
 
     private static JsonArray Owners(IpFactWorld world, DateOnly asOf)
     {
-        var effective = IpPartyRules.CurrentOwners(world.FamilyOwnership, world.RightOwnership, asOf);
+        var effective = IpOwnership.CurrentOwners(world.FamilyOwnership, world.RightOwnership, asOf);
         return new JsonArray(effective.Select(e => (JsonNode)new JsonObject
         {
             ["ownershipId"] = Id(e.Row.Id),
@@ -720,9 +719,9 @@ internal sealed class IpFactWorld
     /// <summary>The lasting reinstatement (<see cref="IpReinstatementReader"/>) of the same rights.</summary>
     public required IReadOnlyDictionary<Guid, IpLastingReinstatement> Reinstatements { get; init; }
 
-    public IReadOnlyList<IpPartyRules.OwnershipRow> FamilyOwnership { get; init; } = [];
+    public IReadOnlyList<IpOwnership.OwnershipRow> FamilyOwnership { get; init; } = [];
 
-    public IReadOnlyList<IpPartyRules.OwnershipRow> RightOwnership { get; init; } = [];
+    public IReadOnlyList<IpOwnership.OwnershipRow> RightOwnership { get; init; } = [];
 
     /// <summary>Whether the wizard run that created the subject has not completed its links (task 037b run row).</summary>
     public bool LinksPending { get; init; }
@@ -1055,7 +1054,7 @@ internal static class IpFactCodes
     internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
 
     /// <summary>No outcome yet, or one of the six option values above that the schema holds (not Not paid). A row that holds any other value makes its right's renewal history
-    /// unreadable (<see cref="Renewals.IpRenewalHistory"/>).</summary>
+    /// unreadable (<see cref="IpRenewalHistory"/>).</summary>
     internal static bool IsKnownOutcome(long? v) => IsOpenOutcome(v) || IsRecordedOutcome(v) || v is OutcomeNotPayable or OutcomeCancelled;
 
     /// <summary>

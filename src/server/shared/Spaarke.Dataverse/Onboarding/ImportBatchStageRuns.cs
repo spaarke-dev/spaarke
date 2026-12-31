@@ -70,6 +70,17 @@ public sealed record ImportBatchOpenRun(
 public sealed record ImportBatchRuns(
     string? Code, int Count, IReadOnlyList<ImportBatchOpenRun> Open, IReadOnlyDictionary<string, ImportBatchLastStageRun> Latest)
 {
+    /// <summary>Whether the last extract, map or validate run is Failed. What stands on the batch is then older than the last try to replace it, so
+    /// no approval or load passes over it.</summary>
+    public bool EndsInAFailedRun =>
+        EndsFailed(ImportBatchStageRuns.ExtractStage) || EndsFailed(ImportBatchStageRuns.MapStage) || EndsFailed(ImportBatchStageRuns.ValidateStage);
+
+    /// <summary>Whether the last extract or map run is Failed. A match confirmation asks this one: a validation that found matches to confirm
+    /// ends as Failed itself, and one that was closed left no pairs.</summary>
+    public bool EndsInAFailedExtractOrMap => EndsFailed(ImportBatchStageRuns.ExtractStage) || EndsFailed(ImportBatchStageRuns.MapStage);
+
+    private bool EndsFailed(string stage) => Latest.TryGetValue(stage, out var last) && last.Status == ImportBatchStageRuns.StatusFailed;
+
     /// <summary>Whether the batch may get one more run: with more runs than <see cref="ImportBatchStageRuns.MaxRunsPerStage"/> no read of them is
     /// clear any more, and nothing could change that.</summary>
     public bool MayAddRun => Code is null && Count < ImportBatchStageRuns.MaxRunsPerStage;
@@ -150,6 +161,10 @@ public partial class ImportBatchStageRuns
 
     /// <summary>The stable code of a stage whose last run cannot be told from its run rows (ADR-019).</summary>
     public const string RunsUnclearCode = "ONBOARDING_STAGE_RUNS_UNCLEAR";
+
+    /// <summary>The last run of a stage that the call builds on is Failed (<see cref="ImportBatchRuns.EndsInAFailedRun"/>): that stage is started
+    /// again first.</summary>
+    public const string LastRunFailedCode = "ONBOARDING_LAST_STAGE_RUN_FAILED";
 
     /// <summary>The most runs that one read takes: of one stage (<see cref="ReadLatestAsync"/>), or of the whole batch
     /// (<see cref="ReadBatchRunsAsync"/>).</summary>

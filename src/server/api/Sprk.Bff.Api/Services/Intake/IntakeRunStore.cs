@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// (<see cref="IntakeRunClaim"/> in the stored state). The claim is taken by a write conditional on the row version the
 /// delivery read (<c>If-Match</c>, <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>), so of two
 /// deliveries that read the same version exactly one claims it; the other's write is refused by Dataverse. It is not
-/// <c>IIdempotencyService</c> (check-then-set, fails open, #984). The owner is one delivery (<see cref="ClaimOwner"/>: the
+/// <c>IIdempotencyService</c>, whose lock a write to the run cannot check. The owner is one delivery (<see cref="ClaimOwner"/>: the
 /// job id plus a per-delivery nonce), so two deliveries of the same message never share a fence. A claim last refreshed
 /// less than <see cref="ClaimLease"/> ago by another job is refused; a later delivery of the SAME job takes it over once it
 /// is <see cref="OwnerTakeoverAge"/> old (the invoice lock's rule, task 068 #1086: a duplicate send arrives within seconds, a
@@ -308,25 +308,37 @@ public class IntakeRunStore
     }
 
     /// <summary>
-    /// Task 041: the requests a person started from an email that have no current run and have not ended, oldest first. Such a request waits for
-    /// somebody to accept the email again, or to end it. One whose accept is still under way is among them; its creation time tells.
+    /// Tasks 041 and 044: the requests a person started from an email (Console) or from a stored document (Copilot) that have no current run and
+    /// have not ended, oldest first. Such a request waits for somebody to submit it again, or to end it. One whose submit is still under way is
+    /// among them; its creation time tells.
     /// </summary>
     public virtual async Task<IReadOnlyList<IntakeRequestWithoutRun>> ListAcceptedWithoutRunAsync(int max, CancellationToken ct)
+    {
+        var fromEmail = await ReadWithoutRunAsync(IntakeChannels.Console, mustNameAnEmail: true, ct).ConfigureAwait(false);
+        var fromDocument = await ReadWithoutRunAsync(IntakeChannels.Copilot, mustNameAnEmail: false, ct).ConfigureAwait(false);
+        return [.. fromEmail.Concat(fromDocument).OrderBy(r => r.CreatedOn).Take(max)];
+    }
+
+    private async Task<IEnumerable<IntakeRequestWithoutRun>> ReadWithoutRunAsync(int channel, bool mustNameAnEmail, CancellationToken ct)
     {
         var query = new QueryExpression(RequestEntity)
         {
             ColumnSet = new ColumnSet(IntakeRequestSubmitService.RequestCommunication, RequestIntakeStage, "statecode", RunCreatedOn),
             TopCount = MaxWithoutRunRead,
         };
-        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, IntakeChannels.Console);
-        query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, channel);
+        if (mustNameAnEmail)
+        {
+            query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        }
+
         query.Criteria.AddCondition(RequestCurrentRun, ConditionOperator.Null);
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
 
         var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
-        return [.. rows.Where(row => !HasEnded(row)).Take(max).Select(row => new IntakeRequestWithoutRun(
-            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication).Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))))];
+        return rows.Where(row => !HasEnded(row)).Select(row => new IntakeRequestWithoutRun(
+            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))));
     }
 
     /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>

@@ -1,6 +1,6 @@
 # ISS-034 (#2888), task iss034a: an operator route that finishes a stranded blocked Override or Return as recorded
 
-> **Changed by #4351 (2026-12-30).** A privilege, marker or identity question Dataverse did not answer is no longer a 403: it is **503 `ebilling.blocked.check_unavailable`** ("could not be checked, nothing was changed, try again"), before anything is read or written. The 403 codes remain for a real "no" and for a missing token. The write paths ask `EbillingOverridePrivilege.AnswerAsync`. This supersedes the 403-on-a-fault acceptance criterion of the task file and the rows below.
+> **Changed by #4351 (2026-12-30).** A privilege, marker or identity question Dataverse did not answer is no longer a 403: it is **503 `ebilling.blocked.check_unavailable`** ("could not be checked, this attempt changed nothing, try again"; #5004: the text does not claim that no earlier attempt saved a part), before this attempt writes anything. The 403 codes remain for a real "no" and for a missing token. The write paths ask `EbillingOverridePrivilege.AnswerAsync`. This supersedes the 403-on-a-fault acceptance criterion of the task file and the rows below.
 
 > **Task:** `tasks/iss034a-operator-finish-stranded-decision.poml` (FULL) · **Decision:** EB-D-244 (owner, option 1) · **Base:** `task/ebilling-iss034a` from 3ff10e65a4 (`origin/work/ebilling-r1`) · **Status:** built and tested; review round 1 fixed on `task/ebilling-iss034a-r1` (see "Review round 1" at the end). Code-review, adr-check and the adversarial pass are for the coordinator.
 

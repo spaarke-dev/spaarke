@@ -193,7 +193,7 @@ internal sealed partial class IpRenewalDecisionWriter
     internal static readonly string[] PersonCloseRowColumns = [.. RowColumns, CreatedOnColumn, IpRenewalDecisionRules.DecisionReasonColumn];
 
     /// <summary>The closed reason of a lapsed right (<c>sprk_ipclosedreason_ref.sprk_code</c>, seeded "Lapsed (fee not paid)").</summary>
-    internal const string LapsedClosedReasonCode = "LAPSED";
+    internal const string LapsedClosedReasonCode = IpRenewalCodes.LapsedClosedReasonCode;
 
     private const string ClosedReasonCodeColumn = "sprk_code";
     private const string ClosedReasonIdColumn = "sprk_ipclosedreason_refid";

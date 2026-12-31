@@ -88,22 +88,36 @@ internal static class DecisionCallerRights
     }
 
     /// <summary>
-    /// <see cref="DecisionExec.CallerHoldsAsync"/> for a caller known by its bearer token rather than its request (the billing services are
-    /// handed the token by their routes). Every "could not answer" is still a no here: the billing decisions have no answer yet that says
-    /// "not checked, nothing written" without their page reading it as "saved in part" (#5004, the billing part).
+    /// <see cref="DecisionExec.CallerHoldsOrUnknownAsync"/> for a caller known by its bearer token rather than its request (the billing
+    /// services are handed the token by their routes). True/false is Dataverse's answer (a denied record and one that does not exist are both
+    /// a no), or a no for a call without a token (decided here, before the probe, which would call it unknown). Null: not answered (a throttle,
+    /// a 5xx, a failed token exchange, a time-out, any fault), which <see cref="CheckAsync"/> refuses as
+    /// <see cref="DecisionCallerRefusal.Unavailable"/> (#5004). The caller's own cancellation is thrown.
     /// </summary>
-    internal static async Task<bool> CallerHoldsAsync(
+    internal static async Task<bool?> CallerHoldsAsync(
         CallerRecordAccessProbe probe, string? bearerToken, string entitySet, Guid id, string operation, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(bearerToken))
+            return false;
+
+        AccessRights? rights;
         try
         {
-            var rights = await probe.GetCallerRightsAsync(bearerToken, entitySet, id, ct).ConfigureAwait(false);
-            return OperationAccessPolicy.HasRequiredRights(rights, operation);
+            rights = await probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(bearerToken, entitySet, id, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return false;
+            rights = null;
         }
+
+        if (rights is not { } known)
+        {
+            // The probe's token exchange answers "failed" for a cancelled call too.
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+
+        return OperationAccessPolicy.HasRequiredRights(known, operation);
     }
 
     /// <summary>True/false: the caller holds / lacks <paramref name="operation"/> on the record. Null: the table's entity set

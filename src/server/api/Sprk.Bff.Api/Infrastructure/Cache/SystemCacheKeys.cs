@@ -54,7 +54,9 @@ public static class SystemCacheKeys
 
     /// <summary>
     /// Per-unit job claim (cross-instance mutual exclusion) — Service Bus handlers and scheduled jobs alike.
-    /// Site: <c>Services/Jobs/IdempotencyService.cs</c>. Raw key: <c>idempotency:lock:{eventId}</c>.
+    /// Sites: <c>Services/Jobs/IdempotencyService.cs</c>, <c>Services/Jobs/RedisProcessingLockStore.cs</c>. Raw Redis string:
+    /// <c>{Redis:InstanceName}idempotency:processing-lock:{eventId}</c>, taken with <c>SET NX PX</c>, never through the cache (#4300; earlier
+    /// builds wrote <c>idempotency:lock:{eventId}</c> as a cache hash, so the two do not see each other's locks).
     /// Justification: lock semantics must be tenant-agnostic so any worker can acquire/release.
     /// </summary>
     public const string IdempotencyLock = "idempotency-lock";

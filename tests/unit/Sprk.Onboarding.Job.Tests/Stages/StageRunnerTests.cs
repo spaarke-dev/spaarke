@@ -51,4 +51,26 @@ public class StageRunnerTests
         fixture.Tables.Asked.Should().Contain("sprk_batchstatus");
         fixture.Tables.Updates[0].Table.Should().Be(OnboardingTables.Runs);
     }
+
+    [Theory(DisplayName = "042: while the job's own user holds the rollback role, or that cannot be read, the run ends as Failed and no work is done")]
+    [InlineData("extract", false)]
+    [InlineData("profile", false)]
+    [InlineData("map", false)]
+    [InlineData("validate", false)]
+    [InlineData("extract", true)]
+    public async Task WithTheRollbackRole_NoStageWorks(string stage, bool isFault)
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.SetStatus(ImportBatchStatus.Staged);
+        fixture.Tables.RoleName = isFault ? fixture.Tables.RoleName : "SPAARKE onboarding rollback";
+        fixture.Tables.RolesFault = isFault ? new TimeoutException("slow") : null;
+        var run = fixture.Queue(stage);
+
+        (await fixture.JobAsync(stage, run)).Should().Be(JobExitCodes.Failure);
+
+        fixture.Run(run).Should().Be((Failed, "ONBOARDING_ROLLBACK_ROLE_HELD"));
+        fixture.Tables.Asked.Should().NotContain("sprk_batchstatus");
+        fixture.Tables.Updates.Should().OnlyContain(update => update.Table == OnboardingTables.Runs);
+        fixture.Staging.Writes.Should().BeEmpty();
+    }
 }

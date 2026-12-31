@@ -167,8 +167,10 @@ The handler interface is the non-generic `IJobHandler`
 ### 4. Receive-side idempotency (MUST)
 
 Take an **atomic** per-message marker before the side effect — Redis `SET NX`, or a conditional upsert on a
-natural key — and write a completion marker after it. `IIdempotencyService` as built is check-then-set and fails
-open when the cache is unavailable; it is not sufficient on its own until fixed (#984).
+natural key — and write a completion marker after it. Since #4300 / #984 the processing lock of `IIdempotencyService`
+is one atomic Redis take, and it never fails open: when Redis gives no answer it throws
+`ProcessingLockUnavailableException`, which a handler returns as a retryable failure. The completion marker is a plain
+cache entry whose read fails open, so check it again under the lock.
 
 ### 5. Duplicate detection
 

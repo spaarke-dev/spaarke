@@ -91,7 +91,7 @@ One row per **problem**, not per event. Organization-owned, like the two backgro
 | Reason code, correlation id | To find the log entry or run |
 | What to do | One or two fixed sentences, from the alert code |
 | Link | From a closed list of paths: a run, a job, a queue or a view. Never a matter, right, document, message or person |
-| Handled by, note | Filled in by the administrator. Under the note: "Don't enter client or matter names" |
+| Handled by, note | Filled in by the administrator. The label of the note says "don't enter client or matter names" |
 
 **Life of a row**
 

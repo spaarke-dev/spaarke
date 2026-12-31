@@ -53,7 +53,10 @@ public sealed class EngineChangingValuesAppOnlyReadGuardTests
         (typeof(RecordCreationService), nameof(RecordCreationService.WriterOnlyColumnsAsked), "which columns of a create the writer-only refusal is asked about"),
     ];
 
-    private static readonly Assembly[] Scanned = [typeof(EngineEventColumns).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
+    private static readonly Assembly[] Scanned = [typeof(EngineEventColumns).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value, RulesDataLibrary.Assembly];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), Scanned.SelectMany(a => a.GetTypes()));
 
     private static readonly Lazy<Naming[]> ServerNaming = new(() => FindNaming(Scanned.SelectMany(a => a.GetTypes()).Where(t => !t.IsNested)));
 

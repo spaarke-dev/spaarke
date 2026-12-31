@@ -179,11 +179,13 @@ public sealed partial class DecisionRecordWriterTests
         /// <param name="participantShares">Task 042b (D-169): the participant-share helper the writer calls after a gate create; null = a double over
         /// an empty world.</param>
         /// <param name="derivedRecordIds">Task 084h-5: the keyed entry points that create with a derived record id; null = the production default.</param>
+        /// <param name="restamp">#4948: the after-create step; null = one over an empty world, which writes nothing.</param>
         public Harness(
             RecordOwnerResolution? ownership = null,
             IRecordOwnershipResolver? realResolver = null,
             GateDecisionRecordSharing? participantShares = null,
-            IReadOnlySet<DecisionRecordWriter.KeyedEntry>? derivedRecordIds = null)
+            IReadOnlySet<DecisionRecordWriter.KeyedEntry>? derivedRecordIds = null,
+            CoreAncestorAfterWriteRestamp? restamp = null)
         {
             // Task 084h-5: as Dataverse creates. A create naming a primary id that is already stored is refused with the typed DuplicateRecord
             // fault and stores nothing; a create naming a free id stores the row under it and answers that id; a create naming none answers NewId.
@@ -274,7 +276,7 @@ public sealed partial class DecisionRecordWriterTests
                 },
                 NullLogger<CoreAncestorResolver>.Instance);
             Writer = new DecisionRecordWriter(client, realResolver ?? Ownership.Object, coreAncestors, Entities.Object, RecordTypes, new FakeTimeProvider(Now), Log,
-                participantShares ?? new GateSharingWorld().Sharing)
+                participantShares ?? new GateSharingWorld().Sharing, restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp)
             {
                 DerivedRecordIdEntries = derivedRecordIds ?? DecisionRecordWriter.DerivedRecordIdEntriesByDefault,
             };
@@ -1611,7 +1613,7 @@ public sealed partial class DecisionRecordWriterTests
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, StampColumnsResolver(h.Entities.Object), h.Entities.Object,
             new Tests.TestInfrastructure.RecordTypeCatalogStub((_, _) => throw new TimeoutException("catalog down")),
-            new FakeTimeProvider(Now), h.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(Now), h.Log, new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         (await writer.Invoking(w => w.WriteAsync(Request())).Should().ThrowAsync<DecisionRecordRefusedException>())
             .Which.Reason.Should().Be(DecisionRecordRefusalReason.FilingFailed);

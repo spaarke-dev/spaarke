@@ -158,7 +158,7 @@ public class IpRegardingTargetTests
 
         var core = new TaskActionCore(
             entities.Object, RightsOfTheFamily(), ownership, IdentityNormalizationFixtures.WithContact(null).Object,
-            RecordTypes().Object, Mock.Of<ILogger<TaskActionCore>>());
+            RecordTypes().Object, Mock.Of<ILogger<TaskActionCore>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         TaskActionCore.RegardingRefusalOf(RightTable, Right).Should().BeNull("sprk_event has a regarding column for the right");
 
