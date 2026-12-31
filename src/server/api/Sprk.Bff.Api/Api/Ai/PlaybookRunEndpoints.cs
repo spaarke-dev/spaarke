@@ -189,6 +189,8 @@ public static class PlaybookRunEndpoints
             {
                 PlaybookId = id,
                 DocumentIds = request.DocumentIds,
+                // #5051: the run-mode filter authorized these documents as the caller; the run loads the text a node reads.
+                LoadDocument = true,
                 UserContext = request.UserContext,
                 Parameters = request.Parameters,
                 // Owner round 16 item 3 (task 164): the run acts for the authenticated caller - the systemuserid the

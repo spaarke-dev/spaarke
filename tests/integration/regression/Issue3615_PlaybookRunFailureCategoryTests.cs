@@ -66,6 +66,8 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     [InlineData(NodeErrorCodes.DependencyFailed, PlaybookFailureCategories.Unknown)]
     [InlineData("playbook_node_failed", PlaybookFailureCategories.Unknown)]
     [InlineData("playbook_run_exception", PlaybookFailureCategories.Unknown)]
+    [InlineData(PlaybookFailureCategories.DocumentUnreadableCode, PlaybookFailureCategories.Input)]          // #5051
+    [InlineData(PlaybookFailureCategories.DocumentReadFailedCode, PlaybookFailureCategories.Unknown)]
     [InlineData("legacy_run_error", PlaybookFailureCategories.Unknown)]
     [InlineData(PlaybookRunReasonCodes.Failed, PlaybookFailureCategories.Unknown)]
     [InlineData("SOME_FUTURE_CODE", PlaybookFailureCategories.Unknown)]

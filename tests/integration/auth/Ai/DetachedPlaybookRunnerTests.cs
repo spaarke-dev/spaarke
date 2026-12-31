@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Tests.Api.Ai;
@@ -120,6 +121,7 @@ public sealed class DetachedPlaybookRunnerTests
     {
         await using var world = await PlaybookRunWorld.StartAsync();
         var (playbookId, documentId) = world.AllowedRun();
+        world.Host.NodesOf(playbookId, ExecutorType.AiCompletion);  // #5051: only a playbook that reads no document takes several
         var documents = new[] { documentId, world.Host.ReadableDocument() };
         var http = world.CallerContext();
         var runsBeforeCreate = -1;

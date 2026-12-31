@@ -1,4 +1,5 @@
 using System.Reflection;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Xunit;
@@ -39,6 +40,21 @@ public class PlaybookRunAnalysisIdGuardTests
         var setters = Callers(BffTypes.Value, typeof(PlaybookRunRequest), Setter).Distinct().ToArray();
 
         Assert.Equal(new[] { (typeof(DetachedPlaybookRunner), "StartReservedAsync") }, setters);
+    }
+
+    /// <summary>
+    /// #5051: <see cref="PlaybookRunRequest.LoadDocument"/> makes the engine read the run's document app-only, so only an entry whose
+    /// document ids passed the run authorization as the caller may set it. A new setter must run that authorization first, then be added.
+    /// </summary>
+    [Fact(DisplayName = "5051 security: only the two entries that authorized the run's documents as the caller set PlaybookRunRequest.LoadDocument")]
+    public void OnlyTheAuthorizedEntriesAskTheRunToLoadItsDocument()
+    {
+        var setters = Callers(BffTypes.Value, typeof(PlaybookRunRequest), "set_" + nameof(PlaybookRunRequest.LoadDocument))
+            .Distinct()
+            .OrderBy(s => s.Type.Name, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.Equal(new[] { (typeof(DetachedPlaybookRunner), "StartReservedAsync"), (typeof(PlaybookRunEndpoints), "ExecutePlaybook") }, setters);
     }
 
     [Fact(DisplayName = "037a security: only DetachedPlaybookRunner.RunDetachedAsync links a run record store to an analysis")]

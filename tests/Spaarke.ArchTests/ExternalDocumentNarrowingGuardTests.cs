@@ -915,9 +915,11 @@ public class ExternalDocumentNarrowingGuardTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> AiContentDownloadsDecidedElsewhere = new Dictionary<string, string>
     {
-        ["Sprk.Bff.Api.Services.Ai.AnalysisDocumentLoader::ExtractDocumentTextAsync"] =
+        ["Sprk.Bff.Api.Services.Ai.AnalysisDocumentLoader::ReadDocumentTextAsync"] =
             "Analysis execute: the route's AnalysisAuthorizationFilter (DocumentAccess) decided every body document through " +
-            "IAiAuthorizationService.AuthorizeAsync, which narrows, before the loader runs.",
+            "IAiAuthorizationService.AuthorizeAsync, which narrows, before the loader runs. Playbook run (#5051, LoadDocument): the " +
+            "run authorization (PlaybookAuthorizationFilter.DecideRunAsync) decided every run document through " +
+            "InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync before the run started.",
         ["Sprk.Bff.Api.Services.Ai.Chat.DocumentContextService::ExtractDocumentTextAsync"] =
             "Chat document context: AiAuthorizationFilter decided the session's documents (DocumentId, AdditionalDocumentIds, " +
             "an sprk_document host, the compose active document) through IAiAuthorizationService.AuthorizeAsync, which narrows.",
