@@ -28,6 +28,7 @@
 | DEF-70 | Stamp reconciliation job: a table that is not installed is skipped, every other fault stays a failure | IP module with uac-r2 | #4969 |
 | DEF-71 | After a conflict on a sent write the stored record decides the answer: stage change, filing type administration. Done, PR #5100 | IP module | #4980 |
 | DEF-73 | A reinstatement found stored runs the steps after its commit. **Before the reinstatement route is switched on anywhere** | IP module | #5101 |
+| DEF-74 | Key-fields: an unknown option sent with a parent, filing type or family change is 400, as when it is sent alone | IP module | #5112 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -955,3 +956,7 @@ It should be a fault (503), not "not found"; nothing is written in either case. 
 ## DEF-73 (#5101): a reinstatement found stored runs the steps after its commit
 
 Both ways in: the check before the write (a repeated request) and the one after a refused transaction. Pattern: `DecisionRecordWriter.CommitIpCloseAsync` since #4980. A transaction without an answer may stay 500 `ip_save_not_confirmed`.
+
+## DEF-74 (#5112): an unknown option in the application transaction
+
+Required: a value Dataverse does not accept is 400 on both ways of the key-fields change, with nothing changed; a fault that is not about the value stays 500. Existing behaviour, found with the priority claim column.
