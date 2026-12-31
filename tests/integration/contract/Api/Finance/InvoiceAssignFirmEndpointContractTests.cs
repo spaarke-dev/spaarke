@@ -274,12 +274,27 @@ public sealed class InvoiceAssignFirmEndpointContractTests
         await using var host = await Host.StartAsync();
         host.GrantInvoiceWrite();
         host.GrantFirm(AccessRights.Read | AccessRights.AppendTo);
-        host.Probe.CallerSystemUserId = null;
+        host.Probe.CallerSystemUserId = null; // the test filter lets the call pass; the real one may answer first (#5067)
 
         var response = await host.SendAsync(new { firmId = Firm });
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ReasonCode(response)).Should().Be(AssignFirmCodes.DeciderUnresolved, "a 403 carries its code as reasonCode (ProblemDetailsHelper.Forbidden, as approve)");
+        host.World.Entities.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#5028: a set firm whose 'who is the caller' question Dataverse did not answer is 503 try again, and nothing is read")]
+    public async Task DeciderNotAnswered_Is503()
+    {
+        await using var host = await Host.StartAsync();
+        host.GrantInvoiceWrite();
+        host.GrantFirm(AccessRights.Read | AccessRights.AppendTo);
+        host.Probe.IdentityNotAnswered = true;
+
+        var response = await host.SendAsync(new { firmId = Firm });
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(AssignFirmCodes.CheckUnavailable);
         host.World.Entities.Invocations.Should().BeEmpty();
     }
 
