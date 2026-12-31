@@ -14,7 +14,7 @@ Deploy history and go: `deploy-dev-019.md`. The create tools first reached DEV w
 | Matter and project from Cowork with a file, matter from Chat with text | PASS | Records below |
 | Three file-limit refusals, nothing staged | PASS | Build 108, 2026-12-28 21:50-22:02Z: 6 files, .zip (`record.file_type_not_allowed`), 12 MB (`record.files_too_large`); no draft opened |
 | Spike (d), about 30 MB | PASS, slow | 5 files, 30,931,570 bytes, 41.3 MB on the wire: accepted; commit 33.3 s and 29.5 s (owner accepted, `decisions.md`) |
-| Spike (d), over the route limit | OPEN | Not tried live. No 413 in telemetry in the 10 days to 2026-12-30 |
+| Spike (d), over the route limit | PASS | Build 118, below |
 | Pre-fill time and query | DONE | `prefill-baseline.md` section 11 |
 | Routing | PASS | `routing-eval-final.md`: create 8/8 in both runs, controls 0/12. No skill needed (`decisions.md`) |
 | Existing windows still open | PARTLY | Decisions list seen (#4883). Briefing, search results, playbook run and email were embedded in the build but not looked at |
@@ -40,8 +40,17 @@ Deploy history and go: `deploy-dev-019.md`. The create tools first reached DEV w
 | PRJ-000059 (5 files, 30 MB) | `ed604f27-b22d-4644-b785-375e3e9c6d2b` |
 | PRJ-000060 | `3a9587c9-c8b4-4491-b630-a07bccb0214c` |
 
-## Left to do, once the build with PR 5025 is live
+## Build 118 (`8620de2d16`, with PR 5025 and PR 5029), 2026-12-31 00:00-00:20Z
 
-1. One create of 5 files, about 50 MB together (67 MB encoded): record what Cowork shows and the 413 row.
-2. One normal 30 MB create: still works with the limit in place. Cancel the draft.
-3. Read `resources/list`; open the briefing, search results, playbook run and email windows once.
+Release coordinator: live 2026-12-30 23:24:00Z, its watch ended 23:54Z and passed. All in Copilot, owner's account, made-up files, every draft cancelled ("The create was cancelled. Nothing was created."). No new record.
+
+| Check | Result | Evidence |
+|---|---|---|
+| 5 files, 30,931,570 bytes, limit in place | PASS | `spaarke_create_record` ok, request 4.4 s; pre-fill done 20 s after the draft; form opened with 5 files |
+| 5 files, 49,986,870 bytes | PASS | One `requests` row, 413 in 32 ms at 00:06:36Z, no tool line. What Cowork shows: `host-file-spikes.md` (d) |
+| Three create windows at once, one 38 KB file each | PASS | Three creates 1.2-1.3 s, pre-fill 22-23 s, AI values in all three forms. About 45 calls in the minute, so no 429: the failure in #4961 was NOT provoked |
+| Briefing, search results, email window | PASS | Opened in Chat. Copilot answered the first search from its own files and drew its own Outlook card for the first email; the Spaarke window came when the connector was named. The email tool takes a matter only, not a project |
+| Playbook run window | OPEN | First try: Copilot reported "a parameter-validation error"; no `spaarke_run_playbook` call reached the server |
+| `resources/list` | NOT READ | Needs a caller's token. Each window opened instead, so the host reads the resources |
+
+Browser note: in a background tab the form's Next button did not react; with the tab in front it did (a pane effect, not the form).

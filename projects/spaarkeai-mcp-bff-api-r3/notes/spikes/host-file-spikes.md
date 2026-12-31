@@ -182,6 +182,7 @@ Only the outer iframe could be read; frames nested inside it are cross-origin. W
   - **FAIL:** no row reaches App Insights. Something upstream refused, so record the status Cowork shows.
   - **Escalate** only if the upstream refusal happens at a size ≤ step 1.
 - **Sampling caveat:** App Insights samples 25–33 % of rows (runbook Verification 2). Repeat a step if its row is missing; the Cowork result is the primary evidence.
+- **RESULT 2026-12-31 (DEV build 118), step 3:** 5 files, 49,986,870 bytes. Our server answered 413 in 32 ms (one `requests` row, no tool line). Cowork shows the step as "Using Spaarke MCP, Failed" and the model reads it as a **502**: "The 502 looks like a size problem: the payload is about 50MB against a 30MB limit." It then offered to send the first three files under a new key (declined). Final answer: "All five files at once: Spaarke takes up to five files, but each must be under 10 MB and together they can't go over 30 MB. [...] When I sent all five, the Spaarke service failed with a server error. The size limit is the likely cause." Nothing was staged. So the host hides the 413 status, but the limits in the tool description give the user the right reason.
 - **Chat:** not run for (d). Chat has no file channel (spike a), so a large Chat request cannot occur.
 
 ## Related risks seen (not spike answers; for the main session)
