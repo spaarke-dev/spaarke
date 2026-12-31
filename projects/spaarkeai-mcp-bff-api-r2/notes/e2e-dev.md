@@ -62,3 +62,6 @@ Dev candidate 77 (95f9c76302) carries consolidation-r1's #4074 (typed run argume
 - **Widget:** the run widget showed `summarize-document-for-chat@v1` Completed, the result text, "Open in Spaarke" and the source document. Copilot's answer: completed, 1 step completed, 0 failed, 0 skipped.
 - **Starter path unchanged by #4086** (the caller is the starter). The #4074 400 for wrong arguments was not tried live: it needs a JPS playbook whose Start node declares arguments, and this check did not look for one; the contract tests in #4074 cover it.
 - **Observation:** the matter holds two copies of the WP3 file; Copilot picked the newer one and said so. The document's text is not an NDA (test data); not a Spaarke fault.
+
+## Build 117 (1e85f4a259), 2026-12-30: check of #5015
+Copilot Chat, the owner's account. Portfolio: answers. Matter finance on MCP-R2-049-TEST: answers, no alerts. Email card: opens with subject, body and matter; Send disabled without a recipient. Nothing was sent, so the "filed" and "not fully saved" messages were not seen live (tests cover both).

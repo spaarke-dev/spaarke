@@ -331,3 +331,17 @@ Asked by consolidation-r1 (design `task-063-design.md` at 0c7beb6eb4, §6 Q-M1..
 - **Whole exceptions in shared code (#5014)** are filed, not fixed here: the code is shared with REST routes, and dropping the stack trace is a choice for one helper across all of them.
 - **User guide:** `docs/guides/SPAARKE-COPILOT-ASK-USER-GUIDE.md` is new. The old Copilot guide is retired, and D-041 left its routing advice to this task.
 - **Test diet:** 3 methods deleted, 3 files moved, 12 ambiguous ones kept.
+
+## D-5051-run-document — a run loads the text of the document its playbook reads (owner "Yes fix it first", 2026-12-30)
+
+- **Defect:** the Copilot start and `POST /api/ai/playbooks/{id}/execute` passed document ids and no text, so every playbook with an AI analysis node failed ("requires document context"). #3614 was filed as the cause of such a failure; it is a second, separate fault in that playbook's data.
+- **Decision:** `PlaybookRunRequest.LoadDocument`, set only by those two entries after the run authorization. The engine then loads the document once, through the existing `AnalysisDocumentLoader`, after the run is accepted.
+  - Alternative rejected: load it in the start. Extraction of a large file can outlast the 5 s accept budget and the 30 s tool limit.
+  - Only when a node reads the document (`PlaybookDocumentNeed`): an AI completion node refuses a run that has one, so loading always would break the playbooks that work today.
+- **Several documents:** a run has one document, so a playbook that reads it refuses several with `playbook.single-document-required` (400), after the record checks. Those runs always failed before. Playbooks that read no document still take up to 20.
+- **Unreadable document:** a document with no usable text (no file, unsupported type, image, empty) fails the run as `input`. A failed storage read or extraction fails it as `unknown` (`playbook_document_read_failed`): the extractor reports an outage and a damaged file alike, so neither "retry" nor "fix the document" would be certain. The loader's "could not be read" sentence is never analysed as the document on this path. The Console's analysis paths still do that (#5064).
+- **Cancel:** a run its starter stops while the text is read ends cancelled, not failed.
+- **Who may set `LoadDocument`:** the two entries above only; enforced by `PlaybookRunAnalysisIdGuardTests.OnlyTheAuthorizedEntriesAskTheRunToLoadItsDocument`.
+- **Known limit:** the need rule ignores branches. A playbook that holds both an AI analysis and an AI completion node gets the document, and the AI completion node then refuses it. The one such playbook on dev ("Real Estate Lease Agreement Review", read 2026-12-30) is an unfinished draft: no actions, no edges, no run records.
+- **ADR-039:** Path C (comply). A defect fix on the frozen engine: no node type, executor, graph, control flow or routing; the text comes from the loader the Analysis path already uses.
+- **Access:** the file is read app-only after the caller's own rights on the document were checked in the same request, and after the loader's container check (uac-r2 task 171), as on the Analysis path.

@@ -301,6 +301,19 @@ public class WriterOnlyTablesWritersGuardTests
         Assert.True(found.Count == 0, "sprk_docketreminder is writer-only (RecordTableRule.CreatedOnlyByItsWriter): " + string.Join(", ", found));
     }
 
+    [Fact(DisplayName = "405l (must not fire): the renewal check's store never depends on a generic create or update path, and the table it writes is writer-only")]
+    public void TheRenewalCheckStore_NeverDependsOnAGenericPath_AndWritesTheWriterOnlyTable()
+    {
+        const string table = Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckColumns.Table;
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate(table));
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete(table));
+        Assert.True(RecordTableRules.Find(table)!.GenericCreateRefused);
+
+        var found = WritersThatDependOnAny(typeof(RecordCreationService).Assembly,
+            [typeof(Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckStore).FullName!], [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0, "sprk_renewalcheck is writer-only (RecordTableRule.CreatedOnlyByItsWriter): " + string.Join(", ", found));
+    }
+
     /// <summary>The one writer of <c>sprk_notificationoutbox</c>, which is writer-only (see #4168): it creates and dismisses rows through
     /// <c>IGenericEntityService</c>, the app-only connection, which asks no generic refusal.</summary>
     internal static readonly string[] NotificationOutboxWriters = ["Sprk.Bff.Api.Services.Notifications.OutboxService"];

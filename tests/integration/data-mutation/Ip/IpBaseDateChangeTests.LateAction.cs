@@ -8,6 +8,7 @@ using Moq;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -62,7 +63,7 @@ public sealed partial class IpBaseDateChangeTests
         _jobs.Stored.Should().HaveCount(2);
         _log.Lines.Should().ContainSingle(l => l.Message.Contains("ip_date_copy.late_action_moved", StringComparison.Ordinal))
             .Which.Level.Should().Be(LogLevel.Information);
-        _log.Lines.Should().NotContain(l => l.Message.Contains("2026", StringComparison.Ordinal), "ids and codes only");
+        _log.Lines.Should().NotContain(l => NamesYear(l.Message, "2026"), "ids and codes only");
     }
 
     [Fact]
@@ -106,7 +107,7 @@ public sealed partial class IpBaseDateChangeTests
         _transactionsSent.Should().Be(1, "nothing is moved");
         _writes.Should().ContainSingle();
         _jobs.Stored.Should().ContainSingle("the right's own change request");
-        _log.Lines.Should().NotContain(l => l.Message.Contains("2026", StringComparison.Ordinal), "ids and codes only");
+        _log.Lines.Should().NotContain(l => NamesYear(l.Message, "2026"), "ids and codes only");
     }
 
     /// <summary>The first date of a right replaced none, so the Actions are not read once more.</summary>
@@ -170,7 +171,7 @@ public sealed partial class IpBaseDateChangeTests
         _actionRows.Values.Should().OnlyContain(a => (DateTime)a["sprk_basedate"] == StoredActionDate);
         _jobs.Stored.Should().ContainSingle("the right's own change request");
         Warnings($"Code: ip_date_copy.{reason} ").Should().ContainSingle().Which.Should().Contain(RightId.ToString("D"));
-        _log.Lines.Should().NotContain(l => l.Message.Contains("2026", StringComparison.Ordinal), "ids and codes only");
+        _log.Lines.Should().NotContain(l => NamesYear(l.Message, "2026"), "ids and codes only");
     }
 
     // ── The copy to a validation in the request ─────────────────────────────────────────────────────────────────────────

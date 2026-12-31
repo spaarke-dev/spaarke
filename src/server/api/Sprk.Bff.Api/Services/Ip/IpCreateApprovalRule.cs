@@ -12,8 +12,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// </summary>
 /// <remarks>
 /// <para><b>AppendTo.</b> The approver, stamped or named, is asked AS THE CALLER (<see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/>),
-/// the caller's own user row included. Refused is the create's uniform not-found, as for any record the row names; a question that faults, and
-/// a create with no acting user, are 500 <see cref="IpErrorCodes.CheckFailed"/>. The server log has the reason (<see cref="PreWriteRefusal.LogCode"/>).</para>
+/// the caller's own user row included. Refused is the create's uniform not-found, as for any record the row names; a question that gets no answer
+/// (<see cref="IpCallerQuestions"/>) or faults, and a create with no acting user, are 500 <see cref="IpErrorCodes.CheckFailed"/>. The server log has
+/// the reason (<see cref="PreWriteRefusal.LogCode"/>).</para>
 /// <para><b>What it adds.</b> Only the column the create left out: an approver or a date the create names is written as sent.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="IpStageChange"/> stamps a move, <see cref="IpBaseDateRule.CreateRule"/>
 /// is the other create-only rule. Extension: neither can hold it, since the stage change reads a stored right and the base-date rule is
@@ -73,11 +74,16 @@ internal static class IpCreateApprovalRule
         var approver = approval.ContactId is { } contact
             ? new DataverseWriteItemMapper.MappedLookup(IpStageChange.ContactApproverColumn, "contact", "contacts", contact)
             : UserLookup(approval.UserId!.Value);
+        var asked = new IpCallerQuestions(row.Caller);
         try
         {
-            var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(row.Caller, actingUser, [approver], ct).ConfigureAwait(false);
+            var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(asked, actingUser, [approver], ct).ConfigureAwait(false);
             if (appendTo.Denied is not null)
-                return PreWriteResult.Refuse(PreWriteRefusal.NotFound() with { LogCode = AppendToRefusedCode });
+            {
+                return asked.OneWasNotAnswered
+                    ? CheckFailed(AppendToFaultedCode)
+                    : PreWriteResult.Refuse(PreWriteRefusal.NotFound() with { LogCode = AppendToRefusedCode });
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

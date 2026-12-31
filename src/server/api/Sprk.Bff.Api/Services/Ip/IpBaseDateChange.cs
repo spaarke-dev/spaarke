@@ -711,7 +711,7 @@ internal static class IpBaseDateChange
         {
             try
             {
-                var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+                var me = await CallerWriteAuthorization.WhoAmIAsync(new IpCallerQuestions(user), ct).ConfigureAwait(false);
                 actingUser = me.Failure is null ? me.SystemUserId : Guid.Empty;
                 answers = await access.Probe.GetCallerRightsForRecordsOrUnknownAsync(access.CallerBearerToken, [("sprk_iprights", id)], ct)
                     .ConfigureAwait(false);

@@ -104,6 +104,19 @@ public sealed class Issue3239_MatchAllOtherSearchServicesTests
         EmbeddingWasNeverRequested();
     }
 
+    /// <summary>#5043: a limited match-all over one file returns the start of the file.</summary>
+    [Theory]
+    [InlineData("*", true, "chunkIndex asc")]
+    [InlineData("*", false, null)]
+    [InlineData("indemnification clause", true, null)] // The index refuses an order together with semantic ranking.
+    public async Task RagSearch_OrderByChunkIndex_AppliesToAMatchAllOnly(string query, bool orderByChunkIndex, string? expected)
+    {
+        await CreateRag().SearchAsync(query, new RagSearchOptions { TenantId = Tenant, OrderByChunkIndex = orderByChunkIndex });
+
+        var body = _wire.Searches.Should().ContainSingle().Subject;
+        (body.TryGetProperty("orderby", out var order) ? order.GetString() : null).Should().Be(expected);
+    }
+
     [Fact]
     public async Task RagSearch_VectorOnlyMode_DoesNotAskForHighlightsOnAPureVectorQuery()
     {

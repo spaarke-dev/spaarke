@@ -209,7 +209,7 @@ These win over the text above where they differ.
 | # | Ruling |
 |---|---|
 | OQ-2 | Yes. The record-rights check is the guard's condition. The guard needs both halves: the check exists, and the app write takes its result. Rename the wording. |
-| OQ-3 | Yes. One 403, same code and body, on both stage branches. Base-date route: DEF-43. |
+| OQ-3 | Yes. One 403, same code and body, on both stage branches. Base-date route: DEF-43. Replaced 2026-12-31 (uac-r2): any question about the caller (who they are, their Write and Append on the right, an AppendTo) without an answer is 503 `record_creation.dataverse`; a refusal is the one 403 `record_creation.denied`; an approver who is not found or not available is 404. |
 | OQ-5 | The BFF and the Ontology writer, by name; `-Verify` fails on any other member. The migration identity gets its own Create-only profile, during an import window only; its removal is an import-runbook line that `-Verify` proves. |
 | OQ-7 | Yes in principle, narrow as described; reviewed with 4f (two passes). |
 | OQ-8 | Yes, in this PR. F1 is confirmed live on dev at §11 step 2. |

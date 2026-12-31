@@ -943,13 +943,9 @@ public sealed partial class IpRenewalDecisionWriterTests
             Steps.Add($"rights {entitySet} {recordId:D}");
             if (Gate is { } gate)
                 return gate.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, entitySet, recordId, ct);
-            return Task.FromResult(entitySet == "sprk_events" ? OnTasks : Rights);
+            // Append on the right too: the check of the stage and reinstatement routes asks for it.
+            return Task.FromResult(entitySet == "sprk_events" ? OnTasks : Rights | AccessRights.Append);
         }
-
-        /// <summary>The check of the stage and reinstatement routes, which ask for Append as well.</summary>
-        public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
-            string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<AccessRights?>>(targets.Select(_ => Rights | AccessRights.Append).ToList());
     }
 
     /// <summary>What the engine says about a Task that is being closed; null: it throws.</summary>

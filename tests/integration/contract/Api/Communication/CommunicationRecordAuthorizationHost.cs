@@ -592,6 +592,8 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
         _privileges.Clear();
         _unanswered.Clear();
         LeaveOutTheLastAnswer = false;
+        HangsFromQuestion = null;
+        StopsWithItsToken = false;
         Calls.Clear();
         ThrowOnEveryCall = null;
     }
@@ -603,10 +605,17 @@ public sealed class RecordingProbe : CallerRecordAccessProbe
     /// <summary>Dataverse does not answer the rights question on this record (a throttle, a time-out).</summary>
     public void DoNotAnswer(Guid id) => _unanswered.Add(id);
 
+    /// <summary>#4953: from this question on, a rights question does not end; it stops with its token only when <see cref="StopsWithItsToken"/>.</summary>
+    public int? HangsFromQuestion { get; set; }
+
+    public bool StopsWithItsToken { get; set; }
+
     public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
         string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
     {
         Calls.Add($"rights {entitySet}({recordId})");
+        if (HangsFromQuestion is { } from && Calls.Count >= from)
+            return new TaskCompletionSource<AccessRights?>().Task.WaitAsync(StopsWithItsToken ? ct : CancellationToken.None);
         return ThrowOnEveryCall is not null
             ? Task.FromException<AccessRights?>(ThrowOnEveryCall)
             : Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || _unanswered.Contains(recordId)

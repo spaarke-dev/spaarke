@@ -172,7 +172,7 @@ public static class InvoiceApprovalCodes
     public const string Busy = LineDecisionCodes.Busy;
     public const string Unavailable = "ebilling.approval.unavailable";
 
-    /// <summary>503 (#5004): the caller's rights to close the invoice's Signals could not be asked; this attempt wrote nothing. The Invoice Review
+    /// <summary>503 (#5004, #5028): who the caller is, or the caller's rights to close the invoice's Signals, could not be asked; this attempt wrote nothing. The Invoice Review
     /// page reads it as an ordinary refusal: its form stays open, and it is never "saved in part".</summary>
     public const string CheckUnavailable = "ebilling.approval.check_unavailable";
     public const string Incomplete = "ebilling.approval.incomplete";

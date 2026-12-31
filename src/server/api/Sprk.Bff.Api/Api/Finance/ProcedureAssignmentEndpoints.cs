@@ -64,7 +64,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 ///   <item>500 <c>assignment.write_failed</c>; task 084h-2: 500 <c>assignment.decision_unrecordable</c> when the change's Decision Record
 ///   would be refused, before anything is written. A change that committed keeps its 2xx; its <c>decisionRecord</c> says Recorded,
 ///   Queued or NotRecorded.</item>
-///   <item>503 <c>assignment.read_failed</c>: a Dataverse read before the write faulted, and nothing was written.</item>
+///   <item>503 <c>assignment.read_failed</c>: a Dataverse read before the write faulted, or Dataverse did not answer who the caller is (#5028), and nothing was written.</item>
 ///   </list></item>
 /// </list></para>
 /// </remarks>
@@ -644,7 +644,7 @@ public static class ProcedureAssignmentEndpoints
     /// <summary>
     /// Runs a create as the caller. A caller whose <c>oid</c> is not a GUID is 401 (CallerResolution: "null means 401"): the service
     /// is never run with no requester, as the owner write stamps the creator person from it. Task 084h-2: then the decider (the caller's
-    /// <c>systemuserid</c>, never request input) is resolved; an unresolved one is 403 <c>assignment.decider_unresolved</c> before the service
+    /// <c>systemuserid</c>, never request input) is resolved; a person with no Dataverse user is 403 <c>assignment.decider_unresolved</c> and an unanswered question 503 <c>assignment.read_failed</c> (#5028), both before the service
     /// runs, because the change's Decision Record names its decider.
     /// </summary>
     private static async Task<IResult> Created<T>(
@@ -655,9 +655,10 @@ public static class ProcedureAssignmentEndpoints
             return NoRequester();
         }
 
-        if (await DeciderAsync(http, ct) is not { } decider)
+        var (decider, unidentified) = await DeciderAsync(http, ct);
+        if (unidentified is not null)
         {
-            return DeciderUnresolved(http);
+            return unidentified;
         }
 
         var outcome = await call(callerOid, decider);
@@ -678,14 +679,13 @@ public static class ProcedureAssignmentEndpoints
             return NoRequester();
         }
 
-        return await DeciderAsync(http, ct) is { } decider ? Map(await call(decider), http) : DeciderUnresolved(http);
+        var (decider, unidentified) = await DeciderAsync(http, ct);
+        return unidentified ?? Map(await call(decider), http);
     }
 
-    private static async Task<Guid?> DeciderAsync(HttpContext http, CancellationToken ct) =>
-        await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(http, ct) is { } decider && decider != Guid.Empty ? decider : null;
-
-    private static IResult DeciderUnresolved(HttpContext http) => ProblemDetailsHelper.Forbidden(
-        ProcedureAssignmentService.CodeDeciderUnresolved, "Your user could not be identified, so nothing was changed.", http.TraceIdentifier);
+    private static Task<(Guid SystemUserId, IResult? Refusal)> DeciderAsync(HttpContext http, CancellationToken ct) => FinanceCaller.IdentifyAsync(
+        http, ProcedureAssignmentService.CodeDeciderUnresolved, "Your user could not be identified, so nothing was changed.",
+        ProcedureAssignmentService.CodeReadFailed, ct);
 
     internal static IResult NoRequester() => Results.Problem(
         statusCode: StatusCodes.Status401Unauthorized,

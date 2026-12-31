@@ -21,6 +21,7 @@ import {
   CODE_BLOCKED_OWN_DECISION_PENDING,
   CODE_BLOCKED_RECORD_UNAVAILABLE,
   CODE_BLOCKED_STILL_PROCESSING,
+  CODE_CHECK_UNAVAILABLE,
   isFinishStaleRefusal,
   isBlockedDefiniteRefusal,
   isBlockedOutcomeUnknown,
@@ -244,6 +245,10 @@ describe('#5004: "the rights check got no answer" is never read as saved in part
   ])('the CheckUnavailable code of %s', (file, code) => {
     expect(stringConsts(read(`${BFF}/Services/Finance/${file}`)).CheckUnavailable).toBe(code);
     expect(isDecisionIncomplete(failure(code))).toBe(false);
+  });
+
+  it('#5028: the adjustment form knows the line decisions code', () => {
+    expect(stringConsts(read(`${BFF}/Services/Finance/InvoiceLineDecisionService.cs`)).CheckUnavailable).toBe(CODE_CHECK_UNAVAILABLE);
   });
 
   it('(control) the code of a decision saved in part is', () => {

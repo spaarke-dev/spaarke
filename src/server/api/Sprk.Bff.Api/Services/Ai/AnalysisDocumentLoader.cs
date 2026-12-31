@@ -107,6 +107,15 @@ public class AnalysisDocumentLoader
     /// </remarks>
     public async Task<string> ExtractDocumentTextAsync(
         DocumentEntity document,
+        CancellationToken cancellationToken) =>
+        (await ReadDocumentTextAsync(document, cancellationToken)).Text;
+
+    /// <summary>
+    /// <see cref="ExtractDocumentTextAsync"/>, and whether the text is the document's own (#5051): when the file could not be read,
+    /// <see cref="ExtractDocumentTextAsync"/> answers a sentence saying so, which a caller that can fail must not analyse as the document.
+    /// </summary>
+    internal async Task<DocumentTextRead> ReadDocumentTextAsync(
+        DocumentEntity document,
         CancellationToken cancellationToken)
     {
         // Check if document has SPE file reference
@@ -117,7 +126,7 @@ public class AnalysisDocumentLoader
                 "Document {DocumentId} has no SPE file reference (HasFile={HasFile}, DriveId={DriveId}, ItemId={ItemId})",
                 document.Id, document.HasFile, document.GraphDriveId, document.GraphItemId);
 
-            return $"[Document: {document.Name}]\n\nNo file content available for this document.";
+            return DocumentTextRead.NotRead($"[Document: {document.Name}]\n\nNo file content available for this document.");
         }
 
         // Check if file type is supported for extraction
@@ -130,7 +139,7 @@ public class AnalysisDocumentLoader
                 "File type {Extension} is not supported for text extraction (Document: {DocumentId})",
                 extension, document.Id);
 
-            return $"[Document: {document.Name}]\n\nFile type '{extension}' is not supported for text extraction.";
+            return DocumentTextRead.NotRead($"[Document: {document.Name}]\n\nFile type '{extension}' is not supported for text extraction.");
         }
 
         try
@@ -139,7 +148,7 @@ public class AnalysisDocumentLoader
             if (!await _containerResolver.IsDocumentPointerContainerAllowedAsync(
                     document.Id, document.GraphDriveId, document.GraphItemId, cancellationToken))
             {
-                return $"[Document: {document.Name}]\n\nThe document's file in storage could not be verified.";
+                return DocumentTextRead.Faulted($"[Document: {document.Name}]\n\nThe document's file in storage could not be verified.");
             }
 
             _logger.LogInformation(
@@ -172,7 +181,7 @@ public class AnalysisDocumentLoader
             if (fileStream == null)
             {
                 _logger.LogWarning("Failed to download document {DocumentId} from SPE - stream is null", document.Id);
-                return $"[Document: {document.Name}]\n\nFailed to download file from storage.";
+                return DocumentTextRead.Faulted($"[Document: {document.Name}]\n\nFailed to download file from storage.");
             }
 
             var streamLength = fileStream.CanSeek ? fileStream.Length : -1;
@@ -195,7 +204,7 @@ public class AnalysisDocumentLoader
                     "Text extraction failed for document {DocumentId}: {Error}",
                     document.Id, extractionResult.ErrorMessage);
 
-                return $"[Document: {document.Name}]\n\nText extraction failed: {extractionResult.ErrorMessage}";
+                return DocumentTextRead.Faulted($"[Document: {document.Name}]\n\nText extraction failed: {extractionResult.ErrorMessage}");
             }
 
             if (extractionResult.IsVisionRequired)
@@ -204,19 +213,19 @@ public class AnalysisDocumentLoader
                     "Document {DocumentId} is an image file requiring vision model processing",
                     document.Id);
 
-                return $"[Document: {document.Name}]\n\n[Image file - vision analysis not yet integrated for Analysis feature]";
+                return DocumentTextRead.NotRead($"[Document: {document.Name}]\n\n[Image file - vision analysis not yet integrated for Analysis feature]");
             }
 
             _logger.LogInformation(
                 "Successfully extracted {CharCount} characters from document {DocumentId} via {Method}",
                 extractionResult.Text?.Length ?? 0, document.Id, extractionResult.Method);
 
-            return extractionResult.Text ?? string.Empty;
+            return new DocumentTextRead(extractionResult.Text ?? string.Empty, IsDocumentText: true);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error extracting text from document {DocumentId}", document.Id);
-            return $"[Document: {document.Name}]\n\nError extracting text: {ex.Message}";
+            return DocumentTextRead.Faulted($"[Document: {document.Name}]\n\nError extracting text: {ex.Message}");
         }
     }
 
@@ -309,4 +318,17 @@ public class AnalysisDocumentLoader
             Provide your response in Markdown format with appropriate headings and structure.
             """;
     }
+}
+
+/// <summary>What <see cref="AnalysisDocumentLoader.ReadDocumentTextAsync"/> read.</summary>
+/// <param name="Text">The document's text, or a sentence saying why it could not be read.</param>
+/// <param name="IsDocumentText">Whether <paramref name="Text"/> is the document's own text.</param>
+/// <param name="IsFault">Not read because storage or the extraction failed, which may be temporary; otherwise the document itself has no usable text.</param>
+internal readonly record struct DocumentTextRead(string Text, bool IsDocumentText, bool IsFault = false)
+{
+    /// <summary>The document itself cannot give text (no file, an unsupported type, an image): a retry answers the same.</summary>
+    internal static DocumentTextRead NotRead(string reason) => new(reason, IsDocumentText: false);
+
+    /// <summary>The storage read or the extraction failed. Its cause is not known here: the extractor reports an outage and a damaged file alike.</summary>
+    internal static DocumentTextRead Faulted(string reason) => new(reason, IsDocumentText: false, IsFault: true);
 }

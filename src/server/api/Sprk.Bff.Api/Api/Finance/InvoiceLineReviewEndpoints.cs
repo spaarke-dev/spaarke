@@ -171,9 +171,10 @@ public static class InvoiceLineReviewEndpoints
             return Refused(StatusCodes.Status400BadRequest, LineDecisionCodes.InvalidRequest, "The action is accept, reduce or disallow.");
         }
 
-        if (await DeciderAsync(httpContext, ct) is not { } decider)
+        var (decider, unidentified) = await DeciderAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return DeciderUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.DecideAsync(
@@ -202,9 +203,10 @@ public static class InvoiceLineReviewEndpoints
             return Refused(StatusCodes.Status400BadRequest, LineDecisionCodes.InvalidRequest, "At least one line is required.");
         }
 
-        if (await DeciderAsync(httpContext, ct) is not { } decider)
+        var (decider, unidentified) = await DeciderAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return DeciderUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.DecideAsync(
@@ -223,9 +225,10 @@ public static class InvoiceLineReviewEndpoints
             return Refused(StatusCodes.Status400BadRequest, LineDecisionCodes.InvalidRequest, "A request body is required.");
         }
 
-        if (await DeciderAsync(httpContext, ct) is not { } decider)
+        var (decider, unidentified) = await DeciderAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return DeciderUnresolved(httpContext);
+            return unidentified;
         }
 
         var result = await service.AcceptCleanAsync(invoiceId, body.DecisionId, decider, ct, TokenHelper.ExtractBearerTokenOrNull(httpContext));
@@ -249,9 +252,10 @@ public static class InvoiceLineReviewEndpoints
             return ToResult(invalid, httpContext, body.RequestId);
         }
 
-        if (await DeciderAsync(httpContext, ct) is not { } decider)
+        var (decider, unidentified) = await DeciderAsync(httpContext, ct);
+        if (unidentified is not null)
         {
-            return DeciderUnresolved(httpContext);
+            return unidentified;
         }
 
         return ToResult(await service.AddAsync(command with { DeciderSystemUserId = decider }, ct), httpContext, body.RequestId);
@@ -283,12 +287,9 @@ public static class InvoiceLineReviewEndpoints
         _ => Refused(StatusCodes.Status503ServiceUnavailable, result.Code, result.Detail),
     };
 
-    /// <summary>The caller's <c>systemuserid</c> from the caller's own token (<c>WhoAmI</c> on the OBO token); null means the identity is unproven (fail closed).</summary>
-    private static async Task<Guid?> DeciderAsync(HttpContext httpContext, CancellationToken ct) =>
-        await PlaybookAuthorizationFilter.ResolveCallerSystemUserIdAsync(httpContext, ct);
-
-    private static IResult DeciderUnresolved(HttpContext httpContext) =>
-        ProblemDetailsHelper.Forbidden(LineDecisionCodes.DeciderUnresolved, "Your user could not be identified, so the decision was not made.", httpContext.TraceIdentifier);
+    /// <summary>The caller's <c>systemuserid</c> from the caller's own token, or the answer to return (<see cref="FinanceCaller"/>).</summary>
+    private static Task<(Guid SystemUserId, IResult? Refusal)> DeciderAsync(HttpContext httpContext, CancellationToken ct) =>
+        FinanceCaller.IdentifyAsync(httpContext, LineDecisionCodes.DeciderUnresolved, "Your user could not be identified, so the decision was not made.", LineDecisionCodes.CheckUnavailable, ct);
 
     private static bool TryParseAction(string? text, out LineDecisionAction action)
     {

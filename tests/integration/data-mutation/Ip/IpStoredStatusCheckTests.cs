@@ -79,6 +79,8 @@ public partial class IpStoredStatusCheckTests
 
         _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(Token, It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => [_rights]);
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(Token, "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _rights);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_application, _caller, RightId);
         // No creating Action and no child right: the application's list reads answer nothing.
         _application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))

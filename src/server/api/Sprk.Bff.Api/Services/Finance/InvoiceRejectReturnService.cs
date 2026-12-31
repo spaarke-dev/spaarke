@@ -145,7 +145,7 @@ public static class InvoiceRejectReturnCodes
     /// <summary>503: nothing was changed; try again.</summary>
     public const string Unavailable = "ebilling.invoice.decision_unavailable";
 
-    /// <summary>503 (#5004): the caller's rights to close the invoice's Signals could not be asked; this attempt wrote nothing. The Invoice Review
+    /// <summary>503 (#5004, #5028): who the caller is, or the caller's rights to close the invoice's Signals, could not be asked; this attempt wrote nothing. The Invoice Review
     /// page reads it as an ordinary refusal: its form stays open, and it is never "saved in part".</summary>
     public const string CheckUnavailable = "ebilling.invoice.decision_check_unavailable";
 

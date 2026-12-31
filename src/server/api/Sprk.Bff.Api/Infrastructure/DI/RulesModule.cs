@@ -36,6 +36,7 @@ public static partial class RulesModule
         AddDecisions(services);
         AddMissSweep(services);
         AddReminderSweep(services);
+        AddRenewalCheck(services);
         AddRecalculation(services);
         AddImpactPreview(services);
         AddDocketBuild(services);
@@ -97,6 +98,9 @@ public static partial class RulesModule
 
     /// <summary>The ReminderSweep area's registrations: implemented in <c>RulesModule.ReminderSweep.cs</c>, and only there.</summary>
     static partial void AddReminderSweep(IServiceCollection services);
+
+    /// <summary>The RenewalCheck area's registrations: implemented in <c>RulesModule.RenewalCheck.cs</c>, and only there.</summary>
+    static partial void AddRenewalCheck(IServiceCollection services);
 
     /// <summary>The Recalculation area's registrations: implemented in <c>RulesModule.Recalculation.cs</c>, and only there.</summary>
     static partial void AddRecalculation(IServiceCollection services);

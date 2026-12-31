@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -462,7 +463,7 @@ public sealed class IpCreatingActionRaiseTests
         BaseDateCodes().Should().Be(what.StartsWith("no ", StringComparison.Ordinal)
             ? "Warning ip_creating_action.base_date_gone"
             : "Warning ip_creating_action.base_date_not_checked");
-        _log.Entries.Should().NotContain(e => e.Message.Contains("scripted", StringComparison.Ordinal) || e.Message.Contains("2026", StringComparison.Ordinal));
+        _log.Entries.Should().NotContain(e => e.Message.Contains("scripted", StringComparison.Ordinal) || NamesYear(e.Message, "2026"));
     }
 
     /// <summary>An Action that was there before is told to the engine again; its date is the date change's to keep, and the right is not read again for it.</summary>

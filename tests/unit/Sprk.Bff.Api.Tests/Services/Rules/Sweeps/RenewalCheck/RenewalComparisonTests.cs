@@ -301,9 +301,9 @@ public sealed class RenewalComparisonTests
         Only(RenewalCheckCodes.NeedsConfirming, Whole with { Tasks = [.. missed, .. Closed(ContentCompletionOutcome.NotApplicable, GraceTask)] });
     }
 
-    [Fact(DisplayName = "6: a closed do-not-pay record needs confirming once the client no longer says not to renew")]
+    [Fact(DisplayName = "6: a closed do-not-pay record with no row needs confirming once the client no longer says not to renew")]
     public void Result6_WithdrawnInstruction() =>
-        Only(RenewalCheckCodes.NeedsConfirming, Whole with { Tasks = Closed(Task("do-not-pay", Due, 4)), Run = Applied with { Created = ["row", "do-not-pay"] } });
+        Only(RenewalCheckCodes.NeedsConfirming, Whole with { Rows = [], Tasks = Closed(Task("do-not-pay", Due, 4)), Run = Applied with { Created = ["do-not-pay"] } });
 
     [Fact(DisplayName = "7: a close refused because IP has no row is shown and started")]
     public void Result7_CloseRefused()
@@ -1568,14 +1568,50 @@ public sealed class RenewalComparisonTests
         Only(RenewalCheckCodes.Equal, Whole with { Expected = Planned(), Tasks = [], Rows = [Row with { Outcome = RenewalPeriodOutcome.PaidOtherChannel }] });
     }
 
-    [Fact(DisplayName = "Not a finding: do not renew, with either side (the closed record, or the open Tasks); with neither the period's Task is missing, and it may be of either side")]
+    [Fact(DisplayName = "Not a finding: do not renew, with either side (the closed record beside the abandoned row, or the open Tasks); with neither the period's Task is missing, and it may be of either side")]
     public void DoNotRenew_EitherSide()
     {
         var input = Whole with { Expected = DoNotRenew, Run = Applied };
-        Only(RenewalCheckCodes.Equal, input with { Tasks = Closed(Task("do-not-pay", Due, 4)) });
+        Only(RenewalCheckCodes.Equal, input with { Rows = [Row with { Outcome = RenewalPeriodOutcome.StandingAbandoned }], Tasks = Closed(Task("do-not-pay", Due, 4)) });
         Only(RenewalCheckCodes.Equal, input with { Tasks = [DueTask, GraceTask] });
         Assert.Null(Only(TaskMissing, input with { Tasks = [], Run = null }).Member);
         Only(RenewalCheckCodes.Start, input with { Tasks = [], Rows = [], Run = null });
+    }
+
+    [Theory(DisplayName = "The closed do-not-pay record beside an open row is neither the period's Task nor a closed one: the Tasks are missing, under every instruction")]
+    [InlineData(RenewalPeriodOutcome.NoOutcome)]
+    [InlineData(RenewalPeriodOutcome.OnHold)]
+    public void RecordBesideAnOpenRow_TasksAreMissing(RenewalPeriodOutcome outcome)
+    {
+        var record = Closed((ContentCompletionOutcome?)null, Task("do-not-pay", Due, 4));
+        var input = Whole with { Rows = [Row with { Outcome = outcome }], Tasks = record };
+        foreach (var run in new[] { null, Applied with { Created = ["row", "do-not-pay"] } })
+        {
+            foreach (var (expected, members) in new[] { (DoNotRenew, new[] { "due", "grace" }), (Usual, ["due", "grace", "instruction"]), (Planned(Plan("due", Due), Plan("grace", GraceEnd)), ["due", "grace"]) })
+            {
+                var results = Compare(input with { Expected = expected, Run = run }).Results;
+                Assert.All(results, r => Assert.Equal((TaskMissing, N, RenewalCheckNext.Show | RenewalCheckNext.Start), (r.Code, r.Period, r.Next)));
+                Assert.Equal(members, results.Select(r => r.Member));
+            }
+        }
+
+        // The same for a period that is not the expected one: the record asks for no confirming.
+        Assert.DoesNotContain(RenewalCheckCodes.NeedsConfirming, Codes(input with { Expected = PlannedAs(N + 1) }));
+    }
+
+    [Fact(DisplayName = "Must-not-fire: a standing abandoned row with its record misses nothing, no row or one that is not trusted leaves the record as it was, and a due Task a person closed still needs confirming")]
+    public void RecordBesideAnotherRow_IsAsBefore()
+    {
+        var record = Closed((ContentCompletionOutcome?)null, Task("do-not-pay", Due, 4));
+        foreach (var expected in new[] { DoNotRenew, Usual })
+        {
+            Only(RenewalCheckCodes.Equal, Whole with { Expected = expected, Tasks = record, Rows = [Row with { Outcome = RenewalPeriodOutcome.StandingAbandoned }] });
+            Only(RenewalCheckCodes.NeedsConfirming, Whole with { Expected = expected, Tasks = [.. record, .. Closed(DueTask)] });
+        }
+
+        Only(RenewalCheckCodes.Start, Whole with { Expected = DoNotRenew, Tasks = record, Rows = [] });
+        Only(RenewalCheckCodes.NeedsConfirming, Whole with { Expected = Usual, Tasks = record, Rows = [] });
+        Assert.Equal([RenewalCheckCodes.RowIdTaken, RenewalCheckCodes.NeedsConfirming], Codes(Whole with { Tasks = record, Rows = [Row with { Trusted = false }] }));
     }
 
     [Fact(DisplayName = "Not a finding: a period IP's own row decides (not payable), said with a reason")]

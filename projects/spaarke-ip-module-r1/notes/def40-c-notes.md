@@ -14,6 +14,7 @@
 | The non-routine close | The same check and the same result type; the Ontology writer's transaction is unchanged. Organization-owned stage and closed-reason rows are answered through the table privilege (F1) |
 | The check's result | `CallerOnRight` and `CheckedWrite`: private constructors, called only inside their own check. A write without one does not compile |
 | Not permitted | Denied, unknown and faulted: one 403 `record_creation.denied` with one body, on both branches. The log tells them apart by code and ids |
+| Replaced 2026-12-31 (uac-r2) | Any question about the caller (who they are, their Write and Append on the right, an AppendTo) without an answer is 503 `record_creation.dataverse`; a refusal is the one 403 `record_creation.denied`; an approver who is not found or not available is 404. |
 | Approver | Not found, or not available to the caller: one 404 that says to choose another approver or ask for access |
 | Stored status | `IpKeyFieldChange.ReadStoredAsync` refuses a stage without a lifecycle and a lifecycle without a stage, for the stage, key-field and base-date changes. Neither set is read as "no stage yet", and the next row confirms it |
 | Stored status compared | `IpKeyFieldChange.StoredStatusRefusalAsync`, one method for all three routes. After the caller's rights are confirmed and before any rule or write, the application reads stage, lifecycle, closed reason and row version, and they must be what the caller's read returned |

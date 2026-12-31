@@ -703,6 +703,17 @@ internal static partial class RecordTableRules
             CreatedOnlyByItsWriter = true,
         },
 
+        // ── The rows of the daily renewal check: written only by its typed writer (spaarke-rules-engine-r1 task 405l) ──
+        // A sprk_renewalcheck row holds what the check remembers of a right and slot, its findings and the state of its pass
+        // (docs/data-model/sprk_renewalcheck.md). Every generic create, update and delete is refused for every identity, as for
+        // sprk_docketreminder; Services/Rules/Sweeps/RenewalCheck/RenewalCheckStore writes it. The table is organization-owned: it has no owner.
+        new RecordTableRule
+        {
+            Table = "sprk_renewalcheck",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
         // ── Policies and policy versions: the columns that decide which rule is in force (uac-r2 pass 1 on spaarke-rules-engine-r1 task 418, item 2) ──
         // uac-r2 ruling on the fix round: every column that changes what is in force, not only the body. The policy: its current-version pointer,
         // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,
