@@ -116,7 +116,9 @@ BeforeAll {
             MoreTeams = @()
         }
         # Every user of the environment: the unit, whether disabled, whether any role gives Read on the right, and what the platform answers for the
-        # filing types (Types). Without Roles or TeamRoles, the roles give a user exactly its Types, by an own role.
+        # filing types (Types). Without Roles or TeamRoles, the roles give a user exactly its Types, by an own role. Mode: the access mode, 0 without
+        # one. App and EntraId: the application id (none without one) and the Entra object id (a made-up one without the key). NoApplicationAnswer,
+        # NoEntraAnswer and NoModeAnswer: the row does not have that property.
         $w.People = [System.Collections.Generic.List[object]]@(
             @{ Id = $w.Bff; Unit = 'unit-root'; Read = $true; App = 'x'; Types = @('Write') }, @{ Id = $w.Ontology; Unit = 'unit-reserved'; Read = $true }, @{ Id = $w.User; Unit = 'unit-one'; Read = $true }
             @{ Id = $w.Admin; Unit = 'unit-root'; Read = $true; Types = @('Create', 'Write', 'Delete'); Roles = @('sysadmin') }, @{ Id = $w.IpAdmin; Unit = 'unit-one'; Read = $true }, @{ Id = $w.Stranger; Unit = 'unit-one'; Read = $false })
@@ -275,8 +277,12 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         return @{ value = @(if ($found) { & $row @{ systemuserid = $found; fullname = (& $userName $found) } }) }
                     }
                     '^systemusers\?.*filter=isdisabled eq false$' { return @{ value = @($w.People | Where-Object { -not $_.Disabled } | ForEach-Object {
-                                    $user = @{ systemuserid = $_.Id; applicationid = $_.App; accessmode = $(if ($_.ContainsKey('Mode')) { $_.Mode } else { 0 }); _businessunitid_value = $_.Unit }
+                                    $user = @{ systemuserid = $_.Id; applicationid = $_.App; accessmode = $(if ($_.ContainsKey('Mode')) { $_.Mode } else { 0 }); _businessunitid_value = $_.Unit
+                                        azureactivedirectoryobjectid = $(if ($_.ContainsKey('EntraId')) { $_.EntraId } else { 'eeeeeeee-0000-4000-8000-000000000001' }) }
                                     if ($_.NoApplicationAnswer) { $user.Remove('applicationid') }
+                                    # As the platform, which answers no column that was not asked for.
+                                    if ($_.NoEntraAnswer -or $path -notmatch '\$select=[^&]*\bazureactivedirectoryobjectid\b') { $user.Remove('azureactivedirectoryobjectid') }
+                                    if ($_.NoModeAnswer) { $user.Remove('accessmode') }
                                     & $row $user }) } }
                     '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSetOfPrivilegesByNames\(PrivilegeNames=@p1\)\?@p1=\["prvReadsprk_IPRight"\]$' {
                         $who = $Matches[1]
@@ -1228,6 +1234,107 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { $r.Output | Should -Match "NOT CHECKED: no holder of $role " }
             $r.Output | Should -Match 'FAIL \(1\):'
             $r.Output | Should -Not -Match 'NOT COMPLETE|PASS: '
+        }
+    }
+
+    Context 'the platform''s own Support User account is not asked about the columns: <T>' -ForEach @(
+        # Others: who has Read on the right beside that account; IpRightStatus counts the Ontology writer among them.
+        @{ T = 'IpRightStatus'; Column = 'sprk_stageid'; Others = 5 }, @{ T = 'IpRightBaseDates'; Column = 'sprk_filingdate'; Others = 4 }, @{ T = 'IpRightTypeAndParent'; Column = 'sprk_parentrightid'; Others = 4 }
+    ) {
+        BeforeAll {
+            $script:SupportTarget = $T; $script:SupportColumn = "sprk_ipright.$Column"
+            $script:SupportId = '00000000-0000-4000-8000-000000000028'
+            $script:LeftOutLine = 'INFO\s+1 account was left out of the question about the columns, and of no other: the platform''s own Support User account \(access mode 3, no application id, no Entra object id\) is not asked about the columns'
+            $script:ColumnLine = { param($result, $read, $of, $answer) "$result\s+$([regex]::Escape($script:SupportColumn)) read by $read of $of enabled user\(s\) with Read on sprk_ipright by any role: $answer" }
+            $script:ReservedCount = { param($result, $count) "$result\s+$count enabled user\(s\) of the 1 reserved business unit\(s\) in this environment have Read on sprk_ipright" }
+            function script:Invoke-SupportVerify {
+                $r = Invoke-Script $script:SupportTarget @{ Verify = $true }
+                $r.Error | Should -BeNullOrEmpty
+                $r.Output | Should -Not -Match '00000000-0000-4000-8000-0000000000(2|1)\d|eeeeeeee-|prvRead' -Because 'the output holds counts, never the id of a person or a team'
+                $global:IpFieldSecurityTestWorld.Writes.Count | Should -Be 0
+                $r
+            }
+            # An account with all three facts and with Read, which cannot read the column; -Change makes it another one.
+            function script:Add-SupportAccount($World, [hashtable]$Change = @{}) {
+                $account = @{ Id = $script:SupportId; Unit = 'unit-root'; Read = $true; Mode = 3; EntraId = $null }
+                foreach ($key in $Change.Keys) { $account[$key] = $Change[$key] }
+                $World.People.Add($account)
+                $World.Masked[$script:SupportId] = $script:SupportColumn
+            }
+        }
+        It '-Verify is as without the account, which cannot read a column, but for one INFO line (must not fire)' {
+            $w = Reset-World $T 'Locked'
+            $without = Invoke-SupportVerify
+            $without.ExitCode | Should -Be 0
+            $without.Output | Should -Not -Match 'Support User'
+            Add-SupportAccount $w
+            $r = Invoke-SupportVerify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match (& $script:ColumnLine 'OK' $Others $Others 'yes')
+            @([regex]::Matches($r.Output, $script:LeftOutLine)).Count | Should -Be 1
+            @($r.Output -split '\r?\n' | Where-Object { $_ -notmatch $script:LeftOutLine }) -join "`n" | Should -BeExactly (@($without.Output -split '\r?\n') -join "`n")
+            $w.Asked.Contains($script:SupportId) | Should -BeFalse -Because 'its column rights are not read'
+        }
+        It 'two such accounts are counted in one line' {
+            $w = Reset-World $T 'Locked'; Add-SupportAccount $w; Add-SupportAccount $w @{ Id = '00000000-0000-4000-8000-000000000029' }
+            $r = Invoke-SupportVerify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'INFO\s+2 accounts were left out of the question about the columns, and of no other: '
+            @([regex]::Matches($r.Output, 'left out of the question about the columns')).Count | Should -Be 1
+        }
+        It 'an account that is not known to be that one is asked: <Case> (must fire)' -ForEach @(
+            @{ Case = 'it has an application id'; Change = @{ App = 'x' } }
+            @{ Case = 'it has an Entra object id'; Change = @{ EntraId = 'eeeeeeee-0000-4000-8000-000000000002' } }
+            @{ Case = 'its application id was not read'; Change = @{ NoApplicationAnswer = $true } }
+            @{ Case = 'its Entra object id was not read'; Change = @{ NoEntraAnswer = $true } }
+            @{ Case = 'its access mode was not read'; Change = @{ NoModeAnswer = $true } }
+            @{ Case = 'access mode 0'; Change = @{ Mode = 0 } }, @{ Case = 'access mode 1'; Change = @{ Mode = 1 } }, @{ Case = 'access mode 2'; Change = @{ Mode = 2 } }
+            @{ Case = 'access mode 4'; Change = @{ Mode = 4 } }, @{ Case = 'access mode 5'; Change = @{ Mode = 5 } }
+        ) {
+            $w = Reset-World $T 'Locked'; Add-SupportAccount $w $Change
+            $r = Invoke-SupportVerify
+            $r.Output | Should -Match (& $script:ColumnLine 'FAIL' $Others ($Others + 1) 'no')
+            $r.Output | Should -Not -Match 'Support User'
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.ExitCode | Should -Be 1
+        }
+        It 'the account in a reserved business unit still counts there (must fire)' {
+            $w = Reset-World $T 'Locked'; Add-SupportAccount $w @{ Unit = 'unit-reserved' }
+            $r = Invoke-SupportVerify
+            $r.Output | Should -Match (& $script:ReservedCount 'FAIL' 1)
+            $r.Output | Should -Match (& $script:ColumnLine 'OK' $Others $Others 'yes')
+            $r.Output | Should -Match $script:LeftOutLine
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.ExitCode | Should -Be 1
+        }
+        It 'a person without the column beside the account still fails, counted without the account (must fire)' {
+            $w = Reset-World $T 'Locked'; Add-SupportAccount $w; $w.People[5].Read = $true; $w.Masked[$w.Stranger] = $script:SupportColumn
+            $r = Invoke-SupportVerify
+            $r.Output | Should -Match (& $script:ColumnLine 'FAIL' $Others ($Others + 1) 'no')
+            $r.Output | Should -Match $script:LeftOutLine
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.ExitCode | Should -Be 1
+        }
+        It 'the account without Read on the right changes nothing and has no line (must not fire)' {
+            $w = Reset-World $T 'Locked'
+            $without = Invoke-SupportVerify
+            Add-SupportAccount $w @{ Read = $false; Unit = 'unit-reserved' }
+            $r = Invoke-SupportVerify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -BeExactly $without.Output
+        }
+        It 'fails when only such an account has Read on the right (must fire)' {
+            $w = Reset-World $T 'Locked'; $w.People | ForEach-Object { $_.Read = $false }; Add-SupportAccount $w
+            $r = Invoke-SupportVerify
+            $r.Output | Should -Match 'FAIL\s+no enabled user has Read on sprk_ipright by any role, so neither question about every user is proved'
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.ExitCode | Should -Be 1
+        }
+        It 'the account''s privileges that cannot be read are a FAIL, as anybody''s (must fire)' {
+            $w = Reset-World $T 'Locked'; Add-SupportAccount $w; $w.FailRead = "^systemusers\($($script:SupportId)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSetOfPrivilegesByNames\(PrivilegeNames=@p1\)\?@p1=\[`"prvReadsprk_IPRight"
+            $r = Invoke-SupportVerify
+            $r.Output | Should -Match 'FAIL\s+1 of 7 enabled user\(s\) gave no answer that could be read, so neither question'
+            $r.ExitCode | Should -Be 1
         }
     }
 
