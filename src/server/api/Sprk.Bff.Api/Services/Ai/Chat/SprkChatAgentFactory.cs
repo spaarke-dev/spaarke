@@ -2052,7 +2052,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.Dashboard db:
-                sb.Append($"  dashboardName: {db.DashboardName}\n");
+                sb.Append($"  dashboardName: {ModelFileName.IfNamed(db.DashboardName)}\n");
                 if (!string.IsNullOrWhiteSpace(db.LastViewedSection))
                     sb.Append($"  lastViewedSection: {db.LastViewedSection}\n");
                 break;
@@ -2069,8 +2069,8 @@ public class SprkChatAgentFactory
             case WorkspaceTabVisibleState.Email em:
                 // subject/from/date/threadId are identity/metadata fields — always emitted
                 // (background tabs included), mirroring DocumentViewer's filename/mimeType.
-                sb.Append($"  subject: {em.Subject}\n");
-                sb.Append($"  from: {em.From}\n");
+                sb.Append($"  subject: {ModelFileName.IfNamed(em.Subject)}\n");
+                sb.Append($"  from: {ModelFileName.IfNamed(em.From)}\n");
                 sb.Append($"  date: {em.Date}\n");
                 if (!string.IsNullOrWhiteSpace(em.ThreadId))
                     sb.Append($"  threadId: {em.ThreadId}\n");

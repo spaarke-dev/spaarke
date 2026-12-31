@@ -715,7 +715,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
         {
             if (knowledge.Type == KnowledgeType.Inline && !string.IsNullOrWhiteSpace(knowledge.Content))
             {
-                contextParts.Add($"[{knowledge.Name}]\n{knowledge.Content}");
+                contextParts.Add($"[{ModelFileName.Of(knowledge.Name)}]\n{knowledge.Content}");
             }
             // NOTE: Document and RagIndex types resolved in PlaybookOrchestrationService
             // and pre-populated into knowledge.Content before reaching the executor
@@ -741,7 +741,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
         {
             if (!string.IsNullOrWhiteSpace(skill.PromptFragment))
             {
-                contextParts.Add($"[{skill.Name}]\n{skill.PromptFragment}");
+                contextParts.Add($"[{ModelFileName.Of(skill.Name)}]\n{skill.PromptFragment}");
             }
         }
 
@@ -1240,7 +1240,7 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
         sb.AppendLine("Business Context:");
         sb.AppendLine($"This document is associated with the following {entityType}:");
         sb.AppendLine();
-        sb.AppendLine($"### {entityType}: {entityRecord.RecordName}");
+        sb.AppendLine($"### {entityType}: {ModelFileName.Of(entityRecord.RecordName)}");
 
         if (!string.IsNullOrWhiteSpace(entityRecord.RecordDescription))
         {
@@ -1249,12 +1249,12 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
 
         if (entityRecord.Organizations is { Count: > 0 })
         {
-            sb.AppendLine($"Parties/Organizations: {string.Join(", ", entityRecord.Organizations)}");
+            sb.AppendLine($"Parties/Organizations: {string.Join(", ", entityRecord.Organizations.Select(ModelFileName.IfNamed))}");
         }
 
         if (entityRecord.People is { Count: > 0 })
         {
-            sb.AppendLine($"Key People: {string.Join(", ", entityRecord.People)}");
+            sb.AppendLine($"Key People: {string.Join(", ", entityRecord.People.Select(ModelFileName.IfNamed))}");
         }
 
         if (entityRecord.Keywords is { Count: > 0 })

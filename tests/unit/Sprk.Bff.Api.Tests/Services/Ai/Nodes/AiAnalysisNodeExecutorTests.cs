@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -468,6 +469,66 @@ public class AiAnalysisNodeExecutorTests
         output.Success.Should().BeTrue(output.ErrorMessage);
         ShouldNameTheFileThisWay(seen!.KnowledgeContext);
         seen.KnowledgeContext.Should().Contain($"### Reference: {Shown}").And.Contain($"### Document: {Shown}");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NamesKnowledgeSkillsAndTheParentRecordOnOneLineWithoutDoubleQuotes()
+    {
+        ToolExecutionContext? seen = null;
+        var handler = new Mock<IAnalysisToolHandler>();
+        handler.Setup(h => h.Validate(It.IsAny<ToolExecutionContext>(), It.IsAny<AnalysisTool>())).Returns(ToolValidationResult.Success());
+        handler.Setup(h => h.ExecuteAsync(It.IsAny<ToolExecutionContext>(), It.IsAny<AnalysisTool>(), It.IsAny<CancellationToken>()))
+            .Callback((ToolExecutionContext c, AnalysisTool _, CancellationToken _) => seen = c)
+            .ReturnsAsync(ToolResult.Ok(
+                "TestHandler", Guid.NewGuid(), "Test Tool", new { done = true }, "Done.", 1.0,
+                new ToolExecutionMetadata { StartedAt = DateTimeOffset.UtcNow, CompletedAt = DateTimeOffset.UtcNow }));
+        _toolHandlerRegistryMock.Setup(r => r.GetHandler("TestHandler")).Returns(handler.Object);
+
+        var matterId = Guid.NewGuid();
+        var records = new Mock<IRecordSearchService>();
+        records.Setup(r => r.SearchAsync(It.IsAny<RecordSearchRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RecordSearchResponse
+            {
+                Results =
+                [
+                    new RecordSearchResult
+                    {
+                        RecordId = matterId.ToString(), RecordType = RecordEntityType.Matter, RecordName = Name,
+                        Organizations = [Name], People = [Name],
+                    },
+                ],
+                Metadata = new RecordSearchMetadata { TotalCount = 1, SearchTime = 1, HybridMode = RecordHybridSearchMode.KeywordOnly },
+            });
+        var services = new ServiceCollection()
+            .AddSingleton(_toolHandlerRegistryMock.Object)
+            .AddSingleton(records.Object)
+            .AddSingleton<IRetrievalAccessTrim>(PermitAllRetrievalAccessTrim.Instance)
+            .BuildServiceProvider();
+        var executor = new AiAnalysisNodeExecutor(services, ReferencesFrom("References"), Mock.Of<IRagService>(), _loggerMock.Object);
+        var context = CreateValidContext();
+        context = context with
+        {
+            CallerObjectId = "caller",
+            Node = context.Node with
+            {
+                ConfigJson = "{\"knowledgeRetrieval\":{\"includeEntityContext\":true},"
+                    + $"\"parentEntityType\":\"matter\",\"parentEntityId\":\"{matterId}\"}}",
+            },
+            Scopes = context.Scopes with
+            {
+                Knowledge = [new AnalysisKnowledge { Id = Guid.NewGuid(), Name = Name, Type = KnowledgeType.Inline, Content = "Inline." }],
+                Skills = [new AnalysisSkill { Id = Guid.NewGuid(), Name = Name, PromptFragment = "Focus." }],
+            },
+        };
+
+        var output = await executor.ExecuteAsync(context, CancellationToken.None);
+
+        output.Success.Should().BeTrue(output.ErrorMessage);
+        seen!.KnowledgeContext.Should().Contain($"[{Shown}]\nInline.")
+            .And.Contain($"### matter: {Shown}")
+            .And.Contain($"Parties/Organizations: {Shown}")
+            .And.Contain($"Key People: {Shown}");
+        seen.SkillContext.Should().Contain($"[{Shown}]\nFocus.");
     }
 
     #endregion

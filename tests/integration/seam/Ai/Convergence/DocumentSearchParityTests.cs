@@ -738,6 +738,9 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
     /// <summary>Names a test gives to documents of the semantic index, in place of the recorded ones.</summary>
     public Dictionary<Guid, string> Names { get; } = [];
 
+    /// <summary>A name a test gives to every parent record of the semantic index.</summary>
+    public string? ParentName { get; set; }
+
     /// <summary>Extra index pages a test adds (query → ranked chunks), beside the recorded ones.</summary>
     public Dictionary<string, IReadOnlyList<(string Chunk, Guid Document)>> ExtraPages { get; } = new(StringComparer.Ordinal);
 
@@ -827,7 +830,7 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
                 Highlights = ["Synthetic <em>excerpt</em> " + Label(d)],
                 ParentEntityType = ParentOf(d).Type,
                 ParentEntityId = ParentOf(d).Id?.ToString("D"),
-                ParentEntityName = ParentOf(d).Type is null ? null : "Parent " + ParentOf(d).Type,
+                ParentEntityName = ParentOf(d).Type is null ? null : world.ParentName ?? "Parent " + ParentOf(d).Type,
                 IndexPosition = i,
                 DriveId = "drive-" + i,
                 SpeFileId = "item-" + i,

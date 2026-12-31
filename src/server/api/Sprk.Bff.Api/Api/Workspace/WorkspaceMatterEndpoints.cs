@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Workspace;
 
 namespace Sprk.Bff.Api.Api.Workspace;
@@ -234,9 +235,9 @@ public static class WorkspaceMatterEndpoints
         $"""
         You are a legal assistant helping draft professional matter summaries for a law firm.
         Generate a concise, professional summary (2-3 paragraphs) for a legal matter with the following details:
-        - Matter Name: {request.MatterName}
-        - Matter Type: {request.MatterType ?? "Not specified"}
-        - Practice Area: {request.PracticeArea ?? "Not specified"}
+        - Matter Name: {ModelFileName.Of(request.MatterName)}
+        - Matter Type: {ModelFileName.IfNamed(request.MatterType) ?? "Not specified"}
+        - Practice Area: {ModelFileName.IfNamed(request.PracticeArea) ?? "Not specified"}
 
         The summary should:
         1. Open with the nature and purpose of the matter
@@ -252,9 +253,9 @@ public static class WorkspaceMatterEndpoints
         $"""
         You are a legal assistant helping draft professional project descriptions for a law firm.
         Generate a concise, professional description (2-3 paragraphs) for a legal project with the following details:
-        - Project Name: {request.ProjectName}
-        - Project Type: {request.ProjectType ?? "Not specified"}
-        - Practice Area: {request.PracticeArea ?? "Not specified"}
+        - Project Name: {ModelFileName.Of(request.ProjectName)}
+        - Project Type: {ModelFileName.IfNamed(request.ProjectType) ?? "Not specified"}
+        - Practice Area: {ModelFileName.IfNamed(request.PracticeArea) ?? "Not specified"}
 
         The description should:
         1. Open with the nature and purpose of the project

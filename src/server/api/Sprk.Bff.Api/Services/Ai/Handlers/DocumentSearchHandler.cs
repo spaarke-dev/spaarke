@@ -852,7 +852,7 @@ public sealed class DocumentSearchHandler : IToolHandler
             sb.AppendLine($"Source {marker}: {ModelFileName.Of(r.Name)} (Score: {r.CombinedScore:F2})");
             if (!string.IsNullOrWhiteSpace(r.ParentEntityName))
             {
-                sb.AppendLine($"    Filed under: {r.ParentEntityType} {r.ParentEntityName}");
+                sb.AppendLine($"    Filed under: {r.ParentEntityType} {ModelFileName.Of(r.ParentEntityName)}");
             }
             sb.AppendLine($"    Document ID: {r.DocumentId}");
             if (previews[i].Length > 0)

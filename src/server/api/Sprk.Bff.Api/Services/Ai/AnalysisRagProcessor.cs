@@ -181,7 +181,7 @@ public class AnalysisRagProcessor
                 }
 
                 var ragContent = new StringBuilder();
-                ragContent.AppendLine($"Retrieved from knowledge base: {source.Name}");
+                ragContent.AppendLine($"Retrieved from knowledge base: {ModelFileName.Of(source.Name)}");
                 ragContent.AppendLine();
 
                 foreach (var result in searchResult.Results)
