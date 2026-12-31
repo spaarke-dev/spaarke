@@ -65,7 +65,7 @@
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
 - **Data onboarding task 034, slice 10a** (#4972): merged 2026-12-30 as `9480c4d9ca`.
 - **Data onboarding task 041** (Signals baseline, Don't Monitor, batch term): four questions answered 2026-12-31 by message; we review their PR C in `Services/Signals/**`.
-  Our conditions: batch term as a POSITIVE list (null OR in Released ids), refuse on a read fault; neither batch nor flag term in `notExists`; flagged rows
+  Our conditions: batch term as a POSITIVE list (null OR in ids that `ImportBatchStatuses.EndOf` calls Released or Rolled back, each with its person; uac-r2 ruling 2026-12-31), refuse on a read fault; neither batch nor flag term in `notExists`; flagged rows
   keep counting in `FinanceBaseValues`, the batch part there is ebilling's decision; planner: Baselined like Acted in Decide, checked before CoreChanged, rows hidden by a guard
   term go into `unjudged` (else the ClearedObserved stamp floods at release), resolvedon = lastevaluated. They accepted all of it.
   An open Signal whose record gets flagged is closed as Baselined, no record for the Signal; they tell the owner and report if the owner wants it otherwise.
@@ -74,6 +74,8 @@
   query without the batch term, open non-hit Signals only; a fault plans nothing), because a Do-lane item would not rise again and would get a false Decision Record.
   Supersede of a hidden subject stays; a FLAGGED subject closes Baselined BEFORE the supersede step. PR must show reads and time for one trigger and one on-demand run,
   and that a missing column is not redelivered. Six tests named in the message.
+  They accepted it all. Added 2026-12-31: a history event (`sprk_event.sprk_source` = Migration) never counts, as subject or in `exists`; our points: null-safe term, on
+  `sprk_event` only, not in `unjudged`, an open Signal on one closes Baselined; a batch without its person = hidden batch (Signal stays open), logged once per batch per run.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
