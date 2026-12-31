@@ -71,9 +71,9 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
     private static readonly (string File, string Line)[] Allowed =
     [
         (ColumnSetsFile, "public static readonly FrozenSet<string> EventWriterOnlyColumns = Of("),
-        (ColumnSetsFile, "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),"),
+        (ColumnSetsFile, "[\"sprk_event\"] = new(MonitoringFlagOnly, EventNumberColumn, Of([.. EventWriterOnlyColumns, MonitoringFlagColumn])),"),
         (ColumnSetsFile, "internal static readonly FrozenSet<string> NeverDerivedColumns = Of([.. CommonServerOwnedColumns, \"sprk_securitybu\", \"statecode\", .. EventWriterOnlyColumns]);"),
-        (TableRulesFile, "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,"),
+        (TableRulesFile, "WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]),"),
     ];
 
     private static readonly Lazy<(string Path, string Text)[]> Tree = new(() =>
@@ -101,7 +101,7 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             ("a new reader in another file", With("src/server/api/Sprk.Bff.Api/Services/Other/Reader.cs",
                 "var stamps = RecordColumnSets.EventWriterOnlyColumns;\n")),
             ("the allowed shape in another file", With("src/server/api/Sprk.Bff.Api/Services/RecordCreation/OtherRules.cs",
-                "            WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,\n")),
+                "            WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]),\n")),
             (".Union in an allowed file", Appended(ColumnSetsFile,
                 "    public static readonly FrozenSet<string> Writable = CommonServerOwnedColumns.Union(EventWriterOnlyColumns).ToFrozenSet();\n")),
             ("a spread into a write-list initializer in an allowed file", Appended(TableRulesFile,
@@ -109,10 +109,10 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             ("a multi-line spread whose own line is the bare reference", Appended(ColumnSetsFile,
                 "    public static readonly FrozenSet<string> Writable = Of(\n        [.. EventWriterOnlyColumns]);\n")),
             ("a second copy of an allowed line", Appended(TableRulesFile,
-                "            WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,\n")),
+                "            WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]),\n")),
             ("an allowed line extended with a union", Replaced(TableRulesFile,
-                "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,",
-                "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns.Union(Extra).ToFrozenSet(),")),
+                "WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]),",
+                "WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn, Extra]),")),
             ("an identifier containing the name", Appended(ColumnSetsFile,
                 "    public static readonly FrozenSet<string> WritableEventWriterOnlyColumns = Of(\"sprk_runid\");\n")),
         };
@@ -127,10 +127,10 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
         // Armed: an allowed reference that disappears is reported.
         Assert.Empty(Missing(Tree.Value));
         Assert.NotEmpty(Missing(Replaced(ColumnSetsFile,
-            "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),",
+            "[\"sprk_event\"] = new(MonitoringFlagOnly, EventNumberColumn, Of([.. EventWriterOnlyColumns, MonitoringFlagColumn])),",
             "[\"sprk_event\"] = new(FrozenSet<string>.Empty, EventNumberColumn, FrozenSet<string>.Empty),")));
         Assert.NotEmpty(Missing(Replaced(TableRulesFile,
-            "WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,", "WriterOnlyColumns = NoColumns,")));
+            "WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]),", "WriterOnlyColumns = NoColumns,")));
     }
 
     /// <summary>Every reference that is not one allowed (file, line) occurrence: references in other files or of other shapes, and
