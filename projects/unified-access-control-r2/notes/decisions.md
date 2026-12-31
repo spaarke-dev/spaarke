@@ -4155,3 +4155,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: 414 c2a (one shared rule for the chain above an IP right) AGREED at d94f0614d726a840b9a797f7126e683a3a55f47c, once its PR run is complete and clean. c2c takes the family columns from the same definition.
 - 2026-12-31: PR 5089 landed as 205ee0c960163129b8c037f3ec400993d848f7e4 (checked). Not in dev build 123.
 - 2026-12-31: PR 5093 (405o part 1) landed as ee4338813edf4745b34b11c67110d78daa82f707 (checked).
+- 2026-12-31 onboarding 041 part C: Signals use the same end-of-batch rule as every other consumer (`ImportBatchStatuses.EndOf`).
