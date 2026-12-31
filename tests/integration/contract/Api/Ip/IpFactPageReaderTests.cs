@@ -1,3 +1,4 @@
+using System.Reflection;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -889,17 +890,6 @@ public class IpFactPageReaderTests
     }
 
     [Fact]
-    public async Task TheServiceForSharedReads_WritesNothing_AndIsNobody()
-    {
-        IGenericEntityService service = WholeRead.Over(new Mock<IGenericEntityService>(MockBehavior.Strict).Object);
-
-        await service.Invoking(s => s.CreateAsync(new Entity(RightTable))).Should().ThrowAsync<NotSupportedException>();
-        await service.Invoking(s => s.UpdateAsync(RightTable, Open, [])).Should().ThrowAsync<NotSupportedException>();
-        await service.Invoking(s => s.DeleteAsync(RightTable, Open)).Should().ThrowAsync<NotSupportedException>();
-        await service.Invoking(s => s.GetCurrentIdentityIdAsync()).Should().ThrowAsync<NotSupportedException>();
-    }
-
-    [Fact]
     public void AnOwnerWithoutAnAnswerAboutItsReinstatement_IsSeen()
     {
         var answers = new Dictionary<Guid, IpLastingReinstatement> { [Open] = new IpLastingReinstatement.None() };
@@ -1030,6 +1020,58 @@ public class IpFactPageReaderTests
             done = true;
             change();
         };
+    }
+
+    /// <summary>The two reads of <see cref="WholeReadService"/>. Every other member of the interface is asked by the test below, one that is added later too.</summary>
+    private static bool IsARead(MethodInfo member) =>
+        member.Name == nameof(IGenericEntityService.RetrieveAsync)
+        || member.Name == nameof(IGenericEntityService.RetrieveMultipleAsync) && member.GetParameters()[0].ParameterType == typeof(QueryExpression);
+
+    public static TheoryData<string> NotReads() =>
+        new(typeof(IGenericEntityService).GetInterfaces().Append(typeof(IGenericEntityService)).SelectMany(t => t.GetMethods()).Where(m => !IsARead(m)).Select(m => m.ToString()!));
+
+    [Theory(DisplayName = "414c: every member of the service but the two reads throws, and nothing of it reaches the connection")]
+    [MemberData(nameof(NotReads))]
+    public async Task TheReadService_RefusesEveryOtherMember(string signature)
+    {
+        var inner = new Mock<IGenericEntityService>(MockBehavior.Loose);
+        var member = typeof(IGenericEntityService).GetInterfaces().Append(typeof(IGenericEntityService)).SelectMany(t => t.GetMethods()).Single(m => m.ToString() == signature);
+        var arguments = member.GetParameters().Select(p => p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType) : null).ToArray();
+
+        await FluentActions.Awaiting(async () =>
+        {
+            try
+            {
+                await (Task)member.Invoke(WholeRead.Over(inner.Object), arguments)!;
+            }
+            catch (TargetInvocationException ex)
+            {
+                throw ex.InnerException!;
+            }
+        }).Should().ThrowAsync<NotSupportedException>();
+        inner.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "414c: reinstatements that are read over another connection than the proven one are refused")]
+    [InlineData("the connection without the proof")]
+    [InlineData("the connection of another proof")]
+    [InlineData("a wrapper around the proven connection")]
+    public async Task ReinstatementsOverAnotherConnection_AreRefused(string which)
+    {
+        var w = new InMemoryEntityWorld();
+        var proof = await IpFactProofWorld.OverAsync(w.Entities);
+        var references = await IpFactReferenceTables.LoadAsync(proof, CancellationToken.None);
+        var other = which switch
+        {
+            "the connection without the proof" => w.Entities.Object,
+            "the connection of another proof" => (await IpFactProofWorld.OverAsync(w.Entities)).Entities,
+            _ => WholeRead.Over(proof.Entities),
+        };
+        IpFactPageReader Over(IGenericEntityService connection) => new(proof, InMemoryEntityWorld.ApplicationIdentity, IpReinstatementSamples.Reader(connection), references,
+            _ => Task.FromResult<Guid?>(SecureTeam), NullLogger<IpFactPageReader>.Instance);
+
+        FluentActions.Invoking(() => Over(other)).Should().Throw<ArgumentException>().WithParameterName("reinstatements");
+        FluentActions.Invoking(() => Over(proof.Entities)).Should().NotThrow();
     }
 
     private static async Task<IpFactPageReader> ReaderAsync(

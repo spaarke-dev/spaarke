@@ -76,7 +76,7 @@ internal sealed class IpFactPageReader
 
     /// <param name="proof">The run's proof; every read is sent over its connection.</param>
     /// <param name="me">The BFF's application user, whose renewal rows count. Not the identity that reads.</param>
-    /// <param name="reinstatements">Reads the rights' lasting reinstatements, over the connection of <paramref name="proof"/> (<see cref="IpFactReadProof.Entities"/>).</param>
+    /// <param name="reinstatements">Reads the rights' lasting reinstatements, over the connection of <paramref name="proof"/> (<see cref="IpFactReadProof.Entities"/>); one over another is refused.</param>
     /// <param name="references">The reference rows, loaded for this run.</param>
     /// <param name="secureOwnerTeam">The Secure Record owner team; null only when this environment has none. It throws when that cannot be told. It is
     /// <see cref="IpSecureTeam.FindAsync"/> over the same proof.</param>
@@ -91,6 +91,8 @@ internal sealed class IpFactPageReader
         _entities = proof.Entities;
         _me = me;
         _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
+        if (!reinstatements.ReadsOver(proof.Entities))
+            throw new ArgumentException("The reinstatements are not read over the connection that was proven.", nameof(reinstatements));
         _references = references ?? throw new ArgumentNullException(nameof(references));
         _secureOwnerTeam = secureOwnerTeam ?? throw new ArgumentNullException(nameof(secureOwnerTeam));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
