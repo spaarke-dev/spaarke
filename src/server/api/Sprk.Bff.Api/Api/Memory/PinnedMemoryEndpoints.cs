@@ -1,4 +1,3 @@
-using Sprk.Bff.Api.Infrastructure.Authentication;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
@@ -7,10 +6,14 @@ using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Auth;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Memory;
+using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Memory;
 
@@ -154,6 +157,13 @@ public static class PinnedMemoryEndpoints
     /// <summary>The ONE detail a pin the caller cannot reach carries, whether it is unknown or someone else's.</summary>
     internal const string PinNotFoundDetail = "The pin was not found.";
 
+    internal const string TextRefusedCode = "memory.text-not-saved";
+    internal const string TextNotCheckedCode = "memory.text-not-saved-now";
+    internal const string ConversationEmptyCode = "memory.conversation-empty";
+    internal const string ConversationNotStoredYetCode = "memory.conversation-not-stored-yet";
+    internal const string ConversationEmptyDetail = "No messages of this conversation are stored that can be saved, so nothing was saved.";
+    internal const string ConversationNotStoredYetDetail = "The last answer is still being stored, so nothing was saved. Try again shortly.";
+
     /// <summary>Supported pinType wire strings (kebab-case, mirrors <see cref="PinType"/> JSON discriminators).</summary>
     internal static readonly HashSet<string> SupportedPinTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -192,11 +202,15 @@ public static class PinnedMemoryEndpoints
             .WithSummary("Create a new pinned memory item (R6 Pillar 7 / FR-47 Q7).")
             .WithDescription(
                 "Persists a new pinned-context item under the caller's tenant + user. The pin will " +
-                "appear in subsequent chat-session memory composition (task 067).")
+                "appear in subsequent chat-session memory composition (task 067). With 'sessionId' instead of 'content' " +
+                "the server saves the text of the caller's own conversation. 422: the text cannot be saved; 503: try again.")
             .Produces<PinResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
@@ -206,8 +220,10 @@ public static class PinnedMemoryEndpoints
             .WithDescription(
                 "Caller MUST own the pin (UserId match against the caller's 'oid' claim). An unknown pin and " +
                 "another user's pin get the SAME 404. A matterId in the body costs the caller's AppendTo on that " +
-                "matter (403 otherwise).")
+                "matter (403 otherwise). 422: the text cannot be saved; 503: try again.")
             .Produces<PinResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -301,6 +317,8 @@ public static class PinnedMemoryEndpoints
         HttpContext httpContext,
         IPinnedContextRepository repository,
         CallerRecordAccessProbe probe,
+        ChatSessionManager sessionManager,
+        SavedTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<PinResponse> logger,
         CreatePinRequest? request,
@@ -316,12 +334,60 @@ public static class PinnedMemoryEndpoints
             return validationProblem!;
         }
 
+        // A conversation is named by its session, which must be the caller's own. Both access answers (session, matter) come before
+        // anything is built, checked or stored.
+        ChatSession? conversation = null;
+        var lastTurnIsBeingStored = false;
+        if (request!.SessionId is { } sessionId)
+        {
+            try
+            {
+                // Asked before the session is read: a turn that is stored in between is then in the session or still marked.
+                lastTurnIsBeingStored = await sessionManager.IsTurnBeingStoredAsync(tenantId, sessionId, ct);
+                conversation = await SessionOwnershipFilterExtensions.FindOwnedSessionAsync(
+                    httpContext, sessionManager, tenantId, sessionId, userId, reportReadFaults: true);
+            }
+            catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, ct))
+            {
+                logger.LogWarning(ex, "[PINNED-MEMORY] create: the session store could not be read tenant={TenantId} user={UserId}", tenantId, userId);
+                return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
+            }
+
+            if (conversation is null)
+            {
+                return SessionOwnershipFilterExtensions.SessionNotFoundOrNotOwned(httpContext);
+            }
+        }
+
         // Task 166 (S-43): the matter a pin names is authorized AS THE CALLER, before the repository write,
         // whatever the pinType. A request with no matterId is a private pin and is unchanged.
-        var matterDenied = await AuthorizePinMatterAsync(request!.MatterId, probe, httpContext, logger, ct);
+        var matterDenied = await AuthorizePinMatterAsync(request.MatterId, probe, httpContext, logger, ct);
         if (matterDenied is not null)
         {
             return matterDenied;
+        }
+
+        var content = request.Content;
+        if (conversation is not null)
+        {
+            if (lastTurnIsBeingStored)
+            {
+                return NotSaved(httpContext, StatusCodes.Status503ServiceUnavailable, ConversationNotStoredYetCode, ConversationNotStoredYetDetail);
+            }
+
+            content = ConversationPinText.From(conversation.Messages);
+            if (content.Length == 0)
+            {
+                // The stored session does not say whether it never had messages or lost them, so the answer does not either.
+                logger.LogInformation(
+                    "[PINNED-MEMORY] create: nothing to save in session={SessionId} messages={Count}", conversation.SessionId, conversation.Messages.Count);
+                return NotSaved(httpContext, StatusCodes.Status422UnprocessableEntity, ConversationEmptyCode, ConversationEmptyDetail);
+            }
+        }
+
+        if (await RefuseTextAsync(textCheck, request.Title!, content!, httpContext, logger, ct) is { } textRefused)
+        {
+            return textRefused;
         }
 
         // request is non-null after TryValidateCreateRequest succeeds.
@@ -334,8 +400,8 @@ public static class PinnedMemoryEndpoints
             TenantId = tenantId,
             UserId = userId,
             PinType = pinType,
-            Title = request!.Title!,
-            Content = request.Content!,
+            Title = request.Title!,
+            Content = content!,
             MatterId = string.IsNullOrWhiteSpace(request.MatterId) ? null : request.MatterId,
             CreatedAt = now,
             UpdatedAt = now,
@@ -399,6 +465,7 @@ public static class PinnedMemoryEndpoints
         HttpContext httpContext,
         IPinnedContextRepository repository,
         CallerRecordAccessProbe probe,
+        SavedTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<PinResponse> logger,
         string pinId,
@@ -449,6 +516,11 @@ public static class PinnedMemoryEndpoints
             if (matterDenied is not null)
             {
                 return matterDenied;
+            }
+
+            if (await RefuseTextAsync(textCheck, request.Title!, request.Content!, httpContext, logger, ct) is { } textRefused)
+            {
+                return textRefused;
             }
 
             var now = timeProvider.GetUtcNow();
@@ -663,12 +735,31 @@ public static class PinnedMemoryEndpoints
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(request.Content))
+        // Either a text or the session whose conversation is saved.
+        if (request.SessionId is not null)
+        {
+            if (string.IsNullOrWhiteSpace(request.SessionId))
+            {
+                problem = ValidationProblem("'sessionId' must not be empty.");
+                return false;
+            }
+            if (request.Content is not null)
+            {
+                problem = ValidationProblem("'content' must be absent when 'sessionId' is given.");
+                return false;
+            }
+            if (!string.Equals(request.PinType, "matter-fact", StringComparison.OrdinalIgnoreCase))
+            {
+                problem = ValidationProblem("'pinType' must be 'matter-fact' when 'sessionId' is given.");
+                return false;
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(request.Content))
         {
             problem = ValidationProblem("'content' is required.");
             return false;
         }
-        if (request.Content.Length > MaxContentLength)
+        else if (request.Content.Length > MaxContentLength)
         {
             problem = ValidationProblem($"'content' length {request.Content.Length} exceeds the maximum {MaxContentLength}.");
             return false;
@@ -772,6 +863,36 @@ public static class PinnedMemoryEndpoints
         return null;
     }
 
+    /// <summary>
+    /// The check of a pin's title and text before it is stored: <see langword="null"/> to store it, else the answer to return.
+    /// Every create and update goes through it, after the access answers.
+    /// </summary>
+    private static async Task<IResult?> RefuseTextAsync(
+        SavedTextCheck textCheck, string title, string content, HttpContext httpContext, ILogger logger, CancellationToken ct)
+    {
+        var use = await textCheck.CheckAsync(title, content, ct);
+        if (use == SavedTextUse.Allowed)
+        {
+            return null;
+        }
+
+        logger.LogInformation("[PINNED-MEMORY] text not stored outcome={Outcome}. CorrelationId={CorrelationId}", use, httpContext.TraceIdentifier);
+        return use == SavedTextUse.Refused
+            ? NotSaved(httpContext, StatusCodes.Status422UnprocessableEntity, TextRefusedCode, SavedTextCheck.RefusedDetail)
+            : NotSaved(httpContext, StatusCodes.Status503ServiceUnavailable, TextNotCheckedCode, SavedTextCheck.NoAnswerDetail);
+    }
+
+    private static IResult NotSaved(HttpContext httpContext, int status, string code, string detail) =>
+        Results.Problem(
+            statusCode: status,
+            title: "Not saved",
+            detail: detail,
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = code,
+                ["correlationId"] = httpContext.TraceIdentifier,
+            });
+
     private static IResult PinMatterDenied(HttpContext httpContext)
         => ProblemDetailsHelper.Forbidden("insufficient_rights", PinMatterDeniedDetail, httpContext.TraceIdentifier);
 
@@ -854,10 +975,16 @@ public sealed class CreatePinRequest
     [JsonPropertyName("title")]
     public string? Title { get; init; }
 
-    /// <summary>User-authored body content (≤1000 chars).</summary>
-    [Required]
+    /// <summary>User-authored body content (≤1000 chars). Required, unless <see cref="SessionId"/> is given.</summary>
     [JsonPropertyName("content")]
     public string? Content { get; init; }
+
+    /// <summary>
+    /// The caller's own chat session whose conversation is saved as a 'matter-fact': the server builds the text from the stored
+    /// messages. Then <see cref="Content"/> is absent.
+    /// </summary>
+    [JsonPropertyName("sessionId")]
+    public string? SessionId { get; init; }
 
     /// <summary>Kebab-case pin classification: 'user-preference' | 'system-rule' | 'matter-fact'.</summary>
     [Required]
