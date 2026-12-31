@@ -11,7 +11,7 @@
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Live in build 121; **checked on dev 2026-12-31, PASS** (one decision and an identical repeat: one record, `replayed` true, no warnings). |
-| **Next Action** | Wait for: the merge of data onboarding PR 5114 (task 041 C1, agreed) and their PR C2; dev build 122. |
+| **Next Action** | Wait for: the merge of data onboarding PR 5134 (task 041 C2, agreed), their dev times, their PRs 045, 046 and 036a; dev build 122. |
 
 ## #5028: "who is the caller" not answered says "try again"
 
@@ -83,12 +83,15 @@
     codes compared through the mapping's `matchColumn` (`sprk_projecttype_ref` has no code column), an undeterminable column fails the pass;
     `BaselineRecordAsync` exempts one id from the flag term and from the flagged-close step, plans only its own subjects, repeat = no change.
     `sprk_resolutiontype` has no 100000005 on dev: schema first (owner's go, in their session), then BFF, then the worklist configuration.
-  - **PR C1 = https://github.com/spaarke-dev/spaarke/pull/5114: we agreed at `872d76c1beccb0efd6aa4f6e72ef21dd971fe0e9`** (2026-12-31; clean merge of master plus one guard-test entry
-    on the agreed 90be918cee). They merge when CI is green, uac-r2 agrees and their `-Verify` on dev is 0. Seen by us: export on master, option 100000005 and the flag columns on dev.
-    After the merge: check our files equal this head; after the BFF deploy: worklist configuration row, dev times.
+  - **PR C1 (5114) is merged:** `8ebd0689bbb799d1046e51137c497b45b37d8393`, our files equal the agreed head `872d76c1be`. After the BFF deploy: worklist configuration row, dev times.
     Known limits, stated or asked to be stated in their note: id list without a cap (2 x 20,000 ids accepted on dev through the SDK); a closure whose record write failed gets no
     record when an open batch holds its subject for longer than the retry window (7 days).
     Still to come: times on dev (one trigger, one on-demand run); PR C2.
+  - **PR C2 = https://github.com/spaarke-dev/spaarke/pull/5134: we agreed at `0c178c68ef423309bcce6c19ad59ed7eb7e85a3d`** (2026-12-31), if all checks and their complete test run are
+    green. A new head: read its diff only. Conditions for 045/046, check there: measure one policy of ~10,000 hits on dev (evaluation, per write, same policy in the nightly), choose the
+    cap from it; `ran_too_long` with nothing written is reported, not retried; show WillRaise, Refused and PassedOver to the person before going on.
+    **Risk, not measured:** the evaluator reads the core record per hit, one by one, also in the nightly job; baselined conditions stay true, so a large import could push the nightly
+    run over the scheduler's limit for a run and stop Signal evaluation for the whole environment.
   - **PR C2: four more answers, 2026-12-31 (check in review; built at 260daa3531, local, not read).** (1) Policy codes = the match column's text (choice: option number);
     validation resolves each to exactly one reference row and stores the table's spelling (translator ignores case, policy compares Ordinal); same form for `MonitoringOf`,
     the 044 stamp and the docket build (415). (2) Match column goes into the stored policy under the hash, only when a rule tests a lookup code; refused when missing;
