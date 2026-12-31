@@ -791,6 +791,20 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
     }
 
     [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_NamesTheParentRecordOnOneLineWithoutDoubleQuotes()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        world.ParentName = Name;
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat(JsonSerializer.Serialize(new { query = Filed })), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        var content = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!.Content;
+        content.Should().Contain($"Filed under: matter {Shown}");
+        ShouldNameTheFileThisWay(content);
+    }
+
+    [Fact]
     public async Task ExecuteChatAsync_SearchDiscovery_NamesTheDocumentInOneForm()
     {
         await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);

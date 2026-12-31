@@ -134,14 +134,14 @@ public class AnalysisOrchestrationServiceTests
             Mock.Of<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), accessor, Mock.Of<ILogger<AnalysisDocumentLoader>>());
 
         var knowledge = await processor.ProcessRagKnowledgeAsync(
-            [new AnalysisKnowledge { Id = Guid.NewGuid(), Name = "Leases", Type = KnowledgeType.RagIndex }],
+            [new AnalysisKnowledge { Id = Guid.NewGuid(), Name = Name, Type = KnowledgeType.RagIndex }],
             new Sprk.Bff.Api.Models.Ai.DocumentAnalysisResult { Summary = "A lease." }, "caller", CancellationToken.None);
         var unread = await loader.ExtractDocumentTextAsync(
             new DocumentEntity { Id = Guid.NewGuid().ToString(), Name = Name }, CancellationToken.None);
 
         var content = knowledge.Should().ContainSingle().Subject.Content;
         ShouldNameTheFileThisWay(content);
-        content.Should().Contain($"### {Shown} (Relevance:");
+        content.Should().StartWith($"Retrieved from knowledge base: {Shown}").And.Contain($"### {Shown} (Relevance:");
         unread.Should().StartWith($"[Document: {Shown}]");
     }
 

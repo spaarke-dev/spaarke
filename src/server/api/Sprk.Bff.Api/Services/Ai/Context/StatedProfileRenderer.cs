@@ -5,6 +5,7 @@
 // re-baseline are TASK 032 — this renderer only guarantees deterministic (not byte-frozen) output.
 
 using System.Text;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Context;
 
@@ -62,7 +63,7 @@ public static class StatedProfileRenderer
 
         if (profile.PracticeAreaNames.Count > 0)
         {
-            sb.Append("\n- Practice Areas: ").Append(string.Join(", ", profile.PracticeAreaNames));
+            sb.Append("\n- Practice Areas: ").Append(string.Join(", ", profile.PracticeAreaNames.Select(ModelFileName.Of)));
         }
 
         // Free-text fields are guillemet-wrapped as untrusted user-stated content (task 052 F2).
