@@ -91,10 +91,11 @@ internal sealed class CsvTable : IAsyncDisposable
         {
             throw new SourceReadException(
                 SourceErrorCodes.HeaderUnreadable,
-                $"The header of the file '{_file}' cannot be read. {header.Reason ?? "It holds bytes that are not text in the encoding."}");
+                $"The header of the file '{_file}' cannot be read. {header.Reason ?? "It holds bytes that are not text in the encoding."}",
+                new SourceNames { Files = [_file] });
         }
 
-        SourceChecks.Header(header.Fields, $"the file '{_file}'");
+        SourceChecks.Header(header.Fields, $"the file '{_file}'", new SourceNames { Files = [_file] });
         _columns = header.Fields;
     }
 

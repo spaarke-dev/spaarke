@@ -54,6 +54,23 @@ public sealed class Issue4934_NewThreadNameFollowsTheSendersRightsTests
         ShouldBeNeutral(thread, "Messages");
     }
 
+    /// <summary>#4953: the question for the thread's name (the second one) has a time limit; no answer in time gives the neutral name.</summary>
+    [Theory]
+    [InlineData(CommunicationType.Message)]
+    [InlineData(CommunicationType.Email)]
+    public async Task Send_WhoseThreadNameQuestionDoesNotEnd_Succeeds_AndCreatesTheThreadWithTheNeutralName(CommunicationType channel)
+    {
+        var harness = new Harness();
+        harness.Rights.DoNotAnswer(Matter); // the first question, before the send: the message stores no name, so the thread asks
+        harness.Rights.HangsFromQuestion = 2;
+
+        var thread = await harness.SendAsync(FiledUnderTheMatter(channel)).WaitAsync(TimeSpan.FromSeconds(30));
+
+        harness.Rights.Calls.Should().HaveCount(2, "the precondition: the question for the thread's name is the one that does not end");
+        ShouldBeTheMattersThread(thread);
+        ShouldBeNeutral(thread, "Messages");
+    }
+
     [Fact]
     public async Task Send_ThatStartsAConversation_WithoutReadOnTheRecord_KeepsItsSubject_AndStoresNoRecordName()
     {

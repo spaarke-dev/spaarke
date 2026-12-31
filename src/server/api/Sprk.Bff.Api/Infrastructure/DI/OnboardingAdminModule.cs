@@ -50,6 +50,9 @@ public static class OnboardingAdminModule
         // Task 034: a person confirms the matches of a batch. Scoped: per request, like the record probe it takes.
         services.AddScoped<MatchConfirmationService>();
 
+        // Task 042: shows a person the job's reports about a batch. Scoped for the same reason.
+        services.AddScoped<OnboardingReportService>();
+
         // Task 042: the one caller of the onboarding job in Azure. Singleton: no per-request state. No redirect is followed, so the managed
         // identity's token goes to the address it was made for, and no handler repeats a start.
         services.AddHttpClient(OnboardingJobStarter.HttpClientName)

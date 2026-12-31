@@ -308,6 +308,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         new(W3, "ReadRowsAsync", "RowColumns", W3),
         new(RowReader, "ReadRowAsync", "ValueColumns", RowReader),
         new(RowReader, "ReadRowsAsync", "RowColumns", RowReader),
+        new(RowReader, "ReadRowsAsync", "CheckColumns", RowReader),
         new(RowReader, "ReadRowAsync", "RowColumns", RowReader),
         new(Outcomes + "RenewalMistakeStatements.cs", "ReadRowAsync", "IpRenewalDecisionWriter.PersonCloseRowColumns", W5),
     ];

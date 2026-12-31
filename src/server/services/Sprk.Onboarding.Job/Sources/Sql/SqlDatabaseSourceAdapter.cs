@@ -82,7 +82,7 @@ internal sealed class SqlDatabaseSourceAdapter(
         SourceChecks.Options(source, "database", "schema", "tables");
 
         var database = source.Options.TryGetValue("database", out var name) ? CheckName(name, "database")
-            : throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'database' is required.");
+            : throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'database' is required.", SourceNames.Option("database"));
         var schema = source.Options.TryGetValue("schema", out var given) ? CheckName(given, "schema") : DefaultSchema;
 
         IReadOnlyList<string>? tables = null;
@@ -91,7 +91,7 @@ internal sealed class SqlDatabaseSourceAdapter(
             tables = [.. list.Split(',', StringSplitOptions.TrimEntries).Select(table => CheckName(table, "tables"))];
             if (tables.Distinct(StringComparer.Ordinal).Count() != tables.Count)
             {
-                throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'tables' names a table twice.");
+                throw new SourceReadException(SourceErrorCodes.OptionInvalid, "The option 'tables' names a table twice.", SourceNames.Option("tables"));
             }
         }
 
@@ -112,9 +112,10 @@ internal sealed class SqlDatabaseSourceAdapter(
 
     private static string CheckName(string name, string option) =>
         !string.IsNullOrWhiteSpace(name) && name.Length <= MaxNameLength && !name.Any(char.IsControl) ? name
-        : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{option}' holds an empty name or one that is too long.");
+        : throw new SourceReadException(SourceErrorCodes.OptionInvalid, $"The option '{option}' holds an empty name or one that is too long.",
+            SourceNames.Option(option));
 
-    private static SourceReadException UnknownSet(string sourceSet) => new(SourceErrorCodes.SetUnknown, $"The source has no set '{sourceSet}'.");
+    private static SourceReadException UnknownSet(string sourceSet) => SourceChecks.UnknownSet(sourceSet);
 
     private async Task<DbConnection> OpenAsync(Request request, CancellationToken ct)
     {

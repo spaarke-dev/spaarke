@@ -168,6 +168,8 @@ public class OnboardingStagedReportRoundTripTests
 
         public Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default) => throw Unused();
 
+        public Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => throw Unused();
+
         public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => throw Unused();
 
         public Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default) => throw Unused();

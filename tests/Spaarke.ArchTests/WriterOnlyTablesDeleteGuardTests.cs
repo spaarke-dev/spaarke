@@ -138,6 +138,10 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes one sprk_procedureassignment row (AssignmentTable): the override taken off a record, in the transaction that records the decision."),
         (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "CompensateAsync",
             "Undoes a failed commit: the stored file rows (StoredFileSchema.Entity) and the sprk_invoice (InvoiceEntity) this submission created."),
+        (typeof(Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckStore), "WriteAsync",
+            "Replaces ONE sprk_renewalcheck row (RenewalCheckColumns.Table), a writer-only table whose one writer this is: a row at an id the check computed, which a "
+            + "successful read shows another identity created or last changed. The delete, on the row version read, and the create at the same id are in one "
+            + "transaction, and only after RenewalCheckIdentity answered \"not changed\" (spaarke-rules-engine-r1 task 405l)."),
     };
 
     private static readonly IReadOnlyList<(Type Type, string Method)> DeleteTools = new[]

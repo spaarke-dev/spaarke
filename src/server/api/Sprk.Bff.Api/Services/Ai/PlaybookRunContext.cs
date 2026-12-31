@@ -185,6 +185,9 @@ public class PlaybookRunContext
     /// </summary>
     public DocumentContext? Document { get; set; }
 
+    /// <summary>#5051: <see cref="PlaybookRunRequest.LoadDocument"/>.</summary>
+    public bool LoadDocument { get; init; }
+
     /// <summary>
     /// Cancellation token for this run.
     /// </summary>

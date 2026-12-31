@@ -34,12 +34,14 @@ public sealed class OverriddenCreatedOnWriteGuardTests
 
     /// <summary>
     /// The files that only read the column (task 405h). <c>EngineRowSeal.MissingSealKind</c>: an engine row with no seal is named as older than the start of
-    /// sealing only by its real creation date. <c>EngineSealStart</c>: the same for the row that holds that start.
+    /// sealing only by its real creation date. <c>EngineSealStart</c>: the same for the row that holds that start. <c>RenewalTaskSealCheck</c> (task 405l): selects it for
+    /// <c>MissingSealKind</c>.
     /// </summary>
     private static readonly string[] ReadingFiles =
     [
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineRowSeal.cs",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineSealStart.cs",
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalTaskSealCheck.cs",
     ];
 
     /// <summary>Known mentions, by repo-relative path (forward slashes): file → number of mentions. Each is a refusal or a read, not a write.</summary>
@@ -48,6 +50,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
         [RefusalListFile] = 1,
         [ReadingFiles[0]] = 3, // the constant (its name and its value) and one read
         [ReadingFiles[1]] = 2, // one column to select and one read
+        [ReadingFiles[2]] = 1, // one column to select
     };
 
     private static readonly string[] WriterFiles =

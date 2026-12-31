@@ -47,11 +47,17 @@ public sealed class RenewalInputsFingerprintTests
 
     // ── the value ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat")]
-    public void FixedInputs_FixedValue() =>
-        Assert.Equal(
-            (2, "a9d73da319b988cb15e4a96c678dd26e", "eb89935d989f032dc1f7df9ee2d9cc3a"),
-            (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot, planner: BeforeSources)), Value(Compute(Right1, ReissueSlot, planner: 8))));
+    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat and the planner number")]
+    public void FixedInputs_FixedValue()
+    {
+        var expected = (2, "a9d73da319b988cb15e4a96c678dd26e", "eb89935d989f032dc1f7df9ee2d9cc3a");
+
+        var actual = (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot, planner: BeforeSources)), Value(Compute(Right1, ReissueSlot, planner: 8)));
+
+        Assert.True(expected == actual,
+            $"The text of the fingerprint changed: {actual}, was {expected}. Raise TextFormat and PlannerNumber with it, so a value stored before is not compared with a new one, " +
+            "and add the new planner number's value here beside the ones that are pinned.");
+    }
 
     [Fact(DisplayName = "The same facts on two days give one fingerprint, whatever is planned on each day")]
     public void TwoDays_Equal()

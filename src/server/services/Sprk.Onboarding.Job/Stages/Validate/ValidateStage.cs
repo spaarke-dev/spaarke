@@ -124,6 +124,7 @@ public sealed class ValidateStage(
             batchId, runId, context.MapRunId, hash, blocked, string.Join(",", findings.Blocking.Order(StringComparer.Ordinal)), findings.NotBuilt.Count, findings.NotRun.Count);
         if (blocked)
         {
+            await NoteBlockedReportAsync(runId, batchId, hash, ct).ConfigureAwait(false);
             throw new StageRefusedException(StageCodes.ValidationBlocked);
         }
 
@@ -320,6 +321,23 @@ public sealed class ValidateStage(
         {
             findings.Blocking.Add(name);
             findings.Sections.TryAdd(name, new JsonObject { ["state"] = "not run: the list of required checks does not name this check" });
+        }
+    }
+
+    /// <summary>Notes on the run which report blocks, for a person to see. Without the note there is none to see; the run ends the same.</summary>
+    private async Task NoteBlockedReportAsync(Guid runId, Guid batchId, string hash, CancellationToken ct)
+    {
+        try
+        {
+            if (!(await runs.NoteBlockedReportAsync(runId, batchId, hash, ct).ConfigureAwait(false)).Succeeded)
+            {
+                logger.LogWarning("The report that blocks was not noted. BatchId={BatchId} RunId={RunId}", batchId, runId);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("The report that blocks was not noted. BatchId={BatchId} RunId={RunId} ExceptionType={ExceptionType}",
+                batchId, runId, ex.GetType().Name);
         }
     }
 

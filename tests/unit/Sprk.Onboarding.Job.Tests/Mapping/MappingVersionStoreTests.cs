@@ -322,6 +322,8 @@ public sealed class MappingVersionStoreTests : IDisposable
             return inner.PutReportAsync(batchId, name, content, overwrite, ct);
         }
 
+        public Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => throw new NotSupportedException();
+
         public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => inner.GetReportAsync(batchId, name, ct);
 
         public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default) => inner.PutValidationReportAsync(batchId, content, ct);

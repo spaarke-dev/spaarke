@@ -45,10 +45,37 @@ internal static class SourceErrorCodes
 }
 
 /// <summary>
-/// A source that cannot be read at all. <see cref="Code"/> is safe to log, and is all that leaves the job today: no report is written on a
-/// refusal. The message may name an option, a column or a file, so it is never logged; it holds no cell value.
+/// A source that cannot be read at all. <see cref="Code"/> is safe to log. <see cref="Names"/> says where, for the report on the refusal
+/// (<c>ExtractRefusalReport</c>) only. The message may name an option, a column or a file, so it is neither logged nor written anywhere.
 /// </summary>
-internal sealed class SourceReadException(string code, string message) : Exception(message)
+internal sealed class SourceReadException(string code, string message, SourceNames? names = null) : Exception(message)
 {
     public string Code { get; } = code;
+
+    public SourceNames Names { get; } = names ?? SourceNames.None;
+}
+
+/// <summary>
+/// What a refusal is about: files, sets and options by name, columns by name when the mapping or the format names them, else by position.
+/// What the first line of a file holds is never given by name: without a header that line is a row. Never a cell's or an option's value, or a
+/// text of a server or a library.
+/// </summary>
+internal sealed record SourceNames
+{
+    public static readonly SourceNames None = new();
+
+    public IReadOnlyList<string> Files { get; init; } = [];
+
+    public IReadOnlyList<string> Sets { get; init; } = [];
+
+    /// <summary>Names from the mapping or the format only.</summary>
+    public IReadOnlyList<string> Columns { get; init; } = [];
+
+    /// <summary>Columns of the source, counted from 1.</summary>
+    public IReadOnlyList<int> ColumnPositions { get; init; } = [];
+
+    public IReadOnlyList<string> Options { get; init; } = [];
+
+    /// <summary>A refusal about an option of the mapping.</summary>
+    public static SourceNames Option(string name) => new() { Options = [name] };
 }
