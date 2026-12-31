@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-30 (#5004 in progress; dev on build 109) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-30 (#5004 closed; PR 5024 merged; dev on build 117) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -8,25 +8,24 @@
 
 | Field | Value |
 |---|---|
-| **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
+| **Task** | None active. #5004 is closed. R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | Wait for peers (landed SHAs of PRs 5024 and 5045). |
+| **Next Action** | Owner to say whether #5028 is fixed now or later (asked here and by ebilling-r1; do not start before). Next dev build: read our files, move the baseline. |
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
 - **Decision route: done.** PR 5016 (https://github.com/spaarke-dev/spaarke/pull/5016) merged as `6213dafac1c73328b70c4d460c59f3a17562b16d`, all checks green;
   uac-r2 and ebilling agreed. Live on dev in build 117; checked there 2026-12-30, PASS in the Console and on the Record Decisions page.
-- **The issue stays open for two parts:**
-  - Billing: ebilling-r1 does it in its own PR; review it when it touches `Services/Signals/**`.
-  - The caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered" from "no such user"): ours, not started, no owner go yet. Agreed shape and places:
-    https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA.
+- **#5004 is closed.** The billing part is PR 5045 (below). The rest, the caller's identity (`GetCallerSystemUserIdAsync` cannot tell "not answered"
+  from "no such user"), is #5028: ours and billing's, not started, no owner go yet. Agreed shape:
+  https://github.com/spaarke-dev/spaarke/issues/5004#issuecomment-8230611457. uac-r2 reviews at a full SHA; agree with ebilling who builds the shared probe method.
 - **ebilling PR 5017 (#3859, two dates to Date Only):** agreed for `Services/Signals` at `79dc579977`. No change in our code.
 - **ebilling PR 5022 (#4300, job lock):** merged as `4bd3dc2e1f`; our four job files are as agreed. Not in build 117.
-- **ebilling PR 5045 (#5004, billing part):** agreed for `DecisionCallerRights.cs` at `2cd5e395eb`, on green CI. They send the landed SHA. It closes #5004; the
-  caller-identity part (ours and the billing routes) is now #5028: our part is not started and needs the owner's go; agree with ebilling who builds the shared probe method.
-- **IP module PR 5024 (#4948, after-create stamp):** agreed for `DecisionRecordWriter.cs` and `SignalWriter.cs` at `e3745bbe15`, on its complete run, ArchTests and
-  green CI. They send the landed SHA; a conflict in either file comes back to us.
+- **ebilling PR 5045 (#5004, billing part):** merged as `003c176341`; `DecisionCallerRights.cs` is as agreed. Not in build 117.
+- **IP module PR 5024 (#4948, after-create step):** merged as `bd57b61692`. Its change in `DecisionRecordWriter.cs` and `SignalWriter.cs` is as agreed at `e3745bbe15`.
+  The other difference in `DecisionRecordWriter.cs` is PR 5048 (IP data classes and the record-id formula moved out). Not in build 117. From
+  that build on, a directly created Signal or Decision Record runs the shared after-create step; check that on dev.
 
 ## Dev BFF
 
@@ -56,9 +55,6 @@
 - **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
   #1493 and #1507 (clean-up of the retired bell notifications) are still open, with no owner or date.
 - **Data onboarding task 034, slice 10a** (#4972): merged 2026-12-30 as `9480c4d9ca`.
-- **IP module #4948** (stamp step after the create in `DecisionRecordWriter` and `SignalWriter`): approach agreed with conditions,
-  2026-12-30, by message. `InquiryReplyTodoCreator.cs` stays unchanged, listed as a guarded exemption (option A). Waiting for their PR number and head; read the diff before the merge. `SignalWriter` stamps nothing at create
-  today (#1872, open), so for Signals the step sets the first stamp. `TaskActionCore` is not ours.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
