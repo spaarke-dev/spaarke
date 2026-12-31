@@ -867,23 +867,32 @@ public class IntakeRunStore
     /// caller treats that as a retryable failure and never ends the run without its trigger. The stage write is idempotent and the
     /// trigger key is the same on every retry.
     /// </returns>
-    public virtual async Task<bool> RaiseNeedsTriageAsync(Guid requestId, Guid runId, string? correlationId, CancellationToken ct)
+    public virtual async Task<bool> RaiseNeedsTriageAsync(
+        Guid requestId, Guid runId, string? correlationId, CancellationToken ct, IReadOnlyList<SignalEvidenceRef>? evidence = null)
     {
         var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-        if (run?.State.Markers.ContainsKey(TriageStagedMarker) == true)
+        var marker = evidence is { Count: > 0 } ? TriageStagedAfterPersistMarker : TriageStagedMarker;
+        if (run?.State.Markers.ContainsKey(marker) == true)
         {
             _logger.LogInformation("Intake run {RunId}: its triage stage was already written; only the trigger is sent again", runId);
         }
         else if (await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, IntakeStatusCycles.Triage, ct).ConfigureAwait(false))
         {
-            await MarkContinuationEnqueuedAsync(runId, TriageStagedMarker, $"intake-triage-staged:{runId:N}", ct).ConfigureAwait(false);
+            await MarkContinuationEnqueuedAsync(runId, marker, $"intake-{marker}:{runId:N}", ct).ConfigureAwait(false);
         }
 
-        return await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
+        return evidence is { Count: > 0 }
+            ? await _signals.EnqueueWithContextAsync(
+                SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, evidence, IntakeTriageEvidence.PolicyCode, correlationId, ct).ConfigureAwait(false)
+            : await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
     }
 
     /// <summary>The run state marker written once its request's stage was moved to Needs triage (<see cref="RaiseNeedsTriageAsync"/>).</summary>
     internal const string TriageStagedMarker = "triage-staged";
+
+    /// <summary>The same marker for the triage a run raises after Persist, with evidence. It is its own: a run that was held at an earlier
+    /// triage, sorted by a person and re-driven has items nobody has seen yet, so its request must go to Needs triage once more.</summary>
+    internal const string TriageStagedAfterPersistMarker = "triage-staged-after-persist";
 
     /// <summary>
     /// The second half of a <see cref="IntakeExternalStopKind.Fail"/>, after the fence write held the run: the request moves to Needs

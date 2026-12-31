@@ -190,8 +190,11 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
 
     internal const string OutcomeOk = "ok";
 
-    /// <summary>The assistant does not use the content of the file (<see cref="ChatSessionFile.IsRefused"/>).</summary>
+    /// <summary>The assistant does not use the content of the file (<see cref="SessionFileUse.Refused"/>).</summary>
     internal const string ReasonNotUsable = "content_not_usable";
+
+    /// <summary>The text of the file could not be checked in full (<see cref="SessionFileUse.NotInFull"/>).</summary>
+    internal const string ReasonNotInFull = "content_not_checked_in_full";
 
     /// <summary>This read did not reach the file (<see cref="ChatSessionFile.IsNotReached"/>).</summary>
     internal const string ReasonNotReached = "not_read_this_time";
@@ -537,8 +540,8 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             // Mode dispatch (architecture §6.3)
             var (payload, outcome) = args.Scope switch
             {
-                _ when file.IsRefused => (LeftOutPayload(file, ReasonNotUsable), ReasonNotUsable),
-                _ when file.IsNotReached => (LeftOutPayload(file, ReasonNotReached), ReasonNotReached),
+                _ when SessionFileTextCheck.UseOf(file) is var use and not SessionFileUse.Allowed =>
+                    (LeftOutPayload(file, ReasonOf(use)), ReasonOf(use)),
                 ScopeSummary => HandleSummary(file),
                 ScopeFullText => await HandleFullTextAsync(context, file, args, cancellationToken)
                     .ConfigureAwait(false),
@@ -753,11 +756,21 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
         }, OutcomeOk);
     }
 
+    private static string ReasonOf(SessionFileUse use) => use switch
+    {
+        SessionFileUse.NotReached => ReasonNotReached,
+        SessionFileUse.NotInFull => ReasonNotInFull,
+        _ => ReasonNotUsable,
+    };
+
     private static RecallSessionFilePayload LeftOutPayload(ChatSessionFile file, string reason) => new()
     {
-        Content = reason == ReasonNotReached
-            ? SessionFileTextCheck.NotReachedNote(file.FileName)
-            : SessionFileTextCheck.RefusedNote(file.FileName),
+        Content = reason switch
+        {
+            ReasonNotReached => SessionFileTextCheck.NotReachedNote(file.FileName),
+            ReasonNotInFull => SessionFileTextCheck.NotInFullNote(file.FileName),
+            _ => SessionFileTextCheck.RefusedNote(file.FileName),
+        },
         Citations = [],
         ScopeTruncated = true,
         TruncationReason = reason
@@ -1005,7 +1018,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
 
         internal bool Rehydrating => NotReadReason == TruncationReasonRehydrating;
 
-        internal bool IsLeftOut => NotReadReason is ReasonNotUsable or ReasonNotReached;
+        internal bool IsLeftOut => NotReadReason is ReasonNotUsable or ReasonNotInFull or ReasonNotReached;
 
         internal static SessionFileSearch Ok(IReadOnlyList<RagSearchResult> results, int returned)
             => new(results, returned, null);
@@ -1119,14 +1132,9 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             return SessionFileSearch.NotRead(NotReadRebuildFailed);
         }
 
-        if (rehydration.Outcome == SessionFileRehydrationOutcome.Refused)
+        if (rehydration.Outcome == SessionFileRehydrationOutcome.LeftOut)
         {
-            return SessionFileSearch.NotRead(ReasonNotUsable);
-        }
-
-        if (rehydration.Outcome == SessionFileRehydrationOutcome.NotReached)
-        {
-            return SessionFileSearch.NotRead(ReasonNotReached);
+            return SessionFileSearch.NotRead(ReasonOf(rehydration.Use));
         }
 
         if (rehydration.Outcome != SessionFileRehydrationOutcome.Reindexed)

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -1288,7 +1289,12 @@ public class SprkChatAgentFactory
         // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
         var fileList = string.Join(", ", usable.Select(f =>
             $"{f.FileName}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
-            + $"{(f.IsRefused ? " (you cannot use its content; the user can open it)" : string.Empty)} [fileId {f.FileId}]"));
+            + $"{(SessionFileTextCheck.UseOf(f) switch
+            {
+                SessionFileUse.Refused => " (you cannot use its content; the user can open it)",
+                SessionFileUse.NotInFull => " (its text could not be checked in full, so you cannot use it; tell the user, who can open it or add a smaller part of it)",
+                _ => string.Empty,
+            })} [fileId {f.FileId}]"));
         var pluralSuffix = usable.Count == 1 ? string.Empty : "s";
 
         // Two leading newlines isolate the suffix as its own paragraph so the LLM does

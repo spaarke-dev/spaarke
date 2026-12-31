@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Serialization;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 
@@ -167,14 +168,9 @@ public sealed partial class RecallSessionFileHandler
         RebuildAllowance rebuilds,
         CancellationToken cancellationToken)
     {
-        if (file.IsRefused)
+        if (SessionFileTextCheck.UseOf(file) is var use and not SessionFileUse.Allowed)
         {
-            return FileRead.NotRead(file, ReasonNotUsable);
-        }
-
-        if (file.IsNotReached)
-        {
-            return FileRead.NotRead(file, ReasonNotReached);
+            return FileRead.NotRead(file, ReasonOf(use));
         }
 
         // A quote is decided by the text alone, so it reads the file's passages and needs no ranking.
@@ -418,6 +414,7 @@ public sealed partial class RecallSessionFileHandler
     private static string InWords(string reason) => reason switch
     {
         ReasonNotUsable => "the assistant cannot use its content; the user can open it",
+        ReasonNotInFull => "its text could not be checked in full, for example because it is very long; the user can open it or add a smaller part of it",
         ReasonNotReached => "it was not read this time; search again to include it",
         OutcomeSearchUnavailable => "the search did not work",
         TruncationReasonRehydrating => "it is being made searchable again; try again shortly",

@@ -844,6 +844,57 @@ public partial class IpKeyFieldChangeTests
         cleared.RootElement.GetProperty("sprk_entitysize").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
+    // ── The priority claim: a key field no rule reads, read only when the change names it ────────────────────────────
+
+    [Theory]
+    [InlineData(100000000)]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task ApplyAsync_ThePriorityClaim_IsReadAndWritten_AsItsChoiceNumber_AndAClearIsANull(int? option)
+    {
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_priorityclaim"] = option == 100000000 ? 100000001 : 100000000;
+
+        (await Change(new { sprk_priorityclaim = option })).Should().BeOfType<NoContent>();
+
+        _caller.Reads.Should().Contain(r => r.StartsWith($"sprk_iprights({RightId:D})?$select=", StringComparison.Ordinal)
+                                            && r.Contains("sprk_priorityclaim", StringComparison.Ordinal));
+        using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
+        written.RootElement.EnumerateObject().Select(p => p.Name).Should().Contain("sprk_priorityclaim");
+        var value = written.RootElement.GetProperty("sprk_priorityclaim");
+        (value.ValueKind == JsonValueKind.Null ? (int?)null : value.GetInt32()).Should().Be(option);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AChangeThatDoesNotNameThePriorityClaim_NeverAsksForTheColumn()
+    {
+        (await Change(new { sprk_entitysize = 100000001 })).Should().BeOfType<NoContent>();
+
+        _caller.Reads.Should().NotContain(r => r.Contains("sprk_priorityclaim", StringComparison.Ordinal),
+            "an environment without the column still answers every other change");
+    }
+
+    /// <summary>The options are Dataverse's to hold, as for every choice of the right: its 400 is the route's 400.</summary>
+    [Fact]
+    public async Task ApplyAsync_APriorityClaimDataverseDoesNotKnow_Is400()
+    {
+        _caller.PatchStatus = StatusCodes.Status400BadRequest;
+
+        var result = await Change(new { sprk_priorityclaim = 100000007 });
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        problem.ProblemDetails.Detail.Should().Be("Dataverse refused the change as written, so nothing was changed.");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_APriorityClaimThatIsNotANumber_Is400_AndNothingIsReadOrWritten()
+    {
+        Problem(await Change(new { sprk_priorityclaim = "Priority claimed" }), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
+
+        _caller.Reads.Should().BeEmpty();
+        _caller.Patches.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ApplyAsync_AParentOnAFilingTypeThatTakesNone_Is400ParentNotAllowed_AndWritesNothing()
     {

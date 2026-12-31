@@ -285,6 +285,50 @@ public class ChatSessionManager
             StatusCodes.Status503ServiceUnavailable, innerException: fault);
     }
 
+    private const string StoringTurnResource = "chat-turn-storing";
+
+    /// <summary>Longer than a turn takes to be stored; the mark of a turn that ended without clearing it expires.</summary>
+    private static readonly TimeSpan StoringTurnTtl = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Marks that a turn is shown to the person and not stored yet. The page may send its next request as soon as it has the turn,
+    /// so a reader that needs the whole conversation asks <see cref="IsTurnBeingStoredAsync"/> before it reads the session.
+    /// Returns what <see cref="TurnIsStoredAsync"/> needs. A turn does not fail when the mark cannot be written.
+    /// </summary>
+    internal async Task<string> TurnIsBeingStoredAsync(string tenantId, string sessionId)
+    {
+        var mark = Guid.NewGuid().ToString("N");
+        try
+        {
+            await _cache.SetAsync(
+                tenantId, StoringTurnResource, sessionId, CacheVersion, mark, StoringTurnTtl, ct: CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The mark of a turn being stored could not be written for session {SessionId}", sessionId);
+        }
+
+        return mark;
+    }
+
+    /// <summary>Takes back the mark of <see cref="TurnIsBeingStoredAsync"/>, unless a later turn has set its own.</summary>
+    internal async Task TurnIsStoredAsync(string tenantId, string sessionId, string mark)
+    {
+        try
+        {
+            await _cache.RemoveIfValueAsync(
+                tenantId, StoringTurnResource, sessionId, CacheVersion, mark, ct: CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The mark of a turn being stored could not be removed for session {SessionId}; it expires", sessionId);
+        }
+    }
+
+    /// <summary>Whether a turn of the session is shown and not stored yet. Ask before the session is read.</summary>
+    internal virtual async Task<bool> IsTurnBeingStoredAsync(string tenantId, string sessionId, CancellationToken ct) =>
+        await _cache.GetAsync<string>(tenantId, StoringTurnResource, sessionId, CacheVersion, ct: ct).ConfigureAwait(false) is not null;
+
     /// <summary>
     /// The one way a session is loaded. Every writer of a session starts from one, so an output without a stored
     /// <see cref="SessionOutput.DocumentRef"/> gets what the session is about before that writer changes it.

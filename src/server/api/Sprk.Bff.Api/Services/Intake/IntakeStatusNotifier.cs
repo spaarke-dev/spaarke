@@ -36,6 +36,10 @@ public static class IntakeStatusCycles
     /// decision (<see cref="IntakeRunState.WithoutDocuments"/>). The email says so instead of the stage's ordinary sentence.</summary>
     public const string ReturnWithoutDocuments = "return-without-documents";
 
+    /// <summary>The Return and Record stages moved the request to Returned, and the run had nothing to return
+    /// (<see cref="IntakePersistedOutputs.NothingToReturn"/>). The email says so, in every channel: no door sends a message of its own.</summary>
+    public const string ReturnNothing = "return-nothing";
+
     /// <summary>A rejection moved the request back to In review. A run is rejected at most once (the rejection ends it), so the run id is the cycle.</summary>
     public const string Reject = "reject";
 }
@@ -129,11 +133,13 @@ public class IntakeStatusNotifier
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>The fixed status sentence of a stage change: the stage's own, or the one of a run that finished without documents.</summary>
-    private static string? StatusText(IntakeStageChange change) =>
-        change is { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnWithoutDocuments }
-            ? IntakeDoorReturnBase.WithoutDocumentsText
-            : StatusText(change.Stage);
+    /// <summary>The fixed status sentence of a stage change: the stage's own, or the one of a run that returned no documents.</summary>
+    private static string? StatusText(IntakeStageChange change) => change switch
+    {
+        { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnWithoutDocuments } => IntakeDoorReturnBase.WithoutDocumentsText,
+        { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnNothing } => IntakeDoorReturnBase.NothingToReturnText,
+        _ => StatusText(change.Stage),
+    };
 
     /// <summary>The fixed status sentence of a stage, or null when the stage has no status email. The ONLY text of the body besides the number and link.</summary>
     internal static string? StatusText(int stage) => stage switch
@@ -180,7 +186,9 @@ public class IntakeStatusNotifier
         }
 
         // The email door's Return replies to the requester with the documents (task 043): that email says the request was returned.
+        // A run with nothing to return has no such reply, so this email is the one that tells them.
         if (change.Stage == IntakeRequestStages.Returned
+            && change.CycleKey != IntakeStatusCycles.ReturnNothing
             && request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value == IntakeChannels.Email)
         {
             return (IntakeStatusEmailOutcome.NotSent, null);

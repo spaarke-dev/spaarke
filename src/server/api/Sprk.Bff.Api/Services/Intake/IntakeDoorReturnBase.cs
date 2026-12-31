@@ -41,6 +41,11 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
     /// <summary>What the requester is told when the run finishes without documents (ADR-015: no content).</summary>
     internal const string WithoutDocumentsText = "Your request has been reviewed. No documents are returned with it.";
 
+    /// <summary>What the requester is told when a run ends with nothing to return (<see cref="IntakeReturnContext.NothingToReturn"/>). The
+    /// docketing harness is the only one that ends a run that way, so the sentence is its (no content, ADR-015).</summary>
+    internal const string NothingToReturnText =
+        "Your report was received and sent to docketing for review. Nothing is docketed until a person confirms it.";
+
     /// <summary>The run marker a hold sets when the release landed but the message after it did not. It says that a release once happened,
     /// never that an output is open now: the outputs' rows say that.</summary>
     internal const string ReleasedMarker = "released";
@@ -67,6 +72,9 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
 
         /// <summary>None: the run finishes without documents.</summary>
         None,
+
+        /// <summary>None, because the run had none to return (<see cref="IntakeReturnContext.NothingToReturn"/>).</summary>
+        Nothing,
     }
 
     private readonly string _label;
@@ -114,6 +122,12 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         IntakeReturnContext context, CancellationToken cancellationToken,
         Func<IReadOnlyList<ApprovedOutput>, int, Task<IntakeDoorReturnOutcome?>>? beforeRelease = null)
     {
+        if (context.NothingToReturn)
+        {
+            _logger.LogInformation("{Door} return of run {RunId}: the run has nothing to return", _label, context.RunId);
+            return (null, Returned.Nothing);
+        }
+
         if (context.WithoutDocuments)
         {
             return (await CheckNothingReturnedAsync(context, cancellationToken).ConfigureAwait(false), Returned.None);

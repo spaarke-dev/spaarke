@@ -1247,6 +1247,7 @@ public sealed partial class RecordRepairModeTests
     [InlineData("sprk_ipright", "sprk_internationalnumber")]
     [InlineData("sprk_ipright", "sprk_familyid")]
     [InlineData("sprk_ipright", "sprk_regardingipfamily")]
+    [InlineData("sprk_ipright", "sprk_priorityclaim")]
     [InlineData("sprk_ipfamily", "sprk_iptype")]
     [InlineData("sprk_ipinventorlink", "sprk_familyid")]
     [InlineData("sprk_ipownership", "sprk_familyid")]

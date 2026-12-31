@@ -120,7 +120,7 @@ const HARD_SLASH_DESCRIPTIONS: Readonly<Record<HardSlashCommand, string>> = {
   '/help': 'Open this panel listing all available commands.',
   '/export': 'Download the conversation history as a markdown file.',
   '/save-to-matter':
-    'Save the conversation to a matter as a pinned memory. Argument: matter id (optional if a matter is in context).',
+    'Save the conversation to a matter as a pinned memory for everyone who uses the assistant on that matter. Argument: matter id (optional if a matter is in context).',
   '/playbooks':
     'Browse the Playbook Library — lists every playbook with its consumer mapping; pick one to invoke.',
 };

@@ -1049,6 +1049,14 @@ public class EmailReturnTests
         StoredLevel(External).Should().Be(withoutDocuments ? InheritedAccessPermission.Restricted : InheritedAccessPermission.Standard);
     }
 
+    [Fact]
+    public async Task NothingToReturn_SendsNoReply_BecauseNobodyApprovedTheRun()
+    {
+        (await DeliverAsync(Door(), Context() with { NothingToReturn = true })).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        NothingReleasedOrSent();
+    }
+
     [Theory]
     [InlineData(InheritedAccessPermission.Limited)]
     [InlineData(InheritedAccessPermission.Restricted)]
