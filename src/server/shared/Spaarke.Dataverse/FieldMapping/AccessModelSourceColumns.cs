@@ -72,6 +72,9 @@ public static class AccessModelSourceColumns
         // sprk_communication: the email-document filing retry marker (task 154). While it is set the external plane hides that
         // communication's email documents (CommunicationOpenThreadGate), so it gates an external caller's view of them
         "sprk_documentfilingpending",
+
+        // ten tables: the Don't Monitor flag (data-onboarding task 041); no mapping writes it, and none reads it past the caller's view
+        RecordColumnSets.MonitoringFlagColumn,
     };
 
     /// <summary>Whether <paramref name="column"/> is an access-model column (by exact name or by the identity-collision prefix).</summary>

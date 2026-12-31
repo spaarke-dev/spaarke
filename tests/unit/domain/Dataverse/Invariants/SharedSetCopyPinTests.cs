@@ -80,12 +80,13 @@ public class SharedSetCopyPinTests
 
         exact.Intersect(secureRoot).Order(StringComparer.Ordinal).Should().Equal("sprk_accessinheritance", "sprk_accesspermission", "sprk_issecure");
 
-        // Its own members beyond the shared sets: the systemuser access columns (#4412, which now hold sprk_homeobjectid, sprk_hometenantid and sprk_primarycontact) and exactly ten more.
+        // Its own members beyond the shared sets: the systemuser access columns (#4412, which now hold sprk_homeobjectid, sprk_hometenantid and sprk_primarycontact) and exactly eleven more.
         var systemUser = Lower(InheritedAccessPermission.AccessColumns[RecordContainerResolver.SystemUserEntity]);
         exact.Except(access).Except(secureRoot).Except(systemUser).Order(StringComparer.Ordinal).Should().Equal(
             "adx_identity_logonenabled",
             "adx_identity_passwordhash",
             "sprk_documentfilingpending",
+            "sprk_dontmonitor",
             "sprk_firmhold",
             "sprk_graphdriveid",
             "sprk_graphitemid",
