@@ -4138,3 +4138,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: provisioning PR 5081: AGREE carried to a182b8a02f055e92277f8a48d04a2986e285efa6 (one guard-list line).
 - 2026-12-31: look for PR 5073 on build 121 failed: a .msg from storage was not read (older line). Fix = PR 5084 (mine, b4999d5127); wanted in 122, look repeated after it (S/msgidx2.py). Dev has 0 .msg documents.
 - 2026-12-31: rules 414 c2b (one assembly of a right's facts) read at 165c357dc8: three guard lines YES; the callers of JudgeHistories are listed in c2c, and a background read needs an answer for every right. Full SHA to come.
+- 2026-12-31: rules 414 c2b, PR 5086: AGREE at ac9df7f15c57b5b42405db5247a66a5449121deb, green checks.
