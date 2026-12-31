@@ -629,6 +629,41 @@ public partial class SignalReevaluationJobTests
     }
 
     [Fact]
+    public async Task Baseline_ASignalThatReadsBackWithAnotherOwner_IsCounted_AndThePassStops()
+    {
+        var (h, batch) = WithNotLiveMatters(refused: [], count: 3);
+        h.Org.OwnerReadBack = new EntityReference("team", Guid.NewGuid());
+
+        var failed = await BatchPassAsync(h, MattersAndCommunications, batch);
+
+        (failed.Outcome, failed.Baselined, failed.Refused).Should().Be((SignalBaselineOutcome.Failed, 1, 0));
+        h.Org.Rows.Should().HaveCount(1, "it stops at the first");
+
+        h.Org.OwnerReadBack = null;
+        (await BatchPassAsync(h, MattersAndCommunications, batch, failed.Cursor)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 2 }, "the calls add up");
+    }
+
+    [Fact]
+    public async Task Baseline_CancelledWhileAnOwnerIsReadBack_IsACancellation_AndNoFailure()
+    {
+        var (h, batch) = WithNotLiveMatters(refused: [], count: 3);
+        using var caller = new CancellationTokenSource();
+        h.Org.CreateFaultFor = _ =>
+        {
+            caller.Cancel();
+            return null;
+        };
+        h.Org.RetrieveFault = new OperationCanceledException();
+
+        var pass = () => BaselineOf(h, null).BaselineBatchAsync(
+            MattersAndCommunications, MattersAndCommunications.Hash, batch, cursor: null, cap: 100, caller.Token);
+
+        await pass.Should().ThrowAsync<OperationCanceledException>();
+        h.Org.Rows.Should().HaveCount(1);
+    }
+
+    [Fact]
     public async Task Baseline_ReadsTheRecordTypeOfTheCoreRecordsOnce()
     {
         var (h, batch) = WithBatchMatter(live: true, (Recent, true));

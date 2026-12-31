@@ -3923,6 +3923,9 @@ public partial class SignalReevaluationJobTests
         /// <summary>K1: when set, every row read through the writer's client throws exactly this (the owner read-back after a create).</summary>
         public Exception? RetrieveFault { get; set; }
 
+        /// <summary>When set, every Signal reads back with this owner.</summary>
+        public EntityReference? OwnerReadBack { get; set; }
+
         /// <summary>Task 153 (adversarial pass 1 F2): Dataverse's clock, stamped as <c>createdon</c> on each Decision Record created here.</summary>
         public Func<DateTime>? Now { get; set; }
 
@@ -4053,6 +4056,7 @@ public partial class SignalReevaluationJobTests
             var copy = new Entity(entityName, id) { RowVersion = VersionOf(id) };
             foreach (var attribute in Rows[id].Attributes) copy[attribute.Key] = attribute.Value;
             copy["versionnumber"] = _versions[id];
+            if (OwnerReadBack is not null && entityName == "sprk_signal") copy["ownerid"] = OwnerReadBack;
             return Task.FromResult(copy);
         }
 

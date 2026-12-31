@@ -730,9 +730,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
                     {
                         result = await _writer.WriteAsync(BuildRequest(policy, spec, hit, create.Episode) with { Baselined = true }, ct).ConfigureAwait(false);
                     }
-                    catch (SignalWriterEscalationException ex) when (ex.Reason == OntologyWriterFailureReason.OwnerReadBackFailed)
+                    catch (SignalWriterEscalationException ex) when (ex.RowWritten)
                     {
-                        baselined++; // it is written; only reading its owner back failed
+                        baselined++; // it is written; its owner could not be read back, or is another one
+                        ct.ThrowIfCancellationRequested(); // the writer wraps a cancelled read
                         throw;
                     }
                     catch (Exception ex) when (

@@ -227,6 +227,10 @@ public sealed class SignalWriterEscalationException : Exception
     /// <see cref="OntologyWriterTelemetry.RecordFailure"/>, so a log query and a metric query always agree.</summary>
     public string Reason { get; }
 
+    /// <summary>True when the Signal was created before the check that failed (its owner could not be read back, or is another one): the row
+    /// stands, so this is no refusal to write.</summary>
+    public bool RowWritten { get; init; }
+
     public SignalWriterEscalationException(string message, string reason) : base(message)
     {
         Reason = reason;
@@ -785,10 +789,10 @@ public sealed partial class SignalWriter
                     // visible, not swallowed as an unrelated raw exception.
                     throw new SignalWriterEscalationException(
                         $"Signal {signalId:D} was created but its owner could not be read back to verify.",
-                        OntologyWriterFailureReason.OwnerReadBackFailed, readEx);
+                        OntologyWriterFailureReason.OwnerReadBackFailed, readEx) { RowWritten = true };
                 }
 
-                EnsureOwnershipMatches(verifyRow, owner, core.Entity is null, signalId);
+                EnsureOwnershipMatches(verifyRow, owner, core.Entity is null, signalId, rowWritten: true);
                 resultOwningBu = verifyRow.GetAttributeValue<EntityReference>("owningbusinessunit")?.Id ?? Guid.Empty;
             }
 
@@ -1861,7 +1865,8 @@ public sealed partial class SignalWriter
     /// the answer now (the reconciler has not yet moved it into isolation, its core record moved business unit, or it was written
     /// before task 143) escalates here, loudly, rather than being touched.
     /// </summary>
-    private static void EnsureOwnershipMatches(Entity signalRow, RecordOwnerResolution owner, bool noCore, Guid signalId)
+    private static void EnsureOwnershipMatches(
+        Entity signalRow, RecordOwnerResolution owner, bool noCore, Guid signalId, bool rowWritten = false)
     {
         var teamId = owner.OwningTeamId!.Value;
         if (owner.IsSecureOwner)
@@ -1873,7 +1878,7 @@ public sealed partial class SignalWriter
                     $"Signal {signalId:D}'s owningteam ({(actualTeamId is { } id ? id.ToString("D") : "null")}) is not " +
                     $"the Secure Record Owners team ({teamId:D}) the ownership resolver chose. Refusing to leave a secure " +
                     "record's Signal with another owner (D-33).",
-                    OntologyWriterFailureReason.SecureOwnerMismatch);
+                    OntologyWriterFailureReason.SecureOwnerMismatch) { RowWritten = rowWritten };
             }
 
             return;
@@ -1885,7 +1890,7 @@ public sealed partial class SignalWriter
             throw new SignalWriterEscalationException(
                 $"Signal {signalId:D}'s ownerid ({(actualOwner is null ? "null" : $"{actualOwner.LogicalName} {actualOwner.Id:D}")}) is " +
                 $"not the team ({teamId:D}) the ownership resolver chose. Refusing to leave a Signal with another owner (D-130).",
-                noCore ? OntologyWriterFailureReason.NoCoreOwnerMismatch : OntologyWriterFailureReason.OwnerMismatch);
+                noCore ? OntologyWriterFailureReason.NoCoreOwnerMismatch : OntologyWriterFailureReason.OwnerMismatch) { RowWritten = rowWritten };
         }
     }
 
