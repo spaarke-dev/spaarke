@@ -1,14 +1,14 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-31 01:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-31 02:20Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | **Dev build 119 LIVE since 2026-12-31 01:42Z** (`c3f30e53a5f543cae1df816014b87ac65f52797c`, server and tool row RECALL-SESSION-FILE). Watch 01:42Z to 02:14Z runs in the background (task `brcy2dvnv`, result about 02:18Z; 503 INTAKE_DISABLED from intake's look are expected) |
-| **Next action** | Read the watch, write it to the deploy log, tell IP (dev is free for `-Apply`), uac-r2 (result and looks b to f) and word-add-in (it waits for the end of the watch). Then collect build 120 |
+| **Active** | **Dev build 119 LIVE since 2026-12-31 01:42Z** (`c3f30e53a5f543cae1df816014b87ac65f52797c`, server and tool row RECALL-SESSION-FILE). Watch PASSED 02:14Z. Dev is free for IP's `-Apply` |
+| **Next action** | Collect the open looks of 119, then collect build 120. IP's `-Apply` goes first when the owner has answered |
 | **Looks of 119 open** | word-add-in #5044 (one marked email with two attachments, both complete, nothing twice; it may ask the owner about its sign-in), ebilling #5045 (one ordinary decision that closes a finding: waits for a test user's sign-in by the owner), d: one message sent from dev, after-send once (real one from the log). Done: intake #5032 with the door off, ai-consolidation #5042 |
 | **IP** | Waits for the owner's yes in IP's OWN session (team and read-only role on dev; the owner said yes in uac-r2's, 21:25Z 12-30). Then: IP's dry run, message to me, `-Apply`, first right (log it, closes 111, tell uac-r2 and rules-engine), test, message at the end. NO dev restart from its `-Apply` to the end of its test; it needs no app setting. After it: uac-r2's two locks (IpRightBaseDates, IpRightTypeAndParent; about an hour, no deploy; once set, `-Revert` before any build without #4888). IP goes before any new build |
 | **Queue for 120** (all on master, server only as far as told) | IP #5024 `bd57b616922db48a2474f2fc91de77dd675d77d5` (after-create step for rows created directly; in the path of sending an email, Signals, Decision Records, to-dos; tell IP when live, it says whether an IP create is repeated on it), IP #5018 (038b) `d48d37724b` (scripts, control plane; the control plane deploy still needs the owner's OK in provisioning's session), IP #5050 (both settings off), ebilling #5047 `6524200774410ca9cb8ae3ef6fbb8e87857ace4f` (#5041; tell it when live), data-onboarding #5049 (ask for its terms). To come: mcp-r3 #5055 (second fix for #4961), messaging #5056 and one more, rre-414 #5053, IP #5052, rules-engine 405l (off by default), ai-consolidation #5021 (063d, after RQST-0035 is through Return and Record), mcp-r2 #5051 (after the owner's yes there). admin monitoring: two setup scripts of #5038 on dev, only on the owner's yes there |
