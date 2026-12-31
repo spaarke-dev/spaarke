@@ -87,7 +87,7 @@
     Known limits, stated or asked to be stated in their note: id list without a cap (2 x 20,000 ids accepted on dev through the SDK); a closure whose record write failed gets no
     record when an open batch holds its subject for longer than the retry window (7 days).
     Still to come: times on dev (one trigger, one on-demand run); PR C2.
-  - **PR C2 = https://github.com/spaarke-dev/spaarke/pull/5134: we agreed at `0c178c68ef423309bcce6c19ad59ed7eb7e85a3d`** (2026-12-31), if all checks and their complete test run are
+  - **PR C2 = https://github.com/spaarke-dev/spaarke/pull/5134: we agreed at `2eada8ffb86f2d524d7b0f3838f8536d6ccc7e9a`** (2026-12-31), if all checks and their complete test run are
     green. A new head: read its diff only. Conditions for 045/046, check there: measure one policy of ~10,000 hits on dev (evaluation, per write, same policy in the nightly), choose the
     cap from it; `ran_too_long` with nothing written is reported, not retried; show WillRaise, Refused and PassedOver to the person before going on.
     **Risk, not measured:** the evaluator reads the core record per hit, one by one, also in the nightly job; baselined conditions stay true, so a large import could push the nightly
