@@ -4,7 +4,8 @@
  * A read + point-delete surface over the SHIPPED memory-governance endpoints (no new BFF surface):
  *   - GET    /api/memory/user            → the caller's OWN User-scope memory (MemoryListResponse)
  *   - DELETE /api/memory/user/{itemId}   → forget one item (GDPR point-delete, 204)
- *   - DELETE /api/memory/user            → forget everything (GDPR Art. 17 erase, 204)
+ *   - DELETE /api/memory/user            → forget everything (GDPR Art. 17 erase, 204): the facts AND the caller's pinned notes
+ *   - GET    /api/memory/pins            → how many pinned notes the caller has (they are managed in the pinned-memory widget)
  *
  * Ownership is structural server-side (the subject partition IS the caller's systemuserid), so the
  * user only ever sees / deletes their own memory — this component carries no ownership logic.
@@ -52,6 +53,11 @@ interface MemoryListResponse {
   items: MemoryItemDto[];
   count: number;
 }
+
+/** Forget everything also deletes the person's pinned notes, so the question names them. */
+export const FORGET_EVERYTHING_QUESTION =
+  "Forget everything the Assistant has remembered about you? " +
+  "This also deletes all your own pinned notes, including the ones on records. This can't be undone.";
 
 export interface MemoryDialogProps {
   open: boolean;
@@ -129,13 +135,26 @@ function isStated(source: string): boolean {
 export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authenticatedFetch, bffBaseUrl }) => {
   const styles = useStyles();
   const [items, setItems] = React.useState<MemoryItemDto[]>([]);
+  // Null: not known, because the pins could not be read.
+  const [pinCount, setPinCount] = React.useState<number | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
+  const loadPinCount = React.useCallback(async (): Promise<number | null> => {
+    try {
+      const res = await authenticatedFetch(`${bffBaseUrl}/api/memory/pins`, { method: "GET" });
+      const body = (await res.json()) as { items?: unknown[] };
+      return Array.isArray(body?.items) ? body.items.length : null;
+    } catch {
+      return null;
+    }
+  }, [authenticatedFetch, bffBaseUrl]);
+
   const load = React.useCallback(async () => {
     setLoading(true);
     setError(null);
+    const pins = loadPinCount();
     try {
       const res = await authenticatedFetch(`${bffBaseUrl}/api/memory/user`, { method: "GET" });
       const body = (await res.json()) as MemoryListResponse;
@@ -143,9 +162,10 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
     } catch {
       setError("Couldn't load your memory right now. Please try again.");
     } finally {
+      setPinCount(await pins);
       setLoading(false);
     }
-  }, [authenticatedFetch, bffBaseUrl]);
+  }, [authenticatedFetch, bffBaseUrl, loadPinCount]);
 
   // Fetch fresh each time the dialog opens (memory changes as the user chats).
   React.useEffect(() => {
@@ -167,21 +187,24 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
     [authenticatedFetch, bffBaseUrl]
   );
 
+  const nothingToForget = items.length === 0 && pinCount === 0;
+
   const forgetAll = React.useCallback(async () => {
-    if (items.length === 0) return;
-    if (typeof window !== "undefined" && !window.confirm("Forget everything the Assistant has remembered about you?")) {
+    if (nothingToForget) return;
+    if (typeof window !== "undefined" && !window.confirm(FORGET_EVERYTHING_QUESTION)) {
       return;
     }
     setBusyId("__all__");
     try {
       await authenticatedFetch(`${bffBaseUrl}/api/memory/user`, { method: "DELETE" });
       setItems([]);
+      setPinCount(0);
     } catch {
       setError("Couldn't clear your memory. Please try again.");
     } finally {
       setBusyId(null);
     }
-  }, [authenticatedFetch, bffBaseUrl, items.length]);
+  }, [authenticatedFetch, bffBaseUrl, nothingToForget]);
 
   const stated = items.filter((i) => isStated(i.source));
   const learned = items.filter((i) => !isStated(i.source));
@@ -238,7 +261,11 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
               <div className={styles.center}>{error}</div>
             ) : items.length === 0 ? (
               <div className={styles.center}>
-                The Assistant hasn't remembered anything about you yet.
+                {nothingToForget
+                  ? "The Assistant hasn't remembered anything about you yet."
+                  : pinCount === null
+                    ? "The Assistant hasn't remembered any facts about you yet. Your pinned notes couldn't be checked."
+                    : `The Assistant hasn't remembered any facts about you yet. You have ${pinCount} pinned ${pinCount === 1 ? "note" : "notes"}.`}
               </div>
             ) : (
               <>
@@ -264,7 +291,7 @@ export const MemoryDialog: React.FC<MemoryDialogProps> = ({ open, onClose, authe
           <DialogActions className={styles.actionsRow}>
             <Button
               appearance="subtle"
-              disabled={items.length === 0 || busyId !== null}
+              disabled={loading || error !== null || nothingToForget || busyId !== null}
               onClick={() => void forgetAll()}
             >
               Forget everything

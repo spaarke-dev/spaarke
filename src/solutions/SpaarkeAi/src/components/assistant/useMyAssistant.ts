@@ -62,6 +62,10 @@ export interface UseMyAssistantResult {
   workOffices: WorkOffice[];
   initialValues: Partial<UserProfileFormValues>;
   onSubmit: (values: UserProfileFormValues) => Promise<void>;
+  /**
+   * Not connected to a control today. Whoever connects it must say first that it also deletes the person's own pinned notes,
+   * including the ones on records, and that this cannot be undone (`FORGET_EVERYTHING_QUESTION` in MemoryDialog).
+   */
   onErase: () => Promise<void>;
   /** True once a Dataverse user id was resolvable and wiring is live (false in non-MDA/jsdom). */
   available: boolean;

@@ -332,14 +332,26 @@ public static class MemoryGovernanceEndpoints
         var existing = await store.GetForUserAsync(subjectKey, ct);
         // Pins are kept in another store, under the Entra object id.
         var ownPins = await pins.GetByUserAsync(tenantId, oid, ct);
-        var itemIds = existing.Select(i => i.Id).Concat(ownPins.Select(p => p.Id)).ToList();
-
-        foreach (var pin in ownPins)
+        var itemIds = new List<string>();
+        try
         {
-            await pins.DeleteAsync(tenantId, PinnedMemoryEndpoints.PinIdOf(pin), ct);
+            foreach (var pin in ownPins)
+            {
+                await pins.DeleteAsync(tenantId, PinnedMemoryEndpoints.PinIdOf(pin), ct);
+                itemIds.Add(pin.Id);
+            }
+
+            await store.EraseSubjectAsync(subjectKey, ct);
+        }
+        catch when (itemIds.Count > 0)
+        {
+            // What is gone is recorded, also when the rest is not. The same call again erases the rest.
+            await auditLog.LogInteractionAsync(
+                MemoryAuditEvents.Build(MemoryAuditEvents.ActionErase, tenantId, oid, subjectKey, itemIds), CancellationToken.None);
+            throw;
         }
 
-        await store.EraseSubjectAsync(subjectKey, ct);
+        itemIds.AddRange(existing.Select(i => i.Id));
 
         await auditLog.LogInteractionAsync(
             MemoryAuditEvents.Build(MemoryAuditEvents.ActionErase, tenantId, oid, subjectKey, itemIds), ct);
