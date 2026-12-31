@@ -54,6 +54,9 @@
                "Spaarke Onboarding Monitoring Flag Stamp"  read, create, NO update, on matter, project, communication and event only
       Members  application users only, never a team, never a person. Printed, never added or removed: Reader = the BFF's and the ontology
                writer's; Writer = the BFF's; Stamp = the migration application user while -ImportWindowOpen is given, else nobody.
+      An apply takes one table at a time: the column, read back; the publish of that table; its permissions. A table is published when the
+      column is new or when one of its permissions is missing, so a second run completes a stopped one, the publish included.
+      A call that fails is reported by its step, its status and its error code, never by the server's or the Azure CLI's own text.
       -FlagTables limits an apply to the named tables. All ten and the three profiles are read first: an existing column of another type,
       another default or not secured, a permission that differs from the plan or is not planned, and an unexpected member stop the run before any
       write (exit 2). A permission on a table that is not named is added when that table is.
@@ -156,6 +159,10 @@ class KeyFailedException : System.Exception {
 }
 class KeyWaitException : System.Exception {
     KeyWaitException([string]$message) : base($message) {}
+}
+# The Don't Monitor section's own text: the only message, with EscalationException's, that the section prints as it is.
+class FlagStopException : System.Exception {
+    FlagStopException([string]$message) : base($message) {}
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -477,6 +484,9 @@ function Read-Permission($Value) {
     return $(switch ("$Value") { '4' { 'yes' } '0' { 'no' } default { 'unknown' } })
 }
 
+# What the section is doing now: the outer catch names it when a call fails.
+$script:FlagStep = 'checking the parameters'
+
 # The column on one table, or $null when it is absent. Default and Secured are $null when they were not in the answer.
 function Get-FlagColumn([string]$Table) {
     $a = Get-Attr $Table $FlagColumn 'LogicalName,AttributeType,MetadataId,IsSecured'
@@ -642,6 +652,7 @@ function Invoke-FlagApply {
     $byHand = [System.Collections.Generic.List[string]]::new()
     $absent = @()
     foreach ($t in $MonitoringFlagTables) {
+        $script:FlagStep = "reading $t.$FlagColumn"
         $c = Get-FlagColumn $t
         if ($c) { foreach ($f in @(Get-FlagColumnProblems $t $c)) { $problems.Add($f) }; continue }
         if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=LogicalName" -Retries 2)) { $problems.Add("$t does not exist") }
@@ -650,15 +661,18 @@ function Invoke-FlagApply {
     $now = @{}
     $ownIds = @()
     foreach ($p in $FlagProfiles) {
+        $script:FlagStep = "reading the profile '$($p.Name)' and its permissions"
         $now[$p.Name] = Read-FlagProfile $p
         $ownIds += $now[$p.Name].Ids
         foreach ($w in $now[$p.Name].Wrong) { $problems.Add($w) }
         if ($now[$p.Name].Ids.Count -gt 1) { continue }
         if ($now[$p.Name].Ids.Count -eq 0) { foreach ($id in $p.Members) { $byHand.Add("add application $id to '$($p.Name)'") }; continue }
-        try { $m = Read-FlagMembers $p $now[$p.Name].Ids[0] } catch { throw "the members of '$($p.Name)' could not be read ($(Get-SafeReason $_)). Nothing was changed." }
+        $script:FlagStep = "reading the members of '$($p.Name)'"
+        $m = Read-FlagMembers $p $now[$p.Name].Ids[0]
         foreach ($w in $m.Wrong) { $problems.Add($w) }
         foreach ($x in $m.Missing) { $byHand.Add($x) }
     }
+    $script:FlagStep = "reading the permissions of other profiles on $FlagColumn"
     foreach ($x in @(Get-OtherFlagPermissions $ownIds)) { $problems.Add($x) }
     if ($problems.Count -gt 0) { throw [EscalationException]::new("Existing items conflict (nothing written, nothing changed; none is corrected by script):`n    - " + ($problems -join "`n    - ")) }
     Write-Host '  no existing item conflicts' -ForegroundColor Green
@@ -668,9 +682,10 @@ function Invoke-FlagApply {
         $tally = "profile '$($p.Name)'"
         if ($now[$p.Name].Ids.Count -eq 1) { $script:Skipped.Add($tally); Write-Host "  skipped  $tally (exists)" -ForegroundColor Yellow; continue }
         if (-not $DryRun) {
+            $script:FlagStep = "creating the profile '$($p.Name)' and reading it back"
             Invoke-Dv -Path 'fieldsecurityprofiles' -Method POST -Body @{ name = $p.Name; description = $p.Description } -ExtraHeaders $SolutionHeader | Out-Null
             for ($i = 0; $i -lt 6 -and $now[$p.Name].Ids.Count -ne 1; $i++) { if ($i -gt 0) { Start-Sleep -Seconds 5 }; $now[$p.Name] = Read-FlagProfile $p }
-            if ($now[$p.Name].Ids.Count -ne 1) { throw "the profile '$($p.Name)' was created but does not read back once." }
+            if ($now[$p.Name].Ids.Count -ne 1) { throw [FlagStopException]::new("the profile '$($p.Name)' was created but does not read back once.") }
         }
         $script:Created.Add($tally); Write-Host "  $(if ($DryRun) { 'WOULD CREATE' } else { 'CREATED ' }) $tally, without members" -ForegroundColor $(if ($DryRun) { 'Cyan' } else { 'Green' })
     }
@@ -678,9 +693,12 @@ function Invoke-FlagApply {
     foreach ($t in $selected) {
         Write-Section "2. $t : $FlagColumn (Yes/No, default No, field-secured in the create call) and its permissions"
         $isNew = $t -in $absent
+        $missing = @($FlagProfiles | Where-Object { $t -in $_.Tables -and $t -in $now[$_.Name].Missing })
+        $script:FlagStep = "creating $t.$FlagColumn"
         Set-EbEntity $t
         Add-Column $FlagColumn (New-TwoOptionDef 'sprk_DontMonitor' "Don't Monitor" 'Yes: this record is left out of Signal evaluation. Default No. Written only by Spaarke''s own set and clear route and, at create, by the onboarding writer. Field-secured.' -Secured) 'Boolean'
         if ($isNew -and -not $DryRun) {
+            $script:FlagStep = "reading $t.$FlagColumn back"
             $found = @()
             for ($i = 0; $i -lt 6; $i++) {
                 if ($i -gt 0) { Start-Sleep -Seconds 5 }
@@ -688,19 +706,28 @@ function Invoke-FlagApply {
                 $found = if ($c) { @(Get-FlagColumnProblems $t $c) } else { @("$t.$FlagColumn is missing") }
                 if ($found.Count -eq 0) { break }
             }
-            if ($found.Count -gt 0) { throw "the column does not read back as created: $($found -join '; '). No permission was given on it." }
+            if ($found.Count -gt 0) { throw [FlagStopException]::new("the column does not read back as created: $($found -join '; '). It was not published and no permission was given on it.") }
+        }
+        # THE PUBLISH COMES BEFORE THE TABLE'S PERMISSIONS, and a permission is given only after it, in the same run. So this section never
+        # leaves a table that has all its permissions and was not published: a run that stops before or in the publish leaves every permission
+        # it still had to give missing, and a missing permission is what makes the next run publish the table again. Column there and no
+        # permission missing: a publish went before the last permission, and there is nothing to do. A permission itself needs no publish.
+        if ($isNew -or $missing.Count -gt 0) {
+            if ($DryRun) { Write-Host "  WOULD PUBLISH $t" -ForegroundColor Cyan }
+            else {
+                $script:FlagStep = "publishing $t"
+                try { Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$t</entity></entities></importexportxml>" } | Out-Null }
+                catch { throw [FlagStopException]::new("$t could not be published ($(Get-SafeReason $_)). Its missing permissions were not given, so a second run publishes it and then gives them.") }
+                Write-Host "  published $t" -ForegroundColor Green
+            }
         }
         foreach ($p in @($FlagProfiles | Where-Object { $t -in $_.Tables })) {
             $tally = "'$($p.Name)' on $t.$FlagColumn"
             $rights = Format-Rights 4 $p.Create $p.Update
-            if ($t -notin $now[$p.Name].Missing) { $script:Skipped.Add($tally); Write-Host "  skipped  $tally ($rights)" -ForegroundColor Yellow; continue }
+            if ($p -notin $missing) { $script:Skipped.Add($tally); Write-Host "  skipped  $tally ($rights)" -ForegroundColor Yellow; continue }
+            $script:FlagStep = "giving $tally"
             if (-not $DryRun) { Add-FlagPermission $now[$p.Name].Ids[0] $p $t }
             $script:Created.Add($tally); Write-Host "  $(if ($DryRun) { 'WOULD GRANT' } else { 'GRANTED ' }) $tally ($rights)" -ForegroundColor $(if ($DryRun) { 'Cyan' } else { 'Green' })
-        }
-        if ($isNew -and -not $DryRun) {
-            try { Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$t</entity></entities></importexportxml>" } | Out-Null }
-            catch { throw "$t is complete but could not be published ($($_.Exception.Message)): publish that table by hand. A second run does not publish it." }
-            Write-Host "  published $t" -ForegroundColor Green
         }
     }
 
@@ -708,11 +735,12 @@ function Invoke-FlagApply {
         Write-Section 'Read back'
         $bad = @()
         foreach ($p in $FlagProfiles) {
+            $script:FlagStep = "reading the profile '$($p.Name)' and its permissions back"
             $s = Read-FlagProfile $p
             $bad += @($s.Wrong)
             $bad += @($s.Missing | Where-Object { $_ -in $selected } | ForEach-Object { "'$($p.Name)' has no permission on $_.$FlagColumn" })
         }
-        if ($bad.Count -gt 0) { throw "Verification failed:`n    - $($bad -join "`n    - ")" }
+        if ($bad.Count -gt 0) { throw [FlagStopException]::new("Verification failed:`n    - $($bad -join "`n    - ")") }
         Write-Host "  the column and its permissions read back as planned on $($selected -join ', ')" -ForegroundColor Green
     }
     Write-FlagMemberPlan
@@ -735,6 +763,7 @@ if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiv
         if ($Verify) {
             Write-FlagMemberPlan
             Write-Section 'Verify'
+            $script:FlagStep = 'verifying'
             $v = Test-FlagSection
             foreach ($x in $v.Fails) { Write-Host "  FAIL     $x" -ForegroundColor Red }
             foreach ($x in $v.NotAsked) { Write-Host "  NOT ASKED $x" -ForegroundColor Red }
@@ -745,7 +774,9 @@ if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiv
         else { Invoke-FlagApply }
     }
     catch [EscalationException] { Write-Host ''; Write-Host "ESCALATION: $($_.Exception.Message)" -ForegroundColor Red; $exit = 2 }
-    catch { Write-Host ''; Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $exit = 1 }
+    catch [FlagStopException] { Write-Host ''; Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $exit = 1 }
+    # Any other message can hold a server's or the Azure CLI's own text: the step, the status and the code are printed instead of it.
+    catch { Write-Host ''; Write-Host "ERROR: stopped while $script:FlagStep ($(Get-SafeReason $_); $($_.Exception.GetType().Name))." -ForegroundColor Red; $exit = 1 }
     if (-not $Verify) {
         Write-Host ''
         Write-Host "Summary: created $($script:Created.Count), skipped $($script:Skipped.Count)$(if ($DryRun) { ' (dry run: created is what a live run WOULD do)' })"

@@ -38,12 +38,16 @@
 
 .PARAMETER FlagChange
     ONE way in which that world, or an answer about it, differs. The names say what; the code below is the definition. Texts of refused
-    calls name a person ("Pat Person"), so a test can prove that no output repeats one. The platform's own answer
+    calls name a person ("Pat Person"), so a test can prove that no output repeats one. TokenFails is the Azure CLI's failure, and it names
+    that person too. The changes that end in "Stops" refuse one call in the FIRST run only, so -Runs 2 shows what a second run completes:
+    CreateStops the column on sprk_matter, ReadBackStops every read of that column once it exists, PublishStops the publish of sprk_matter,
+    GrantStops the Writer's permission on sprk_matter, ProfileCreateStops the first profile. The platform's own answer
     (RetrievePrincipalAttributePrivileges) is COMPUTED from profiles, members and permissions.
 
     Printed for it: "RUNNER-READS", "RUNNER-FLAGREADS" (reads of the column, field security, users or a table only the section has),
     "RUNNER-EXCLUDEDREADS" (reads of sprk_billingevent, sprk_memo or the landing contract), "RUNNER-FLAGCREATE" (what each create call of
-    the column carried), and the final "RUNNER-PERM" and "RUNNER-MEMBERS".
+    the column carried), "RUNNER-EVENT" (run, then the create, publish or grant of a table, accepted ones only, in order), and the final
+    "RUNNER-PERM" and "RUNNER-MEMBERS".
 #>
 param(
     [Parameter(Mandatory)][string]$ScriptPath,
@@ -56,14 +60,17 @@ param(
     [ValidateSet('', 'ColumnWrongType', 'ColumnWrongDefault', 'ColumnNotSecured', 'ColumnMissing', 'ReaderWider', 'WriterNarrower', 'StampUpdates', 'StampOtherTable', 'ReaderOtherColumn',
         'OtherProfile', 'TwoReaders', 'ProfileMissing', 'WriterPermMissing', 'ReaderWithoutOntology', 'ReaderPerson', 'WriterOtherApp', 'WriterTeam', 'StampMigration', 'OntologyNoUser',
         'ColumnUnread', 'SecuredNotAnswered', 'ProfilesUnread', 'MembersUnread', 'MembersNoList', 'UserUnread', 'AskRefused', 'AskNoAnswer', 'AskEmpty', 'AskUnknown', 'AskSaysNo', 'AskLeavesOut',
-        'CreatedOpen', 'GrantLate')][string]$FlagChange = ''
+        'CreatedOpen', 'GrantLate', 'OthersUnread', 'TokenFails', 'CreateStops', 'ReadBackStops', 'PublishStops', 'GrantStops', 'ProfileCreateStops')][string]$FlagChange = ''
 )
 
 $global:FakeReads = [System.Collections.Generic.List[string]]::new()
 $global:FakeWrites = [System.Collections.Generic.List[string]]::new()
 $global:KeyReads = @{}
 
-function global:az { $global:LASTEXITCODE = 0; 'fake-token' }
+function global:az {
+    if ($global:FlagChange -eq 'TokenFails') { $global:LASTEXITCODE = 1; return 'ERROR: AADSTS50173: the grant of Pat Person has expired' }
+    $global:LASTEXITCODE = 0; 'fake-token'
+}
 function global:Start-Sleep { }
 
 # sprk_externalidentifier is not a target (owner decision Q-O5); sprk_invoice is lookup-only (owner decision E-4).
@@ -163,6 +170,8 @@ function global:New-FakeUser([string]$Id) {
     $app = $global:Users.Keys | Where-Object { $global:Users[$_] -eq $Id } | Select-Object -First 1
     return [pscustomobject]@{ systemuserid = $Id; fullname = $(if ($app) { "app $Id" } else { 'Pat Person' }); applicationid = $app; _businessunitid_value = 'bu-1' }
 }
+# A call refused in the first run only.
+function global:Test-Stop([string]$Change) { return $global:FlagChange -eq $Change -and $global:Run -eq 1 }
 # The reads of the section. $null: not one of them.
 function global:Get-FlagAnswer([string]$p, [string]$Uri) {
     $change = $global:FlagChange
@@ -184,6 +193,7 @@ function global:Get-FlagAnswer([string]$p, [string]$Uri) {
     }
     if ($p -match "^fieldpermissions\?.*filter=attributelogicalname eq '(\w+)'") {
         $c = $Matches[1]
+        if ($change -eq 'OthersUnread') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvReadFieldPermission' }
         return New-FlagPage ($global:Perms | Where-Object { $_.Column -eq $c } | ForEach-Object { [pscustomobject]@{ entityname = $_.Table; canread = $_.R; cancreate = $_.C; canupdate = $_.U; fieldsecurityprofileid = [pscustomobject]@{ fieldsecurityprofileid = $_.Prof; name = $(if ($global:Profiles.Contains($_.Prof)) { $global:Profiles[$_.Prof].Name } else { 'System Administrator' }) } } }) $Uri
     }
     if ($p -match '^systemusers\?.*applicationid eq ([\w-]+)') {
@@ -272,6 +282,7 @@ function global:Invoke-RestMethod {
         $b = if ($Body) { $Body | ConvertFrom-Json } else { $null }
         if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes$") {
             $t = $Matches[1]; $c = ([string]$b.SchemaName).ToLowerInvariant()
+            if ((Test-Stop 'CreateStops') -and $t -eq 'sprk_matter') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvCreateAttribute' }
             $type = ([string]$b.'@odata.type') -replace '^Microsoft\.Dynamics\.CRM\.', '' -replace 'AttributeMetadata$', ''
             $props = @{ Type = $type }
             if ($type -eq 'String') { $props.MaxLength = [int]$b.MaxLength }
@@ -279,6 +290,7 @@ function global:Invoke-RestMethod {
             if ($type -eq 'Boolean') { $props.Default = $b.DefaultValue }
             $props.Secured = [bool]$b.IsSecured -and $global:FlagChange -ne 'CreatedOpen'
             $global:Attrs["$t.$c"] = $props
+            $global:Events.Add("$($global:Run) create $t")
             if ($c -eq 'sprk_dontmonitor') { $global:FlagCreates.Add("$t $($b.SchemaName) $type default=$($b.DefaultValue) secured=$($b.IsSecured) display=$($b.DisplayName.LocalizedLabels[0].Label)") }
         }
         elseif ($p -eq 'RelationshipDefinitions') {
@@ -292,11 +304,21 @@ function global:Invoke-RestMethod {
             $mode = if ($global:Scenario -eq 'KeyStuck' -and $t -eq 'contact') { 'Stuck' } else { 'Building' }
             $global:Keys[$t].Add(@{ SchemaName = [string]$b.SchemaName; KeyAttributes = @($b.KeyAttributes); Mode = $mode; Reads = 0 })
         }
-        elseif ($p -eq 'fieldsecurityprofiles') { $global:Profiles["p-new$($global:Profiles.Count)"] = @{ Name = [string]$b.name; Users = @(); Teams = @() } }
+        elseif ($p -eq 'fieldsecurityprofiles') {
+            if (Test-Stop 'ProfileCreateStops') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvCreateFieldSecurityProfile' }
+            $global:Profiles["p-new$($global:Profiles.Count)"] = @{ Name = [string]$b.name; Users = @(); Teams = @() }
+        }
+        elseif ($p -eq 'PublishXml') {
+            $published = @([regex]::Matches([string]$b.ParameterXml, '<entity>(\w+)</entity>') | ForEach-Object { $_.Groups[1].Value })
+            if ((Test-Stop 'PublishStops') -and $published -contains 'sprk_matter') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvPublishCustomization' }
+            foreach ($t in $published) { $global:Events.Add("$($global:Run) publish $t") }
+        }
         elseif ($p -eq 'fieldpermissions') {
             if (-not $global:Attrs["$($b.entityname).$($b.attributelogicalname)"].Secured) { New-FakeRefusal 400 "0x8004f508: $($b.entityname).$($b.attributelogicalname) is NOT secured" }
             if ($global:FlagChange -eq 'GrantLate' -and -not $global:GrantRefused) { $global:GrantRefused = $true; New-FakeRefusal 400 '0x8004f508: the column is NOT secured' }
             $prof = [regex]::Match([string]$b.'fieldsecurityprofileid@odata.bind', '\(([\w-]+)\)').Groups[1].Value
+            if ((Test-Stop 'GrantStops') -and $b.entityname -eq 'sprk_matter' -and $global:Profiles[$prof].Name -like '*Writer') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvCreateFieldPermission' }
+            $global:Events.Add("$($global:Run) grant $($b.entityname)")
             Add-WorldPerm $prof $b.entityname $b.cancreate $b.canupdate $b.attributelogicalname $b.canread
         }
         elseif ($p -eq 'InsertOptionValue') {
@@ -310,6 +332,7 @@ function global:Invoke-RestMethod {
     $flag = Get-FlagAnswer $p $Uri
     if ($flag) { return $flag }
     if ($p -match "sprk_invoice'\)/Attributes\(LogicalName='sprk_dontmonitor'" -and $global:FlagChange -eq 'ColumnUnread') { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvReadAttribute' }
+    if ($p -match "sprk_matter'\)/Attributes\(LogicalName='sprk_dontmonitor'" -and $global:Attrs['sprk_matter.sprk_dontmonitor'] -and (Test-Stop 'ReadBackStops')) { New-FakeRefusal 403 '0x80040220: Pat Person lacks prvReadAttribute' }
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)(?:/Microsoft\.Dynamics\.CRM\.(\w+)AttributeMetadata)?(\?.*)?$") {
         $t = $Matches[1]; $c = $Matches[2]; $cast = $Matches[3]
         $a = $global:Attrs["$t.$c"]
@@ -363,11 +386,13 @@ function global:Invoke-RestMethod {
 
 $global:FlagCreates = [System.Collections.Generic.List[string]]::new()
 $global:GrantRefused = $false
+$global:Events = [System.Collections.Generic.List[string]]::new()
 $extra = if ($ScriptArgs) { $ScriptArgs | ConvertFrom-Json -AsHashtable } else { @{} }
 if (-not $extra.ContainsKey('DataverseUrl')) { $extra.DataverseUrl = 'https://spaarkedev1.crm.dynamics.com' }
 $after = 0
 for ($i = 1; $i -le $Runs; $i++) {
     "=== RUN $i ==="
+    $global:Run = $i
     $before = $global:FakeWrites.Count
     & $ScriptPath -DryRun:$DryRun -KeyWaitMinutes $KeyWaitMinutes @extra
     "RUNNER-EXIT-${i}: $LASTEXITCODE"
@@ -378,6 +403,7 @@ $flagOnly = "dontmonitor|^field(securityprofile|permission)|^systemuser|'(sprk_t
 "RUNNER-READS: $($global:FakeReads.Count)"
 "RUNNER-FLAGREADS: $(@($global:FakeReads | Where-Object { $_ -match $flagOnly }).Count)"
 "RUNNER-EXCLUDEDREADS: $(@($global:FakeReads | Where-Object { $_ -match "sprk_billingevent|sprk_memo|sprk_source|sprk_importbatch|/Keys" }).Count)"
+$global:Events | ForEach-Object { "RUNNER-EVENT: $_" }
 $global:FlagCreates | ForEach-Object { "RUNNER-FLAGCREATE: $_" }
 $global:Perms | Where-Object { $global:Profiles.Contains($_.Prof) } | ForEach-Object { "RUNNER-PERM: $($global:Profiles[$_.Prof].Name)|$($_.Table).$($_.Column)|$($_.R)/$($_.C)/$($_.U)" }
 $global:Profiles.Keys | ForEach-Object { "RUNNER-MEMBERS: $($global:Profiles[$_].Name)|$($global:Profiles[$_].Users -join ',')|$($global:Profiles[$_].Teams -join ',')" }

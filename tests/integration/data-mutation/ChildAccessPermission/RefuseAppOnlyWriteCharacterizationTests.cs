@@ -114,11 +114,11 @@ public class RefuseAppOnlyWriteCharacterizationTests
 
         lines.Should().Contain(l => l.EndsWith("=> null", StringComparison.Ordinal));
 
-        // The access-column reason has nine wordings (the invoice, tracking and Don't Monitor branches); every one is reached.
+        // The access-column reason has eight wordings (the invoice and tracking branches); every one is reached.
         lines.Where(l => l.Contains($" | {InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode} | ", StringComparison.Ordinal))
             .Select(l => l[(l.IndexOf(" is set by Spaarke (", StringComparison.Ordinal) + 1)..])
             .Distinct(StringComparer.Ordinal)
-            .Should().HaveCount(9);
+            .Should().HaveCount(8);
     }
 
     // ── Generator ─────────────────────────────────────────────────────────────────────────────────────────────────

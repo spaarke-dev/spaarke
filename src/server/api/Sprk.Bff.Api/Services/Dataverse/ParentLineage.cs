@@ -1396,9 +1396,6 @@ internal static class InheritedAccessPermission
     /// not ask this refusal. A rule set's record lookups file it (<c>SecureChildLineage</c>); its other columns are ordinary data.</item>
     /// <item>Data-onboarding task 042. <c>sprk_importbatch</c>: the columns that name a person of the batch
     /// (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.PersonColumns"/>). Their writers are typed: the onboarding routes.</item>
-    /// <item>Data-onboarding task 041. <c>sprk_dontmonitor</c> (<see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn"/>)
-    /// on its ten tables, three secure roots among them. It decides no access. A create's payload is refused it by
-    /// <c>RecordTableRule.TableServerOwnedColumns</c>; a person-run write is held by field security, as for every column here.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>
@@ -1433,18 +1430,7 @@ internal static class InheritedAccessPermission
             [RecordThreadFiling.CommunicationTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Sprk.Bff.Api.Services.Communication.CommunicationInternalOnlyFloor.InternalOnlyField,
-                Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn,
             },
-            // Data-onboarding task 041: the Don't Monitor flag, on ten tables: these eight, the communication above and the invoice below.
-            // It decides no access. Refused only, never read from here: an environment may not hold the column.
-            ["sprk_matter"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_project"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_workassignment"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_event"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_todo"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_servicerequest"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_budget"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
-            ["sprk_budgetrevision"] = Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagOnly,
             [Sprk.Bff.Api.Services.Communication.CommunicationInternalOnlyFloor.ThreadEntity] = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase)
             {
@@ -1497,7 +1483,6 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Finance.InvoiceTotalsService.InvoiceLineAdjustmentsTotal,
                 Sprk.Bff.Api.Services.Finance.InvoiceTotalsService.InvoiceInvoiceAdjustmentsTotal,
                 Sprk.Bff.Api.Services.Finance.InvoiceTotalsService.InvoiceApprovedTotal,
-                Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn,
             },
             [Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -1692,10 +1677,7 @@ internal static class InheritedAccessPermission
                     // 095d-1a: the sequence and the previous sequence are the allocator's too, and decide no access.
                     // 095d-1b: so is the firm invoice number (set by the allocator; an undone submission clears it).
                     // 095d-1c F4-1: the stored findings decide a Decision Record's decider, note and date; they decide no access.
-                    // Data-onboarding task 041: the Don't Monitor flag decides no access, on any of its tables, the invoice included.
-                    var decides = string.Equals(accessColumn, Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn, StringComparison.OrdinalIgnoreCase)
-                        ? "it decides no access; it says whether the record is monitored, and only its own writers write it"
-                        : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionFindingsJson, StringComparison.OrdinalIgnoreCase)
+                    var decides = !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionPersister.SubmissionFindingsJson, StringComparison.OrdinalIgnoreCase)
                         ? "it decides no access; only typed writers write it: the submission persister, InvoiceCorrectionReevaluation, SubmissionOverrideService, Set firm (InvoiceAssignFirmService), its re-run (InvoiceSubmissionRerun) and Add line (InvoiceLineAddService)"
                         : !isInvoice && string.Equals(accessColumn, Sprk.Bff.Api.Services.Finance.Submission.TrackingNumberAllocator.FirmInvoiceNumberColumn, StringComparison.OrdinalIgnoreCase)
                         ? "it decides no access; only the tracking number allocator sets it"

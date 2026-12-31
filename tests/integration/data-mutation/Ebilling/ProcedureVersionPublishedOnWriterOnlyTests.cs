@@ -153,7 +153,8 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
         rule.TableServerOwnedColumns.Should().BeEmpty();
         // sprk_event: spaarke-rules-engine-r1 task 305; the policy pair: task 418 (uac-r2 pass 1 item 2); sprk_communication: #4311.
         // spaarke-ip-module-r1 tasks 021/030: + the IP family's and right's writer-only reference number and lifecycle.
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
+        // Data-onboarding task 041's flag is on ten tables (MonitoringFlagWriteRefusalTests) and is left out here.
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Any(c => c != Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn)).Select(r => r.Table)
             .Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_communication", "sprk_policy", "sprk_policyversion",
                 "sprk_ipfamily", "sprk_ipright",
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
@@ -162,7 +163,8 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
                 "sprk_iptrademarkclass", "sprk_ipdesignitem",
                 // spaarke-ip-module-r1 task 063b: the renewal period (landing columns; who decided, W5's).
                 "sprk_iprenewal"]);
-        RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
+        RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo(
+            [ApExportService.BatchLookup, Spaarke.Dataverse.Invariants.RecordColumnSets.MonitoringFlagColumn], "the AP claim is still the invoice's only");
     }
 
     // ── The Update Record node (UpdateRecordActionCore, app-only) ──────────────────────────────────────────────

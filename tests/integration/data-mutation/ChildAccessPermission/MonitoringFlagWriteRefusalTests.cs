@@ -30,9 +30,11 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.DataMutation.ChildAccessPermission;
 
 /// <summary>
-/// The column joins the refusal lists <c>sprk_accesspermission</c> uses: <see cref="RecordTableRule.TableServerOwnedColumns"/> (create, and
-/// a mapping at create or repair) and <see cref="InheritedAccessPermission.AccessColumns"/> (an app-only update and a push). Must fire:
-/// each of the ten tables, in every key form. Must not fire: an ordinary column of the ten, and a table outside them.
+/// The column is on two refusal lists of each table's rule: <see cref="RecordTableRule.TableServerOwnedColumns"/> (create, and a mapping at
+/// create or repair) and <see cref="RecordTableRule.WriterOnlyColumns"/> (every generic update, as the application or as the person, and a
+/// push). Must fire: each of the ten tables, in every key form. Must not fire: an ordinary column of the ten, and a table outside them. The
+/// writers that write AS the person are in <c>SecureChildOwnershipAiToolTests.MonitoringFlagColumn</c>, the system principal's and the
+/// engine's create in <c>RecordCreationServicePipelineSeamTests.MonitoringFlag</c>.
 /// </summary>
 public sealed class MonitoringFlagWriteRefusalTests
 {
@@ -44,6 +46,10 @@ public sealed class MonitoringFlagWriteRefusalTests
         "sprk_matter", "sprk_project", "sprk_communication", "sprk_event", "sprk_todo", "sprk_workassignment", "sprk_invoice",
         "sprk_servicerequest", "sprk_budget", "sprk_budgetrevision",
     ];
+
+    private const string WriterOnlyCode = RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode;
+
+    private static readonly Guid Caller = Guid.Parse("0410a0b0-0000-4000-8000-0000000000ca");
 
     private static readonly Guid Row = Guid.Parse("0410a0b0-0000-4000-8000-00000000e401");
 
@@ -74,8 +80,9 @@ public sealed class MonitoringFlagWriteRefusalTests
     public void TheRefusedTables_AreExactlyTheTen()
     {
         RecordColumnSets.MonitoringFlagColumn.Should().Be(Flag);
-        InheritedAccessPermission.AccessColumns.Where(e => e.Value.Contains(Flag)).Select(e => e.Key).Should().BeEquivalentTo(Tables);
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Contains(Flag)).Select(r => r.Table).Should().BeEquivalentTo(Tables);
         RecordTableRules.All.Where(r => r.TableServerOwnedColumns.Contains(Flag)).Select(r => r.Table).Should().BeEquivalentTo(Tables);
+        InheritedAccessPermission.AccessColumns.Where(e => e.Value.Contains(Flag)).Should().BeEmpty("the flag decides no access");
     }
 
     [Fact(DisplayName = "041: the schema script creates the column on exactly the tables that refuse it")]
@@ -90,17 +97,21 @@ public sealed class MonitoringFlagWriteRefusalTests
 
     // ── Generic update ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Theory(DisplayName = "041 must-fire: an app-only generic write naming the flag is refused on each table, beside an ordinary column too")]
+    [Theory(DisplayName = "041 must-fire: a generic write naming the flag is refused on each table for every write identity, beside an ordinary column too")]
     [MemberData(nameof(EachTableAndKeyForm))]
-    public void AnAppOnlyWrite_IsRefused(string table, string key)
+    public void AGenericWrite_IsRefused_ForEveryIdentity(string table, string key)
     {
-        foreach (var identity in new[] { InheritedAccessPermission.WriteIdentity.AppOnly, InheritedAccessPermission.WriteIdentity.Playbook })
+        foreach (var identity in new[]
+                 {
+                     InheritedAccessPermission.WriteIdentity.AppOnly, InheritedAccessPermission.WriteIdentity.Caller,
+                     InheritedAccessPermission.WriteIdentity.Playbook,
+                 })
         {
             var refused = InheritedAccessPermission.RefuseAppOnlyWrite(table, ["sprk_description", key], identity);
 
             refused.Should().NotBeNull($"{table} {key} as {identity}");
-            refused!.RefusalCode.Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
-            refused.Reason.Should().StartWith($"{Flag} of a {table} ").And.Contain("it decides no access");
+            refused!.RefusalCode.Should().Be(WriterOnlyCode, $"{table} {key} as {identity}");
+            refused.Reason.Should().StartWith($"{Flag} of a {table} ").And.Contain("changed only by Spaarke itself");
         }
     }
 
@@ -115,7 +126,25 @@ public sealed class MonitoringFlagWriteRefusalTests
                     LegacyFields: new Dictionary<string, string?> { [Flag] = value }, Lookups: null),
                 CancellationToken.None);
 
-            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
+            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(WriterOnlyCode);
+        }
+
+        _writes.Invocations.Should().BeEmpty(table);
+    }
+
+    [Theory(DisplayName = "041 must-fire: a proposal confirmed and written as its person is refused the flag, set or cleared, and nothing is written")]
+    [MemberData(nameof(EachTable))]
+    public async Task AConfirmedProposalWrittenAsItsPerson_IsRefused(string table)
+    {
+        foreach (var value in new[] { "true", "false", "" })
+        {
+            var write = () => Core(table).UpdateAsync(
+                new UpdateRecordActionInput(table, Row, FieldMappings: null,
+                    LegacyFields: new Dictionary<string, string?> { ["sprk_description"] = "x", [Flag] = value }, Lookups: null,
+                    ImpersonateSystemUserId: Caller, PayloadSource: UpdateRecordPayloadSource.ConfirmedProposal),
+                CancellationToken.None);
+
+            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(WriterOnlyCode);
         }
 
         _writes.Invocations.Should().BeEmpty(table);
@@ -130,7 +159,7 @@ public sealed class MonitoringFlagWriteRefusalTests
             var write = () => Handler(table).UpdateAsync(
                 table, Row, new Dictionary<string, object?> { [Flag] = value }, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
 
-            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
+            (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(WriterOnlyCode);
         }
 
         _writes.Invocations.Should().BeEmpty(table);
@@ -160,8 +189,8 @@ public sealed class MonitoringFlagWriteRefusalTests
     public void AFieldMappingRule_IsRefused(string table)
     {
         RecordCreationService.ProtectedFromMapping(table, RecordTableRules.Get(table), serverSetLookupColumns: null).Should().Contain(Flag);
-        PushRuleSelection.TypedWriterTargetRefusal(table, Flag).Should().NotBeNull();
-        PushRuleSelection.TypedWriterTargetRefusal(table, " SPRK_DontMonitor ").Should().NotBeNull();
+        PushRuleSelection.TypedWriterTargetRefusal(table, Flag).Should().Be(WriterOnlyCode);
+        PushRuleSelection.TypedWriterTargetRefusal(table, " SPRK_DontMonitor ").Should().Be(WriterOnlyCode);
     }
 
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -172,7 +201,8 @@ public sealed class MonitoringFlagWriteRefusalTests
     {
         foreach (var column in new[] { "sprk_description", "sprk_dontmonitored" })
         {
-            InheritedAccessPermission.AccessColumns[table].Should().NotContain(column);
+            RecordTableRules.RefuseWriterOnlyColumns(table, [column]).Should().BeNull();
+            InheritedAccessPermission.RefuseAppOnlyWrite(table, [column], InheritedAccessPermission.WriteIdentity.Caller).Should().BeNull();
             RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), "record", [column]).Should().BeNull();
             RecordCreationService.ProtectedFromMapping(table, RecordTableRules.Get(table), serverSetLookupColumns: null).Should().NotContain(column);
         }
@@ -183,6 +213,7 @@ public sealed class MonitoringFlagWriteRefusalTests
     public async Task ATableOutsideTheTen_IsUnaffected(string table)
     {
         InheritedAccessPermission.RefuseAppOnlyWrite(table, [Flag]).Should().BeNull();
+        RecordTableRules.RefuseWriterOnlyColumns(table, [Flag]).Should().BeNull();
         PushRuleSelection.TypedWriterTargetRefusal(table, Flag).Should().BeNull();
         if (RecordTableRules.Find(table) is { } rule)
         {

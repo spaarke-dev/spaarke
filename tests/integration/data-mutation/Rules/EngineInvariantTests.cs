@@ -84,14 +84,16 @@ public class EngineInvariantTests
     {
         var rule = RecordTableRules.Get(Event);
 
-        rule.WriterOnlyColumns.Should().BeEquivalentTo(EngineEventColumns.WriterOnly);
+        // Data-onboarding task 041: beside the engine's own columns, the Don't Monitor flag, which the engine does not write either.
+        rule.WriterOnlyColumns.Should().BeEquivalentTo([.. EngineEventColumns.WriterOnly, "sprk_dontmonitor"]);
+        EngineEventColumns.WriterOnly.Should().NotContain("sprk_dontmonitor");
         rule.WriterOnlyColumns.Should().Contain(["sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_runid",
             "sprk_blockid", "sprk_intentkey", "sprk_engineseal", "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_officetimezone"]);
         rule.WriterOnlyColumns.Should().NotContain(["sprk_source", "sprk_finalduedate", "sprk_duedate", "sprk_description"],
             "a person still names the origin at create (User), and these are ordinary columns");
         rule.MappingProtectedColumns.Should().Contain("sprk_eventnumber").And.Contain("sprk_source").And.Contain(EngineEventColumns.WriterOnly);
         rule.FixedAfterCreateColumns.Should().BeEquivalentTo(["sprk_source"]);
-        rule.TableServerOwnedColumns.Should().BeEquivalentTo(["sprk_dontmonitor"], "the events create names its origin (User) as the caller");
+        rule.TableServerOwnedColumns.Should().BeEquivalentTo(["sprk_dontmonitor"], "the origin is not on it: the events create names its origin (User) as the caller");
         rule.CreatedOnlyByItsWriter.Should().BeFalse("only the stamps are the engine's: a person still creates and edits events");
     }
 

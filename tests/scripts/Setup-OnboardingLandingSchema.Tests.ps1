@@ -12,7 +12,8 @@
 #     table, a full key table and a key name used on other columns; exit 3 for a Failed key (naming the table) and exit 4 for a
 #     key still building when the wait ends; no IP table, _ref table or account is ever written;
 #   - the Don't Monitor section (-IncludeDontMonitorFlag, task 041): off, it reads and writes nothing; on, it runs alone; the column is
-#     field-secured in the create call; every conflict exits 2 before a write; -Verify fails (1), or says what was not answered (3).
+#     field-secured in the create call; a table is published before its permissions, and a second run completes a stopped one; a failed
+#     call is reported without the server's or the Azure CLI's own text; every conflict exits 2 before a write; -Verify fails (1), or says what was not answered (3).
 #
 # Pester 3.4 under pwsh 7 (not Windows PowerShell 5.1, not Pester 6):  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -380,8 +381,37 @@ Describe "the Don't Monitor section: the live run" {
     It 'adds a missing permission to a column that is there' {
         $m = Invoke-AgainstFake 'Fresh' -With (Get-FlagArgs) -FlagWorld 'Done' -FlagChange 'WriterPermMissing'
         $m.Exits[0] | Should Be '0'
-        $m.Writes[0] | Should Be '1'
+        $m.Writes[0] | Should Be '2'
+        (Get-Lines $m 'EVENT') -join ',' | Should Be '1 publish sprk_budget,1 grant sprk_budget'
         ((Get-Lines $m 'PERM') -contains 'Spaarke Monitoring Flag Writer|sprk_budget.sprk_dontmonitor|4/4/4') | Should Be $true
+    }
+    It 'publishes each table after its column and before its permissions, one table at a time' {
+        $want = foreach ($t in $flagTables) { "1 create $t"; "1 publish $t"; "1 grant $t"; "1 grant $t"; if ($t -in $stampTables) { "1 grant $t" } }
+        (Get-Lines $r 'EVENT') -join ',' | Should Be ($want -join ',')
+    }
+    It 'the plan names each table it would publish, and none on a complete world' {
+        $plan = Invoke-AgainstFake 'Fresh' -DryRun -With (Get-FlagArgs)
+        ([regex]::Matches($plan.Text, 'WOULD PUBLISH (sprk_\w+)') | ForEach-Object { $_.Groups[1].Value }) -join ',' | Should Be ($flagTables -join ',')
+        $done = Invoke-AgainstFake 'Fresh' -DryRun -With (Get-FlagArgs) -FlagWorld 'Done'
+        $done.Exits[0] | Should Be '0'
+        $done.Text | Should Not Match 'WOULD PUBLISH'
+    }
+    # sprk_matter stops the first run after its column was created. The second run must publish it, though the column is there.
+    foreach ($case in @(
+            @{ Change = 'ReadBackStops'; First = '1 create sprk_matter'; Step = 'stopped while creating sprk_matter\.sprk_dontmonitor' }
+            @{ Change = 'PublishStops'; First = '1 create sprk_matter'; Step = 'sprk_matter could not be published \(the call failed, HTTP 403, 0x80040220\)' }
+            @{ Change = 'GrantStops'; First = '1 create sprk_matter,1 publish sprk_matter,1 grant sprk_matter'; Step = "stopped while giving 'Spaarke Monitoring Flag Writer' on sprk_matter\.sprk_dontmonitor" }
+        )) {
+        It "a second run completes a stopped one, the publish included: $($case.Change)" {
+            $m = Invoke-AgainstFake 'Fresh' -Runs 2 -With (Get-FlagArgs @{ FlagTables = @('sprk_matter') }) -FlagChange $case.Change
+            $m.Exits -join ',' | Should Be '1,0'
+            $m.Text | Should Match $case.Step
+            $events = Get-Lines $m 'EVENT'
+            @($events | Where-Object { $_ -like '1 *' }) -join ',' | Should Be $case.First
+            $grants = if ($case.Change -eq 'GrantStops') { 2 } else { 3 }
+            @($events | Where-Object { $_ -like '2 *' }) -join ',' | Should Be ((@('2 publish sprk_matter') + @('2 grant sprk_matter') * $grants) -join ',')
+            (Get-Lines $m 'PERM').Count | Should Be 3
+        }
     }
     It 'retries a permission the platform refuses because securing is still propagating' {
         $m = Invoke-AgainstFake 'Fresh' -With (Get-FlagArgs) -FlagChange 'GrantLate'
@@ -394,6 +424,44 @@ Describe "the Don't Monitor section: the live run" {
         $m.Text | Should Match 'sprk_matter\.sprk_dontmonitor is not field-secured'
         (Get-Lines $m 'FLAGCREATE').Count | Should Be 1
         (Get-Lines $m 'PERM').Count | Should Be 0
+    }
+}
+
+# The section prints the step, the status and the error code of a call that fails, never the server's or the Azure CLI's own text: the fake's
+# refusals name "Pat Person".
+Describe "the Don't Monitor section: a call that fails is reported without its own text (exit 1)" {
+    $refused = 'the call failed, HTTP 403, 0x80040220'
+    $before = @(
+        @{ Change = 'TokenFails'; World = 'Empty'; Text = "stopped while reading sprk_matter\.sprk_dontmonitor \(no Dataverse token; run 'az login'" }
+        @{ Change = 'ColumnUnread'; World = 'Empty'; Text = "stopped while reading sprk_invoice\.sprk_dontmonitor \($refused" }
+        @{ Change = 'ProfilesUnread'; World = 'Done'; Text = "stopped while reading the profile 'Spaarke Monitoring Flag Reader' and its permissions \($refused" }
+        @{ Change = 'MembersUnread'; World = 'Done'; Text = "stopped while reading the members of 'Spaarke Monitoring Flag Reader' \($refused" }
+        @{ Change = 'MembersNoList'; World = 'Done'; Text = "stopped while reading the members of 'Spaarke Monitoring Flag Reader' \(the answer is incomplete" }
+        @{ Change = 'OthersUnread'; World = 'Done'; Text = "stopped while reading the permissions of other profiles on sprk_dontmonitor \($refused" }
+    )
+    foreach ($case in $before) {
+        foreach ($dry in $true, $false) {
+            It "$(if ($dry) { '-DryRun' } else { 'an apply' }), before any write: $($case.Change)" {
+                $m = Invoke-AgainstFake 'Fresh' -DryRun:$dry -With (Get-FlagArgs) -FlagWorld $case.World -FlagChange $case.Change
+                $m.Exits[0] | Should Be '1'
+                $m.Writes[0] | Should Be '0'
+                $m.Text | Should Match $case.Text
+                $m.Text | Should Not Match 'Pat Person|AADSTS|lacks prv'
+            }
+        }
+    }
+    foreach ($case in @(
+            @{ Change = 'ProfileCreateStops'; Text = "stopped while creating the profile 'Spaarke Monitoring Flag Reader' and reading it back \($refused" }
+            @{ Change = 'CreateStops'; Text = "stopped while creating sprk_matter\.sprk_dontmonitor \($refused" }
+            @{ Change = 'PublishStops'; Text = "sprk_matter could not be published \($refused\)" }
+            @{ Change = 'GrantStops'; Text = "stopped while giving 'Spaarke Monitoring Flag Writer' on sprk_matter\.sprk_dontmonitor \($refused" }
+        )) {
+        It "an apply, a refused write: $($case.Change)" {
+            $m = Invoke-AgainstFake 'Fresh' -With (Get-FlagArgs) -FlagChange $case.Change
+            $m.Exits[0] | Should Be '1'
+            $m.Text | Should Match $case.Text
+            $m.Text | Should Not Match 'Pat Person|AADSTS|lacks prv'
+        }
     }
 }
 

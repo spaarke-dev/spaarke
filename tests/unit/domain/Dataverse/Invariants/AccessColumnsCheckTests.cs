@@ -76,7 +76,7 @@ public class AccessColumnsCheckTests
         RecordColumnSets.R1TableAccessColumns["contact"].Should().BeSameAs(RecordColumnSets.ContactAccessColumns);
         RecordColumnSets.R1TableAccessColumns["sprk_communication"].Should().BeSameAs(RecordColumnSets.CommunicationAccessColumns);
         RecordColumnSets.CommunicationAccessColumns.Should().BeEquivalentTo(
-            [Sprk.Bff.Api.Services.Communication.CommunicationInternalOnlyFloor.InternalOnlyField, RecordColumnSets.MonitoringFlagColumn]);
+            [Sprk.Bff.Api.Services.Communication.CommunicationInternalOnlyFloor.InternalOnlyField]);
     }
 
     [Theory]

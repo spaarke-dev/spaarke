@@ -49,6 +49,7 @@ function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLoo
 
 function Get-RunExit($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-EXIT: (-?\d+)").Groups[1].Value }
 function Get-RunWrites($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-NONGET: (\d+)").Groups[1].Value }
+function Get-RunPublished($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-PUBLISHED: (.*)").Groups[1].Value.Trim() }
 function Get-RunAuditPuts($r, [int]$n) { return [regex]::Match($r.Text, "RUNNER-RUN-$n-AUDITPUTS: (\d+)").Groups[1].Value }
 
 # The ten audited lookups (owner decision 2026-12-08), in the script's order, as the fake names them (table.column).
@@ -690,16 +691,35 @@ Describe 'section F: the Baselined resolution (-IncludeSignalBaselinedValue)' {
         $r.Writes | Should Be '0'
         $r.Text | Should Match "WOULD INSERT option 100000005 'Baselined' on sprk_signal\.sprk_resolutiontype"
     }
-    It 'the first run inserts the option, keeps the five others and publishes sprk_signal; the second has nothing to do' {
+    It 'the first run inserts the option, keeps the five others and publishes sprk_signal; the second only publishes sprk_signal again' {
         $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -Runs 2
         Get-RunExit $r 1 | Should Be '0'
         Get-RunExit $r 2 | Should Be '0'
         Get-RunWrites $r 1 | Should Be '2'
-        Get-RunWrites $r 2 | Should Be '0'
+        Get-RunWrites $r 2 | Should Be '1'
+        Get-RunPublished $r 1 | Should Be 'sprk_importbatch,sprk_processingjob,sprk_decisionrecord,sprk_signal'
+        Get-RunPublished $r 2 | Should Be 'sprk_signal'
         $r.RunText[1] | Should Match "INSERTED option 100000005 'Baselined' on sprk_signal\.sprk_resolutiontype"
         $r.RunText[1] | Should Match 'customizations published \(.*sprk_signal\)'
         $r.RunText[2] | Should Match 'Nothing to create or change'
         (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Baselined') -join ',')
+    }
+    It 'a second run publishes the option when the first stopped after the insert' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'PublishStops' -Runs 2
+        Get-RunExit $r 1 | Should Be '1'
+        Get-RunPublished $r 1 | Should Be ''
+        Get-RunExit $r 2 | Should Be '0'
+        $r.RunText[2] | Should Match "skipped  option 100000005 'Baselined' \(present\)"
+        Get-RunPublished $r 2 | Should Be 'sprk_signal'
+        (Get-Resolutions $r) -join ',' | Should Be (($five + '100000005=Baselined') -join ',')
+    }
+    It 'a dry run and -VerifyOnly publish nothing, also when the option is there; without the switch a complete world is not published' {
+        foreach ($r in (Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'Present' -DryRun),
+            (Invoke-AgainstFake 'Ok' -IncludeSignalBaselinedValue -SignalWorld 'Present' -VerifyOnly -Url $script:CustomerUrl),
+            (Invoke-AgainstFake 'Ok' -SignalWorld 'Present')) {
+            $r.Exit | Should Be '0'
+            $r.Writes | Should Be '0'
+        }
     }
     foreach ($case in @(
             @{ World = 'Taken'; Text = "value 100000005 is already taken by 'Archived'" }

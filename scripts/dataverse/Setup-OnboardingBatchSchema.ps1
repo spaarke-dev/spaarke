@@ -6,7 +6,7 @@
 
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
-    skipped and publishes nothing. RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every table, column,
+    skipped and publishes nothing (section F excepted, see there). RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every table, column,
     option, lookup and field-security change. The live run needs the owner's OK in chat (project CLAUDE.md section 5); never run it
     from an agent session.
 
@@ -46,7 +46,8 @@
       F  sprk_signal (ONLY with -IncludeSignalBaselinedValue; task 041): the option 100000005 "Baselined" on the local choice
          sprk_resolutiontype, by an option insert. Values 100000000-100000004 are never touched; exit 2 before any write when 100000005
          holds another label or "Baselined" stands at another value. Without the switch the section is only reported as SKIPPED and
-         nothing about sprk_signal is read or written.
+         nothing about sprk_signal is read or written. With the switch EVERY live run publishes sprk_signal, also when the option is there:
+         an option that was inserted while its publish failed cannot be told from a published one, and a second run must complete it.
 
     Column auditing (owner decision 2026-12-08): every lookup this script creates or relies on is audited at the column level
     (IsAuditEnabled; section E, list $AuditedLookups): the seven batch lookups sprk_approval, sprk_crosswalksignoff and the five person
@@ -100,7 +101,7 @@
 
 .PARAMETER IncludeSignalBaselinedValue
     Also run section F (option 100000005 "Baselined" on sprk_signal.sprk_resolutiontype). Applied in an environment before any BFF build
-    that writes the value is active there.
+    that writes the value is active there. Every live run with this switch publishes sprk_signal.
 
 .PARAMETER SolutionUniqueName
     Unmanaged solution the created components are added to. Default SpaarkeMaster (the solution the ebilling and intake schema scripts use).
@@ -524,14 +525,17 @@ function Set-LookupAudit([string]$Table, [string]$Column) {
     $script:Changed.Add("$Table.$Column auditing"); Write-Host "  CHANGED  $Table.$Column auditing off -> on" -ForegroundColor Green
 }
 
-# Entity-scoped publish of what this run changed (never tenant-wide).
+# Entity-scoped publish of what this run changed (never tenant-wide), and, in every live run with -IncludeSignalBaselinedValue, of
+# sprk_signal: a second run completes a publish that failed after the insert.
 function Publish-Changes {
     if ($DryRun) { Write-Host "  DryRun: publish skipped" -ForegroundColor Cyan; return }
-    if ($script:Created.Count -eq 0 -and $script:Changed.Count -eq 0) { Write-Host "  nothing changed - no publish" -ForegroundColor Yellow; return }
-    $entities = @($Batch, $Job, $Decision) + $(if ($IncludeStoredFile) { @($StoredFile) } else { @() }) + $(if ($IncludeSignalBaselinedValue) { @($Signal) } else { @() })
-    $xml = "<importexportxml><entities>$(($entities | ForEach-Object { "<entity>$_</entity>" }) -join '')</entities>$(if ($IncludeStoredFile) { "<optionsets><optionset>$PurposeChoiceName</optionset></optionsets>" })</importexportxml>"
+    $changed = $script:Created.Count -gt 0 -or $script:Changed.Count -gt 0
+    if (-not $changed -and -not $IncludeSignalBaselinedValue) { Write-Host "  nothing changed - no publish" -ForegroundColor Yellow; return }
+    $entities = @(if ($changed) { $Batch; $Job; $Decision; if ($IncludeStoredFile) { $StoredFile } }; if ($IncludeSignalBaselinedValue) { $Signal })
+    $withChoice = $changed -and $IncludeStoredFile
+    $xml = "<importexportxml><entities>$(($entities | ForEach-Object { "<entity>$_</entity>" }) -join '')</entities>$(if ($withChoice) { "<optionsets><optionset>$PurposeChoiceName</optionset></optionsets>" })</importexportxml>"
     Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = $xml } | Out-Null
-    Write-Host "  customizations published ($($entities -join ', ')$(if ($IncludeStoredFile) { ", $PurposeChoiceName" }))" -ForegroundColor Green
+    Write-Host "  customizations published ($($entities -join ', ')$(if ($withChoice) { ", $PurposeChoiceName" }))" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------------------------------------------

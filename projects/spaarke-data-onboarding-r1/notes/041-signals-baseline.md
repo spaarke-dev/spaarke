@@ -1,6 +1,6 @@
 # 041 — Signals baseline and Don't Monitor: plan against the code of 2026-12-30
 
-Status: plan. Nothing built, nothing live. Agreed with ontology-r1, uac-r2 and ebilling-r1.
+Status: part A (scripts, write refusal) built; nothing live. Parts B and C not built. Agreed with ontology-r1, uac-r2 and ebilling-r1.
 
 ## What holds
 
@@ -39,6 +39,7 @@ Status: plan. Nothing built, nothing live. Agreed with ontology-r1, uac-r2 and e
 - Per environment: script and `-Verify` pass before the build that reads the column is active there; no row is flagged before `-Verify` passed.
 - The Stamp profile covers matter, project, communication and event.
 - Generic create, update and field mapping refuse the column on all ten tables; the set and clear route (046) is the only way to change it.
+  It is server-owned (create, mapping) and writer-only (every generic update, as the application or as the person). The onboarding writer adds its stamp at create after the row check (task 044), never in the row itself.
 
 ## Terms of ebilling-r1 for its three tables (2026-12-31)
 

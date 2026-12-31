@@ -73,7 +73,8 @@
 .PARAMETER SignalWorld
     What the resolution choice holds: Five (the values in use), Present (and 100000005 "Baselined"), Taken (100000005 "Archived"),
     Elsewhere ("Baselined" at 100000006), Global (the choice is a global one), Missing (no such column), LosesOption (the insert is accepted, but
-    100000004 is gone afterwards).
+    100000004 is gone afterwards), PublishStops (Five, and the first run's publish is refused after the insert).
+    "RUNNER-RUN-n-PUBLISHED: tables" says which tables each run published.
 
 .PARAMETER IncludeStoredFile
     Pass -IncludeStoredFile to the script (section C), and the world holds sprk_storedfile, its purpose choice (100000000 to 100000004)
@@ -112,7 +113,7 @@ param(
         'MigrationReaderWrites', 'MigrationReaderEmpty', 'MigrationTeamsUnread', 'MigrationReaderRow', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
     [switch]$IncludeSignalBaselinedValue,
-    [ValidateSet('Five', 'Present', 'Taken', 'Elsewhere', 'Global', 'Missing', 'LosesOption')][string]$SignalWorld = 'Five',
+    [ValidateSet('Five', 'Present', 'Taken', 'Elsewhere', 'Global', 'Missing', 'LosesOption', 'PublishStops')][string]$SignalWorld = 'Five',
     [switch]$IncludeStoredFile,
     [switch]$Audited,
     [string]$AuditOffKey = '',
@@ -297,6 +298,10 @@ function global:Invoke-RestMethod {
         elseif ($Method -eq 'POST' -and $p -eq 'RelationshipDefinitions') {
             $global:FakeAttrs["$($json.ReferencingEntity).$(([string]$json.Lookup.SchemaName).ToLowerInvariant())"] = @{ Type = 'Lookup'; Target = $json.ReferencedEntity; Delete = $json.CascadeConfiguration.Delete }
         }
+        elseif ($Method -eq 'POST' -and $p -eq 'PublishXml') {
+            if ($global:FakeSignalWorld -eq 'PublishStops' -and $global:FakeRun -eq 1) { throw 'FAKE: 403 the publish is refused' }
+            foreach ($m in [regex]::Matches([string]$json.ParameterXml, '<entity>(\w+)</entity>')) { $global:FakePublished.Add($m.Groups[1].Value) }
+        }
         # An accepted option insert on a local choice.
         elseif ($Method -eq 'POST' -and $p -eq 'InsertOptionValue') {
             $a = $global:FakeAttrs["$($json.EntityLogicalName).$($json.AttributeLogicalName)"]
@@ -421,11 +426,14 @@ if ($MigrationClientId) { $extra.MigrationClientId = $MigrationAppId }
 for ($run = 1; $run -le $Runs; $run++) {
     $global:FakeWrites.Clear()
     $global:FakeAuditPuts.Clear()
+    $global:FakePublished = [System.Collections.Generic.List[string]]::new()
+    $global:FakeRun = $run
     "RUNNER-RUN-BEGIN: $run"
     & $ScriptPath -DataverseUrl $Url -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup -IncludeStoredFile:$IncludeStoredFile @extra
     "RUNNER-RUN-$run-EXIT: $LASTEXITCODE"
     "RUNNER-RUN-$run-NONGET: $($global:FakeWrites.Count)"
     "RUNNER-RUN-$run-AUDITPUTS: $($global:FakeAuditPuts.Count)"
+    "RUNNER-RUN-$run-PUBLISHED: $($global:FakePublished -join ',')"
 }
 "RUNNER-EXIT: $LASTEXITCODE"
 "RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
