@@ -10,9 +10,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 090 wrap-up (all other tasks DONE). PR 5055 merged (`7c101afabe`), live on DEV in build 120 (`4bd8b74469`). |
-| **Step** | Build 120 checked 2026-12-31: single form and card PASS; five windows made 50 calls, no 429, so #4961 was not provoked (`notes/deploy-dev-039.md`). |
-| **Next Action** | The release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3) agreed to ONE run with eight windows, started 2026-12-31 about 05:23Z (titles `MCP R3 TEST burst8 A`-`H`). Check in telemetry whether it ran; never run it twice. Then: cancel every draft; send it start, end, number of 429s and that all drafts are cancelled (it waits for this before build 121). If the limit was not reached, do NOT raise the number: close out on the automated tests and say so on #4961. Then: `defer-issues.md` row, 090 POML + TASK-INDEX, drift check, PR from `task/mcp-r3-closeout-4`, owner's OK for `/devops-project-archive`. Uncommitted: none after this checkpoint. |
+| **Task** | none: all tasks DONE, 090 included (2026-12-31). |
+| **Step** | Project complete. #4961 closed: proven on DEV build 120 with eight windows (`notes/deploy-dev-039.md`). |
+| **Next Action** | Merge the PR from `task/mcp-r3-closeout-4` (notes only) when all checks are green. Then the owner confirms the close, then `/devops-project-archive`. No more load on DEV. |
 | **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |

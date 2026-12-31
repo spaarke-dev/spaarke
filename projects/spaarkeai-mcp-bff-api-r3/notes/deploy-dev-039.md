@@ -73,3 +73,9 @@ Release coordinator: live 04:33:47Z, its watch passed 05:04Z.
 - One record card: opened, saved a description on PRJ-000060. PASS.
 - Five create windows at once, 05:13:38-05:14:04Z: 50 MCP calls, all 200, all five forms filled, all five drafts cancelled. The limit of 60 was NOT reached (the pre-fills ended in about 25 s), so #4961 was not provoked. The refused-reads case is covered by `boundedPoll.test.ts` only.
 - No 429, 5xx or exception on the site 05:05-05:18Z.
+
+Eight create windows at once (agreed with the release coordinator, once), 05:24:28-05:25:39Z: PASS, #4961 closed.
+
+- 60 calls answered by 05:24:40Z, then 40 refused with 429 until 05:25:27Z; 8 answered at 05:25:30-05:25:39Z.
+- All eight forms went on asking and got their AI values after the limit cleared. No 5xx or exception.
+- All eight drafts cancelled by 05:28:53Z (8 discards logged); no record was made.
