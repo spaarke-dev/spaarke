@@ -540,7 +540,7 @@ internal static class InheritedAccessPermission
     /// <remarks>Component Justification (CLAUDE.md §11): <see cref="MostRestrictive"/> returns null for an unknown value and
     /// <c>FilingPermission.Rank</c> ranks a carried value; neither answers "is this own-row value Restricted for a reader",
     /// which six readers across Api, Infrastructure and Services ask, so one predicate keeps their answer identical.</remarks>
-    internal static bool RanksAsRestricted(int? value) => value is { } v && v != Standard && v != Limited;
+    internal static bool RanksAsRestricted(int? value) => Spaarke.Dataverse.Invariants.AccessPermissionLevels.RanksAsRestricted(value);
 
     /// <summary>The tables whose value is inherited (round 81). Work assignments and projects are tasks 174/175.</summary>
     internal static readonly IReadOnlySet<string> Tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

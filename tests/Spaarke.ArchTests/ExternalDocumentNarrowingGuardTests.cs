@@ -2056,6 +2056,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Spaarke.Dataverse.Invariants.RecordFilingLookups::ByTable"] = new(
                 ["sprk_ipright"],
                 "The filing lookups of the event, the communication and the document; what a row is filed under, not an external-visibility map (the registry reads it for its parents and sets each marker itself)."),
+            ["Spaarke.Dataverse.Ip.Reading.IpRightParents::FilingLookups"] = new(
+                ["sprk_ipright"],
+                "Rules engine task 414c: the lookups of an IP right and the tables they name, the one definition SecureChildLineage builds its entry from; it maps no table to an external rule."),
             // Ip/IpInvariants.cs
             ["Spaarke.Dataverse.Ip.IpInvariants::Entries"] = new(
                 ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
