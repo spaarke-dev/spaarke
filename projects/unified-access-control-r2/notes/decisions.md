@@ -4125,3 +4125,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: rules 405l PR 5072 landed dcd904ea3e8ff848c82aa4d54d4c2300b6474027 (checked). Its live steps on dev each need the owner's go here.
 - 2026-12-31: rules 414 PR 5061: AGREE carried to 4064e7e679afb0826b9d47103585075f64feff29 (merge of master dcd904ea3e, one test-file conflict read), same condition.
 - 2026-12-31: ontology-r1 PR 5078 (#5028, decision part) landed d58e36e650e68470ec9503824cd8d81b1132038c (checked). ebilling PR 5065 next.
+- 2026-12-31: rules 414 PR 5061 landed 196476d87cedb600cdd1ab26745db1f48c5ac276 (checked). Next: c2 (paged reader), its lists to uac-r2 before the code is final, then one Opus pass over c1 and c2. Build 120 watch on dev passed 05:04Z.
