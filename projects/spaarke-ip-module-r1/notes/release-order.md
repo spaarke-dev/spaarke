@@ -15,6 +15,7 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
    - Read-only check of the codes, in every environment, new ones included: `Set-IpFilingTypeCreatingActions.ps1 -EnvironmentUrl <url> -Verify`, exit 0 and "PASS: 50 of 50" with the seed of today. It compares every filing type with the seed file, so an empty code fails. A filing type that is only in that environment and has no code fails it too: its rights can't leave Planned, so its code is decided first. `-Apply` fills empty codes only; a filled code that differs is listed and changed only with `-OverwriteDifferent`.
 7. **No family number pattern with the client in it** in an environment without `sprk_organization.sprk_organization_number`, until #4738 is settled. The default pattern does not use the client, so this is no condition for the build.
 8. **The creating Action's id carries its Action type code** (contract §2.1). Before the first build with it goes to an environment that already runs the IP module: count the rights that have a creating Action, read-only, right before the deploy. More than 0: stop; the owner decides what happens to those Actions first.
+9. **`sprk_ipright.sprk_priorityclaim` exists before the first build with fact contract 1.14.0.** Every read of a right's facts asks for the column.
 
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.

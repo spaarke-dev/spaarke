@@ -32,6 +32,9 @@ internal static class IpFactRows
     /// <summary>The right's next renewal date.</summary>
     internal const string NextRenewalDateColumn = "sprk_nextrenewaldate";
 
+    /// <summary>Whether a link is claimed.</summary>
+    internal const string ClaimedColumn = "sprk_claimed";
+
     /// <summary>The day a renewal was paid.</summary>
     private const string PaidOnColumn = "sprk_paidon";
 
@@ -44,7 +47,7 @@ internal static class IpFactRows
         "sprk_languagecode", "sprk_claimscount", "sprk_applicationnumbernorm", "sprk_publicationnumbernorm", "sprk_registrationnumbernorm",
         "sprk_internationalnumbernorm", "sprk_identitynumbernorm", "sprk_identitydiscriminator", "sprk_annuityproviderid",
         "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_filingbatchid", "sprk_targetfilingdate",
-        "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope",
+        "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope", "sprk_priorityclaim",
     ];
 
     /// <summary>
@@ -93,17 +96,18 @@ internal static class IpFactRows
         RenewalInstructionFromPeriod = Int(e, "sprk_renewalinstructionfromperiod"),
         RenewalServiceStartDate = Date(e, "sprk_renewalservicestartdate"),
         RenewalScope = Opt(e, "sprk_renewalscope"),
+        PriorityClaim = Opt(e, "sprk_priorityclaim"),
     };
 
     /// <summary>A link between two rights, or to a right outside the portfolio.</summary>
     internal static readonly IReadOnlyList<string> LinkColumns =
     [
-        "sprk_fromrightid", "sprk_torightid", "sprk_linktypeid", "sprk_claimed", "sprk_outsideofficeid", "sprk_outsidenumbernorm",
+        "sprk_fromrightid", "sprk_torightid", "sprk_linktypeid", ClaimedColumn, "sprk_outsideofficeid", "sprk_outsidenumbernorm",
         "sprk_outsidedate",
     ];
 
     internal static IpFactLink LinkOf(Entity e) => new(
-        e.Id, Ref(e, "sprk_fromrightid"), Ref(e, "sprk_torightid"), Ref(e, "sprk_linktypeid"), e.GetAttributeValue<bool?>("sprk_claimed") ?? false,
+        e.Id, Ref(e, "sprk_fromrightid"), Ref(e, "sprk_torightid"), Ref(e, "sprk_linktypeid"), e.GetAttributeValue<bool?>(ClaimedColumn) ?? false,
         Ref(e, "sprk_outsideofficeid"), Str(e, "sprk_outsidenumbernorm"), Date(e, "sprk_outsidedate"));
 
     /// <summary>An office and the treaties it belongs to.</summary>

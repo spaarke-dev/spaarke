@@ -374,7 +374,9 @@ public class IpFactPageReaderTests
         page.NotRead.Should().BeEmpty();
         page.Items.Select(i => i.RightId).Should().Equal(Alone);
         AssertNoFactAsked(w, restricted.Id);
-        w.Questions.Where(q => q.Rows.Contains(Open)).SelectMany(q => q.Columns).Should().BeSubsetOf(RestrictionColumns, "the right that is left out is not read either");
+        w.Questions.Where(q => q.Rows.Contains(Open)).SelectMany(q => q.Columns).Should().BeSubsetOf(
+            way == "the right itself" ? RestrictionColumns : [.. RestrictionColumns, "sprk_filingtypeid"],
+            "the right that is left out is not read either, but for the filing type that says whose links count for priorityClaim");
         log.Text.Should().NotContain(Open.ToString("D")).And.NotContain(restricted.Id.ToString("D"));
         page.Items[0].Document.GetRawText().Should().Be(await OfTheFactSourceAsync(scenario, Alone));
     }
@@ -747,6 +749,131 @@ public class IpFactPageReaderTests
         answer.LeftOut.Should().Be(leftOut);
     }
 
+    // ── The priority claim of a right two steps up ──────────────────────────────────────────────
+
+    /// <summary>What is stored about the PCT application two steps above <see cref="Alone"/>, and the answer.</summary>
+    private static readonly Dictionary<string, (Action<InMemoryEntityWorld> Change, string? Code)> PriorityClaims = new()
+    {
+        ["nothing"] = (_ => { }, null),
+        ["a claimed link"] = (w => IpFactSourcePriorityClaimTests.Claim(w), "CLAIMED"),
+        ["a claimed link to a right outside the portfolio"] = (w => IpFactSourcePriorityClaimTests.ClaimOf(w, null), "CLAIMED"),
+        ["a link that is not claimed"] = (w => IpFactSourcePriorityClaimTests.Claim(w, claimed: false), null),
+        ["no priority is stated"] = (w => IpFactSourcePriorityClaimTests.State(w, 100000001), "NONE"),
+        ["no priority is stated, and there is a claimed link"] = (w =>
+        {
+            IpFactSourcePriorityClaimTests.State(w, 100000001);
+            IpFactSourcePriorityClaimTests.Claim(w);
+        }, null),
+        ["a wizard run that is pending"] = (w => IpFactSourcePriorityClaimTests.AddRun(w, IpFactSourcePriorityClaimTests.Pct, 100000001), null),
+        ["a wizard run that has completed"] = (w => IpFactSourcePriorityClaimTests.AddRun(w, IpFactSourcePriorityClaimTests.Pct, 100000002), null),
+    };
+
+    public static TheoryData<string> PriorityClaimNames() => new(PriorityClaims.Keys);
+
+    [Theory]
+    [MemberData(nameof(PriorityClaimNames))]
+    public async Task ThePriorityClaimOfARightTwoStepsUp_GivesTheDocumentOfTheFactSource_AndNoFactOfTheLinksEndIsAskedFor(string name)
+    {
+        var scenario = ValidationScene();
+        var (change, code) = PriorityClaims[name];
+        change(scenario.World);
+
+        await AssertSameDocumentsAsync(scenario, Alone, Open);
+
+        var reader = await ReaderAsync(scenario.World);
+        scenario.World.Questions.Clear();
+        var item = (await reader.ReadAsync([Alone], Now, CancellationToken.None)).Items.Single();
+        PriorityClaimOf(item).Should().Be(code);
+        item.Document.TryGetProperty("unavailableFacts", out _).Should().Be(name == "a wizard run that is pending");
+        item.Rights.Contains(IpFactSourcePriorityClaimTests.Earlier).Should().Be(scenario.World.IdsOf(LinkTable).Select(id => scenario.World.Row(LinkTable, id)).Any(l =>
+            l.GetAttributeValue<bool>("sprk_claimed") && l.GetAttributeValue<EntityReference>("sprk_torightid")?.Id == IpFactSourcePriorityClaimTests.Earlier));
+        AssertNoFactAsked(scenario.World, IpFactSourcePriorityClaimTests.Earlier);
+        scenario.World.Questions.Where(q => q.Table == RenewalTable).SelectMany(q => q.Named).Should().NotContain(IpFactSourcePriorityClaimTests.Pct);
+    }
+
+    [Theory]
+    [InlineData("secure", false)]
+    [InlineData("Restricted", false)]
+    [InlineData("secure team", false)]
+    [InlineData("secure", true)]
+    public async Task ARightWhosePriorityClaimLinkNamesARestrictedRight_IsOnlyCounted_AndNoFactOfThatRightIsAskedFor(string how, bool theFamily)
+    {
+        var scenario = ValidationScene();
+        var w = scenario.World;
+        IpFactSourcePriorityClaimTests.Claim(w);
+        w.Row(RightTable, IpFactSourcePriorityClaimTests.Earlier)[FamilyColumn] = Ref(FamilyTable, AddedFamily);
+        (await (await ReaderAsync(w)).ReadAsync([Alone], Now, CancellationToken.None)).Items.Should().ContainSingle("the record is ordinary before the change");
+        Restrict(theFamily ? w.Row(FamilyTable, AddedFamily) : w.Row(RightTable, IpFactSourcePriorityClaimTests.Earlier), how);
+        var log = new Log();
+        var reader = await ReaderAsync(w, log: log);
+        w.Questions.Clear();
+
+        var page = await reader.ReadAsync([Alone, Open], Now, CancellationToken.None);
+
+        page.LeftOut.Should().Be(1);
+        page.NotRead.Should().BeEmpty();
+        page.Items.Select(i => i.RightId).Should().Equal(Open);
+        AssertNoFactAsked(w, IpFactSourcePriorityClaimTests.Earlier);
+        w.Questions.Where(q => q.Rows.Contains(Alone)).SelectMany(q => q.Columns).Should().BeSubsetOf([.. RestrictionColumns, "sprk_filingtypeid"]);
+        log.Text.Should().NotContain(Alone.ToString("D")).And.NotContain(IpFactSourcePriorityClaimTests.Earlier.ToString("D"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARightThatAPriorityClaimLinkNamesOnlyAfterTheIdsWereCleared_LeavesTheRightOut_AndIsNotRead(bool theTypeChanges)
+    {
+        var w = ValidationScene().World;
+        var type = w.Row(RightTable, Alone)["sprk_filingtypeid"];
+        if (theTypeChanges)
+        {
+            // Another right answers until the filing type is the validation's again.
+            w.Row(RightTable, Alone)["sprk_filingtypeid"] = Ref("sprk_ipfilingtype_ref", OwnType);
+            IpFactSourcePriorityClaimTests.Claim(w);
+        }
+
+        var reader = await ReaderAsync(w);
+        BeforeTheFacts(w, () =>
+        {
+            if (theTypeChanges)
+                w.Row(RightTable, Alone)["sprk_filingtypeid"] = type;
+            else
+                IpFactSourcePriorityClaimTests.Claim(w);
+        });
+        w.Questions.Clear();
+
+        var page = await reader.ReadAsync([Alone, Open], Now, CancellationToken.None);
+
+        page.LeftOut.Should().Be(1);
+        page.Items.Select(i => i.RightId).Should().Equal(Open);
+        AssertNoFactAsked(w, IpFactSourcePriorityClaimTests.Earlier);
+    }
+
+    [Fact]
+    public async Task TheEndOfAPriorityClaimLinkRestrictedAfterItWasRead_KeepsTheResultFromBeingStored()
+    {
+        var w = ValidationScene().World;
+        IpFactSourcePriorityClaimTests.Claim(w);
+        var reader = await ReaderAsync(w);
+        var page = await reader.ReadAsync([Alone, Open], Now, CancellationToken.None);
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [Alone, Open], [], leftOut: 0);
+
+        Restrict(w.Row(RightTable, IpFactSourcePriorityClaimTests.Earlier), "Restricted");
+
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [Open], [], leftOut: 1);
+    }
+
+    /// <summary>The scene, with <see cref="Alone"/> a validation of a European patent, <see cref="Added"/>, that entered from the PCT; all of it ordinary.</summary>
+    private static IpFactsScenario ValidationScene()
+    {
+        var scenario = Scene();
+        IpFactSourcePriorityClaimTests.ValidationFromThePct(scenario, Alone, Added);
+        MakeOrdinary(scenario.World);
+        return scenario;
+    }
+
+    private static string? PriorityClaimOf(IpFactPageItem item) => item.Document.GetProperty("priorityClaim").GetProperty("code").GetString();
+
     // ── A read that is not whole ────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -919,10 +1046,10 @@ public class IpFactPageReaderTests
     // ── The number of queries, and the names ────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(1, 14)]
-    [InlineData(5, 14)]
-    [InlineData(10, 15)]
-    [InlineData(50, 23)]
+    [InlineData(1, 15)]
+    [InlineData(5, 15)]
+    [InlineData(10, 16)]
+    [InlineData(50, 24)]
     public async Task ThePagesQueries_DoNotGrowWithItsRights_ButForTheRenewalRows(int count, int queries)
     {
         var scenario = new IpFactsScenario();
@@ -939,6 +1066,38 @@ public class IpFactPageReaderTests
         scenario.World.Questions.Count.Should().Be(queries);
         scenario.World.Questions.Count(q => q.Table == RenewalTable).Should().Be((count + 4) / 5);
         scenario.World.Questions.Max(q => q.Named.Count).Should().BeLessThanOrEqualTo(5 * (1 + IpRenewalRowId.MaxPeriod), "SQL Server takes at most 2,100 parameters in one query");
+    }
+
+    [Fact]
+    public async Task TheQueriesForThePriorityClaimTwoStepsUp_DoNotGrowWithTheRights()
+    {
+        // Each right with a European patent, a PCT application and a claimed link of its own. The renewal rows are asked for five owners at a time.
+        var scenario = Scene();
+        var w = scenario.World;
+        IpFactSourcePriorityClaimTests.ValidationFromThePct(scenario, Alone, Added);
+        EntityReference TypeOf(Guid right) => w.Row(RightTable, right).GetAttributeValue<EntityReference>("sprk_filingtypeid");
+        var rights = Enumerable.Range(1000, 5).Select(Id).ToList();
+        foreach (var (right, number) in rights.Select((right, n) => (right, n)))
+        {
+            var (patent, pct, earlier) = (Id(1100 + number), Id(1200 + number), Id(1300 + number));
+            scenario.AddRight(right, OtherFamilyId, "2024-09-01", ("sprk_filingtypeid", TypeOf(Alone)), (ParentColumn, Ref(RightTable, patent)));
+            scenario.AddRight(patent, OtherFamilyId, "2024-09-01", ("sprk_filingtypeid", TypeOf(Added)), (ParentColumn, Ref(RightTable, pct)));
+            scenario.AddRight(pct, OtherFamilyId, "2024-09-01", ("sprk_filingtypeid", TypeOf(IpFactSourcePriorityClaimTests.Pct)));
+            scenario.AddRight(earlier, OtherFamilyId, "2023-09-01");
+            AddLink(w, pct, earlier);
+        }
+
+        MakeOrdinary(w);
+        var reader = await ReaderAsync(w);
+        async Task<int> QueriesAsync(int count)
+        {
+            w.Questions.Clear();
+            var page = await reader.ReadAsync(rights.Take(count).ToList(), Now, CancellationToken.None);
+            page.Items.Should().HaveCount(count).And.OnlyContain(i => PriorityClaimOf(i) == "CLAIMED");
+            return w.Questions.Count(q => q.Table != RenewalTable);
+        }
+
+        (await QueriesAsync(5)).Should().Be(await QueriesAsync(1));
     }
 
     [Fact]
