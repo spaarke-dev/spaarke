@@ -627,9 +627,9 @@ public record ChatSessionFile(
     /// <summary>The result of the prompt check of the file's text, or null when there is none (yet).</summary>
     public SessionFileCheck? TextCheck { get; init; }
 
-    /// <summary>Whether the assistant does not use the text of this file.</summary>
+    /// <summary>Whether the assistant does not use the text of this file: it was refused, or it could not be checked in full.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsRefused => TextCheck is { State: SessionFileCheckState.Refused };
+    public bool IsNotUsable => TextCheck is { State: SessionFileCheckState.Refused or SessionFileCheckState.NotInFull };
 
     /// <summary>
     /// Whether the read of this request did not reach the file, so that its text is left out of this answer. Never stored: the
@@ -806,7 +806,7 @@ public sealed record SessionFileCheck(string TextHash, SessionFileCheckState Sta
 /// <summary>What a prompt check of a file's text can give. No answer is no result.</summary>
 public enum SessionFileCheckState
 {
-    /// <summary>A result other than the two below; the file is read as one without a result.</summary>
+    /// <summary>The text could not be checked in full. The assistant does not use it, and the person is told why.</summary>
     NotInFull = 0,
 
     /// <summary>The whole text was checked and may be used.</summary>

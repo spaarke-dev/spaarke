@@ -11,10 +11,15 @@ using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Tests.TestSupport;
 
-/// <summary>A prompt check that refuses the texts with <see cref="Marker"/> and remembers what it was asked.</summary>
+/// <summary>
+/// A prompt check that refuses the texts with <see cref="Marker"/>, does not accept those with <see cref="NotInFullMarker"/> in
+/// full, and remembers what it was asked.
+/// </summary>
 public sealed class FakeFileCheck : IPromptShieldService
 {
     public const string Marker = "[refuse this text]";
+
+    public const string NotInFullMarker = "[too long to be checked]";
 
     private readonly List<string> _checked = [];
 
@@ -44,6 +49,7 @@ public sealed class FakeFileCheck : IPromptShieldService
 
         return Answer ?? (text.Contains(Marker, StringComparison.Ordinal)
             ? new PromptShieldResult(true, PromptShieldBlockReason.DocumentInjection, "DocumentAttack", [0], 1)
+            : text.Contains(NotInFullMarker, StringComparison.Ordinal) ? PromptShieldResult.FailOpenInputNotAccepted(1)
             : PromptShieldResult.Safe(1));
     }
 
