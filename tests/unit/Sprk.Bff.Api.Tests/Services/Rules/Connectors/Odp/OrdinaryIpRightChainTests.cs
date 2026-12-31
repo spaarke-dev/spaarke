@@ -144,6 +144,12 @@ public sealed class OrdinaryIpRightChainTests
         IpRightParents.FilingLookups.Should().OnlyContain(l => InheritedAccessPermission.SourceCarriesColumn(l.Target));
     }
 
+    [Fact]
+    public void The_reader_is_the_only_class_beside_the_guarded_rules() =>
+        typeof(IpRightParents).Assembly.GetTypes()
+            .Where(t => t.Namespace == typeof(IpRightParents).Namespace && !t.IsNested)
+            .Should().Equal([typeof(IpRightParents)], "a rule belongs in Spaarke.Dataverse.Ip, which may not read; unified-access-control-r2 reviews a second reader first");
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(AccessPermissionLevels.Standard, false)]

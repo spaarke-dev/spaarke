@@ -12,7 +12,7 @@ namespace Spaarke.Dataverse.Ip.Reading;
 /// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: this was the BFF's own read and walk, for its check of ordinary rights, the reviewer check of a
 /// candidate and the change of a right's parent. (2) Extension: it is that code, moved, because the rules job may not reference the BFF. (3) Cost of doing nothing: a second
 /// copy of the walk, with its own bound. It stands apart from <c>Spaarke.Dataverse.Ip</c> because it reads: that namespace holds rules that read nothing
-/// (<c>IpRuleCoreGuardTests</c>).
+/// (<c>IpRuleCoreGuardTests</c>). It is the only class in this namespace; a second one is for unified-access-control-r2 to review first (held by a BFF test).
 /// </remarks>
 public sealed class IpRightParents
 {
