@@ -70,6 +70,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 
 **Asked and waiting, newest first**
 
+1a. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: the "Don't Monitor" columns on dev. The owner said yes in uac-r2's session (12:55Z); the session asks for the yes in its own chat too.
 2. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: Reasoning answered yes. NEW: when a clause meets the acceptable fallback of the playbook, accept the whole clause or only the term that the fallback names (\"whole clause\" / \"only that term\", as it works now; a legal choice, no recommendation).
 3. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: scripts answered yes. Next there: name the administrator group, give people the role.
 4. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: OK the texts of the screen for closing a Task and four timeline labels (asked about 19:23Z; only the owner can judge them).
