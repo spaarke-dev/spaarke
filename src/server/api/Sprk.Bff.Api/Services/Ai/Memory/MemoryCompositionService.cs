@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Memory;
+using Sprk.Bff.Api.Services.Ai.Chat;
 
 namespace Sprk.Bff.Api.Services.Ai.Memory;
 
@@ -129,7 +130,7 @@ public sealed class MemoryCompositionService : IMemoryCompositionService
         var totalBudget = Math.Clamp(_options.TotalTokenBudget, 1024, 32_000);
         var compressedMaxTokens = Math.Clamp(_options.CompressedMidMaxTokens, 128, 1024);
 
-        var conversation = request.Conversation ?? Array.Empty<ChatMessage>();
+        var conversation = (request.Conversation ?? Array.Empty<ChatMessage>()).ForModel();
 
         // 3. Recent verbatim — last N messages of the conversation.
         var recentVerbatim = SelectRecentVerbatim(conversation, recentN);
