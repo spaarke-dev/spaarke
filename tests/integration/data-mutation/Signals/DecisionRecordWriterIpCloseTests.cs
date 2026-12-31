@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
@@ -52,6 +53,8 @@ public sealed partial class DecisionRecordWriterIpCloseTests
             ["sprk_ipfamily"] = FamilyType,
             ["sprk_ipright"] = RightType,
         };
+        // The writer's read of its own record after a refused transaction: nothing is stored unless a test says so.
+        h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
         var coreAncestors = new CoreAncestorResolver(
             h.Entities.Object,
             (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
@@ -201,6 +204,49 @@ public sealed partial class DecisionRecordWriterIpCloseTests
 
         ex.Reason.Should().Be(reason);
         h.Created.Should().BeEmpty("a transaction that faults writes neither the right's close nor the record");
+    }
+
+    // ── #4980: after a duplicate or a moved version, this close's stored record decides ───────────────────────────────────────────
+
+    private const int VersionMoved = unchecked((int)0x80060882), RecordIdTaken = unchecked((int)0x80040237);
+
+    private static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code }, "Test fault");
+
+    [Theory]
+    [InlineData("sprk_confirmedby", RecordIdTaken, DecisionRecordRefusalReason.IpCloseAlreadyRecorded)]
+    [InlineData("sprk_actioncode", VersionMoved, DecisionRecordRefusalReason.IpCloseRightChanged)]
+    public async Task Commit_ARecordThatNamesNoDeciderOrNoAction_IsNeverProvenStored(string column, int fault, string reason)
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        record.Create.Attributes.Remove(column);
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(Fault(fault));
+        // A read without the missing condition would find a row.
+        h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
+
+        (await writer.Invoking(w => w.CommitIpCloseAsync(record, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(reason);
+        h.Org.Verify(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Commit_TheStoredRecordIsReadWithoutTheRequestsToken()
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        using var request = new CancellationTokenSource();
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((_, _) => request.Cancel())
+            .ThrowsAsync(Fault(VersionMoved));
+        h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryBase _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
+            });
+
+        await writer.Awaiting(_ => writer.CommitIpCloseAsync(record, RightUpdate(), request.Token)).Should().NotThrowAsync();
     }
 
     [Theory]

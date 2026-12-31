@@ -284,24 +284,25 @@ public static class IpProcessingJobStore
     }
 
     /// <summary>
-    /// After <paramref name="conflict"/>, a refusal of a write that this call sent, of a kind that this write itself can cause (a version conflict, its own row already
-    /// there): whether row <paramref name="id"/> holds everything the write gives it. The Dataverse client sends a write once more by itself. <c>true</c>: it is saved,
-    /// and the caller goes on as after any other write. <c>false</c>: it is not; a row that is not there holds nothing. <c>null</c>: a row could not be read within
-    /// <see cref="MaxLandingRead"/>. Read as the application, the columns written only, with nobody's token. Never throws. For the stage change, the filing-type change
-    /// and the close with a Decision Record.
+    /// After <paramref name="conflict"/>, a version conflict on an update that this call sent: whether row <paramref name="id"/> holds everything the update gives it.
+    /// The Dataverse client sends a write once more by itself, so the conflict can come from this update. <c>true</c>: it is saved, and the caller goes on as after any
+    /// other write. <c>false</c>: it is not. <c>null</c>: the row could not be read within <see cref="MaxLandingRead"/>. Read as the application, the columns written
+    /// only, with nobody's token. Never throws. For the stage change and the filing-type change. <c>false</c> says what the row holds now, not that
+    /// the write was never stored.
     /// </summary>
     /// <param name="written">The columns as they were sent; <see cref="DBNull.Value"/> is an empty column.</param>
-    /// <param name="andAlso">A second row of the same transaction that has to hold its columns too.</param>
     internal static async Task<bool?> HeldAfterConflictAsync(
         Exception conflict, IGenericEntityService entities, string table, Guid id, IReadOnlyDictionary<string, object> written, TimeProvider clock, ILogger logger,
-        string logTag, string traceId, (string Table, Guid Id, IReadOnlyDictionary<string, object> Written)? andAlso = null)
+        string logTag, string traceId)
     {
         bool held;
         try
         {
             using var time = new CancellationTokenSource(MaxLandingRead, clock);
-            held = await RowHoldsAsync(table, id, written, time.Token).ConfigureAwait(false)
-                   && (andAlso is not { } also || await RowHoldsAsync(also.Table, also.Id, also.Written, time.Token).ConfigureAwait(false));
+            // The wait ends at the limit, also where the read itself does not end with its token.
+            var row = await entities.RetrieveAsync(table, id, [.. written.Keys], time.Token).WaitAsync(time.Token).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The row was not answered.");
+            held = written.All(w => Holds(row.GetAttributeValue<object>(w.Key), w.Value));
         }
         catch (Exception ex)
         {
@@ -317,23 +318,6 @@ public static class IpProcessingJobStore
         }
 
         return held;
-
-        async Task<bool> RowHoldsAsync(string rowTable, Guid rowId, IReadOnlyDictionary<string, object> sent, CancellationToken token)
-        {
-            Entity row;
-            try
-            {
-                // The wait ends at the limit, also where the read itself does not end with its token.
-                row = await entities.RetrieveAsync(rowTable, rowId, [.. sent.Keys], token).WaitAsync(token).ConfigureAwait(false)
-                      ?? throw new InvalidOperationException("The row was not answered.");
-            }
-            catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-            {
-                return false;
-            }
-
-            return sent.All(s => Holds(row.GetAttributeValue<object>(s.Key), s.Value));
-        }
 
         // By meaning: a lookup as read carries a name that the one written does not have, and an empty text can be read as none.
         static bool Holds(object? stored, object sent) => sent switch

@@ -1520,6 +1520,28 @@ public sealed partial class IpReinstatementTests
             $"[IP-STAGE-CHANGE] {RightId:D}: closed reason corrected from LAPSED to {after} by {ActingUser:D} (traceId=trace-064)"));
     }
 
+    /// <summary>#4980: the close transaction is refused (the right's version moved, or the record's id is taken) and this close's record is there.</summary>
+    [Theory]
+    [InlineData(unchecked((int)0x80060882))]
+    [InlineData(unchecked((int)0x80040237))]
+    public async Task ACorrectedLapsedReason_WhoseRefusedCloseIsStored_IsLoggedOnce_AsAfterTheCommit(int code)
+    {
+        Renewal(5, IpFactCodes.OutcomePaid);
+        Guid recordId = default;
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) =>
+                recordId = ((ExecuteTransactionRequest)r).Requests.OfType<CreateRequest>().Single().Target.Id)
+            .ThrowsAsync(new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code }, "Test fault"));
+        _h.Org.Setup(o => o.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(new List<Entity> { new("sprk_decisionrecord", recordId) }));
+
+        Done(await ChangeStage(ClosedStage, Abandoned));
+
+        _log.Entries.Where(e => e.Message.Contains(Corrected)).Should().Equal((Microsoft.Extensions.Logging.LogLevel.Information,
+            $"[IP-STAGE-CHANGE] {RightId:D}: closed reason corrected from LAPSED to ABANDONED by {ActingUser:D} (traceId=trace-064)"));
+        _log.Entries.Should().ContainSingle(e => e.Message.Contains("closed for non-routine reason ABANDONED"));
+    }
+
     [Theory]
     [InlineData("the application's write fails")]
     [InlineData("the application's write meets another version")]
