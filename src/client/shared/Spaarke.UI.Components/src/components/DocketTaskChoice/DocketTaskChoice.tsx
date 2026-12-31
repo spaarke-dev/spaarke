@@ -49,7 +49,6 @@ export const REASON_OPTIONAL_LABEL = 'Why is this Task not needed? (optional)';
 export const REASON_FOR_ALL_LABEL = 'Use this reason for all cleared Tasks';
 export const REASON_MISSING = 'Give a reason. This Task has a legal deadline.';
 export const REASON_TOO_LONG = 'Use 500 characters or fewer.';
-export const REASON_HELP = 'People who can open this Action and its right can read the reason.';
 export const LATER_ACTION_NOTE = 'A later Action can still create a Task that you leave out here.';
 export const CANNOT_LEAVE_OUT = "You can't leave out Tasks here. All of them are created.";
 /** The same where the Tasks are on two sides of a renewal period, of which one at most is created. */
@@ -66,16 +65,18 @@ export type DocketTaskChoiceDoor = 'recording' | 'closing';
 
 /** The sentences that differ by door. */
 export const DOOR_WORDS: Readonly<
-  Record<DocketTaskChoiceDoor, { intro: string; alsoDoes: string; none: string; changed: string }>
+  Record<DocketTaskChoiceDoor, { intro: string; reasonHelp: string; alsoDoes: string; none: string; changed: string }>
 > = {
   recording: {
     intro: "Clear the box of a Task you don't want. The others are created after you confirm.",
+    reasonHelp: 'People who can open this Action and its right can read the reason.',
     alsoDoes: 'Confirming also does this, whichever Tasks you choose:',
     none: 'No Tasks will be created. The Action is still recorded.',
     changed: 'The Action changed, so the Tasks were read again. Check your choices.',
   },
   closing: {
     intro: "Clear the box of a Task you don't want. The others are created after you close this Task.",
+    reasonHelp: 'People who can open the next Action and its right can read the reason.',
     alsoDoes: 'Closing also does this, whichever Tasks you choose:',
     none: 'No Tasks will be created. This Task is still closed.',
     changed: 'The Tasks changed since you opened this. Nothing was closed. Check them again.',
@@ -228,7 +229,7 @@ const TaskRow: React.FC<TaskRowProps> = ({ task, id, props, register }) => {
         <div role="group" aria-labelledby={nameId} className={styles.reason}>
           <Field
             label={task.reasonRequired ? REASON_REQUIRED_LABEL : REASON_OPTIONAL_LABEL}
-            hint={REASON_HELP}
+            hint={DOOR_WORDS[props.door ?? 'recording'].reasonHelp}
             validationMessage={problem}
           >
             <Textarea

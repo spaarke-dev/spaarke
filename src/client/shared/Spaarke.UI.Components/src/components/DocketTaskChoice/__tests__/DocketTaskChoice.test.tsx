@@ -272,6 +272,11 @@ describe('at the closing of a Task', () => {
       screen.getByText('Closing also does this, whichever Tasks you choose: notifies people.')
     ).toBeInTheDocument();
     for (const name of ['Task a', 'Task b', 'Task c']) fireEvent.click(box(name));
+    for (const name of ['Task a', 'Task b', 'Task c']) {
+      expect(reasonOf(name)).toHaveAccessibleDescription(
+        'People who can open the next Action and its right can read the reason.'
+      );
+    }
     expect(within(result()).getByText('No Tasks will be created. This Task is still closed.')).toBeInTheDocument();
     expect(
       within(result()).getByText('A later Action can still create a Task that you leave out here.')
