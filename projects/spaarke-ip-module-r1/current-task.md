@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 13:04Z. Paused for a restart of the PC: continue when the System monitor says so.
+> **Last Updated**: 2026-12-31, 14:21Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
 | **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). #5089 (205ee0c960, first filing right), #5100 (a6011ea88e, conflict after our own write). Look on DEV build 124 passed and cleaned up. Open: none |
-| **Next Action** | 1. **Fact `priorityClaim`** (PRIVATE notes `ip-priority-claim-contract-draft-2026-12-31.md` and `ip-priority-claim-build-plan-2026-12-31.md`, last sections win). PR A, the column `sprk_priorityclaim`: built, f99c315f10 (wip) on `ip-r1/priority-claim-column` in `C:\wt\ipconf`, unit tests and Pester passed. NEXT, in this order: read the diff, run the unfinished ArchTests (first copy the helpers from the notes folder `ip-tools` to `/tmp`), open the PR, dry run of Set-IpRecordSchema.ps1 on DEV, full SHA and dry run to uac-r2 with the points at the end of the private build plan, then the OWNER'S GO for the column on DEV. PR B, the fact: merged only after the column is on DEV. Then DEF-70 (#4969), then the lock A3. 4. Slice A of the lapse design: contract text first. 5. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. |
+| **Next Action** | 1. **Fact `priorityClaim`** (PRIVATE notes `ip-priority-claim-contract-draft-2026-12-31.md` and `ip-priority-claim-build-plan-2026-12-31.md`, last sections win). PR A, the column `sprk_priorityclaim`: PR #5111, `ip-r1/priority-claim-column` in `C:\wt\ipconf`, pushed head 04de69657c. uac-r2 asked one change: the column joins the right's `MappingProtectedColumns`. It is made there with a test (`...MappingSeamTests.IpPriorityClaimProtected.cs`), NOT COMMITTED yet; unit tests passed (4,953), the ArchTests filter runs (`/tmp/pc2-arch.log`; don't edit that worktree meanwhile). NEXT, in this order: read the ArchTests result, prove that the new test fails without the entry, commit, push, new full SHA to uac-r2 (that difference only), merge when it agrees and the complete online run is clean, dry run of the merged script, then the OWNER'S GO for the column on DEV, `-Apply` at a time agreed with the Release coordinator, `-Verify`. No call to DEV until the Release coordinator says it is free again (stop at 14:19:45Z). PR B, the fact: merged only after the column is on DEV; rules task 414 (c2c, `IpFactPageReader`) reads the same facts, whoever lands second adapts (private build plan, last section). Then DEF-70 (#4969), DEF-74 (#5112), then the lock A3. 4. Slice A of the lapse design: contract text first. 5. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,7 +19,7 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipconf` | `ip-r1/priority-claim-column` | priority claim, PR A | committed, no agent running |
+| `C:\wt\ipconf` | `ip-r1/priority-claim-column` | priority claim, PR A (#5111) | 3 uncommitted files, tests running |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
