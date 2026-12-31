@@ -79,7 +79,7 @@
   - **041 part C, split 2026-12-31:** PR C1 = evaluator, planner, reads; PR C2 = SignalBaseline (used by 045, 046). Our answers, check in review:
     C1: Decided keeps a Signal with a person's record even when later Baselined (DecidedFetch drops the whole Baselined filter);
     `SystemClosedSince` gets Baselined in the first branch only, never `clearedSince`; preview "suppressed" for Baselined is a stated limit;
-    label "Closed - before monitoring" proposed, **the owner chooses the word**. C2: all witness lines in a separate field, not Evidence;
+    label "Closed - before monitoring" (owner, 2026-12-31). C2: all witness lines in a separate field, not Evidence;
     codes compared through the mapping's `matchColumn` (`sprk_projecttype_ref` has no code column), an undeterminable column fails the pass;
     `BaselineRecordAsync` exempts one id from the flag term and from the flagged-close step, plans only its own subjects, repeat = no change.
     `sprk_resolutiontype` has no 100000005 on dev: schema first (owner's go, in their session), then BFF, then the worklist configuration.
