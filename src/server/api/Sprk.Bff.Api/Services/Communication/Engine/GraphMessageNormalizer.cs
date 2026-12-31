@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.Graph.Models;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Email;
 
 namespace Sprk.Bff.Api.Infrastructure.Graph;
 
@@ -53,9 +54,6 @@ public sealed class GraphMessageNormalizer
         };
     }
 
-    private static readonly Regex ScriptStylePattern = new(
-        "<(script|style)[^>]*>.*?</\\1>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex TagPattern = new("<[^>]+>", RegexOptions.Compiled);
     private static readonly Regex WhitespacePattern = new(@"\s+", RegexOptions.Compiled);
 
     /// <summary>
@@ -70,8 +68,8 @@ public sealed class GraphMessageNormalizer
         if (string.IsNullOrWhiteSpace(html))
             return html;
 
-        var text = ScriptStylePattern.Replace(html, " ");
-        text = TagPattern.Replace(text, " ");
+        var text = EmailParsing.ReplaceHiddenBlocks(html, " ");
+        text = EmailParsing.ReplaceTags(text, " ");
         text = WebUtility.HtmlDecode(text);
         text = WhitespacePattern.Replace(text, " ").Trim();
         return text.Length == 0 ? null : text;

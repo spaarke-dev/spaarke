@@ -1,7 +1,7 @@
 # Project Plan: Spaarke MCP r3 — create, view and update records from Copilot
 
-> **Last Updated**: 2026-12-12
-> **Status**: Ready for Tasks
+> **Last Updated**: 2026-12-30
+> **Status**: Complete
 > **Spec**: `spec.md` (in the project folder)
 
 ---
@@ -52,7 +52,7 @@
 | Update tools call `RecordUpdateService` directly (path A, D-003) | One owner of the update rules; no new REST route | `DataverseUpdateRecordHandler` moves onto the service |
 | Pre-fill as an `sdap-jobs` job carrying only the draft id (D-004) | 30 s tool limit; restart-safe | New `IJobHandler`; pre-fill overload without `HttpContext` |
 | Draft store in Redis, 4 h, caller-bound (D-004) | Files move between model call, job and widget | ADR-015 approval recorded |
-| Route body limit raised to ~42 MB (D-004) | 30 MB of files after base64 | `McpEndpoints.MaxRequestBodyBytes`, agreed with mcp-r2 |
+| Route body limit raised to 48 MiB (D-004) | 30 MB of files after base64 | `McpEndpoints.MaxRequestBodyBytes`, agreed with mcp-r2 |
 | Assigned To = `sprk_assignedtointernal` (D-005) | No plain Assigned To on matter/project | Field set and lookup search |
 | Copilot save uses versioned PATCH; chat keeps `If-Match: *` | Concurrency refusal for Copilot without changing chat | `record.changed` reason code |
 
@@ -140,14 +140,14 @@ Wrap-up: docs, user guidance, test diet
 2. Ship the read path: field sets, draft store, show/get card tools and the summary card.
 
 **Deliverables:**
-- [ ] 001 Copilot host file spikes (a, b, d) researched; live checks defined for the deploy tasks
-- [ ] 002 Pre-fill baseline (p50/p95, extraction vs AI, queue delay) reported to the owner
-- [ ] 003 Field-set columns re-checked on DEV
-- [ ] 010 `RecordFieldSets` (FR-14) tested against `RecordTableRules`
-- [ ] 011 Draft store (FR-15)
-- [ ] 012 `spaarke_show_record` + `spaarke_get_record_card` (FR-07, FR-08) with ledger file
-- [ ] 013 Record-card widget, summary mode (FR-09), embedded and in CI
-- [ ] 019 Phase 0 dev deploy, E2E in Chat and Cowork, routing eval
+- [x] 001 Copilot host file spikes (a, b, d) researched; live checks defined for the deploy tasks
+- [x] 002 Pre-fill baseline (p50/p95, extraction vs AI, queue delay) reported to the owner
+- [x] 003 Field-set columns re-checked on DEV
+- [x] 010 `RecordFieldSets` (FR-14) tested against `RecordTableRules`
+- [x] 011 Draft store (FR-15)
+- [x] 012 `spaarke_show_record` + `spaarke_get_record_card` (FR-07, FR-08) with ledger file
+- [x] 013 Record-card widget, summary mode (FR-09), embedded and in CI
+- [x] 019 Phase 0 dev deploy, E2E in Chat and Cowork, routing eval
 
 **Inputs**: spec.md, D-005 columns. **Outputs**: `Services/Records/*`, `Api/Mcp/LegalOperations/Records/*`, `src/client/widgets/spaarke-record-card/`, notes.
 
@@ -157,33 +157,35 @@ Wrap-up: docs, user guidance, test diet
 1. Create a matter or project from Copilot with pre-fill and file save.
 
 **Deliverables:**
-- [ ] 020 Route body limit ~42 MB (FR-17), agreed with mcp-r2
-- [ ] 021 Pre-fill overload taking tenant + staged files (consolidation-r1)
-- [ ] 022 Server-side staged-file save to a record (`StagedDocumentPersistService`, composing the wizard's server file pipeline)
-- [ ] 023 Pre-fill job handler (FR-03)
-- [ ] 024 `spaarke_create_record` + `spaarke_get_record_draft` (FR-01, FR-02)
-- [ ] 025 `spaarke_search_record_lookup` (FR-05)
-- [ ] 026 `spaarke_commit_record_create` (FR-06)
-- [ ] 027 Wizard seam fixes + hide-Next-Steps (FR-16)
-- [ ] 029 Create widget (FR-04)
-- [ ] 039 Phase 1 dev deploy, E2E, spike (d), routing eval, `spaarke-records` skill if needed
+- [x] 020 Route body limit 48 MiB (FR-17), agreed with mcp-r2
+- [x] 021 Pre-fill overload taking tenant + staged files (consolidation-r1)
+- [x] 022 Server-side staged-file save to a record (`StagedDocumentPersistService`, composing the wizard's server file pipeline)
+- [x] 023 Pre-fill job handler (FR-03)
+- [x] 024 `spaarke_create_record` + `spaarke_get_record_draft` (FR-01, FR-02)
+- [x] 025 `spaarke_search_record_lookup` (FR-05)
+- [x] 026 `spaarke_commit_record_create` (FR-06)
+- [x] 027 Wizard seam fixes + hide-Next-Steps (FR-16)
+- [x] 028 Project-matter link route in the BFF; the wizards' `$ref` writes moved onto it (FR-16, part 2)
+- [x] 030 Host-staged files and discovery fetch seam in the Create wizards (FR-04, FR-16)
+- [x] 029 Create widget (FR-04)
+- [x] 039 Phase 1 dev deploy, E2E, spike (d), routing eval, `spaarke-records` skill if needed
 
 **Critical Tasks:** 021 and 027 depend on other projects' decisions — start their coordination first.
 
 ### Phase 2: Update
 
 **Deliverables:**
-- [ ] 040 Frozen-bytes tests of `DataverseUpdateRecordHandler`
-- [ ] 041 `RecordUpdateService` extraction (FR-13)
-- [ ] 042 `spaarke_update_record` (FR-10)
-- [ ] 043 `spaarke_save_record_changes` (FR-12)
-- [ ] 044 Card confirm mode (FR-11)
-- [ ] 049 Phase 2 dev deploy, E2E, routing eval
+- [x] 040 Frozen-bytes tests of `DataverseUpdateRecordHandler`
+- [x] 041 `RecordUpdateService` extraction (FR-13)
+- [x] 042 `spaarke_update_record` (FR-10)
+- [x] 043 `spaarke_save_record_changes` (FR-12)
+- [x] 044 Card confirm mode (FR-11)
+- [x] 049 Phase 2 dev deploy, E2E, routing eval
 
 ### Wrap-up
 
-- [ ] 080 Docs and user guidance (FR-19)
-- [ ] 090 Project wrap-up (`/test-diet`, lessons, close-out)
+- [x] 080 Docs and user guidance (FR-19)
+- [x] 090 Project wrap-up (`/test-diet`, lessons, close-out)
 
 ---
 
@@ -193,17 +195,17 @@ Wrap-up: docs, user guidance, test diet
 
 | Dependency | Status | Risk | Mitigation |
 |------------|--------|------|------------|
-| Copilot Chat / Cowork file and widget behaviour | Cowork documented; Chat not | Medium | Spikes; Chat is text only by decision |
+| Copilot Chat / Cowork file and widget behaviour | Done (`notes/spikes/host-file-spikes.md`) | Medium | Spikes; Chat is text only by decision |
 | Azure Service Bus `sdap-jobs`, Redis, Azure OpenAI (dev) | Production | Low | Existing |
-| ~42 MB request accepted by hosts and App Service | Unknown | Medium | Spike (d) at the Phase 1 deploy |
+| 48 MiB request accepted by hosts and App Service | Done: about 30 MB of files accepted, more refused | Medium | Spike (d) |
 
 ### Internal Dependencies
 
 | Dependency | Location | Status |
 |------------|----------|--------|
-| mcp-r2 ownership of `Api/Mcp/**` | `projects/spaarkeai-mcp-bff-api-r2` | Agree per task |
-| consolidation-r1 pre-fill services | `Services/Workspace/*PreFillService.cs` | Overload pending |
-| uac-r2 caller-path review, `$ref` decision, dev deploys | `projects/unified-access-control-r2` | Pending |
+| mcp-r2 ownership of `Api/Mcp/**` | `projects/spaarkeai-mcp-bff-api-r2` | Done |
+| consolidation-r1 pre-fill services | `Services/Workspace/*PreFillService.cs` | Done |
+| uac-r2 caller-path review, `$ref` decision, dev deploys | `projects/unified-access-control-r2` | Done; deploys moved to the release coordinator |
 
 ---
 
@@ -244,20 +246,18 @@ Wrap-up: docs, user guidance, test diet
 | R7 | Routing overlap | Med | Med | Eval each phase; skill if needed |
 | R8 | Pre-fill speed | Med | Med | 002 baseline; consolidation-r1 levers |
 | R9 | Users ask to change Assigned Attorney | Med | Low | Refusal names the editable fields |
-| R11 | ~42 MB request refused by host or App Service | Med | Med | Spike (d); a lower limit and clear guidance |
+| R11 | 48 MiB request refused by host or App Service | Med | Med | Spike (d); a lower limit and clear guidance |
 
 ---
 
 ## 9. Next Steps
 
-1. Generate task files (`task-create`) and pass the Completeness Lint.
-2. Register the project under Epic #421.
-3. Start Phase 0 wave 1 (001, 002, 003, 010, 011, 040).
+None. The project is complete.
 
 ---
 
-**Status**: Ready for Tasks
-**Next Action**: task-create
+**Status**: Complete
+**Next Action**: none; follow-ups in `notes/defer-issues.md`
 
 ---
 

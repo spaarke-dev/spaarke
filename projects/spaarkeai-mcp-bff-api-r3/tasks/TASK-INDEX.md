@@ -15,7 +15,7 @@
 | 011 | Draft store over `ITenantCache` (FR-15) | 0 | ✅ [done] | none | A | FULL | sonnet |
 | 012 | `spaarke_show_record` + `spaarke_get_record_card` (FR-07, FR-08) | 0 | ✅ [done] | 010 | B | FULL | sonnet |
 | 013 | Record-card widget, summary mode (FR-09) + embed + CI | 0 | ✅ [done] | 012 | C | FULL | sonnet |
-| 019 | Deploy Phase 0 to dev; summary card E2E; routing baseline | 0 | 🔲 [open] | 001, 002, 003, 010, 011, 012, 013 | — (serial) | STANDARD | sonnet |
+| 019 | Deploy Phase 0 to dev; summary card E2E; routing baseline | 0 | ✅ [done] | 001, 002, 003, 010, 011, 012, 013 | — (serial) | STANDARD | sonnet |
 | 020 | Raise MCP request-body limit (FR-17) | 1 | ✅ [done] | none (mcp-r2 OK) | B | FULL | sonnet |
 | 021 | Pre-fill entry point taking tenant + staged files | 1 | ✅ [done] | none (consolidation-r1 OK) | B | FULL | opus |
 | 022 | Server-side staged-file save to a record (`StagedDocumentPersistService`) | 1 | ✅ [done] | none | B | FULL | opus |
@@ -27,14 +27,14 @@
 | 028 | BFF project↔matter link route (caller); move wizard `$ref` writes onto it (FR-16 part 2) | 1 | ✅ [done] | 027 | — (serial) | FULL | opus |
 | 030 | Opt-in host-staged files + discovery fetch seam in the Create wizards (FR-04, FR-16) | 1 | ✅ [done] | 027, 028 | — (serial) | FULL | opus |
 | 029 | Record-create widget hosting the Create wizards (FR-04) | 1 | ✅ [done] | 024, 025, 026, 027, 028, 030 | E | FULL | opus |
-| 039 | Deploy Phase 1 to dev; create E2E; spike (d); routing eval | 1 | 🔲 [open] | 019, 020–027, 029 | — (serial) | STANDARD | sonnet |
+| 039 | Deploy Phase 1 to dev; create E2E; spike (d); routing eval | 1 | ✅ [done] | 019, 020–027, 029 | — (serial) | STANDARD | sonnet |
 | 040 | Frozen-bytes tests for `DataverseUpdateRecordHandler` | 2 | ✅ [done] | none | A | STANDARD | sonnet |
 | 041 | Extract `RecordUpdateService` (FR-13) | 2 | ✅ [done] | 040 | B | FULL | opus |
 | 042 | `spaarke_update_record` (FR-10) | 2 | ✅ [done] | 010, 011, 023, 024, 041 | E | FULL | opus |
 | 043 | `spaarke_save_record_changes` (FR-12) | 2 | ✅ [done] | 022, 041, 042 | F | FULL | sonnet |
 | 044 | Record-card confirm mode (FR-11) | 2 | ✅ [done] | 013 | D | FULL | sonnet |
-| 049 | Deploy Phase 2 to dev; update E2E; routing eval | 2 | 🔲 [open] | 039, 041–044 | — (serial) | STANDARD | sonnet |
-| 080 | Docs and user guidance (FR-19) | 3 | 🔲 [open] | 049 | — (main session; touches `.claude/`) | MINIMAL | sonnet |
+| 049 | Deploy Phase 2 to dev; update E2E; routing eval | 2 | ✅ [done] | 039, 041–044 | — (serial) | STANDARD | sonnet |
+| 080 | Docs and user guidance (FR-19) | 3 | ✅ [done] | 049 | — (main session; touches `.claude/`) | MINIMAL | sonnet |
 | 090 | Project wrap-up | 3 | 🔲 [open] | 080 | — (main session) | STANDARD | sonnet |
 
 **Total**: 26 tasks · FULL 17 · STANDARD 7 · MINIMAL 2.
