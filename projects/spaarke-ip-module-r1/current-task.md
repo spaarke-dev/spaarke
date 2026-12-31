@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-31, 22:25Z.
+> **Last Updated**: 2026-12-31, 22:58Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). #5089 (205ee0c960, first filing right), #5100 (a6011ea88e, conflict after our own write). Look on DEV build 124 passed and cleaned up. Open: none |
-| **Next Action** | 1. **Fact `priorityClaim`** (PRIVATE notes `ip-priority-claim-contract-draft-2026-12-31.md` and `ip-priority-claim-build-plan-2026-12-31.md`, last sections win). PR A, the column `sprk_priorityclaim`: PR #5111 MERGED 2026-12-31, master 5a012a87f436627916c364e7dabb1730c68dd7d0. Dry run of the merged script on DEV done (one new column); uac-r2 has no objection. OPEN OWNER QUESTION: may the field be added to `sprk_ipright` on DEV? On the yes: write to the Release coordinator, wait for the 20 minutes, `pwsh scripts/Set-IpRecordSchema.ps1 -Apply`, then `-Verify`, both outputs to the private notes folder and the exit codes to uac-r2; stop if anything else than this one column changes. Same slot or later: the postponed short look (plan in the private `ip-dev-check-build-112.md`), when the owner is signed in to the Browser pane with their own account (Test User 1 now; ebilling-r1 lets us go first). PR B, the fact: PR #5137, head ba7ec1d708, worktree `C:\wt\ipfact`; built, reviewed once, complete run 0 failed; waits for uac-r2, the online run on the head and the column. Merged only after the column is on DEV; rules task 414 (c2c, `IpFactPageReader`) reads the same facts, whoever lands second adapts (private build plan, last section). Then DEF-70 (#4969), DEF-74 (#5112), then the lock A3. 4. Slice A of the lapse design: contract text first. 5. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). #5089 (205ee0c960, first filing right), #5100 (a6011ea88e, conflict after our own write). Look on DEV build 124 passed and cleaned up. #5137 (308ee96cd4, fact priorityClaim). Open: none |
+| **Next Action** | 1. DEF-70 (#4969) and DEF-74 (#5112) in worktree `C:\wt\ipsmall`, branch `ip-r1/small-fixes` (from master 308ee96cd4): two small fixes, one review, complete run, full SHA to uac-r2. 2. Short look on DEV (plan in the private `ip-dev-check-build-112.md`): after build 127 and its watch, when the owner is signed in to the Browser pane with their own account (Test User 1 now). 3. Shape of the list of contradictions (none stated beside a claimed link) to uac-r2 before code. 4. Lock A3. 5. Slice A of the lapse design: contract text first. 6. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. Done 2026-12-31: `sprk_priorityclaim` is on DEV (-Apply and -Verify exit 0) and the fact `priorityClaim` is on master (PR #5137, 308ee96cd4, contract 1.14.0), not deployed. No open owner question on it. |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,7 +19,7 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipconf` | `ip-r1/priority-claim-column` | PR A (#5111) merged, worktree removed | gone |
+| `C:\wt\ipsmall` | `ip-r1/small-fixes` | DEF-70 and DEF-74 | in work |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
