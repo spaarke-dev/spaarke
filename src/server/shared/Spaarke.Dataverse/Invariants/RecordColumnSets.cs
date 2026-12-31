@@ -54,7 +54,8 @@ public static class RecordColumnSets
     /// assignment, invoice, service request, budget and budget revision. It is refused in a create's payload and as a field-mapping
     /// target (<c>RecordTableRule.TableServerOwnedColumns</c>), and in every generic update, as the application or as the person
     /// (<c>RecordTableRule.WriterOnlyColumns</c>). A refusal list only: a column on it need not exist in the environment, so
-    /// nothing may read or select a column because it is on one of these lists.
+    /// nothing may read or select a column because it is on one of these lists. Signal evaluation reads it by its own list
+    /// (<c>SignalGuardTerms</c>), after proving that it can.
     /// <c>scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag</c> creates and field-secures it.
     /// </summary>
     public const string MonitoringFlagColumn = "sprk_dontmonitor";

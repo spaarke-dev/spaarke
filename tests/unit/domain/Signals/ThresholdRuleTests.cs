@@ -38,6 +38,10 @@ public class ThresholdRuleTests
 
     private static XElement Fetch(CompiledPredicate compiled) => XElement.Parse(compiled.FetchXml);
 
+    /// <summary>The conditions of the rule itself: every condition but the guard terms' (<see cref="SignalGuardTermsTests"/>).</summary>
+    private static IEnumerable<XElement> RuleConditions(XElement fetch) => fetch.Descendants("condition")
+        .Where(c => c.Attribute("attribute")!.Value is not (SignalGuardTerms.FlagColumn or SignalGuardTerms.BatchColumn or SignalGuardTerms.EventSourceColumn));
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -70,7 +74,7 @@ public class ThresholdRuleTests
         compiled.SubjectEntity.Should().Be("sprk_matter");
         compiled.SubjectIdAttribute.Should().Be("sprk_matterid");
         var fetch = Fetch(compiled);
-        var condition = fetch.Descendants("condition").Should().ContainSingle().Subject;
+        var condition = RuleConditions(fetch).Should().ContainSingle().Subject;
         (condition.Attribute("attribute")!.Value, condition.Attribute("operator")!.Value, condition.Attribute("value")!.Value)
             .Should().Be(("sprk_budgetutilizationpercent", "ge", "90"));
         fetch.Descendants("link-entity").Should().BeEmpty("a threshold reads no other entity");
@@ -87,7 +91,7 @@ public class ThresholdRuleTests
     {
         var compiled = Compiler().Compile(Body(op: op), null, RuleType.Threshold);
 
-        Fetch(compiled).Descendants("condition").Single().Attribute("operator")!.Value.Should().Be(fetchOperator);
+        RuleConditions(Fetch(compiled)).Single().Attribute("operator")!.Value.Should().Be(fetchOperator);
     }
 
     [Theory]
@@ -106,7 +110,7 @@ public class ThresholdRuleTests
 
         compiled.SubjectEntity.Should().Be(subject);
         compiled.SubjectIdAttribute.Should().Be(subject + "id");
-        Fetch(compiled).Descendants("condition").Single().Attribute("attribute")!.Value.Should().Be(field);
+        RuleConditions(Fetch(compiled)).Single().Attribute("attribute")!.Value.Should().Be(field);
         compiled.Threshold.Should().Be(new ThresholdComparison(field, "ge", "50000", 50000m, BaseDerived: true));
     }
 
@@ -163,7 +167,7 @@ public class ThresholdRuleTests
     {
         var compiled = Compiler().Compile(Body(value: written), null, RuleType.Threshold);
 
-        Fetch(compiled).Descendants("condition").Single().Attribute("value")!.Value.Should().Be(emitted);
+        RuleConditions(Fetch(compiled)).Single().Attribute("value")!.Value.Should().Be(emitted);
     }
 
     [Fact]
@@ -307,7 +311,7 @@ public class ThresholdRuleTests
         save.Reason.Should().Be(Sprk.Bff.Api.Telemetry.OntologyWriterFailureReason.RuleTypeUnsupported);
 
         var snapshot = new PolicyVersionSnapshot(Guid.NewGuid(), "POL-X", ruleType, Body(), null);
-        Validator().TryPrepareForEvaluation(snapshot, subjectId: null, out var compiled).Should().BeFalse();
+        Validator().TryPrepareForEvaluation(snapshot, subjectId: null, SignalTestRun.NoBatches, out var compiled).Should().BeFalse();
         compiled.Should().BeNull();
     }
 
@@ -331,7 +335,7 @@ public class ThresholdRuleTests
         {
             var snapshot = new PolicyVersionSnapshot(Guid.NewGuid(), "POL-SPEND", ruleType, Body(), null);
 
-            Validator().TryPrepareForEvaluation(snapshot, subjectId: null, out var compiled).Should().BeTrue();
+            Validator().TryPrepareForEvaluation(snapshot, subjectId: null, SignalTestRun.NoBatches, out var compiled).Should().BeTrue();
 
             compiled!.SubjectEntity.Should().Be("sprk_matter");
             compiled.FetchXml.Should().Contain("sprk_budgetutilizationpercent");
@@ -343,7 +347,7 @@ public class ThresholdRuleTests
     {
         var snapshot = new PolicyVersionSnapshot(Guid.NewGuid(), "POL-SPEND", "Threshold", Body(field: "sprk_mattername"), null);
 
-        Validator().TryPrepareForEvaluation(snapshot, subjectId: null, out var compiled).Should().BeFalse();
+        Validator().TryPrepareForEvaluation(snapshot, subjectId: null, SignalTestRun.NoBatches, out var compiled).Should().BeFalse();
         compiled.Should().BeNull();
     }
 
@@ -471,7 +475,7 @@ public class ThresholdRuleTests
 
         const string longValue = "90.123456789012345678901234567891";
         var compiled = Compiler().Compile(Body(value: longValue), null, RuleType.Threshold);
-        var compared = Fetch(compiled).Descendants("condition").Single().Attribute("value")!.Value;
+        var compared = RuleConditions(Fetch(compiled)).Single().Attribute("value")!.Value;
         compared.Should().NotBe(longValue, "the compiler rounds to System.Decimal");
 
         var described = await Describer().DescribeAsync(Body(value: longValue), CancellationToken.None);
