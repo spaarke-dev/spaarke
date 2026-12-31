@@ -4237,3 +4237,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5131 AGREED at 623a466b766865d5befdb506f28bbfc8e1624fc4 (master merged in) and PR 5133 (one form of a file name for the model) AGREED at 7a96bbfc0464737d6e9a407a2fa7ef0bb239da1c, in that order, when green. A next small PR does the same for names of indexed documents and comes to uac-r2; both before a customer gets the assistant.
 
 - 2026-12-31: 405m M2 and M3 (what administrators see of the daily renewal check): shape agreed with conditions, no code yet. Existing System alerts list, closed codes, at most one count.
+
+- 2026-12-31: PR 5114 landed 8ebd0689bbb799d1046e51137c497b45b37d8393, tree as agreed. PR 5134 (onboarding 041 C2, the baseline pass, no caller yet) AGREED at 0c178c68ef423309bcce6c19ad59ed7eb7e85a3d when green; its callers (045, 046) come to uac-r2 at a full SHA, conditions given.
