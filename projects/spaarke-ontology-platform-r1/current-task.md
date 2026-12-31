@@ -83,8 +83,9 @@
     codes compared through the mapping's `matchColumn` (`sprk_projecttype_ref` has no code column), an undeterminable column fails the pass;
     `BaselineRecordAsync` exempts one id from the flag term and from the flagged-close step, plans only its own subjects, repeat = no change.
     `sprk_resolutiontype` has no 100000005 on dev: schema first (owner's go, in their session), then BFF, then the worklist configuration.
-  - **PR C1 = https://github.com/spaarke-dev/spaarke/pull/5114: we agreed at `90be918cee833532f514d0e5188588a41a678419`** (2026-12-31; replaces d313013ac9), on condition that all
-    checks are green there (just started then). Not merged before their dev step (flag columns, option 100000005, `-Verify` 0) and the schema export. A newer head: read its diff only.
+  - **PR C1 = https://github.com/spaarke-dev/spaarke/pull/5114: we agreed at `872d76c1beccb0efd6aa4f6e72ef21dd971fe0e9`** (2026-12-31; clean merge of master plus one guard-test entry
+    on the agreed 90be918cee). They merge when CI is green, uac-r2 agrees and their `-Verify` on dev is 0. Seen by us: export on master, option 100000005 and the flag columns on dev.
+    After the merge: check our files equal this head; after the BFF deploy: worklist configuration row, dev times.
     Known limits, stated or asked to be stated in their note: id list without a cap (2 x 20,000 ids accepted on dev through the SDK); a closure whose record write failed gets no
     record when an open batch holds its subject for longer than the retry window (7 days).
     Still to come: times on dev (one trigger, one on-demand run); PR C2.
