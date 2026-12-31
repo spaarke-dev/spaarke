@@ -88,6 +88,12 @@
     Known limits, stated or asked to be stated in their note: id list without a cap (2 x 20,000 ids accepted on dev through the SDK); a closure whose record write failed gets no
     record when an open batch holds its subject for longer than the retry window (7 days).
     Still to come: times on dev (one trigger, one on-demand run); PR C2.
+  - **PR C2: four more answers, 2026-12-31 (check in review; built at 260daa3531, local, not read).** (1) Policy codes = the match column's text (choice: option number);
+    validation resolves each to exactly one reference row and stores the table's spelling (translator ignores case, policy compares Ordinal); same form for `MonitoringOf`,
+    the 044 stamp and the docket build (415). (2) Match column goes into the stored policy under the hash, only when a rule tests a lookup code; refused when missing;
+    each code re-checked at the pass; BFF before job. (3) Past-due Do item with a LIVE subject RAISES (D-ON-22 (1)); only a not-live subject's is baselined and listed;
+    Delta baselines nothing. (4) Pass takes the nightly's lease; 045 runs one catch-up when a nightly was skipped, also after a failed or stopped pass, with retry and log.
+    (3) must be in C2; 1, 2, 4 before task 045, and until then the pass refuses a policy with a code on a lookup column.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
