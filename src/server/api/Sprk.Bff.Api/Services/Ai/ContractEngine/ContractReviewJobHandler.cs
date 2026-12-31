@@ -33,8 +33,8 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// <c>review-segment</c> or <c>markup</c> dispatch, or a run that is not a contract review run, is poisoned and changes nothing; a store or staging fault returns a
 /// failed outcome (the processor retries with back-off and dead-letters on the final delivery), and on the FINAL delivery the run is first ended
 /// failed (<see cref="ContractEngineCodes.ReviewJobFailed"/>) so it never waits out the stale rule behind a dead-lettered message. Anything the review
-/// itself can fail on (the model, a refused plan, a missing output, a changed profile) ends the run failed with a closed code inside the continuation
-/// and completes the message, because a retry would fail the same way.</para>
+/// itself can fail on (the model, a plan refused twice, a missing output, a changed profile) ends the run failed with a closed code inside the continuation
+/// and completes the message, because a new delivery is not expected to change it.</para>
 /// <para><b>Dependencies are unconditional and cheap</b> (options, the scope's provider, a clock, a logger); the run records, the profile resolver, the
 /// facade and the staging are resolved lazily, because they are registered only where the AI services are. ADR-015: ids and closed codes only in logs.</para>
 /// </remarks>

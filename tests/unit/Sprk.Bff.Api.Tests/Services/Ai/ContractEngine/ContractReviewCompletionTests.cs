@@ -380,7 +380,7 @@ public sealed class ContractReviewCompletionTests
     }
 
     [Fact]
-    public async Task Completion_WhenTheFacadeRefusesItsOwnOutput_EndsTheRunFailed_InternalError_NotRetried()
+    public async Task Completion_WhenTheFacadeRefusesItsOwnOutput_EndsTheRunFailed_InternalError_AfterOneMoreAsk()
     {
         var rig = new ContractReviewRig();
         rig.Ai.Setup(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()))
@@ -390,8 +390,104 @@ public sealed class ContractReviewCompletionTests
 
         var outcome = await rig.CompleteAndRunAsync(runId);
 
-        outcome.Status.Should().Be(JobStatus.Completed, "a refused plan would be refused again: the run ends, the delivery is not retried");
+        outcome.Status.Should().Be(JobStatus.Completed, "refused twice: the run ends, the delivery is not retried");
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(NodeErrorCodes.InternalError);
+        rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(AgreementAiException.OutputInvalid)]
+    [InlineData(AgreementAiException.PlanInvalid)]
+    public async Task Completion_WhenTheFirstAnswerIsRefused_AsksOnceMore_AndStoresTheSecondAnswer(string refusal)
+    {
+        var rig = new ContractReviewRig();
+        var asked = new List<AgreementPositionPlanRequest>();
+        rig.Ai.Setup(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((AgreementPositionPlanRequest r, CancellationToken _) =>
+            {
+                asked.Add(r);
+                return asked.Count == 1
+                    ? Task.FromException<AgreementPositionPlan>(new AgreementAiException(refusal, ConsumerTypes.AgreementPositionPlan, "refused (test)"))
+                    : Task.FromResult(Plan(r));
+            });
+        var (_, runId) = await rig.StartAsync("msa", "customer");
+        rig.StageClauses(runId);
+
+        await rig.CompleteAndRunAsync(runId);
+
+        rig.StatusOf(runId).Should().Be(2);
+        asked.Should().HaveCount(2);
+        asked[1].Should().BeSameAs(asked[0], "the same document, positions and model tier are asked about again");
+        rig.Dataverse.NodeRows(runId).Count(r => r.GetAttributeValue<string>("sprk_name").StartsWith("position:", StringComparison.Ordinal))
+            .Should().Be(asked[0].Positions.Count);
+    }
+
+    [Fact]
+    public async Task Completion_WhenTheStoreFaultsBeforeTheSecondAsk_IsRetried_AndTheRetryFinishesTheReview()
+    {
+        var rig = new ContractReviewRig();
+        var asks = 0;
+        var fault = false;
+        rig.Ai.Setup(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((AgreementPositionPlanRequest r, CancellationToken _) =>
+            {
+                fault = ++asks == 1;
+                return fault
+                    ? Task.FromException<AgreementPositionPlan>(new AgreementAiException(AgreementAiException.OutputInvalid, ConsumerTypes.AgreementPositionPlan, "refused (test)"))
+                    : Task.FromResult(Plan(r));
+            });
+        rig.Dataverse.BeforeConditionalUpdate = (entity, _) =>
+        {
+            if (entity == RunTable && fault)
+            {
+                fault = false;
+                throw new TimeoutException("the store is busy (test)");
+            }
+        };
+        var (_, runId) = await rig.StartAsync();
+        rig.StageClauses(runId);
+
+        var first = await rig.CompleteAndRunAsync(runId);
+
+        first.Status.Should().Be(JobStatus.Failed, "a store fault is the delivery's to retry, never a refused plan");
+        rig.StatusOf(runId).Should().Be(1);
+
+        (await rig.RunJobAsync(rig.ReviewJobs.Single())).Status.Should().Be(JobStatus.Completed);
+        rig.StatusOf(runId).Should().Be(2);
+        asks.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Completion_WhenTheModelCallFails_IsNotAskedAgain()
+    {
+        var rig = new ContractReviewRig();
+        rig.Ai.Setup(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AgreementAiException(AgreementAiException.CompletionFailed, ConsumerTypes.AgreementPositionPlan, "failed (test)"));
+        var (_, runId) = await rig.StartAsync();
+        rig.StageClauses(runId);
+
+        await rig.CompleteAndRunAsync(runId);
+
+        rig.StatusOf(runId).Should().Be(3);
+        rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Completion_WhenTheRunIsCancelledBeforeTheSecondAsk_IsNotAskedAgain_AndTheCancelStays()
+    {
+        var rig = new ContractReviewRig();
+        rig.Ai.Setup(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((AgreementPositionPlanRequest r, CancellationToken _) =>
+            {
+                rig.Dataverse.ChangeBehindTheBack(RunTable, r.SubjectId!.Value, new Dictionary<string, object> { ["sprk_status"] = new OptionSetValue(4) });
+                return Task.FromException<AgreementPositionPlan>(new AgreementAiException(AgreementAiException.OutputInvalid, ConsumerTypes.AgreementPositionPlan, "refused (test)"));
+            });
+        var (_, runId) = await rig.StartAsync();
+        rig.StageClauses(runId);
+
+        await rig.CompleteAndRunAsync(runId);
+
+        rig.StatusOf(runId).Should().Be(4);
         rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
