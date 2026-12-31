@@ -27,6 +27,9 @@ public sealed class PromptShieldPartsTests
 
     private readonly CapturingLogger _log = new();
 
+    /// <summary>One for the process: it keeps whether a scan has completed.</summary>
+    private readonly PromptShieldTelemetry _process = new();
+
     // ── dividing the text ───────────────────────────────────────────────────────────────
 
     [Theory]
@@ -241,12 +244,13 @@ public sealed class PromptShieldPartsTests
     }
 
     [Theory]
-    [InlineData(false, 50, 1_000, true)] // typed message alone: the configured limit
+    [InlineData(false, 50, 1_000, true)] // typed message alone, after a completed scan: the configured limit
     [InlineData(true, 50, 300, false)] // with a document: longer than the configured limit
     [InlineData(true, 50, 30_000, true)] // with a document: still a limit
     [InlineData(true, 10_000, 2_500, false)] // a longer configured limit counts for documents too
     public async Task Scan_OneCall_EndsAtItsLimit(bool withDocument, int configuredMs, int answerAfterMs, bool timesOut)
     {
+        await FirstScan();
         var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(answerAfterMs) };
         var request = new PromptShieldRequest("hello", withDocument ? ["name.txt\ntext"] : null);
 
@@ -255,6 +259,49 @@ public sealed class PromptShieldPartsTests
         service.Calls.Should().ContainSingle();
         result.FailedOpen.Should().Be(timesOut);
         result.InputNotAccepted.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(50, 300, false)] // longer than the configured limit
+    [InlineData(50, 30_000, true)] // still a limit
+    [InlineData(10_000, 2_500, false)] // a longer configured limit stays
+    public async Task FirstScan_OfATypedMessage_HasALongerLimit(int configuredMs, int answerAfterMs, bool timesOut)
+    {
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(answerAfterMs) };
+
+        var result = await Shield(service, configuredMs).ScanAsync(new PromptShieldRequest("hello")).WaitAsync(TimeSpan.FromSeconds(20));
+
+        result.FailedOpen.Should().Be(timesOut);
+    }
+
+    [Fact]
+    public async Task AScan_WhileTheFirstOneRuns_HasTheLongerLimitToo()
+    {
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(300) };
+
+        var results = await Task.WhenAll(
+            Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("one")),
+            Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("two")));
+
+        results.Should().OnlyContain(r => !r.FailedOpen);
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("error")]
+    public async Task AfterAScanWithoutAnAnswer_TheLongerLimitStays(string firstAnswer)
+    {
+        var service = new ContentSafety
+        {
+            StatusFor = body => body.Contains("error") ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK,
+            DelayFor = body => body.Contains("none") ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(300),
+        };
+
+        var first = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest(firstAnswer)).WaitAsync(TimeSpan.FromSeconds(20));
+        var second = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("hello"));
+
+        first.FailedOpen.Should().BeTrue();
+        second.FailedOpen.Should().BeFalse();
     }
 
     [Fact]
@@ -363,9 +410,11 @@ public sealed class PromptShieldPartsTests
     private static string Rejoin(IReadOnlyList<string> pieces) =>
         pieces[0] + string.Concat(pieces.Skip(1).Select(p => p[Overlap..]));
 
+    private Task FirstScan() => Shield(new ContentSafety()).ScanAsync(new PromptShieldRequest("first"));
+
     private PromptShieldService Shield(ContentSafety service, int timeoutMs = 10_000) => new(
         new ClientFactory(service),
-        new PromptShieldTelemetry(),
+        _process,
         new AiTelemetry(),
         _log,
         new ConfigurationBuilder()
