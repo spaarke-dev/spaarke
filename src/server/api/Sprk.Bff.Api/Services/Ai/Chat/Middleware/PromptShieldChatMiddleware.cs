@@ -21,6 +21,9 @@ namespace Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 ///   — this middleware adds NO new timeout.</item>
 ///   <item>If an injection is DETECTED → HARD BLOCK: yields one coherent assistant message through the
 ///   normal token channel and <c>yield break</c>s, so the inner agent (LLM + tool loop) never runs.</item>
+///   <item>If the text was NOT ACCEPTED IN FULL → the attached texts are left out, the longest first, until what is left passes a
+///   scan of its own. The person is told which ones, and exactly the scanned message goes on. When the message without any of them is
+///   not accepted either, the turn is not answered.</item>
 ///   <item>Otherwise records THIS turn's <see cref="PromptShieldResult.FailedOpen"/> verdict on the
 ///   shared signal so the confirmation gate's overlay-2 probe sees a degraded perimeter and gates
 ///   WRITES to confirm-required (reads/drafts stay fail-open per D-F0(b)).</item>
@@ -74,6 +77,10 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     /// <summary>What is said when the message without any attached text could not be scanned in full.</summary>
     internal const string MessageTooLongMessage =
         "Your message is too long to be checked, so it was not answered. Please send a shorter message.";
+
+    /// <summary>What is said of an attached text that can be checked by itself, but not in one message with the others.</summary>
+    internal static string LeftOutTogetherNote(string fileName) =>
+        $"\"{fileName}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
 
     /// <summary>Marks the update that ends a turn without an answer (<see cref="IsUnansweredTurn"/>).</summary>
     private const string UnansweredTurnKey = "spaarke.turn.unanswered";
@@ -201,14 +208,14 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
                 _sessionId, shieldResult.LatencyMs);
         }
 
-        if (turn.LeftOutFileNames.Count > 0)
+        if (turn.LeftOutFiles.Count > 0)
         {
             _logger.LogInformation(
                 "[F-8][prompt-shield] attached text left out — session={SessionId} files={FileCount} leftOut={LeftOutCount}",
-                _sessionId, turn.FileNames.Count + turn.LeftOutFileNames.Count, turn.LeftOutFileNames.Count);
+                _sessionId, turn.FileNames.Count + turn.LeftOutFiles.Count, turn.LeftOutFiles.Count);
 
             // Said here and not left to the model.
-            yield return TextUpdate(string.Join(" ", turn.LeftOutFileNames.Select(SessionFileTextCheck.NotInFullNote)) + "\n\n");
+            yield return TextUpdate(string.Join(" ", turn.LeftOutFiles.Select(f => f.FitsAlone ? LeftOutTogetherNote(f.Name) : SessionFileTextCheck.NotInFullNote(f.Name))) + "\n\n");
         }
 
         // Pass every token through UNCHANGED (the middleware never mutates the inner stream).

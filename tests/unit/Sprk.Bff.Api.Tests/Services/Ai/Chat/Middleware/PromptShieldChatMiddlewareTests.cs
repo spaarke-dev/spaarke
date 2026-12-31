@@ -256,6 +256,29 @@ public class PromptShieldChatMiddlewareTests
     }
 
     [Fact]
+    public async Task SendMessageAsync_SaysThatTheTextsAreTooLongTogether_WhenEachFitsAlone()
+    {
+        var run = await RunAsync("compare", [File("a.txt", new string('a', 400_000)), File("b.txt", new string('b', 390_000))]);
+
+        run.Text.Should().Be(PromptShieldChatMiddleware.LeftOutTogetherNote("a.txt") + "\n\nanswer");
+        run.Inner.Received.Should().Contain("bbb").And.NotContain("aaa");
+    }
+
+    public static TheoryData<PromptShieldResult> NoAnswer => new() { PromptShieldResult.FailOpen(1), PromptShieldResult.FailOpenAuthRefused(1) };
+
+    [Theory]
+    [MemberData(nameof(NoAnswer))]
+    public async Task SendMessageAsync_LeavesNothingOut_WhenTheScanGotNoAnswer(PromptShieldResult answer)
+    {
+        var run = await RunAsync("typed", [File("a.txt", "short")], rest: answer);
+
+        run.Scanned.Should().ContainSingle();
+        run.Inner.Received.Should().Be(ChatEndpoints.ComposeMessageWithAttachments("typed", [File("a.txt", "short")]));
+        run.Text.Should().Be("answer");
+        run.Signal.Degraded.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task SendMessageAsync_SendsExactlyTheMessageWhosePartsWereScannedLast()
     {
         var run = await RunAsync("typed", [File("a.txt", LongText), File("b.txt", "kept")]);

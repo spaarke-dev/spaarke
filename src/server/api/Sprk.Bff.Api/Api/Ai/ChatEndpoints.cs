@@ -3525,7 +3525,7 @@ public static class ChatEndpoints
         {
             sb.Append("[Attached files whose text is NOT in this message, because it could not be checked in full: ")
               .Append(string.Join(", ", leftOutFileNames))
-              .AppendLine(". The user has been told. Do not answer as if you had read these files.]");
+              .AppendLine(". The user has been told. Do not answer as if you had read these files, unless you read them with a tool.]");
             sb.AppendLine();
         }
 
@@ -3553,9 +3553,11 @@ public static class ChatEndpoints
     {
         var all = attachments ?? [];
         var used = all.Where((_, i) => leftOut?.Contains(i) != true).ToList();
-        var leftOutNames = all.Where((_, i) => leftOut?.Contains(i) == true).Select(a => a.Filename).ToList();
+        var leftOutFiles = all.Where((_, i) => leftOut?.Contains(i) == true)
+            .Select(a => new LeftOutFile(a.Filename, ChatTurnScanInput.FitsOneScan(typedMessage, [DocumentOf(a)]))).ToList();
+        var leftOutNames = leftOutFiles.Select(f => f.Name).ToList();
 
-        var documents = used.Select(a => $"{a.Filename}\n{a.TextContent}").ToList();
+        var documents = used.Select(DocumentOf).ToList();
         if (leftOutNames.Count > 0)
         {
             documents.Add(string.Join('\n', leftOutNames));
@@ -3571,9 +3573,11 @@ public static class ChatEndpoints
         return new ChatTurnScanInput(message, typedMessage, documents)
         {
             FileNames = used.Select(a => a.Filename).ToList(),
-            LeftOutFileNames = leftOutNames,
+            LeftOutFiles = leftOutFiles,
             Without = leftOut is null ? places => BuildTurnScanInput(typedMessage, attachments, answered, places) : null,
         };
+
+        static string DocumentOf(ChatMessageAttachment file) => $"{file.Filename}\n{file.TextContent}";
     }
 
     /// <summary>

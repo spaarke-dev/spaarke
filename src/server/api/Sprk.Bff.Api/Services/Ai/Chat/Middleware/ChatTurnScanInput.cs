@@ -19,8 +19,8 @@ public sealed record ChatTurnScanInput(string ComposedMessage, string TypedMessa
     /// <summary>The names of the attached files whose text is in <see cref="ComposedMessage"/>.</summary>
     public IReadOnlyList<string> FileNames { get; init; } = [];
 
-    /// <summary>The names of the attached files whose text was left out of <see cref="ComposedMessage"/>, which says so.</summary>
-    public IReadOnlyList<string> LeftOutFileNames { get; init; } = [];
+    /// <summary>The attached files whose text was left out of <see cref="ComposedMessage"/>, which says so.</summary>
+    public IReadOnlyList<LeftOutFile> LeftOutFiles { get; init; } = [];
 
     /// <summary>Composes the same turn again without the text of the files with these places in <see cref="FileNames"/>.</summary>
     public Func<IReadOnlySet<int>, ChatTurnScanInput>? Without { get; init; }
@@ -40,7 +40,7 @@ public sealed record ChatTurnScanInput(string ComposedMessage, string TypedMessa
         foreach (var longest in Enumerable.Range(0, FileNames.Count).OrderByDescending(i => Documents[i].Length))
         {
             var rest = Without(leftOut);
-            if (PromptShieldCallPlan.Build(new PromptShieldRequest(rest.TypedMessage, rest.Documents)).Count <= PromptShieldService.MaxCalls)
+            if (FitsOneScan(rest.TypedMessage, rest.Documents))
             {
                 break;
             }
@@ -55,4 +55,13 @@ public sealed record ChatTurnScanInput(string ComposedMessage, string TypedMessa
 
         yield return Without(Enumerable.Range(0, FileNames.Count).ToHashSet());
     }
+
+    /// <summary>Whether one scan reaches all of this.</summary>
+    public static bool FitsOneScan(string typedMessage, IReadOnlyList<string> documents) =>
+        PromptShieldCallPlan.Build(new PromptShieldRequest(typedMessage, documents)).Count <= PromptShieldService.MaxCalls;
 }
+
+/// <summary>An attached file whose text was left out.</summary>
+/// <param name="Name">Its name.</param>
+/// <param name="FitsAlone">Its text fits in a scan with the typed message alone: it was too long only together with the rest.</param>
+public sealed record LeftOutFile(string Name, bool FitsAlone);

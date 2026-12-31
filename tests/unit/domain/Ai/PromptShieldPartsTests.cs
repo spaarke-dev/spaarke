@@ -397,7 +397,7 @@ public sealed class PromptShieldPartsTests
         var input = ChatEndpoints.BuildTurnScanInput(
             "typed", [File("long", Numbered(first)), File("short", Numbered(second))], answered: null);
 
-        string.Join('|', input.WithFewerFiles().Select(i => string.Join(',', i.LeftOutFileNames))).Should().Be(expected);
+        string.Join('|', input.WithFewerFiles().Select(i => string.Join(',', i.LeftOutFiles.Select(f => f.Name)))).Should().Be(expected);
     }
 
     private static ChatMessageAttachment File(string name, string text) => new(name, "text/plain", text);
