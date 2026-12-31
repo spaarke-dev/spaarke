@@ -1,0 +1,653 @@
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Column = Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckColumns;
+
+namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 405l: the one reader and writer of <c>sprk_renewalcheck</c> (docs/data-model/sprk_renewalcheck.md), a writer-only table.
+/// Ids, codes, dates and counts only (ADR-015).
+/// </summary>
+/// <remarks>
+/// <para><b>Trust.</b> A row is used only when this application created it and last modified it (<see cref="RunRecorder.IntegrityOf"/>) and it is at
+/// the id its own columns give. Every read and write takes the answer of <see cref="RenewalCheckIdentity"/> and throws unless it is "not changed".</para>
+/// <para><b>Replacement.</b> A row at a computed id that a successful read shows someone else created or changed is replaced: the delete, at the version
+/// read, and the create at the same id are in one transaction. The new row starts empty and keeps, as ids and codes, what the old one held.</para>
+/// <para><b>Writes.</b> Only what differs, and conditional on the version read. Everything for one right and slot is one transaction: all or nothing.
+/// A fault propagates with nothing concluded.</para>
+/// </remarks>
+internal sealed class RenewalCheckStore
+{
+    /// <summary>Two passes count for a finding when they started at least this far apart.</summary>
+    internal static readonly TimeSpan BetweenPasses = TimeSpan.FromHours(1);
+
+    /// <summary>This many rows or more is never a complete answer: the rights are read again in two halves, and one right with this many is a fault.</summary>
+    internal const int MaxRows = 5000;
+
+    internal const string TooManyRowsCode = "renewal_check.rows.too_many";
+    internal const string SameFindingTwiceCode = "renewal_check.results.same_finding_twice";
+
+    /// <summary>The most ids of one kind that a log entry names; the counts are always whole.</summary>
+    internal const int IdsInALogEntry = 50;
+
+    private const string CreatedOnColumn = "createdon";
+
+    /// <summary>Two passes make a finding ready, so nothing is counted after the second.</summary>
+    internal const int EnoughPasses = 2;
+
+    /// <summary>The codes said once for each Task or row: there the row is part of which finding it is. For any other code the rows are read again with each pass.</summary>
+    private static readonly HashSet<string> SaidOfOneRow = new(StringComparer.Ordinal)
+    {
+        RenewalCheckCodes.TaskChangedOutside, RenewalCheckCodes.TaskMadeBeforeSeal, RenewalCheckCodes.TaskHasNoSeal, RenewalCheckCodes.CompletedNatively,
+        RenewalCheckCodes.LookAlikeTask, RenewalCheckCodes.OtherDueDate, RenewalCheckCodes.RowIdTaken,
+    };
+
+    private readonly IGenericEntityService _dataverse;
+
+    public RenewalCheckStore(IGenericEntityService dataverse) => _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+
+    /// <summary>Every row of these rights, active and inactive alike, whoever wrote it.</summary>
+    internal async Task<RenewalCheckRows> ReadAsync(IReadOnlyCollection<Guid> rights, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        return new RenewalCheckRows(rights.Count == 0 ? [] : await RowsOfAsync(Column.RightId, [.. rights.Distinct()], app, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Records what a pass found for one right: one record for each slot that was compared, all in one transaction. Each gives the slot's row, its findings, and the accepted
+    /// due dates. A finding the pass no longer has keeps its row, with no first-seen date.
+    /// </summary>
+    /// <remarks>One transaction for the right and not one for each slot: a finding about the right as a whole belongs to every slot, so its row has one writer.</remarks>
+    /// <exception cref="InvalidOperationException">Two results are the same finding (<see cref="SameFindingTwiceCode"/>); nothing was written.</exception>
+    internal async Task<RenewalWriteResult> RecordAsync(
+        IReadOnlyList<RenewalCheckRecord> ofOneRight, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        if (ofOneRight.Select(r => r.Key.RightId).Distinct().Count() > 1)
+            throw new ArgumentException("One write is about one right.", nameof(ofOneRight));
+
+        var wanted = new WantedRows();
+        var ofTheRight = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in ofOneRight)
+        {
+            if (record.Outcome.Results.Count(RenewalCheckRecord.IsState) + (record.NotChecked is null ? 0 : 1) > 1)
+                throw new InvalidOperationException(SameFindingTwiceCode);
+
+            var slot = wanted.Add(RenewalCheckRowKind.Slot, KeyValues(record.Key));
+            (slot[Column.CheckState], slot[Column.ReasonCode]) = record.State;
+            slot[Column.Period] = record.Outcome.Remember.ExpectedPeriod;
+            slot[Column.DueDate] = record.DueDate;
+            slot[Column.TaskId] = record.LastTaskId;
+            if (record.Key.Slot is null)
+                slot[Column.PassStartedOn] = null;
+            if (record.Fingerprint is { } fingerprint)
+                (slot[Column.Fingerprint], slot[Column.FingerprintPlanner]) = (fingerprint.Value, fingerprint.PlannerNumber);
+
+            foreach (var finding in record.Outcome.Results.Where(r => !RenewalCheckRecord.IsState(r)))
+            {
+                var whole = record.OfTheRight.Contains(finding.Code);
+                if (whole && !ofTheRight.Add(finding.Code))
+                    continue;
+                AddFinding(FindingKey(record, finding, whole), finding.RowIds, finding.Reason, finding.StoredDate, finding.ExpectedDate ?? finding.LastPayableDay ?? DueDateOf(record, finding.Period));
+            }
+
+            foreach (var own in record.Own)
+            {
+                AddFinding(
+                    KeyValues(record.Key with { Slot = own.OfTheRight ? null : own.RowId is { } task ? SlotOf(record, task) : record.Key.Slot },
+                        (Column.FindingCode, own.Code), (Column.Period, own.Period), (Column.Member, own.Member), (Column.TaskId, own.RowId)),
+                    own.RowIds, own.Reason, null, own.WithoutDueDate ? null : DueDateOf(record, own.Period));
+            }
+
+            void AddFinding(Dictionary<string, object?> key, IReadOnlyList<Guid> rows, string? reason, LocalDate? stored, LocalDate? due) =>
+                RenewalCheckStore.AddFinding(wanted, read, key, rows, reason, stored, due, record.PassStartedOn);
+        }
+
+        // An accepted date is kept once for the right: in the row it is remembered in, else under the slot it is written for. Of the records that hold a date of one Task,
+        // the one that compares the Task says what it is. Another row of the Task is emptied below, as any row that is gone.
+        foreach (var (record, shown) in ofOneRight.SelectMany(record => record.Outcome.Remember.ShownDates.Select(shown => (record, shown)))
+                     .OrderBy(s => s.record.RowSlots.ContainsKey(s.shown.TaskId) ? 0 : s.record.Key.Slot is not null ? 1 : 2)
+                     .DistinctBy(s => s.shown.TaskId))
+        {
+            var kept = read.AcceptedDates(record.Key).FirstOrDefault(r => Column.IdIn(r.Row, Column.TaskId) == shown.TaskId);
+            var row = kept is not null
+                ? wanted.AddStored(kept)
+                : wanted.Add(RenewalCheckRowKind.AcceptedDate, KeyValues(record.Key with { Slot = SlotOf(record, shown.TaskId) }, (Column.TaskId, shown.TaskId)));
+            row[Column.StoredDate] = shown.Stored;
+            row[Column.DueDate] = shown.Expected;
+        }
+
+        foreach (var key in ofOneRight.Select(r => r.Key))
+        {
+            foreach (var gone in read.Of(key, RenewalCheckRowKind.Finding).Where(r => !wanted.Has(r.Id)).ToList())
+            {
+                var row = wanted.AddStored(gone);
+                (row[Column.ReasonCode], row[Column.StoredDate], row[Column.DueDate], row[Column.FirstSeenOn], row[Column.PassesSeen]) = (null, null, null, null, 0);
+            }
+
+            foreach (var gone in read.Of(key, RenewalCheckRowKind.AcceptedDate).Where(r => !wanted.Has(r.Id)).ToList())
+            {
+                var row = wanted.AddStored(gone);
+                (row[Column.StoredDate], row[Column.DueDate]) = (null, null);
+            }
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Keeps that a right could not be checked, with why, on the row it has with no slot. Everything else that is known about it stays as it is. When that row says so
+    /// already, the right could not be checked twice in a row: that is a finding, with the earliest due date that is known of the right. The row also keeps the start of the
+    /// pass, so that <see cref="ReadNotCheckedAsync"/> finds the right again, whichever instance runs the next tick.
+    /// </summary>
+    internal async Task<RenewalWriteResult> RecordNotCheckedAsync(
+        Guid rightId, string reason, DateTimeOffset passStartedOn, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var wanted = new WantedRows();
+        var key = new RenewalCheckKey(rightId, null);
+        var row = wanted.Add(RenewalCheckRowKind.Slot, KeyValues(key));
+        (row[Column.CheckState], row[Column.ReasonCode], row[Column.PassStartedOn]) = (RenewalOwnCodes.CouldNotCheck, reason, passStartedOn);
+        if (read.Slot(key)?.State == RenewalOwnCodes.CouldNotCheck)
+        {
+            var due = read.SlotsOf(rightId).Select(slot => read.Slot(key with { Slot = slot })?.DueDate).Min();
+            AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.CouldNotCheck)), [], reason, null, due, passStartedOn);
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The rights that could not be checked when the pass that started at <paramref name="passStartedOn"/> asked last, by the rows this application wrote.</summary>
+    internal async Task<IReadOnlyList<RenewalNotChecked>> ReadNotCheckedAsync(DateTimeOffset passStartedOn, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var start = Column.ToSecond(passStartedOn);
+        var slots = await AllRowsAsync(
+            [
+                new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.Slot), new(Column.CheckState, ConditionOperator.Equal, RenewalOwnCodes.CouldNotCheck),
+                new(Column.Slot, ConditionOperator.Null), new(Column.PassStartedOn, ConditionOperator.NotNull),
+            ], app, ct).ConfigureAwait(false);
+        var rights = slots.Where(r => r.Used && Column.InstantIn(r.Row, Column.PassStartedOn) == start).Select(r => Column.IdIn(r.Row, Column.RightId)).OfType<Guid>().ToList();
+        if (rights.Count == 0)
+            return [];
+
+        var findings = await AllRowsAsync(
+            [
+                new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.Finding), new(Column.FindingCode, ConditionOperator.Equal, RenewalOwnCodes.CouldNotCheck),
+                new(Column.FirstSeenOn, ConditionOperator.NotNull),
+            ], app, ct).ConfigureAwait(false);
+        var since = findings.Where(r => r.Used).ToLookup(r => Column.IdIn(r.Row, Column.RightId), r => Column.InstantIn(r.Row, Column.FirstSeenOn));
+        return [.. rights.Select(id => new RenewalNotChecked(id, since[id].Min()))];
+    }
+
+    /// <summary>Every row that names one of <paramref name="tasks"/>: the findings of rights, and those of single Tasks.</summary>
+    internal async Task<RenewalCheckRows> ReadOfTasksAsync(IReadOnlyCollection<Guid> tasks, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        return new RenewalCheckRows(tasks.Count == 0 ? [] : await RowsOfAsync(Column.TaskId, [.. tasks.Distinct()], app, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Records what the walk over the open engine Tasks saw, one row for each Task and all in one transaction. The row names the Task and no right. Another code than the stored one is
+    /// a new finding. A Task whose seal could not be asked keeps what is stored of it, marked as seen by this pass.
+    /// </summary>
+    internal async Task<RenewalWriteResult> RecordTasksAsync(
+        IReadOnlyCollection<RenewalTaskSeen> seen, DateTimeOffset passStartedOn, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var stored = read.TaskFindings().ToDictionary(f => f.TaskId);
+        var wanted = new WantedRows();
+        foreach (var (taskId, code) in seen)
+        {
+            var before = stored.GetValueOrDefault(taskId);
+            if ((code ?? before?.Code) is not { } says)
+                continue;
+            var row = wanted.Add(RenewalCheckRowKind.TaskFinding, new Dictionary<string, object?>(StringComparer.Ordinal) { [Column.TaskId] = Column.ValueOf(Column.TaskId, taskId) });
+            row[Column.FindingCode] = says;
+            row[Column.PassStartedOn] = passStartedOn;
+            (row[Column.FirstSeenOn], row[Column.PassesSeen]) = before is null || code is null
+                ? (before?.FirstSeenOn ?? passStartedOn, before?.PassesSeen ?? 1)
+                : Seen(before.Code == says ? read.ById[before.Id] : null, passStartedOn);
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Once the walk has seen every open engine Task: the findings about Tasks it did not see as not verified. Their Tasks are verified, closed or gone, or a right's finding names them
+    /// now. A finding that someone else changed is among them.
+    /// </summary>
+    internal async Task<RenewalCheckRows> ReadTasksNotSeenAsync(DateTimeOffset passStartedOn, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var start = Column.ToSecond(passStartedOn);
+        var rows = await AllRowsAsync(
+            [new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.TaskFinding), new(Column.FirstSeenOn, ConditionOperator.NotNull)], app, ct).ConfigureAwait(false);
+        return new RenewalCheckRows(rows.Where(r => r.Key is not null && !(r.Used && Column.InstantIn(r.Row, Column.PassStartedOn) == start)));
+    }
+
+    /// <summary>Clears <paramref name="findings"/> about single Tasks, in one transaction: each row stays, with no code and no first-seen date.</summary>
+    internal async Task<RenewalWriteResult> ClearTasksAsync(IReadOnlyCollection<StoredCheckRow> findings, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var wanted = new WantedRows();
+        foreach (var finding in findings)
+        {
+            var row = wanted.AddStored(finding);
+            (row[Column.FindingCode], row[Column.PassStartedOn], row[Column.FirstSeenOn], row[Column.PassesSeen]) = (null, null, null, 0);
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>For the one log entry of a pass: the rows that were replaced since it started, and those that someone else created or changed last. The first ids of each.</summary>
+    internal async Task<RenewalRowsNotOwn> ReadRowsNotOwnAsync(DateTimeOffset passStartedOn, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var replaced = Query(IdsInALogEntry);
+        replaced.Criteria.AddCondition(Column.ReplacedVersion, ConditionOperator.NotNull);
+        replaced.Criteria.AddCondition(CreatedOnColumn, ConditionOperator.GreaterEqual, Column.ToSecond(passStartedOn).UtcDateTime);
+        var left = Query(IdsInALogEntry);
+        left.Criteria.FilterOperator = LogicalOperator.Or;
+        left.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.NotEqual, app);
+        left.Criteria.AddCondition(RunRecorder.ModifiedByColumn, ConditionOperator.NotEqual, app);
+        return new RenewalRowsNotOwn(
+            [.. (await ReadRowsAsync(replaced, app, ct).ConfigureAwait(false)).Select(r => r.Id)], [.. (await ReadRowsAsync(left, app, ct).ConfigureAwait(false)).Select(r => r.Id)]);
+    }
+
+    /// <summary>The state of the pass. Its <see cref="RenewalPassStateRead.State"/> is null when there is no row, or one this application did not write.</summary>
+    internal async Task<RenewalPassStateRead> ReadRunStateAsync(RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var query = Query();
+        query.Criteria.FilterOperator = LogicalOperator.Or;
+        query.Criteria.AddCondition(Column.RowId, ConditionOperator.Equal, Column.RunStateId);
+        query.Criteria.AddCondition(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.OfficeCount);
+        var rows = await ReadRowsAsync(query, app, ct).ConfigureAwait(false);
+        if (rows.Count >= MaxRows)
+            throw new InvalidOperationException(TooManyRowsCode);
+
+        var read = new RenewalCheckRows(rows);
+        return new RenewalPassStateRead(read.ById.GetValueOrDefault(Column.RunStateId) is { Used: true } stored ? StateOf(stored.Row, read) : null, read);
+    }
+
+    /// <summary>Keeps the state of the pass and the counts by office. One write: all or nothing.</summary>
+    internal async Task<RenewalWriteResult> WriteRunStateAsync(RenewalPassState state, RenewalPassStateRead read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var wanted = new WantedRows();
+        var row = wanted.AddRunState();
+        row[Column.PassStartedOn] = state.PassStartedOn;
+        row[Column.PassEndedOn] = state.PassEndedOn;
+        (row[Column.RightPosition], row[Column.RightWalkDoneOn]) = (state.Rights.Position, state.Rights.DoneOn);
+        (row[Column.TaskPosition], row[Column.TaskWalkDoneOn]) = (state.Tasks.Position, state.Tasks.DoneOn);
+        (row[Column.ActionPosition], row[Column.ActionWalkDoneOn]) = (state.Actions.Position, state.Actions.DoneOn);
+        foreach (var (column, count) in CountsOf(state.Counts))
+            row[column] = count;
+        row[Column.SealCheck] = state.SealChecked ? RenewalYesNo.Yes : RenewalYesNo.No;
+        row[Column.SealAlert] = state.MissingSealAlertRaised ? RenewalYesNo.Yes : RenewalYesNo.No;
+        row[Column.SealEarliestDue] = state.MissingSealEarliestDue;
+        row[Column.OldestUncheckedRight] = state.OldestUncheckedRight;
+        row[Column.Mode] = state.Mode;
+        row[Column.Release] = state.ReleaseId;
+        row[Column.Fingerprint] = Column.InstantCode(state.SealStart);
+
+        foreach (var (office, count) in state.NoRuleByOffice)
+        {
+            var counted = wanted.Add(RenewalCheckRowKind.OfficeCount, new Dictionary<string, object?>(StringComparer.Ordinal) { [Column.OfficeCode] = Column.ValueOf(Column.OfficeCode, office) });
+            (counted[Column.CountNoRule], counted[Column.PassStartedOn]) = (count, state.PassStartedOn);
+        }
+
+        foreach (var gone in read.Rows.ById.Values.Where(r => r.Kind == RenewalCheckRowKind.OfficeCount && r.Key is not null && !wanted.Has(r.Id)).ToList())
+        {
+            var counted = wanted.AddStored(gone);
+            (counted[Column.CountNoRule], counted[Column.PassStartedOn]) = (0, state.PassStartedOn);
+        }
+
+        return await WriteAsync(wanted, read.Rows, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The run-state row's creator, for <see cref="RenewalCheckIdentity"/>, which asks before anything here is trusted. Null: there is no such row.</summary>
+    internal async Task<RunStateCreator?> RunStateCreatorAsync(CancellationToken ct)
+    {
+        var row = (await RowsByIdAsync([Column.RunStateId], Guid.Empty, ct).ConfigureAwait(false)).SingleOrDefault()?.Row;
+        return row is null ? null : new RunStateCreator(row.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id);
+    }
+
+    /// <summary>
+    /// Keeps the alert that the application's identity changed, at an id computed from the current identity. False when this identity said it already;
+    /// true when it is still to be said. A row there that this identity did not create is left as it is and does not count as said. No other row is
+    /// read or written.
+    /// </summary>
+    internal async Task<bool> RaiseIdentityAlertAsync(Guid app, CancellationToken ct)
+    {
+        var id = Column.IdentityAlertId(app);
+        if ((await RowsByIdAsync([id], app, ct).ConfigureAwait(false)).SingleOrDefault() is { } stored)
+            return stored.Integrity is not (RunIntegrity.Intact or RunIntegrity.ForeignModified);
+        try
+        {
+            await _dataverse.CreateAsync(NewRow(id, RenewalCheckRowKind.IdentityAlert, new Dictionary<string, object?>()), ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The key columns a <paramref name="key"/> gives, in their stored form.</summary>
+    internal static Dictionary<string, object?> KeyValues(RenewalCheckKey key, params (string Column, object? Value)[] more)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            [Column.RightId] = Column.ValueOf(Column.RightId, key.RightId),
+            [Column.Slot] = Column.ValueOf(Column.Slot, key.Slot),
+            [Column.DesignItemId] = Column.ValueOf(Column.DesignItemId, key.DesignItemId),
+        };
+        foreach (var (column, value) in more)
+            values[column] = Column.ValueOf(column, value);
+        return values;
+    }
+
+    private static void AddFinding(
+        WantedRows wanted, RenewalCheckRows read, Dictionary<string, object?> key, IReadOnlyList<Guid> rows, string? reason, LocalDate? stored, LocalDate? due,
+        DateTimeOffset passStartedOn)
+    {
+        var row = wanted.Add(RenewalCheckRowKind.Finding, key);
+        row[Column.ReasonCode] = reason;
+        row[Column.StoredDate] = stored;
+        row[Column.DueDate] = due;
+        (row[Column.FirstSeenOn], row[Column.PassesSeen]) = Seen(read.ById.GetValueOrDefault(wanted.LastId), passStartedOn);
+        wanted.RowsOfFindings[wanted.LastId] = rows;
+    }
+
+    /// <summary>The due date of the period a finding is about; of the expected one when it is about none.</summary>
+    private static LocalDate? DueDateOf(RenewalCheckRecord record, int? period) =>
+        period is null || period == record.Period ? record.DueDate : record.DueDates.TryGetValue(period.Value, out var due) ? due : null;
+
+    /// <summary>
+    /// Which finding a result is: the right, slot and design item, the code, the period and the three through-periods, the member, and the row for a code
+    /// that is said once for each row. The reason and the dates are not part of it.
+    /// </summary>
+    private static Dictionary<string, object?> FindingKey(RenewalCheckRecord record, RenewalCheckResult finding, bool ofTheRight) => KeyValues(
+        record.Key with { Slot = ofTheRight ? null : finding.RowIds.Select(id => SlotOf(record, id)).FirstOrDefault(s => s is not null) ?? record.Key.Slot },
+        (Column.FindingCode, finding.Code),
+        (Column.Period, finding.Period),
+        (Column.ThroughPeriod, finding.ThroughPeriod),
+        (Column.StoredThroughPeriod, finding.StoredThroughPeriod),
+        (Column.ExpectedThroughPeriod, finding.ExpectedThroughPeriod),
+        (Column.Member, finding.Member),
+        (Column.TaskId, SaidOfOneRow.Contains(finding.Code) && finding.RowIds is [var only] ? only : null));
+
+    private static string? SlotOf(RenewalCheckRecord record, Guid rowId) => record.Key.Slot ?? record.RowSlots.GetValueOrDefault(rowId);
+
+    /// <summary>First seen by this pass, unless this application's own row says an earlier one saw it. The second pass counts once it is far enough from the first.</summary>
+    private static (DateTimeOffset FirstSeenOn, int PassesSeen) Seen(StoredCheckRow? stored, DateTimeOffset passStartedOn)
+    {
+        if (stored is not { Used: true } || Column.InstantIn(stored.Row, Column.FirstSeenOn) is not { } first)
+            return (passStartedOn, 1);
+        return (first, Column.CountIn(stored.Row, Column.PassesSeen) >= EnoughPasses || Column.ToSecond(passStartedOn) - first >= BetweenPasses ? EnoughPasses : 1);
+    }
+
+    private static RenewalPassState StateOf(Entity row, RenewalCheckRows read) => new()
+    {
+        PassStartedOn = Column.InstantIn(row, Column.PassStartedOn) ?? DateTimeOffset.MinValue,
+        PassEndedOn = Column.InstantIn(row, Column.PassEndedOn),
+        Rights = new RenewalWalk(Column.IdIn(row, Column.RightPosition), Column.InstantIn(row, Column.RightWalkDoneOn)),
+        Tasks = new RenewalWalk(Column.IdIn(row, Column.TaskPosition), Column.InstantIn(row, Column.TaskWalkDoneOn)),
+        Actions = new RenewalWalk(Column.IdIn(row, Column.ActionPosition), Column.InstantIn(row, Column.ActionWalkDoneOn)),
+        Counts = new RenewalPassCounts
+        {
+            Planned = Column.CountIn(row, Column.CountPlanned),
+            Equal = Column.CountIn(row, Column.CountEqual),
+            ToStart = Column.CountIn(row, Column.CountToStart),
+            ToShow = Column.CountIn(row, Column.CountToShow),
+            CouldNotPlan = Column.CountIn(row, Column.CountCouldNotPlan),
+            CouldNotCheck = Column.CountIn(row, Column.CountCouldNotCheck),
+            NoRule = Column.CountIn(row, Column.CountNoRule),
+            RowsIgnored = Column.CountIn(row, Column.CountIgnored),
+            RowsReplaced = Column.CountIn(row, Column.CountReplaced),
+            CompletedNatively = Column.CountIn(row, Column.CountNative),
+            Acknowledged = Column.CountIn(row, Column.CountAcknowledged),
+            SealMismatch = Column.CountIn(row, Column.CountSealMismatch),
+            MadeBeforeSeal = Column.CountIn(row, Column.CountBeforeSeal),
+            HasNoSeal = Column.CountIn(row, Column.CountNoSeal),
+            MissingSealDueSoon = Column.CountIn(row, Column.CountSealDueSoon),
+            MissingSealNoPeriod = Column.CountIn(row, Column.CountSealNoPeriod),
+        },
+        SealChecked = IsYes(row, Column.SealCheck),
+        MissingSealAlertRaised = IsYes(row, Column.SealAlert),
+        MissingSealEarliestDue = Column.DateIn(row, Column.SealEarliestDue),
+        OldestUncheckedRight = Column.IdIn(row, Column.OldestUncheckedRight),
+        Mode = row.GetAttributeValue<OptionSetValue>(Column.Mode)?.Value is { } mode && Enum.IsDefined((RenewalCheckMode)mode) ? (RenewalCheckMode)mode : RenewalCheckMode.Off,
+        ReleaseId = Column.CodeIn(row, Column.Release),
+        SealStart = Column.InstantCodeIn(row, Column.Fingerprint),
+        NoRuleByOffice = read.ById.Values
+            .Where(r => r.Kind == RenewalCheckRowKind.OfficeCount && r.Used && Column.CountIn(r.Row, Column.CountNoRule) > 0)
+            .ToDictionary(r => Column.CodeIn(r.Row, Column.OfficeCode)!, r => Column.CountIn(r.Row, Column.CountNoRule), StringComparer.Ordinal),
+    };
+
+    private static IEnumerable<(string Column, int Count)> CountsOf(RenewalPassCounts counts) =>
+    [
+        (Column.CountPlanned, counts.Planned),
+        (Column.CountEqual, counts.Equal),
+        (Column.CountToStart, counts.ToStart),
+        (Column.CountToShow, counts.ToShow),
+        (Column.CountCouldNotPlan, counts.CouldNotPlan),
+        (Column.CountCouldNotCheck, counts.CouldNotCheck),
+        (Column.CountNoRule, counts.NoRule),
+        (Column.CountIgnored, counts.RowsIgnored),
+        (Column.CountReplaced, counts.RowsReplaced),
+        (Column.CountNative, counts.CompletedNatively),
+        (Column.CountAcknowledged, counts.Acknowledged),
+        (Column.CountSealMismatch, counts.SealMismatch),
+        (Column.CountBeforeSeal, counts.MadeBeforeSeal),
+        (Column.CountNoSeal, counts.HasNoSeal),
+        (Column.CountSealDueSoon, counts.MissingSealDueSoon),
+        (Column.CountSealNoPeriod, counts.MissingSealNoPeriod),
+    ];
+
+    private static bool IsYes(Entity row, string column) => row.GetAttributeValue<OptionSetValue>(column)?.Value == (int)RenewalYesNo.Yes;
+
+    // ── writing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private async Task<RenewalWriteResult> WriteAsync(WantedRows wanted, RenewalCheckRows read, Guid app, CancellationToken ct)
+    {
+        // An id the read did not give is looked for by itself first: its row may name another right by now.
+        var notRead = wanted.Rows.Keys.Where(id => !read.ById.ContainsKey(id)).ToList();
+        var found = notRead.Count == 0 ? [] : (await RowsByIdAsync(notRead, app, ct).ConfigureAwait(false)).ToDictionary(r => r.Id);
+
+        var requests = new List<OrganizationRequest>();
+        var replaced = new List<Guid>();
+        foreach (var (id, (kind, values)) in wanted.Rows)
+        {
+            var stored = read.ById.GetValueOrDefault(id) ?? found.GetValueOrDefault(id);
+            if (stored is null)
+            {
+                requests.Add(new CreateRequest { Target = NewRow(id, kind, values) });
+                continue;
+            }
+
+            if (stored.Integrity == RunIntegrity.Unverified || stored.Version is not { } version)
+                return new RenewalWriteResult(RenewalWriteOutcome.WriterUnknown, []);
+
+            if (stored.Integrity != RunIntegrity.Intact)
+            {
+                requests.Add(new DeleteRequest
+                {
+                    Target = new EntityReference(RenewalCheckColumns.Table, id) { RowVersion = version },
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+                });
+                requests.Add(new CreateRequest { Target = InPlaceOf(stored, version, NewRow(id, kind, values)) });
+                replaced.Add(id);
+                continue;
+            }
+
+            // Written by this application after the read: the next pass reads it.
+            if (found.ContainsKey(id))
+                return new RenewalWriteResult(RenewalWriteOutcome.Conflict, []);
+
+            var changes = new Entity(RenewalCheckColumns.Table, id) { RowVersion = version };
+            foreach (var (column, value) in values)
+            {
+                if (!Column.Same(stored.Row.GetAttributeValue<object?>(column), value))
+                    changes[column] = value;
+            }
+
+            if (changes.Attributes.Count > 0)
+                requests.Add(new UpdateRequest { Target = changes, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
+        }
+
+        if (requests.Count == 0)
+            return new RenewalWriteResult(RenewalWriteOutcome.Unchanged, []) { Findings = wanted.Findings() };
+
+        try
+        {
+            await _dataverse.ExecuteTransactionAsync(requests, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (DataverseConcurrencyFault.IsVersionMismatch(ex) || OutboxService.IsDuplicateRow(ex) || RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return new RenewalWriteResult(RenewalWriteOutcome.Conflict, []);
+        }
+
+        return new RenewalWriteResult(RenewalWriteOutcome.Written, replaced) { Findings = wanted.Findings() };
+    }
+
+    private static Entity NewRow(Guid id, RenewalCheckRowKind kind, IReadOnlyDictionary<string, object?> values)
+    {
+        // Named by the constant, as in the update above: the scans of the writes read which table it is.
+        var row = new Entity(RenewalCheckColumns.Table, id) { [Column.Name] = id.ToString("D"), [Column.Kind] = Column.ValueOf(Column.Kind, kind) };
+        foreach (var (column, value) in values)
+        {
+            if (value is not null)
+                row[column] = value;
+        }
+
+        return row;
+    }
+
+    /// <summary>The new row with what the old one held: who created it, who changed it last, its version, and its state and finding codes.</summary>
+    private static Entity InPlaceOf(StoredCheckRow old, string version, Entity row)
+    {
+        row[Column.ReplacedCreator] = Column.ValueOf(Column.ReplacedCreator, old.Row.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id);
+        row[Column.ReplacedModifier] = Column.ValueOf(Column.ReplacedModifier, old.Row.GetAttributeValue<EntityReference>(RunRecorder.ModifiedByColumn)?.Id);
+        row[Column.ReplacedVersion] = Column.ValueOf(Column.ReplacedVersion, version);
+        row[Column.ReplacedState] = Column.ValueOf(Column.ReplacedState, Column.CodeOrMark(old.Row.GetAttributeValue<string>(Column.CheckState)));
+        row[Column.ReplacedFinding] = Column.ValueOf(Column.ReplacedFinding, Column.CodeOrMark(old.Row.GetAttributeValue<string>(Column.FindingCode)));
+        return row;
+    }
+
+    // ── reading ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The rows whose <paramref name="column"/> names one of <paramref name="ids"/>, asked again in two halves when one answer cannot hold them.</summary>
+    private async Task<IReadOnlyList<StoredCheckRow>> RowsOfAsync(string column, IReadOnlyList<Guid> ids, Guid app, CancellationToken ct)
+    {
+        var query = Query();
+        query.Criteria.AddCondition(column, ConditionOperator.In, ids.Select(r => (object)r.ToString("D")).ToArray());
+        var rows = await ReadRowsAsync(query, app, ct).ConfigureAwait(false);
+        if (rows.Count < MaxRows)
+            return rows;
+        if (ids.Count == 1)
+            throw new InvalidOperationException(TooManyRowsCode);
+        var half = ids.Count / 2;
+        return [.. await RowsOfAsync(column, [.. ids.Take(half)], app, ct).ConfigureAwait(false), .. await RowsOfAsync(column, [.. ids.Skip(half)], app, ct).ConfigureAwait(false)];
+    }
+
+    /// <summary>Every row that meets <paramref name="conditions"/>, over as many reads as it takes, by row id.</summary>
+    private async Task<IReadOnlyList<StoredCheckRow>> AllRowsAsync(ConditionExpression[] conditions, Guid app, CancellationToken ct)
+    {
+        var all = new List<StoredCheckRow>();
+        while (true)
+        {
+            var query = Query();
+            query.Criteria.Conditions.AddRange(conditions);
+            if (all.Count > 0)
+                query.Criteria.AddCondition(Column.RowId, ConditionOperator.GreaterThan, all[^1].Id);
+            query.AddOrder(Column.RowId, OrderType.Ascending);
+            var rows = await ReadRowsAsync(query, app, ct).ConfigureAwait(false);
+            all.AddRange(rows);
+            if (rows.Count < MaxRows)
+                return all;
+        }
+    }
+
+    private Task<IReadOnlyList<StoredCheckRow>> RowsByIdAsync(IReadOnlyCollection<Guid> ids, Guid app, CancellationToken ct)
+    {
+        var query = Query();
+        query.Criteria.AddCondition(Column.RowId, ConditionOperator.In, ids.Cast<object>().ToArray());
+        return ReadRowsAsync(query, app, ct);
+    }
+
+    private static QueryExpression Query(int rows = MaxRows) => new(RenewalCheckColumns.Table) { ColumnSet = new ColumnSet(Column.ReadColumns), TopCount = rows };
+
+    private async Task<IReadOnlyList<StoredCheckRow>> ReadRowsAsync(QueryExpression query, Guid app, CancellationToken ct)
+    {
+        var answer = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var rows = answer?.Entities ?? throw new InvalidOperationException("The renewal check row read returned no collection.");
+        return [.. rows.Select(r => new StoredCheckRow(r, RunRecorder.IntegrityOf(r, app)))];
+    }
+
+    /// <summary>The rows one write is to leave, by id, each value in its stored form.</summary>
+    private sealed class WantedRows
+    {
+        private readonly Dictionary<Guid, (RenewalCheckRowKind Kind, IReadOnlyDictionary<string, object?> Values)> _rows = [];
+
+        internal IReadOnlyDictionary<Guid, (RenewalCheckRowKind Kind, IReadOnlyDictionary<string, object?> Values)> Rows => _rows;
+
+        internal Guid LastId { get; private set; }
+
+        /// <summary>The rows each finding of the pass names, by the finding's own id.</summary>
+        internal Dictionary<Guid, IReadOnlyList<Guid>> RowsOfFindings { get; } = [];
+
+        internal IReadOnlyList<RenewalRecordedFinding> Findings() =>
+        [
+            .. RowsOfFindings.Select(f => new RenewalRecordedFinding(RenewalCheckRows.FindingOf(KeyIn(_rows[f.Key].Values), NewRow(f.Key, RenewalCheckRowKind.Finding, _rows[f.Key].Values)), f.Value)),
+        ];
+
+        private static RenewalCheckKey KeyIn(IReadOnlyDictionary<string, object?> values) => new(
+            Guid.Parse((string)values[Column.RightId]!), values[Column.Slot] as string, values[Column.DesignItemId] is string item ? Guid.Parse(item) : null);
+
+        internal bool Has(Guid id) => _rows.ContainsKey(id);
+
+        internal Values Add(RenewalCheckRowKind kind, Dictionary<string, object?> key) => Add(Column.IdOf(kind, key), kind, key);
+
+        internal Values AddRunState() => Add(Column.RunStateId, RenewalCheckRowKind.RunState, []);
+
+        /// <summary>A stored row at its own id, to be left with its key and the values set.</summary>
+        internal Values AddStored(StoredCheckRow stored) => Add(stored.Id, stored.Kind!.Value, new(stored.Key!, StringComparer.Ordinal));
+
+        private Values Add(Guid id, RenewalCheckRowKind kind, Dictionary<string, object?> values)
+        {
+            if (!_rows.TryAdd(id, (kind, values)))
+                throw new InvalidOperationException(SameFindingTwiceCode);
+            LastId = id;
+            return new Values(values);
+        }
+    }
+
+    /// <summary>Takes each value in the stored form its column holds, and nothing else.</summary>
+    private sealed class Values(Dictionary<string, object?> values)
+    {
+        internal object? this[string column]
+        {
+            set => values[column] = Column.ValueOf(column, value);
+        }
+    }
+}
+
+/// <summary>The creator of the run-state row; <paramref name="Id"/> is null when the read gave none.</summary>
+internal readonly record struct RunStateCreator(Guid? Id);
+
+/// <summary>The two values of <c>sprk_sealcheck</c> and of <c>sprk_sealalert</c>.</summary>
+internal enum RenewalYesNo
+{
+    No = 100000000,
+    Yes = 100000001,
+}
