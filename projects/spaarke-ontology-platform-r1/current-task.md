@@ -11,7 +11,7 @@
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Live in build 121; **checked on dev 2026-12-31, PASS** (one decision and an identical repeat: one record, `replayed` true, no warnings). |
-| **Next Action** | Wait for: the data onboarding Signals PR (task 041), and dev build 122. |
+| **Next Action** | Wait for: the merge of data onboarding PR 5114 (task 041 C1, agreed) and their PR C2; dev build 122. |
 
 ## #5028: "who is the caller" not answered says "try again"
 
@@ -83,6 +83,10 @@
     codes compared through the mapping's `matchColumn` (`sprk_projecttype_ref` has no code column), an undeterminable column fails the pass;
     `BaselineRecordAsync` exempts one id from the flag term and from the flagged-close step, plans only its own subjects, repeat = no change.
     `sprk_resolutiontype` has no 100000005 on dev: schema first (owner's go, in their session), then BFF, then the worklist configuration.
+  - **PR C1 = https://github.com/spaarke-dev/spaarke/pull/5114: we agreed at `d313013ac987fd91bb9300efd018cd93ec2421ab`** (2026-12-31), on condition that all checks are green
+    there (still running then); no blocking finding. Not merged before their dev step (flag columns, option 100000005, `-Verify` 0) and the schema export. A new head: read its diff only.
+    Open question to them, not a condition: the ended-batch id list in every rule query has no cap (two lists of 500 accepted on dev, real limit unknown).
+    Still to come: times on dev (one trigger, one on-demand run); PR C2.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
