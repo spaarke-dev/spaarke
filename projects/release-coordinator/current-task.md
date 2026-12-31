@@ -25,7 +25,7 @@ IP's marked family row "TEST IP 119 FAMILY" is the first IP row on dev. 112 `5c2
 
 ## Other queue
 
-- CI: #5071, the job "Owner teams script tests" runs close to its 10-minute limit and is cancelled at times (a cancelled job is no pass: re-run it). Cause measured 2026-12-31: `Set-IpFieldSecurity.Tests.ps1` takes 193 of 382 s (comment on the issue). Given to IP for after its repeat on dev.
+- CI: #5071, the job "Owner teams script tests" runs close to its 10-minute limit and is cancelled at times (a cancelled job is no pass: re-run it). Cause measured 2026-12-31: `Set-IpFieldSecurity.Tests.ps1` takes 193 of 382 s (comment on the issue). IP took it (two parallel parts, every test and the limit stay) and sends me the PR.
 - #5063 merged `f4cf3622f6` (script only, no deploy). Dev's firm profile is version 3, default model Reasoning.
 - The status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in).
 - Docketing: the look with real notices and suggestions before `Rules:DocketCandidates:Enabled` anywhere (deploy log).
