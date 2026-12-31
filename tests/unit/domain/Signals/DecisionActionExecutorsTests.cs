@@ -94,7 +94,7 @@ public class DecisionActionExecutorsTests
     }
 
     /// <summary>The probe: reports <paramref name="rights"/> on every record.</summary>
-    /// <remarks><paramref name="notAnswered"/> (#5004): the entity set, or <see cref="PrivilegeQuestion"/>, whose question gets no answer.</remarks>
+    /// <remarks><paramref name="notAnswered"/> (#5004): the entity set, <see cref="PrivilegeQuestion"/> or <see cref="IdentityQuestion"/>, whose question gets no answer.</remarks>
     private static Mock<CallerRecordAccessProbe> Probe(
         AccessRights rights, Guid? userId = null, bool createPrivilege = true, Func<string, AccessRights>? bySet = null, string? notAnswered = null)
     {
@@ -107,6 +107,10 @@ public class DecisionActionExecutorsTests
             .ReturnsAsync(userId ?? CallerUserId);
         probe.Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(createPrivilege);
+        // #5028: the three-state form of the caller's identity; the plain question's null is "nobody" here.
+        probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string? token, CancellationToken ct) => notAnswered == IdentityQuestion ? CallerIdentityAnswer.NotAnswered
+                : await probe.Object.GetCallerSystemUserIdAsync(token, ct) is { } id ? CallerIdentityAnswer.Known(id) : CallerIdentityAnswer.Nobody);
         // The forms the executors ask; each answers from the plain question above, so a test that counts or overrides those still decides.
         probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(
                 It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -120,6 +124,9 @@ public class DecisionActionExecutorsTests
     }
 
     private const string PrivilegeQuestion = "(privilege)";
+
+    /// <summary>#5028: "who is the caller", as the unanswered question.</summary>
+    private const string IdentityQuestion = "(identity)";
     private const AccessRights CanWrite = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
     private const AccessRights CanCreate = AccessRights.Read | AccessRights.AppendTo;
     private const AccessRights ReadOnly = AccessRights.Read;
@@ -1224,11 +1231,13 @@ public class DecisionActionExecutorsTests
             Request(parameters, null, MatterCore), spy);
     }
 
-    [Fact]
-    public async Task I5004_ReviseBudget_WhoseRightsQuestionIsNotAnswered_CouldNotBeChecked_AndWritesNothing()
+    [Theory]
+    [InlineData("sprk_budgets")]
+    [InlineData(IdentityQuestion)]
+    public async Task I5004_ReviseBudget_WhoseRightsOrIdentityQuestionIsNotAnswered_CouldNotBeChecked_AndWritesNothing(string question)
     {
         var spy = new Spy { User = BudgetUser(MatterId) };
-        await AssertNotAnswered(new ReviseBudgetExecutor(Probe(CanWrite, notAnswered: "sprk_budgets").Object, spy.User, spy.Writer.Build(), Owner().Object,
+        await AssertNotAnswered(new ReviseBudgetExecutor(Probe(CanWrite, notAnswered: question).Object, spy.User, spy.Writer.Build(), Owner().Object,
             new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance), Request(ReviseParams()), spy);
     }
 

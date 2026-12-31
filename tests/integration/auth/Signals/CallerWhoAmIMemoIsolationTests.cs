@@ -125,6 +125,65 @@ public sealed class CallerWhoAmIMemoIsolationTests
         probe.WhoAmIsFor("app-only-dv").Should().Be(1);
     }
 
+    /// <summary>#5028: only Dataverse's refusal of the person is "nobody"; everything else that names nobody is "not answered".</summary>
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "", CallerIdentityState.Nobody)]
+    [InlineData(HttpStatusCode.Forbidden, "", CallerIdentityState.Nobody)]
+    [InlineData(HttpStatusCode.TooManyRequests, "", CallerIdentityState.NotAnswered)]
+    [InlineData(HttpStatusCode.InternalServerError, "", CallerIdentityState.NotAnswered)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "", CallerIdentityState.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "{}", CallerIdentityState.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "not json", CallerIdentityState.NotAnswered)]
+    [InlineData(HttpStatusCode.OK, "{\"UserId\":\"00000000-0000-0000-0000-000000000000\"}", CallerIdentityState.NotAnswered)]
+    public async Task TheThreeStateIdentity_TellsNobodyFromNotAnswered_AndNeitherCarriesAnIdOrIsRemembered(
+        HttpStatusCode status, string body, CallerIdentityState expected)
+    {
+        var probe = new WireProbe { FailNextWhoAmI = (status, body) };
+        probe.Users["alice-dv"] = Alice;
+
+        await InRequestAsync(NewRequest("alice"), async () =>
+        {
+            var answer = await probe.GetCallerIdentityAsync("alice");
+            answer.State.Should().Be(expected);
+            answer.SystemUserId.Should().BeNull();
+
+            (await probe.GetCallerIdentityAsync("alice")).Should().Be(CallerIdentityAnswer.Known(Alice));
+            (await probe.GetCallerSystemUserIdAsync("alice")).Should().Be(Alice);
+        });
+
+        probe.WhoAmIsFor("alice-dv").Should().Be(2, "the failure is not remembered, and the success is shared by both questions");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public async Task TheThreeStateIdentity_WithoutACallerToken_IsNobody_AndAsksNothing(string? token)
+    {
+        var probe = new WireProbe();
+
+        (await probe.GetCallerIdentityAsync(token)).Should().Be(CallerIdentityAnswer.Nobody);
+
+        probe.WhoAmIsFor($"{token}-dv").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task TheThreeStateIdentity_WhenTheRequestIsCancelled_Throws()
+    {
+        var probe = new WireProbe { HoldWhoAmI = true };
+        using var cancelled = new CancellationTokenSource();
+        var asking = probe.GetCallerIdentityAsync("alice", cancelled.Token);
+        cancelled.Cancel();
+
+        await FluentActions.Awaiting(() => asking).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public void AnIdentityAnswer_DefaultsToNotAnswered_AndNeverCarriesAnEmptyId()
+    {
+        default(CallerIdentityAnswer).State.Should().Be(CallerIdentityState.NotAnswered);
+        CallerIdentityAnswer.Known(Guid.Empty).Should().Be(CallerIdentityAnswer.NotAnswered);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.ServiceUnavailable, "")]
     [InlineData(HttpStatusCode.OK, "{\"UserId\":\"00000000-0000-0000-0000-000000000000\"}")]

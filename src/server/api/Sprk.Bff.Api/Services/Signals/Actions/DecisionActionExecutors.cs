@@ -160,10 +160,10 @@ public sealed record DecisionActionOutcome(
         new(code, DecisionActionStatus.Failed, written ?? [], reasonCode, detail, possiblyWritten);
 }
 
-/// <summary>#5004: Dataverse did not answer a question about the caller's rights, so the action is refused as "could not be checked", never as a
+/// <summary>#5004, #5028: Dataverse did not answer a question about the caller's rights or who the caller is, so the action is refused as "could not be checked", never as a
 /// missing right. Carries no id, record content or inner exception: it is logged.</summary>
 internal sealed class CallerCheckNotAnsweredException()
-    : Exception("Dataverse did not answer a question about the caller's rights.");
+    : Exception("Dataverse did not answer a question about the caller.");
 
 /// <summary>Stable reason codes an executor outcome carries.</summary>
 public static class DecisionActionReasons
@@ -303,6 +303,20 @@ internal static class DecisionExec
 
     internal static Guid? CallerObjectId(HttpContext http) =>
         Guid.TryParse(CallerResolution.ResolveObjectId(http.User), out var oid) && oid != Guid.Empty ? oid : null;
+
+    /// <summary>#5028: who the signed-in caller is in Dataverse. Any fault is "not answered", which the caller of this must refuse as "try
+    /// again"; only the request's own cancellation is thrown.</summary>
+    internal static async Task<CallerIdentityAnswer> CallerIdentityAsync(CallerRecordAccessProbe probe, HttpContext http, CancellationToken ct)
+    {
+        try
+        {
+            return await probe.GetCallerIdentityAsync(TokenHelper.ExtractBearerTokenOrNull(http), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return CallerIdentityAnswer.NotAnswered;
+        }
+    }
 
     /// <summary>Whether the signed-in caller holds <paramref name="operation"/> (an <see cref="OperationAccessPolicy"/> key)
     /// on the record. False is Dataverse's answer (or a request without a caller token). A question it did not answer throws
@@ -682,8 +696,10 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
             ? p
             : null;
 
-        var revisedBy = await _probe.GetCallerSystemUserIdAsync(TokenHelper.ExtractBearerTokenOrNull(request.Http), ct).ConfigureAwait(false);
-        if (revisedBy is not { } userId)
+        var revisedBy = await DecisionExec.CallerIdentityAsync(_probe, request.Http, ct).ConfigureAwait(false);
+        if (revisedBy.State == CallerIdentityState.NotAnswered)
+            throw new CallerCheckNotAnsweredException();
+        if (revisedBy.SystemUserId is not { } userId)
             return (Refuse(DecisionActionReasons.CallerUnresolved, "You could not be identified, so the revision was not recorded."), null);
 
         // The revision's owner (D-33/D-38): secure-if-any over the budget and the matter, never the writer's own business unit.

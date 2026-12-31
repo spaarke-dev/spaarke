@@ -127,6 +127,12 @@ internal sealed class DecisionCommitCallProfile : RouteCallProfile
             return base.GetCallerSystemUserIdAsync(callerBearerToken, ct);
         }
 
+        public override Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
+        {
+            EnterProbe();
+            return base.GetCallerIdentityAsync(callerBearerToken, ct);
+        }
+
         public override Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default)
         {
             EnterProbe();
