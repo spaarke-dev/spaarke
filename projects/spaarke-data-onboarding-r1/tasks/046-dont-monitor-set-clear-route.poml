@@ -66,6 +66,8 @@
     <constraint source="ADR-015">Scope: logs. Table, id, value, codes; never the reason text or record values.</constraint>
     <constraint source="bff-extensions">Scope: this task's PR. Placement Justification (BFF: the person and the Write check need the caller's token), publish-size delta, no new package; `hot-path-declaration` per design.md.</constraint>
     <constraint source="ADR-038">Scope: tests. Module-boundary route tests with fakes for the access probe, membership, baseline API and entity service.</constraint>
+    <constraint source="uac-r2 2026-12-31">Scope: `BaselineRecordAsync`. A record that the read does not return is Failed, or has an answer of its own; never Completed. The flag is not cleared on it.</constraint>
+    <constraint source="ontology-r1, uac-r2 2026-12-31">Scope: what the person sees. Before the flag is cleared, the person is shown `WillRaise`, `Refused` and `PassedOver`. Completed alone does not clear the flag. Uses 045's proof for field-secured columns of a live rule.</constraint>
   </constraints>
 
   <knowledge>
@@ -136,6 +138,8 @@
     <criterion testable="true">ontology-r1 2026-12-08: `sprk_DecisionRecord/Entity.xml` declares `sprk_RegardingBudget` and `sprk_RegardingBudgetRevision` with the same casing, targets, relationship names and cascade settings the script creates (a Pester or unit test compares the two; a casing mismatch fails it, must-fire). After the live apply (owner OK), the export diff is recorded as clean, or the repo fix is recorded. The deployment guide states that no BFF build writing these lookups deploys before the columns exist in that environment.</criterion>
     <criterion testable="true">Seeding proof recorded; route ledger and census green; two adversarial passes, uac-r2 and ontology-r1 reviews have no open F-class finding; the PR states placement and publish-size delta.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+    <criterion testable="true">Negative: a record that the read does not return clears nothing and has no Completed answer (test on `BaselineRecordAsync` and on the route).</criterion>
+    <criterion testable="true">Negative: with `Refused` above 0 or a policy in `PassedOver`, the flag is not cleared before the person has confirmed what was shown.</criterion>
   </acceptance-criteria>
 
   <notes>Seeding proof requested for baseline-before-clear (a clear first floods worklists for that record). The UI entry point (a command on the forms) is out of scope; file it with `/project-defer-issue-tracking` if the owner wants one.</notes>
