@@ -685,6 +685,9 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
         // The budget, as the caller: its matter and its current amount (the revision's prior amount).
         var budget = await _dataverse.GetAsync(
             $"{DecisionExec.BudgetSet}({budgetId:D})?$select=sprk_totalbudget,_sprk_matter_value", ct).ConfigureAwait(false);
+        // Only a 403 or 404 says the budget is not there for this person. Any other failure is no answer: thrown, so it is "could not be checked".
+        if (!budget.IsSuccess && budget.StatusCode is not (StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound))
+            throw new HttpRequestException($"Dataverse did not answer the read of the budget ({budget.ErrorCode}).");
         if (!budget.IsSuccess || budget.Body is not { ValueKind: JsonValueKind.Object } row)
             return (Refuse(DecisionActionReasons.NotFound, "The budget was not found."), null);
 

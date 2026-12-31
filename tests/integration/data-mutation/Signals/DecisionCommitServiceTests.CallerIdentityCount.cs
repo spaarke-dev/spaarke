@@ -88,8 +88,9 @@ public sealed partial class DecisionCommitServiceTests
     [InlineData("throws", false)]
     [InlineData("exchange", false)]
     [InlineData("200", false)]
-    [InlineData("401", true)]
+    [InlineData("401", false)]
     [InlineData("403", true)]
+    [InlineData("404", true)]
     public async Task I5028_OnTheWire_OnlyAnAnswerAboutTheCallerIsUnresolved(string who, bool answered)
     {
         var probe = new WireCountingProbe(Caller) { WhoWire = who };

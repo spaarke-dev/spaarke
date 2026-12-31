@@ -3299,8 +3299,11 @@ public sealed partial class DecisionCommitServiceTests
     {
         var rig = new Rig();
         FirstCloseFails(rig);
+        rig.FollowUps.Setup(f => f.AfterRecordedAsync(It.IsAny<Guid?>(), It.IsAny<IReadOnlyList<DecisionCommitStep>>(),
+                It.IsAny<IReadOnlyList<DecisionCommitService.SignalRow>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { "follow_up_of_the_first_run" });
         var review = PathBReview(inquiry: false, todo: false);
-        (await rig.CommitAsync(review)).Status.Should().Be(DecisionCommitStatus.Recorded);
+        (await rig.CommitAsync(review)).Warnings.Should().Contain("follow_up_of_the_first_run");
         rig.Probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(CallerIdentityAnswer.NotAnswered);
 
         var replay = await rig.CommitAsync(review);
@@ -3308,13 +3311,14 @@ public sealed partial class DecisionCommitServiceTests
         replay.Status.Should().Be(DecisionCommitStatus.Recorded, "the decision itself was recorded");
         replay.Replayed.Should().BeTrue();
         replay.Signals.Single().Should().Be(new DecisionCommitSignal(Primary, "Unchanged", "signal_close_not_checked"));
-        replay.Warnings.Should().Equal("signal_close_not_checked");
+        replay.Warnings.Should().Equal("signal_close_not_checked", "follow_up_of_the_first_run");
         rig.Status(Primary).Should().Be(Open);
 
         rig.Probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(CallerIdentityAnswer.Known(Caller));
-        await rig.CommitAsync(review);
+        (await rig.CommitAsync(review)).Warnings.Should().Equal(["follow_up_of_the_first_run"], "the close is repaired; the other warning still holds");
         rig.Status(Primary).Should().NotBe(Open, "the next replay is answered and closes it");
         rig.Records.Should().ContainSingle();
+        (await rig.CommitAsync(review)).Warnings.Should().Equal("follow_up_of_the_first_run");
     }
 
     [Fact]
@@ -3565,6 +3569,35 @@ public sealed partial class DecisionCommitServiceTests
         var update = rig.SignalUpdates.Single(u => u.Id == Primary).Fields;
         update["sprk_lastevaluated"].Should().Be(update["sprk_resolvedon"], "D-120: never a lastevaluated later than resolvedon");
         rig.Signals[Primary].GetAttributeValue<DateTime>("sprk_lastevaluated").Should().Be(rig.Signals[Primary].GetAttributeValue<DateTime>("sprk_resolvedon"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task I5028_AReviewWithLandedWrites_WhoseCallerQuestionIsNotAnswered_NeverSaysNothingWasDone_AndCanStillBeFinished(bool recorded)
+    {
+        // Recorded: the record is written and the ledger forgot it. Else: the revision landed and the email did not go out.
+        var rig = new Rig();
+        if (!recorded)
+            rig.Executors["send-budget-inquiry"].Result = InquiryFailed(DecisionSendFailure.NotSent);
+        var review = PathBReview();
+        (await rig.CommitAsync(review)).Status.Should().Be(recorded ? DecisionCommitStatus.Recorded : DecisionCommitStatus.Failed);
+        if (recorded)
+            await LedgerForgetsButTheRecordStays(rig, review);
+        rig.Executors["send-budget-inquiry"].Result = null;
+        var executed = rig.Log.Count(l => l.StartsWith("execute:", StringComparison.Ordinal));
+        rig.Probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(CallerIdentityAnswer.NotAnswered);
+
+        var retry = await rig.CommitAsync(review with { Retry = true });
+
+        retry.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        retry.ReasonCode.Should().Be(DecisionCommitReasons.AccessNotChecked);
+        retry.Detail.Should().NotContain("nothing was done", "an earlier attempt's writes landed");
+        rig.Log.Count(l => l.StartsWith("execute:", StringComparison.Ordinal)).Should().Be(executed, "no step runs for a caller nobody named");
+
+        rig.Probe.Setup(p => p.GetCallerIdentityAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(CallerIdentityAnswer.Known(Caller));
+        (await rig.CommitAsync(review with { Retry = true })).Status.Should().Be(DecisionCommitStatus.Recorded);
+        Count(rig, "execute:revise-budget").Should().Be(1, "what landed is not written again");
     }
 
     // ── Second review (deb4bbbc6) and uac-r2's review of #1665 ─────────────────────────────────────────────────
