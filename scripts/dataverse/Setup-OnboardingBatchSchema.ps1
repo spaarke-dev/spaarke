@@ -6,7 +6,7 @@
 
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
-    skipped and publishes nothing. RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every table, column,
+    skipped and publishes nothing (section F excepted, see there). RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every table, column,
     option, lookup and field-security change. The live run needs the owner's OK in chat (project CLAUDE.md section 5); never run it
     from an agent session.
 
@@ -43,6 +43,11 @@
          lineage (the batch is a non-secure core, RecordOwnershipResolver.NonSecureCoreRoots). No sprk_recordtype_ref catalog row is
          created: the shared regarding builder writes an untyped pair for a table the catalog does not name. Without the switch the
          section is only reported as SKIPPED and nothing about the lookup is read or written.
+      F  sprk_signal (ONLY with -IncludeSignalBaselinedValue; task 041): the option 100000005 "Baselined" on the local choice
+         sprk_resolutiontype, by an option insert. Values 100000000-100000004 are never touched; exit 2 before any write when 100000005
+         holds another label or "Baselined" stands at another value. Without the switch the section is only reported as SKIPPED and
+         nothing about sprk_signal is read or written. With the switch EVERY live run publishes sprk_signal, also when the option is there:
+         an option that was inserted while its publish failed cannot be told from a published one, and a second run must complete it.
 
     Column auditing (owner decision 2026-12-08): every lookup this script creates or relies on is audited at the column level
     (IsAuditEnabled; section E, list $AuditedLookups): the seven batch lookups sprk_approval, sprk_crosswalksignoff and the five person
@@ -94,6 +99,10 @@
     Record map, the import batch ownership rule) in the same release and the role edit prvAppendTosprk_importbatch on
     "Spaarke Ontology Service".
 
+.PARAMETER IncludeSignalBaselinedValue
+    Also run section F (option 100000005 "Baselined" on sprk_signal.sprk_resolutiontype). Applied in an environment before any BFF build
+    that writes the value is active there. Every live run with this switch publishes sprk_signal.
+
 .PARAMETER SolutionUniqueName
     Unmanaged solution the created components are added to. Default SpaarkeMaster (the solution the ebilling and intake schema scripts use).
 
@@ -131,6 +140,7 @@ param(
     [switch]$VerifyOnly,
     [switch]$IncludeStoredFile,
     [switch]$IncludeDecisionRecordLookup,
+    [switch]$IncludeSignalBaselinedValue,
     [string]$MigrationClientId,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [string]$ReaderProfileName = 'Spaarke BFF-Managed Field Readers',
@@ -160,6 +170,12 @@ $DecisionBatchCascade = @{
     Assign = 'NoCascade'; Delete = 'RemoveLink'; Archive = 'RemoveLink'; Merge = 'NoCascade'; Reparent = 'NoCascade'
     Share = 'NoCascade'; Unshare = 'NoCascade'; RollupView = 'NoCascade'
 }
+
+# Section F (task 041): the system resolution of a baselined Signal, appended to the local choice.
+$Signal = 'sprk_signal'
+$ResolutionColumn = 'sprk_resolutiontype'
+$BaselinedValue = 100000005
+$BaselinedLabel = 'Baselined'
 
 $JobTypeColumn = 'sprk_jobtype'
 $JobTypeValue = 8
@@ -283,11 +299,11 @@ function Set-TableEntitySet([string]$Table, [string]$Expected) {
     $script:Changed.Add("$Table entity set"); Write-Host "  CHANGED  $Table entity set $old -> $Expected" -ForegroundColor Green
 }
 
-# Options of a local picklist as "value=label" pairs.
+# Options of a picklist as value / label pairs, each saying whether the choice is a global one.
 function Get-LocalOptions([string]$Table, [string]$Column) {
     $pk = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options,IsGlobal)" -Retries 2
     if (-not $pk) { return $null }
-    return @($pk.OptionSet.Options | ForEach-Object { [pscustomobject]@{ Value = [int]$_.Value; Label = $_.Label.UserLocalizedLabel.Label } })
+    return @($pk.OptionSet.Options | ForEach-Object { [pscustomobject]@{ Value = [int]$_.Value; Label = $_.Label.UserLocalizedLabel.Label; IsGlobal = [bool]$pk.OptionSet.IsGlobal } })
 }
 
 # The decision for ONE option to add to a picklist. Pure: 'Insert' (value and label both free), 'Skip' (already exactly that), or an
@@ -509,14 +525,17 @@ function Set-LookupAudit([string]$Table, [string]$Column) {
     $script:Changed.Add("$Table.$Column auditing"); Write-Host "  CHANGED  $Table.$Column auditing off -> on" -ForegroundColor Green
 }
 
-# Entity-scoped publish of what this run changed (never tenant-wide).
+# Entity-scoped publish of what this run changed (never tenant-wide), and, in every live run with -IncludeSignalBaselinedValue, of
+# sprk_signal: a second run completes a publish that failed after the insert.
 function Publish-Changes {
     if ($DryRun) { Write-Host "  DryRun: publish skipped" -ForegroundColor Cyan; return }
-    if ($script:Created.Count -eq 0 -and $script:Changed.Count -eq 0) { Write-Host "  nothing changed - no publish" -ForegroundColor Yellow; return }
-    $entities = @($Batch, $Job, $Decision) + $(if ($IncludeStoredFile) { @($StoredFile) } else { @() })
-    $xml = "<importexportxml><entities>$(($entities | ForEach-Object { "<entity>$_</entity>" }) -join '')</entities>$(if ($IncludeStoredFile) { "<optionsets><optionset>$PurposeChoiceName</optionset></optionsets>" })</importexportxml>"
+    $changed = $script:Created.Count -gt 0 -or $script:Changed.Count -gt 0
+    if (-not $changed -and -not $IncludeSignalBaselinedValue) { Write-Host "  nothing changed - no publish" -ForegroundColor Yellow; return }
+    $entities = @(if ($changed) { $Batch; $Job; $Decision; if ($IncludeStoredFile) { $StoredFile } }; if ($IncludeSignalBaselinedValue) { $Signal })
+    $withChoice = $changed -and $IncludeStoredFile
+    $xml = "<importexportxml><entities>$(($entities | ForEach-Object { "<entity>$_</entity>" }) -join '')</entities>$(if ($withChoice) { "<optionsets><optionset>$PurposeChoiceName</optionset></optionsets>" })</importexportxml>"
     Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = $xml } | Out-Null
-    Write-Host "  customizations published ($($entities -join ', ')$(if ($IncludeStoredFile) { ", $PurposeChoiceName" }))" -ForegroundColor Green
+    Write-Host "  customizations published ($($entities -join ', ')$(if ($withChoice) { ", $PurposeChoiceName" }))" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -529,6 +548,7 @@ Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
 Write-Host "Mode        : $(if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
 Write-Host "Stored file : $(if ($IncludeStoredFile) { 'INCLUDED (-IncludeStoredFile; ebilling-r1 owns sprk_storedfile)' } else { 'SKIPPED (pass -IncludeStoredFile to include section C)' })"
 Write-Host "Decision Rec: $(if ($IncludeDecisionRecordLookup) { 'INCLUDED (-IncludeDecisionRecordLookup; task 036a subject lookup)' } else { 'SKIPPED (pass -IncludeDecisionRecordLookup to include section D)' })"
+Write-Host "Baselined   : $(if ($IncludeSignalBaselinedValue) { "INCLUDED (-IncludeSignalBaselinedValue; option $BaselinedValue on $Signal.$ResolutionColumn)" } else { 'SKIPPED (pass -IncludeSignalBaselinedValue to include section F)' })"
 Write-Host ''
 
 $exit = 0
@@ -603,6 +623,17 @@ try {
         elseif (Get-DvOrNull "RelationshipDefinitions(SchemaName='$sfRel')") {
             throw [EscalationException]::new("Relationship $sfRel already exists but $StoredFile.$Batch does not: the name is taken with another meaning. Nothing was changed.")
         }
+    }
+
+    # Section F: the Signal resolution option.
+    $baselinedDecision = $null
+    if ($IncludeSignalBaselinedValue) {
+        $resolutionOptions = Get-LocalOptions $Signal $ResolutionColumn
+        if (-not $resolutionOptions) { throw [EscalationException]::new("$Signal.$ResolutionColumn could not be read as a choice. Nothing was changed.") }
+        if (@($resolutionOptions | Where-Object { $_.IsGlobal }).Count -gt 0) { throw [EscalationException]::new("$Signal.$ResolutionColumn is a global choice; this section adds the option to a local one. Owner decision needed. Nothing was changed.") }
+        Write-Host "  $Signal.${ResolutionColumn}: $((@($resolutionOptions) | Sort-Object Value | ForEach-Object { "$($_.Value)=$($_.Label)" }) -join ', ')"
+        $baselinedDecision = Get-OptionDecision $resolutionOptions $BaselinedValue $BaselinedLabel "$Signal.$ResolutionColumn"
+        Write-Host "  option $BaselinedValue '$BaselinedLabel': $(if ($baselinedDecision -eq 'Skip') { 'present' } else { 'free (will be inserted)' })"
     }
 
     # The person columns the stage-run creator stamps on sprk_processingjob are SpaarkeMaster's: verified, never created here.
@@ -779,6 +810,18 @@ try {
     Write-Section 'E. Column auditing of the lookups'
     foreach ($l in Get-ActiveAuditedLookups) { Set-LookupAudit $l.Table $l.Column }
 
+    # --- F. sprk_signal (task 041) --------------------------------------------------------------------------------------------------
+    Write-Section "F. $Signal : option $BaselinedValue '$BaselinedLabel' on $ResolutionColumn"
+    if (-not $IncludeSignalBaselinedValue) {
+        Write-Host '  SKIPPED  section F is off; pass -IncludeSignalBaselinedValue to run it.' -ForegroundColor Yellow
+    }
+    elseif ($baselinedDecision -eq 'Skip') { $script:Skipped.Add("$Signal.$ResolutionColumn=$BaselinedValue"); Write-Host "  skipped  option $BaselinedValue '$BaselinedLabel' (present)" -ForegroundColor Yellow }
+    else {
+        Add-OptionValue -Tally "$Signal.$ResolutionColumn=$BaselinedValue" -Description "$BaselinedValue '$BaselinedLabel' on $Signal.$ResolutionColumn" -Body @{
+            EntityLogicalName = $Signal; AttributeLogicalName = $ResolutionColumn; Value = $BaselinedValue; Label = (New-Label $BaselinedLabel); SolutionUniqueName = $SolutionUniqueName
+        }
+    }
+
     # --- Publish -----------------------------------------------------------------------------------------------------------------
     Write-Section 'Publish'
     Publish-Changes
@@ -832,6 +875,13 @@ try {
             foreach ($k in $KnownPurposes.Keys) { if ($have -notcontains "$k=$($KnownPurposes[$k])") { $bad.Add("$PurposeChoiceName lost $k") } }
             $sa = Get-Attr $StoredFile $Batch 'LogicalName,IsSecured'
             if (-not $sa -or -not $sa.IsSecured) { $bad.Add("$StoredFile.$Batch is not IsSecured") }
+        }
+        if ($IncludeSignalBaselinedValue) {
+            # Every option read before the write is still there, and the new one is.
+            $now = @(Get-LocalOptions $Signal $ResolutionColumn | ForEach-Object { "$($_.Value)=$($_.Label)" })
+            foreach ($o in @($resolutionOptions | ForEach-Object { "$($_.Value)=$($_.Label)" }) + "$BaselinedValue=$BaselinedLabel" | Select-Object -Unique) {
+                if ($now -notcontains $o) { $bad.Add("$Signal.$ResolutionColumn lacks $o") }
+            }
         }
         # D-ON-23 person lookups: secured, with the writer (read/create/update) and reader (read) permission rows.
         foreach ($p in $PersonLookups) {

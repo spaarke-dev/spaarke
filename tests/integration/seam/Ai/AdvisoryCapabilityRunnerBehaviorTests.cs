@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
@@ -181,6 +182,7 @@ public sealed class AdvisoryCapabilityRunnerBehaviorTests
             WorkspaceActiveItemHandle? activeItem = null,
             IReadOnlyCollection<string>? advisoryToolAllowList = null,
             string? advisorySystemPrompt = null,
+            ChatTurnScanInput? turnScanInput = null,
             CancellationToken cancellationToken = default)
         {
             CapturedAllowList = advisoryToolAllowList;

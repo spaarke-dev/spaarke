@@ -11,9 +11,9 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// (userPromptAttack class in the Prompt Shields API response).
 /// </param>
 /// <param name="Documents">
-/// Passages retrieved from the RAG knowledge index to be injected into the LLM context.
-/// Each entry is one document chunk (plain text, no metadata). Optional — pass an empty list
-/// or null when no retrieval has occurred. Scanned for indirect injection attacks
+/// Text that did not come from the user's own typing: attached files with their names, and passages retrieved from
+/// the RAG knowledge index. Plain text of any length. Optional — pass an empty list
+/// or null when there is none. Scanned for indirect injection attacks
 /// (documentAttack class in the Prompt Shields API response).
 /// </param>
 public sealed record PromptShieldRequest(

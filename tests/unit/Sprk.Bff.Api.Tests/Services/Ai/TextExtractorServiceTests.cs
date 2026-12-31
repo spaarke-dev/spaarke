@@ -450,6 +450,49 @@ public class TextExtractorServiceTests
         result.Text.Should().NotContain("To:").And.NotContain("CC:").And.NotContain("third@");
     }
 
+    /// <summary>A file read from storage comes as a stream that cannot seek; the .msg is read all the same.</summary>
+    [Fact]
+    public async Task ExtractAsync_MsgFile_FromAStreamThatCannotSeek_IsRead()
+    {
+        using var msg = CreateMsgStream((1, "to@example.com"), (2, "cc@example.com"));
+        using var stream = new ForwardOnlyStream(msg);
+
+        var result = await _service.ExtractAsync(stream, "stored.msg");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Text.Should().Contain("To: to@example.com").And.Contain("CC: cc@example.com").And.Contain("Test body");
+    }
+
+    [Fact]
+    public async Task ExtractAsync_MsgFile_FromAStreamThatCannotSeek_StopsReadingAtTheSizeLimit()
+    {
+        var options = Options.Create(new DocumentIntelligenceOptions { MaxFileSizeBytes = 100 });
+        var service = new TextExtractorService(options, _loggerMock.Object, CreateNoOpCache());
+        using var large = new MemoryStream(new byte[1024 * 1024]);
+        using var stream = new ForwardOnlyStream(large);
+
+        var result = await service.ExtractAsync(stream, "stored.msg");
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("exceeds maximum allowed");
+        large.Position.Should().BeLessThan(large.Length, "the rest of the file is not read");
+    }
+
+    /// <summary>Reads forward only, as a download does.</summary>
+    private sealed class ForwardOnlyStream(Stream inner) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     /// <summary>A small .msg ([MS-OXMSG]): subject, body and one storage per recipient with its PidTagRecipientType, null = none written.</summary>
     private static MemoryStream CreateMsgStream(params (int? Type, string Address)[] recipients)
     {

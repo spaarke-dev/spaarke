@@ -357,6 +357,9 @@ public class SprkChatAgentFactory
     /// <see cref="BuildWorkspaceStateBlock"/>. ADR-015: id-not-content — the handle NEVER carries item
     /// content; all content is tool-fetched by id. Null = no active item published → empty slot.
     /// </param>
+    /// <param name="turnScanInput">
+    /// The parts of this turn's composed message, for the prompt check. Null = the message is scanned whole, as the prompt.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// A fully configured <see cref="ISprkChatAgent"/> ready to receive messages.
@@ -395,6 +398,7 @@ public class SprkChatAgentFactory
         // context's AdvisoryToolAllowList stays null = inert projection; no prompt override).
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
+        ChatTurnScanInput? turnScanInput = null,
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
@@ -1099,7 +1103,7 @@ public class SprkChatAgentFactory
         // === Middleware pipeline (AIPL-057, AIPU-072; F-8 shield outermost) ===
         // Wrap order: ContentSafety (innermost) -> CostControl -> Telemetry -> Routing -> PromptShield
         // (outermost, F-8, only when enabled). The outermost middleware executes first on each call.
-        agent = WrapWithMiddleware(agent, tenantId, sessionId, safetyPerimeterSignal);
+        agent = WrapWithMiddleware(agent, tenantId, sessionId, safetyPerimeterSignal, turnScanInput);
 
         return agent;
     }
@@ -1129,8 +1133,10 @@ public class SprkChatAgentFactory
     /// (<see cref="PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey"/>). When null the shield is
     /// NOT added — the pipeline is byte-identical to pre-F-8.
     /// </param>
+    /// <param name="turnScanInput">The parts of this turn's composed message, for the shield.</param>
     private ISprkChatAgent WrapWithMiddleware(
-        ISprkChatAgent agent, string tenantId, string sessionId, SafetyPerimeterSignal? safetyPerimeterSignal)
+        ISprkChatAgent agent, string tenantId, string sessionId, SafetyPerimeterSignal? safetyPerimeterSignal,
+        ChatTurnScanInput? turnScanInput)
     {
         // 1. Content safety (innermost — filters before other middleware processes tokens)
         agent = new AgentContentSafetyMiddleware(
@@ -1181,7 +1187,8 @@ public class SprkChatAgentFactory
                 _serviceProvider,
                 safetyPerimeterSignal,
                 sessionId,
-                _logger);
+                _logger,
+                turnScanInput);
         }
 
         return agent;
