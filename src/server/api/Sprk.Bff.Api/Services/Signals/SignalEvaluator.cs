@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
@@ -151,17 +152,23 @@ public sealed class SignalEvaluator
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _probe = new SignalEvaluationProbe(_entities, ReportRefusal); // the connection of every read below, so the proof is about the hit query
+        // The connection of every read below, so the proof is about the hit query.
+        _probe = new SignalEvaluationProbe(_entities, ReportRefusal, ReportPersonMissing);
     }
 
     /// <summary>
     /// Begins a run (data-onboarding task 041): proves that this connection reads the Don't Monitor flag and the import batches, and reads
-    /// which batches are Released. Every path that evaluates starts here; nothing evaluates without the run it returns.
+    /// which batches have ended. Every path that evaluates starts here; nothing evaluates without the run it returns.
     /// </summary>
-    /// <param name="alsoCounted">One batch whose rows count in this run although it is not Released; null for every run but that batch's own.</param>
+    /// <param name="alsoCounted">One batch whose rows count in this run although it has not ended; null for every run but that batch's own.</param>
     /// <exception cref="SignalEvaluationRefusedException">Not proven: nothing may be evaluated or written. Already logged and
     /// metered.</exception>
     public Task<SignalEvaluationRun> BeginRunAsync(CancellationToken ct = default, Guid? alsoCounted = null) => _probe.BeginAsync(alsoCounted, ct);
+
+    /// <summary>The guard's own code for the same fact (<see cref="MigrationGuard"/>): one Warning per batch and run.</summary>
+    private void ReportPersonMissing(Guid batchId, ImportBatchStatus status) => _logger.LogWarning(
+        "{Code}: import batch {ImportBatchId} is {Status} and names no person for it; its rows do not count in this run of Signal evaluation.",
+        MigrationGuard.BatchPersonMissingCode, batchId, status);
 
     /// <summary>One Error log and one <c>ontology.writer.failures</c> count per refused run, whatever path it is on: the existing
     /// writer-failures alert fires on any count.</summary>
@@ -174,24 +181,27 @@ public sealed class SignalEvaluator
     }
 
     /// <summary>
-    /// Which of <paramref name="ids"/>, records of <paramref name="table"/>, a guard term leaves out of <paramref name="run"/>. The rule did
-    /// not judge them, so the caller treats them as unjudged, never as "condition false". A record that no longer exists is not in the answer.
+    /// Which of <paramref name="ids"/>, records of <paramref name="table"/>, a guard term leaves out of <paramref name="run"/>, and which term.
+    /// The rule did not judge them. A record that no longer exists is not in the answer.
     /// </summary>
-    internal async Task<IReadOnlyList<Guid>> LeftOutAsync(SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    internal async Task<IReadOnlyList<(Guid Id, SignalGuardVerdict Verdict)>> LeftOutAsync(
+        SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
         var columns = SignalGuardTerms.ColumnsFor(table);
         if (columns.Length == 0)
         {
-            return Array.Empty<Guid>();
+            return Array.Empty<(Guid, SignalGuardVerdict)>();
         }
 
-        var leftOut = new List<Guid>();
+        var leftOut = new List<(Guid, SignalGuardVerdict)>();
         foreach (var chunk in ids.Distinct().Chunk(PageSize))
         {
             var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
             query.Criteria.AddCondition(table + "id", ConditionOperator.In, chunk.Cast<object>().ToArray());
             var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-            leftOut.AddRange(rows.Entities.Where(row => SignalGuardTerms.LeavesOut(row, run.ReleasedBatches)).Select(row => row.Id));
+            leftOut.AddRange(rows.Entities
+                .Select(row => (row.Id, Verdict: SignalGuardTerms.Judge(row, run.EndedBatches)))
+                .Where(row => row.Verdict != SignalGuardVerdict.Counts));
         }
 
         return leftOut;
@@ -202,14 +212,49 @@ public sealed class SignalEvaluator
     /// Writes nothing. A Dataverse read failure propagates: the caller must treat the policy's truth as unknown this run.
     /// </summary>
     /// <param name="run">The run this evaluation belongs to (<see cref="BeginRunAsync"/>).</param>
-    public async Task<SignalEvaluation> EvaluateAsync(
-        SignalEvaluationPolicy policy, Guid? subjectId, SignalEvaluationRun run, CancellationToken ct = default)
+    public Task<SignalEvaluation> EvaluateAsync(
+        SignalEvaluationPolicy policy, Guid? subjectId, SignalEvaluationRun run, CancellationToken ct = default) =>
+        EvaluateAsync(policy, subjectId, run, amongWithOpenBatches: null, ct);
+
+    /// <summary>
+    /// Data-onboarding task 041: which of <paramref name="subjectIds"/>, subjects that are no hit, the same rule holds for when rows of an
+    /// import batch that has not ended count too. Their condition is not known to be false. The other guard terms stay. Empty, without a
+    /// query, when no <c>exists</c> clause of the rule reads a table that has the batch term. A read failure propagates.
+    /// </summary>
+    internal async Task<IReadOnlySet<Guid>> HeldByRowsOfAnOpenBatchAsync(
+        SignalEvaluationPolicy policy, IReadOnlyCollection<Guid> subjectIds, SignalEvaluationRun run, CancellationToken ct)
+    {
+        var held = new HashSet<Guid>();
+        using var body = PredicateCompiler.ParseBounded(policy.RuleBody);
+        if (!ReadClauses(body.RootElement).Any(c => c.IsExists && SignalGuardTerms.BatchTables.Contains(c.Related)))
+        {
+            return held;
+        }
+
+        foreach (var chunk in subjectIds.Distinct().Chunk(PredicateCompiler.MaxInListLength))
+        {
+            var evaluation = await EvaluateAsync(policy, subjectId: null, run, chunk, ct).ConfigureAwait(false);
+            if (!evaluation.PolicyValid)
+            {
+                throw new InvalidOperationException($"Policy {policy.PolicyCode} was valid at the start of its pass and is not now.");
+            }
+
+            held.UnionWith(evaluation.Hits.Select(h => h.SubjectId));
+        }
+
+        return held;
+    }
+
+    /// <param name="amongWithOpenBatches">Null for an evaluation. Otherwise only these subjects, without the batch term, and each hit names its
+    /// subject only: no core record, facts or witnesses are read (<see cref="HeldByRowsOfAnOpenBatchAsync"/>).</param>
+    private async Task<SignalEvaluation> EvaluateAsync(
+        SignalEvaluationPolicy policy, Guid? subjectId, SignalEvaluationRun run, IReadOnlyCollection<Guid>? amongWithOpenBatches, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(policy);
 
         var snapshot = new PolicyVersionSnapshot(
             policy.PolicyVersionId, policy.PolicyCode, policy.RuleType, policy.RuleBody, policy.MessageTemplate);
-        if (!_validator.TryPrepareForEvaluation(snapshot, subjectId, run, out var compiled))
+        if (!_validator.TryPrepareForEvaluation(snapshot, subjectId, run, out var compiled, withBatchTerm: amongWithOpenBatches is null))
         {
             return SignalEvaluation.Invalid;
         }
@@ -259,6 +304,20 @@ public sealed class SignalEvaluator
         }
 
         WidenDateOnlyBounds(entity, dateBounds, anchor);
+        if (amongWithOpenBatches is not null)
+        {
+            var among = new XElement("condition", new XAttribute("attribute", compiled.SubjectIdAttribute), new XAttribute("operator", "in"),
+                amongWithOpenBatches.Select(id => new XElement("value", id.ToString("D", CultureInfo.InvariantCulture))));
+            if (entity.Element("filter") is { } rootFilter)
+            {
+                rootFilter.Add(among);
+            }
+            else
+            {
+                entity.Add(new XElement("filter", new XAttribute("type", "and"), among));
+            }
+        }
+
         foreach (var column in columns.Distinct(StringComparer.Ordinal).Where(c => c != compiled.SubjectIdAttribute))
         {
             entity.AddFirst(new XElement("attribute", new XAttribute("name", column)));
@@ -323,6 +382,13 @@ public sealed class SignalEvaluator
                     "Policy {PolicyCode}: {Count} {SubjectEntity} subject(s) could not be judged on {Field} (missing input, first: {Reason}); " +
                     "they do not fire.", policy.PolicyCode, missing.Count, subject, derived.Field, missing[0].Reason);
             }
+        }
+
+        if (amongWithOpenBatches is not null)
+        {
+            return new SignalEvaluation(true, subject, anchor, compiled.QuietWindowDays, candidates.Select(row => new SignalHit(
+                subject, row.Id, DisplayName: null, RecordNumber: null, Core: null, CoreRefusalReason: null, DueDate: null,
+                FactValues: new Dictionary<string, object?>(), Evidence: Array.Empty<SignalEvidenceRef>())).ToList(), missing);
         }
 
         var clauses = ReadClauses(root);

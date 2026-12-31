@@ -2,6 +2,7 @@ using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
@@ -10,7 +11,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Signals;
 
 /// <summary>
-/// spaarke-data-onboarding-r1 task 041: which tables the two guard terms cover, and where <see cref="PredicateCompiler"/> writes them: on the
+/// spaarke-data-onboarding-r1 task 041: which tables the guard terms cover, and where <see cref="PredicateCompiler"/> writes them: on the
 /// subject and inside every <c>exists</c> link, never for <c>notExists</c>.
 /// </summary>
 public class SignalGuardTermsTests
@@ -26,6 +27,9 @@ public class SignalGuardTermsTests
 
     private static readonly XElement BatchTerm = XElement.Parse(
         $"""<filter type="or"><condition attribute="sprk_importbatch" operator="null" /><condition attribute="sprk_importbatch" operator="in"><value>{Batch:D}</value></condition></filter>""");
+
+    private static readonly XElement HistoryTerm = XElement.Parse(
+        """<filter type="or"><condition attribute="sprk_source" operator="null" /><condition attribute="sprk_source" operator="ne" value="4" /></filter>""");
 
     private const string RelatedBody = """
         {"type":"Existence","subject":"sprk_matter","when":{},"all":[
@@ -46,7 +50,7 @@ public class SignalGuardTermsTests
 
     private static List<XElement> GuardFilters(XElement owner) =>
         (owner.Element("filter")?.Elements("filter") ?? [])
-        .Where(f => f.Descendants("condition").Any(c => (string?)c.Attribute("attribute") is "sprk_dontmonitor" or "sprk_importbatch")).ToList();
+        .Where(f => f.Descendants("condition").Any(c => (string?)c.Attribute("attribute") is "sprk_dontmonitor" or "sprk_importbatch" or "sprk_source")).ToList();
 
     private static void ShouldBe(IReadOnlyList<XElement> found, params XElement[] expected) =>
         found.Select(f => f.ToString(SaveOptions.DisableFormatting)).Should().Equal(expected.Select(e => e.ToString(SaveOptions.DisableFormatting)));
@@ -76,8 +80,10 @@ public class SignalGuardTermsTests
         var flag = table == "sprk_memo" ? Array.Empty<XElement>() : [FlagTerm];
         var hasBatch = table is "sprk_matter" or "sprk_project" or "sprk_communication" or "sprk_event" or "sprk_invoice";
 
-        ShouldBe(GuardFilters(Entity(Compile(body))), [.. flag, .. hasBatch ? new[] { NoBatchTerm } : []]);
-        ShouldBe(GuardFilters(Entity(Compile(body, Batch))), [.. flag, .. hasBatch ? new[] { BatchTerm } : []]);
+        var history = table == "sprk_event" ? new[] { HistoryTerm } : [];
+
+        ShouldBe(GuardFilters(Entity(Compile(body))), [.. flag, .. history, .. hasBatch ? new[] { NoBatchTerm } : []]);
+        ShouldBe(GuardFilters(Entity(Compile(body, Batch))), [.. flag, .. history, .. hasBatch ? new[] { BatchTerm } : []]);
     }
 
     [Fact]
@@ -102,20 +108,43 @@ public class SignalGuardTermsTests
         compiled.TemplateEligibleFields.Should().NotContain(["sprk_dontmonitor", "sprk_importbatch"]);
     }
 
+    [Fact]
+    public void TheHistoryTerm_IsTheMigrationGuardsRule()
+    {
+        SignalGuardTerms.EventSourceColumn.Should().Be(MigrationGuard.EventSourceColumn);
+        LandingColumns.SourceMigrationValue.Should().Be(4, "the value the term in the query compares with");
+        foreach (var source in new int?[] { null, 0, 1, 2, 3, 4, 5 })
+        {
+            var row = new Entity(MigrationGuard.EventTable, Guid.NewGuid());
+            if (source is { } value) row[MigrationGuard.EventSourceColumn] = new OptionSetValue(value);
+
+            (SignalGuardTerms.Judge(row, new HashSet<Guid>()) == SignalGuardVerdict.HistoryEvent)
+                .Should().Be(source == LandingColumns.SourceMigrationValue, $"source {source}");
+        }
+    }
+
     [Theory]
-    [InlineData("sprk_matter", null, null, false)]
-    [InlineData("sprk_matter", false, "released", false)]
-    [InlineData("sprk_matter", true, null, true)]
-    [InlineData("sprk_matter", true, "released", true)]
-    [InlineData("sprk_matter", null, "other", true)]
-    [InlineData("sprk_todo", null, null, false)]
-    [InlineData("sprk_todo", true, null, true)]
-    public void ARowReadById_IsJudgedAsInTheQuery(string table, bool? flag, string? batch, bool leftOut)
+    [InlineData("sprk_matter", null, null, null, SignalGuardVerdict.Counts)]
+    [InlineData("sprk_matter", false, "ended", null, SignalGuardVerdict.Counts)]
+    [InlineData("sprk_matter", true, null, null, SignalGuardVerdict.Flagged)]
+    [InlineData("sprk_matter", true, "ended", null, SignalGuardVerdict.Flagged)]
+    [InlineData("sprk_matter", true, "other", null, SignalGuardVerdict.Flagged)]
+    [InlineData("sprk_matter", null, "other", null, SignalGuardVerdict.OpenBatch)]
+    [InlineData("sprk_matter", null, null, 4, SignalGuardVerdict.Counts)] // only an event's source is judged
+    [InlineData("sprk_todo", null, null, null, SignalGuardVerdict.Counts)]
+    [InlineData("sprk_todo", true, null, null, SignalGuardVerdict.Flagged)]
+    [InlineData("sprk_event", null, null, 4, SignalGuardVerdict.HistoryEvent)]
+    [InlineData("sprk_event", null, "ended", 4, SignalGuardVerdict.HistoryEvent)]
+    [InlineData("sprk_event", null, "other", 4, SignalGuardVerdict.HistoryEvent)]
+    [InlineData("sprk_event", null, null, 1, SignalGuardVerdict.Counts)]
+    [InlineData("sprk_event", null, "other", 1, SignalGuardVerdict.OpenBatch)]
+    public void ARowReadById_IsJudgedAsInTheQuery(string table, bool? flag, string? batch, int? source, object verdict)
     {
         var row = new Entity(table, Guid.NewGuid());
         if (flag is { } value) row[SignalGuardTerms.FlagColumn] = value;
-        if (batch is not null) row[SignalGuardTerms.BatchColumn] = new EntityReference("sprk_importbatch", batch == "released" ? Batch : OtherBatch);
+        if (batch is not null) row[SignalGuardTerms.BatchColumn] = new EntityReference("sprk_importbatch", batch == "ended" ? Batch : OtherBatch);
+        if (source is { } s) row["sprk_source"] = new OptionSetValue(s);
 
-        SignalGuardTerms.LeavesOut(row, new HashSet<Guid> { Batch }).Should().Be(leftOut);
+        SignalGuardTerms.Judge(row, new HashSet<Guid> { Batch }).Should().Be((SignalGuardVerdict)verdict);
     }
 }

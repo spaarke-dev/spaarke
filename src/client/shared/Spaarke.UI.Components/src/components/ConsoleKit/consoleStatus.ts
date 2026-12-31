@@ -9,7 +9,7 @@
 
 import type { StatusBadgeTone } from '../StatusBadge';
 
-/** The nine display states of the Console (HANDOFF section 1.3 "Show state"). */
+/** The display states of the Console: the nine of HANDOFF section 1.3 "Show state", and Baselined (data-onboarding task 041). */
 export type ConsoleState =
   | 'Open'
   | 'Decided'
@@ -18,6 +18,7 @@ export type ConsoleState =
   | 'ClearedItself'
   | 'Superseded'
   | 'RuleRetired'
+  | 'Baselined'
   | 'Authorized'
   | 'Denied';
 
@@ -61,12 +62,17 @@ export const CONSOLE_STATE_BADGES: Readonly<Record<ConsoleState, ConsoleStateBad
     tone: 'neutral',
     description: 'The rule was retired; nothing was decided.',
   },
+  Baselined: {
+    label: 'Baselined',
+    tone: 'neutral',
+    description: 'No one decided. The condition was taken as the starting point.',
+  },
   Authorized: { label: 'Authorized', tone: 'success', description: 'Approved at the gate; the action ran.' },
   Denied: { label: 'Denied', tone: 'critical', description: 'Declined at the gate; nothing ran.' },
 };
 
 /** Stored `sprk_resolutiontype` values; null / undefined while the Signal is open. */
-export type ResolutionType = 'Acted' | 'Dismissed' | 'ConditionCleared' | 'Superseded' | 'PolicyRetired';
+export type ResolutionType = 'Acted' | 'Dismissed' | 'ConditionCleared' | 'Superseded' | 'PolicyRetired' | 'Baselined';
 /** Stored `sprk_recordclass` values. */
 export type RecordClass = 'Judgement' | 'Routine' | 'Dismissal';
 
@@ -89,6 +95,8 @@ export function resolveConsoleState(
       return 'Superseded';
     case 'PolicyRetired':
       return 'RuleRetired';
+    case 'Baselined':
+      return 'Baselined';
     default:
       return 'Open';
   }

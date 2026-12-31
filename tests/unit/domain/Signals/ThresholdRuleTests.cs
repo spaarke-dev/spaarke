@@ -38,9 +38,9 @@ public class ThresholdRuleTests
 
     private static XElement Fetch(CompiledPredicate compiled) => XElement.Parse(compiled.FetchXml);
 
-    /// <summary>The conditions of the rule itself: every condition but the two guard terms (<see cref="SignalGuardTermsTests"/>).</summary>
+    /// <summary>The conditions of the rule itself: every condition but the guard terms' (<see cref="SignalGuardTermsTests"/>).</summary>
     private static IEnumerable<XElement> RuleConditions(XElement fetch) => fetch.Descendants("condition")
-        .Where(c => c.Attribute("attribute")!.Value is not (SignalGuardTerms.FlagColumn or SignalGuardTerms.BatchColumn));
+        .Where(c => c.Attribute("attribute")!.Value is not (SignalGuardTerms.FlagColumn or SignalGuardTerms.BatchColumn or SignalGuardTerms.EventSourceColumn));
 
     private static string RepoRoot()
     {

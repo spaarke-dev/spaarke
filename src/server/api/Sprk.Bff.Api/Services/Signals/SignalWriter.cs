@@ -427,9 +427,13 @@ public sealed partial class SignalWriter
     public const int ResolutionSuperseded = 100000003;
     public const int ResolutionPolicyRetired = 100000004;
 
+    /// <summary>Data-onboarding task 041: the condition held when it was taken as the starting point, so nobody is asked to decide it. It is
+    /// raised again only as <see cref="SignalEpisodePlanner"/> says.</summary>
+    public const int ResolutionBaselined = 100000005;
+
     /// <summary>The system closures (FR-16): written by the evaluator, never by a human, so no Decision Record.</summary>
     private static readonly FrozenSet<int> SystemResolutions =
-        new[] { ResolutionConditionCleared, ResolutionSuperseded, ResolutionPolicyRetired }.ToFrozenSet();
+        new[] { ResolutionConditionCleared, ResolutionSuperseded, ResolutionPolicyRetired, ResolutionBaselined }.ToFrozenSet();
 
     // Optimistic-concurrency refusal (ConcurrencyVersionMismatch): the row changed since the evaluator read it.
     private const int ConcurrencyVersionMismatch = unchecked((int)0x80060882);
@@ -967,11 +971,11 @@ public sealed partial class SignalWriter
 
     /// <summary>
     /// Task 031 (FR-16, FR-15): closes ONE Signal as a system resolution (<see cref="ResolutionConditionCleared"/>,
-    /// <see cref="ResolutionSuperseded"/> or <see cref="ResolutionPolicyRetired"/>). <c>sprk_decisionrecord</c> and
+    /// <see cref="ResolutionSuperseded"/>, <see cref="ResolutionPolicyRetired"/> or <see cref="ResolutionBaselined"/>). <c>sprk_decisionrecord</c> and
     /// <c>sprk_resolvedby</c> are not written by the close. Task 153 (D-145b): after a Do-lane ConditionCleared close the job writes a
     /// Routine Decision Record and links it with <see cref="LinkConditionClearedRecordAsync"/>. ebilling-r1 095d-2b-2 (D-201 095d-2 Q1): after
     /// the assign-firm re-run closes the invoice's shared Decide-lane Signal as ConditionCleared, it links the assign-firm Decision Record the
-    /// same way. Every other system closure (Superseded, PolicyRetired, any other Decide-lane ConditionCleared) stays record-free. The update
+    /// same way. Every other system closure (Superseded, PolicyRetired, Baselined, any other Decide-lane ConditionCleared) stays record-free. The update
     /// is conditional on <paramref name="rowVersion"/>
     /// (<c>sprk_signal</c> has optimistic concurrency enabled), so a Signal a person resolved after the evaluator read it is
     /// never closed a second time; that case returns <see cref="SignalCloseOutcome.ChangedSinceRead"/> and writes nothing.
@@ -984,7 +988,7 @@ public sealed partial class SignalWriter
             throw new ArgumentException("signalId must not be Guid.Empty.", nameof(signalId));
         if (!SystemResolutions.Contains(resolutionType))
             throw new ArgumentException(
-                $"Resolution {resolutionType} is not a system resolution (ConditionCleared, Superseded, PolicyRetired); a person's " +
+                $"Resolution {resolutionType} is not a system resolution (ConditionCleared, Superseded, PolicyRetired, Baselined); a person's " +
                 "resolution is written by the commit route with its Decision Record (FR-16).", nameof(resolutionType));
         if (string.IsNullOrWhiteSpace(rowVersion))
             throw new ArgumentException(
@@ -1039,7 +1043,7 @@ public sealed partial class SignalWriter
     /// <c>sprk_resolutionnotes</c> is never written.
     /// <para><b>Reads, then decides</b> (the commit route's rule, as <c>DecisionCommitService.CloseSignalAsync</c> applies it):
     /// already Resolved and naming this record → <see cref="SignalAutomatedCloseOutcome.AlreadyClosedByThisRecord"/>, no write; Open or
-    /// Acknowledged → closed; closed by the SYSTEM (ConditionCleared, Superseded, PolicyRetired) at or after <paramref name="setReadAtUtc"/>,
+    /// Acknowledged → closed; closed by the SYSTEM (ConditionCleared, Superseded, PolicyRetired, Baselined) at or after <paramref name="setReadAtUtc"/>,
     /// the moment the caller read the set it decided against, and linked to no Decision Record → re-closed, so the Signal and the record
     /// agree; anything else (a person's Acted or Dismissed, another record, a system close before the set was read, a system close already
     /// linked to a record) → <see cref="SignalAutomatedCloseOutcome.LeftAsIs"/> and one
@@ -1291,7 +1295,7 @@ public sealed partial class SignalWriter
         {
             await _writerClient.UpdateIfRowVersionMatchesAsync("sprk_signal", signalId, rowVersion, fields, ct).ConfigureAwait(false);
             _logger.LogInformation(
-                "Acted Signal {SignalId} (policy {PolicyCode}): condition observed cleared after the resolution (D-120); a later crossing re-raises.",
+                "Acted or Baselined Signal {SignalId} (policy {PolicyCode}): condition observed cleared after the resolution (D-120); a later crossing re-raises.",
                 signalId, policyCode);
             return true;
         }
@@ -1427,6 +1431,8 @@ public sealed partial class SignalWriter
         OrdinaryRowReownResult result;
         try
         {
+            // The re-own does not go out through the writer's client, so it asks for the run's proof here.
+            await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
             await using var scope = _scopes.CreateAsyncScope();
             result = await scope.ServiceProvider.GetRequiredService<SecureChildReconciler>()
                 .ReownOrdinaryRowAsync(SignalEntity, signalId, owner.Id, ct).ConfigureAwait(false);

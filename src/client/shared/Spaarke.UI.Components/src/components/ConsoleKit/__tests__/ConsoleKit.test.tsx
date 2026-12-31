@@ -38,6 +38,7 @@ const ALL_STATES: ConsoleState[] = [
   'ClearedItself',
   'Superseded',
   'RuleRetired',
+  'Baselined',
   'Authorized',
   'Denied',
 ];
@@ -156,6 +157,7 @@ describe('Console state table', () => {
     expect(resolveConsoleState('ConditionCleared')).toBe('ClearedItself');
     expect(resolveConsoleState('Superseded')).toBe('Superseded');
     expect(resolveConsoleState('PolicyRetired')).toBe('RuleRetired');
+    expect(resolveConsoleState('Baselined')).toBe('Baselined');
   });
 });
 
@@ -167,6 +169,7 @@ describe('StatusBar', () => {
     ['ClearedItself', 'info'],
     ['Superseded', 'neutral'],
     ['RuleRetired', 'neutral'],
+    ['Baselined', 'neutral'],
   ] as [ConsoleState, string][])('renders %s with the %s tone', (state, tone) => {
     renderThemed(<StatusBar state={state} />);
     expect(screen.getByTestId('status-bar')).toHaveAttribute('data-state', state);

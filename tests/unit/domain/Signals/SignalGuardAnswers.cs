@@ -22,6 +22,8 @@ internal sealed class SignalGuardAnswers
     private static readonly Guid Me = Guid.Parse("04100000-0000-4000-8000-000000000001");
     private static readonly TablePrivilege BatchRead = new(Guid.Parse("04100000-0000-4000-8000-000000000002"), "prvReadsprk_ImportBatch", "Read");
 
+    private static readonly string[] BatchEnd = [ImportBatchStore.StatusColumn, ImportBatchStore.ReleasedByColumn, ImportBatchStore.RolledBackByColumn];
+
     /// <summary>The proof being answered: 1 is the start of the first run, 2 the next proof, and so on.</summary>
     public int Proof { get; private set; }
 
@@ -30,6 +32,9 @@ internal sealed class SignalGuardAnswers
 
     /// <summary>Tables whose flag column no profile grants Read on.</summary>
     public HashSet<string> FlagNotGranted { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Columns of the batch table no profile grants Read on.</summary>
+    public HashSet<string> BatchColumnNotGranted { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The grants come from a team's profile, not from the user's own.</summary>
     public bool ThroughTeam { get; set; }
@@ -52,6 +57,12 @@ internal sealed class SignalGuardAnswers
     public int? BatchFaultOnPage { get; set; }
 
     public int BatchPagesRead { get; private set; }
+
+    /// <summary>Told before each page of the batches is answered.</summary>
+    public Action? OnBatchPage { get; set; }
+
+    /// <summary>The reads that exist only for the guard: the proofs, the batches and the left-out read.</summary>
+    public int Reads { get; set; }
 
     /// <summary>How often the System Administrator role was asked for.</summary>
     public int AdministratorReads { get; private set; }
@@ -81,6 +92,13 @@ internal sealed class SignalGuardAnswers
     /// <param name="rows">The fake's rows of a table, for the left-out read.</param>
     public EntityCollection? Answer(QueryExpression query, Func<string, IEnumerable<Entity>> rows)
     {
+        var answer = AnswerCore(query, rows);
+        if (answer is not null) Reads++;
+        return answer;
+    }
+
+    private EntityCollection? AnswerCore(QueryExpression query, Func<string, IEnumerable<Entity>> rows)
+    {
         if (query.EntityName == "systemuser" && query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.EqualUserId))
         {
             Proof++;
@@ -102,11 +120,17 @@ internal sealed class SignalGuardAnswers
             {
                 ["entityname"] = t,
                 ["attributelogicalname"] = SignalGuardTerms.FlagColumn,
-            }).ToList());
+            }).Concat(BatchEnd.Where(c => throughTeam == ThroughTeam && !(Applies && BatchColumnNotGranted.Contains(c)))
+                .Select(c => new Entity("fieldpermission", Guid.NewGuid())
+                {
+                    ["entityname"] = ImportBatchStore.EntityName,
+                    ["attributelogicalname"] = c,
+                })).ToList());
         }
 
         if (query.EntityName == ImportBatchStore.EntityName)
         {
+            OnBatchPage?.Invoke();
             BatchPagesRead++;
             var page = query.PageInfo.PageNumber;
             if (page == BatchFaultOnPage) throw new TimeoutException("Dataverse timed out.");
@@ -127,16 +151,27 @@ internal sealed class SignalGuardAnswers
         return null;
     }
 
-    public Task<IReadOnlyDictionary<string, ColumnMetadata>> ColumnsAsync(string table) =>
-        Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(WithoutBatchColumn.Contains(table)
-            ? new Dictionary<string, ColumnMetadata>()
-            : new Dictionary<string, ColumnMetadata> { [SignalGuardTerms.BatchColumn] = new(SignalGuardTerms.BatchColumn, "Lookup", true, false, null) });
+    public Task<IReadOnlyDictionary<string, ColumnMetadata>> ColumnsAsync(string table)
+    {
+        Reads++;
+        var columns = new Dictionary<string, ColumnMetadata>();
+        if (!WithoutBatchColumn.Contains(table)) columns[SignalGuardTerms.BatchColumn] = new(SignalGuardTerms.BatchColumn, "Lookup", true, false, null);
+        if (table == MigrationGuard.EventTable) columns[SignalGuardTerms.EventSourceColumn] = new(SignalGuardTerms.EventSourceColumn, "Picklist", true, false, null);
+        return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(columns);
+    }
 
-    public static Task<IReadOnlyList<TablePrivilege>> TablePrivilegesAsync() => Task.FromResult<IReadOnlyList<TablePrivilege>>(
-        [new(Guid.NewGuid(), "prvWritesprk_ImportBatch", "Write"), BatchRead]);
+    public Task<IReadOnlyList<TablePrivilege>> TablePrivilegesAsync()
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<TablePrivilege>>([new(Guid.NewGuid(), "prvWritesprk_ImportBatch", "Write"), BatchRead]);
+    }
 
-    public Task<IReadOnlyList<HeldPrivilege>> HeldPrivilegesAsync(IReadOnlyCollection<string> names) => Task.FromResult<IReadOnlyList<HeldPrivilege>>(
-        names.Contains(BatchRead.Name) && (Applies ? BatchReadHeld : (PrivilegeDepth.Global, false)) is { } held
-            ? [new(BatchRead.Id, held.Depth, held.IsFiltered, Guid.Empty)]
-            : []);
+    public Task<IReadOnlyList<HeldPrivilege>> HeldPrivilegesAsync(IReadOnlyCollection<string> names)
+    {
+        Reads++;
+        return Task.FromResult<IReadOnlyList<HeldPrivilege>>(
+            names.Contains(BatchRead.Name) && (Applies ? BatchReadHeld : (PrivilegeDepth.Global, false)) is { } held
+                ? [new(BatchRead.Id, held.Depth, held.IsFiltered, Guid.Empty)]
+                : []);
+    }
 }

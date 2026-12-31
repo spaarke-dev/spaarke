@@ -741,7 +741,8 @@ public sealed partial class OntologyAdminAuthoringService
     /// <summary>
     /// Per readable hit: <c>open</c> when the caller can read an open Signal of the policy on its subject; <c>suppressed</c> when a
     /// readable Signal on its grain (its core record, or the item itself without one) carries a live <c>sprk_suppresseduntil</c>, or,
-    /// in the Decide lane, its latest episode was dismissed inside the quiet window; otherwise <c>new</c>. A PREVIEW of the nightly
+    /// in the Decide lane, its latest episode was dismissed inside the quiet window, or its latest episode is Baselined (the condition was
+    /// taken as the starting point, so its still holding raises nothing); otherwise <c>new</c>. A PREVIEW of the nightly
     /// planner over the caller's rows, not the planner itself (task 101 notes, known limit).
     /// </summary>
     internal static OntologyDryRunResult Classify(
@@ -765,7 +766,8 @@ public sealed partial class OntologyAdminAuthoringService
             else if ((hit.Core is { IsNoCore: false, TypeRefId: { } typeRef } core && mutedCores.Contains((typeRef, core.Id)))
                      || (hit.Core is { IsNoCore: true } && mutedItems.Contains((hit.SubjectEntity, hit.SubjectId)))
                      || (lane == DecisionLane.Decide && own?.MaxBy(s => s.Episode) is { Resolution: SignalWriter.ResolutionDismissed, ResolvedOn: { } dismissed }
-                         && dismissed.AddDays(quietWindowDays) > nowUtc))
+                         && dismissed.AddDays(quietWindowDays) > nowUtc)
+                     || own?.MaxBy(s => s.Episode)?.Resolution == SignalWriter.ResolutionBaselined)
             {
                 status = StatusSuppressed;
             }

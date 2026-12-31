@@ -3063,7 +3063,7 @@ public partial class SignalReevaluationJobTests
             Guard.ColumnsAsync(entityLogicalName);
 
         public Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default) =>
-            SignalGuardAnswers.TablePrivilegesAsync();
+            Guard.TablePrivilegesAsync();
 
         public Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default) =>
             Guard.HeldPrivilegesAsync(names);
@@ -3638,6 +3638,7 @@ public partial class SignalReevaluationJobTests
                         null => null,
                         bool b => b ? "1" : "0",
                         EntityReference e => e.Id.ToString("D"),
+                        OptionSetValue o => o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         var other => throw new NotSupportedException($"A {other.GetType().Name} is not modelled."),
                     };
                     return (string)c.Attribute("operator")! switch
@@ -3656,8 +3657,10 @@ public partial class SignalReevaluationJobTests
         /// </summary>
         private static bool HoldsSubjectId(Entity row, XElement entity, string subject) =>
             (entity.Element("filter")?.Elements("condition") ?? Enumerable.Empty<XElement>())
-            .Where(c => c.Attribute("entityname") is null && (string?)c.Attribute("attribute") == subject + "id" && (string?)c.Attribute("operator") == "eq")
-            .All(c => Guid.Parse((string)c.Attribute("value")!) == row.Id);
+            .Where(c => c.Attribute("entityname") is null && (string?)c.Attribute("attribute") == subject + "id" && (string?)c.Attribute("operator") is "eq" or "in")
+            .All(c => (string?)c.Attribute("operator") == "in"
+                ? c.Elements("value").Any(v => Guid.Parse(v.Value) == row.Id)
+                : Guid.Parse((string)c.Attribute("value")!) == row.Id);
 
         /// <summary>Task 209: the joined read's open-Signal reads answered (<see cref="Holds"/>).</summary>
         public int OpenSignalPolicyJoinReads { get; private set; }

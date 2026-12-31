@@ -154,6 +154,29 @@ public class SignalClosureService
     }
 
     /// <summary>
+    /// Data-onboarding task 041: closes the open Signals in <paramref name="existing"/> whose subject is in <paramref name="subjects"/> (a
+    /// record that is not monitored, or a migrated history event) as <c>Baselined</c>, without a Decision Record, and returns the list with
+    /// each of them shown as closed. Asked before <see cref="SupersedeInPassAsync"/>, so whether a new version was published first makes no
+    /// difference.
+    /// </summary>
+    internal async Task<(IReadOnlyList<ExistingSignal> Existing, SignalClosureOutcome Outcome, IReadOnlySet<Guid> NotClosed)> BaselineInPassAsync(
+        string policyCode, IReadOnlySet<(string, Guid)> subjects, IReadOnlyList<ExistingSignal> existing, CancellationToken ct)
+    {
+        var open = existing.Where(s => s.IsOpen && subjects.Contains((s.SubjectEntity, s.SubjectId))).ToList();
+        if (open.Count == 0) return (existing, SignalClosureOutcome.None, new HashSet<Guid>());
+
+        var closedIds = new HashSet<Guid>();
+        var outcome = await CloseAsync(policyCode, open, SignalWriter.ResolutionBaselined, ct, closedIds).ConfigureAwait(false);
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var updated = existing
+            .Select(s => closedIds.Contains(s.Id)
+                ? s with { Status = SignalWriter.SignalStatusResolved, Resolution = SignalWriter.ResolutionBaselined, ResolvedOn = now, LastEvaluated = now }
+                : s)
+            .ToList();
+        return (updated, outcome, open.Where(s => !closedIds.Contains(s.Id)).Select(s => s.Id).ToHashSet());
+    }
+
+    /// <summary>
     /// The job's Off/Retired step: for every policy that is Off (<c>sprk_enabled = No</c>) or Inactive (Retired), closes its open
     /// Signals as <c>PolicyRetired</c>. Idempotent: a policy with no open Signal writes nothing (D-61). The Signals keep their
     /// policy, subject and episode, so switching an Ontology policy On again re-raises from them (D-32). A Billing-domain policy closes

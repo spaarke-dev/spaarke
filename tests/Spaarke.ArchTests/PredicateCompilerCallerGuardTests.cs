@@ -264,5 +264,5 @@ internal static class PredicateCompilerGuardControlFixtures
 
     internal static string ReadTheQuery(CompiledPredicate validated) => validated.FetchXml;
 
-    internal static Task PassARunOn(SignalEvaluationRun run) => run.ProveBeforeWriteAsync(CancellationToken.None);
+    internal static Task PassARunOn(SignalEvaluationRun run) => run.WriteAsync(_ => Task.FromResult(true), CancellationToken.None);
 }

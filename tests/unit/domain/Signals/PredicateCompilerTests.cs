@@ -805,8 +805,8 @@ public class PredicateCompilerTests
         filter.Elements("condition").Select(c => (c.Attribute("attribute")!.Value, c.Attribute("operator")!.Value, c.Attribute("value")!.Value))
             .Should().Equal(("sprk_duedate", lowerOp, "2026-10-07T00:00:00Z"), ("sprk_duedate", upperOp, "2026-10-10T00:00:00Z"));
         filter.Elements("filter").SelectMany(f => f.Elements("condition")).Select(c => c.Attribute("attribute")!.Value).Distinct().Should().Equal(
-            new[] { "sprk_eventtypecode", "sprk_dontmonitor", "sprk_importbatch" },
-            "a range is never an OR; the inner filters leave docket candidates, flagged rows and rows of an unreleased batch out");
+            new[] { "sprk_eventtypecode", "sprk_dontmonitor", "sprk_source", "sprk_importbatch" },
+            "a range is never an OR; the inner filters leave docket candidates, flagged rows, history events and rows of an open batch out");
     }
 
     [Theory]

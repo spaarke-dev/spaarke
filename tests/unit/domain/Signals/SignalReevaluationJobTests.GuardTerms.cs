@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Signals;
 
 /// <summary>
 /// spaarke-data-onboarding-r1 task 041 (rules agreed with ontology-r1 and uac-r2, 2026-12-31): a run leaves out flagged records and records
-/// of an import batch that is not Released, changes nothing for a subject it left out, and does not run or write unless it has proven
+/// of an import batch that has not ended, takes no subject it left out for "condition false", and does not run or write unless it has proven
 /// that it reads what it judges by. The terms in the query itself: <see cref="SignalGuardTermsTests"/>.
 /// </summary>
 public partial class SignalReevaluationJobTests
@@ -117,8 +117,10 @@ public partial class SignalReevaluationJobTests
     [InlineData(ImportBatchStatus.Baselining, true, false)]
     [InlineData(ImportBatchStatus.Released, true, true)]
     [InlineData(ImportBatchStatus.Released, false, false)] // no person released it
-    [InlineData(ImportBatchStatus.RolledBack, true, false)]
-    public async Task Guard_ARowOfABatch_CountsOnlyOnceTheBatchIsReleased_AsSubjectAndAsRelatedRow(ImportBatchStatus status, bool named, bool raised)
+    [InlineData(ImportBatchStatus.RolledBack, true, true)]
+    [InlineData(ImportBatchStatus.RolledBack, false, false)] // no person rolled it back
+    [InlineData(ImportBatchStatus.Failed, true, false)]
+    public async Task Guard_ARowOfABatch_CountsOnlyOnceTheBatchHasEnded_AsSubjectAndAsRelatedRow(ImportBatchStatus status, bool named, bool raised)
     {
         foreach (var related in new[] { false, true })
         {
@@ -151,10 +153,10 @@ public partial class SignalReevaluationJobTests
     // ── A subject that is left out was not judged ─────────────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData("flagged", false)]
-    [InlineData("unreleased", false)]
-    [InlineData("seen", true)]
-    public async Task Guard_AnOpenSignalOfALeftOutSubject_IsNotClosed(string subject, bool closed)
+    [InlineData("flagged", SignalWriter.ResolutionBaselined)]
+    [InlineData("unreleased", null)]
+    [InlineData("seen", SignalWriter.ResolutionConditionCleared)]
+    public async Task Guard_AnOpenSignalOfALeftOutSubject_IsNotClosedAsConditionCleared(string subject, int? resolution)
     {
         var h = new Harness().WithPathBPolicy();
         var row = new Entity("sprk_matter", MatterId) { ["sprk_matterid"] = MatterId };
@@ -167,8 +169,9 @@ public partial class SignalReevaluationJobTests
         var result = await h.RunAsync();
 
         result.Success.Should().BeTrue(result.ErrorMessage);
-        StatusOf(h, open).Should().Be(closed ? SignalWriter.SignalStatusResolved : SignalWriter.SignalStatusOpen);
-        System.Text.Json.JsonDocument.Parse(result.ResultJson!).RootElement.GetProperty("guardLeftOut").GetInt32().Should().Be(closed ? 0 : 1);
+        StatusOf(h, open).Should().Be(resolution is null ? SignalWriter.SignalStatusOpen : SignalWriter.SignalStatusResolved);
+        h.Org.Rows[open].GetAttributeValue<OptionSetValue>("sprk_resolutiontype")?.Value.Should().Be(resolution);
+        ResultCount(result, "guardLeftOut").Should().Be(subject == "seen" ? 0 : 1);
     }
 
     [Fact]
@@ -183,20 +186,20 @@ public partial class SignalReevaluationJobTests
     }
 
     [Fact]
-    public async Task Guard_DecidedBeforeTheRelease_NightlyBefore_Release_NightlyAfter_RaisesNothing()
+    public async Task Guard_Baselined_NightlyBeforeTheRelease_Release_NightlyAfter_RaisesNothing()
     {
-        // The decided Signal stands for the baseline pass's own until that value exists. If the night before the release read the hidden
-        // subject as "condition false", it would mark the Signal cleared and the night after the release would raise a second episode.
+        // If the night before the release read the hidden subject as "condition false", it would mark the Signal cleared and the night
+        // after the release would raise a second episode.
         var h = new Harness().WithThresholdPolicy().WithMatterUtilization(MatterId, 95m, "MAT-1");
         var batch = h.Sysadmin.Guard.Batch(ImportBatchStatus.Loaded);
         SubjectOf(h, MatterId)[SignalGuardTerms.BatchColumn] = BatchRef(batch);
-        var decided = RunAt.UtcDateTime.AddHours(-6);
-        var signal = h.Org.SeedSignal(Key(PolicyCode, "sprk_matter", MatterId, 1), SignalWriter.SignalStatusResolved, SignalWriter.ResolutionActed,
-            resolvedOn: decided, coreId: MatterId, policyId: h.Sysadmin.PolicyIdOf(PolicyCode),
-            versionId: h.Sysadmin.CurrentVersionOf(PolicyCode), lastEvaluated: decided);
+        var baselined = RunAt.UtcDateTime.AddHours(-6);
+        var signal = h.Org.SeedSignal(Key(PolicyCode, "sprk_matter", MatterId, 1), SignalWriter.SignalStatusResolved, SignalWriter.ResolutionBaselined,
+            resolvedOn: baselined, coreId: MatterId, policyId: h.Sysadmin.PolicyIdOf(PolicyCode),
+            versionId: h.Sysadmin.CurrentVersionOf(PolicyCode), lastEvaluated: baselined);
 
         (await h.RunAsync()).Success.Should().BeTrue();
-        h.Org.Rows[signal].GetAttributeValue<DateTime?>("sprk_lastevaluated").Should().Be(decided, "a subject that was not judged is not marked cleared");
+        h.Org.Rows[signal].GetAttributeValue<DateTime?>("sprk_lastevaluated").Should().Be(baselined, "a subject that was not judged is not marked cleared");
 
         h.Sysadmin.Guard.SetStatus(batch, ImportBatchStatus.Released);
         h.Clock.Advance(TimeSpan.FromDays(1));

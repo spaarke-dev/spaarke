@@ -1998,6 +1998,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         // record's own decided-on date, on the record query.
         var decided = SignalReadService.ParseFetches(json, WorklistSet.Decided)!.Single();
         decided.Should().NotContain("sprk_resolvedon\" operator").And.NotContain("last-x-hours").And.NotContain("not-null");
+        decided.Should().Contain("<condition attribute=\"sprk_resolutiontype\" operator=\"ne\" value=\"100000005\" />", "Baselined is left out of the set");
         SignalReadService.DecidedRecordsFetch(WriterUser).Replace('\'', '"')
             .Should().Contain("<condition attribute=\"sprk_decidedon\" operator=\"last-x-days\" value=\"90\" />");
         SignalReadService.ParseFetches(json, WorklistSet.Lanes)!.Should().OnlyContain(f => !f.Contains("sprk_decisionrecord"));

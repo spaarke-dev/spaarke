@@ -401,8 +401,8 @@ public sealed partial class PredicateCompiler
         Compile(ruleBodyJson, subjectId, RuleType.Existence);
 
     /// <summary><see cref="Compile(string, Guid?)"/> for a named rule type (task 025): Existence or Threshold; Switch is refused.</summary>
-    /// <param name="releasedBatches">The import batches whose rows count (<see cref="SignalGuardTerms"/>); null: only rows of no batch do.</param>
-    public CompiledPredicate Compile(string ruleBodyJson, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? releasedBatches = null)
+    /// <param name="endedBatches">The import batches whose rows count (<see cref="SignalGuardTerms"/>); null: only rows of no batch do.</param>
+    public CompiledPredicate Compile(string ruleBodyJson, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? endedBatches = null)
     {
         RequireCompilable(ruleType);
         using var doc = ParseBounded(ruleBodyJson);
@@ -415,7 +415,7 @@ public sealed partial class PredicateCompiler
                 $"Rule body failed {ruleType} schema validation: " + string.Join("; ", validation.Errors));
         }
 
-        return CompileParsed(doc.RootElement, subjectId, ruleType, releasedBatches);
+        return CompileParsed(doc.RootElement, subjectId, ruleType, endedBatches, withBatchTerm: true);
     }
 
     /// <summary>Only Existence and Threshold compile (Switch is deferred, D-16; every Billing type is evaluated only through
@@ -445,14 +445,15 @@ public sealed partial class PredicateCompiler
         CompileSchemaValidated(ruleBodyJson, subjectId, RuleType.Existence);
 
     /// <summary><see cref="CompileSchemaValidated(string, Guid?)"/> for a named rule type (task 025).</summary>
-    /// <param name="releasedBatches">As in <see cref="Compile(string, Guid?, RuleType, IReadOnlyCollection{Guid}?)"/>: the run's batches for an
+    /// <param name="endedBatches">As in <see cref="Compile(string, Guid?, RuleType, IReadOnlyCollection{Guid}?)"/>: the run's batches for an
     /// evaluation, null for a validation, which runs no query.</param>
+    /// <param name="withBatchTerm">False: the predicate also reads rows of a batch that has not ended (<see cref="SignalGuardTerms.For"/>).</param>
     internal CompiledPredicate CompileSchemaValidated(
-        string ruleBodyJson, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? releasedBatches = null)
+        string ruleBodyJson, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? endedBatches = null, bool withBatchTerm = true)
     {
         RequireCompilable(ruleType);
         using var doc = ParseBounded(ruleBodyJson);
-        return CompileParsed(doc.RootElement, subjectId, ruleType, releasedBatches);
+        return CompileParsed(doc.RootElement, subjectId, ruleType, endedBatches, withBatchTerm);
     }
 
     internal static JsonDocument ParseBounded(string? ruleBodyJson)
@@ -485,11 +486,12 @@ public sealed partial class PredicateCompiler
         "Rule body is not valid JSON: it contains text that cannot be read as a string (for example an unpaired " +
         "UTF-16 surrogate escape such as \\ud800).";
 
-    private CompiledPredicate CompileParsed(JsonElement root, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? releasedBatches)
+    private CompiledPredicate CompileParsed(
+        JsonElement root, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid>? endedBatches, bool withBatchTerm)
     {
         try
         {
-            return CompileParsedCore(root, subjectId, ruleType, releasedBatches ?? Array.Empty<Guid>());
+            return CompileParsedCore(root, subjectId, ruleType, endedBatches ?? Array.Empty<Guid>(), withBatchTerm);
         }
         catch (InvalidOperationException)
         {
@@ -502,7 +504,8 @@ public sealed partial class PredicateCompiler
         }
     }
 
-    private CompiledPredicate CompileParsedCore(JsonElement root, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid> releasedBatches)
+    private CompiledPredicate CompileParsedCore(
+        JsonElement root, Guid? subjectId, RuleType ruleType, IReadOnlyCollection<Guid> endedBatches, bool withBatchTerm)
     {
         // Resolved once, so every clause in the query shares one anchor (to whole seconds, for a stable text).
         var nowUtc = TruncateToSeconds(_timeProvider.GetUtcNow().ToUniversalTime());
@@ -624,7 +627,7 @@ public sealed partial class PredicateCompiler
             if (isExists)
             {
                 // Last in the filter, and not in ReadColumns: the guard terms are not the rule's. A notExists clause gets none.
-                linkFilter.Add(SignalGuardTerms.For(related, releasedBatches));
+                linkFilter.Add(SignalGuardTerms.For(related, endedBatches, withBatchTerm));
             }
 
             entity.Add(new XElement("link-entity",
@@ -652,7 +655,7 @@ public sealed partial class PredicateCompiler
             rootConditions.Add(NoDocketCandidates());
         }
 
-        rootConditions.AddRange(SignalGuardTerms.For(subject, releasedBatches));
+        rootConditions.AddRange(SignalGuardTerms.For(subject, endedBatches, withBatchTerm));
 
         if (rootConditions.Count > 0)
         {
