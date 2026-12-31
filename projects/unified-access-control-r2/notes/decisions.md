@@ -4128,3 +4128,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: rules 414 PR 5061 landed 196476d87cedb600cdd1ab26745db1f48c5ac276 (checked). Next: c2 (paged reader), its lists to uac-r2 before the code is final, then one Opus pass over c1 and c2. Build 120 watch on dev passed 05:04Z.
 - 2026-12-31: IP short repeat on dev build 120 passed. DEF-69 (#4958): the proof the shape needed is given; IP may build it with the agreed conditions.
 - 2026-12-31: IP test rows removed from dev. Build 111 stays closed: both IP column locks need server build 112 or newer; 112 is the oldest way back.
+- 2026-12-31: rules 414 c2 (paged reader) plan agreed with conditions; c2a, c2b, c2c in that order, c2a gets its own Opus pass and comes at its full SHA.
+- 2026-12-31: dev build 121 = b9906fcb8a1f1ebb86d90bacd930a9cb1b2c708f (server, then Console): AGREE if its full run is green with complete ArchTests; all absent settings stay absent; way back is server 120, then Console ecece69571ee, nothing to count; both IP column locks stay.
