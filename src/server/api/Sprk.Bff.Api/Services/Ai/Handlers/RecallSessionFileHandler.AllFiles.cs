@@ -10,7 +10,8 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// </summary>
 /// <remarks>
 /// Each file is searched on its own, with its own id in the filter, so each file gets its own answer: found, no match,
-/// or not read with the reason. "None of the files" is said only when every file was read and none matched.
+/// not ranked (a short file, handed over whole), or not read with the reason. "None of the files" is said only when every
+/// file was read and ranked and none matched.
 /// </remarks>
 public sealed partial class RecallSessionFileHandler
 {
@@ -24,6 +25,12 @@ public sealed partial class RecallSessionFileHandler
     internal const string FileStateFound = "found";
     internal const string FileStateNoMatch = "no_match";
     internal const string FileStateNotRead = "not_read";
+
+    /// <summary>
+    /// The ranker did not score the file, and it is short enough to hand over whole: its text is in the answer and the
+    /// reader decides whether it matches.
+    /// </summary>
+    internal const string FileStateNotRanked = "not_ranked";
 
     // Why a file was not read. A search that failed and a rebuild that is not searchable yet keep the codes of the
     // one-file recall (OutcomeSearchUnavailable, TruncationReasonRehydrating).
@@ -47,10 +54,14 @@ public sealed partial class RecallSessionFileHandler
     internal const string NotReadMorePassages = "more_passages_than_searched";
 
     /// <summary>
-    /// Not every passage got a score from the semantic ranker (it ranks the closest 50, and can be busy), and none of the
-    /// others matches. The plain search score is on another scale and cannot be compared with <see cref="SessionSearchMinScore"/>.
+    /// Not every passage got a score from the semantic ranker (it ranks the closest 50, and can be busy), none of the
+    /// others matches, and the file has too many passages to hand over whole (<see cref="FileStateNotRanked"/>).
+    /// The plain search score is on another scale and cannot be compared with <see cref="SessionSearchMinScore"/>.
     /// </summary>
     internal const string NotReadNotRanked = "not_ranked";
+
+    /// <summary>The file was not ranked, and its whole text did not fit next to the other files.</summary>
+    internal const string NotReadNotRankedNoRoom = "not_ranked_no_room";
 
     /// <summary>
     /// None of the file's passages fit in the answer. On a file that is <see cref="FileStateFound"/>: some did not. Also the
@@ -82,6 +93,9 @@ public sealed partial class RecallSessionFileHandler
     /// <summary>What the search of one file gave. A null reason with no passages is "no match".</summary>
     private sealed record FileRead(ChatSessionFile File, IReadOnlyList<RagSearchResult> Passages, bool ExactMatch, string? NotReadReason)
     {
+        /// <summary>The passages are the whole file, and the ranker did not score them all (<see cref="FileStateNotRanked"/>).</summary>
+        internal bool NotRanked { get; init; }
+
         internal static FileRead NotRead(ChatSessionFile file, string reason) => new(file, [], false, reason);
     }
 
@@ -208,8 +222,13 @@ public sealed partial class RecallSessionFileHandler
             return FileRead.NotRead(file, NotReadMorePassages);
         }
 
-        return isQuote || passages.TrueForAll(r => r.SemanticScore is not null)
-            ? new FileRead(file, [], false, null)
+        if (isQuote || passages.TrueForAll(r => r.SemanticScore is not null))
+        {
+            return new FileRead(file, [], false, null);
+        }
+
+        return passages.Count <= TopKFor(args.Purpose)
+            ? new FileRead(file, passages.OrderBy(p => p.ChunkIndex).ToList(), false, null) { NotRanked = true }
             : FileRead.NotRead(file, NotReadNotRanked);
     }
 
@@ -276,7 +295,8 @@ public sealed partial class RecallSessionFileHandler
 
     /// <summary>
     /// The passages that fit in <see cref="AllFilesMaxChars"/>, per file. Files with the text of the query come first, and
-    /// within them each file's first passage before any second one, so one long file does not push the others out.
+    /// within them each file's first passage before any second one, so one long file does not push the others out. Files that
+    /// were not ranked come last, each as a whole or not at all: a part of such a file does not tell what it holds.
     /// </summary>
     private static IReadOnlyList<RagSearchResult>[] TakeWithinSizeLimit(FileRead[] reads, string query)
     {
@@ -284,7 +304,7 @@ public sealed partial class RecallSessionFileHandler
         var left = AllFilesMaxChars;
 
         var candidates = reads
-            .SelectMany((read, fileIndex) => read.Passages
+            .SelectMany((read, fileIndex) => (read.NotRanked ? [] : read.Passages)
                 .OrderByDescending(p => ContainsText(p, query))
                 .Select((passage, rank) => (read.ExactMatch, Rank: rank, FileIndex: fileIndex, Passage: passage)))
             .OrderByDescending(c => c.ExactMatch)
@@ -301,6 +321,16 @@ public sealed partial class RecallSessionFileHandler
             }
         }
 
+        for (var i = 0; i < reads.Length; i++)
+        {
+            var length = reads[i].Passages.Sum(p => p.Content?.Length ?? 0);
+            if (reads[i].NotRanked && length <= left)
+            {
+                left -= length;
+                included[i].AddRange(reads[i].Passages);
+            }
+        }
+
         return included;
     }
 
@@ -310,7 +340,9 @@ public sealed partial class RecallSessionFileHandler
         {
             { NotReadReason: { } notRead } => (FileStateNotRead, notRead),
             { Passages.Count: 0 } => (FileStateNoMatch, null),
+            { NotRanked: true } when includedPassages == 0 => (FileStateNotRead, NotReadNotRankedNoRoom),
             _ when includedPassages == 0 => (FileStateNotRead, ReasonAnswerSizeLimit),
+            { NotRanked: true } => (FileStateNotRanked, null),
             _ when includedPassages < read.Passages.Count => (FileStateFound, ReasonAnswerSizeLimit),
             _ => (FileStateFound, (string?)null)
         };
@@ -323,6 +355,7 @@ public sealed partial class RecallSessionFileHandler
     {
         var notRead = states.Where(s => s.State == FileStateNotRead).ToList();
         var found = states.Count(s => s.State == FileStateFound);
+        var notRanked = states.Where(s => s.State == FileStateNotRanked).ToList();
         var leftOut = states.Where(s => s.State == FileStateFound && s.Reason is not null).ToList();
 
         var content = new StringBuilder($"Searched {states.Count - notRead.Count} of {states.Count} files. ");
@@ -335,6 +368,14 @@ public sealed partial class RecallSessionFileHandler
             (false, true) => $"Files with this exact text: {found}.",
             (false, false) => $"Files with a matching passage: {found}."
         });
+
+        if (notRanked.Count > 0)
+        {
+            content.Append(" These files could not be ranked for this question, so their whole text is below; read it and "
+                    + "decide for yourself whether they match: ")
+                .AppendJoin("; ", notRanked.Select(s => s.FileName))
+                .Append('.');
+        }
 
         if (notRead.Count > 0)
         {
@@ -374,6 +415,8 @@ public sealed partial class RecallSessionFileHandler
         NotReadRebuildLimit => "it has to be made searchable again; search again to include it",
         NotReadMorePassages => "it has more passages than were searched",
         NotReadNotRanked => "only a part of its passages could be ranked for this question, and none of those matches",
+        NotReadNotRankedNoRoom => "it could not be ranked for this question and its whole text did not fit in this answer; "
+            + $"read this file alone with scope '{ScopeFullText}'",
         ReasonAnswerSizeLimit => "its passages did not fit in this answer; ask for this file alone",
         _ => reason
     };
@@ -381,7 +424,7 @@ public sealed partial class RecallSessionFileHandler
     /// <summary>The state of one file in a recall over all files.</summary>
     /// <param name="FileId">The file's id, usable as <c>fileId</c> in a next recall.</param>
     /// <param name="FileName">The file's name.</param>
-    /// <param name="State">"found" | "no_match" | "not_read".</param>
+    /// <param name="State">"found" | "no_match" | "not_ranked" | "not_read".</param>
     /// <param name="Reason">Why the file was not read; on a found file "answer_size_limit" when passages were left out; else null.</param>
     /// <param name="ExactMatch">True when a passage of the file contains the text of the query.</param>
     public sealed record RecallFileState(
