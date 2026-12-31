@@ -86,7 +86,7 @@
 
     ORDER, in every environment, DEV included:
       1. the BFF whose generic create, update and field-mapping paths refuse these columns and whose stage-start route voids an approval
-         (task 042);
+         (task 042); no stage is started before step 3 is done, because every start writes these columns;
       2. the onboarding job that refuses to extract a batch with an approval (task 031);
       3. this script;
       4. the BFF build and the onboarding job build that read the three fallback team columns (task 035). Where 1 to 3 are done already, run
@@ -219,7 +219,7 @@ $EndedRunStatuses = @(2, 3, 4)                 # ProcessingJobStatus Completed, 
 $SignalClaimKeyPrefix = 'onb-sig:'             # ImportBatchStageRuns.SignalClaimKeyPrefix: such a row is no stage run
 
 $OrderLines = @(
-    '1. the BFF whose generic paths refuse these columns and whose stage-start route voids an approval (task 042);'
+    '1. the BFF whose generic paths refuse these columns and whose stage-start route voids an approval (task 042); start no stage before step 3;'
     '2. the onboarding job that refuses to extract a batch with an approval (task 031);'
     '3. this script;'
     '4. the BFF build and the onboarding job build that read the three fallback team columns (task 035).'

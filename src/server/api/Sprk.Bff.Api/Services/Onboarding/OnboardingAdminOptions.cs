@@ -64,6 +64,10 @@ public sealed class OnboardingAdminOptions
     /// (<c>/subscriptions/{id}/resourceGroups/{name}/providers/Microsoft.App/jobs/{name}</c>); empty: this environment has none.</summary>
     public string? JobResourceId { get; set; }
 
+    /// <summary>The <c>systemuserid</c> of the application user that the job works as; empty: no stage can be started, because nobody can say
+    /// whether that user holds the rollback role (<see cref="Spaarke.Dataverse.Onboarding.RollbackRole"/>).</summary>
+    public string? MigrationApplicationUserId { get; set; }
+
     /// <summary>True when the job is set.</summary>
     public bool IsJobConfigured => !string.IsNullOrWhiteSpace(JobResourceId);
 
@@ -108,6 +112,8 @@ public sealed partial class OnboardingAdminOptionsValidator : IValidateOptions<O
             failures.Add($"{OnboardingAdminOptions.SectionName}:BatchApproverTeamId must be a non-empty GUID when set.");
         if (!IsGuidOrEmpty(options.BatchApproverBusinessUnitId))
             failures.Add($"{OnboardingAdminOptions.SectionName}:BatchApproverBusinessUnitId must be a non-empty GUID when set.");
+        if (!IsGuidOrEmpty(options.MigrationApplicationUserId))
+            failures.Add($"{OnboardingAdminOptions.SectionName}:MigrationApplicationUserId must be a non-empty GUID when set.");
         if (string.IsNullOrWhiteSpace(options.BatchApproverTeamId)
             && (!string.IsNullOrWhiteSpace(options.BatchApproverTeamName) || !string.IsNullOrWhiteSpace(options.BatchApproverBusinessUnitId)))
         {

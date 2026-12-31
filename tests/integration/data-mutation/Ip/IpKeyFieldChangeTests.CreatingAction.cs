@@ -114,7 +114,8 @@ public partial class IpKeyFieldChangeTests
         probe.Setup(p => p.GetCallerSystemUserIdAsync(ActionToken, It.IsAny<CancellationToken>())).ReturnsAsync(Caller);
         _actionEngine.Assets[RightId] = new StubAsset(new DateOnly(2024, 6, 1), 20, "PAT.ANNUITY", "PAT.ANNUITY.PAID");
         return new IpCreatingActionRaiser(entities.Object, probe.Object,
-            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _actionEngine, NullLogger<IpCreatingActionRaiser>.Instance);
     }
 

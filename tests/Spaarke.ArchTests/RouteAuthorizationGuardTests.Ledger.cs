@@ -1541,6 +1541,7 @@ public partial class RouteAuthorizationGuardTests
     // (POST /batches, PUT /batches/{batchId:guid}/trigger-policy), no file added. AdminOnlyRoutes and the mechanism text updated.
     // Unchanged again (2026-12-27, the same project, task 035): PUT /batches/{batchId:guid}/fallback-team added to that file.
     // Unchanged again (2026-12-30, the same project, task 034): GET match-pairs and POST match-confirmations added to that file.
+    // Unchanged again (2026-12-30, the same project, task 042): POST /batches/{batchId:guid}/stages/{stage}/start added to that file.
     // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
@@ -2273,6 +2274,7 @@ public partial class RouteAuthorizationGuardTests
                 "PUT /api/admin/onboarding/batches/{batchId:guid}/fallback-team",
                 "GET /api/admin/onboarding/batches/{batchId:guid}/match-pairs",
                 "POST /api/admin/onboarding/batches/{batchId:guid}/match-confirmations",
+                "POST /api/admin/onboarding/batches/{batchId:guid}/stages/{stage}/start",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "

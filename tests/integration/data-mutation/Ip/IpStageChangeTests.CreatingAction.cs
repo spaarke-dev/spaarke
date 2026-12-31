@@ -75,7 +75,8 @@ public partial class IpStageChangeTests
 
         _raiseEngine.Assets[RightId] = new StubAsset(new DateOnly(2026, 3, 14), 20, "PAT.ANNUITY", "PAT.ANNUITY.PAID");
         return new IpCreatingActionRaiser(entities.Object, probe.Object,
-            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _raiseEngine, NullLogger<IpCreatingActionRaiser>.Instance);
     }
 
@@ -245,7 +246,8 @@ public partial class IpStageChangeTests
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
         var raiser = new IpCreatingActionRaiser(broken.Object, probe.Object,
-            new IpCreatingActionWriter(broken.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            new IpCreatingActionWriter(broken.Object, new RecordOwnershipResolverDouble(), new CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                NullLogger<IpCreatingActionWriter>.Instance),
             _raiseEngine, NullLogger<IpCreatingActionRaiser>.Instance);
 
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser);

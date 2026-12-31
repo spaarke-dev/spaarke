@@ -330,6 +330,62 @@ public sealed class IpProcessingJobStoreTests
         now!.Status.Should().Be(status);
     }
 
+    // ── A version conflict ───────────────────────────────────────────────────────────────────────────────────────
+
+    private static System.Data.DBConcurrencyException Conflict() => new("ConcurrencyVersionMismatch");
+
+    private Task<IpJobRow?> Send(IpJobRow read, ProcessingJobStatus status) =>
+        IpProcessingJobStore.MoveOnAsync(_app.Object, FactsChanged, read, "{\"a\":2}", status, CancellationToken.None);
+
+    [Theory]
+    [InlineData(ProcessingJobStatus.Pending)]
+    [InlineData(ProcessingJobStatus.Completed)]
+    [InlineData(ProcessingJobStatus.Failed)]
+    public async Task AWriteThatLanded_AndReportsAVersionConflict_IsAnsweredAsStored(ProcessingJobStatus status)
+    {
+        await Create();
+        var read = (await Read()).Row!;
+        _rows.AfterUpdate = _ => Conflict();
+
+        (await Send(read, status)).Should().Be(new IpJobRow(RowId, status, "2", "{\"a\":2}"));
+
+        _rows.Updates.Should().ContainSingle("the write is not sent again");
+    }
+
+    [Theory]
+    [InlineData("other content")]
+    [InlineData("another status")]
+    [InlineData("not ours")]
+    public async Task AVersionConflict_OnARowThatDoesNotHoldWhatWasSent_IsAnsweredWithNone_AndTheRowIsLeft(string how)
+    {
+        await Create();
+        var read = (await Read()).Row!;
+        // The row as somebody stored it after that read: what is about to be sent, but for one thing.
+        var row = _rows.Stored[RowId];
+        row["sprk_payload"] = how == "other content" ? "{\"a\":3}" : "{\"a\":2}";
+        row["sprk_status"] = new OptionSetValue((int)(how == "another status" ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed));
+        row["versionnumber"] = 2L;
+        if (how == "not ours")
+            row["modifiedby"] = new EntityReference("systemuser", Person);
+        var (content, status) = (row["sprk_payload"], row["sprk_status"]);
+
+        (await Send(read, ProcessingJobStatus.Completed)).Should().BeNull();
+
+        _rows.Updates.Should().BeEmpty();
+        (row["sprk_payload"], row["sprk_status"], row["versionnumber"]).Should().Be((content, status, (object)2L));
+    }
+
+    [Fact]
+    public async Task AVersionConflict_WhoseReadFaults_ThrowsThatFault()
+    {
+        await Create();
+        var read = (await Read()).Row!;
+        _rows.AfterUpdate = _ => Conflict();
+        _rows.ReadAnswer = () => Task.FromException<Entity>(new TimeoutException("down"));
+
+        await FluentActions.Awaiting(() => Send(read, ProcessingJobStatus.Completed)).Should().ThrowAsync<TimeoutException>();
+    }
+
     // ── The content ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

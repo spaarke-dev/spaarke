@@ -118,7 +118,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
         _writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => _h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             _h.Ownership.Object, coreAncestors, _h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), _h.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), _h.Log, new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
             .Callback<OrganizationRequest, CancellationToken>((r, _) => _transactions.Add((ExecuteTransactionRequest)r))

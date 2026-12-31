@@ -338,7 +338,8 @@ public class IpFactSourceRelatedRightAccessTests
         var run = await new IpWizardRunWriter(s.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance).FindAsync(runId, default);
 
-        var written = await new IpWizardLinkWriter(s.World.Entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpWizardLinkWriter>.Instance)
+        var written = await new IpWizardLinkWriter(s.World.Entities.Object, new RecordOwnershipResolverDouble(),
+                new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp, NullLogger<IpWizardLinkWriter>.Instance)
             .WriteAsync(run!, [IpFactsScenario.Open], default);
 
         written.Written.Should().Be(1, "the job's writer wrote the carried claim");

@@ -21,8 +21,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Five sources</b>, each found as the application:</para>
 /// <list type="number">
 /// <item>the change requests (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>): open for <see cref="IpFactsChangedJob.OldAfter"/> or longer
-/// (<see cref="ChangeOpen"/>), and one entry, without a right, for all the rows that can't be used (<see cref="ChangeNotUsable"/>). A change that did not happen
-/// gives no entry (<see cref="DidNotHappen"/>);</item>
+/// (<see cref="ChangeOpen"/>; with <see cref="IpPctFilingDateCorrection.SettingOffCode"/> when only the setting of the copy holds it back, which is no
+/// fault), and one entry, without a right, for all the rows that can't be used (<see cref="ChangeNotUsable"/>). A change that did not happen gives no entry (<see cref="DidNotHappen"/>);</item>
 /// <item>rights that hold another filing date than the right directly above them that it comes from, or none while that one has one
 /// (<see cref="OtherFilingDate"/>), compared as they are now: phase rights with their PCT application, validations and unitary patents with their European
 /// patent. One without a date is compared with nothing: the date of the right below is then a person's;</item>
@@ -55,7 +55,8 @@ internal static class IpUnfinishedList
 {
     // ── The kinds: stable codes, in the order of the answer ──────────────────────────────────────────────────────────
 
-    /// <summary>A change request of the right is open for an hour or longer.</summary>
+    /// <summary>A change request of the right is open for an hour or longer. The code, if any, is <see cref="IpPctFilingDateCorrection.SettingOffCode"/>: only the setting
+    /// of the copy holds it back, and nothing is to be corrected on the right.</summary>
     internal const string ChangeOpen = "CHANGE_OPEN";
 
     /// <summary>There are change requests that can't be used. One entry for all of them, without a right.</summary>
@@ -252,7 +253,7 @@ internal static class IpUnfinishedList
             if (rights.TryGetValue(change.RightId, out var right) && DidNotHappen(row, change, right))
                 continue;
             if (row.Status == ProcessingJobStatus.Pending && now - row.CreatedOn >= IpFactsChangedJob.OldAfter)
-                found.Add(ChangeOpen, change.RightId, null, row.CreatedOn);
+                found.Add(ChangeOpen, change.RightId, change.WaitsForSetting ? IpPctFilingDateCorrection.SettingOffCode : null, row.CreatedOn);
             foreach (var refused in change.Refused ?? [])
             {
                 // The refusal is about the named right; its time is that of the changed right's request.

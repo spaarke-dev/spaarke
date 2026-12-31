@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Engine;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -19,6 +20,15 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// or a European patent to the rights that take theirs from it, and tells the rules engine about the changed right and every right that descends from it.
 /// </summary>
 /// <remarks>
+/// <para><b>Two settings.</b> A run works when <see cref="IpPctFilingDateCorrection.EnabledKey"/> or <see cref="IpRenewalsOptions.EnabledKey"/> is on. Both are read
+/// once, at the start of the run, and the heartbeat and the result say which is on. The engine is told under either. Dates are copied, and Actions moved, under
+/// the first alone: with it off a run writes its own change request rows and nothing else (<see cref="CopyAsync"/> has the one gate).</para>
+/// <para><b>A row that waits for the setting.</b> With the copy's setting off a row that owes a copy stays open: what is not copied counts as left over, under
+/// <see cref="IpPctFilingDateCorrection.SettingOffCode"/>. A row that owes none closes by the usual rule. When nothing but the setting holds a row back
+/// (<see cref="IpFactsChange.WaitsForSetting"/>: the engine answered for every right in a pass that started late enough to close it), its next pass starts
+/// <see cref="RareInterval"/> after that one, whatever the row's age. The setting may go on in between: the row waits for that pass, which copies and closes it.
+/// Nothing is copied before it, except while a younger correction of the same right is open: then every run copies, as for an old row. A row that something else
+/// holds back too keeps the rhythm below.</para>
 /// <para><b>One row.</b> A row starts a pass, or goes on with the one it is in. At the start of a pass the date is copied
 /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>): the date the changed right has now, to the rights below it that take it and hold the replaced date or none.
 /// Then <see cref="IIpRulesEngineGateway.FactsChangedAsync"/> is called for the changed right first and its descendants after it, in the order of their ids,
@@ -66,9 +76,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Taking turns.</b> A run starts with the row after the last one that had its turn: a row that is cut off by a limit of the run has had it only when it was
 /// the run's first, and otherwise comes first in the next run. The copies of a row start after the right that was tried last. Both are kept in memory: the job is
 /// one instance per process, and one run of it is made at a time. After a restart the oldest row and the first right come first.</para>
-/// <para><b>ADR-036 A1.</b> Registered through <c>AddScheduledJob</c>, disabled, and behind <see cref="IpPctFilingDateCorrection.EnabledKey"/>, read at the start
-/// of a run. One heartbeat for each attempt. A list of rows that can't be read throws, so the attempt is recorded failed; a row that faults is counted, the
-/// others go on, and the run says so. Every step can be repeated.</para>
+/// <para><b>ADR-036 A1.</b> Registered through <c>AddScheduledJob</c>, disabled, and behind the two settings above. One heartbeat for each attempt. A list of rows
+/// that can't be read throws, so the attempt is recorded failed; a row that faults is counted, the others go on, and the run says so. Every step can be
+/// repeated.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecalculationJobHandler</c> and the sweeps of the rules engine start from the engine's own
 /// Tasks and rules. (2) Extension: none reads the IP module's change requests or copies a date between rights. (3) Cost of doing nothing: the change requests stay
 /// open, rights a request did not come to keep the earlier date, and the engine is not told about a changed right.</para>
@@ -113,7 +123,8 @@ public sealed class IpFactsChangedJob : IScheduledJob
     /// <summary>From this age on a new pass over an open row starts at most once in <see cref="RareInterval"/>.</summary>
     internal static readonly TimeSpan RareAfter = TimeSpan.FromHours(24);
 
-    /// <summary>The least time between the starts of two passes over a row older than <see cref="RareAfter"/>.</summary>
+    /// <summary>The least time between the starts of two passes over a row older than <see cref="RareAfter"/>, and over one of any age that only the setting of the copy
+    /// holds back (<see cref="IpFactsChange.WaitsForSetting"/>).</summary>
     internal static readonly TimeSpan RareInterval = TimeSpan.FromHours(24);
 
     /// <summary>The least time between the starts of two passes over a younger row when the engine did not answer for every right in the first.</summary>
@@ -172,7 +183,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
     /// <inheritdoc />
     public string Description =>
         "Copies a corrected filing date of a PCT application or a European patent to the rights that take it, and tells the rules engine about changed rights and their descendants. " +
-        "Runs only when Ip:PctFilingDateCorrection:Enabled is on.";
+        "Runs when Ip:PctFilingDateCorrection:Enabled or Rules:IpRenewals:Enabled is on; dates are copied only when the first is on.";
 
     /// <inheritdoc />
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
@@ -182,7 +193,10 @@ public sealed class IpFactsChangedJob : IScheduledJob
         var counts = new RunCounts();
         try
         {
-            if (!IpPctFilingDateCorrection.IsOn(_configuration))
+            // Read once: a setting that changes during the run counts from the next one on.
+            counts.PctSetting = IpPctFilingDateCorrection.IsOn(_configuration);
+            counts.RenewalsSetting = IpRenewalsOptions.IsOn(_configuration[IpRenewalsOptions.EnabledKey]);
+            if (!counts.PctSetting && !counts.RenewalsSetting)
             {
                 counts.Off = true;
                 return new JobRunResult(true, null, 0, _time.GetElapsedTime(started), Serialize(counts), Skipped: true);
@@ -197,7 +211,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
             counts.OlderThanAnHour = open.Count(r => now - r.CreatedOn >= OldAfter);
             counts.NotTrusted = open.Count(r => !r.Trusted);
 
-            var run = new Run(entities, scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>(),
+            var run = new Run(counts.PctSetting, entities, scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>(),
                 IpPctFilingDateCorrection.WithTypesOnce(ApplicationReads(entities)), counts, () => _time.GetElapsedTime(started) >= RunTimeLimit, listedOn);
             foreach (var row in open)
             {
@@ -240,10 +254,10 @@ public sealed class IpFactsChangedJob : IScheduledJob
         finally
         {
             _logger.LogInformation(Heartbeat,
-                "[IP-FACTS-CHANGED] heartbeat run={CorrelationId} off={Off} open={Open} olderThanAnHour={OlderThanAnHour} notTrusted={NotTrusted} refused={Refused} "
-                + "copied={Copied} otherDate={OtherDate} accepted={Accepted} closed={Closed} faulted={Faulted}",
-                context.CorrelationId, counts.Off, counts.Open, counts.OlderThanAnHour, counts.NotTrusted, counts.Refused, counts.Copied, counts.OtherDate,
-                counts.Accepted, counts.Closed, counts.Faulted);
+                "[IP-FACTS-CHANGED] heartbeat run={CorrelationId} off={Off} pctSetting={PctSetting} renewalsSetting={RenewalsSetting} open={Open} "
+                + "olderThanAnHour={OlderThanAnHour} notTrusted={NotTrusted} refused={Refused} copied={Copied} otherDate={OtherDate} accepted={Accepted} closed={Closed} faulted={Faulted}",
+                context.CorrelationId, counts.Off, counts.PctSetting, counts.RenewalsSetting, counts.Open, counts.OlderThanAnHour, counts.NotTrusted, counts.Refused,
+                counts.Copied, counts.OtherDate, counts.Accepted, counts.Closed, counts.Faulted);
         }
     }
 
@@ -276,7 +290,8 @@ public sealed class IpFactsChangedJob : IScheduledJob
         var rare = now.UtcDateTime >= rareFrom;
         var waits = change.Kinds.Contains(IpFactsChangeKind.FilingDate)
             && run.YoungestCorrection.TryGetValue(change.RightId, out var youngest) && youngest != row.Id;
-        bool CanClose(IpFactsPlace place) => place.StartedOn.UtcDateTime >= open.CreatedOn + LateAfter && place.NotAllCopied != true;
+        bool IsLate(IpFactsPlace place) => place.StartedOn.UtcDateTime >= open.CreatedOn + LateAfter;
+        bool CanClose(IpFactsPlace place) => IsLate(place) && place.NotAllCopied != true;
 
         var underWay = change.Place is { } at && !(rare && now - at.StartedOn >= RareInterval);
         if (underWay)
@@ -285,16 +300,21 @@ public sealed class IpFactsChangedJob : IScheduledJob
             if (!rare && !CanClose(change.Place!))
             {
                 var (step, notCopied) = await CopyAsync(row.Id, change, startsRarePass: false, run, ct).ConfigureAwait(false);
+                // Something else held an earlier copy of this pass back: then the setting is not the only thing that does.
+                var onlySetting = change.CopyWaitsForSetting;
                 change = change with { NotCopied = notCopied };
+                if (!onlySetting)
+                    change = change.WithoutSettingCode();
                 if (step != CopyStep.Done)
                     change = change with { Place = change.Place! with { NotAllCopied = true } };
             }
         }
         else
         {
-            if (now - change.LastPassOn < (rare ? RareInterval : UnansweredInterval) || (rare && waits))
+            var daily = rare || change.WaitsForSetting;
+            if (now - change.LastPassOn < (daily ? RareInterval : UnansweredInterval) || (rare && waits))
             {
-                if (!rare || waits)
+                if (!daily || waits)
                     await CopyAsync(row.Id, change, startsRarePass: false, run, ct).ConfigureAwait(false);
                 return;
             }
@@ -304,6 +324,8 @@ public sealed class IpFactsChangedJob : IScheduledJob
             if (step == CopyStep.LimitReached)
                 return; // The next run starts the pass again, with fewer rights left.
             change = change with { NotCopied = notCopied };
+            if (waits)
+                change = change.WithoutSettingCode();
             if (step == CopyStep.NotAll || waits)
                 change = change with { Place = change.Place! with { NotAllCopied = true } };
         }
@@ -320,9 +342,11 @@ public sealed class IpFactsChangedJob : IScheduledJob
         var unanswered = place.NotAllAnswered == true;
         if (!CanClose(place) || unanswered || waits)
         {
-            // Only a pass that started when the row was old already puts the next one a day away.
-            var later = unanswered || (rare && !waits && place.StartedOn.UtcDateTime >= rareFrom);
-            await KeepAsync(pass, pass.Change with { Place = null, LastPassOn = later ? place.StartedOn : null }, ProcessingJobStatus.Pending, run, ct)
+            // Only the setting holds the row back, or the pass started when the row was old already: the next one is a day away.
+            var onlySetting = IsLate(place) && !unanswered && !waits && pass.Change.CopyWaitsForSetting;
+            var later = unanswered || onlySetting || (rare && !waits && place.StartedOn.UtcDateTime >= rareFrom);
+            var kept = onlySetting ? pass.Change : pass.Change.WithoutSettingCode();
+            await KeepAsync(pass, kept with { Place = null, LastPassOn = later ? place.StartedOn : null }, ProcessingJobStatus.Pending, run, ct)
                 .ConfigureAwait(false);
             return;
         }
@@ -410,7 +434,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         return true;
     }
 
-    /// <summary>Stores what the row says now, on its version. False: somebody else changed the row, and this run leaves it.</summary>
+    /// <summary>Stores what the row says now, on its version. False: the row does not hold what this run wrote, and this run leaves it.</summary>
     private async Task<bool> KeepAsync(Pass pass, IpFactsChange change, ProcessingJobStatus status, Run run, CancellationToken ct)
     {
         if (pass.Lost)
@@ -420,7 +444,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
             return true;
         if (await IpProcessingJobStore.MoveOnAsync(run.Entities, ProcessingJobType.IpFactsChanged, pass.Row, content, status, ct).ConfigureAwait(false) is not { } now)
         {
-            _logger.LogWarning("[IP-FACTS-CHANGED] change {ChangeId} was changed meanwhile and is left as it is", pass.Row.Id);
+            _logger.LogWarning("[IP-FACTS-CHANGED] change {ChangeId} does not hold what this run wrote and is left for the next run", pass.Row.Id);
             pass.Lost = true;
             return false;
         }
@@ -484,6 +508,16 @@ public sealed class IpFactsChangedJob : IScheduledJob
         while (sources.Count > 0)
         {
             var takers = await TakersBelowAsync(sources, left, run, ct).ConfigureAwait(false);
+
+            // THE gate of the copy: without its setting nothing is written, to no right and to no Action. What is owed counts as left over.
+            if (!run.CopiesDates && takers.Count > 0)
+            {
+                _logger.LogInformation("[IP-FACTS-CHANGED] change {ChangeId}: {Count} right(s) wait for the date, first {RightIds} | Code: {Code}",
+                    rowId, takers.Count, string.Join(",", takers.Take(20).Select(t => t.Id)), IpPctFilingDateCorrection.SettingOffCode);
+                left.WaitForSetting(takers.Select(t => t.Id));
+                return left.Answer(CopyStep.NotAll);
+            }
+
             var given = new List<IpDateToCopy>();
 
             // From the right after the one that was tried last, so one that takes long does not hold back the same ones every time.
@@ -601,6 +635,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
     private sealed class LeftOver
     {
         private readonly List<IpRefusedRight> _rights = [];
+        private readonly List<IpRefusedRight> _waitForSetting = [];
 
         /// <summary>A right that others take the date from got it, or was changed, too short a time ago; the changed right itself included.</summary>
         public bool NotSettled { get; set; }
@@ -612,8 +647,16 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
         public void Add(Guid rightId, string code) => _rights.Add(new(rightId, code));
 
-        public (CopyStep Step, IReadOnlyList<IpRefusedRight>? NotCopied) Answer(CopyStep step) =>
-            (step, _rights.Count == 0 ? null : [.. _rights.Take(IpFactsChange.MaxNotCopied)]);
+        /// <summary>The rights that would get the date now if the setting of the copy were on.</summary>
+        public void WaitForSetting(IEnumerable<Guid> rights) =>
+            _waitForSetting.AddRange(rights.Select(id => new IpRefusedRight(id, IpPctFilingDateCorrection.SettingOffCode)));
+
+        /// <summary>The rights and why; those that wait for the setting only when nothing else is left over.</summary>
+        public (CopyStep Step, IReadOnlyList<IpRefusedRight>? NotCopied) Answer(CopyStep step)
+        {
+            var rights = Any ? _rights : _waitForSetting;
+            return (step, rights.Count == 0 ? null : [.. rights.Take(IpFactsChange.MaxNotCopied)]);
+        }
     }
 
     /// <summary>The next run's copy for this row starts after <paramref name="rightId"/>.</summary>
@@ -680,8 +723,12 @@ public sealed class IpFactsChangedJob : IScheduledJob
     private static string Serialize(RunCounts counts) => JsonSerializer.Serialize(counts, ResultJsonOptions);
 
     /// <summary>What one run shares between its rows.</summary>
-    private sealed class Run(IGenericEntityService entities, IIpRulesEngineGateway engine, IpRecordLookup read, RunCounts counts, Func<bool> timeIsUp, DateTime listedOn)
+    private sealed class Run(
+        bool copiesDates, IGenericEntityService entities, IIpRulesEngineGateway engine, IpRecordLookup read, RunCounts counts, Func<bool> timeIsUp, DateTime listedOn)
     {
+        /// <summary>Whether the setting of the copy (<see cref="IpPctFilingDateCorrection.EnabledKey"/>) was on when the run started.</summary>
+        public bool CopiesDates => copiesDates;
+
         public IGenericEntityService Entities => entities;
         public IIpRulesEngineGateway Engine => engine;
         public IpRecordLookup Read => read;
@@ -744,7 +791,15 @@ public sealed class IpFactsChangedJob : IScheduledJob
     /// <summary>The counts of one run (its heartbeat and its result).</summary>
     private sealed class RunCounts
     {
+        /// <summary>Neither setting is on: the run did nothing.</summary>
         public bool Off { get; set; }
+
+        /// <summary><see cref="IpPctFilingDateCorrection.EnabledKey"/> was on when the run started.</summary>
+        public bool PctSetting { get; set; }
+
+        /// <summary><see cref="IpRenewalsOptions.EnabledKey"/> was on when the run started.</summary>
+        public bool RenewalsSetting { get; set; }
+
         public int Open { get; set; }
         public int OlderThanAnHour { get; set; }
         public int NotTrusted { get; set; }

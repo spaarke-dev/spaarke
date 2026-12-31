@@ -88,12 +88,17 @@ internal sealed class IpWizardLinkWriter
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _ownership;
+    private readonly CoreAncestorAfterWriteRestamp _restamp;
     private readonly ILogger<IpWizardLinkWriter> _logger;
 
-    public IpWizardLinkWriter(IGenericEntityService entities, IRecordOwnershipResolver ownership, ILogger<IpWizardLinkWriter> logger)
+    /// <param name="restamp">#4948: the shared step after each create.</param>
+    public IpWizardLinkWriter(
+        IGenericEntityService entities, IRecordOwnershipResolver ownership, CoreAncestorAfterWriteRestamp restamp,
+        ILogger<IpWizardLinkWriter> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
+        _restamp = restamp ?? throw new ArgumentNullException(nameof(restamp));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -248,7 +253,6 @@ internal sealed class IpWizardLinkWriter
         try
         {
             await _entities.CreateAsync(row, ct).ConfigureAwait(false);
-            return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -269,6 +273,11 @@ internal sealed class IpWizardLinkWriter
                 IpWizardRunTokenProtector.RunReference(run.RunId), IdTakenCode);
             return IdTakenCode;
         }
+
+        // #4948: a row created directly runs the same after-create step: the link carries the family its from-right is in now, also when the
+        // right was moved after the run was read. Per link: two reads, and one write and one read more when the stamp differs.
+        await _restamp.RestampAfterCreateAsync(Table, id, row.Attributes.Keys.ToArray(), _logger, "[IP-WIZARD] run link").ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>
