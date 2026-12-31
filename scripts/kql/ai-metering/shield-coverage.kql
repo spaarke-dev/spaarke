@@ -7,7 +7,7 @@
 // Counter:  ai.safety.shield_evaluations (meter Sprk.Bff.Api.Ai, AiTelemetry.cs)
 //           outcome ∈ completed | blocked | failed_open_timeout | failed_open_error | failed_open_auth | failed_open_input
 //           (failed_open_auth = Content Safety refused the BFF identity / no token — not transient, task 230b;
-//           failed_open_input = the text itself could not be checked in full)
+//           failed_open_input = the text was not accepted)
 // Expected columns (part 1): timestamp (1h bin), evaluations, completed, blocked,
 //                            failedOpenTimeout, failedOpenError, failedOpenAuth, failedOpenInput, failOpenRate
 // Expected columns (part 2): tenantId, evaluations, failedOpen, failOpenRate

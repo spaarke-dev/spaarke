@@ -75,7 +75,7 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// <summary>
     /// Records a fail-open outcome (service unavailable — request allowed through with warning).
     /// </summary>
-    /// <param name="cause"><c>timeout</c>, <c>error</c>, <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text itself could not be checked in full)</param>
+    /// <param name="cause"><c>timeout</c>, <c>error</c>, <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text was not accepted)</param>
     /// <param name="latencyMs">Elapsed time before the failure was detected.</param>
     public void RecordFailOpen(string cause, double latencyMs)
     {

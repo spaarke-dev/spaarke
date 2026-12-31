@@ -16,7 +16,7 @@ namespace Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 /// <list type="number">
 ///   <item>Resets the shared per-turn <see cref="SafetyPerimeterSignal"/>.</item>
 ///   <item>Runs <see cref="IPromptShieldService.ScanAsync"/> over the user message (+ any turn-scoped
-///   citation excerpts). The service enforces its own 100 ms hard deadline and fails open internally
+///   citation excerpts). The service enforces its own time limits and fails open internally
 ///   — this middleware adds NO new timeout.</item>
 ///   <item>If an injection is DETECTED → HARD BLOCK: yields one coherent assistant message through the
 ///   normal token channel and <c>yield break</c>s, so the inner agent (LLM + tool loop) never runs.</item>

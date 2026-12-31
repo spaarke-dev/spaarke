@@ -7,6 +7,7 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// <remarks>
 /// Limits of the API (service limits, "Prompt Shields API"): 10,000 characters for the prompt, and separately at most five documents
 /// with 10,000 characters in total. The service counts UTF-16 units, as <see cref="string.Length"/> does.
+/// Not <c>ITextChunkingService</c>: that one cuts for search quality, this one for exact limits, and never inside a surrogate pair.
 /// </remarks>
 internal static class PromptShieldCallPlan
 {

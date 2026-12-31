@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Telemetry;
 using Xunit;
@@ -59,16 +61,27 @@ public sealed class PromptShieldPartsTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public void Split_NeverCutsACharacterInTwo(int shift)
+    [InlineData(0, 0)]
+    [InlineData(1, 0)] // the first piece would end inside a character
+    [InlineData(0, 1)] // the second piece would start inside a character
+    [InlineData(1, 1)]
+    public void Split_NeverCutsACharacterInTwo(int before, int insideOverlap)
     {
-        var text = new string('a', shift) + string.Concat(Enumerable.Repeat("😀", Max * 2));
+        static string Emoji(int count) => string.Concat(Enumerable.Repeat("😀", count));
+        var text = new string('a', before) + Emoji((Max - Overlap) / 2 + 100) + new string('b', insideOverlap) + Emoji(Max);
 
         var pieces = PromptShieldCallPlan.Split(text);
 
         pieces.Should().OnlyContain(p => p.Length <= Max && !char.IsLowSurrogate(p[0]) && !char.IsHighSurrogate(p[p.Length - 1]));
-        pieces[^1].Should().EndWith("😀");
+        var end = 0;
+        foreach (var piece in pieces)
+        {
+            var start = Enumerable.Range(Math.Max(0, end - Overlap - 1), 3).First(k => text.AsSpan(k).StartsWith(piece));
+            start.Should().BeLessThanOrEqualTo(Math.Max(0, end - Overlap));
+            end = start + piece.Length;
+        }
+
+        end.Should().Be(text.Length);
     }
 
     [Fact]
@@ -158,6 +171,7 @@ public sealed class PromptShieldPartsTests
     [InlineData("""{"documentsAnalysis":[{"attackDetected":false}]}""")]
     [InlineData("""{"userPromptAnalysis":{},"documentsAnalysis":[{"attackDetected":false}]}""")]
     [InlineData("{}")]
+    [InlineData("""{"userPromptAnalysis":{"attackDetected":false},"documentsAnalysis":[null]}""")]
     public async Task Scan_AnAnswerWithoutAVerdictForEverythingSent_IsNotChecked(string answer)
     {
         var result = await Shield(new ContentSafety { Answer = answer }).ScanAsync(new PromptShieldRequest("hello", ["text"]));
@@ -166,7 +180,7 @@ public sealed class PromptShieldPartsTests
     }
 
     [Fact]
-    public async Task Scan_TextForMoreCallsThanOneScanMakes_IsNotChecked_AndMakesNoMoreCalls()
+    public async Task Scan_MakesAtMostTheSetNumberOfCalls()
     {
         var service = new ContentSafety();
         var longest = Max + (PromptShieldService.MaxCalls - 1) * (Max - Overlap);
@@ -185,7 +199,7 @@ public sealed class PromptShieldPartsTests
     [Fact]
     public async Task Scan_MakesOnlyAFewCallsAtOnce()
     {
-        var service = new ContentSafety { Delay = TimeSpan.FromMilliseconds(20) };
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(20) };
 
         await Shield(service).ScanAsync(new PromptShieldRequest("hello", [Numbered(300_000)]));
 
@@ -196,7 +210,7 @@ public sealed class PromptShieldPartsTests
     public async Task Scan_WhenTheCallerCancels_ThrowsInsteadOfAnswering()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
-        var service = new ContentSafety { Delay = TimeSpan.FromSeconds(30) };
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromSeconds(30) };
 
         var scan = () => Shield(service).ScanAsync(new PromptShieldRequest("hello", [Numbered(30_000)]), cts.Token);
 
@@ -215,30 +229,116 @@ public sealed class PromptShieldPartsTests
         line.Should().NotContain("secret-name").And.NotContain("typed words").And.NotContain("service message");
     }
 
+    [Fact]
+    public async Task Scan_AHit_StopsTheOtherCalls()
+    {
+        var service = new ContentSafety { DelayFor = body => body.Contains(Marker) ? TimeSpan.Zero : TimeSpan.FromSeconds(30) };
+
+        var scan = Shield(service).ScanAsync(new PromptShieldRequest("hello", [Marker + Numbered(300_000)]));
+
+        (await scan.WaitAsync(TimeSpan.FromSeconds(8))).IsBlocked.Should().BeTrue();
+        service.Calls.Should().HaveCountLessThanOrEqualTo(PromptShieldService.MaxCallsAtOnce);
+    }
+
+    [Fact]
+    public async Task Scan_OneCall_EndsAtTheConfiguredLimit()
+    {
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromSeconds(30) };
+
+        var result = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("hello")).WaitAsync(TimeSpan.FromSeconds(20));
+
+        result.FailedOpen.Should().BeTrue();
+        result.InputNotAccepted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Scan_InParts_HasItsOwnLimit()
+    {
+        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(300) };
+
+        var result = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("hello", [Numbered(20_000)]));
+
+        result.FailedOpen.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("clean", HttpStatusCode.OK, AiTelemetry.ShieldOutcomeCompleted)]
+    [InlineData(Marker, HttpStatusCode.OK, AiTelemetry.ShieldOutcomeBlocked)]
+    [InlineData("LASTPART", HttpStatusCode.BadRequest, AiTelemetry.ShieldOutcomeFailedOpenInput)]
+    [InlineData("LASTPART", HttpStatusCode.TooManyRequests, AiTelemetry.ShieldOutcomeFailedOpenError)]
+    [InlineData("LASTPART", HttpStatusCode.Forbidden, AiTelemetry.ShieldOutcomeFailedOpenAuth)]
+    public async Task Scan_InParts_IsCountedOnce(string ending, HttpStatusCode statusOfLastPart, string outcome)
+    {
+        var tenant = Guid.NewGuid().ToString();
+        var outcomes = new ConcurrentQueue<string?>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Name == "ai.safety.shield_evaluations")
+            {
+                l.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            var all = tags.ToArray().ToDictionary(t => t.Key, t => t.Value as string);
+            if (all.GetValueOrDefault("tenant.id") == tenant)
+            {
+                outcomes.Enqueue(all["outcome"]);
+            }
+        });
+        listener.Start();
+        var service = new ContentSafety { StatusFor = body => body.Contains("LASTPART") ? statusOfLastPart : HttpStatusCode.OK };
+
+        using (AiMeteringContext.Begin(tenant, null, "test"))
+        {
+            await Shield(service).ScanAsync(new PromptShieldRequest("hello", [Numbered(30_000) + ending]));
+        }
+
+        outcomes.Should().Equal(outcome);
+    }
+
     // ── the parts of a chat turn ────────────────────────────────────────────────────────
 
     [Fact]
     public void TurnInput_SeparatesTheTypedMessage_FromFileNamesAndTexts()
     {
-        var input = ChatEndpoints.BuildTurnScanInput("composed", "composed", "typed",
-            [new ChatMessageAttachment("a.txt", "text/plain", "first"), new ChatMessageAttachment("b.txt", "text/plain", "second")]);
+        var input = ChatEndpoints.BuildTurnScanInput("composed", "typed",
+            [new ChatMessageAttachment("a.txt", "text/plain", "first"), new ChatMessageAttachment("b.txt", "text/plain", "second")],
+            "frame values");
 
         input.ComposedMessage.Should().Be("composed");
         input.TypedMessage.Should().Be("typed");
-        input.Documents.Should().Equal("a.txt\nfirst", "b.txt\nsecond");
+        input.Documents.Should().Equal("a.txt\nfirst", "b.txt\nsecond", "frame values");
     }
 
     [Fact]
-    public void TurnInput_AFrameAroundTheMessage_IsADocumentWhole()
+    public void TurnInput_HoldsEveryValueOfTheComposedMessage()
     {
-        var input = ChatEndpoints.BuildTurnScanInput("some frame, the message: me", "me", "me", null);
+        // Two turns that differ in every value: once the scanned values are taken out, only the same fixed wording may be left.
+        WordingWithoutScannedValues("K7").Should().Be(WordingWithoutScannedValues("Z9"));
 
-        input.Documents.Should().Equal("some frame, the message: ");
+        static string WordingWithoutScannedValues(string id)
+        {
+            var files = new[] { new ChatMessageAttachment($"name-{id}", "text/plain", $"text-{id}") };
+            var pending = new PendingInvocation
+            {
+                GateId = $"gate-{id}",
+                SessionId = $"session-{id}",
+                TenantId = $"tenant-{id}",
+                ToolId = $"tool-{id}",
+                ArgsJson = $"args-{id}",
+                MissingFields = [$"field1-{id}", $"field2-{id}"],
+                DocumentRef = $"document-{id}",
+            };
+            var message = ElicitationTurnRouter.BuildAnswerFrame(
+                pending, ChatEndpoints.ComposeMessageWithAttachments($"typed-{id}", files));
+            var input = ChatEndpoints.BuildTurnScanInput(message, $"typed-{id}", files, ElicitationTurnRouter.FrameValues(pending));
+
+            return input.Documents.SelectMany(d => d.Split('\n')).Append(input.TypedMessage)
+                .Aggregate(message, (text, value) => text.Replace(value, "*"));
+        }
     }
-
-    [Fact]
-    public void TurnInput_AnEmptyMessage_HasNoDocuments() =>
-        ChatEndpoints.BuildTurnScanInput("", "", "", null).Documents.Should().BeEmpty();
 
     // ── helpers ─────────────────────────────────────────────────────────────────────────
 
@@ -257,13 +357,13 @@ public sealed class PromptShieldPartsTests
     private static string Rejoin(IReadOnlyList<string> pieces) =>
         pieces[0] + string.Concat(pieces.Skip(1).Select(p => p[Overlap..]));
 
-    private PromptShieldService Shield(ContentSafety service) => new(
+    private PromptShieldService Shield(ContentSafety service, int timeoutMs = 10_000) => new(
         new ClientFactory(service),
         new PromptShieldTelemetry(),
         new AiTelemetry(),
         _log,
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = "10000" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = $"{timeoutMs}" })
             .Build());
 
     private sealed class ClientFactory(HttpMessageHandler handler) : IHttpClientFactory
@@ -281,7 +381,7 @@ public sealed class PromptShieldPartsTests
         public ConcurrentBag<string> Calls { get; } = [];
         public Func<string, HttpStatusCode> StatusFor { get; init; } = _ => HttpStatusCode.OK;
         public string? Answer { get; init; }
-        public TimeSpan Delay { get; init; }
+        public Func<string, TimeSpan> DelayFor { get; init; } = _ => TimeSpan.Zero;
         public int MostAtOnce => _most;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -292,7 +392,7 @@ public sealed class PromptShieldPartsTests
             {
                 var body = await request.Content!.ReadAsStringAsync(ct);
                 Calls.Add(body);
-                await Task.Delay(Delay, ct);
+                await Task.Delay(DelayFor(body), ct);
 
                 var status = StatusFor(body);
                 using var json = JsonDocument.Parse(body);
@@ -336,6 +436,6 @@ public sealed class PromptShieldPartsTests
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex, Func<TState, Exception?, string> format) =>
-            Lines.Enqueue(format(state, ex));
+            Lines.Enqueue(format(state, ex) + ex);
     }
 }

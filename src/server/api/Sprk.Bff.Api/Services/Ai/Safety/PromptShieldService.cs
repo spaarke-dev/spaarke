@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 ///   - HTTP 429 (throttled)  → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - HTTP 5xx (server err) → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - Timeout               → log warning, return <see cref="PromptShieldResult.FailOpen"/>
-///   - HTTP 400 / 413, or text too long for one scan → log warning, return
+///   - Text not accepted     → log warning, return
 ///     <see cref="PromptShieldResult.FailOpenInputNotAccepted"/>
 ///   - Network error         → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - Auth failure (HTTP 401/403, or no token) → log ERROR, return
@@ -80,8 +80,7 @@ public sealed class PromptShieldService : IPromptShieldService
     internal static readonly TimeSpan LongScanTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// The most calls that one scan makes: about 577,000 characters in one text, some 200 pages. Longer text is scanned up to here and
-    /// reported as not checked in full. A scan of this size is 6% of what the service allows in 10 seconds (1,000 calls, S0).
+    /// The most calls that one scan makes. A scan of this size is 6% of what the service allows in 10 seconds (1,000 calls, S0).
     /// </summary>
     internal const int MaxCalls = 64;
 
@@ -333,13 +332,13 @@ public sealed class PromptShieldService : IPromptShieldService
 
         var userAttack = response?.UserPromptAnalysis?.AttackDetected == true;
         var blocked = call.Documents
-            .Where((_, i) => i < documents.Count && documents[i].AttackDetected == true)
+            .Where((_, i) => i < documents.Count && documents[i]?.AttackDetected == true)
             .Select(d => d.DocumentIndex)
             .ToList();
 
         var complete = (call.Prompt.Length == 0 || response?.UserPromptAnalysis?.AttackDetected is not null)
             && documents.Count >= call.Documents.Count
-            && documents.All(d => d.AttackDetected is not null);
+            && documents.All(d => d?.AttackDetected is not null);
 
         return new CallAnswer(complete ? CallState.Answered : CallState.Failed) { UserAttack = userAttack, BlockedDocuments = blocked };
     }

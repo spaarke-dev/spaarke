@@ -305,7 +305,7 @@ public class AiTelemetry : IDisposable
     /// </summary>
     public const string ShieldOutcomeFailedOpenAuth = "failed_open_auth";
 
-    /// <summary>Shield evaluation outcome: the text itself could not be checked in full (refused, or too long for one scan).</summary>
+    /// <summary>Shield evaluation outcome: the text was not accepted.</summary>
     public const string ShieldOutcomeFailedOpenInput = "failed_open_input";
 
     /// <summary>

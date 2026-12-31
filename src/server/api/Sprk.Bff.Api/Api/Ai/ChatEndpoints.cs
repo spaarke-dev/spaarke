@@ -829,7 +829,8 @@ public static class ChatEndpoints
                 // R3 task 011 (FR-04): the {id,type,label} active-item handle → the ONE active-item
                 // slot in the block (ADR-015 id-not-content — no content ever).
                 activeItem: activeItem,
-                turnScanInput: BuildTurnScanInput(effectiveTurnMessage, effectiveMessage, request.Message, request.Attachments),
+                turnScanInput: BuildTurnScanInput(
+                    effectiveTurnMessage, request.Message, request.Attachments, elicitationTurn?.FrameValues),
                 cancellationToken: cancellationToken);
 
             // Convert session history to AI framework messages for context
@@ -2895,7 +2896,7 @@ public static class ChatEndpoints
     /// receives (the utterance parsed as answers to the pending invocation) + the
     /// pending gate id (identifiers only).
     /// </summary>
-    private sealed record ElicitationTurnState(string FramedMessage, string GateId);
+    private sealed record ElicitationTurnState(string FramedMessage, string FrameValues, string GateId);
 
     /// <summary>
     /// FR-P2-03 mid-elicitation deterministic routing (walkthrough steps 10-12):
@@ -2976,6 +2977,7 @@ public static class ChatEndpoints
         SessionContentRestore.UseSources(httpContext, [invocation.DocumentRef ?? SessionLedger.NoDocument]);
         return new ElicitationTurnState(
             ElicitationTurnRouter.BuildAnswerFrame(invocation, effectiveMessage),
+            ElicitationTurnRouter.FrameValues(invocation),
             pending.GateId);
     }
 
@@ -3487,8 +3489,9 @@ public static class ChatEndpoints
     /// CRITICAL: this is the ONLY place where attachment text reaches the agent. There is no
     /// separate extraction or summarization LLM call — the single existing <c>agent.SendMessageAsync</c>
     /// receives one message that contains everything. This preserves D-01.
+    /// A new value in this text belongs in <see cref="BuildTurnScanInput"/> too.
     /// </remarks>
-    private static string ComposeMessageWithAttachments(
+    internal static string ComposeMessageWithAttachments(
         string message,
         IReadOnlyList<ChatMessageAttachment>? attachments)
     {
@@ -3519,22 +3522,18 @@ public static class ChatEndpoints
 
     /// <summary>
     /// The parts of the message that the agent gets, for the prompt check: the typed message, and as documents each attached file
-    /// (with its name) and the elicitation frame, which carries earlier tool arguments.
+    /// (with its name) and the values of the elicitation frame, which hold earlier tool arguments.
     /// </summary>
     internal static ChatTurnScanInput BuildTurnScanInput(
         string turnMessage,
-        string messageWithAttachments,
         string typedMessage,
-        IReadOnlyList<ChatMessageAttachment>? attachments)
+        IReadOnlyList<ChatMessageAttachment>? attachments,
+        string? elicitationFrameValues)
     {
         var documents = (attachments ?? []).Select(a => $"{a.Filename}\n{a.TextContent}").ToList();
-
-        var frame = turnMessage.EndsWith(messageWithAttachments, StringComparison.Ordinal)
-            ? turnMessage[..^messageWithAttachments.Length]
-            : turnMessage;
-        if (frame.Length > 0)
+        if (elicitationFrameValues is not null)
         {
-            documents.Add(frame);
+            documents.Add(elicitationFrameValues);
         }
 
         return new ChatTurnScanInput(turnMessage, typedMessage, documents);
