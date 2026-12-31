@@ -34,7 +34,7 @@ internal static class IpFactReadList
         [IpFactRows.OwnershipTable] = IpFactRows.OwnershipColumns,
         [IpRenewalRowIdCheck.Table] = [.. IpRenewalHistorySource.Columns.Union(IpFactRows.RenewalColumns)],
         [IpReinstatementRecord.Table] = [.. IpReinstatementRecord.Columns, CreatedOnColumn],
-        [IpWizardRunColumns.Table] = [IpWizardRunColumns.RunIdColumn, IpWizardRunColumns.FamilyColumn, IpWizardRunColumns.StatusColumn],
+        [IpWizardRunRows.Table] = IpWizardRunRows.Columns,
         [RecordCreatorPersonColumn.TargetEntity] = [ApplicationUserRow.ApplicationIdAttribute],
         [IpSecureTeam.UnitTable] = IpSecureTeam.UnitColumns,
         [IpSecureTeam.TeamTable] = IpSecureTeam.TeamColumns,

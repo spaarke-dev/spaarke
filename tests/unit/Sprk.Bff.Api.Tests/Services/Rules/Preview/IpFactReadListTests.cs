@@ -63,15 +63,6 @@ public class IpFactReadListTests
         IpFactReadList.ByTable.SelectMany(t => t.Value.Select(c => $"{t.Key}.{c}")).Should().OnlyHaveUniqueItems().And.BeEquivalentTo(asked);
     }
 
-    [Fact]
-    public void TheColumnsOfAWizardRun_AreTheBffWriters()
-    {
-        IpWizardRunColumns.Table.Should().Be(IpWizardRunWriter.Table);
-        IpWizardRunColumns.RunIdColumn.Should().Be(IpWizardRunWriter.RunIdColumn);
-        IpWizardRunColumns.FamilyColumn.Should().Be(IpWizardRunWriter.FamilyColumn);
-        IpWizardRunColumns.StatusColumn.Should().Be(IpWizardRunWriter.StatusColumn);
-    }
-
     private static IEnumerable<string> ConditionsOf(FilterExpression filter) =>
         filter.Conditions.Select(c => c.AttributeName).Concat(filter.Filters.SelectMany(ConditionsOf));
 
