@@ -76,6 +76,13 @@
   and that a missing column is not redelivered. Six tests named in the message.
   They accepted it all. Added 2026-12-31: a history event (`sprk_event.sprk_source` = Migration) never counts, as subject or in `exists`; our points: null-safe term, on
   `sprk_event` only, not in `unjudged`, an open Signal on one closes Baselined; a batch without its person = hidden batch (Signal stays open), logged once per batch per run.
+  - **041 part C, split 2026-12-31:** PR C1 = evaluator, planner, reads; PR C2 = SignalBaseline (used by 045, 046). Our answers, check in review:
+    C1: Decided keeps a Signal with a person's record even when later Baselined (DecidedFetch drops the whole Baselined filter);
+    `SystemClosedSince` gets Baselined in the first branch only, never `clearedSince`; preview "suppressed" for Baselined is a stated limit;
+    label "Closed - before monitoring" proposed, **the owner chooses the word**. C2: all witness lines in a separate field, not Evidence;
+    codes compared through the mapping's `matchColumn` (`sprk_projecttype_ref` has no code column), an undeterminable column fails the pass;
+    `BaselineRecordAsync` exempts one id from the flag term and from the flagged-close step, plans only its own subjects, repeat = no change.
+    `sprk_resolutiontype` has no 100000005 on dev: schema first (owner's go, in their session), then BFF, then the worklist configuration.
 - **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
