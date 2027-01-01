@@ -89,7 +89,7 @@ internal static class EngineTaskRow
     {
         ArgumentNullException.ThrowIfNull(row);
         return int.TryParse(row.RuleVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version)
-            ? CreatingVersionOf(row.IntentKey, actionId, row.RuleKey, version, row.MemberKey, kind)
+            ? EngineRowVersion.CreatingVersionOf(row.IntentKey, actionId, row.RuleKey, version, row.MemberKey, kind)
             : null;
     }
 
@@ -100,36 +100,7 @@ internal static class EngineTaskRow
     /// recalculation callers never pass one); <c>EngineTaskOrigin</c> refuses it before asking.
     /// </summary>
     internal static int? CreatingVersionOf(string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey) =>
-        CreatingVersionOf(intentKey, actionId, ruleKey, version, memberKey, Spaarke.Rules.Plans.IntentKind.CreateTask);
-
-    private static int? CreatingVersionOf(
-        string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey, Spaarke.Rules.Plans.IntentKind kind)
-    {
-        if (string.IsNullOrWhiteSpace(intentKey) || string.IsNullOrWhiteSpace(ruleKey) || string.IsNullOrWhiteSpace(memberKey)
-            || version < 1 || version > MaxRuleVersion)
-        {
-            return null;
-        }
-
-        try
-        {
-            var action = actionId.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
-            for (var v = version; v >= 1; v--)
-            {
-                if (string.Equals(intentKey,
-                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, kind, memberKey), StringComparison.Ordinal))
-                {
-                    return v;
-                }
-            }
-
-            return null;
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
+        EngineRowVersion.CreatingVersionOf(intentKey, actionId, ruleKey, version, memberKey, Spaarke.Rules.Plans.IntentKind.CreateTask);
 
     /// <summary>
     /// Task 405c (uac-r2 ruling): whether <paramref name="row"/> is a renewal period's do-not-pay record Task, whatever its status says now. It is
@@ -148,5 +119,5 @@ internal static class EngineTaskRow
     }
 
     /// <summary>The highest stamped rule version <see cref="CreatingVersionOf(string, Guid, string, int, string)"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
-    internal const int MaxRuleVersion = 1000;
+    internal const int MaxRuleVersion = EngineRowVersion.MaxRuleVersion;
 }
