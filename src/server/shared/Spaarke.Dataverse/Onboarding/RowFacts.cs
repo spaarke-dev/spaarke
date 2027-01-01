@@ -59,24 +59,30 @@ public sealed record RowFacts(
 
     /// <summary>
     /// Builds the facts of a row from its values: the one conversion for validation, the bulk writer and the baseline pass. A choice is its
-    /// number, a lookup its id, a text is trimmed (a blank one is missing), a date is the day of the value as it is stored. The row counts as
-    /// not flagged Don't Monitor.
+    /// number, a text is trimmed (a blank one is missing), a date is the day of the value as it is stored. A lookup that the policy's
+    /// <c>codeColumns</c> names is the trimmed text of the row it points to, active or not; any other lookup is its id. The row counts as not
+    /// flagged Don't Monitor.
     /// </summary>
+    /// <param name="policy">The policy the facts are for; its <see cref="ImportTriggerPolicy.Columns"/> check them as in <see cref="Create"/>.</param>
     /// <param name="table">The table's logical name.</param>
-    /// <param name="catalog">As <see cref="Create"/>.</param>
     /// <param name="columns">The columns to read, with their kinds.</param>
     /// <param name="valueOf">The row's value of a column: an SDK value or a text; null when it has none.</param>
-    /// <param name="unreadable">The caller's exception for a column whose value has a type that is no fact (a lookup without an id included).</param>
+    /// <param name="texts">The texts the caller read for the lookups of <c>codeColumns</c>.</param>
+    /// <param name="unreadable">The caller's exception for a column whose value is no fact: a type that has none, a lookup without an id, or a
+    /// lookup of <c>codeColumns</c> whose row has no text.</param>
     /// <exception cref="TriggerPolicyException">As <see cref="Create"/>.</exception>
     public static RowFacts FromValues(
+        ImportTriggerPolicy policy,
         string table,
-        ITriggerPolicyColumnCatalog catalog,
         IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns,
         Func<string, object?> valueOf,
+        ReferenceTexts texts,
         Func<string, Exception> unreadable)
     {
+        ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(columns);
         ArgumentNullException.ThrowIfNull(valueOf);
+        ArgumentNullException.ThrowIfNull(texts);
         ArgumentNullException.ThrowIfNull(unreadable);
 
         string? status = null;
@@ -104,9 +110,18 @@ public sealed record RowFacts(
             }
         }
 
-        return Create(table, catalog, status, codes, dates, dontMonitor: false);
+        return Create(table, policy.Columns, status, codes, dates, dontMonitor: false);
 
-        string? CodeOf(object? value, string column) => value switch
+        string? CodeOf(object? value, string column) => policy.CodeColumnOf(table, column) is { } source
+            ? value switch
+            {
+                null => null,
+                EntityReference reference => texts.Of(source, reference.Id) ?? throw unreadable(column),
+                _ => throw unreadable(column),
+            }
+            : OwnCodeOf(value, column);
+
+        string? OwnCodeOf(object? value, string column) => value switch
         {
             null => null,
             string text => text.Trim() is { Length: > 0 } code ? code : null,

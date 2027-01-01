@@ -3,9 +3,11 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Domain.Dataverse;
 using Xunit;
 using Ownership = Sprk.Bff.Api.Services.Dataverse;
 
@@ -957,8 +959,8 @@ public partial class SignalReevaluationJobTests
         (result.Baselined, result.WillRaise).Should().Be(live ? (0, 1) : (1, 0));
     }
 
-    /// <summary>A lookup is compared by its id, as the import compares it. A rule that tests a column the metadata calls a lookup is still
-    /// refused before any row is read (the next test).</summary>
+    /// <summary>A lookup that the policy's codeColumns does not name is its id, as in the import. A rule that tests a column the metadata calls a
+    /// lookup is then refused before any row is read (the next test).</summary>
     [Theory]
     [InlineData("0c000000-0000-0000-0000-00000000000a", true)]
     [InlineData("0c000000-0000-0000-0000-00000000000b", false)]
@@ -979,7 +981,7 @@ public partial class SignalReevaluationJobTests
     [InlineData(LiveTypes, null)]      // the metadata does not say
     [InlineData(LiveTypes, "missing")] // nor does it know the column
     [InlineData(StampedTypes, "Lookup")]
-    public async Task Baseline_APolicyWithARuleThatTestsACodeOnALookup_IsRefused(string rules, string? type)
+    public async Task Baseline_ARuleThatTestsACodeOnALookupWithoutItsCodeColumn_IsRefused(string rules, string? type)
     {
         var (h, batch, policy) = WithTypedMatter(rules, type);
         SubjectOf(h, MatterId).Attributes.Remove("sprk_mattertype"); // no row says that it is one
@@ -1019,6 +1021,186 @@ public partial class SignalReevaluationJobTests
 
         (result.Outcome, result.Reason, result.PolicyCode).Should().Be((SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed, PolicyCode));
         ShouldHaveWrittenNothing(h);
+    }
+
+    public static TheoryData<string> LookupCases => new(ReferenceCodeCase.All.Keys);
+
+    /// <summary>The cases that validation and the bulk writer judge too.</summary>
+    [Theory]
+    [MemberData(nameof(LookupCases))]
+    public async Task Baseline_ACodeOnALookup_IsJudgedByTheTextOfItsRow(string name)
+    {
+        var lookup = ReferenceCodeCase.All[name];
+        var (types, id) = lookup.Arrange();
+        var (h, batch, policy) = WithLookupMatter(lookup.PolicyOf("liveWhen"), types, id);
+
+        var result = await BatchPassAsync(h, policy, batch);
+
+        if (lookup.Holds is { } holds)
+        {
+            (result.Outcome, result.Baselined, result.WillRaise).Should().Be((SignalBaselineOutcome.Completed, holds ? 0 : 1, holds ? 1 : 0));
+            return;
+        }
+
+        (result.Outcome, result.Reason, result.PolicyCode).Should().Be((SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed, PolicyCode));
+        ShouldHaveWrittenNothing(h);
+    }
+
+    [Theory]
+    [InlineData("no lookup")]
+    [InlineData("a lookup to another table")]
+    [InlineData("a customer")]
+    [InlineData("the match column is a choice")]
+    [InlineData("the match column is missing")]
+    [InlineData("the table has no state")]
+    public async Task Baseline_ACodeColumnThatIsNotWhatThePolicySays_IsRefused(string what)
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy("liveWhen", "in"));
+        var (columns, types) = (h.Sysadmin.Guard.Columns, h.Sysadmin.Guard.Types!.Columns);
+        const string Match = ReferenceTable.MatchColumn;
+        switch (what)
+        {
+            case "no lookup": columns[TypeLookup] = new(TypeLookup.Column, "Picklist", true, false, null); break;
+            case "a lookup to another table": columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column, "sprk_practicearea_ref"); break;
+            case "a customer": columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column) with { AttributeType = "Customer" }; break;
+            case "the match column is a choice": types[Match] = types[Match] with { AttributeType = "Picklist" }; break;
+            case "the match column is missing": types.Remove(Match); break;
+            default: types.Remove("statecode"); break;
+        }
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.CodeColumnMismatch);
+    }
+
+    [Theory]
+    [InlineData("no row", "liveWhen")]
+    [InlineData("an inactive row", "liveWhen")]
+    [InlineData("an inactive row", "dontMonitorWhen")]
+    [InlineData("two rows", "liveWhen")]
+    [InlineData("two rows in other letters", "liveWhen")]
+    [InlineData("other letters", "liveWhen")]
+    public async Task Baseline_ACodeThatIsNotExactlyOneActiveRow_IsRefused(string what, string rules)
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy(rules, "in"));
+        var types = h.Sysadmin.Guard.Types!;
+        switch (what)
+        {
+            case "no row": types.Change("Patent", "Another"); break;
+            case "an inactive row": types.Change("Patent", "Patent", active: false); break;
+            case "two rows": types.Add("Patent"); break;
+            case "two rows in other letters": types.Add("PATENT"); break;
+            default: types.Change("Patent", "PATENT"); break;
+        }
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.CodeNotResolved);
+    }
+
+    /// <summary>Every call asks again: the row may have changed since the call before.</summary>
+    [Fact]
+    public async Task Baseline_ACodeWhoseRowIsSwitchedOffBetweenTwoCalls_IsRefusedInTheSecond()
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy("liveWhen", "in"));
+        h.Sysadmin.AddPolicy("A-FIRST", SignalWriter.LaneDecide, true, PathBBody, PathBTemplate);
+        (await BatchPassAsync(h, policy, batch)).Outcome.Should().Be(SignalBaselineOutcome.Completed);
+        h.Sysadmin.Guard.Types!.Change("Patent", "Patent", active: false);
+
+        (await BatchPassAsync(h, policy, batch, cursor: PolicyCode)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Refused, SignalBaseline.CodeNotResolved));
+    }
+
+    /// <summary>A field-secured column that this connection may not read looks empty, so what a live rule tests is proven first: its code, its
+    /// status, its date, and the match column of a reference table.</summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_mattertype", null)]
+    [InlineData("sprk_matter", "sprk_matterstatus", null)]
+    [InlineData("sprk_matter", "sprk_opendate", null)]
+    [InlineData("sprk_matter", "sprk_opendate", "not stated")]
+    [InlineData("sprk_matter", "sprk_opendate", "missing")]
+    [InlineData("sprk_mattertype_ref", "sprk_code", null)]
+    public async Task Baseline_ASecuredColumnOfALiveRule_NeedsItsProof(string table, string column, string? metadata)
+    {
+        var (h, batch, policy) = WithLookupMatter(EveryKind);
+        var guard = h.Sysadmin.Guard;
+        if (table == ReferenceTable.Name)
+        {
+            guard.Types!.Columns[column] = guard.Types.Columns[column] with { IsSecured = true };
+        }
+        else if (metadata == "missing")
+        {
+            guard.ColumnTypes.Remove((table, column));
+        }
+        else
+        {
+            var known = guard.Columns.GetValueOrDefault((table, column)) ?? new(column, guard.ColumnTypes[(table, column)], true, false, null);
+            guard.Columns[(table, column)] = known with { IsSecured = metadata is null ? true : null };
+        }
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.PolicyColumnNotProven);
+        guard.AdministratorReads.Should().Be(0);
+
+        guard.Granted.Add((table == "sprk_matter" ? "sprk_communication" : "sprk_matter", column));
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.PolicyColumnNotProven); // a grant on a column of that name elsewhere
+
+        guard.Granted.Add((table, column));
+        (await BatchPassAsync(h, policy, batch)).Outcome.Should().Be(SignalBaselineOutcome.Completed);
+    }
+
+    [Fact]
+    public async Task Baseline_AProofThatCannotBeRead_IsRefused()
+    {
+        var (h, batch, policy) = WithLookupMatter(EveryKind);
+        h.Sysadmin.Guard.Columns[("sprk_matter", "sprk_opendate")] = new("sprk_opendate", "DateTime", true, true, null);
+        h.Sysadmin.Guard.PermissionFault = new TimeoutException("Dataverse timed out.");
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.PolicyColumnNotProven);
+    }
+
+    /// <summary>The pass reads what a live rule tests, so a secured column of another rule needs no proof.</summary>
+    [Fact]
+    public async Task Baseline_ASecuredColumnThatOnlyAStampRuleTests_NeedsNoProof()
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy("dontMonitorWhen", "in"));
+        h.Sysadmin.Guard.Columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column) with { IsSecured = true };
+
+        (await BatchPassAsync(h, policy, batch)).Outcome.Should().Be(SignalBaselineOutcome.Completed);
+    }
+
+    private static readonly (string Table, string Column) TypeLookup = (ReferenceCodeCase.Table, ReferenceCodeCase.Column);
+
+    private static readonly ImportTriggerPolicy EveryKind = ImportTriggerPolicy.Parse(
+        """
+        {"schemaVersion":1,"default":"baseline",
+         "codeColumns":{"sprk_matter":{"sprk_mattertype":{"column":"sprk_code","table":"sprk_mattertype_ref"}}},
+         "columns":{"sprk_matter":{"sprk_matterstatus":"status","sprk_mattertype":"code","sprk_opendate":"date"}},
+         "tables":{"sprk_matter":{"liveWhen":[{"name":"r","when":[{"statusIn":["1"]},{"code":"sprk_mattertype","in":["Patent"]},{"date":"sprk_opendate","onOrAfter":"2026-01-01"}]}]}}}
+        """);
+
+    private static async Task IsRefusedAsync(Harness h, ImportTriggerPolicy policy, Guid batch, string reason)
+    {
+        var evaluated = h.Sysadmin.Fetches.Count;
+
+        (await BatchPassAsync(h, policy, batch)).Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Refused, reason));
+
+        ShouldHaveWrittenNothing(h);
+        h.Sysadmin.Fetches.Should().HaveCount(evaluated, "nothing is evaluated");
+        h.Sysadmin.FactReads.Should().BeEmpty();
+    }
+
+    /// <summary>A matter of the batch whose type is a lookup; without <paramref name="types"/> it is an active row, Patent.</summary>
+    private static (Harness H, Guid Batch, ImportTriggerPolicy Policy) WithLookupMatter(ImportTriggerPolicy policy, ReferenceTable? types = null, Guid? type = null)
+    {
+        if (types is null)
+        {
+            types = new ReferenceTable();
+            type = types.Add("Patent");
+        }
+
+        var h = new Harness().WithThresholdPolicy().WithMatterUtilization(MatterId, 95m, "MAT-1");
+        h.Sysadmin.Guard.Types = types;
+        h.Sysadmin.Guard.Columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column);
+        var batch = BaseliningBatch(h, policy);
+        InBatch(SubjectOf(h, MatterId), batch, live: true);
+        if (type is { } id) SubjectOf(h, MatterId)[TypeLookup.Column] = new EntityReference(ReferenceTable.Name, id);
+        return (h, batch, policy);
     }
 
     /// <summary>A batch whose policy has the rules given for matters, and whose matter type column has the type given.</summary>
