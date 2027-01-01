@@ -90,7 +90,7 @@ In the BFF (`bff-extensions.md`): the record's rights are asked with the caller'
 
 | Code | Status | When |
 |---|---|---|
-| (none) | 200 | Done, or done before. `changed` says whether this call changed the flag; null when that cannot be told |
+| (none) | 200 | Done, or done before. `changed` says whether this call changed the flag; null when that cannot be told. `baselined` and `pastDue` have a number only when this call cleared the flag itself |
 | `MONITORING_RECORD_NOT_FOUND` | 404 | No such record, no Read, a table without the flag: one answer |
 | `MONITORING_RECORD_WRITE_REQUIRED`, `MONITORING_ADMIN_REQUIRED` | 403 | Read but no Write; no member |
 | `MONITORING_INVALID_REQUEST` | 400 | The body |
@@ -98,8 +98,8 @@ In the BFF (`bff-extensions.md`): the record's rights are asked with the caller'
 | `MONITORING_BASELINE_FAILED` | 503 | Any other answer of the pass but Completed, a fault, the 90 seconds |
 | `MONITORING_CONFIRMATION_REQUIRED` | 409 | With `confirm` (`willRaise`, `refused`, `passedOver`, `passedOverOthers`) and `pastDue` |
 | `MONITORING_REQUEST_ID_USED` | 409 | The `requestId` is recorded with another value, reason or person |
-| `MONITORING_RECORD_CHANGED` | 409 | The row version changed twice |
-| `MONITORING_DECISION_REFUSED` | 409 | No Decision Record can be filed about the record; asked before the pass and the flag. The detail says to file the record first only when it is filed under nothing |
+| `MONITORING_RECORD_CHANGED` | 409 | The row version changed twice, or it changed once and the second attempt ended with any other answer than 200, `MONITORING_DECISION_NOT_RECORDED` and `MONITORING_UNAVAILABLE` |
+| `MONITORING_DECISION_REFUSED` | 409 | No Decision Record can be filed about the record; asked before the pass and the flag. The detail says "File the record first" only when the record itself is filed under nothing, and "The record this one belongs to is not filed yet." when it is that one |
 | `MONITORING_UNAVAILABLE` | 503 | A question or the flag write was not answered |
 | `MONITORING_DECISION_NOT_RECORDED` | 503 | The flag was changed, its record was not written; a repeat writes a record of the value the flag has (Limits) |
 
@@ -132,12 +132,16 @@ A screen that offers this shows who can read the reason next to the field, befor
 - When the write of the flag meets another row version, the request is decided once more. The counts of its last completed pass stay, so its
   record never has `baselineRan: false`. When the flag then has the value, nobody can tell who set it: the record has `flagChanged: "unknown"`,
   the outcome Unknown and the text "the flag has this value; whether this request or somebody else set it is not known", and the answer has
-  `changed: null`. Otherwise `flagChanged` and `changed` are booleans.
+  `changed: null`. `baselined` is null in that answer; the Decision Record has the count. Otherwise `flagChanged` and `changed` are booleans.
+- A flag write that met another row version can have landed. From then on the request goes on without the caller's cancellation, under limits of its
+  own; the Decision Record is written as after a change (two tries, 30 seconds); and every end without a Decision Record is logged once, with
+  50388, or with 50389 when the Decision Record could not be written. No answer says then that nothing was changed: a refusal, a pass that did
+  not complete and a confirmation that is needed are `MONITORING_RECORD_CHANGED`, and the next call gives their own answer.
 - A request id whose record was never written counts as unused: repeating it is decided anew and leaves a record. So a screen keeps a request
   id only for one open form and its retries.
 - After the flag write the Decision Record is tried twice under one derived record id, within the 30 seconds of the flag write. Then it is
   `MONITORING_DECISION_NOT_RECORDED`, whatever the fault, with the error event 50389 (table, record id, request id, value, fault).
-- A flag write that is not answered is `MONITORING_UNAVAILABLE`, with the error event 50388 and the same properties.
+- A flag write that is not answered is `MONITORING_UNAVAILABLE`, with the error event 50388, the same properties and how the request ended.
 
 ### The number of baselined conditions
 
@@ -152,7 +156,7 @@ policies only.
 |---|---|
 | Communication | Refused |
 | To Do, event, service request | Refused when a person owns it; taken when a team does |
-| Budget, budget revision | Refused without a matter or project |
+| Budget, budget revision | Refused without a matter or project; for a revision whose budget names neither, the text is the one about the record it belongs to |
 | Matter, project, work assignment, invoice | No such rule |
 
 What a record is filed under is the ownership resolver's answer for its row (`RecordOwnershipContext.OrderedParentsOf`), read as the
@@ -167,13 +171,18 @@ record is judged by the same function, `DecisionRecordWriter.RequireFiledAsync`,
 
 | The record that gave the owner | Answer |
 |---|---|
-| Matter, project, work assignment, invoice, budget, budget revision | Taken |
+| Matter, project, work assignment, invoice, IP family, budget, budget revision | Taken |
 | Communication filed under nothing | Refused, whoever owns it |
+| IP right that names no family (`sprk_familyid`) | Refused, whoever owns it. Its parent right or its matter does not file it |
 | Any other child row, or a service request, filed under nothing | Refused when a person owns it |
 | None, or another table | Refused |
 
-A Secure owner is taken after the check of the subject. A subject that a team owns gives the owner itself, so what it is filed under is not
-asked.
+A Secure owner is taken after the check of the subject. The record that gave the owner is always judged, also when a team owns the subject. The
+subject is that record when it comes first; under a service request the request comes first. So a To Do, event or communication under a
+person's unfiled service request can be decided once the request is filed or a team owns it.
+
+The text is "File the record first" only when the subject itself is refused. For another record, and for none, it is "The record this one
+belongs to is not filed yet.", without a name or an owner.
 
 ### The owner of an existing record about a budget revision
 
@@ -200,17 +209,14 @@ with the writer's helper, `BudgetRevisionFiling.ReadAsync`; the refusals stay in
 
 ### Limits
 
-- The stamps of a record about a budget revision do not follow a later move of the budget. The record is secure while the old or the new matter is;
-  otherwise it stays with the old matter's unit (`ABudgetThatMoved_LeavesItsRevisionsRecordSecure_WhenEitherMatterIs`). A record about a budget is
-  repaired by the stamp job, when its writes to Decision Records are released.
 - A Decision Record about a budget revision filed under a matter and a project has no core pair. Its owner follows its stored links and the revision; a later move of the budget reaches it through the revision.
   Tests: `ARecordUnderAMatterAndAProject_IsAskedOverItsLinksAndTheRevision`, `ABudgetMovedToASecureMatter_TakesTheRecordAboutItsRevision_InOnePass`,
-  `ABudgetMovedOutOfASecureMatter_LeavesTheRecordAboutItsRevisionSecure`, `ARevisionThatDoesNotMove_LeavesItsRecordAsItIs_AndTheNextPassMovesBoth`.
+  `ABudgetMovedOutOfASecureMatter_LeavesTheRecordAboutItsRevisionSecure`, `ARevisionThatDoesNotMove_LeavesItsRecordAsItIs_AndTheNextPassMovesBoth`,
+  `ABudgetThatMoved_LeavesItsRevisionsRecordSecure_WhenEitherMatterIs`.
 - `monitoring.flag.*` is not shown in the Decided tab.
 - A record whose pass needs more than 90 seconds in one go does not complete by itself: the pass has no cursor, and a repeat starts at the first policy and skips only what is written. Measure one record on DEV before the live step.
 - A record that gets no owner for a Decision Record is refused before the flag.
-- **The repeat records the value, not the change.** After `MONITORING_DECISION_NOT_RECORDED`, and after a flag write that landed without an answer (`MONITORING_UNAVAILABLE`), the same request finds the flag with the value and writes a Decision Record that the flag had it already. The change itself has no Decision Record; the error event 50389 or 50388 has its request id.
-- What a record is filed under is asked for the record itself and for the one that gave the owner, and not further up.
+- **The repeat records the value, not the change.** After `MONITORING_DECISION_NOT_RECORDED`, and after a flag write that landed without an answer (`MONITORING_UNAVAILABLE`, or `MONITORING_RECORD_CHANGED` after another row version), the same request finds the flag with the value and writes a Decision Record that the flag had it already. The change itself has no Decision Record; the error event 50389 or 50388 has its request id.
 - A communication that is connected to a record only through its thread counts as filed under nothing here.
 - No build with these lines runs in an environment before the two columns exist there; the way back takes the build first. Deleting a budget or a revision removes the link of its records only.
 - The two lookups and the `BDRV` row are on DEV since 2027-01-01. The owner decides whether they stay; nothing here relies on them.
@@ -278,11 +284,21 @@ Each rule was broken once, the named test failed, and the file was restored.
 | A revision without a budget is undetermined | `ARevisionWithoutACoreNow_IsDecidedOverWhatIsKnown` |
 | A fault, a revision not found, or a failed derivation of its budget is no budget | `ARevisionThatCannotBeJudged_IsUndetermined` |
 | `MONITORING_RECORD_CHANGED` says that nothing was changed | `ARecordWrittenMeanwhile_IsDecidedAgainOnce_AndThenIs409` |
+| The IP family is not taken | `ARecordUnderAnIpFamily_IsTaken_AndASecureFamilyGivesTheSecureOwner`, `DontMonitor_AnOwnerFromATableOfTheClosedList_IsTaken_WithoutAReadOfIt` |
+| Any ownership lookup files an IP right; an IP right of a team needs no family | `ARecordUnderAnIpRightWithoutAFamily_Is409_BeforeTheFlagAndThePass` |
+| The record that gave the owner is not judged when a team owns the subject | `ATeamsRecord_UnderAPersonsServiceRequest_IsTakenOnceTheRequestIsFiled` |
+| Every unfiled record gets "File the record first" | `ARecordWhoseChainEndsUnderNothing_Is409_BeforeTheFlagAndThePass_AndUnderAMatterItIsTaken`, `DontMonitor_AnOrdinaryOwnerFromNoKnownRecord_IsRefused`, `ATeamsRecord_UnderAPersonsServiceRequest_IsTakenOnceTheRequestIsFiled` |
+| No unfiled record gets it | `ARecordFiledUnderNothing_Is409_BeforeTheFlagAndThePass` |
+| A revision whose budget names nothing gets it | `DontMonitor_ABudgetOrRevisionWithoutACoreOfItsOwn_IsRefused` |
+| After a conflict the Decision Record is tried once, and its fault is unavailable | `AfterAConflict_TheDecisionIsWritten_AlsoWhenTheCallerHasGone_OrItsFirstTryFails`, `AfterAConflict_ADecisionThatCannotBeWritten_IsLoggedOnce_AndNotSaidToBeUnchanged` |
+| The second attempt runs under the caller's cancellation | `AfterAConflict_TheDecisionIsWritten_AlsoWhenTheCallerHasGone_OrItsFirstTryFails` |
+| An end after a conflict is not logged; it keeps an answer that says nothing was changed; a cancellation in it is thrown | `AfterAConflict_AnyOtherEnd_IsLoggedOnce_AndNoAnswerSaysThatNothingWasChanged` |
+| 50388 is logged beside 50389 | `AfterAConflict_ADecisionThatCannotBeWritten_IsLoggedOnce_AndNotSaidToBeUnchanged` |
 | No lineage row for the two lookups | `TheDecisionRecordRow_HoldsTheSubjectLookups_AndTheTypedCores_ButNoServiceRequest` |
 
 ### Guard lists
 
-Entries for the new surface, each with its reason; no rule was widened and no baseline grew. The guards failed until the entries were there.
+Entries for the new surface, each with its reason; no guard's rule changed and no baseline grew. The guards failed until the entries were there.
 
 | Guard | Entry |
 |---|---|
@@ -292,6 +308,7 @@ Entries for the new surface, each with its reason; no rule was widened and no ba
 | `DecisionRecordUpdateGuardTests` | The flag write: its table comes from `FlagTables`, which has no Decision Record (pinned) |
 | `ExternalDocumentNarrowingGuardTests` | The flag write: one constant column. It cannot ask `RefuseAppOnlyWrite`, which refuses the flag (043) |
 | `EventReaderInventoryGuardTests` | `DecisionRecordWriter.cs`, one line: the table of one record, read by its id |
+| `IpStageChangeAppWriteGuardTests` (`ReviewedKeyWriters`), `IpKeyChangePersonGuardTests` (`Reviewed`) | `DecisionRecordWriter` reads `sprk_familyid` of an IP right and does not write it |
 | `RecordFamilyEdgesGuardTests` | The two edges, in the content pin and not in the baseline. The pin asks for a "UAC-r2 review:" line in the pull request |
 
 ### Test runs (2027-01-01)
@@ -307,6 +324,9 @@ Entries for the new surface, each with its reason; no rule was widened and no ba
 - With the record that gave the owner and the stamps of a revision: Ownership, SecureChild, ExternalTeamShare, DecisionRecord, DontMonitor,
   Signals and CoreAncestor: 13271 passed, 6 skipped, 0 failed. ArchTests, the classes that read the two files and
   `EventReaderInventoryGuardTests`: 1331 passed, 0 failed.
+- After the second answer about the record that gave the owner: `DontMonitor`, `DecisionRecordWriter` and
+  Ownership: 5487 passed, 0 failed. ArchTests, the 84 classes that name the changed files, the IP tables or the flag: 1326 passed, 2 failed for
+  missing list entries; after the entries, the two classes concerned: 21 passed.
 
 ### Open
 

@@ -2179,8 +2179,11 @@ this must show who can read the reason next to the field, before typing.
 
 A record must be filed first, for example under its matter: a communication that is filed under nothing is refused, and so is a To Do, an event
 or a service request that is filed under nothing and owned by a person. Links to communications, To Dos, events and other service requests do not
-file a service request. A record that is filed under a record that counts as filed under nothing is refused too, when it gets its owner from
-there: file that record first. A flagged record that has lost its filing can be cleared after it is filed again.
+file a service request. An IP family needs no filing; an IP right counts as filed when it names its family, and not by its parent right or its
+matter. A record that gets the owner of its Decision Record from a record that counts as filed under nothing is refused too. The answer says
+"File the record first" for the record itself, and "The record this one belongs to is not filed yet." for the other one: file that one. A To
+Do, an event or a communication under a person's unfiled service request can be decided once the request is filed or a team owns it. A flagged
+record that has lost its filing can be cleared after it is filed again.
 
 A clear first runs the monitoring rules for the record. It can take 90 seconds, and it is refused while a nightly evaluation runs. When
 Signals may rise anyway, the answer says how many, and the caller confirms these numbers.

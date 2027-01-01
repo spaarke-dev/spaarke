@@ -406,8 +406,110 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
         always.BeforeFlagWrite = () => always.SetFlag(true);
         var (status, code, body) = await PostAsync(always, Body(false));
         (status, code).Should().Be((HttpStatusCode.Conflict, "MONITORING_RECORD_CHANGED"));
-        body.GetProperty("detail").GetString().Should().Be("The record changed while the request ran. Check the record and send the request again.");
+        body.GetProperty("detail").GetString().Should().Be(TheRecordChanged);
         always.Writer.Created.Should().BeEmpty();
+        TheUnknownWriteIsLogged(always, false, "DBConcurrencyException", "RecordChanged");
+    }
+
+    // ── After a flag write that met another row version: it can have landed ──────────────────────────────────────────────
+
+    private const string TheRecordChanged = "The record changed while the request ran. Check the record and send the request again.";
+
+    private static void TheUnknownWriteIsLogged(DontMonitorWorld world, bool value, params string[] says)
+    {
+        world.ServiceLog.Entries.Should().NotContain(e => e.EventId == DecisionRecordEvents.DontMonitorNotRecorded);
+        world.ServiceLog.Entries.Should().ContainSingle(e => e.EventId == DecisionRecordEvents.DontMonitorNotAnswered).Which.Message.Should()
+            .ContainAll([value.ToString(), DontMonitorWorld.Record.ToString(), RequestId.ToString(), .. says])
+            .And.NotContainAny(Reason, DontMonitorWorld.Caller.ToString());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task AfterAConflict_TheDecisionIsWritten_AlsoWhenTheCallerHasGone_OrItsFirstTryFails(bool value, bool gone)
+    {
+        using var caller = new CancellationTokenSource();
+        var world = new DontMonitorWorld(flagged: !value);
+        world.BeforeFlagWrite = () =>
+        {
+            world.SetFlag(value);
+            if (gone) caller.Cancel();
+        };
+        world.OnDecision = _ =>
+        {
+            world.OnDecision = null;
+            return gone ? null : new TimeoutException();
+        };
+
+        (await world.ApplyAsync(value, ct: caller.Token)).Should().Match<DontMonitorResult>(r => r.Status == DontMonitorStatus.Ok && r.Response!.Changed == null);
+
+        NobodyCanTell(world, value ? "Monitoring is off" : "Monitoring is on");
+        world.Steps.Count(s => s == "decision").Should().Be(gone ? 1 : 2);
+        world.Writer.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.Is<CancellationToken>(t => t.IsCancellationRequested)), Times.Never);
+        world.ServiceLog.Entries.Should().NotContain(e => e.Level == LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AfterAConflict_ADecisionThatCannotBeWritten_IsLoggedOnce_AndNotSaidToBeUnchanged(bool value)
+    {
+        var world = new DontMonitorWorld(flagged: !value) { DecisionFault = new TimeoutException() };
+        world.BeforeFlagWrite = () => world.SetFlag(value);
+
+        var (status, code, body) = await PostAsync(world, Body(value));
+
+        (status, code).Should().Be((HttpStatusCode.ServiceUnavailable, "MONITORING_DECISION_NOT_RECORDED"));
+        body.GetProperty("detail").GetString().Should().StartWith("Don't Monitor was changed");
+        world.Steps.Count(s => s == "decision").Should().Be(2);
+        var error = world.ServiceLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Which;
+        error.EventId.Should().Be(DecisionRecordEvents.DontMonitorNotRecorded);
+        error.Message.Should().Contain(RequestId.ToString());
+    }
+
+    [Theory]
+    [InlineData("unfiled", true, "RecordUnfiled")]
+    [InlineData("unfiled", false, "RecordUnfiled")]
+    [InlineData("its record is unfiled", true, "ParentUnfiled")]
+    [InlineData("busy", false, "BaselineBusy")]
+    [InlineData("to confirm", false, "ConfirmationRequired")]
+    [InlineData("a fault", true, "Unavailable")]
+    public async Task AfterAConflict_AnyOtherEnd_IsLoggedOnce_AndNoAnswerSaysThatNothingWasChanged(string end, bool value, string logged)
+    {
+        foreach (var gone in new[] { false, true })
+        {
+            using var caller = new CancellationTokenSource();
+            var world = end == "its record is unfiled" ? Chain("sprk_todo > sprk_event", flagged: !value, filed: true) : Filed("sprk_todo", flagged: !value, teamOwned: false, filed: true);
+            var passes = 0;
+            world.Pass = _ => Task.FromResult(++passes == 1 ? Completed() : end == "busy" ? new SignalBaselineResult(SignalBaselineOutcome.Busy) : Completed(willRaise: 1));
+            world.BeforeFlagWrite = () =>
+            {
+                world.SetFlag(end is "busy" or "to confirm" ? !value : value);
+                if (end == "unfiled") world.Row.Attributes.Remove("sprk_regardingmatter");
+                if (end == "its record is unfiled") world.Writer.Rows.Single(r => r.Key.Table == "sprk_event").Value.Attributes.Remove("sprk_regardingmatter");
+                if (end == "a fault") world.ReadFault = query => query.EntityName != "sprk_todo" ? null : gone ? new OperationCanceledException() : new TimeoutException();
+                if (gone) caller.Cancel();
+            };
+
+            DontMonitorStatus status;
+            if (gone)
+            {
+                status = (await world.ApplyAsync(value, ct: caller.Token)).Status;
+            }
+            else
+            {
+                var (_, code, body) = await PostAsync(world, Body(value), "sprk_todo");
+                status = code == "MONITORING_RECORD_CHANGED" ? DontMonitorStatus.RecordChanged : DontMonitorStatus.Unavailable;
+                body.GetProperty("detail").GetString().Should().Be(
+                    end == "a fault" ? "The request could not be carried out now. Send the same request again." : TheRecordChanged);
+            }
+
+            status.Should().Be(end == "a fault" ? DontMonitorStatus.Unavailable : DontMonitorStatus.RecordChanged);
+            TheUnknownWriteIsLogged(world, value, "sprk_todo", "DBConcurrencyException", logged);
+            world.Writer.Created.Should().BeEmpty();
+        }
     }
 
     [Fact]
@@ -518,6 +620,12 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
         NothingIsWritten(world, flag: !value);
     }
 
+    private const string FileTheRecordFirst =
+        "No Decision Record can be filed about this record, so nothing was changed. File the record first, for example under its matter, and send the request again.";
+
+    private const string ItsRecordIsNotFiled =
+        "No Decision Record can be filed about this record, so nothing was changed. The record this one belongs to is not filed yet.";
+
     /// <summary>The four tables whose rows may be filed under nothing, and a matter of the directory.</summary>
     private static DontMonitorWorld Filed(string table, bool flagged, bool teamOwned, bool filed = false)
     {
@@ -546,7 +654,7 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
             var (status, code, body) = await PostAsync(world, Body(value), table);
 
             (status, code).Should().Be((HttpStatusCode.Conflict, "MONITORING_DECISION_REFUSED"));
-            body.GetProperty("detail").GetString().Should().Contain("File the record first").And.NotContain("own");
+            body.GetProperty("detail").GetString().Should().Be(FileTheRecordFirst);
             world.Steps.Should().NotContain("pass");
             NothingIsWritten(world, flag: !value);
         }
@@ -577,38 +685,49 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
     private static readonly Guid ChainBudget = Guid.Parse("00460000-0000-4000-8000-0000000002a2");
 
     /// <summary>
-    /// A chain of records, the one the decision is about first and each filed under the next: "table" is a person's, "table*" a team's. It ends
-    /// at a matter of the directory, or under nothing. The owner is the real resolver's.
+    /// A chain of records, the one the decision is about first and each filed under the next: "table" is a person's, "table*" a team's, "table!" a
+    /// secure root. It ends at a matter of the directory, or under nothing. The owner is the real resolver's.
     /// </summary>
     private static DontMonitorWorld Chain(string chain, bool flagged, bool filed = false, bool alsoUnderABudget = false)
     {
         var tables = chain.Split(" > ");
         var owners = OwnershipDirectory.Standard();
         var ids = tables.Select((_, i) => i == 0 ? DontMonitorWorld.Record : Guid.NewGuid()).ToArray();
-        static string Link(string target) => "sprk_regarding" + target["sprk_".Length..];
+        string Name(int i) => tables[i].TrimEnd('*', '!');
+        static string Link(string from, string target) => (from, target) switch
+        {
+            ("sprk_ipright", "sprk_ipfamily") => "sprk_familyid",
+            ("sprk_ipright", "sprk_ipright") => "sprk_parentrightid",
+            ("sprk_ipright", "sprk_matter") => "sprk_matterid",
+            _ => "sprk_regarding" + target["sprk_".Length..],
+        };
         for (var i = 0; i < tables.Length; i++)
         {
             var extra = new Dictionary<string, object>();
             if (i + 1 < tables.Length)
-                extra[Link(tables[i + 1].TrimEnd('*'))] = new EntityReference(tables[i + 1].TrimEnd('*'), ids[i + 1]);
+                extra[Link(Name(i), Name(i + 1))] = new EntityReference(Name(i + 1), ids[i + 1]);
             else if (filed)
-                extra["sprk_regardingmatter"] = new EntityReference("sprk_matter", ChainMatter);
+                extra[Link(Name(i), "sprk_matter")] = new EntityReference("sprk_matter", ChainMatter);
             if (i == 0 && alsoUnderABudget)
             {
                 extra["sprk_regardingrecordid"] = ids[1].ToString("D"); // the next record is its first link
                 extra["sprk_regardingbudget"] = new EntityReference("sprk_budget", ChainBudget);
             }
 
-            owners.WithRecord(tables[i].TrimEnd('*'), ids[i], OwnershipDirectory.GeneralBu,
-                owningTeam: tables[i].EndsWith('*') ? OwnershipDirectory.GeneralTeam : null, extra: extra);
+            if (tables[i].EndsWith('!'))
+                owners.WithSecureRoot(Name(i), ids[i]);
+            else
+                owners.WithRecord(Name(i), ids[i], OwnershipDirectory.GeneralBu, isSecure: Name(i) == "sprk_ipfamily" ? false : null,
+                    owningTeam: tables[i].EndsWith('*') ? OwnershipDirectory.GeneralTeam : null, extra: extra);
         }
 
         owners.WithOrdinaryRoot("sprk_matter", ChainMatter)
             .WithRecord("sprk_budget", ChainBudget, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam);
-        var world = new DontMonitorWorld(flagged, table: tables[0].TrimEnd('*'), owners: owners.Resolver());
+        var world = new DontMonitorWorld(flagged, table: Name(0), owners: owners.Resolver());
+        if (chain.EndsWith('!')) world.Writer.ReadBackTeam = OwnershipDirectory.SecureNamedTeam;
         for (var i = 0; i < tables.Length; i++)
         {
-            var row = owners.Row(tables[i].TrimEnd('*'), ids[i]);
+            var row = owners.Row(Name(i), ids[i]);
             if (i > 0) world.Writer.Rows[(row.LogicalName, ids[i])] = row;
             else foreach (var column in row.Attributes.Where(a => a.Key != "versionnumber")) world.Row[column.Key] = column.Value;
         }
@@ -641,7 +760,7 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
             if (refused)
             {
                 (status, code).Should().Be((HttpStatusCode.Conflict, "MONITORING_DECISION_REFUSED"));
-                body.GetProperty("detail").GetString().Should().Contain("File the record first").And.NotContain("own");
+                body.GetProperty("detail").GetString().Should().Be(table == "sprk_servicerequest" ? FileTheRecordFirst : ItsRecordIsNotFiled);
                 world.Steps.Should().NotContain("pass");
                 NothingIsWritten(world, flag: !value);
             }
@@ -658,14 +777,93 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
     }
 
     [Theory]
-    [InlineData("sprk_todo* > sprk_communication*")] // a team's record, as before
+    [InlineData("sprk_todo* > sprk_communication*")] // the To Do gives the owner itself
+    [InlineData("sprk_todo* > sprk_communication")]
     [InlineData("sprk_todo > sprk_event*")]
     [InlineData("sprk_servicerequest* > sprk_communication")]
     [InlineData("sprk_servicerequest > sprk_document")]
+    [InlineData("sprk_todo* > sprk_servicerequest*")]
+    [InlineData("sprk_event* > sprk_servicerequest*")]
+    [InlineData("sprk_communication* > sprk_servicerequest*")]
     public async Task ARecordThatATeamOwns_OrThatGetsItsOwnerFromOne_IsTaken(string chain)
     {
         foreach (var value in new[] { true, false })
             (await PostAsync(Chain(chain, flagged: !value), Body(value), chain.Split(' ')[0].TrimEnd('*'))).Status.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("sprk_todo")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_communication")]
+    public async Task ATeamsRecord_UnderAPersonsServiceRequest_IsTakenOnceTheRequestIsFiled(string table)
+    {
+        foreach (var value in new[] { true, false })
+        {
+            var world = Chain(table + "* > sprk_servicerequest", flagged: !value);
+
+            var (status, code, body) = await PostAsync(world, Body(value), table);
+
+            (status, code).Should().Be((HttpStatusCode.Conflict, "MONITORING_DECISION_REFUSED"));
+            body.GetProperty("detail").GetString().Should().Be(ItsRecordIsNotFiled);
+            world.Steps.Should().NotContain("pass");
+            NothingIsWritten(world, flag: !value);
+
+            var filed = Chain(table + "* > sprk_servicerequest", flagged: !value, filed: true);
+            (await PostAsync(filed, Body(value), table)).Status.Should().Be(HttpStatusCode.OK);
+            filed.Writer.Created.Should().ContainSingle();
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_todo > sprk_ipfamily")]
+    [InlineData("sprk_event > sprk_ipfamily")]
+    [InlineData("sprk_communication > sprk_ipfamily")]
+    [InlineData("sprk_event > sprk_ipright > sprk_ipfamily")]
+    [InlineData("sprk_event > sprk_ipright* > sprk_ipfamily")]
+    [InlineData("sprk_todo > sprk_ipfamily!")]
+    [InlineData("sprk_event > sprk_ipfamily!")]
+    [InlineData("sprk_communication > sprk_ipfamily!")]
+    public async Task ARecordUnderAnIpFamily_IsTaken_AndASecureFamilyGivesTheSecureOwner(string chain)
+    {
+        foreach (var value in new[] { true, false })
+        {
+            var world = Chain(chain, flagged: !value);
+
+            (await PostAsync(world, Body(value), chain.Split(' ')[0])).Status.Should().Be(HttpStatusCode.OK);
+
+            world.Flag.Should().Be(value);
+            world.Writer.Created.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id
+                .Should().Be(chain.EndsWith('!') ? OwnershipDirectory.SecureNamedTeam : OwnershipDirectory.GeneralTeam);
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_event > sprk_ipright")]
+    [InlineData("sprk_event > sprk_ipright*")]
+    [InlineData("sprk_event > sprk_ipright", "its matter")]
+    [InlineData("sprk_event > sprk_ipright*", "its matter")]
+    [InlineData("sprk_event > sprk_ipright* > sprk_ipfamily", "only the family stamp")]
+    [InlineData("sprk_event > sprk_ipright > sprk_ipright > sprk_ipfamily")] // the family of its parent right
+    [InlineData("sprk_event > sprk_ipright* > sprk_ipright* > sprk_ipfamily")]
+    public async Task ARecordUnderAnIpRightWithoutAFamily_Is409_BeforeTheFlagAndThePass(string chain, string? names = null)
+    {
+        foreach (var value in new[] { true, false })
+        {
+            var world = Chain(chain, flagged: !value, filed: names == "its matter");
+            if (names == "only the family stamp")
+            {
+                var right = world.Writer.Rows.Single(r => r.Key.Table == "sprk_ipright").Value;
+                right["sprk_regardingipfamily"] = right["sprk_familyid"];
+                right.Attributes.Remove("sprk_familyid");
+            }
+
+            var (status, code, body) = await PostAsync(world, Body(value), "sprk_event");
+
+            (status, code).Should().Be((HttpStatusCode.Conflict, "MONITORING_DECISION_REFUSED"));
+            body.GetProperty("detail").GetString().Should().Be(ItsRecordIsNotFiled);
+            world.Steps.Should().NotContain("pass");
+            NothingIsWritten(world, flag: !value);
+        }
     }
 
     [Theory]
@@ -675,8 +873,10 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
     {
         var world = Chain("sprk_todo > sprk_event", flagged: !value, alsoUnderABudget: true);
 
-        (await PostAsync(world, Body(value), "sprk_todo")).Code.Should().Be("MONITORING_DECISION_REFUSED");
+        var (_, code, body) = await PostAsync(world, Body(value), "sprk_todo");
 
+        code.Should().Be("MONITORING_DECISION_REFUSED");
+        body.GetProperty("detail").GetString().Should().Be(ItsRecordIsNotFiled);
         NothingIsWritten(world, flag: !value);
     }
 

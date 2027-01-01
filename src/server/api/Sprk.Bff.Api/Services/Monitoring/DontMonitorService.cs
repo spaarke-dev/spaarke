@@ -17,15 +17,17 @@ namespace Sprk.Bff.Api.Services.Monitoring;
 /// <para><b>Order.</b> The Decision Record of the request id first: a repeat writes nothing, whatever the flag is now. Then everything that can
 /// refuse the Decision Record. When the flag has the value already, only a Decision Record is written. Otherwise the request id is looked for once
 /// more, the flag is written, and the Decision Record last.</para>
-/// <para><b>A second attempt</b> follows a row version that changed (<see cref="Progress"/>). It goes on with what this request did before: the counts
-/// of its last pass stay in the Decision Record, and nobody can tell who set a flag that has the value after this request tried to write it;
-/// the record and the answer say that.</para>
+/// <para><b>A second attempt</b> follows a flag write that met another row version, which can be the one of this request's own write
+/// (<see cref="Progress"/>). It goes on with what this request did before: the counts of its last pass stay in the Decision Record, and nobody can
+/// tell who set a flag that has the value after this request tried to write it; the record and the answer say that. An end without a Decision
+/// Record is logged, and its answer does not say that nothing was changed.</para>
 /// <para><b>A clear</b> baselines the record first, while the flag is on (<see cref="SignalBaseline.BaselineRecordAsync"/>); only Completed goes
 /// on. What the pass could not take as the starting point is confirmed by the person, and compared here with this call's own pass. Then the
 /// person's rights are asked again.</para>
-/// <para><b>Time.</b> The passes of a request have <see cref="PassLimit"/>; a repeat goes on with what is not written yet. From the flag write on
-/// the request's own cancellation no longer counts, so that a closed browser does not leave a changed flag without its decision;
-/// <see cref="WriteLimit"/> does, for the flag and the Decision Record together.</para>
+/// <para><b>Time.</b> The passes of a request have <see cref="PassLimit"/>; a repeat goes on with what is not written yet. From the first flag write
+/// on the request's own cancellation no longer counts, so that a closed browser does not leave a changed flag without its decision. Own limits do:
+/// <see cref="WriteLimit"/> for a flag write and its Decision Record together, or for the Decision Record alone when the second attempt finds the
+/// flag with the value; both limits together for the second attempt's questions.</para>
 /// <para>§11: <i>Existing</i> - <c>RecordUpdateService</c> and the other generic writers refuse the flag. <i>Extension</i> - none of them has a
 /// reason, a pass or a Decision Record. <i>Cost of doing nothing</i> - a flag that an import set can never be cleared.</para>
 /// </remarks>
@@ -71,22 +73,39 @@ public sealed class DontMonitorService
         async Task<DontMonitorResult> DecideAsync()
         {
             var progress = new Progress();
+            var ended = await TryTwiceAsync(progress).ConfigureAwait(false);
+            if (progress.WriteFault is null || ended.Status is DontMonitorStatus.Ok or DontMonitorStatus.DecisionNotRecorded)
+                return ended;
+
+            // The one place for every end after a flag write that may have landed: it is logged, and no answer says that nothing was changed.
+            _logger.LogError(DecisionRecordEvents.DontMonitorNotAnswered,
+                "Whether the write of Don't Monitor={DontMonitor} on {Table} {RecordId} by request {RequestId} landed is not known ({Fault}), and no Decision Record was written ({Status})",
+                request.DontMonitor, request.Subject.Entity, request.Subject.Id, request.RequestId, progress.WriteFault, ended.Status);
+            return ended.Status == DontMonitorStatus.Unavailable ? ended : new DontMonitorResult(DontMonitorStatus.RecordChanged);
+        }
+
+        async Task<DontMonitorResult> TryTwiceAsync(Progress progress)
+        {
             using var limit = new CancellationTokenSource(PassLimit, _clock);
             try
             {
-                // A record that changed between the read and the write is read and decided again, once.
-                return await AttemptAsync(request, confirm, callerToken, progress, limit.Token, ct).ConfigureAwait(false)
-                    ?? await AttemptAsync(request, confirm, callerToken, progress, limit.Token, ct).ConfigureAwait(false)
+                if (await AttemptAsync(request, confirm, callerToken, progress, limit.Token, ct).ConfigureAwait(false) is { } first)
+                    return first;
+
+                // A record that changed between the read and the write is read and decided again, once, also for a caller who has gone.
+                using var second = new CancellationTokenSource(PassLimit + WriteLimit, _clock);
+                return await AttemptAsync(request, confirm, callerToken, progress, limit.Token, second.Token).ConfigureAwait(false)
                     ?? new DontMonitorResult(DontMonitorStatus.RecordChanged);
             }
             catch (DecisionRecordRefusedException ex)
             {
                 return new DontMonitorResult(ex.IsOtherContent ? DontMonitorStatus.RequestIdUsed
-                    : ex.IsFiledUnderNothing ? DontMonitorStatus.RecordUnfiled
+                    : ex.SubjectIsUnfiled == true ? DontMonitorStatus.RecordUnfiled
+                    : ex.SubjectIsUnfiled == false ? DontMonitorStatus.ParentUnfiled
                     : IsForGood(ex.Reason) ? DontMonitorStatus.DecisionRefused
                     : DontMonitorStatus.Unavailable);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested || progress.WriteFault is not null)
             {
                 _logger.LogError("Don't Monitor on {Table} {RecordId} failed ({Fault})", request.Subject.Entity, request.Subject.Id, ex.GetType().Name);
                 return new DontMonitorResult(DontMonitorStatus.Unavailable);
@@ -100,14 +119,16 @@ public sealed class DontMonitorService
         /// <summary>The counts of its last completed pass.</summary>
         public DontMonitorPassCounts? Pass { get; set; }
 
-        /// <summary>A flag write met another row version. That version can be somebody else's or the one of this request's own write.</summary>
-        public bool FlagWriteConflicted { get; set; }
+        /// <summary>The fault of its last flag write that may have landed: it met another row version, somebody else's or the one of this
+        /// request's own write, or it was not answered.</summary>
+        public string? WriteFault { get; set; }
 
         /// <summary>What a flag that has the value is for this request: not its change (false), or not known (null).</summary>
-        public bool? ChangedWhenFound => FlagWriteConflicted ? null : false;
+        public bool? ChangedWhenFound => WriteFault is null ? false : null;
     }
 
     /// <summary>One whole decision; null when the flag write met another row version.</summary>
+    /// <param name="ct">The caller's cancellation, or for a second attempt its own limit.</param>
     private async Task<DontMonitorResult?> AttemptAsync(
         DontMonitorDecisionRecordRequest request, DontMonitorConfirmation? confirm, string? callerToken, Progress progress,
         CancellationToken passLimit, CancellationToken ct)
@@ -163,17 +184,10 @@ public sealed class DontMonitorService
                 request.Subject.Entity, request.Subject.Id, record.Version,
                 new Dictionary<string, object> { [RecordColumnSets.MonitoringFlagColumn] = request.DontMonitor }, limit.Token).ConfigureAwait(false);
         }
-        catch (DBConcurrencyException)
-        {
-            progress.FlagWriteConflicted = true;
-            return null;
-        }
         catch (Exception ex)
         {
-            _logger.LogError(DecisionRecordEvents.DontMonitorNotAnswered,
-                "The write of Don't Monitor={DontMonitor} on {Table} {RecordId} by request {RequestId} was not answered ({Fault})",
-                request.DontMonitor, request.Subject.Entity, request.Subject.Id, request.RequestId, ex.GetType().Name);
-            return new DontMonitorResult(DontMonitorStatus.Unavailable);
+            progress.WriteFault = ex.GetType().Name;
+            return ex is DBConcurrencyException ? null : new DontMonitorResult(DontMonitorStatus.Unavailable);
         }
 
         return await RecordChangeAsync(request, filing, limit.Token).ConfigureAwait(false) is { } written
@@ -181,19 +195,26 @@ public sealed class DontMonitorService
             : new DontMonitorResult(DontMonitorStatus.DecisionNotRecorded);
     }
 
-    /// <summary>The flag was found with the value: only the Decision Record is written, and it says so.</summary>
+    /// <summary>The flag was found with the value: only the Decision Record is written, and it says so. After a flag write that may have landed it
+    /// is written as after a change.</summary>
     private async Task<DontMonitorResult> RecordFoundAsync(
         DontMonitorDecisionRecordRequest request, DontMonitorFiling filing, Progress progress, CancellationToken ct)
     {
         var changed = progress.ChangedWhenFound;
-        var written = await _decisions.WriteDontMonitorDecisionAsync(request with { FlagChanged = changed }, filing, ct).ConfigureAwait(false);
-        return Done(request, changed, written.RecordId);
+        request = request with { FlagChanged = changed };
+        if (progress.WriteFault is null)
+            return Done(request, changed, (await _decisions.WriteDontMonitorDecisionAsync(request, filing, ct).ConfigureAwait(false)).RecordId);
+
+        using var limit = new CancellationTokenSource(WriteLimit, _clock);
+        return await RecordChangeAsync(request, filing, limit.Token).ConfigureAwait(false) is { } written
+            ? Done(request, changed, written)
+            : new DontMonitorResult(DontMonitorStatus.DecisionNotRecorded);
     }
 
     /// <summary>
-    /// Writes the Decision Record of a changed flag, twice at most, and never throws: null when it is not written. Both tries use the record id
-    /// derived from the request, so a first try that landed without an answer is found by the second. Each try has half of
-    /// <see cref="WriteLimit"/>, also when Dataverse does not answer to its cancellation.
+    /// Writes the Decision Record of a flag that changed while the request ran, tried twice at most, and never throws: null when it is not written.
+    /// Both tries use the record id derived from the request, so a first try that landed without an answer is found by the second. Each try has
+    /// half of <see cref="WriteLimit"/>, also when Dataverse does not answer to its cancellation.
     /// </summary>
     private async Task<Guid?> RecordChangeAsync(DontMonitorDecisionRecordRequest request, DontMonitorFiling filing, CancellationToken limit)
     {
@@ -215,7 +236,7 @@ public sealed class DontMonitorService
         }
 
         _logger.LogError(DecisionRecordEvents.DontMonitorNotRecorded,
-            "Don't Monitor on {Table} {RecordId} was changed to {DontMonitor} by request {RequestId}, and its Decision Record was not written ({Fault})",
+            "Don't Monitor on {Table} {RecordId} was changed to {DontMonitor} while request {RequestId} ran, and its Decision Record was not written ({Fault})",
             request.Subject.Entity, request.Subject.Id, request.DontMonitor, request.RequestId, fault);
         return null;
     }

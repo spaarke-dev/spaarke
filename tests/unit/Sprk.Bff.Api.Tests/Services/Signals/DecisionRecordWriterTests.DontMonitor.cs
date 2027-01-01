@@ -219,7 +219,7 @@ public sealed partial class DecisionRecordWriterTests
         var refused = await RefusedAsync(() => h.Writer.PreflightDontMonitorDecisionAsync(DontMonitor(table)));
 
         refused.Reason.Should().Be(DecisionRecordRefusalReason.SubjectUnfileable);
-        refused.IsFiledUnderNothing.Should().Be(shape == "the budget has nothing", "only then does filing the record help");
+        refused.SubjectIsUnfiled.Should().Be(shape == "the budget has nothing" ? table == "sprk_budget" : null, "only then does filing a record help");
         h.Created.Should().BeEmpty();
     }
 
@@ -279,8 +279,7 @@ public sealed partial class DecisionRecordWriterTests
 
     [Theory]
     [InlineData(null)] // an ordinary answer that names no record
-    [InlineData("sprk_ipfamily")] // a table on neither side
-    [InlineData("sprk_importbatch")]
+    [InlineData("sprk_importbatch")] // a table on neither side
     public async Task DontMonitor_AnOrdinaryOwnerFromNoKnownRecord_IsRefused(string? table)
     {
         var owner = RecordOwnerResolution.Owned(Guid.NewGuid()) with { OrdinaryParent = table is null ? null : new RecordOwnershipParent(table, Guid.NewGuid()) };
@@ -288,7 +287,7 @@ public sealed partial class DecisionRecordWriterTests
 
         var refused = await RefusedAsync(() => h.Writer.PreflightDontMonitorDecisionAsync(DontMonitor()));
 
-        (refused.Reason, refused.IsFiledUnderNothing).Should().Be((DecisionRecordRefusalReason.SubjectUnfileable, true));
+        (refused.Reason, refused.SubjectIsUnfiled).Should().Be((DecisionRecordRefusalReason.SubjectUnfileable, false));
     }
 
     [Theory]
@@ -296,6 +295,7 @@ public sealed partial class DecisionRecordWriterTests
     [InlineData("sprk_project")]
     [InlineData("sprk_workassignment")]
     [InlineData("sprk_invoice")]
+    [InlineData("sprk_ipfamily")]
     [InlineData("sprk_budget")]
     [InlineData("sprk_budgetrevision")]
     public async Task DontMonitor_AnOwnerFromATableOfTheClosedList_IsTaken_WithoutAReadOfIt(string table)

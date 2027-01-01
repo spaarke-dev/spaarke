@@ -63,8 +63,9 @@ public class IpKeyChangePersonGuardTests
     /// reviewed reason. Another column in the same type fires.</summary>
     internal static readonly IReadOnlyDictionary<string, (string Columns, string Reason)> Reviewed = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
     {
-        ["Sprk.Bff.Api.Services.Signals.DecisionRecordWriter"] = ("NonRoutineCloseColumns",
-            "Sends the right's update that IpStageChange.BuildCloseUpdate made from the checked write (the person included; that request is proved there), and creates the record."),
+        ["Sprk.Bff.Api.Services.Signals.DecisionRecordWriter"] = ("NonRoutineCloseColumns, sprk_familyid",
+            "Sends the right's update that IpStageChange.BuildCloseUpdate made from the checked write (the person included; that request is proved there), and creates the record. "
+            + "It reads whether a right names its family, for a Don't Monitor decision, and never writes it."),
         ["Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter"] = ("FactColumns, sprk_ApprovedByUserId@odata.bind, sprk_FamilyId@odata.bind, sprk_FilingTypeId@odata.bind, "
             + "sprk_OfficeId@odata.bind, sprk_ParentRightId@odata.bind, sprk_StageId@odata.bind, sprk_approvedtofileon, sprk_iptype",
             "Creates a member through RecordCreationService, which names the requester; it writes no stored right."),

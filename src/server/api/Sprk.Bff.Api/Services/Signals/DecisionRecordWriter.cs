@@ -944,8 +944,9 @@ public static class DecisionRecordEvents
     /// request id, value and the refusal reason only, never the person or their reason.</summary>
     public static readonly EventId DontMonitorNotRecorded = new(50389, nameof(DontMonitorNotRecorded));
 
-    /// <summary>Error (spaarke-data-onboarding-r1 task 046): a write of Don't Monitor was not answered, so whether the flag changed is not known. Table,
-    /// record id, request id, value and the type of the fault only, never the person or their reason.</summary>
+    /// <summary>Error (spaarke-data-onboarding-r1 task 046): a write of Don't Monitor was not answered or met another row version, so whether it landed is
+    /// not known, and the request ended without a Decision Record. Table, record id, request id, value, the type of the fault and the end only, never
+    /// the person or their reason.</summary>
     public static readonly EventId DontMonitorNotAnswered = new(50388, nameof(DontMonitorNotAnswered));
 }
 
@@ -963,8 +964,9 @@ public sealed class DecisionRecordRefusedException : Exception
     /// <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> refusals.</summary>
     public bool IsOtherContent { get; }
 
-    /// <summary>True only for a Don't Monitor decision about a record that is filed under nothing: once the record is filed, it is taken.</summary>
-    public bool IsFiledUnderNothing { get; init; }
+    /// <summary>Set only for a Don't Monitor decision that is refused because a record is filed under nothing, or is of a table that gives no
+    /// answer: true for the record the decision is about, false for the one it belongs to.</summary>
+    public bool? SubjectIsUnfiled { get; init; }
 
     public DecisionRecordRefusedException(
         string reason, string message, string? ownerRefusalCode = null, Exception? innerException = null, bool isOtherContent = false)
@@ -3281,13 +3283,14 @@ public sealed class DecisionRecordWriter
         {
             var plan = ValidateDontMonitor(request);
             _ = Content(DontMonitorReview(request, plan, core: null), plan);
-            await RequireFiledAsync(request.Subject, ct).ConfigureAwait(false);
+            await RequireFiledAsync(request.Subject, request.Subject, ct).ConfigureAwait(false);
             var (core, derived) = await DontMonitorCoreAsync(request.Subject, ct).ConfigureAwait(false);
             var (_, owner) = await FiledAndOwnedAsync(DontMonitorReview(request, plan, core), handed: null, ct, derived).ConfigureAwait(false);
             if (!owner.Resolution.IsSecureOwner)
             {
                 var gaveTheOwner = owner.Resolution.OrdinaryParent;
-                await RequireFiledAsync(gaveTheOwner is null ? null : new DecisionRecordRef(gaveTheOwner.EntityLogicalName, gaveTheOwner.RecordId), ct)
+                await RequireFiledAsync(
+                    gaveTheOwner is null ? null : new DecisionRecordRef(gaveTheOwner.EntityLogicalName, gaveTheOwner.RecordId), request.Subject, ct)
                     .ConfigureAwait(false);
             }
 
@@ -3344,15 +3347,16 @@ public sealed class DecisionRecordWriter
     /// <summary>The tables whose rows need no filing to be the subject of a Don't Monitor decision or to give its record the owner. A budget and a
     /// budget revision need a core (<see cref="DontMonitorCoreAsync"/>).</summary>
     private static readonly string[] TakenWithoutFiling =
-        ["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice", BudgetRevisionFiling.BudgetTable, BudgetRevisionFiling.RevisionTable];
+        ["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice", IpFamilyTable, BudgetRevisionFiling.BudgetTable, BudgetRevisionFiling.RevisionTable];
 
     /// <summary>
     /// The one judgement of a record that is filed under nothing, for the record the decision is about and for the record whose business unit gave
-    /// the ordinary owner. A communication is refused, whoever owns it; a service request or another child row is refused unless a team owns it. What
-    /// files a record is the ownership resolver's answer for its row (<see cref="RecordOwnershipContext.OrderedParentsOf"/>); a communication, a To
-    /// Do, an event and another service request do not file a service request. No record, and a table on neither side, are refused.
+    /// the ordinary owner. A communication and an IP right are refused, whoever owns them; a service request or another child row is refused unless a
+    /// team owns it. What files a record is the ownership resolver's answer for its row (<see cref="RecordOwnershipContext.OrderedParentsOf"/>); a
+    /// communication, a To Do, an event and another service request do not file a service request, and only its family files an IP right. No record,
+    /// and a table on neither side, are refused.
     /// </summary>
-    private async Task RequireFiledAsync(DecisionRecordRef? record, CancellationToken ct)
+    private async Task RequireFiledAsync(DecisionRecordRef? record, DecisionRecordRef subject, CancellationToken ct)
     {
         if (record is not null && TakenWithoutFiling.Contains(record.Entity))
         {
@@ -3384,17 +3388,20 @@ public sealed class DecisionRecordWriter
             && !(record.Entity == "sprk_servicerequest"
                 && parent.EntityLogicalName is GateSubjectEntity or "sprk_todo" or "sprk_event" or "sprk_servicerequest");
 
-        var isFiled = row is not null && RecordOwnershipContext.OrderedParentsOf(row).Any(Files);
-        var mayBeUnfiled = record.Entity != GateSubjectEntity && row?.GetAttributeValue<EntityReference>("owningteam") is { Id: var team } && team != Guid.Empty;
+        var isFiled = row is not null && (record.Entity == IpRightTable
+            ? row.GetAttributeValue<EntityReference>("sprk_familyid") is not null
+            : RecordOwnershipContext.OrderedParentsOf(row).Any(Files));
+        var mayBeUnfiled = record.Entity is not (GateSubjectEntity or IpRightTable)
+            && row?.GetAttributeValue<EntityReference>("owningteam") is { Id: var team } && team != Guid.Empty;
         if (!isFiled && !mayBeUnfiled)
         {
             throw Unfiled();
         }
 
-        static DecisionRecordRefusedException Unfiled() =>
-            new(DecisionRecordRefusalReason.SubjectUnfileable, "The record the decision is about is filed under nothing; nothing was written.")
+        DecisionRecordRefusedException Unfiled() =>
+            new(DecisionRecordRefusalReason.SubjectUnfileable, "The record the decision is about, or the one it belongs to, is not filed; nothing was written.")
             {
-                IsFiledUnderNothing = true,
+                SubjectIsUnfiled = record == subject,
             };
     }
 
@@ -3409,10 +3416,10 @@ public sealed class DecisionRecordWriter
             return await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
         }
 
-        static DecisionRecordRefusedException Unfileable(string why, bool underNothing = false) =>
+        static DecisionRecordRefusedException Unfileable(string why, bool? subjectIsUnfiled = null) =>
             new(DecisionRecordRefusalReason.SubjectUnfileable, $"The decision's subject cannot be filed: {why}; nothing was written.")
             {
-                IsFiledUnderNothing = underNothing,
+                SubjectIsUnfiled = subjectIsUnfiled,
             };
 
         var (budget, ownMatter, ofBudget) = subject.Entity == BudgetRevisionFiling.BudgetTable
@@ -3424,7 +3431,7 @@ public sealed class DecisionRecordWriter
         var (core, derived) = await ResolveBillingCoreAsync(budget, ct, ofBudget).ConfigureAwait(false);
         if (derived is not { Stamps.Count: > 0 })
         {
-            throw Unfileable("the budget names no matter and no project", underNothing: ownMatter is null);
+            throw Unfileable("the budget names no matter and no project", ownMatter is null ? budget == subject : null);
         }
 
         if (ownMatter is { } own && !derived.Stamps.Any(s => s.EntityType == "sprk_matter" && s.RecordId == own))

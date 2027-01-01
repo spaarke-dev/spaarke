@@ -25,8 +25,9 @@ public sealed record DontMonitorConfirmation(int WillRaise, int Refused, IReadOn
 /// <param name="DontMonitor">The value the request decided.</param>
 /// <param name="Changed">Whether this call changed the flag; null when that cannot be told.</param>
 /// <param name="DecisionRecordId">The Decision Record that holds the decision.</param>
-/// <param name="Baselined">For a clear: how many Signals stand as baselined when the flag was cleared; earlier ones count too.</param>
-/// <param name="PastDue">For a clear: how many of them are items past their due date, for a person to check.</param>
+/// <param name="Baselined">For a clear that this call made: how many Signals stand as baselined when the flag was cleared; earlier ones count
+/// too. Null when the flag was found off; the Decision Record has the count of a pass that ran.</param>
+/// <param name="PastDue">As <paramref name="Baselined"/>: how many of them are items past their due date, for a person to check.</param>
 public sealed record DontMonitorResponse(bool DontMonitor, bool? Changed, Guid DecisionRecordId, int? Baselined = null, int? PastDue = null);
 
 /// <summary>How a Don't Monitor request ended.</summary>
@@ -43,9 +44,14 @@ public enum DontMonitorStatus
 
     /// <summary>No Decision Record can be filed about the record, because the record is filed under nothing.</summary>
     RecordUnfiled,
+
+    /// <summary>No Decision Record can be filed about the record, because the record it belongs to is not filed.</summary>
+    ParentUnfiled,
     BaselineBusy,
     BaselineFailed,
     ConfirmationRequired,
+
+    /// <summary>The record changed while the request ran: its flag write met another row version, and no Decision Record was written.</summary>
     RecordChanged,
 
     /// <summary>The flag was changed, and its Decision Record could not be written.</summary>

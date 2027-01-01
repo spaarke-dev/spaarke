@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.Services.Signals;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
 namespace Sprk.Bff.Api.Tests.Api.Monitoring;
@@ -41,7 +42,8 @@ internal sealed class DontMonitorWorld
     public DontMonitorWorld(bool flagged, RecordOwnerResolution? owner = null, string table = Table, IRecordOwnershipResolver? owners = null)
     {
         _table = table;
-        Writer = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness(owner, owners));
+        Writer = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness(
+            owner, owners, recordTypes: new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1) { ["sprk_ipfamily"] = Guid.NewGuid() }));
         Row = new Entity(table, Record) { ["sprk_dontmonitor"] = flagged, ["versionnumber"] = _version };
         Writer.Rows[(table, Record)] = Row;
         Writer.BeforeCreate = row =>
@@ -49,10 +51,10 @@ internal sealed class DontMonitorWorld
             Steps.Add("decision");
             if ((DecisionFault ?? OnDecision?.Invoke(row)) is { } fault) throw fault;
         };
-        Writer.QueryFault = (query, _) =>
+        Writer.QueryFault = (query, ct) =>
         {
             if (query.EntityName == "sprk_decisionrecord") Steps.Add("key");
-            return ReadFault?.Invoke(query);
+            return ct.IsCancellationRequested ? new OperationCanceledException(ct) : ReadFault?.Invoke(query);
         };
         Writer.Entities.Setup(e => e.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, CancellationToken _) => table == "sprk_policy" ? "sprk_policies" : table + "s");

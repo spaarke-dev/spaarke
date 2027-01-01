@@ -71,7 +71,7 @@ public sealed partial class DecisionRecordWriterTests
         public int ProbeCalls;
 
         /// <summary>Task 142: the record-type catalog the shared regarding builder types the pair from (spaarkedev1's rows).</summary>
-        public Tests.TestInfrastructure.RecordTypeCatalogStub RecordTypes { get; } = new(Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1);
+        public Tests.TestInfrastructure.RecordTypeCatalogStub RecordTypes { get; }
 
         /// <summary>Every ownership question the mock resolver was asked, in order.</summary>
         public List<RecordOwnershipContext> OwnerAsks { get; } = [];
@@ -180,13 +180,16 @@ public sealed partial class DecisionRecordWriterTests
         /// an empty world.</param>
         /// <param name="derivedRecordIds">Task 084h-5: the keyed entry points that create with a derived record id; null = the production default.</param>
         /// <param name="restamp">#4948: the after-create step; null = one over an empty world, which writes nothing.</param>
+        /// <param name="recordTypes">The record-type catalog; null = spaarkedev1's rows.</param>
         public Harness(
             RecordOwnerResolution? ownership = null,
             IRecordOwnershipResolver? realResolver = null,
             GateDecisionRecordSharing? participantShares = null,
             IReadOnlySet<DecisionRecordWriter.KeyedEntry>? derivedRecordIds = null,
-            CoreAncestorAfterWriteRestamp? restamp = null)
+            CoreAncestorAfterWriteRestamp? restamp = null,
+            IReadOnlyDictionary<string, Guid>? recordTypes = null)
         {
+            RecordTypes = new(recordTypes ?? Tests.TestInfrastructure.RecordTypeCatalogStub.SpaarkeDev1);
             var ordinaryTeam = Guid.NewGuid();
             // Task 084h-5: as Dataverse creates. A create naming a primary id that is already stored is refused with the typed DuplicateRecord
             // fault and stores nothing; a create naming a free id stores the row under it and answers that id; a create naming none answers NewId.
