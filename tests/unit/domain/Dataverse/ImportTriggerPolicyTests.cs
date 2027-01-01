@@ -315,6 +315,24 @@ public class ImportTriggerPolicyTests
         result.Errors.Select(e => e.Code).Should().Contain(code, because);
     }
 
+    /// <summary>Only the four tables whose rows a load may stamp take a Don't Monitor rule. A stored policy is read as it was approved; the
+    /// bulk writer refuses such a request itself.</summary>
+    [Theory]
+    [InlineData(Matter, "'sprk_mattertype':'code'", true)]
+    [InlineData(Event, "'sprk_eventstatus':'status'", true)]
+    [InlineData(Memo, "'sprk_memodate':'date'", false)]
+    public void Validate_ADontMonitorRule_NeedsATableThatTakesTheStamp(string table, string columns, bool valid)
+    {
+        var json = Doc($"'{table}':{{'dontMonitorWhen':[{{'name':'r','when':[]}}]}}", columns: $"'{table}':{{{columns}}}");
+
+        var errors = TriggerPolicyValidator.Validate(json, Catalog).Errors;
+
+        errors.Select(e => (e.Code, e.Table)).Should().Equal(valid ? [] : [(TriggerPolicyValidator.UnknownFlagTableCode, table)]);
+        TriggerPolicyValidator.UnknownFlagTableCode.Should().Be("trigger-policy-unknown-flag-table");
+        TriggerPolicyValidator.Validate(Doc($"'{table}':{{'dontMonitorWhen':[]}}", columns: $"'{table}':{{{columns}}}"), Catalog).IsValid.Should().BeTrue();
+        ImportTriggerPolicy.Parse(json).Tables[table].DontMonitorWhen.Should().ContainSingle();
+    }
+
     [Fact]
     public void Validate_ReportsEveryErrorTogether_NamingTablesRulesAndColumnsButNoValues()
     {
@@ -471,6 +489,28 @@ public class ImportTriggerPolicyTests
 
         policy.DecideDontMonitorStamp(Event, RowFacts.Create(Event, Catalog, "30", null, null, false)).Stamp.Should().BeTrue();
         policy.OpenFutureDoLaneLive(Matter).Should().BeTrue();
+    }
+
+    [Fact]
+    public void InitialImport_StampsNoRowOfATableThatNeverTakesTheStamp()
+    {
+        var policy = TriggerPolicyPresets.InitialImport(D("2026-01-01"), new InvoiceCatalog());
+
+        policy.Tables["sprk_invoice"].DontMonitorWhen.Should().BeEmpty();
+        policy.Tables["sprk_invoice"].LiveWhen.Should().ContainSingle("its inactive rows are baselined");
+    }
+
+    private sealed class InvoiceCatalog : ITriggerPolicyColumnCatalog
+    {
+        public IEnumerable<string> Tables => ["sprk_invoice"];
+
+        public IReadOnlyDictionary<string, TriggerPolicyColumnKind>? ColumnsOf(string table) => new Dictionary<string, TriggerPolicyColumnKind>
+        {
+            ["statuscode"] = TriggerPolicyColumnKind.Status,
+            ["sprk_invoicedate"] = TriggerPolicyColumnKind.Date,
+        };
+
+        public TriggerPolicyPresetDefaults? PresetDefaults(string table) => new(["1"], ["2"], "sprk_invoicedate");
     }
 
     [Fact]

@@ -254,6 +254,9 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   shownChipsRef.current = consumerChips;
   // R4-10: true while a chip capability is running (surfaced as a "Working…" spinner + input lock).
   const [dispatching, setDispatching] = React.useState(false);
+  /** The injector of the chat now open, for what is said there about an action started in another one. */
+  const openChatEnqueueRef = React.useRef(enqueueAssistantMessage);
+  openChatEnqueueRef.current = enqueueAssistantMessage;
   /** Raised by every session reset: a running action locks only the session it was started in. */
   const generationRef = React.useRef(0);
   /** Raised by every new upload: an action started before it does not put its next steps on the strip. */
@@ -332,7 +335,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
         .then((dispatched) => {
           // The result belongs to the session it was started in: not its text, tab, card or next steps are shown here.
           if (hasLeftSession()) {
-            enqueueAssistantMessage(makeLocalAssistantMessage(FINISHED_IN_ANOTHER_CHAT_MESSAGE));
+            openChatEnqueueRef.current(makeLocalAssistantMessage(FINISHED_IN_ANOTHER_CHAT_MESSAGE));
             return;
           }
           // nda-r1 follow-up: hand the terminal result to the host's advisory-comments bridge so the

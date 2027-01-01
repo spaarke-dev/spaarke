@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping.Transforms;
+using Sprk.Onboarding.Job.Stages.Rows;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
 
@@ -16,6 +18,9 @@ internal enum RowMonitoring
     Live,
     Baselined,
     DontMonitor,
+
+    /// <summary>Not known: the row has a date whose stored value cannot be told.</summary>
+    Undecided,
 }
 
 /// <summary>
@@ -63,30 +68,39 @@ public sealed class PolicyStep(ITriggerPolicyColumnCatalog catalog)
         return new PolicyOutcome(policy, content);
     }
 
-    /// <summary>What <paramref name="policy"/> makes of a row of <paramref name="table"/>. Only a row that becomes a new record is stamped.</summary>
-    internal static RowMonitoring MonitoringOf(ImportTriggerPolicy policy, string table, AcceptedRow row)
+    /// <summary>
+    /// What <paramref name="policy"/> makes of a row of <paramref name="table"/>. Only a row that becomes a new record is stamped. A date is the
+    /// day of the value the load writes, which the column's behaviour decides (<see cref="RowBinder.DateOf"/>).
+    /// </summary>
+    /// <param name="columns">The table's column metadata.</param>
+    /// <returns><see cref="RowMonitoring.Undecided"/> when a date column has a value of which it is not known what the load writes.</returns>
+    internal static RowMonitoring MonitoringOf(
+        ImportTriggerPolicy policy, string table, AcceptedRow row, IReadOnlyDictionary<string, ColumnMetadata> columns)
     {
-        string? status = null;
-        var codes = new Dictionary<string, string?>(StringComparer.Ordinal);
-        var dates = new Dictionary<string, DateOnly?>(StringComparer.Ordinal);
-        foreach (var (column, kind) in policy.Columns.ColumnsOf(table) ?? new Dictionary<string, TriggerPolicyColumnKind>())
+        var kinds = policy.Columns.ColumnsOf(table) ?? new Dictionary<string, TriggerPolicyColumnKind>();
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (column, kind) in kinds)
         {
-            var text = TransformValues.Trimmed(row.Values.GetValueOrDefault(column));
-            switch (kind)
+            var value = row.Values.GetValueOrDefault(column);
+            var text = TransformValues.Trimmed(value);
+            if (kind is not TriggerPolicyColumnKind.Date || text is null)
             {
-                case TriggerPolicyColumnKind.Status:
-                    status = text;
-                    break;
-                case TriggerPolicyColumnKind.Code:
-                    codes[column] = text;
-                    break;
-                default:
-                    dates[column] = text is { Length: >= 10 } && TriggerPolicyRequest.TryParseDate(text[..10], out var date) ? date : null; // the day the source shows
-                    break;
+                values[column] = text;
+            }
+            else if (columns.GetValueOrDefault(column) is { AttributeType: "DateTime" } metadata
+                && TransformValues.Moment(value) is { } moment
+                && RowBinder.DateOf(moment, metadata.DateTimeBehavior) is { } written)
+            {
+                values[column] = written;
+            }
+            else
+            {
+                return RowMonitoring.Undecided;
             }
         }
 
-        var facts = RowFacts.Create(table, policy.Columns, status, codes, dates, dontMonitor: false);
+        var facts = RowFacts.FromValues(
+            table, policy.Columns, kinds, values.GetValueOrDefault, column => new InvalidOperationException($"{table}.{column} has no fact."));
         return row.RecordId is null && policy.DecideDontMonitorStamp(table, facts).Stamp ? RowMonitoring.DontMonitor
             : policy.IsLive(table, facts).IsLive ? RowMonitoring.Live
             : RowMonitoring.Baselined;

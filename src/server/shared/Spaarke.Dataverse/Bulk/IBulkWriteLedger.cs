@@ -21,7 +21,8 @@ public sealed record BulkWriteLedgerRow(string SourceId, BulkWriteRowStatus Stat
 /// <param name="Table">The table logical name.</param>
 /// <param name="ChunkId">The chunk's id: <c>c</c> plus its six-digit index over the deduplicated, key-sorted rows (matches the
 /// staging store's chunk-id rule <c>^[a-z0-9][a-z0-9_-]{0,79}$</c>).</param>
-/// <param name="ChunkHash">SHA-256 (hex) over the source system and each row's landing key and etag, in order.</param>
+/// <param name="ChunkHash">SHA-256 (hex) over the source system, the trigger policy's hash when there is one, and each row's landing key
+/// and etag, in order.</param>
 /// <param name="RowCount">Rows in the chunk.</param>
 /// <param name="Created">Rows Dataverse confirmed created.</param>
 /// <param name="Updated">Rows Dataverse confirmed updated.</param>
@@ -37,6 +38,10 @@ public sealed record BulkWriteLedgerEntry(
     int Updated,
     IReadOnlyList<BulkWriteLedgerRow> Unwritten)
 {
+    /// <summary>How many of <see cref="Created"/> are confirmed to carry the Don't Monitor stamp. Kept here because a resumed run does not
+    /// read a recorded chunk's records again, and the run that wrote them may have ended before its result reached the caller.</summary>
+    public int DontMonitorStamped { get; init; }
+
     /// <summary>True when <paramref name="other"/> records the same chunk outcome (the list compared by content).</summary>
     public bool SameContentAs(BulkWriteLedgerEntry other) =>
         other is not null &&
@@ -47,6 +52,7 @@ public sealed record BulkWriteLedgerEntry(
         RowCount == other.RowCount &&
         Created == other.Created &&
         Updated == other.Updated &&
+        DontMonitorStamped == other.DontMonitorStamped &&
         Unwritten.SequenceEqual(other.Unwritten);
 }
 
