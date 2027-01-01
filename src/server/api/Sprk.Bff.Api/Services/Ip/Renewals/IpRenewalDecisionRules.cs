@@ -84,6 +84,10 @@ internal sealed record IpRenewalStandingFacts(
     /// here, and answer <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>.</summary>
     public bool FamilyUnread { get; init; }
 
+    /// <summary>The parent and the family that the right names, whether or not their rows were found; null when it names none.</summary>
+    public Guid? ParentId { get; init; }
+    public Guid? FamilyId { get; init; }
+
     /// <summary>The three levels in resolution order, for <see cref="IpFactCodes.InstructionFor"/> (task 064c-1): the ONE resolver.</summary>
     internal IReadOnlyList<IpInstructionLevel> InstructionLevels =>
     [

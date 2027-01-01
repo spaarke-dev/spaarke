@@ -20,7 +20,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// lease and asks there again whether the caller may change the row. (7) The raise to the rules engine. Nothing is written before (5).</para>
 /// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it. And from
 /// there a fault is never answered with "the period was not changed" (<see cref="FromTheWriteOnAsync"/>). A refusal by W5 is: its Decision Record exists then, and
-/// the row is as it was.</para>
+/// the row is as it was. The decision route has no step (5) and no step (7): W5 has the Decision Record written itself, and nothing is raised
+/// (<c>ChangeDecisionAsync</c>).</para>
 /// <para><b>A repeat</b> of a request that was carried out writes nothing and raises again under the same key: that is how a raise that was lost is repaired. A
 /// repeated close or true outcome does not raise while the period is stated as closed by mistake, or while that cannot be read. When W5 is busy or loses its lease on a repeat,
 /// the answer is that the change is not confirmed, never that the period was not changed.</para>
@@ -91,18 +92,23 @@ internal sealed partial class IpRenewalByHand
     /// row that is not there has its rights asked as well, of an id that is no right, so the answer and the time it takes are those of a denied one. A check
     /// that was not answered is a retry and never a yes.
     /// </summary>
-    private async Task<(Caller? Caller, Refusal? Refusal)> CallerOfAsync(Guid renewalId, string? token, bool writes, CancellationToken ct)
+    /// <param name="unansweredIsNotFound">A check that was not answered gives the answer of a renewal that is not there, as <see cref="NotThereAsync"/> gives it.
+    /// The log keeps its code.</param>
+    private async Task<(Caller? Caller, Refusal? Refusal)> CallerOfAsync(
+        Guid renewalId, string? token, bool writes, CancellationToken ct, bool unansweredIsNotFound = false)
     {
-        (Caller?, Refusal?) NotChecked(string code, Exception? fault = null)
+        async Task<(Caller?, Refusal?)> NotChecked(string code, Exception? fault = null)
         {
             _logger.LogError("{Tag} access not checked | RenewalId: {RenewalId} | Code: {Code} | Exception: {ExceptionType}",
                 Tag, renewalId, code, fault?.GetType().Name ?? "none");
+            if (unansweredIsNotFound)
+                return (null, await NotThereAsync(renewalId, token, ct).ConfigureAwait(false));
             return (null, new Refusal(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalAccessNotChecked,
                 $"Whether you may use this renewal could not be checked, {NotChanged} Try again in a few minutes."));
         }
 
         if (await _callerAccess.GetCallerSystemUserIdAsync(token, ct).ConfigureAwait(false) is not { } person || person == Guid.Empty)
-            return NotChecked(CallerUnknownCode);
+            return await NotChecked(CallerUnknownCode).ConfigureAwait(false);
 
         Guid? right;
         try
@@ -111,12 +117,12 @@ internal sealed partial class IpRenewalByHand
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return NotChecked(RightNotReadCode, ex);
+            return await NotChecked(RightNotReadCode, ex).ConfigureAwait(false);
         }
 
         var needed = writes ? AccessRights.Read | AccessRights.Write : AccessRights.Read;
         if (await _callerAccess.GetCallerRightsForAuthorizationGateOrUnknownAsync(token, RightSet, right ?? renewalId, ct).ConfigureAwait(false) is not { } held)
-            return NotChecked(RightsNotAnsweredCode);
+            return await NotChecked(RightsNotAnsweredCode).ConfigureAwait(false);
         return right is { } rightId && (held & needed) == needed
             ? (new Caller(renewalId, rightId, person, token), null)
             : (null, NotFound);
@@ -125,20 +131,34 @@ internal sealed partial class IpRenewalByHand
     /// <summary>The one answer for a renewal that is not there and for one the caller may not use.</summary>
     private static Refusal NotFound { get; } = new(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound, "The renewal was not found, or you may not use it.");
 
+    /// <summary>The same answer after the same question: the rights are asked of an id that is no right, on the gate's own schedule.</summary>
+    private async Task<Refusal> NotThereAsync(Guid renewalId, string? token, CancellationToken ct)
+    {
+        await _callerAccess.GetCallerRightsForAuthorizationGateOrUnknownAsync(token, RightSet, renewalId, ct).ConfigureAwait(false);
+        return NotFound;
+    }
+
     /// <summary>The rights of <paramref name="person"/> on the renewal rows, with every column that these routes use.</summary>
     private IpRenewalReadRights RenewalRightsOf(Guid person) =>
         new(person, _callerAccess, _entities, IpRenewalDecisionWriter.PersonCloseRowColumns, _logger, Tag);
 
     /// <summary>The refusal of a caller without the rights on the right's renewal rows, asked before anything of a row is used; null when they hold them.</summary>
     /// <param name="changesRow">The route changes the renewal, or opens only for a caller who could: Write on it is needed too.</param>
-    private async Task<Refusal?> RenewalsRefusalAsync(Caller caller, bool changesRow, CancellationToken ct)
+    /// <param name="unansweredIsNotFound">Rows that could not be read are the same refusal and no fault; the log keeps the code.</param>
+    private async Task<Refusal?> RenewalsRefusalAsync(Caller caller, bool changesRow, CancellationToken ct, bool unansweredIsNotFound = false)
     {
-        if (await RenewalRightsOf(caller.Person).HeldAsync(caller.RightId, changesRow ? caller.RenewalId : null, ct).ConfigureAwait(false))
-            return null;
+        try
+        {
+            if (await RenewalRightsOf(caller.Person).HeldAsync(caller.RightId, changesRow ? caller.RenewalId : null, ct).ConfigureAwait(false))
+                return null;
+        }
+        catch (Exception ex) when (unansweredIsNotFound && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            _logger.LogError("{Tag} access not checked | RenewalId: {RenewalId} | Code: {Code} | Exception: {ExceptionType}",
+                Tag, caller.RenewalId, RightsNotAnsweredCode, ex.GetType().Name);
+        }
 
-        // As for a renewal that is not there (CallerOfAsync): the rights are asked of an id that is no right, on the gate's own schedule, and then the same answer.
-        await _callerAccess.GetCallerRightsForAuthorizationGateOrUnknownAsync(caller.Token, RightSet, caller.RenewalId, ct).ConfigureAwait(false);
-        return NotFound;
+        return await NotThereAsync(caller.RenewalId, caller.Token, ct).ConfigureAwait(false);
     }
 
     private static Refusal NotAvailable() => new(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalCloseNotAvailable,
@@ -176,6 +196,13 @@ internal sealed partial class IpRenewalByHand
             $"Two answers about the true outcome of this period do not agree, {NotChanged} Ask an administrator to look at them."),
         IpRenewalDecisionRules.LaterPeriodExistsCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalAbandonLaterPeriod,
             "This right has a later renewal period, so this one cannot be recorded as abandoned and the period was not changed. Its Task stays open."),
+        IpRenewalDecisionRules.DecisionSameCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalDecisionSame,
+            $"The period already has this decision, {NotChanged}"),
+        IpRenewalDecisionRules.PaymentUnderWayCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPaymentUnderWay,
+            $"A payment for this period is under way, {NotChanged} This page cannot stop the payment."),
+        IpRenewalDecisionRules.ReasonRequiredCode => ReasonRequired,
+        IpRenewalDecisionRules.MistakeStatedCode => AlreadyStated,
+        IpRenewalDecisionRules.StatementsUnreadableCode => MistakeUnreadable,
         IpRenewalDecisionRules.PaidDateInFutureCode => CorrectionInvalid("The date the fee was paid cannot be in the future."),
         // The write was sent, or may have been, and nothing says how it ended.
         IpRenewalDecisionRules.UnavailableCode => NotConfirmed,
@@ -264,6 +291,12 @@ internal sealed partial class IpRenewalByHand
 
         /// <summary>The engine made the Task and assigned it to nobody.</summary>
         internal const string Unassigned = "unassigned";
+
+        /// <summary>A period that is no longer abandoned: its missing Tasks come with the next daily check.</summary>
+        internal const string MissingTasksDailyCheck = "missing_tasks_daily_check";
+
+        /// <summary>A period that was abandoned: its open Tasks stay open, and a person cancels them.</summary>
+        internal const string OpenTasksStayOpen = "open_tasks_stay_open";
     }
 
     /// <summary>What an answer says after a raise. A code that is not known is never read as finished.</summary>

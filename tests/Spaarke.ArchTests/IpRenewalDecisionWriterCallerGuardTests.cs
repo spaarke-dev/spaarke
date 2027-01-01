@@ -30,8 +30,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>Correction</b> (<c>RecordCorrectedOutcomeAsync</c>, <c>ForCorrection</c>), and <b>the correction of an untrusted statement</b>
 /// (<c>RecordOutcomeOfUntrustedStatementAsync</c>, <c>ForUntrustedStatement</c>): the true outcome for a person ONLY (<c>IpRenewalByHand.TrueOutcomeRecordedAsync</c>),
 /// after the same check of the caller; the second behind the IP Administrator role as well. Two entries, so neither takes what is the other's.</item>
-/// <item><b>A changed decision</b> (<c>RecordDecisionChangeAsync</c>, <c>IpRenewalDecisionInput.ForDecisionChange</c>): EMPTY. The change for a person adds itself,
-/// after the same check of the caller.</item>
+/// <item><b>A changed decision</b> (<c>RecordDecisionChangeAsync</c>, <c>IpRenewalDecisionInput.ForDecisionChange</c>): the change of a decision for a person
+/// ONLY (<c>IpRenewalByHand.WriteChangeAsync</c>), after the same check of the caller.</item>
 /// <item><b>The look</b> (<c>LookAsync</c>, which writes nothing): the same class ONLY. It reads as the application, so its caller has decided who may ask.</item>
 /// </list>
 /// <para><c>InteractiveRulesService</c> is NEVER listed. The payload has one private constructor, reached only from its seven
@@ -82,11 +82,16 @@ public class IpRenewalDecisionWriterCallerGuardTests
     internal static readonly IReadOnlySet<MemberSig> AllowedPersonCloseCallers = new HashSet<MemberSig> { IpPeriodCloseCallerGuardTests.CloseRecorded };
 
     /// <summary>The change of a period's decision for a person, after its access check; nothing else.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedDecisionChangeCallers = new HashSet<MemberSig>();
+    internal static readonly IReadOnlySet<MemberSig> AllowedDecisionChangeCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "WriteChangeAsync", "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/Caller",
+            "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/DecisionRequest", "System.Boolean"),
+    };
 
     private static readonly MemberSig Look = Sig(Writer, "LookAsync", "System.Guid", "System.Guid", Ct);
 
-    /// <summary>W5's look at a row for a person: the close, the statement of a mistake, the true outcome, what their forms show, and what stands after a refusal,
+    /// <summary>W5's look at a row for a person: the close, the statement of a mistake, the true outcome, the change of a decision, what their forms show, and what stands
+    /// after a refusal or after a write whose end is not clear,
     /// each after the access check; nothing else.</summary>
     private static readonly IReadOnlySet<MemberSig> AllowedLookCallers = new HashSet<MemberSig>
     {
@@ -94,6 +99,10 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewCloseAsync", "System.Guid", "System.String", "System.String", Ct),
         IpPeriodCloseCallerGuardTests.MistakeRoute,
         IpPeriodCloseCallerGuardTests.TrueOutcomeStep,
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewDecisionAsync", "System.Guid", "System.String", "System.String", Ct),
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "ChangeDecisionAsync", "System.Guid", "System.Text.Json.JsonElement", "System.String", "System.String", Ct),
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "LookAgainAsync", "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/Caller",
+            "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/DecisionRequest"),
         Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewMistakeAsync", "System.Guid", "System.String", "System.String", Ct),
         Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "AfterARefusalAsync", "System.String", "Sprk.Bff.Api.Services.Ip.Renewals.IpTrueOutcomeFacts",
             "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow", "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/Caller"),
@@ -195,7 +204,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
 
     /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
     private static readonly string[] EmptyPins =
-        ["closure entry", "closure factory", "decision change entry", "decision change factory"];
+        ["closure entry", "closure factory"];
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {

@@ -1197,6 +1197,8 @@ internal sealed partial class IpRenewalDecisionWriter
             FamilyServiceStart = ServiceStart(family),
             ParentUnread = parent is null && right?.GetAttributeValue<EntityReference>(ParentColumn) is not null,
             FamilyUnread = right is not null && family is null,
+            ParentId = right?.GetAttributeValue<EntityReference>(ParentColumn)?.Id,
+            FamilyId = right?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightFamilyColumn)?.Id,
         };
 
         static DateOnly? ServiceStart(Entity? level) =>

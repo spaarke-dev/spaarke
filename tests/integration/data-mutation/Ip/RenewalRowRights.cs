@@ -28,6 +28,15 @@ internal sealed class RenewalRowRights
 
     public bool ColumnsFault { get; set; }
 
+    /// <summary>The rights on a record above the right (its parent, its family), by entity set; null: not answered. One that is not here is not expected.</summary>
+    public Dictionary<(string Set, Guid Id), AccessRights?> Above { get; } = [];
+
+    /// <summary>The field-secured columns of the right's table and the family's, which the person may not read.</summary>
+    public HashSet<(string Table, string Column)> SecuredAbove { get; } = [];
+
+    /// <summary>A table whose metadata is not answered.</summary>
+    public string? FaultAbove { get; set; }
+
     /// <summary>Runs after an answer about a row, with how many were given.</summary>
     public Action<int>? AfterARow { get; set; }
 
@@ -46,6 +55,8 @@ internal sealed class RenewalRowRights
     {
         lock (Asked)
         {
+            if (Above.TryGetValue((entitySet, id), out var above))
+                return Task.FromResult(above);
             if (entitySet != RowSet)
                 throw new InvalidOperationException($"{entitySet} was not expected.");
             Asked.Add((person, id.ToString("D")));
@@ -60,12 +71,23 @@ internal sealed class RenewalRowRights
         query.EntityName == IpRenewalPeriodWriter.Table && query.Criteria.Filters.Count > 0 && query.ColumnSet.Columns.SequenceEqual([IpRenewalPeriodWriter.RightColumn]);
 
     /// <summary>The metadata of the renewal columns, and nothing granted on a field-secured one.</summary>
-    public void On(Mock<IGenericEntityService> entities) =>
+    public void On(Mock<IGenericEntityService> entities)
+    {
+        foreach (var table in new[] { IpRenewalPeriodWriter.RightTable, "sprk_ipfamily" })
+        {
+            entities.Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>()))
+                .Returns(() => FaultAbove == table
+                    ? Task.FromException<IReadOnlyDictionary<string, ColumnMetadata>>(new TimeoutException("scripted"))
+                    : Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(IpRenewalDecisionWriter.InstructionColumns
+                        .ToDictionary(c => c, c => new ColumnMetadata(c, null, null, SecuredAbove.Contains((table, c)), null))));
+        }
+
         entities.Setup(e => e.GetColumnMetadataAsync(IpRenewalPeriodWriter.Table, It.IsAny<CancellationToken>()))
             .Returns(() => ColumnsFault
                 ? Task.FromException<IReadOnlyDictionary<string, ColumnMetadata>>(new TimeoutException("scripted"))
                 : Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(IpRenewalDecisionWriter.PersonCloseRowColumns
                     .ToDictionary(c => c, c => new ColumnMetadata(c, null, null, Secured.Contains(c), null))));
+    }
 
     /// <summary>For a double of the probe that is a mock.</summary>
     public void On(Mock<CallerRecordAccessProbe> probe)

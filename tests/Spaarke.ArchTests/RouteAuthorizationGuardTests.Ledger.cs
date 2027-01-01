@@ -739,7 +739,9 @@ public partial class RouteAuthorizationGuardTests
             + "written by the application (see its HandlerDecision). "
             + "GET and POST /api/ip/renewals/{id:guid}/close-period (a person closes a renewal period, and what the form shows before), GET and POST /api/ip/renewals/{id:guid}/closed-by-mistake and "
             + "POST /api/ip/renewals/{id:guid}/true-outcome (a person states that the close was a mistake, and records what is true): the caller's Read, and Write for a POST, on the renewal's right "
-            + "are asked AS THE CALLER before the availability, the row or a rule; a renewal that is not there and a right the caller may not use are one 404 (see their HandlerDecisions)."),
+            + "are asked AS THE CALLER before the availability, the row or a rule; a renewal that is not there and a right the caller may not use are one 404 (see their HandlerDecisions). "
+            + "GET and POST /api/ip/renewals/{id:guid}/decision (a user may change the decision on a renewal period until it is paid or the right has lapsed, and what the form shows before): "
+            + "the same questions in the same order, with Write for both (see their HandlerDecisions)."),
 
         // ---- IP administration: added by spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27) ----
         new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -3322,6 +3324,18 @@ public partial class RouteAuthorizationGuardTests
             + "application's: a keyed Decision Record that names the caller as the person who confirmed it (DecisionRecordWriter.WriteIpPeriodCloseAsync), then the renewal's outcome and decision columns by "
             + "W5 (IpRenewalDecisionWriter.RecordPersonCloseAsync: under the right's lease, conditional on the version the person saw, judged again, only with that record, and the person's Write on the row is asked again before it), then the raise to the rules engine. Each "
             + "has this one caller (IpPeriodCloseCallerGuardTests, IpRenewalDecisionWriterCallerGuardTests). Known limit: rights checked before the write can change in between."),
+        new HandlerDecision("GET /api/ip/renewals/{id:guid}/decision", "PreviewDecisionAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.PreviewDecisionAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, change the decision on a renewal period: internal users only (RequireInternalCallerAsync). The caller check is the one of GET /api/ip/renewals/{id:guid}/close-period "
+            + "(IpRenewalByHand.Decision.cs:78 CallerOfAsync, which asks the rights as the caller), with Read AND Write on the renewal's right. Only then the availability (IpRenewalCloseAvailability.IsAvailableAsync), then the "
+            + "caller's rights on the right's renewal rows (IpRenewalReadRights: Read on the table, each row and each column that is used, Write on this row), and only then the row is read app-only (IpRenewalDecisionWriter.LookAsync, caller-pinned). "
+            + "One 404 ip_record_not_found for a renewal that is not there, a denied right and a check that is not answered. The instruction's sentence is shown only to a caller who may read every record it comes from, with its columns. Writes nothing."),
+        new HandlerDecision("POST /api/ip/renewals/{id:guid}/decision", "ChangeDecisionAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.ChangeDecisionAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, change the decision on a renewal period: internal users only; the shape is refused before any I/O (a closed set of properties). The same caller check with Read AND Write on the renewal's right "
+            + "(IpRenewalByHand.Decision.cs:127 CallerOfAsync), then the availability, then the caller's rights on the right's renewal rows (IpRenewalReadRights), then the row app-only; one 404 as for the GET. The writes are the application's, both by W5 "
+            + "(IpRenewalDecisionWriter.RecordDecisionChangeAsync, caller-pinned) under the right's lease: a keyed Decision Record that names the caller as the person who confirmed it, then the renewal's decision columns, conditional on the version the "
+            + "person saw. The caller's Read and Write on the right, asked as the caller, and Write on the row are asked again before the record and once more before the row; a no or no answer writes nothing more. Known limit: rights checked before the write can change in between."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/closed-by-mistake", "PreviewMistakeAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewMistakeAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only (RequireInternalCallerAsync). The caller check is the one of GET /api/ip/renewals/{id:guid}/close-period "

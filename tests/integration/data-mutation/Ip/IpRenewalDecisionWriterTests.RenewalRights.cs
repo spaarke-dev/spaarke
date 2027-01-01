@@ -25,9 +25,10 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 public sealed partial class IpRenewalDecisionWriterTests
 {
     private const string ClosePreview = "close preview", Close = "close", MistakePreview = "mistake preview", Statement = "statement",
-        TrueOutcome = "true outcome", AdministratorsOutcome = "administrator's true outcome";
+        TrueOutcome = "true outcome", AdministratorsOutcome = "administrator's true outcome", DecisionPreview = "decision preview", DecisionChange = "decision change";
 
-    private static readonly string[] ByHandRoutes = [ClosePreview, Close, MistakePreview, Statement, TrueOutcome, AdministratorsOutcome];
+    private static readonly string[] ByHandRoutes =
+        [ClosePreview, Close, MistakePreview, Statement, TrueOutcome, AdministratorsOutcome, DecisionPreview, DecisionChange];
     private static readonly string[] Withheld =
         ["the table", "an answer about the table", "a row", "an answer about a row", "a field-secured column", "an answer about the columns"];
 
@@ -42,6 +43,12 @@ public sealed partial class IpRenewalDecisionWriterTests
             case Close:
                 ByHand();
                 return () => ByHand().CloseAsync(Renewal, Body(new { outcome = OtherChannel, reason = Why, rowVersion = Row.RowVersion }), "caller-token", "t", default);
+            case DecisionPreview:
+                ByHand();
+                return ShowDecision;
+            case DecisionChange:
+                ByHand();
+                return () => SendDecision(IpRenewalDecisionKey.Hold);
             case MistakePreview:
                 await AStatedMistake();
                 return () => ByHand().PreviewMistakeAsync(Renewal, "caller-token", "t", default);
@@ -117,6 +124,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(Statement, false)]
     [InlineData(TrueOutcome, true)]
     [InlineData(AdministratorsOutcome, true)]
+    [InlineData(DecisionPreview, true)]
+    [InlineData(DecisionChange, true)]
     public async Task WriteOnTheRow_IsNeededWhereTheRouteChangesIt(string route, bool needed)
     {
         APeriodAfterIt();
@@ -187,7 +196,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         _caller.Gate = gate;
 
         // With the rights nothing waits.
-        if (route is ClosePreview or MistakePreview)
+        if (route is ClosePreview or MistakePreview or DecisionPreview)
         {
             (await send()).Should().NotBeOfType<ProblemHttpResult>();
             (gate.Asked.Count, gate.Waits.Count).Should().Be((1, 0));
@@ -270,6 +279,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(Close, false)]
     [InlineData(TrueOutcome, false)]
     [InlineData(AdministratorsOutcome, false)]
+    [InlineData(DecisionChange, true)]
+    [InlineData(DecisionChange, false)]
     public async Task WriteOnTheRow_LostBeforeTheWrite_ChangesNoRow_AndTheAnswerIsTheSame(string route, bool answered)
     {
         var send = await ReadyFor(route);
@@ -298,6 +309,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(Statement)]
     [InlineData(TrueOutcome)]
     [InlineData(AdministratorsOutcome)]
+    [InlineData(DecisionPreview)]
+    [InlineData(DecisionChange)]
     public async Task WhileItIsSwitchedOff_ThatIsTheAnswer_AndNoRightOnARowIsAsked(string route)
     {
         var send = await ReadyFor(route);
@@ -320,6 +333,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData(Statement, 0)]
     [InlineData(TrueOutcome, 1)]
     [InlineData(AdministratorsOutcome, 1)]
+    [InlineData(DecisionPreview, 0)]
     public async Task WithTheRights_TheRouteAnswers_AndEachQuestionIsAskedOnce_AndWriteOnceMore(string route, int writeAgain)
     {
         var another = APeriodAfterIt().Id;

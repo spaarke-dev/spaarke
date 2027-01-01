@@ -18,7 +18,7 @@ public sealed class IpRenewalReadRightsGuardTests
     private static readonly IReadOnlyDictionary<string, string[]> ForAPerson = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["IpFactSource"] = ["Services/Ip/IpFactSource.cs"],
-        ["IpRenewalByHand"] = ["Services/Ip/IpRenewalByHand.cs", "Services/Ip/IpRenewalByHand.Close.cs", "Services/Ip/IpRenewalByHand.Mistake.cs"],
+        ["IpRenewalByHand"] = ["Services/Ip/IpRenewalByHand.cs", "Services/Ip/IpRenewalByHand.Close.cs", "Services/Ip/IpRenewalByHand.Mistake.cs", "Services/Ip/IpRenewalByHand.Decision.cs"],
         ["IpStageChange"] = ["Services/Ip/IpStageChange.cs", "Services/Ip/IpStageChange.Reinstatement.cs"],
         ["IpUnfinishedList"] = ["Services/Ip/IpUnfinishedList.cs"],
     };

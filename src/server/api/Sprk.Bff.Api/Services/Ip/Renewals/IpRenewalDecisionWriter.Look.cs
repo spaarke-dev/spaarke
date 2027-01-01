@@ -99,6 +99,32 @@ internal sealed partial class IpRenewalDecisionWriter
         return problem is not null && !later ? No(problem) : new(row, null, skippedThrough, later, _time.GetUtcNow().UtcDateTime);
     }
 
+    /// <summary>
+    /// The records that say "do not renew" for the period of <paramref name="look"/>: the right, and each record above it that is read for that. Null when that is not
+    /// what the stored instruction says, or when a record it rests on was not found. A caller who tells a person asks first whether they may read every one of these.
+    /// A fault propagates.
+    /// </summary>
+    internal async Task<IReadOnlyList<(string Table, Guid Id)>?> SaysDoNotRenewAsync(IpRenewalLook look, Guid rightId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(look);
+        var facts = await StandingFactsAsync(rightId, ct).ConfigureAwait(false);
+        var derived = IpRenewalDecisionRules.StandingDecisionOf(facts, look.Period, look.Row?.DueDate);
+        if (derived is not { Decision: IpRenewalDecisionKey.DoNotRenew, LevelUnread: false })
+            return null;
+
+        List<(string Table, Guid Id)> records = [(IpRenewalPeriodWriter.RightTable, rightId)];
+        if (derived.Source == IpFactCodes.InstructionSourceRight)
+            return records;
+        if (facts.ParentId is { } parent)
+            records.Add((IpRenewalPeriodWriter.RightTable, parent));
+        if (derived.Source == IpFactCodes.InstructionSourceParent)
+            return records;
+        if (facts.FamilyId is not { } family)
+            return null;
+        records.Add((IpFamilyInvariant.FamilyTable, family));
+        return records;
+    }
+
     /// <summary>Why the period of <paramref name="look"/> could not become Abandoned (<see cref="LaterPeriodProblemAsync"/>); null when it could. A fault
     /// propagates.</summary>
     internal async Task<string?> AbandonProblemAsync(IpRenewalLook look, Guid rightId, CancellationToken ct)

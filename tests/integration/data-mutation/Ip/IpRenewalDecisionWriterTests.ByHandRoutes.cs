@@ -69,7 +69,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                     TakeWhatWasRecorded();
                     if (q.EntityName == "systemuser" && q.Criteria.Conditions.Any(c => c.AttributeName == "systemuserid"))
                         return new EntityCollection([new Entity("systemuser", Ben) { ["fullname"] = "Ben Clark" }]);
-                    if (q.EntityName is "role" or "fieldpermission" && _caller.OnRenewals.Secured.Count > 0)
+                    if (q.EntityName is "role" or "fieldpermission" && _caller.OnRenewals.Secured.Count + _caller.OnRenewals.SecuredAbove.Count > 0)
                         return new EntityCollection();
                     return QueriedColumns.Of(q, Query(q));
                 });
@@ -962,7 +962,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     /// <summary>The engine's seam: it takes every raise, and keeps them with what the row held then.</summary>
     internal sealed class RecordingGateway : IIpRulesEngineGateway
     {
-        private IpRulesEngineCapabilities _capabilities = new(TakesClosedByMistake: true, TakesNotPayable: true);
+        private IpRulesEngineCapabilities _capabilities = new(TakesClosedByMistake: true, TakesNotPayable: true, TakesDecisionChange: true);
 
         public List<string> Steps { get; set; } = [];
 

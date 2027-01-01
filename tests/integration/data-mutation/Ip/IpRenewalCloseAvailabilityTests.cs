@@ -66,6 +66,30 @@ public sealed class IpRenewalCloseAvailabilityTests
         ("TrueOutcome", IpRenewalDecisionKey.OutcomeAbandoned),
     ];
 
+    /// <summary>The change of a decision raises nothing, so only its own answer of the engine opens it, and it opens nothing else.</summary>
+    [Fact]
+    public async Task ChangingADecision_NeedsItsOwnAnswerOfTheEngine_TheSwitchAndTheColumns()
+    {
+        var all = new IpRulesEngineCapabilities(true, true, true);
+        string? Missing(IpRulesEngineCapabilities engine, bool switchedOn = true) =>
+            IpRenewalCloseAvailability.MissingOf(IpRenewalCloseRoute.ChangeDecision, null, engine, switchedOn, "0.0");
+
+        Missing(all).Should().Be(IpRenewalCloseAvailability.EngineCode);
+        Missing(new(false, false, TakesDecisionChange: true)).Should().BeNull("neither another capability nor the contract is asked");
+        Missing(new(false, false, TakesDecisionChange: true), switchedOn: false).Should().Be(IpRenewalCloseAvailability.SwitchCode);
+        foreach (var route in Enum.GetValues<IpRenewalCloseRoute>().Where(r => r != IpRenewalCloseRoute.ChangeDecision))
+        {
+            IpRenewalCloseAvailability.MissingOf(route, OtherChannel, new(false, true, true, TakesDecisionChange: true), switchedOn: true, "99.0")
+                .Should().Be(IpRenewalCloseAvailability.EngineCode, route.ToString());
+        }
+
+        _engine = new(false, false, TakesDecisionChange: true);
+        (await Ask(IpRenewalCloseRoute.ChangeDecision)).Should().BeTrue();
+        _metadata.Answers["sprk_decision"] = """[{"IsSecured":false}]""";
+        (await Ask(IpRenewalCloseRoute.ChangeDecision)).Should().BeFalse();
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalCloseAvailability.ColumnNotSecuredCode));
+    }
+
     private async Task EveryRouteIsClosed(string condition)
     {
         foreach (var (route, outcome) in Every)

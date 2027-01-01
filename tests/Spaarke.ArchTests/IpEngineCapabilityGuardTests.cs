@@ -16,6 +16,8 @@ namespace Spaarke.ArchTests;
 /// <c>RaiseClosedByMistakeAsync</c> and <c>RaisePeriodCompletedAsync</c>, to call the engine (a method of <c>Services.Rules</c>, in the raise's own body) and to
 /// name no answer that ends in <c>_not_taken</c>. <c>TakesReinstatement</c> needs the same of <c>RaiseReinstatementAsync</c>; the change that sets it is the one that
 /// completes rules-engine task 405d.</item>
+/// <item><b>No raise to show it.</b> <c>TakesDecisionChange</c> stands for conditions outside this code (notes/release-order.md, "Before TakesDecisionChange"): it is false
+/// in every gateway, and the change that sets it edits this test.</item>
 /// <item><b>By its own entry.</b> <c>TakesClosedByMistake</c> also needs <c>RaiseClosedByMistakeAsync</c> to call
 /// <see cref="IpRenewalCorrectionIntake.RaiseAsync"/>; another entry of the engine is not enough.</item>
 /// <item><b>The gateway without an engine</b> takes nothing.</item>
@@ -82,6 +84,8 @@ public sealed class IpEngineCapabilityGuardTests
         }
 
         Needs(says.TakesReinstatement, nameof(says.TakesReinstatement), nameof(IIpRulesEngineGateway.RaiseReinstatementAsync));
+        if (says.TakesDecisionChange)
+            problems.Add($"{gateway.Name} says {nameof(says.TakesDecisionChange)}: the change that meets its conditions in notes/release-order.md edits this test");
         return problems;
     }
 
@@ -146,6 +150,8 @@ public sealed class IpEngineCapabilityGuardTests
         Assert.Contains($"{nameof(IpRenewalCorrectionIntake)}.{nameof(IpRenewalCorrectionIntake.RaiseAsync)}",
             Assert.Single(Problems(typeof(IpCapabilityControlOtherEntry), Of(typeof(IpCapabilityControlOtherEntry)))), StringComparison.Ordinal);
         Assert.Single(Problems(typeof(IpCapabilityControlNotTaking), none with { TakesReinstatement = true }));
+        Assert.Contains(nameof(none.TakesDecisionChange),
+            Assert.Single(Problems(typeof(IpCapabilityControlTaking), none with { TakesDecisionChange = true })), StringComparison.Ordinal);
         Assert.NotEmpty(NotConstant(typeof(IpCapabilityControlNotTaking)));
     }
 

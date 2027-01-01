@@ -259,6 +259,47 @@ public partial class IpEndpointsContractTests
         world.Engine.Raises.Should().ContainSingle();
     }
 
+    /// <summary>The decision on a period through the writer that the host itself builds: the members of both answers, by their names on the wire, and no raise.</summary>
+    [Fact]
+    public async Task ChangeDecision_ThroughTheHostsOwnWriter_WritesTheRowAndRaisesNothing()
+    {
+        var world = InTheHost();
+        using var switchedOn = new SwitchedOn(_factory.Services.GetRequiredService<IConfiguration>());
+        var path = $"/api/ip/renewals/{world.RenewalId:D}/decision";
+
+        var preview = await SendAsync(("GET", path, null));
+        preview.StatusCode.Should().Be(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+        using var shown = JsonDocument.Parse(await preview.Content.ReadAsStringAsync());
+        shown.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(
+            "period", "dueDate", "lastPayableDate", "decision", "decidedBy", "outcome", "rowVersion", "paymentUnderWay", "instructionNotice", "answers", "refusal");
+        var answers = shown.RootElement.GetProperty("answers").EnumerateArray().ToList();
+        answers.Should().HaveCount(3);
+        foreach (var answer in answers)
+            answer.EnumerateObject().Select(p => p.Name).Should().Equal("decision", "reasonRequired", "followUp", "refusal");
+        (shown.RootElement.GetProperty("decidedBy").ValueKind, shown.RootElement.GetProperty("refusal").ValueKind).Should().Be((JsonValueKind.Null, JsonValueKind.Null));
+        var rowVersion = shown.RootElement.GetProperty("rowVersion").GetString();
+
+        var invalid = await RefusalAsync(await SendAsync(("POST", path, new { decision = "PAY", rowVersion, outcome = "PAID" })));
+        (invalid.Status, invalid.Code).Should().Be((HttpStatusCode.BadRequest, IpErrorCodes.RenewalCloseInvalid));
+        world.Written.Should().BeEmpty();
+
+        var response = await SendAsync(("POST", path, new { decision = "HOLD", reason = "why", rowVersion }));
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        JsonSerializer.Deserialize<JsonElement>(body).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString()).Should().BeEquivalentTo(
+            new Dictionary<string, string>
+            {
+                ["renewalId"] = world.RenewalId.ToString("D"),
+                ["decision"] = "HOLD",
+                ["alreadyRecorded"] = "False",
+                ["followUp"] = string.Empty,
+            });
+        world.Row().GetAttributeValue<OptionSetValue>("sprk_decision").Value.Should().Be((int)IpRenewalDecisionRules.DecisionHold);
+        world.Written.Should().ContainSingle();
+        world.Engine.Raises.Should().BeEmpty();
+    }
+
     /// <summary>A mistake stated and settled through the host's own parts: in the ordinary way, and in the administrator's when the statement's record is not trusted.</summary>
     [Theory]
     [InlineData(false)]
