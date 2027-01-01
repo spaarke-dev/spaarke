@@ -42,6 +42,9 @@ internal sealed class RenewalCheckServiceWorld
 
     internal RenewalIdentityAnswer Identity { get; set; } = RenewalIdentityAnswer.NotChanged(World.App);
 
+    /// <summary>The tick decides what each slot would start (task 405o).</summary>
+    internal bool Decides { get; set; }
+
     internal string Slot => Stored.Slot;
 
     /// <summary>One tick over <paramref name="rights"/> (right A when none is named) of a pass that started <paramref name="after"/> the first one.</summary>
@@ -52,7 +55,7 @@ internal sealed class RenewalCheckServiceWorld
             Clock.SetUtcNow(start);
         if (Stored.PlannerClock.GetUtcNow() < start)
             Stored.PlannerClock.SetUtcNow(start);
-        var tick = new RenewalCheckTick(Stored.Release, Identity, await Stored.SealAsync(), FactCaller.ForBackgroundRun(), start);
+        var tick = new RenewalCheckTick(Stored.Release, Identity, await Stored.SealAsync(), FactCaller.ForBackgroundRun(), start) { StartActions = Decides ? Stored.StartActions() : null };
         return await new RenewalCheckService(Table.Store, Stored.Reader(), Clock, Stored.Log.For<RenewalCheckService>())
             .CheckPageAsync(rights.Length == 0 ? [World.RightA] : rights, tick, ct);
     }

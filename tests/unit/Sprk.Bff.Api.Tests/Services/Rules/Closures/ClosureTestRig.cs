@@ -684,11 +684,43 @@ internal sealed class ClosureTestRig
 
     public static TaskConfirmRequest ConfirmRequest() => new(Right);
 
+    /// <summary>Answers a read of many rows (<see cref="Many"/>) in place of the rig, or faults it; null: the rig answers.</summary>
+    public Func<QueryExpression, Func<EntityCollection>, EntityCollection>? OnMany { get; set; }
+
+    /// <summary>Task 405as: a read of rows by a list of ids or keys, or by more conditions than one value each, as Dataverse answers it.</summary>
+    private EntityCollection Many(QueryExpression query)
+    {
+        var ofRuns = query.EntityName == RunRecorder.RunEntity;
+        var found = (ofRuns ? ConfirmRuns.Values : Rows.Values.Concat(Claims.Rows.Select(c => RowOfClaim(c.Key, c.Value.Id)))).Where(r => Meets(r, query.Criteria));
+        foreach (var order in query.Orders.Reverse())
+            found = order.AttributeName == query.EntityName + "id" ? found.OrderBy(r => r.Id) : found.OrderBy(r => r.GetAttributeValue<DateTime>(order.AttributeName));
+        return new EntityCollection((query.TopCount is { } most ? found.Take(most) : found).Select(r => r.To(query.ColumnSet)).ToList());
+    }
+
+    /// <summary>The row of a completion Action that <see cref="Claims"/> holds.</summary>
+    private Entity RowOfClaim(string key, Guid id)
+    {
+        var row = CompletionAction(id);
+        row[EngineEventColumns.IntentKey] = key;
+        row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", Claims.HoldersUnverified ? Forger : Engine);
+        row["modifiedby"] = new EntityReference("systemuser", Claims.NotResumable ? Forger : Engine);
+        return row.Sealed();
+    }
+
     private EntityCollection Query(QueryExpression query)
     {
+        if (query.EntityName is RunRecorder.RunEntity or EngineEventColumns.Table
+            && (query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.In || c.Operator == ConditionOperator.BeginsWith && Equals(c.Values.Single(), RunRecorder.CloseFinishNamePrefix))
+                || query.EntityName == EngineEventColumns.Table && query.Criteria.Filters.Count > 0))
+        {
+            return OnMany is { } instead ? instead(query, () => Many(query)) : Many(query);
+        }
+
         if (query.EntityName == RunRecorder.RunEntity && query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.BeginsWith))
         {
-            var matching = ConfirmRuns.Values.Where(r => Meets(r, query.Criteria)).OrderBy(r => r.GetAttributeValue<DateTime>("modifiedon")).Select(r => r.To(query.ColumnSet));
+            var byId = query.Orders.Any(o => o.AttributeName == RunRecorder.RunEntity + "id");
+            var met = ConfirmRuns.Values.Where(r => Meets(r, query.Criteria));
+            var matching = (byId ? met.OrderBy(r => r.Id) : met.OrderBy(r => r.GetAttributeValue<DateTime>("modifiedon"))).Select(r => r.To(query.ColumnSet));
             return new EntityCollection((query.TopCount is { } most ? matching.Take(most) : matching).ToList());
         }
 
@@ -761,7 +793,9 @@ internal sealed class ClosureTestRig
     {
         bool Holds(ConditionExpression c)
         {
-            var stored = row.GetAttributeValue<object>(c.AttributeName) switch { EntityReference r => r.Id, OptionSetValue o => o.Value, var other => other };
+            var stored = c.AttributeName == row.LogicalName + "id" ? row.Id : row.GetAttributeValue<object>(c.AttributeName) switch { EntityReference r => r.Id, OptionSetValue o => o.Value, var other => other };
+            if (c.Operator == ConditionOperator.In)
+                return stored is not null && c.Values.Contains(stored);
             var asked = c.Values.SingleOrDefault();
             return c.Operator switch
             {
@@ -770,6 +804,8 @@ internal sealed class ClosureTestRig
                 ConditionOperator.Null => stored is null,
                 ConditionOperator.NotNull => stored is not null,
                 ConditionOperator.LessThan => stored is DateTime at && at < (DateTime)asked!,
+                ConditionOperator.GreaterEqual => stored is DateTime at && at >= (DateTime)asked!,
+                ConditionOperator.GreaterThan => stored is Guid id && id.CompareTo((Guid)asked!) > 0,
                 ConditionOperator.BeginsWith => stored is string text && text.StartsWith((string)asked!, StringComparison.OrdinalIgnoreCase),
                 _ => throw new NotSupportedException(c.Operator.ToString()),
             };
@@ -820,7 +856,7 @@ internal sealed class ClosureTestRig
             if (isRun)
                 stored.RowVersion = (long.Parse(stored.RowVersion) + 1).ToString();
             else
-                Bump(stored);
+                Written(stored);
         }
 
         AfterTheWrite();
@@ -863,7 +899,7 @@ internal sealed class ClosureTestRig
         {
             foreach (var (column, value) in fields)
                 Rows[id][column] = value;
-            Bump(Rows[id]);
+            Written(Rows[id]);
         }
 
         AfterTheWrite();
@@ -912,6 +948,14 @@ internal sealed class ClosureTestRig
         if (Rows[task].Contains(EngineEventColumns.BlockId))
             Rows[task][EngineEventColumns.BlockId] = BlockKeys.BlockId(action.ToString("D"), EventOutcomeTestData.RuleKey, 3);
         Bump(Rows[task]);
+    }
+
+    /// <summary>What Dataverse sets when the application writes an event row.</summary>
+    private void Written(Entity row)
+    {
+        row["modifiedon"] = Time.GetUtcNow().UtcDateTime;
+        row["modifiedby"] = new EntityReference("systemuser", Engine);
+        Bump(row);
     }
 
     private static void Bump(Entity row)

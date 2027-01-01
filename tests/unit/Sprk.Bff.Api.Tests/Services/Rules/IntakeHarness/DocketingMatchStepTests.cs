@@ -55,8 +55,20 @@ public sealed class DocketingMatchStepTests
         var right = Guid.NewGuid();
         var date = new DateOnly(2026, 12, 1);
 
-        (await world.StoreAndReadAsync(new DocketingItem { Number = 1, ActionTypeCode = Ctnf })).Should().BeNull();
-        (await world.StoreAndReadAsync(new DocketingItem { Number = 1, OfficeDate = date })).Should().BeNull();
+        var notFound = new DocketingItem { Number = 1, Reason = DocketingReasons.RightNotFound };
+        var ambiguous = new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous };
+        foreach (var broken in new[]
+        {
+            notFound with { Reason = null },
+            notFound with { ActionTypeCode = Ctnf },
+            notFound with { OfficeDate = date },
+            notFound with { AmongRightIds = [right, Guid.NewGuid()] },
+            ambiguous,
+            ambiguous with { AmongRightIds = [right] },
+            new DocketingItem { Number = 1, RightId = right, AmongRightIds = [right, Guid.NewGuid()] },
+        })
+            (await world.StoreAndReadAsync(broken)).Should().BeNull();
+        (await world.StoreAndReadAsync(ambiguous with { AmongRightIds = [right, Guid.NewGuid()] })).Should().NotBeNull();
         (await world.StoreAndReadAsync(new DocketingItem { Number = 1, RightId = right }, null!)).Should().BeNull();
         (await world.StoreAndReadAsync(
             new DocketingItem { Number = 1, RightId = right, ActionTypeCode = Ctnf, OfficeDate = date },
@@ -212,12 +224,12 @@ public sealed class DocketingMatchStepTests
     public async Task ANumberTwoRightsHold_IsAmbiguousAndNamesNeither()
     {
         var world = new DocketingWorld(Head + "US Application No. 99/000,001");
-        world.Add(app: Norm(1));
-        world.Add(app: Norm(1));
+        Guid[] rights = [world.Add(app: Norm(1)).Id, world.Add(app: Norm(1)).Id];
 
         var items = await world.MatchAsync();
 
-        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous });
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous, AmongRightIds = [.. rights.Order()] });
     }
 
     [Fact]
@@ -250,12 +262,12 @@ public sealed class DocketingMatchStepTests
     public async Task AReferenceAndANumberNamingDifferentRights_AreAmbiguous()
     {
         var world = new DocketingWorld(Head + "Your ref: P2099-0002\nUS Application No. 99/000,001");
-        world.Add(app: Norm(1), reference: "P2099-0001");
-        world.Add(reference: "P2099-0002");
+        Guid[] rights = [world.Add(app: Norm(1), reference: "P2099-0001").Id, world.Add(reference: "P2099-0002").Id];
 
         var items = await world.MatchAsync();
 
-        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous });
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous, AmongRightIds = [.. rights.Order()] });
     }
 
     [Theory]

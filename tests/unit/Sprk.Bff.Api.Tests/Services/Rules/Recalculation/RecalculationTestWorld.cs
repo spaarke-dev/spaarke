@@ -616,6 +616,17 @@ internal sealed class RecalculationWorld
 internal sealed class CapturedLog
 {
     private readonly List<string> _lines = [];
+    private readonly List<string> _errors = [];
+
+    /// <summary>The lines written as errors.</summary>
+    public IReadOnlyList<string> Errors
+    {
+        get
+        {
+            lock (_lines)
+                return [.. _errors];
+        }
+    }
 
     public string Text
     {
@@ -629,7 +640,10 @@ internal sealed class CapturedLog
     public void Clear()
     {
         lock (_lines)
+        {
             _lines.Clear();
+            _errors.Clear();
+        }
     }
 
     public ILogger<T> For<T>() => new Logger<T>(this);
@@ -643,7 +657,11 @@ internal sealed class CapturedLog
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             lock (log._lines)
+            {
                 log._lines.Add(formatter(state, exception));
+                if (logLevel == LogLevel.Error)
+                    log._errors.Add(log._lines[^1]);
+            }
         }
     }
 }

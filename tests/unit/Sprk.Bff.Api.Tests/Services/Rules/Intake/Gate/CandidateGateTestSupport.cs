@@ -219,6 +219,21 @@ internal sealed class FakeCandidateAccess : ICandidateAccess
         return Task.FromResult<IReadOnlyDictionary<Guid, bool?>>(rightIds.ToDictionary(id => id, id => FaultedRights.Contains(id) ? null : (bool?)!Walled.Contains(id)));
     }
 
+    /// <summary>The Tasks the caller cannot read.</summary>
+    public HashSet<Guid> WalledTasks { get; } = new();
+
+    /// <summary>The Tasks whose read check is not answered.</summary>
+    public HashSet<Guid> UnansweredTasks { get; } = new();
+
+    /// <summary>The Tasks asked about.</summary>
+    public List<Guid> TaskChecks { get; } = new();
+
+    public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(IReadOnlyCollection<Guid> taskIds, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        TaskChecks.AddRange(taskIds);
+        return Task.FromResult<IReadOnlyDictionary<Guid, bool?>>(taskIds.ToDictionary(id => id, id => UnansweredTasks.Contains(id) ? null : (bool?)!WalledTasks.Contains(id)));
+    }
+
     public Task<bool> CanCallerRecordAsync(Guid rightId, ClaimsPrincipal caller, CancellationToken ct)
     {
         RecordChecks.Add(rightId);

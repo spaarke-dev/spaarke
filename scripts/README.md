@@ -116,15 +116,15 @@ pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <i
 
 ### `dataverse/Setup-OnboardingLandingSchema.ps1`
 **Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the seven R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds the lookup alone to `sprk_invoice`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
-**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply. It writes only with `-Apply`; without it (or with `-DryRun`) it makes read calls only. See `docs/data-model/onboarding-landing-contract.md`.
 ```powershell
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun   # preview
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner OK, after task 011); run twice, the 2nd run changes nothing
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply    # live (owner OK, after task 011); run twice, the 2nd run changes nothing
 ```
 **The Don't Monitor section (`-IncludeDontMonitorFlag`, task 041)** runs alone: the field-secured column `sprk_dontmonitor` on ten tables and its three field security profiles. It prints the expected members and never adds one. `-FlagTables` limits an apply to named tables; a second run completes a stopped one, the publish included. `-Verify` (read calls only, any `-DataverseUrl`) exits 1 on a finding and 3 when a question could not be asked or was not answered. In every environment the section is in place and `-Verify` passes before a BFF build that reads the column is active there, and no record is flagged before that. Test: `tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1`.
 ```powershell
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -DryRun                    # preview
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables <table>        # live (owner OK for that table)
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id>                            # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables <table> -Apply # live (owner OK for that table)
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -Verify                    # add -MigrationClientId <id> -ImportWindowOpen during an import window
 ```
 

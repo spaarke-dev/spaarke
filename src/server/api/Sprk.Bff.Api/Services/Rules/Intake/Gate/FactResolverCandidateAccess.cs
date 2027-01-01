@@ -118,6 +118,22 @@ internal sealed class FactResolverCandidateAccess : ICandidateAccess
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(IReadOnlyCollection<Guid> taskIds, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(taskIds);
+        ArgumentNullException.ThrowIfNull(caller);
+        var answers = new Dictionary<Guid, bool?>();
+        foreach (var chunk in taskIds.Distinct().Chunk(RightsPerQuery))
+        {
+            var readable = await ReadableAsync("sprk_events", EngineEventColumns.Table + "id", chunk, caller, null, ct).ConfigureAwait(false);
+            foreach (var id in chunk)
+                answers[id] = readable?.ContainsKey(id);
+        }
+
+        return answers;
+    }
+
+    /// <inheritdoc />
     public async Task<bool> CanCallerRecordAsync(Guid rightId, ClaimsPrincipal caller, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(caller);

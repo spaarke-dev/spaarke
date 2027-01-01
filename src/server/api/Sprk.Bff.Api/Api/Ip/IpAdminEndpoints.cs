@@ -120,9 +120,10 @@ public static class IpAdminEndpoints
             .WithName("GetIpUnfinishedFollowUps")
             .WithSummary("List what stays unfinished on IP rights")
             .WithDescription("Read fresh; nothing is stored or changed. 'entries': kind (CHANGE_OPEN, CHANGE_NOT_USABLE, OTHER_FILING_DATE, ENGINE_REFUSED, MISTAKE_NOT_TRUSTED, " +
-                "SETTLEMENT_NOT_TRUSTED, ANSWERS_DIFFER, FILING_TYPE_ACTION), the right by id and name when the caller can read it (null for CHANGE_NOT_USABLE), a code, and since " +
+                "SETTLEMENT_NOT_TRUSTED, ANSWERS_DIFFER, FILING_TYPE_ACTION, PRIORITY_STATEMENT), the right by id and name when the caller can read it (null for CHANGE_NOT_USABLE), a code, and since " +
                 "when, where known. CHANGE_OPEN with the code ip_date_copy.setting_off: the setting Ip:PctFilingDateCorrection:Enabled was off when the follow-up last came to the right, " +
-                "and nothing else holds it back; no fault, and nothing to correct on the right. 'othersExist': there are also entries about rights, or renewals of rights, that the caller can't read; no number and no kind. 'notRead': the kinds that could not be read, " +
+                "and nothing else holds it back; no fault, and nothing to correct on the right. 'othersExist': there are also entries about rights, or renewals of rights, that the caller can't read; no number and no kind. " +
+                "Entries about statements on priority that the caller can't see in full are not part of this mark. 'notRead': the kinds that could not be read, " +
                 "or not all of them; never an empty list instead. 'notComplete': there are more entries than the list goes through.")
             .Produces<IpUnfinishedList.Answer>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

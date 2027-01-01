@@ -237,6 +237,35 @@ public sealed class CandidateAccessAuthTests
             .Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = null, [alone] = true });
     }
 
+    [Theory]
+    [InlineData("rows", true)]
+    [InlineData("no Read on the table", false)]
+    [InlineData("a failure", null)]
+    [InlineData("a first page", null)]
+    [InlineData("another person's request", null)]
+    public async Task ManyTasks_AreReadTogetherAsTheCaller_AndWithoutAWholeAnswerNotAnswered(string how, bool? expected)
+    {
+        var (task, hidden) = (Guid.NewGuid(), Guid.NewGuid());
+        var row = $"[{{\"sprk_eventid\":\"{task}\"}}]";
+        var reads = new CallerReads
+        {
+            Answer = _ => how switch
+            {
+                "no Read on the table" => DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "no"),
+                "a failure" => DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.RateLimited, "busy"),
+                "a first page" => CallerReads.Rows(row, ",\"@odata.nextLink\":\"next\""),
+                _ => CallerReads.Rows(row),
+            },
+        };
+        var (access, http) = AccessOf(reads);
+
+        var answers = await access.CanCallerReadTasksAsync([task, hidden, task], how == "another person's request" ? Cand.User("user-b") : http.User, CancellationToken.None);
+
+        answers.Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [task] = expected, [hidden] = expected is null ? null : false });
+        if (how == "rows")
+            reads.Paths.Should().ContainSingle().Which.Should().StartWith("sprk_events?$select=sprk_eventid&$filter=").And.Contain($"'{hidden:D}'");
+    }
+
     [Fact]
     public async Task ManyRights_ACallerWithoutReadOnTheTable_ReadsNone()
     {
