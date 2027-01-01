@@ -111,6 +111,9 @@ public static class DraftedEmailHtml
     // Reading back what was written settles in two passes; a body that needs more than this is not used.
     private const int MaxPasses = 6;
 
+    // The words of a link are compared with its address. A link with more text than this goes, and its text stays.
+    private const int MaxLinkTextLength = 2000;
+
     private static readonly HashSet<string> Elements = new(StringComparer.Ordinal)
     {
         "p", "br", "span", "b", "strong", "i", "em", "u", "s", "h1", "h2", "h3", "blockquote", "ul", "ol", "li", "a",
@@ -183,13 +186,13 @@ public static class DraftedEmailHtml
     /// </summary>
     public static DraftedEmailHtmlResult ReduceWithAddresses(string html) => Reduce(html, writeAddresses: true);
 
-    private static DraftedEmailHtmlResult Reduce(string html, bool writeAddresses)
+    internal static DraftedEmailHtmlResult Reduce(string html, bool writeAddresses, int maxPasses = MaxPasses)
     {
         ArgumentNullException.ThrowIfNull(html);
 
         try
         {
-            return ReduceUntilSettled(html, writeAddresses);
+            return ReduceUntilSettled(html, writeAddresses, maxPasses);
         }
         catch (Exception)
         {
@@ -198,13 +201,13 @@ public static class DraftedEmailHtml
         }
     }
 
-    private static DraftedEmailHtmlResult ReduceUntilSettled(string html, bool writeAddresses)
+    private static DraftedEmailHtmlResult ReduceUntilSettled(string html, bool writeAddresses, int maxPasses)
     {
         var removed = new Dictionary<DraftedEmailHtmlPart, int>();
 
         // What was written is read back until reading it changes nothing: taking an element away can leave a nesting that
         // a parser reads in another way (a link inside a link), and what is given back is what a mail client will read.
-        for (var pass = 0; pass < MaxPasses; pass++)
+        for (var pass = 0; pass < maxPasses; pass++)
         {
             if (html.Length > MaxHtmlLength)
             {
@@ -434,6 +437,7 @@ public static class DraftedEmailHtml
                 to.SetAttribute("href", target.Address);
             }
 
+            // The words of a link stand in the order they are compared in: no direction is set in one.
             foreach (var attribute in from.Attributes)
             {
                 var name = attribute.Name;
@@ -451,7 +455,7 @@ public static class DraftedEmailHtml
                 {
                     WriteStyle(value, to);
                 }
-                else if (name == "dir" && value.Trim().ToLowerInvariant() is "ltr" or "rtl" or "auto")
+                else if (name == "dir" && _openLinks == 0 && to.LocalName != "a" && value.Trim().ToLowerInvariant() is "ltr" or "rtl" or "auto")
                 {
                     to.SetAttribute(name, value.Trim().ToLowerInvariant());
                 }
@@ -726,13 +730,7 @@ public static class DraftedEmailHtml
             if (!address.StartsWith(WebPrefix, StringComparison.OrdinalIgnoreCase)
                 || !Uri.TryCreate(address, UriKind.Absolute, out var uri)
                 || uri.UserInfo.Length > 0
-                || uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
-            {
-                return null;
-            }
-
-            var host = uri.HostNameType == UriHostNameType.Dns ? AsciiHost(uri.IdnHost) : uri.Host;
-            if (host is null)
+                || HostOf(uri) is not { } host)
             {
                 return null;
             }
@@ -740,6 +738,24 @@ public static class DraftedEmailHtml
             var port = uri.IsDefaultPort ? string.Empty : string.Create(CultureInfo.InvariantCulture, $":{uri.Port}");
             var written = WebPrefix + host + port + uri.PathAndQuery + uri.Fragment;
             return new LinkTarget(written, written, host, IsEmail: false);
+        }
+
+        private static string? HostOf(Uri uri)
+        {
+            try
+            {
+                return uri.HostNameType switch
+                {
+                    UriHostNameType.Dns => AsciiHost(uri.IdnHost),
+                    UriHostNameType.IPv4 or UriHostNameType.IPv6 => uri.Host,
+                    _ => null,
+                };
+            }
+            catch (UriFormatException)
+            {
+                // IdnHost throws for a name that has no ASCII form.
+                return null;
+            }
         }
 
         private static LinkTarget? ReadEmail(string address, out int removedFields)
@@ -778,6 +794,7 @@ public static class DraftedEmailHtml
     private static class LinkText
     {
         private static readonly char[] Separators = ['<', '>', '"', '“', '”', '„', '«', '»', '(', ')', '[', ']', '{', '}', '|', ',', ';'];
+        private static readonly char[] NarrowSpaces = ['\u2006', '\u2008', '\u2009', '\u200A', '\u202F', '\u205F', '\u2028', '\u2029'];
         private static readonly char[] AfterHost = ['/', '\\', '?', '#', ':'];
 
         // File endings that are not top-level domains: "Agreement.docx" is a document, not a host.
@@ -790,7 +807,11 @@ public static class DraftedEmailHtml
         /// <summary>Whether the text is the address itself, with or without its scheme.</summary>
         internal static bool IsTheAddress(string shown, LinkTarget target)
         {
-            var text = Comparable(shown);
+            if (Comparable(shown) is not { } text)
+            {
+                return false;
+            }
+
             if (target.IsEmail)
             {
                 text = text.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? text["mailto:".Length..] : text;
@@ -801,9 +822,19 @@ public static class DraftedEmailHtml
                 && LinkTarget.ReadWeb(text.Contains("://", StringComparison.Ordinal) ? text : "https://" + text)?.Address == target.Address;
         }
 
-        /// <summary>Whether the text names a host or an email address that is not the target's.</summary>
-        internal static bool NamesAnotherAddress(string shown, LinkTarget target) =>
-            Comparable(shown)
+        /// <summary>
+        /// Whether the text names a host or an email address that is not the target's, or cannot be compared. A space narrower
+        /// than an ordinary one is read both as a space and as nothing.
+        /// </summary>
+        internal static bool NamesAnotherAddress(string shown, LinkTarget target)
+        {
+            var closed = string.Concat(shown.Split(NarrowSpaces));
+            return TextNamesAnother(shown, target) || (closed.Length < shown.Length && TextNamesAnother(closed, target));
+        }
+
+        private static bool TextNamesAnother(string shown, LinkTarget target) =>
+            Comparable(shown) is not { } text
+            || text
                 .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .SelectMany(word => word.Split(Separators, StringSplitOptions.RemoveEmptyEntries))
                 .Any(word => WordNamesAnother(word, target));
@@ -871,7 +902,12 @@ public static class DraftedEmailHtml
             return false;
         }
 
-        private static bool IsHostOf(string host, LinkTarget target) => AsciiHost(host) == target.Host;
+        private static bool IsHostOf(string host, LinkTarget target) =>
+            AsciiHost(host) is { } ascii && WithoutWww(ascii) == WithoutWww(target.Host);
+
+        // "www.example.com" and "example.com" are one host here; "www.com" stays what it is.
+        private static string WithoutWww(string host) =>
+            host.StartsWith("www.", StringComparison.Ordinal) && host.IndexOf('.', 4) > 0 ? host[4..] : host;
 
         private static bool IsHostCharacter(char character) =>
             char.IsLetterOrDigit(character) || char.IsSurrogate(character) || character is '.' or '-' or '_'
@@ -895,10 +931,43 @@ public static class DraftedEmailHtml
                 || (last.Length >= 2 && !last.Any(char.IsDigit) && !FileEndings.Contains(last));
         }
 
-        private static string Comparable(string shown)
+        /// <summary>The text with one form for each letter and dot, or null when it is too long or has no such form.</summary>
+        private static string? Comparable(string shown)
         {
+            if (shown.Length > MaxLinkTextLength)
+            {
+                return null;
+            }
+
             var text = OnOneLine(shown);
-            return text.IsNormalized(NormalizationForm.FormKC) ? text : OnOneLine(text.Normalize(NormalizationForm.FormKC));
+            return (InOneForm(text) ?? InOneForm(WithoutUnassigned(text)))?.Replace('\u3002', '.');
+        }
+
+        private static string? InOneForm(string text)
+        {
+            try
+            {
+                return text.IsNormalized(NormalizationForm.FormKC) ? text : OnOneLine(text.Normalize(NormalizationForm.FormKC));
+            }
+            catch (ArgumentException)
+            {
+                // Normalizing refuses a text with a character it does not know.
+                return null;
+            }
+        }
+
+        // A box for each: it is no part of a host, as such a character is none.
+        private static string WithoutUnassigned(string text)
+        {
+            var known = new StringBuilder(text.Length);
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var unknown = rune == Rune.ReplacementChar
+                    || Rune.GetUnicodeCategory(rune) is UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse;
+                known.Append(unknown ? "\u25A1" : rune.ToString());
+            }
+
+            return known.ToString();
         }
     }
 }

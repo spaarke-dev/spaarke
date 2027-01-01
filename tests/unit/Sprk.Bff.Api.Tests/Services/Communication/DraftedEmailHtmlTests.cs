@@ -155,6 +155,13 @@ public class DraftedEmailHtmlTests
     [InlineData("https://example.test/", "https://localhost/a")]
     [InlineData("https://example.test/", "\uFF45xample.com")]
     [InlineData("https://example.test/", "a@example.test")]
+    [InlineData("https://example.test/", "sub.example.test")]
+    [InlineData("https://www.example.test/", "sub.example.test")]
+    [InlineData("https://www.example.test/", "www.www.example.test")]
+    [InlineData("https://www.com/", "https://com/")]
+    [InlineData("https://example.test/", "example\u3002com")]
+    [InlineData("https://example.test/", "example\uFF61com")]
+    [InlineData("https://example.test/", "\uF0B7 example.com")]
     [InlineData("mailto:a@example.test", "b@example.test")]
     [InlineData("mailto:a@example.test", "a@example.com")]
     [InlineData("mailto:a@example.test", "Mail: a@example.com!")]
@@ -172,6 +179,14 @@ public class DraftedEmailHtmlTests
     [InlineData("https://example.test/a", "the matter")]
     [InlineData("https://example.test/a", "example.test")]
     [InlineData("https://example.test/a", "See https://example.test/b.")]
+    [InlineData("https://example.test/", "www.example.test")]
+    [InlineData("https://www.example.test/", "example.test")]
+    [InlineData("https://www.example.test/", "See https://example.test/a")]
+    [InlineData("https://example.test/a", "\u00DCber-")]
+    [InlineData("https://example.test/a", "\u05D4\u05E1\u05DB\u05DD-")]
+    [InlineData("https://example.test/a", "Kl\uFFFDger")]
+    [InlineData("https://example.test/a", "\uF0B7 the matter")]
+    [InlineData("https://example.test/a", "\U0001FAE9")]
     [InlineData("https://example.test/a", "EXAMPLE.TEST's page")]
     [InlineData("https://example.test/a", "Agreement.docx, clause 12.3.4 (e.g. U.S. and/or 1.2)")]
     [InlineData("https://example.test/a", "example.test/files/readme.md")]
@@ -259,6 +274,124 @@ public class DraftedEmailHtmlTests
         same.DifferingLinks.Should().BeEmpty();
         other.Html.Should().Be("example.com");
         CountsOf(other).Should().Be("Link=1, LinkCharacter=1");
+    }
+
+    [Theory]
+    [InlineData("\u0001")]
+    [InlineData("\u0085")]
+    [InlineData("\u034F")]
+    [InlineData("\u061C")]
+    [InlineData("\u115F")]
+    [InlineData("\u1160")]
+    [InlineData("\u17B4")]
+    [InlineData("\u180E")]
+    [InlineData("\uFE0F")]
+    [InlineData("\uFFF9")]
+    [InlineData("\uFFA0")]
+    [InlineData("\U0001BCA0")]
+    [InlineData("\U0001D173")]
+    public void Reduce_WithACharacterThatShowsNothingInLinkText_ComparesWithoutIt(string character)
+    {
+        var result = DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">example.{character}com</a>");
+
+        result.Html.Should().Be("example.com");
+        CountsOf(result).Should().Be("Link=1, LinkCharacter=1");
+    }
+
+    [Theory]
+    [InlineData("\u2006")]
+    [InlineData("\u2008")]
+    [InlineData("\u2009")]
+    [InlineData("\u200A")]
+    [InlineData("\u202F")]
+    [InlineData("\u205F")]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    public void Reduce_WithANarrowSpaceInLinkText_ComparesWithAndWithoutIt(string space)
+    {
+        DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">example{space}.com</a>").Html.Should().Be($"example{space}.com");
+        DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">see{space}example.com</a>").Html.Should().Be($"see{space}example.com");
+
+        var kept = DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">the{space}matter</a>");
+        kept.Html.Should().Be($"<a href=\"https://example.test/\">the{space}matter</a>");
+        kept.HasRemovals.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Reduce_WithADirectionInALink_LeavesItOutThereAndKeepsItOutside()
+    {
+        var result = DraftedEmailHtml.Reduce(
+            "<p dir=\"rtl\"><a href=\"https://example.test/\" dir=\"rtl\"><span dir=\"ltr\">one</span><b dir=\"rtl\">two</b></a></p>");
+
+        result.Html.Should().Be("<p dir=\"rtl\"><a href=\"https://example.test/\"><span>one</span><b>two</b></a></p>");
+        CountsOf(result).Should().Be("Attribute=3");
+    }
+
+    [Theory]
+    [InlineData("https://exam\u2026ple.test/")]
+    [InlineData("https://exam\u200Dple.test/")]
+    [InlineData("https://exam\uFFFDple.test/")]
+    [InlineData("https://example.test:99999/")]
+    public void Reduce_WithATargetThatIsNoAddress_TakesTheLinkAndKeepsTheBody(string target)
+    {
+        var result = DraftedEmailHtml.Reduce($"<p>Dear all</p><a href=\"{target}\">the matter</a>");
+
+        result.Html.Should().Be("<p>Dear all</p>the matter");
+        CountsOf(result).Should().Be("Link=1");
+    }
+
+    [Fact]
+    public void Reduce_WithAPortAQueryAndAFragment_KeepsThem()
+    {
+        const string html = "<a href=\"https://example.test:8443/a?b=1#c\">the matter</a>";
+
+        var result = DraftedEmailHtml.Reduce(html);
+
+        result.Html.Should().Be(html);
+        result.DifferingLinks.Should().Equal(new DraftedEmailLink("the matter", "https://example.test:8443/a?b=1#c"));
+    }
+
+    [Fact]
+    public void Reduce_WithMoreLinkTextThanIsCompared_TakesTheLinkAndKeepsTheText()
+    {
+        var longest = new string('a', 2000);
+        var marks = "a" + string.Concat(Enumerable.Repeat("\u0315\u0300", 45_000));
+
+        DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">{longest}</a>").HasRemovals.Should().BeFalse();
+        DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">{longest}a</a>").Html.Should().Be(longest + "a");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        DraftedEmailHtml.Reduce($"<a href=\"https://a.b\">{marks}</a>").Html.Should().Be(marks);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), "comparing all of it takes far longer");
+    }
+
+    [Fact]
+    public void Reduce_WithABodyThatDoesNotSettle_GivesNoBody()
+    {
+        const string body = "<div>Dear all</div>";
+
+        var result = DraftedEmailHtml.Reduce(body, writeAddresses: false, maxPasses: 1);
+
+        result.Outcome.Should().Be(DraftedEmailHtmlOutcome.Failed);
+        result.Html.Should().BeNull();
+        result.HasRemovals.Should().BeFalse();
+        DraftedEmailHtml.Reduce(body, writeAddresses: false, maxPasses: 2).Html.Should().Be("Dear all");
+    }
+
+    [Fact]
+    public void Reduce_WithAFaultWhileReading_GivesNoBodyAndNoException()
+    {
+        // On a small stack the walk stops itself before the stack ends, with an exception.
+        var body = string.Concat(Enumerable.Repeat("<span>", 900)) + "Dear all" + string.Concat(Enumerable.Repeat("</span>", 900));
+        DraftedEmailHtml.Reduce(body).Outcome.Should().Be(DraftedEmailHtmlOutcome.Reduced);
+
+        DraftedEmailHtmlResult? result = null;
+        var thread = new Thread(() => result = DraftedEmailHtml.Reduce(body), 256 * 1024);
+        thread.Start();
+        thread.Join();
+
+        result!.Outcome.Should().Be(DraftedEmailHtmlOutcome.Failed);
+        result.Html.Should().BeNull();
+        result.DifferingLinks.Should().BeEmpty();
     }
 
     [Fact]
