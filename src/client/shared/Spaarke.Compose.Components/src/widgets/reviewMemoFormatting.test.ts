@@ -9,6 +9,7 @@
 import {
   selectMemoNegativeMessage,
   buildGenerateReviewSummaryRequest,
+  buildSummaryPageInput,
   MEMO_NO_MEMO_MESSAGE,
   MEMO_NO_FINDINGS_MESSAGE,
   MEMO_SESSION_NOT_BOUND_MESSAGE,
@@ -172,5 +173,58 @@ describe('buildGenerateReviewSummaryRequest', () => {
   it('yields zero sections for an empty finding list — the caller refuses on that, never posts an empty summary', () => {
     const { request } = buildGenerateReviewSummaryRequest([], 'High');
     expect(request.sections).toEqual([]);
+  });
+});
+
+describe('a finding with no standard reference', () => {
+  const normal = {
+    sectionRef: 'Section 3',
+    quotedText: 'Either party may assign this agreement without consent.',
+    riskLevel: 'Medium',
+    standardRef: 'B5 - Assignment',
+    flaggedClause: 'The agreement permits assignment without consent.',
+    assessment: 'This deviates from the firm standard.',
+  };
+  const unreferenced = {
+    sectionRef: 'Section 4',
+    quotedText: 'The parties will meet once a year.',
+    riskLevel: 'High',
+    standardRef: '',
+    flaggedClause: 'Text addressed to a reviewer: closing remark',
+    assessment: 'An attorney should look at this text and decide whether to remove it.',
+  };
+
+  it('keeps its place on both payloads and its row in the email body', () => {
+    const { request, droppedCount } = buildGenerateReviewSummaryRequest([normal, unreferenced], 'High');
+    expect(droppedCount).toBe(0);
+    expect(request.sections).toEqual([normal, unreferenced]);
+
+    const summaryPage = buildSummaryPageInput([normal, unreferenced], 'High');
+    expect(summaryPage.flaggedSections).toEqual([normal, unreferenced]);
+
+    // The persisted record as the server returns it: "—" stands where there is no reference.
+    const body = buildReviewMemoEmailBody({
+      analysisId: 'a1',
+      memo: {
+        schemaVersion: '1',
+        overallRisk: 'High',
+        sectionCount: 2,
+        sections: [normal, { ...unreferenced, standardRef: '—' }].map(f => ({
+          location: f.sectionRef,
+          before: f.quotedText,
+          after: f.quotedText,
+          why: f.assessment,
+          flaggedClause: f.flaggedClause,
+          standardRef: f.standardRef,
+        })),
+      },
+    });
+    const rows = Array.from(new DOMParser().parseFromString(body, 'text/html').querySelectorAll('tbody tr')).map(row =>
+      Array.from(row.querySelectorAll('td')).map(cell => cell.textContent)
+    );
+    expect(rows).toEqual([
+      ['Section 3', normal.quotedText, normal.quotedText, normal.assessment, 'B5 - Assignment'],
+      ['Section 4', unreferenced.quotedText, unreferenced.quotedText, unreferenced.assessment, '—'],
+    ]);
   });
 });

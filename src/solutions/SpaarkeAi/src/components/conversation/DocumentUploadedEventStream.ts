@@ -48,6 +48,7 @@
  */
 
 import { readSseStream, parseSseEvent } from '@spaarke/ui-components';
+import { showOtherElementsAsText } from '@spaarke/ui-components/services/modelHtml';
 import { assistantTextToDraftHtml, escapeHtml } from './assistantDraftHtml';
 
 // ---------------------------------------------------------------------------
@@ -305,8 +306,9 @@ export function isComposeDraftDocument(payload: unknown): payload is Record<stri
 
 /**
  * R7-4 — build the Compose seed for a `compose-draft-document` result. `body_html` is the
- * LLM-authored, editor-ready document HTML (DEF-08 Part A) and is seeded VERBATIM (the Compose
- * editor mounts it as `widget_load` → `widgetData.compose.draft.html`). Falls back to wrapping the
+ * LLM-authored, editor-ready document HTML (DEF-08 Part A). Its text, headings, lists, tables, emphasis
+ * and links are seeded as they are, any other element (a picture, for example) as text; the Compose editor
+ * mounts it as `widget_load` → `widgetData.compose.draft.html`. Falls back to wrapping the
  * title as plain text if `body_html` is somehow empty (never reached after `isComposeDraftDocument`).
  * Returns the tab title too (from `title`, default "Draft document") for the tab label + confirmation.
  */
@@ -319,7 +321,7 @@ export function buildDraftDocumentComposeSeed(record: Record<string, unknown>): 
     typeof record.title === 'string' && record.title.trim().length > 0
       ? record.title.trim()
       : 'Draft document';
-  const html = bodyHtml.length > 0 ? bodyHtml : assistantTextToDraftHtml(title);
+  const html = bodyHtml.length > 0 ? showOtherElementsAsText(bodyHtml) : assistantTextToDraftHtml(title);
   return { html, title };
 }
 

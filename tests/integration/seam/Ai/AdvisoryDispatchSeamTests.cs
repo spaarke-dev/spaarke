@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Ai.EventRules;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Seam.Ai;
@@ -180,6 +181,7 @@ public sealed class AdvisoryDispatchSeamTests
                 Sessions, Routing.Object, Scope.Object,
                 ActionRunner.Object, ContextBinder.Object,
                 registry.Object, Mock.Of<ISessionFileTextSource>(), router, pending,
+                FakeFileCheck.SentTextsUnchecked,
                 Options.Create(new EventRulesOptions { ReadinessProbeAttempts = 1, ReadinessProbeDelayMs = 0 }),
                 new Sprk.Bff.Api.Telemetry.AiTelemetry(),
                 Mock.Of<ILogger<SessionDispatchOrchestrator>>(),

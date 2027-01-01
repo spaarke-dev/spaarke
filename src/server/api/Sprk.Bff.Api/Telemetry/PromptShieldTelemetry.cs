@@ -11,6 +11,7 @@ namespace Sprk.Bff.Api.Telemetry;
 /// Emitted instruments:
 ///   - <c>ai_safety_prompt_shield_blocked_total</c>  Counter  — blocked requests by reason
 ///   - <c>ai_safety_prompt_shield_latency_ms</c>    Histogram — P50/P95/P99 latency per scan
+///   - <c>ai_safety_sent_text_checks_total</c>      Counter  — checks of sent texts by route and outcome
 ///
 /// Labels on blocked counter:
 ///   - <c>reason</c>: <c>user_injection</c> | <c>document_injection</c>
@@ -19,6 +20,10 @@ namespace Sprk.Bff.Api.Telemetry;
 ///   - <c>outcome</c>: <c>blocked</c> | <c>safe</c> | <c>fail_open</c>
 ///   - <c>fail_open_cause</c>: <c>timeout</c> | <c>error</c> | <c>auth</c> (task 230b) | <c>input</c> | <c>-</c> (when not fail-open).
 ///     A fail-open scan records ONE sample, outcome <c>fail_open</c> — never also <c>safe</c>.
+///
+/// Labels on the sent-text counter:
+///   - <c>route</c>: <c>saved</c> | <c>refine</c> | <c>dispatch</c>
+///   - <c>outcome</c>: <c>allowed</c> | <c>refused</c> | <c>not_in_full</c> | <c>no_answer</c>
 /// </summary>
 public sealed class PromptShieldTelemetry : IDisposable
 {
@@ -27,6 +32,7 @@ public sealed class PromptShieldTelemetry : IDisposable
     private readonly Meter _meter;
     private readonly Counter<long> _blockedTotal;
     private readonly Histogram<double> _latencyMs;
+    private readonly Counter<long> _sentTextChecks;
     private volatile bool _hasCompletedScan;
 
     /// <summary>
@@ -48,6 +54,11 @@ public sealed class PromptShieldTelemetry : IDisposable
             name: "ai_safety_prompt_shield_latency_ms",
             unit: "ms",
             description: "Wall-clock latency of each Prompt Shield API scan.");
+
+        _sentTextChecks = _meter.CreateCounter<long>(
+            name: "ai_safety_sent_text_checks_total",
+            unit: "{check}",
+            description: "Checks of texts sent for a model outside the chat turn, by route and outcome.");
     }
 
     /// <summary>
@@ -92,6 +103,23 @@ public sealed class PromptShieldTelemetry : IDisposable
             new KeyValuePair<string, object?>("outcome", "fail_open"),
             new KeyValuePair<string, object?>("fail_open_cause", cause));
     }
+
+    /// <summary>Records one check of a sent text (<see cref="SentTextCheck"/>).</summary>
+    internal void RecordSentText(SentTextRoute route, SentTextUse use) => _sentTextChecks.Add(1,
+        new KeyValuePair<string, object?>("route", route switch
+        {
+            SentTextRoute.Saved => "saved",
+            SentTextRoute.Refine => "refine",
+            SentTextRoute.Dispatch => "dispatch",
+            _ => throw new ArgumentOutOfRangeException(nameof(route), route, null),
+        }),
+        new KeyValuePair<string, object?>("outcome", use switch
+        {
+            SentTextUse.Allowed => "allowed",
+            SentTextUse.Refused => "refused",
+            SentTextUse.NotInFull => "not_in_full",
+            _ => "no_answer",
+        }));
 
     /// <inheritdoc/>
     public void Dispose() => _meter.Dispose();

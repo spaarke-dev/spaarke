@@ -117,7 +117,7 @@ public sealed class ManagePinnedContextHandlerTests : TypedToolHandlerTestFixtur
 
     [Theory]
     [InlineData("refused", SavedTextCheck.RefusedDetail)]
-    [InlineData("not in full", SavedTextCheck.NoAnswerDetail)]
+    [InlineData("not in full", SavedTextCheck.NotInFullDetail)]
     [InlineData("no answer", SavedTextCheck.NoAnswerDetail)]
     public async Task ExecuteChatAsync_StoresNoPin_WhenTheTextIsNotPassed(string answer, string detail)
     {

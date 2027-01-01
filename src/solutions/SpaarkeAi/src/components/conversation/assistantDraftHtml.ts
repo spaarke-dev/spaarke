@@ -4,7 +4,7 @@
  * Converts an assistant message's plain/markdown-ish text into the minimal semantic HTML the
  * Compose editor seeds from (via `ComposeLaunchContext.draft.html` → ComposeEditor `initialHtml`).
  * This is the MANUAL fallback path ("Open in Compose" per-message affordance) — the primary Part A
- * path carries the LLM-authored `body_html` verbatim from the `compose-draft-document` ledger
+ * path carries the LLM-authored `body_html` from the `compose-draft-document` ledger
  * output. This helper is deliberately conservative: it does NOT attempt full markdown rendering
  * (no external dependency); it splits paragraphs on blank lines and preserves single line breaks,
  * HTML-escaping the text so the drafted content can never inject markup into the editor.

@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
@@ -257,19 +258,26 @@ public sealed class BindingCapabilityTool : AIFunction
         // one budget unit and is recorded on the ToolChain (NFR-09: elicitation turns
         // count within the per-turn tool budget).
         var missing = BindingInputSchemaValidator.FindMissingRequired(_binding.InputSchemaJson, arguments);
-        if (missing.Count > 0)
-        {
-            return await SuspendForElicitationAsync(
-                scope.ServiceProvider, missing, arguments, cancellationToken).ConfigureAwait(false);
-        }
-        // ── End FR-P2-03 validation ──────────────────────────────────────────────
-
         JsonElement? args = null;
         if (arguments is { Count: > 0 })
         {
             args = JsonSerializer.SerializeToElement(
                 arguments.ToDictionary(a => a.Key, a => a.Value));
         }
+
+        if (missing.Count > 0)
+        {
+            // A call that waits for more arguments is stored before there is a dispatch, with its arguments as they are.
+            var use = await orchestrator.CheckStoredTextsAsync(args, cancellationToken).ConfigureAwait(false);
+            if (use != SentTextUse.Allowed)
+            {
+                return NotRun(SentTextCheck.DetailOf(use));
+            }
+
+            return await SuspendForElicitationAsync(
+                scope.ServiceProvider, missing, arguments, cancellationToken).ConfigureAwait(false);
+        }
+        // ── End FR-P2-03 validation ──────────────────────────────────────────────
 
         // ── DEF-11 (spaarkeai-compose-r2) document-session routing ──────────────────────────────
         // A `compose`-disposition capability invoked from the TEXT/agent path still runs inside the
@@ -355,6 +363,7 @@ public sealed class BindingCapabilityTool : AIFunction
         {
             string? summary = null;
             string? error = null;
+            string? errorCode = null;
             string? disposition = null;
             JsonElement? launchPayload = null;
             var files = string.Empty;
@@ -366,6 +375,7 @@ public sealed class BindingCapabilityTool : AIFunction
                 }
 
                 error = chunk.Error;
+                errorCode = chunk.ErrorCode;
                 summary = chunk.Summary ?? chunk.Content;
                 disposition = chunk.Disposition;
                 files = DescribeFiles(chunk.SourceFiles, chunk.FileNotes);
@@ -380,6 +390,11 @@ public sealed class BindingCapabilityTool : AIFunction
                 _logger.LogWarning(
                     "[agent-turn.capability] dispatch error — binding={BindingId} consumerType={ConsumerType} session={SessionId}",
                     _binding.BindingId, _binding.ConsumerType, _sessionId);
+                if (SessionDispatchOrchestrator.IsTextErrorCode(errorCode))
+                {
+                    return NotRun(error);
+                }
+
                 return $"The '{_binding.ConsumerType}' capability failed: {error}. Tell the user honestly; do not fabricate its output.";
             }
 
@@ -526,6 +541,8 @@ public sealed class BindingCapabilityTool : AIFunction
 
         return told;
     }
+
+    private static string NotRun(string sentence) => $"The capability was not run. {sentence}";
 
     /// <summary>
     /// FR-P2-03: suspends a missing-required-args invocation — pending Gate marker to the

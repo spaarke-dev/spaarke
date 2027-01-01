@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.RateLimiting;
 using FluentAssertions;
@@ -31,6 +32,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Safety.CrossMatter;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Telemetry;
@@ -1156,6 +1158,11 @@ public class ChatContextAuthorizationContractTests
         }
 
         public int Calls { get; private set; }
+
+        public override Task<SentTextUse> CheckTextsAsync(
+            Guid bindingId, JsonElement? args, CancellationToken cancellationToken) => Task.FromResult(SentTextUse.Allowed);
+
+        public override Task<SentTextUse> CheckStoredTextsAsync(JsonElement? args, CancellationToken cancellationToken) => Task.FromResult(SentTextUse.Allowed);
 
         public override async IAsyncEnumerable<AnalysisChunk> DispatchAsync(
             SessionDispatchRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)

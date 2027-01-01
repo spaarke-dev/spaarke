@@ -395,6 +395,10 @@ public sealed class TextRefinementHandler : IToolHandler
         ];
     }
 
+    /// <summary>The three texts of <see cref="BuildRefineMessages"/>, in the order in which its prompt holds them.</summary>
+    internal static IReadOnlyList<string?> RefineTextsInPromptOrder(string text, string instruction, string? surroundingContext) =>
+        [instruction, surroundingContext, text];
+
     private static List<ChatMessage> BuildKeypointsMessages(string text, int maxPoints)
     {
         var count = Math.Clamp(maxPoints, 1, 20);

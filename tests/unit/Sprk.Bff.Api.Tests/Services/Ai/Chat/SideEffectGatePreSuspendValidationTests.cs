@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 
@@ -326,6 +327,7 @@ public class SideEffectGatePreSuspendValidationTests
         services.AddSingleton(sessionManager);
         services.AddSingleton<ILogger<PendingPlanManager>>(NullLogger<PendingPlanManager>.Instance);
         services.AddScoped<PendingPlanManager>();
+        services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         var rootServices = services.BuildServiceProvider();
 
         var captured = new List<ChatSseEvent>();

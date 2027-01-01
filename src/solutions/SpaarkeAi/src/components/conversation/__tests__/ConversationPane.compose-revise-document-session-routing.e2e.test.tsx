@@ -83,9 +83,16 @@ const dispatchPostUrls: string[] = [];
 /** Records every dispatch POST *body* so we can assert the revisionIntent slot reached the wire. */
 const dispatchPostBodies: string[] = [];
 
+/** The code with which the next `/dispatch` ends; null = it completes. */
+let dispatchErrorCode: string | null = null;
+
 /** Build an SSE `Response` whose single `complete` chunk carries the multi-change payload. */
 function sseCompleteResponse(result: Record<string, unknown>): Response {
-  const line = `data: ${JSON.stringify({ type: 'complete', done: true, result })}\n\n`;
+  return sseResponse({ type: 'complete', done: true, result });
+}
+
+function sseResponse(event: Record<string, unknown>): Response {
+  const line = `data: ${JSON.stringify(event)}\n\n`;
   const chunk = new TextEncoder().encode(line);
   let sent = false;
   const body = {
@@ -112,6 +119,7 @@ beforeAll(() => {
     if (url.includes('/dispatch')) {
       dispatchPostUrls.push(url);
       dispatchPostBodies.push(typeof init?.body === 'string' ? init.body : '');
+      if (dispatchErrorCode) return sseResponse({ type: 'error', done: true, errorCode: dispatchErrorCode });
       const session = sessionFromUrl(url);
       // Store the MULTI-CHANGE compose output UNDER THE SESSION THE DISPATCH TARGETED (the fix
       // routes this to DOC_SESSION; a regression would store it under CHAT_SESSION).
@@ -278,6 +286,7 @@ beforeEach(() => {
   authenticatedFetchMock.mockClear();
   (global.fetch as jest.Mock).mockClear();
   bridgeRef.current = null;
+  dispatchErrorCode = null;
 });
 
 // ---------------------------------------------------------------------------
@@ -349,5 +358,33 @@ describe('DEF-11: Compose whole-document revise routes to the DOCUMENT session (
     // mounted in this jsdom env — see file header split rationale).
     expect(bridgeRef.current?.hasRedlineAcceptHandler).toBe(false); // no ComposeWorkspace mounted here
     expect(() => bridgeRef.current!.acceptRedline(REVISE_LEDGER_REF)).not.toThrow();
+  });
+});
+
+describe('A Compose dispatch that was not run because of its texts', () => {
+  it.each([
+    ['dispatch.text-refused', ['This text cannot be used.']],
+    ['dispatch.text-not-checked-in-full', ['This text is too long to be checked in full. Use a shorter part of it.']],
+    ['dispatch.text-not-checked', ['This text could not be checked right now. Try again shortly.']],
+    ['dispatch.failed', []],
+  ])('%s: the conversation says why, once, and the caller gets the error', async (code, sentences) => {
+    renderThreePane();
+    dispatchErrorCode = code;
+    let error: unknown;
+
+    await act(async () => {
+      error = await bridgeRef.current!
+        .enqueue({
+          id: 'compose-selection-action#1',
+          bindingId: REVISE_BINDING,
+          args: { slots: { selectionText: 'a clause' } },
+          documentSessionId: DOC_SESSION,
+        })
+        .catch((reason: unknown) => reason);
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+
+    expect(error).toMatchObject({ code });
+    expect(injectedMessages.map((m) => m.content)).toEqual(sentences);
   });
 });
