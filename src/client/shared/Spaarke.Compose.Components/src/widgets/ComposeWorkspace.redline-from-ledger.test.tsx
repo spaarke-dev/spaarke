@@ -828,6 +828,39 @@ describe('FR-16 task 030: projectLedgerFindingsToAdvisoryComments — flaggedSec
     expect(items[0].explanation).toBe('Only-assessment vintage still yields a body.');
   });
 
+  it('keeps a finding with no standard reference, in order and in full, with no reference value', () => {
+    const items = projectLedgerFindingsToAdvisoryComments([
+      {
+        quotedText: 'Either party may terminate on 5 days notice.',
+        flaggedClause: 'The termination notice period is 5 days.',
+        assessment: 'The firm standard requires at least 30 days.',
+        sectionRef: 'Section 3',
+        riskLevel: 'Medium',
+        standardRef: 'B9 - Termination',
+      },
+      {
+        quotedText: 'The parties will meet once a year.',
+        flaggedClause: 'Text addressed to a reviewer: closing remark',
+        assessment: 'An attorney should look at this text and decide whether to remove it.',
+        sectionRef: 'Section 4',
+        riskLevel: 'High',
+        standardRef: '',
+      },
+    ]);
+    expect(items.map(item => item.sectionRef)).toEqual(['Section 3', 'Section 4']);
+    expect(items[0].standardRef).toBe('B9 - Termination');
+    expect(items[1]).toEqual({
+      targetText: 'The parties will meet once a year.',
+      explanation:
+        'Text addressed to a reviewer: closing remark\n\nAn attorney should look at this text and decide whether to remove it.',
+      sectionRef: 'Section 4',
+      riskLevel: 'High',
+      standardRef: undefined,
+      flaggedClause: 'Text addressed to a reviewer: closing remark',
+      assessment: 'An attorney should look at this text and decide whether to remove it.',
+    });
+  });
+
   it('empty input → empty output (no throw)', () => {
     expect(projectLedgerFindingsToAdvisoryComments([])).toEqual([]);
   });

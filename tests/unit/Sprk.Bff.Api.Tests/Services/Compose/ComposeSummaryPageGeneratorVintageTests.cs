@@ -95,6 +95,30 @@ public class ComposeSummaryPageGeneratorVintageTests
         line.Should().Contain("(Standard: B5 — Assignment)");
     }
 
+    [Fact]
+    public void OverviewLine_EmptyStandardRef_ListsAndCountsTheFindingWithoutAStandardLabel()
+    {
+        var blocks = ComposeSummaryPageGenerator.Build(new NdaReviewSummaryPageInput("High", new[]
+        {
+            new NdaReviewFlaggedSectionInput(
+                SectionRef: "Section 3", RiskLevel: "Medium", Assessment: "Deviates.", StandardRef: "B5 - Assignment"),
+            new NdaReviewFlaggedSectionInput(
+                SectionRef: "Section 4",
+                QuotedText: "The parties will meet once a year.",
+                RiskLevel: "High",
+                StandardRef: "",
+                FlaggedClause: "Text addressed to a reviewer: closing remark",
+                Assessment: "An attorney should look at this text and decide whether to remove it."),
+        }));
+
+        var lines = blocks.Select(b => string.Concat(b.Runs.Select(r => r.Text))).ToList();
+
+        lines.Where(l => l.StartsWith("• ")).Should().Equal(
+            "• [Medium] Section 3 — Deviates. (Standard: B5 - Assignment)",
+            "• [High] Section 4 — An attorney should look at this text and decide whether to remove it.");
+        lines.Should().Contain(l => l.StartsWith("TL;DR: 2 flagged section(s) — 0 Critical, 1 High, 1 Medium, 0 Low."));
+    }
+
     /// <summary>
     /// The deliberate asymmetry with the revision report, pinned so it is not "fixed" into symmetry:
     /// an empty findings list still produces a page, because a clean NDA is itself a finding. Returning
