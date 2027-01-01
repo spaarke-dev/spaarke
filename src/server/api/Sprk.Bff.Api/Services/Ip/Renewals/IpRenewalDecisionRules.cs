@@ -354,6 +354,10 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final (change of the decision): the period is abandoned, and its last day to pay has passed.</summary>
     internal const string LapseDatePassedCode = "ip_renewal.lapse_date_passed";
 
+    /// <summary>Final (a person's close, before its record, and a change of the decision): the dates of the row do not fit together
+    /// (<see cref="DatesFit"/>).</summary>
+    internal const string DatesDoNotFitCode = "ip_renewal.dates_do_not_fit";
+
     /// <summary>Final (change of the decision): the right is not under exactly one family, so the change cannot be recorded. Not
     /// <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>, which a retry can answer.</summary>
     internal const string FamilyMissingCode = "ip_renewal.family_missing";
@@ -1176,7 +1180,7 @@ internal static class IpRenewalDecisionRules
     /// A person's change of the decision on the trusted <paramref name="row"/>, whose dates, statements and series were judged by the caller. The checks, in this
     /// order: the period's decision is closed, or a reinstatement left it behind (<see cref="IpRenewalHistory.IsSkipped"/>); a move away from Abandon after the
     /// lapse date; a later period; the same decision, made by whichever person; a payment under way; a row that no record can name
-    /// (<see cref="CanBeRecorded"/>); the reason, for Abandon and for leaving it. A standing instruction's decision can be taken over with the same one.
+    /// (<see cref="RecordingProblem"/>); the reason, for Abandon and for leaving it. A standing instruction's decision can be taken over with the same one.
     /// </summary>
     internal static IpRenewalDecisionVerdict DecideChange(
         IpRenewalDecisionRow row, string decision, Guid by, DateTime decidedOn, string? reason, DateTime nowUtc, int? skippedThroughPeriod, bool hasLaterPeriod)
@@ -1193,7 +1197,7 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Refuse(DecisionSameCode);
         var verdict = DecisionOfAPerson(row, decision, by, decidedOn, reason, nowUtc);
         return verdict.Kind != IpRenewalDecisionVerdictKind.Write ? verdict
-            : !CanBeRecorded(row) ? IpRenewalDecisionVerdict.Refuse(DecisionRecordInvalidCode)
+            : RecordingProblem(row) is { } problem ? IpRenewalDecisionVerdict.Refuse(problem)
             : reason is null && (leavesAbandon || decision == IpRenewalDecisionKey.Abandon) ? IpRenewalDecisionVerdict.Refuse(ReasonRequiredCode)
             : verdict;
     }
@@ -1202,16 +1206,24 @@ internal static class IpRenewalDecisionRules
     internal static string? ChangeProblemOfThePeriod(IpRenewalDecisionRow row, int? skippedThroughPeriod, bool hasLaterPeriod) =>
         IsClosedForAChange(row, skippedThroughPeriod) ? DecisionClosedCode
         : hasLaterPeriod ? LaterPeriodExistsCode
-        : CanBeRecorded(row) ? null : DecisionRecordInvalidCode;
+        : RecordingProblem(row);
 
     private static bool IsClosedForAChange(IpRenewalDecisionRow row, int? skippedThroughPeriod) =>
         IsDecisionClosed(row) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
 
-    /// <summary>Whether a record can name what the row holds (<see cref="IpDecisionChangeFacts.IsComplete"/>): when it was created, its dates, and an earlier
-    /// decision with its actor.</summary>
-    private static bool CanBeRecorded(IpRenewalDecisionRow row) =>
-        row.CreatedOn is not null && row.DueDate is { } due && (row.GraceEnd ?? due) >= due
-        && (row.Decision is null or DecisionUndecided || (IsDecided(row.Decision) && ActorTextOf(row) is not null));
+    /// <summary>Why no record can name what the row holds (<see cref="IpDecisionChangeFacts.IsComplete"/>): its dates, when it was created, and an earlier decision;
+    /// null when one can.</summary>
+    private static string? RecordingProblem(IpRenewalDecisionRow row) =>
+        !DatesFit(row) ? DatesDoNotFitCode
+        : row.CreatedOn is not null && row.DueDate is not null && (row.Decision is null or DecisionUndecided || IsDecided(row.Decision)) ? null
+        : DecisionRecordInvalidCode;
+
+    /// <summary>Whether the last day the fee can be paid is not before the due date. A row without one of the two dates has none that do not fit.</summary>
+    internal static bool DatesFit(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return !(row.GraceEnd < row.DueDate);
+    }
 
     /// <summary>Who made the row's decision, as a record's facts name it; null without a decision or an actor.</summary>
     internal static string? ActorTextOf(IpRenewalDecisionRow row)
@@ -1226,7 +1238,7 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// Who made the decision that <paramref name="row"/> holds, as a close's facts name it: the actor, and the person's id for a person's decision. What the row
+    /// Who made the decision that <paramref name="row"/> holds, as the facts of a close and of a change name it: the actor, and the person's id for a person's decision. What the row
     /// does not say of its decision is <see cref="IpRenewalDecisionKey.NotStated"/>. An instruction's decision has no person; without a decision both are null.
     /// </summary>
     internal static (string? Actor, string? By) DecidedBefore(IpRenewalDecisionRow row)
@@ -1248,9 +1260,10 @@ internal static class IpRenewalDecisionRules
         ArgumentNullException.ThrowIfNull(row);
         if (row is not { CreatedOn: { } created, DueDate: { } due, RowVersion: { Length: > 0 } version })
             return null;
+        var (priorActor, priorDecidedBy) = DecidedBefore(row);
         var facts = new IpDecisionChangeFacts(
             row.Id, rightId, row.DesignItemId, period, IpRenewalDecisionKey.ToStoredSecond(created), version, IpRenewalDecisionKey.OutcomeText(row.Outcome),
-            IpRenewalDecisionKey.PriorText(row.Decision), StoredOn(row.DecidedOn), ActorTextOf(row), row.DecidedBy, due, row.GraceEnd ?? due, decision, person,
+            IpRenewalDecisionKey.PriorText(row.Decision), StoredOn(row.DecidedOn), priorActor, priorDecidedBy, due, row.GraceEnd ?? due, decision, person,
             reason is null ? null : IpPeriodCloseRecords.HashOf(reason));
         return facts.IsComplete() ? facts : null;
     }

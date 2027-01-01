@@ -61,7 +61,7 @@ internal static class IpPeriodCloseSamples
         int period = 4, string rowVersion = "7001", DateTime? toWrite = null) =>
         new(RenewalOf(right ?? Right, period), right ?? Right, null, period, RowCreatedAt, rowVersion,
             from == IpRenewalDecisionKey.Abandon ? IpRenewalDecisionKey.OutcomeAbandoned : "NONE", from ?? "NONE", prior,
-            from is null ? null : IpRenewalDecisionKey.ActorPerson, from is null ? null : OtherPerson, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), to,
+            from is null ? null : IpRenewalDecisionKey.ActorPerson, from is null ? null : OtherPerson.ToString("D"), new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), to,
             person ?? Person, reason is null ? null : IpPeriodCloseRecords.HashOf(reason))
         { DecidedOnToWrite = toWrite };
 

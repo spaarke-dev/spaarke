@@ -269,8 +269,8 @@ public static class IpEndpoints
             .WithDescription("Internal users only, with Read and Write on the renewal's right and on the renewal, and Read on the right's other renewals (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
                 "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
                 "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
-                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed, ip_family_missing or " +
-                "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
+                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed, ip_renewal.dates_do_not_fit, " +
+                "ip_family_missing or ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
                 "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
                 "closed; send the same request again." + FollowUpDescription)
             .Produces<IpRenewalByHand.PeriodClosed>(StatusCodes.Status200OK)
@@ -307,7 +307,7 @@ public static class IpEndpoints
                 "right has lapsed. Body: decision (PAY, HOLD or ABANDON), rowVersion (the version the GET answered) and reason (1 to 2000 characters; required for ABANDON and for " +
                 "leaving it, else optional). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available. 409 ip_renewal_close_design_item, " +
                 "ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_mistake_already_stated, ip_renewal_decision_later_period, ip_renewal_decision_same, " +
-                "ip_renewal_payment_under_way, ip_family_missing, ip_renewal_task_close_in_progress or ip_change_conflict. The decision is recorded first, then the period is changed. The same request " +
+                "ip_renewal_payment_under_way, ip_renewal.dates_do_not_fit, ip_family_missing, ip_renewal_task_close_in_progress or ip_change_conflict. The decision is recorded first, then the period is changed. The same request " +
                 "sent again by the same person answers 200 and records nothing. 500 ip_check_failed: the decision was not changed. 500 ip_renewal_close_not_confirmed: it may " +
                 "already be changed; send the same request again." + DecisionFollowUpDescription)
             .Produces<IpRenewalByHand.DecisionChanged>(StatusCodes.Status200OK)

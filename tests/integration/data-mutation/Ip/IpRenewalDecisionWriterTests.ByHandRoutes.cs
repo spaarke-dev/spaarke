@@ -348,6 +348,21 @@ public sealed partial class IpRenewalDecisionWriterTests
         _steps.Should().NotContain("raise");
     }
 
+    /// <summary>The form and the close say the same, with the answer that a change of the decision has. A grace end on the due date fits.</summary>
+    [Fact]
+    public async Task AGraceEndBeforeTheDueDate_IsShownByTheForm_AndIsTheAnswerOfTheClose()
+    {
+        Row["sprk_graceperiodend"] = new DateTime(2026, 5, 31);
+
+        var shown = Answered<IpRenewalByHand.PeriodClosePreview>(await Preview());
+
+        shown.Refusal.Should().Be(new IpRenewalByHand.PreviewRefusal(IpRenewalDecisionRules.DatesDoNotFitCode, DatesText));
+        (await IsRefusedWithNothingWritten(() => SendPeriodClose(), 409, IpRenewalDecisionRules.DatesDoNotFitCode)).Should().Be(DatesText);
+
+        Row["sprk_graceperiodend"] = new DateTime(2026, 6, 1);
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose()).Outcome.Should().Be(OtherChannel);
+    }
+
     private static Entity OfThisWriter(Entity record)
     {
         record["createdby"] = record["modifiedby"] = new EntityReference("systemuser", DecisionRecordWriterTests.WriterUser);

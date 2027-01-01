@@ -711,6 +711,19 @@ describe('the change of a decision', () => {
     const notConfirmed = response(500, { errorCode: 'ip_renewal_close_not_confirmed' });
     await expect(send(notConfirmed)).resolves.toMatchObject({ outcome: 'unknown' });
   });
+
+  it('a state that could not be read is a refusal, and settles no earlier request', async () => {
+    const unreadable = { status: 503, code: 'ip_renewal_mistake_unreadable' };
+    const answered = await send(response(503, { errorCode: unreadable.code }));
+    expect(answered).toMatchObject({ outcome: 'refused', problem: unreadable });
+    expect(settlesRenewalRequest({ ...unreadable, title: '' })).toBe(false);
+  });
+
+  it("dates that do not fit together: the server's words, and an administrator", () => {
+    const text = renewalProblemText({ status: 409, code: 'ip_renewal.dates_do_not_fit' }, false, 'decision');
+    expect(byHand).toContain(`$"${text.title}, {NotChanged}"`);
+    expect(text.body).toBe('The period was not changed. Ask an administrator to look at them.');
+  });
 });
 
 describe('a payment under way at a close', () => {

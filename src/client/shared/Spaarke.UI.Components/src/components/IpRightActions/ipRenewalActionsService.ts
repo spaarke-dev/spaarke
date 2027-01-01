@@ -248,6 +248,10 @@ const TEXTS: Readonly<Record<string, IText>> = {
     title: "The record of this change can't be used",
     body: `${NOTHING} ${ASK_ADMIN}`,
   },
+  'ip_renewal.dates_do_not_fit': {
+    title: 'The dates of this renewal do not fit together',
+    body: `${NOTHING} Ask an administrator to look at them.`,
+  },
   'ip_renewal.record_of_earlier_row': {
     title: 'This renewal was deleted and created again in the meantime',
     body: `${NOTHING} Close this dialog, reload the renewal and look at it before you try again.`,
@@ -735,11 +739,16 @@ export type IpRenewalAnswer =
   | { outcome: 'refused'; problem: IIpActionProblem }
   | { outcome: 'unknown'; problem: IIpActionProblem };
 
-/** The codes with which the server itself says that the change may have been recorded, and to send the same request again. */
-const LEAVES_IT_OPEN: readonly string[] = [IP_RENEWAL_CODES.notConfirmed, IP_RENEWAL_CODES.unreadable];
+/**
+ * Whether the server itself says with `code` that the change may have been recorded, and to send the same request again. A change of the
+ * decision gets "could not be read" only while the period still has the version that was sent, so it was not changed.
+ */
+function leavesItOpen(action: IpRenewalAction, code: string | undefined): boolean {
+  return code === IP_RENEWAL_CODES.notConfirmed || (code === IP_RENEWAL_CODES.unreadable && action !== 'decision');
+}
 
-function isLostAnswer(err: unknown, problem: IIpActionProblem): boolean {
-  if (problem.code !== undefined && LEAVES_IT_OPEN.includes(problem.code)) return true;
+function isLostAnswer(action: IpRenewalAction, err: unknown, problem: IIpActionProblem): boolean {
+  if (leavesItOpen(action, problem.code)) return true;
   // A code with a text of its own is an answer. A server error with a code that is not known here says nothing certain.
   if (textOfCode(problem.code)) return false;
   // A request without a sign-in was never carried out.
@@ -771,7 +780,7 @@ export async function sendRenewalRequest(
     return { outcome: 'done', followUp: followUpOf(body), ...(paymentNotice ? { paymentNotice } : {}) };
   } catch (err) {
     const problem = problemOfThrown(err);
-    return { outcome: isLostAnswer(err, problem) ? 'unknown' : 'refused', problem };
+    return { outcome: isLostAnswer(request.action, err, problem) ? 'unknown' : 'refused', problem };
   }
 }
 

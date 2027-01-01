@@ -134,20 +134,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("an unknown actor", "NOT_STATED", "c105e000-0000-4000-8000-0000000000b2")]
     public async Task AClose_RecordsWhoDecidedBefore_AndShowsItNowhere(string held, string? actor, string? by)
     {
-        if (held != "no decision")
-        {
-            Row["sprk_decision"] = new OptionSetValue((int)(held == "undecided" ? IpRenewalDecisionRules.DecisionUndecided : IpRenewalDecisionRules.DecisionHold));
-            Row["sprk_decidedon"] = At.UtcDateTime.AddDays(-1);
-            Row["sprk_decidedbyid"] = held is "a person who is not named" or "nobody" or "an instruction" ? null : new EntityReference("systemuser", Ben);
-            Row["sprk_decisionactor"] = held switch
-            {
-                "nobody" or "undecided" => null,
-                "an unknown actor" => new OptionSetValue(7),
-                "an instruction" or "an instruction and a person" => new OptionSetValue((int)IpRenewalDecisionRules.ActorStanding),
-                _ => new OptionSetValue((int)IpRenewalDecisionRules.ActorUser),
-            };
-        }
-
+        TheRowSaysWhoDecided(held);
         var seen = Row.RowVersion;
         static string Said<T>(IResult answer) => JsonSerializer.Serialize(Answered<T>(answer));
         var shown = Said<IpRenewalByHand.PeriodClosePreview>(await Preview());
@@ -163,6 +150,56 @@ public sealed partial class IpRenewalDecisionWriterTests
         foreach (var said in new[] { shown, Said<IpRenewalByHand.PeriodClosed>(closed), Said<IpRenewalByHand.PeriodClosed>(again) }.Concat(_log.Messages).Concat(_handLog.Messages))
             said.Should().NotContainAny(Ben.ToString("D"), "priorDecidedBy", "NOT_STATED", "INSTRUCTION");
         _engine.Raises.Select(r => r.ToString()).Should().NotContain(r => r!.Contains(Ben.ToString("D")));
+    }
+
+    /// <summary>Puts a Hold on the row, or no decision, with what it says of who made it.</summary>
+    private void TheRowSaysWhoDecided(string held)
+    {
+        if (held == "no decision")
+            return;
+        Row["sprk_decision"] = new OptionSetValue((int)(held == "undecided" ? IpRenewalDecisionRules.DecisionUndecided : IpRenewalDecisionRules.DecisionHold));
+        Row["sprk_decidedon"] = At.UtcDateTime.AddDays(-1);
+        Row["sprk_decidedbyid"] = held is "a person who is not named" or "nobody" or "an instruction" ? null : new EntityReference("systemuser", Ben);
+        Row["sprk_decisionactor"] = held switch
+        {
+            "nobody" or "undecided" => null,
+            "an unknown actor" => new OptionSetValue(7),
+            "an instruction" or "an instruction and a person" => new OptionSetValue((int)IpRenewalDecisionRules.ActorStanding),
+            _ => new OptionSetValue((int)IpRenewalDecisionRules.ActorUser),
+        };
+    }
+
+    /// <summary>What a change's record says of who made the decision before it: the same as a close's. None stops the change, and a repeat after a write that did not
+    /// land finds the record.</summary>
+    [Theory]
+    [InlineData("no decision", null, null)]
+    [InlineData("undecided", null, null)]
+    [InlineData("a person", "PERSON", "c105e000-0000-4000-8000-0000000000b2")]
+    [InlineData("an instruction", "INSTRUCTION", null)]
+    [InlineData("an instruction and a person", "INSTRUCTION", null)]
+    [InlineData("a person who is not named", "PERSON", "NOT_STATED")]
+    [InlineData("nobody", "NOT_STATED", "NOT_STATED")]
+    [InlineData("an unknown actor", "NOT_STATED", "c105e000-0000-4000-8000-0000000000b2")]
+    public async Task AChange_RecordsWhoDecidedBefore_AndShowsItNowhere(string held, string? actor, string? by)
+    {
+        TheRowSaysWhoDecided(held);
+        var seen = Row.RowVersion;
+        static string Said<T>(IResult answer) => JsonSerializer.Serialize(Answered<T>(answer));
+        var shown = Said<IpRenewalByHand.PeriodDecisionPreview>(await ShowDecision());
+        _beforeApply = () => throw new TimeoutException("scripted");
+        RefusalIn(await SendDecision("PAY", seen: seen)).Code.Should().Be(IpErrorCodes.CheckFailed);
+        _beforeApply = null;
+        _time.Advance(TimeSpan.FromMinutes(1));
+
+        var changed = await SendDecision("PAY", seen: seen);
+        var again = await SendDecision("PAY", seen: seen);
+
+        Answered<IpRenewalByHand.DecisionChanged>(changed).AlreadyRecorded.Should().BeFalse();
+        Answered<IpRenewalByHand.DecisionChanged>(again).AlreadyRecorded.Should().BeTrue();
+        var facts = ChangeIn(_recordStore.Created.Should().ContainSingle().Subject);
+        (facts.PriorActor, facts.PriorDecidedBy).Should().Be((actor, by));
+        foreach (var said in new[] { shown, Said<IpRenewalByHand.DecisionChanged>(changed), Said<IpRenewalByHand.DecisionChanged>(again) }.Concat(_log.Messages).Concat(_handLog.Messages))
+            said.Should().NotContainAny(Ben.ToString("D"), "priorDecidedBy", "NOT_STATED");
     }
 
     /// <summary>The record of the first attempt does not say who decided before. The same close goes through with it.</summary>

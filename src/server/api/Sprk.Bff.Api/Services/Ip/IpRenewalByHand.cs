@@ -188,6 +188,8 @@ internal sealed partial class IpRenewalByHand
             $"The renewals of this right do not fit together, {NotChanged} Ask an administrator to look at them."),
         IpRenewalDecisionRules.DecisionRecordInvalidCode => new(StatusCodes.Status409Conflict, code,
             $"The Decision Record of this change cannot be used, {NotChanged} Ask an administrator to look at it."),
+        IpRenewalDecisionRules.DatesDoNotFitCode => new(StatusCodes.Status409Conflict, code,
+            $"The dates of this renewal do not fit together, {NotChanged}"),
         IpRenewalDecisionRules.RecordOfEarlierRowCode => new(StatusCodes.Status409Conflict, code,
             $"This renewal was deleted and created again in between, {NotChanged} Reload it and close it again."),
         IpRenewalDecisionRules.StatementNotInForceCode => MistakeNotStated,

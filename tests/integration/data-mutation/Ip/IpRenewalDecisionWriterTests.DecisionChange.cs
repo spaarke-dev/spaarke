@@ -239,6 +239,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("an inactive right", IpRenewalDecisionRules.NotFoundCode)]
     [InlineData("a design item", IpRenewalDecisionRules.NotFoundCode)]
     [InlineData("no due date", IpRenewalDecisionRules.NotFoundCode)]
+    [InlineData("a grace end before the due date", IpRenewalDecisionRules.DatesDoNotFitCode)]
+    [InlineData("a decision that is not known", IpRenewalDecisionRules.DecisionRecordInvalidCode)]
     [InlineData("a later period", IpRenewalDecisionRules.LaterPeriodExistsCode)]
     [InlineData("a later period that is abandoned", IpRenewalDecisionRules.LaterPeriodExistsCode)]
     [InlineData("left behind by a reinstatement", IpRenewalDecisionRules.DecisionClosedCode)]
@@ -259,6 +261,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "a closed right": CloseRight("SOLD"); break;
             case "an inactive right": _rights[Right]["statecode"] = new OptionSetValue(1); break;
             case "no due date": Row.Attributes.Remove("sprk_duedate"); break;
+            case "a grace end before the due date": Row["sprk_graceperiodend"] = new DateTime(2026, 5, 31); break;
+            case "a decision that is not known": Row["sprk_decision"] = new OptionSetValue(7); break;
             case "a design item":
                 var item = Guid.NewGuid();
                 var id = IpRenewalRowId.RowIdOf(Right, item, 4);

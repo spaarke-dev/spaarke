@@ -63,7 +63,8 @@ internal sealed partial class IpRenewalDecisionWriter
         {
             IpLastingReinstatement.Unavailable => IpRenewalPeriodRules.ReinstatementUnavailableCode,
             IpLastingReinstatement.NotTrusted => IpRenewalPeriodRules.ReinstatementNotTrustedCode,
-            _ => IpRenewalDecisionRules.TakesPersonClose(row, reinstatement.SkippedThroughPeriod) ? null : IpRenewalDecisionRules.DecisionClosedCode,
+            _ when !IpRenewalDecisionRules.TakesPersonClose(row, reinstatement.SkippedThroughPeriod) => IpRenewalDecisionRules.DecisionClosedCode,
+            _ => IpRenewalDecisionRules.DatesFit(row) ? null : IpRenewalDecisionRules.DatesDoNotFitCode,
         };
     }
 

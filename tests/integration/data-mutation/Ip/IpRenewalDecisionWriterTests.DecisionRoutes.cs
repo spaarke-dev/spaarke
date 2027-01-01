@@ -27,6 +27,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private const string MissingTasks = "missing_tasks_daily_check", OpenTasks = "open_tasks_stay_open";
     private const string ChangedMeanwhile = "The period was changed in the meantime. Reload it to see its decision.";
     private const string NotFoundText = "The renewal was not found, or you may not use it.";
+    private const string DatesText = "The dates of this renewal do not fit together, so the period was not changed.";
     private const string NoticeText = "The instruction says do not renew. Your decision applies to this period only.";
 
     private Task<IResult> ShowDecision() => ByHand().PreviewDecisionAsync(Renewal, "caller-token", "t", default);
@@ -381,6 +382,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         { "a closed right", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "left behind by a reinstatement", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "no due date", 409, IpErrorCodes.RenewalCloseNoDueDate, null },
+        { "a grace end before the due date", 409, IpRenewalDecisionRules.DatesDoNotFitCode, DatesText },
         { "a later period", 409, IpErrorCodes.RenewalDecisionLaterPeriod, "This right has a later renewal period, so the period was not changed." },
         { "a reinstatement that is not trusted", 409, IpRenewalPeriodRules.ReinstatementNotTrustedCode, null },
         { "stated as wrong", 409, IpErrorCodes.RenewalMistakeAlreadyStated, null },
@@ -404,6 +406,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "a closed right": CloseRight("SOLD"); break;
             case "left behind by a reinstatement": OfThisWriter(Reinstated(4)); break;
             case "no due date": Row.Attributes.Remove("sprk_duedate"); break;
+            case "a grace end before the due date": Row["sprk_graceperiodend"] = new DateTime(2026, 5, 31); break;
             case "a later period": APeriodAfterIt(); break;
             case "a reinstatement that is not trusted": IpReinstatementSamples.ChangedForAPerson(Reinstated(4)); break;
             case "stated as wrong": await AStatedMistake(); break;
