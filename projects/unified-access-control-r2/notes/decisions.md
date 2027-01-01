@@ -4329,3 +4329,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5165: added commit dc2ae465d2 read, no finding; the two small fixes are still to come. The same paging for closes with a list: own small change before the closing door takes a list.
 - 2027-01-01: PR 5165 AGREE at b1fbfc9efd32672b05d093d4347fb62c63319b03, once its client test run and checks are green. Landed SHA due.
 - 2027-01-01: onboarding 046, second review: review points answered (private notes). Full SHA due.
+- 2027-01-01: PR 5166 (IP, new kind on the administrators' list) read in full: AGREE at 82d9622eefff0e67eef90439d8ce2ca1705e02cb once its complete online run is green. Landed SHA due.
