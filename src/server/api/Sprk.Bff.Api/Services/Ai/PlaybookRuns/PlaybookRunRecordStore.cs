@@ -438,6 +438,30 @@ public sealed class PlaybookRunRecordStore
         return (rows?.Entities ?? throw new InvalidOperationException("The run row could not be read.")).FirstOrDefault();
     }
 
+    /// <summary>
+    /// What the record of the durable run <paramref name="runId"/> says the run was started with, read app-only, for the runner itself and never
+    /// for a caller's read; <see langword="null"/> when the query answered with no record. Nothing is interpreted: an empty column is null here,
+    /// not a default. A failed query, or one with no answer, throws.
+    /// </summary>
+    internal async Task<DurableRunRecordedStart?> ReadDurableRunStartAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(RunKindColumn, TriggerSourceColumn, TriggeredByColumn, InputContextColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return (rows?.Entities ?? throw new InvalidOperationException("The run row could not be read.")).FirstOrDefault() is { } row
+            ? new DurableRunRecordedStart(
+                row.Id,
+                row.GetAttributeValue<OptionSetValue>(RunKindColumn)?.Value,
+                row.GetAttributeValue<OptionSetValue>(TriggerSourceColumn)?.Value,
+                row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id,
+                row.GetAttributeValue<string>(InputContextColumn))
+            : null;
+    }
+
     // ---- How a read reports a stored run: one place for the REST status and detail and the MCP status and results. ----
 
     /// <summary>
@@ -2498,6 +2522,14 @@ public enum PlaybookNodeRunOutcome
 
 /// <summary>The record subject of a run: a Dataverse table logical name and a row id.</summary>
 public sealed record PlaybookRunRegarding(string EntityLogicalName, Guid RecordId);
+
+/// <summary>The start of a durable run as its record has it stored (<see cref="PlaybookRunRecordStore.ReadDurableRunStartAsync"/>).</summary>
+/// <param name="RunId">The record's own id.</param>
+/// <param name="Kind">The stored <see cref="PlaybookRunKind"/> option, or null.</param>
+/// <param name="TriggerSource">The stored <see cref="PlaybookRunTriggerSource"/> option, or null.</param>
+/// <param name="StartedBy">The stored starter, or null.</param>
+/// <param name="InputContextJson">The stored input context, as it is.</param>
+internal sealed record DurableRunRecordedStart(Guid RunId, int? Kind, int? TriggerSource, Guid? StartedBy, string? InputContextJson);
 
 /// <summary>
 /// How a run executed (<c>sprk_runkind</c>, a choice on <c>sprk_playbookrun</c>). The numeric values are the choice's

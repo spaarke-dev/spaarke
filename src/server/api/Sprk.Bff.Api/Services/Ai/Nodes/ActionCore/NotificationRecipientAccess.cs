@@ -168,7 +168,8 @@ public class NotificationRecipientAccess
 
     /// <summary>
     /// The same answer as <see cref="CheckAsync"/>, with its reason code, for a caller that sends no notification: how far the person a run
-    /// acts for may read it (<c>RunOnBehalfOfResolver</c>, the only caller). This type logs nothing here; the caller logs its own outcome.
+    /// acts for may read it (<c>RunOnBehalfOfResolver</c>), and whether the person who started a run may read its documents
+    /// (<c>DurableRunAccessCheck</c>, which asks a new instance every time). This type logs nothing here; the caller logs its own outcome.
     /// Never throws, except the caller's own cancellation.
     /// </summary>
     internal virtual async Task<(NotificationRecipientDecision Decision, string Reason)> CheckReadAsync(
