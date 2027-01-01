@@ -137,13 +137,8 @@ public sealed class CodedWorkflowConventionTests
             "the Null-Object peer's fail-fast behavior must flow through class-ref invocation");
     }
 
-    // ─── Arrange helpers ───
+    // ─── Every registered workflow is classified ───
 
-    /// <summary>
-    /// Builds a DI provider containing the narrator/collector module-boundary mocks and the
-    /// assembly scan — but NO explicit workflow registrations (the convention's backstop
-    /// constructs them). Mock recipe mirrors DailyBriefingNarratorTldrChainingTests.
-    /// </summary>
     /// <summary>Every registered workflow, and whether it only reads. A new one fails the test below until it is listed with its reason.</summary>
     private static readonly Dictionary<string, bool> OnlyReads = new()
     {
@@ -173,6 +168,13 @@ public sealed class CodedWorkflowConventionTests
         static IEnumerable<string> NotClassified(IEnumerable<string> names) => names.Where(n => !OnlyReads.ContainsKey(n));
     }
 
+    // ─── Arrange helpers ───
+
+    /// <summary>
+    /// Builds a DI provider containing the narrator/collector module-boundary mocks and the
+    /// assembly scan — but NO explicit workflow registrations (the convention's backstop
+    /// constructs them). Mock recipe mirrors DailyBriefingNarratorTldrChainingTests.
+    /// </summary>
     private static ServiceProvider BuildProviderWithScan()
     {
         var actions = new Mock<AnalysisActionService>(MockBehavior.Loose,

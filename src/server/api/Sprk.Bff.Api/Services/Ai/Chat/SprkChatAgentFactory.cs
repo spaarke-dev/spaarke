@@ -824,6 +824,13 @@ public class SprkChatAgentFactory
                         ? null
                         : () => safetyPerimeterSignal.Degraded);
             }
+            else if (safetyPerimeterSignal is not null
+                && tools[i] is ToolHandlerToAIFunctionAdapter ungated
+                && !ChatToolHandlerReads.OnlyReads(ungated.Tool))
+            {
+                // Its row asks for no confirmation, and its handler does more than read.
+                tools[i] = new UnansweredCheckAIFunction(ungated, safetyPerimeterSignal, sessionId, _logger);
+            }
         }
 
         // === FR-P2-01 — capability-tools projection from the Binding catalog ============

@@ -62,7 +62,7 @@ public static class DispositionRoutability
 
         /// <summary>
         /// Whether the routing leg writes, sends or creates something on the server. The session ledger entry that every disposition gets
-        /// does not count. True for a disposition whose leg is not built.
+        /// does not count, and neither does the run record of every dispatch that runs. True for a disposition whose leg is not built.
         /// </summary>
         public required bool Writes { get; init; }
 

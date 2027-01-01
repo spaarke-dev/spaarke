@@ -924,6 +924,9 @@ internal sealed class EmailDraftToolHandler : IToolHandler
         }
     }
 
+    /// <summary>Whether the tool of this row reads an email and returns a text; the one that is left writes a draft record.</summary>
+    internal static bool OnlyReads(AnalysisTool tool) => ResolveMethod(tool.Configuration) != MethodDraft;
+
     /// <summary>
     /// Resolves the method discriminator from the row's <c>sprk_configuration</c>. The legacy
     /// email.draft row carries none → defaults to <see cref="MethodDraft"/> (task-041 behaviour
