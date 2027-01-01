@@ -64,7 +64,6 @@ public sealed partial class CandidateRegisterTests
         (await store.ReadRunAdminAsync(row.Id, CancellationToken.None)).Should().BeNull();
 
         row["sprk_jobtype"] = new OptionSetValue(7);
-        row["sprk_servicerequest"] = new EntityReference("sprk_servicerequest", Guid.NewGuid()); // an intake run names its request
         (await store.ListRunsAsync(null, null, 50, 1, CancellationToken.None)).Runs.Should().ContainSingle("the list reads this table");
     }
 
