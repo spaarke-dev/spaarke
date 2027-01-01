@@ -1133,6 +1133,7 @@ public class EventEndpointsAuthorizationContractTests
             builder.Services.AddSingleton(RecordTypes.Object);
             builder.Services.AddSingleton(Entities.Object);
             builder.Services.AddSingleton(RenewalStamps.Renewals);
+            builder.Services.AddSingleton(RenewalStamps.Releases);
             builder.Services.AddSingleton(Identity.Object);
             builder.Services.AddSingleton<IMembershipEventPublisher>(Publisher);
             builder.Services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
@@ -1173,6 +1174,12 @@ public class EventEndpointsAuthorizationContractTests
             await _app.StartAsync();
             _client = _app.GetTestClient();
         }
+
+        /// <summary>The description a named route declares (its OpenAPI text).</summary>
+        public string? DeclaredDescription(string routeName) =>
+            _app!.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+                .Single(e => e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == routeName)
+                .Metadata.GetMetadata<Microsoft.AspNetCore.Http.Metadata.IEndpointDescriptionMetadata>()?.Description;
 
         /// <summary>The status codes a named route declares (its OpenAPI answers).</summary>
         public IEnumerable<int> DeclaredStatuses(string routeName) =>

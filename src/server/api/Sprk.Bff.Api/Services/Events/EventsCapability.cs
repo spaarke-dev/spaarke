@@ -66,6 +66,13 @@ internal sealed class EventsCapability : IEventsCapability
     /// <summary>The <c>sprk_event</c> table.</summary>
     internal const string EventTable = "sprk_event";
 
+    /// <summary>#4428: the complete's answer for an engine Task whose type records an Action when it is completed (also the MCP tool's words for a refusal that brings none).</summary>
+    internal const string CompleteInDocketMessage =
+        "This task was not completed. It has to be completed in the docket task list in Spaarke with Close, so that its next steps are started.";
+
+    /// <summary>#4428: the complete's answer for an engine Task without a Task type.</summary>
+    internal const string NoTaskTypeMessage = "This task was not completed. It has no task type, so it can't be completed.";
+
     /// <summary><c>sprk_event.sprk_assignedto</c>: the person the event is FOR (a contact lookup).</summary>
     internal const string AssignedToColumn = "sprk_assignedto";
 
@@ -1161,17 +1168,20 @@ internal sealed class EventsCapability : IEventsCapability
                 };
             }
 
-            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only.
+            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action when it
+            // is completed, is completed on the closure route only.
             if (await Rules.Execution.RenewalTaskCloseGuard.RefuseCompletionAsync(
-                    genericEntityService, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(), id, logger, ct) is { } renewalRefusal)
+                    genericEntityService, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                    httpContext.RequestServices?.GetService<Rules.Closures.ClosureReleaseInForce>(), id, logger, ct) is { } renewalRefusal)
             {
                 return new EventCapabilityResult<EventActionResponse>(
                     renewalRefusal.RefusalCode == Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode
                         ? EventCapabilityStatus.ClosureRouteCheckUnavailable
                         : EventCapabilityStatus.UseClosureRoute)
                 {
-                    Message = $"The event was not completed: {renewalRefusal.Reason}.",
+                    Message = CompletionRefusedMessage(renewalRefusal),
                     ClosureRouteCode = renewalRefusal.RefusalCode,
+                    ClosureRouteTitle = Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefusedTitle(renewalRefusal.RefusalCode, renewalRefusal.Reason),
                 };
             }
 
@@ -1208,6 +1218,15 @@ internal sealed class EventsCapability : IEventsCapability
             return EventCapabilityResult<EventActionResponse>.Of(EventCapabilityStatus.Failed);
         }
     }
+
+    /// <summary>
+    /// The message of a complete that <see cref="Rules.Execution.RenewalTaskCloseGuard"/> refused: #4428, words of its own for an ordinary engine Task that is completed in the docket or has
+    /// no Task type; for every other refusal (a renewal Task, a notice, an Action that is gone, a failed check) the refusal's reason.
+    /// </summary>
+    private static string CompletionRefusedMessage(Dataverse.RecordOwnerResolution refusal) =>
+        Rules.Execution.RenewalTaskCloseGuard.HasNoTaskType(refusal) ? NoTaskTypeMessage
+        : Rules.Execution.RenewalTaskCloseGuard.IsAnotherTask(refusal.RefusalCode, refusal.Reason) && !Rules.Execution.RenewalTaskCloseGuard.ActionIsGone(refusal) ? CompleteInDocketMessage
+        : $"The event was not completed: {refusal.Reason}.";
 
     /// <summary>
     /// Checks if an event can be completed based on its current status.

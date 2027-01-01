@@ -3765,21 +3765,28 @@ public static class ExternalProjectDataEndpoints
         var completes = setsCompleted && previousStatus != Spaarke.Dataverse.EventStatusCode.Completed;
         if (completes)
         {
-            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. After the
-            // read and edit checks above, before the write.
+            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action when it is
+            // completed, is completed on the closure route only. After the read and edit checks above, before the write.
             if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseCompletionAsync(
-                    entities, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(), id, logger, ct) is { } renewalRefusal)
+                    entities, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                    httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce>(), id, logger, ct) is { } renewalRefusal)
             {
-                // Task 405d: a notice on a right is refused the same way, without the word renewal.
-                var task = renewalRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeCode ? "task" : "renewal task";
+                // Task 405d: a notice on a right is refused the same way, without the word renewal. #4428: so is any other Task, and its words name no screen,
+                // because this caller may not have one that closes it.
+                var another = Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.IsAnotherTask(renewalRefusal.RefusalCode, renewalRefusal.Reason);
+                var task = another || renewalRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteNoticeCode ? "task" : "renewal task";
                 return renewalRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode
                     ? EventUnavailable()
                     : Results.Problem(
                         statusCode: StatusCodes.Status409Conflict,
-                        title: Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefusedTitle(renewalRefusal.RefusalCode),
+                        title: Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefusedTitle(renewalRefusal.RefusalCode, renewalRefusal.Reason),
                         detail: Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.ActionIsGone(renewalRefusal)
                             ? $"This {task} no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it."
-                            : $"This {task} cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
+                            : Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.HasNoTaskType(renewalRefusal)
+                                ? "This task has no task type, so it can't be completed."
+                                : another
+                                    ? "This task can't be completed here. Ask the team you work with to close it for you."
+                                    : $"This {task} cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
                         extensions: new Dictionary<string, object?> { ["errorCode"] = renewalRefusal.RefusalCode });
             }
 

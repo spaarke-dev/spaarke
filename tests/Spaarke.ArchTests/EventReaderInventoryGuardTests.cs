@@ -127,7 +127,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalTaskConfirmation.cs"] = (EventReading.EngineCheck, 2, "the renewal Task, by id"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs"] = (EventReading.LeavesTheTypeOut, 3, "a right's completion Actions that were kept, without the type; the other two ask for the members of a renewal period, and a candidate has no member"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] = (EventReading.NamesOnly, 1, "a draft's link to its Task"),
-        ["api/Sprk.Bff.Api/Services/Rules/Execution/RenewalTaskCloseGuard.cs"] = (EventReading.OneById, 7, "the Task an update completes"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/RenewalTaskCloseGuard.cs"] = (EventReading.OneById, 8, "the Task an update completes"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/SourceDeletedAction.cs"] = (EventReading.OneById, 1, "whether an Action exists"),
         ["api/Sprk.Bff.Api/Services/Rules/Intake/Gate/FactResolverCandidateAccess.cs"] = (EventReading.OwnCondition, 3, "an Action by its type code, date and right, as the caller; a candidate's own type is another; and which of the Tasks it is given the ids of the caller can read"),
         ["api/Sprk.Bff.Api/Services/Rules/Interactive/InteractiveRulesService.cs"] = (EventReading.OneById, 1, "the Action a person asks about"),
