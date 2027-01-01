@@ -221,8 +221,12 @@ public sealed class DataverseWebApiSecureRecordSetupTests
     {
         var row = new Dictionary<string, object?>
         {
-            ["entityname"] = "sprk_matter", ["attributelogicalname"] = "a",
-            ["canread"] = 4, ["cancreate"] = 0, ["canupdate"] = 0, ["canreadunmasked"] = 0,
+            ["entityname"] = "sprk_matter",
+            ["attributelogicalname"] = "a",
+            ["canread"] = 4,
+            ["cancreate"] = 0,
+            ["canupdate"] = 0,
+            ["canreadunmasked"] = 0,
         };
         row[missing] = null;
         var http = new Recorder().Respond(_ => Json(new { value = new[] { row } }));
@@ -240,8 +244,11 @@ public sealed class DataverseWebApiSecureRecordSetupTests
     {
         var row = new Dictionary<string, object?>
         {
-            ["_fieldsecurityprofileid_value"] = Role, ["entityname"] = "sprk_matter",
-            ["canread"] = 4, ["cancreate"] = 0, ["canupdate"] = 0,
+            ["_fieldsecurityprofileid_value"] = Role,
+            ["entityname"] = "sprk_matter",
+            ["canread"] = 4,
+            ["cancreate"] = 0,
+            ["canupdate"] = 0,
         };
         (await Api(new Recorder().Respond(_ => Json(new { value = new[] { row } }))).ListFieldPermissionsAsync("sprk_a", CancellationToken.None))
             .Should().Equal(new SecureSetupFieldPermission(Role, "sprk_matter", 4, 0, 0));

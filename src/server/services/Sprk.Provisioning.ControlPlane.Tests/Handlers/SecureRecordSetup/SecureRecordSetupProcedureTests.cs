@@ -27,7 +27,7 @@ public sealed class SecureRecordSetupProcedureTests
         => new SecureRecordSetupProcedure(dv, NullLogger.Instance)
             .RunAsync(new SecureRecordSetupRequest(Target, Set, [dv.BffAppUser, dv.MiAppUser], runtimeUser ?? dv.MiAppUser,
                 writerUser ?? dv.WriterAppUser, customerUnit ?? dv.CustomerUnitId, writerUnit ?? dv.WriterUnitId, dryRun)
-                { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
+            { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
 
     private static FakeSecureRecordSetupDataverse NewEnv() => FakeSecureRecordSetupDataverse.NewEnvironment(Set);
 

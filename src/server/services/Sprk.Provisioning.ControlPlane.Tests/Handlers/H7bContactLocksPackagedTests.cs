@@ -175,7 +175,7 @@ public sealed class H7bContactLocksPackagedTests
         => new SecureRecordSetupProcedure(dv, NullLogger.Instance)
             .RunAsync(new SecureRecordSetupRequest(new SecureRecordSetupTarget("https://spaarke-acme.crm.dynamics.com/", "tenant", "bff-app"),
                 RoleSet, [dv.BffAppUser, dv.MiAppUser], dv.MiAppUser, dv.WriterAppUser, dv.CustomerUnitId, dv.WriterUnitId, DryRun: false)
-                { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
+            { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
 
     /// <summary>
     /// A fake environment whose S19/S22 contact columns carry exactly the packaged IsSecured flags and profile rows (plus

@@ -25,7 +25,8 @@ public sealed class MonitoringFlagProfilesSetupTests
         FakeSecureRecordSetupDataverse dv, bool dryRun = false, Dictionary<Guid, Guid>? applicationIds = null)
         => new SecureRecordSetupProcedure(dv, NullLogger.Instance)
             .RunAsync(new SecureRecordSetupRequest(Target, Set, [dv.BffAppUser, dv.MiAppUser], dv.MiAppUser, dv.WriterAppUser,
-                dv.CustomerUnitId, dv.WriterUnitId, dryRun) { ApplicationIds = applicationIds ?? dv.ApplicationIds }, CancellationToken.None);
+                dv.CustomerUnitId, dv.WriterUnitId, dryRun)
+            { ApplicationIds = applicationIds ?? dv.ApplicationIds }, CancellationToken.None);
 
     private static FakeSecureRecordSetupDataverse NewEnv() => FakeSecureRecordSetupDataverse.NewEnvironment(Set);
 

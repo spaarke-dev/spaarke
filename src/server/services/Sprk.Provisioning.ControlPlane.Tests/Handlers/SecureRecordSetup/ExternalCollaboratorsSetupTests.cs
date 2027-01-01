@@ -32,7 +32,8 @@ public sealed class ExternalCollaboratorsSetupTests
     private static Task<SecureRecordSetupOutcome> RunAsync(FakeSecureRecordSetupDataverse dv, bool dryRun = false)
         => new SecureRecordSetupProcedure(dv, NullLogger.Instance)
             .RunAsync(new SecureRecordSetupRequest(Target, Set, [dv.BffAppUser, dv.MiAppUser], dv.MiAppUser, dv.WriterAppUser,
-                dv.CustomerUnitId, dv.WriterUnitId, dryRun) { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
+                dv.CustomerUnitId, dv.WriterUnitId, dryRun)
+            { ApplicationIds = dv.ApplicationIds }, CancellationToken.None);
 
     private static FakeSecureRecordSetupDataverse NewEnv() => FakeSecureRecordSetupDataverse.NewEnvironment(Set);
 
