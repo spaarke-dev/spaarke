@@ -4360,3 +4360,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5175 (IP, #5168): AGREE at 5b508d36ebe3365047cea87aedbee69db577dc19 by reading, with its complete online run.
 - 2027-01-01T12:29Z: dev build 128 (5dd8bd0ff8) is live: Console eb98113b42f1 (old a2956b212e53), page sprk_ipadministration e16c286f3f61 (old 13a17bcf54cf). Watch until 13:01Z.
 - 2027-01-01: consolidation-r1, look on dev build 128 for PRs 5135 and 5136 accepted; two follow-ups answered (private notes).
+- 2027-01-01: consolidation-r1: a small change to how answers are shown comes at its full SHA; every build for an environment outside dev, ACME included, must contain it (private notes).
