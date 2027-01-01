@@ -78,6 +78,14 @@ public sealed class IpBaseDateGenericPathTests
     public void ThePush_SkipsABaseDate(string column, bool mayWrite) =>
         FieldMappingEndpoints.PushMayWrite(Table, column).Should().Be(mayWrite);
 
+    [Theory(DisplayName = "IP family: the field-mapping push may not write a right's family, its stamp, its parent or its filing type")]
+    [InlineData("sprk_familyid")]
+    [InlineData("sprk_regardingipfamily")]
+    [InlineData("sprk_parentrightid")]
+    [InlineData("sprk_filingtypeid")]
+    public void ThePush_SkipsAFilingLinkAndTheFamilyStamp(string column) =>
+        FieldMappingEndpoints.PushMayWrite(Table, column).Should().BeFalse();
+
     // ── A real generic update path: the Update Record node ───────────────────────────────────────────────────────────────────────
 
     [Theory(DisplayName = "B4 must-fire: the Update Record node is refused a right's base date, set or cleared, and nothing is written")]

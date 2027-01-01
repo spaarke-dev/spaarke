@@ -47,7 +47,7 @@ Written by: **User** (form or API), **BFF** (only the BFF writes it), **Import**
 | Display name | Logical name | Type | Written by | Notes |
 |---|---|---|---|---|
 | Name | `sprk_name` | Text (400), required | User | |
-| Family | `sprk_familyid` | Lookup to `sprk_ipfamily`, **system-required** | BFF | Every right has one family (FR-09). Delete restricted |
+| Family | `sprk_familyid` | Lookup to `sprk_ipfamily`, **system-required** | BFF | Every right has one family (FR-09). The family of a right changes only through its own route. Delete restricted |
 | Parent Right | `sprk_parentrightid` | Lookup to `sprk_ipright` (hierarchical) | BFF | Procedural parent only. Delete restricted. The platform refuses loops |
 | Office | `sprk_officeid` | Lookup to `sprk_countryregion_ref` | BFF / user | Task 011 office columns. Delete restricted |
 | IP Type | `sprk_iptype` | Choice (global `sprk_iptype`), required | BFF / user | |
