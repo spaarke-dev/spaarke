@@ -506,11 +506,11 @@ public sealed class DurableRunRecorderTests
                 .Returns((string t, Guid id, string v, Dictionary<string, object> f, CancellationToken ct) => Rows.UpdateIfRowVersionMatchesAsync(t, id, v, f, ct));
 
             var access = new Mock<NotificationRecipientAccess>(MockBehavior.Strict, null!, null!, null!, null!, null!, null!, null!, null!);
-            access.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            access.Setup(a => a.CheckReadAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Returns((Guid user, string? table, Guid id, CancellationToken _) =>
                 {
                     Asked.Add((user, table!, id));
-                    return Task.FromResult(id == Refused ? NotificationRecipientDecision.Refused : NotificationRecipientDecision.Allowed);
+                    return Task.FromResult((id == Refused ? NotificationRecipientDecision.Refused : NotificationRecipientDecision.Allowed, "test_reason"));
                 });
 
             var store = new Store(dataverse.Object, Options.Create(new AnalysisOptions { SystemRunRecordsEnabled = on }), time: _time);

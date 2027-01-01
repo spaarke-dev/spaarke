@@ -97,11 +97,11 @@ internal sealed class IntakeRunRecordTestBed
             }));
 
         var access = new Mock<NotificationRecipientAccess>(MockBehavior.Strict, null!, null!, null!, null!, null!, null!, null!, null!);
-        access.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+        access.Setup(a => a.CheckReadAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns((Guid user, string? table, Guid id, CancellationToken _) =>
             {
                 Asked.Add((user, table!, id));
-                return Task.FromResult(NotificationRecipientDecision.Allowed);
+                return Task.FromResult((NotificationRecipientDecision.Allowed, "test_reason"));
             });
 
         var records = new RunRecords(

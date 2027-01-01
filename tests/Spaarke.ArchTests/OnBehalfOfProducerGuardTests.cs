@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
@@ -161,6 +163,47 @@ public sealed class OnBehalfOfProducerGuardTests
             """;
 
         Assert.Equal(["Singleton", "Transient", "Singleton"], ResolverLifetimes(fixture));
+    }
+
+    [Fact(DisplayName = "Task 063g: NotificationRecipientAccess.CheckReadAsync, the check that logs no notification, is called by RunOnBehalfOfResolver only")]
+    public void CheckReadAsync_IsCalledByTheResolverOnly() =>
+        Assert.Equal([typeof(RunOnBehalfOfResolver)], ReadCheckCallers(typeof(Program).Assembly.GetTypes()));
+
+    [Fact(DisplayName = "Task 063g must-fire: a planted caller of CheckReadAsync is reported; a caller of CheckAsync is not")]
+    public void ReadCheckCallers_PlantedCaller_IsReported()
+    {
+        Assert.Equal([typeof(PlantedReadCheck)], ReadCheckCallers(IlCallScan.WithNested(typeof(PlantedReadCheck))));
+        Assert.Empty(ReadCheckCallers(IlCallScan.WithNested(typeof(PlantedNotificationCheck))));
+    }
+
+    private static List<Type> ReadCheckCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(NotificationRecipientAccess) && r.Target.Name == nameof(NotificationRecipientAccess.CheckReadAsync))
+            .Select(r => Outermost(r.Caller, typeof(OnBehalfOfProducerGuardTests)))
+            .Distinct()
+            .ToList();
+
+    /// <summary>The type that holds a compiled helper (an async state machine, a closure); a fixture nested in this class is itself.</summary>
+    private static Type Outermost(Type type, Type stopBelow)
+    {
+        while (type.DeclaringType is { } outer && outer != stopBelow)
+        {
+            type = outer;
+        }
+
+        return type;
+    }
+
+    private sealed class PlantedReadCheck
+    {
+        internal static async Task<bool> Ask(NotificationRecipientAccess access) =>
+            (await access.CheckReadAsync(Guid.Empty, "sprk_document", Guid.Empty, CancellationToken.None)).Decision == NotificationRecipientDecision.Allowed;
+    }
+
+    private sealed class PlantedNotificationCheck
+    {
+        internal static async Task<bool> Ask(NotificationRecipientAccess access) =>
+            await access.CheckAsync(Guid.Empty, "sprk_document", Guid.Empty, CancellationToken.None) == NotificationRecipientDecision.Allowed;
     }
 
     private static IEnumerable<string> ResolverLifetimes(string source) =>

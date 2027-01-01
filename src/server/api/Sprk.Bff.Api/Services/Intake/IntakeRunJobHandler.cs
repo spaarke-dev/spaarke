@@ -240,7 +240,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
             // Every document the run can read: Classify picks the subjects from these.
             await _record.RecordStartAsync(
-                d.RequestId, d.RunId, startedAt, RequestTypeToken(request),
+                d.RequestId, d.RunId, startedAt, request.RequestType,
                 state.ContentDocumentIds.Concat(FixedSubjects(state) ?? []).Distinct().ToList()).ConfigureAwait(false);
         }
 

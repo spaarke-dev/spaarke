@@ -196,7 +196,12 @@ public sealed class IntakeRunRecordTests
     [InlineData(Scenario.RequestGone, PlaybookRunState.Failed, IntakeRunCodes.NotAnIntakeRequest)]
     public async Task Ended_IsRecordedOnce(Scenario scenario, PlaybookRunState state, string? code)
     {
-        var bed = await PlayAsync(scenario, Recording.On);
+        // Each write of the run row takes a second, so a second reading of the clock shows.
+        var bed = await PlayAsync(scenario, Recording.On, b => b.Bed.Dataverse.RunWriteHook = (_, _) =>
+        {
+            b.Bed.Time.Advance(TimeSpan.FromSeconds(1));
+            return null;
+        });
 
         bed.RecordWrites().Should().HaveCount(2, "one start and one end");
         bed.RecordState().Should().Be(state);
@@ -439,7 +444,7 @@ public sealed class IntakeRunRecordTests
         bed.RecordInput().DocumentIds.Should().Equal(IntakeRunTestBed.DocumentId, SecondDocument);
         bed.RecordInput().OnBehalfOfScope.Should().Be(RunOnBehalfOfScope.Full);
         bed.RecordInput().Arguments.Keys.Should().Equal("requestType");
-        ((string)write[RunRecords.InputContextColumn]!).Should().Contain("{\"requestType\":{\"type\":\"text\",\"length\":3}}").And.NotContain("SECRET");
+        ((string)write[RunRecords.InputContextColumn]!).Should().Contain("{\"requestType\":{\"type\":\"integer\",\"value\":100000000}}").And.NotContain("SECRET");
         bed.Asked.Should().Equal(
             (Person, IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
             (Person, "sprk_document", IntakeRunTestBed.DocumentId),
@@ -478,13 +483,11 @@ public sealed class IntakeRunRecordTests
         ("modifiedby", new EntityReference("systemuser", other)),
         ("ownerid", new EntityReference("systemuser", other)));
 
-    [Theory(DisplayName = "063g start: a request without a known type is recorded without arguments")]
-    [InlineData(null)]
-    [InlineData(100000099)]
-    public async Task Started_NoKnownRequestType_HasNoArguments(int? requestType)
+    [Fact(DisplayName = "063g start: a request without a type is recorded without arguments")]
+    public async Task Started_NoRequestType_HasNoArguments()
     {
         var bed = new IntakeRunRecordTestBed(Recording.On, Person);
-        bed.Approval.SetRequestColumn(IntakeRunStore.RequestType, requestType is { } type ? new OptionSetValue(type) : null);
+        bed.Approval.SetRequestColumn(IntakeRunStore.RequestType, null);
         await bed.CreateRunAsync();
 
         await bed.DeliverAsync();

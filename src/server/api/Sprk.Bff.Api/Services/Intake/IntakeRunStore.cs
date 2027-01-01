@@ -925,14 +925,15 @@ public class IntakeRunStore
             return IntakeExternalWriteResult.TriggerNotQueued;
         }
 
-        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
+        var endedAt = _time.GetUtcNow();
+        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct, endedAt).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
         {
             // A re-drive claimed the run (or a result was recorded) since the fence: the hold stands, the run is not failed over it.
             _logger.LogInformation("Intake run {RunId}: held for {Code}, then changed before it could be failed; the hold stands", fenced.RunId, stop.Code);
         }
         else if (fenced.RequestId is { } request)
         {
-            await _record.RecordEndAsync(request, fenced.RunId, PlaybookRunState.Failed, _time.GetUtcNow(), fenced.State, stop.Code).ConfigureAwait(false);
+            await _record.RecordEndAsync(request, fenced.RunId, PlaybookRunState.Failed, endedAt, fenced.State, stop.Code).ConfigureAwait(false);
         }
 
         return IntakeExternalWriteResult.Written;

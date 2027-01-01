@@ -1610,8 +1610,8 @@ public sealed class PlaybookRunRecordStore
         }
 
         // An intake run is coded and has no Binding; any other coded run is read through its Binding.
-        var bindingId = row.GetAttributeValue<EntityReference>(BindingColumn)?.Id ?? Guid.Empty;
-        if (bindingId == Guid.Empty && ReadTriggerSource(row) != PlaybookRunTriggerSource.Intake)
+        var bindingId = row.GetAttributeValue<EntityReference>(BindingColumn) is { } binding && binding.Id != Guid.Empty ? binding.Id : (Guid?)null;
+        if (bindingId is null && ReadTriggerSource(row) != PlaybookRunTriggerSource.Intake)
         {
             return null;
         }
@@ -3191,11 +3191,11 @@ public sealed record PlaybookRunLink(PlaybookRunRegarding? Regarding, Guid[] Doc
 
 /// <summary>
 /// Task 032c: a stored coded Binding run read back for its starter (<see cref="PlaybookRunRecordStore.GetOwnedCodedRunAsync"/>):
-/// identifiers, state, timings and the stable error code only. An intake run has no Binding: <see cref="BindingId"/> is empty.
+/// identifiers, state, timings and the stable error code only. An intake run has no Binding: <see cref="BindingId"/> is null.
 /// </summary>
 public sealed record StoredCodedRun(
     Guid RunId,
-    Guid BindingId,
+    Guid? BindingId,
     PlaybookRunState State,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,

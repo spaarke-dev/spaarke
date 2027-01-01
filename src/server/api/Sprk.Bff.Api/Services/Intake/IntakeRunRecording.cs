@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
@@ -26,8 +27,11 @@ internal sealed class IntakeRunRecording(DurableRunRecorder? recorder, IntakeRun
     /// <summary>The bound on the one read of the run row a call makes for the record.</summary>
     internal static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(3);
 
-    /// <summary>The one argument the record holds: the request type's token.</summary>
+    /// <summary>The one argument the record holds: the request's type, as its option value.</summary>
     internal const string RequestTypeArgument = "requestType";
+
+    private static readonly RunArgumentSchema Arguments =
+        new(RunArgumentSources.Workflow, [new RunArgumentDeclaration(RequestTypeArgument, RunArgumentType.Integer)]);
 
     private bool IsOn => recorder?.Records(PlaybookRunTriggerSource.Intake) == true;
 
@@ -35,9 +39,9 @@ internal sealed class IntakeRunRecording(DurableRunRecorder? recorder, IntakeRun
     /// Records the run as Running. The person it may name is the run row's <c>sprk_initiatedby</c> and nobody else
     /// (<see cref="IntakeRunStore.ReadRunInitiatorAsync"/>); when that is empty or cannot be read the record names nobody.
     /// </summary>
-    /// <param name="requestType">The request type's token, or null for a request without one.</param>
+    /// <param name="requestType">The option value of the request's type, or null for a request without one.</param>
     /// <param name="documentIds">Every document the run covers: its content and the subjects its door fixed.</param>
-    public async Task RecordStartAsync(Guid requestId, Guid runId, DateTimeOffset startedAt, string? requestType, IReadOnlyList<Guid> documentIds)
+    public async Task RecordStartAsync(Guid requestId, Guid runId, DateTimeOffset startedAt, int? requestType, IReadOnlyList<Guid> documentIds)
     {
         if (!IsOn)
         {
@@ -53,9 +57,10 @@ internal sealed class IntakeRunRecording(DurableRunRecorder? recorder, IntakeRun
             Principal = initiator is { } person ? new EntityReference("systemuser", person) : null,
             Regarding = Request(requestId),
             DocumentIds = documentIds,
-            Arguments = requestType is null
-                ? null
-                : RunArguments.FromStringMap(new Dictionary<string, string>(StringComparer.Ordinal) { [RequestTypeArgument] = requestType }),
+            Arguments = requestType is { } type
+                ? RunArgumentValidator.Validate(Arguments, RunArguments.FromStringMap(
+                    new Dictionary<string, string>(StringComparer.Ordinal) { [RequestTypeArgument] = type.ToString(CultureInfo.InvariantCulture) })).Arguments
+                : null,
         }).ConfigureAwait(false);
     }
 

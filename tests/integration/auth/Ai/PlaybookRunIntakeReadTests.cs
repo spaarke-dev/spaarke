@@ -100,14 +100,35 @@ public sealed class PlaybookRunIntakeReadTests
         world.AccessCalls.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "063g coded read: only an intake run is read without a Binding")]
-    public async Task OtherCodedRun_WithoutABinding_StaysUnread()
+    [Theory(DisplayName = "063g coded read: without a Binding only a coded run whose stored source is Intake is read, also by an administrator; any other, an empty or an unknown source is not")]
+    [InlineData((int)PlaybookRunTriggerSource.Intake, true)]
+    [InlineData((int)PlaybookRunTriggerSource.Person, false)]
+    [InlineData((int)PlaybookRunTriggerSource.Schedule, false)]
+    [InlineData((int)PlaybookRunTriggerSource.AppOnly, false)]
+    [InlineData((int)PlaybookRunTriggerSource.System, false)]
+    [InlineData(100000099, false)]
+    [InlineData(null, false)]
+    public async Task CodedRun_WithoutABinding(int? source, bool read)
     {
         await using var world = RunReadAccessWorld.Create();
-        var runId = SeedIntake(world, PlaybookRunState.Completed, ("sprk_matter", RunReadAccessWorld.MatterM.ToString("D")), source: PlaybookRunTriggerSource.AppOnly);
-        world.Request(RunReadAccessWorld.AdminOid, role: "SystemAdmin");
+        var runId = SeedIntake(world, PlaybookRunState.Completed, (RequestTable, Request.ToString("D")), source: source);
 
-        ReasonOf(await world.GetToolAsync(world.Accessor.HttpContext!, runId)).Should().Be(DocumentToolSupport.NotFound.ReasonCode);
+        var http = world.Request(RunReadAccessWorld.AdminOid, role: "SystemAdmin");
+        ReasonOf(await world.GetToolAsync(http, runId)).Should().Be(read ? null : DocumentToolSupport.NotFound.ReasonCode);
+        var stored = await http.RequestServices.GetRequiredService<Store>().GetOwnedCodedRunAsync(runId, http.User, PlaybookRunReadScope.Full, CancellationToken.None);
+        (stored is not null).Should().Be(read);
+        stored?.BindingId.Should().BeNull("no Binding is null, never an empty id");
+    }
+
+    [Fact(DisplayName = "063g cancel (must fire): an intake run has no starter, so nobody cancels it, an administrator who reads it in full included")]
+    public async Task Cancel_IsNobodys()
+    {
+        await using var world = RunReadAccessWorld.Create();
+        var runId = SeedIntake(world, PlaybookRunState.Running, (RequestTable, Request.ToString("D")));
+
+        var http = world.Request(RunReadAccessWorld.AdminOid, role: "SystemAdmin");
+        ReasonOf(await world.ResultsToolAsync(http, runId)).Should().BeNull("the administrator reads it");
+        (await world.Runs.CancelAsCallerAsync(http, runId, CancellationToken.None)).Should().BeNull();
     }
 
     [Fact(DisplayName = "063g results: a run with no Binding looks none up; once completed it has no results, never ones that could not be saved")]
@@ -119,7 +140,7 @@ public sealed class PlaybookRunIntakeReadTests
         async Task<PlaybookRunResultsState> Read(PlaybookRunPhase phase) =>
             (await PlaybookRunResultsReader.ReadRecordSubjectAsync(
                 http, new PlaybookRunView(Guid.NewGuid(), Guid.Empty, phase, null, 0, 0, 0, null, DateTimeOffset.UtcNow, null, true),
-                Guid.Empty, RequestTable, Request, Mock.Of<IPlaybookRunAi>(), CancellationToken.None))!.State;
+                null, RequestTable, Request, Mock.Of<IPlaybookRunAi>(), CancellationToken.None))!.State;
 
         (await Read(PlaybookRunPhase.Completed)).Should().Be(PlaybookRunResultsState.None);
         (await Read(PlaybookRunPhase.Failed)).Should().Be(PlaybookRunResultsState.None);
@@ -292,13 +313,12 @@ public sealed class PlaybookRunIntakeReadTests
 
     private static Guid SeedIntake(
         RunReadAccessWorld world, PlaybookRunState state, (string Type, string Id)? regarding, string? code = null,
-        PlaybookRunTriggerSource source = PlaybookRunTriggerSource.Intake)
+        int? source = (int)PlaybookRunTriggerSource.Intake)
     {
         var now = new DateTime(2026, 12, 10, 8, 50, 0, DateTimeKind.Utc);
         var row = new Entity(Store.RunEntity, Guid.NewGuid())
         {
             [Store.RunKindColumn] = new OptionSetValue((int)PlaybookRunKind.Coded),
-            [Store.TriggerSourceColumn] = new OptionSetValue((int)source),
             [Store.StatusColumn] = new OptionSetValue(Store.ToRunOption(state)),
             [Store.StartedOnColumn] = now,
             [Store.ModifiedOnColumn] = now,
@@ -308,6 +328,11 @@ public sealed class PlaybookRunIntakeReadTests
         {
             row[Store.RegardingEntityTypeColumn] = r.Type;
             row[Store.RegardingRecordIdColumn] = r.Id;
+        }
+
+        if (source is { } value)
+        {
+            row[Store.TriggerSourceColumn] = new OptionSetValue(value);
         }
 
         if (code is not null)
