@@ -178,7 +178,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var closed = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(outcome));
 
-        closed.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, outcome, AlreadyRecorded: false, FollowUp: null));
+        closed.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, outcome, AlreadyRecorded: false, FollowUp: null, PaymentNotice: null));
         Option(Row, "sprk_outcome").Should().Be(stored);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Ann);
         var record = _recordStore.Created.Should().ContainSingle().Subject;
@@ -389,14 +389,14 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Unavailable, "ip_engine.scripted");
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: IpRenewalByHand.FollowUps.NotTaken), "the period is closed whatever the engine says");
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: IpRenewalByHand.FollowUps.NotTaken, PaymentNotice: null), "the period is closed whatever the engine says");
         _handLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.Message.Contains(IpPeriodCloseRaise.FailedCode));
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, "ip_engine.enqueued");
         _time.Advance(TimeSpan.FromMinutes(5));
         var version = Row.RowVersion;
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null));
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null, PaymentNotice: null));
 
         Row.RowVersion.Should().Be(version);
         _recordStore.Created.Should().ContainSingle();
@@ -426,7 +426,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var (raises, records) = (_engine.Raises.Count, _recordStore.Created.Count);
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1")).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null));
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: null, PaymentNotice: null));
 
         (_engine.Raises.Count, _recordStore.Created.Count).Should().Be((raises, records));
     }
@@ -444,7 +444,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var again = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: "1"));
 
-        again.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: IpRenewalByHand.FollowUps.NotConfirmed));
+        again.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: true, FollowUp: IpRenewalByHand.FollowUps.NotConfirmed, PaymentNotice: null));
         again.FollowsWithDailyCheck.Should().BeTrue("something is left to say");
         _engine.Raises.Should().ContainSingle();
 
@@ -732,7 +732,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         _engine.Outcome = new IpRaiseOutcome(IpRaiseOutcomeKind.Refused, code);
 
         Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose()).Should().Be(
-            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: followUp));
+            new IpRenewalByHand.PeriodClosed(Renewal, OtherChannel, AlreadyRecorded: false, FollowUp: followUp, PaymentNotice: null));
         _handLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
 
         // Of a statement or a true outcome it is a refusal as any other: they ask for more than closing a Task.
@@ -817,7 +817,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var shown = Answered<IpRenewalByHand.PeriodClosePreview>(await Preview());
 
         shown.Should().BeEquivalentTo(new IpRenewalByHand.PeriodClosePreview(4, "2026-06-01", "2026-12-01", "NONE", "1",
-            [new(OtherChannel, true), new(NotPayable, true)], null, true));
+            [new(OtherChannel, true), new(NotPayable, true)], null, true, null));
         (_recordStore.Created.Count, _transactions.Count, _engine.Raises.Count).Should().Be((0, 0, 0));
     }
 
@@ -846,6 +846,115 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         _caller.Rights = AccessRights.Write;
         await IsRefusedWithNothingWritten(Preview, 404, IpErrorCodes.RecordNotFound);
+    }
+
+    // ── A payment under way ───────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The period's decision is Pay, and its pipeline is at <paramref name="step"/>.</summary>
+    private async Task APaymentAt(long? step)
+    {
+        await Decide(IpRenewalDecisionKey.Pay);
+        _records.Clear(); // the engine's record of that decision, by another writer than the one here
+        Row["sprk_pipeline"] = step is { } value ? new OptionSetValue((int)value) : null;
+        _log.Entries.Clear();
+    }
+
+    [Theory]
+    [InlineData(OtherChannel, IpRenewalDecisionRules.PipelineReminderSent, "REMINDER_SENT")]
+    [InlineData(NotPayable, IpRenewalDecisionRules.PipelinePaidAwaitingReceipt, "PAID_AWAITING_RECEIPT")]
+    [InlineData(OtherChannel, null, "NOT_STATED")]
+    public async Task APeriodWithAPaymentUnderWay_IsClosed_AndThePreviewTheAnswerARepeatAndTheRecordSayIt(string outcome, long? step, string stated)
+    {
+        await APaymentAt(step);
+        var seen = Row.RowVersion;
+
+        var shown = Answered<IpRenewalByHand.PeriodClosePreview>(await Preview());
+        (shown.PaymentNotice, shown.Refusal).Should().Be(("A payment for this period is under way. Closing the period does not stop that payment.", null));
+        var first = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(outcome, seen: seen));
+        Option(Row, "sprk_pipeline").Should().BeNull();
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        var again = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(outcome, seen: seen));
+
+        first.Should().Be(new IpRenewalByHand.PeriodClosed(Renewal, outcome, AlreadyRecorded: false, FollowUp: null,
+            "A payment for this period was under way. Closing the period did not stop it."));
+        again.Should().Be(first with { AlreadyRecorded = true }, "the record says it, the row no longer does");
+        IpPeriodCloseRecords.StatedFactsOf(_recordStore.Created.Should().ContainSingle().Subject).Should().BeOfType<IpPeriodCloseFacts>()
+            .Which.PriorPaymentStep.Should().Be(stated);
+        _log.Entries.Count(e => e.Message.Contains(IpRenewalDecisionRules.PaymentStepMissingCode)).Should().Be(step is null ? 1 : 0);
+        _log.Messages.Concat(_handLog.Messages).Should().NotContain(m => m.Contains("secret-qwop"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(IpRenewalDecisionKey.Pay)]
+    [InlineData(IpRenewalDecisionKey.Hold)]
+    public async Task WithoutAPaymentUnderWay_NothingIsSaidOfOne_AndTheRecordHasNoFactOfIt(string? decision)
+    {
+        if (decision is not null)
+            await Decide(decision, SecretReason);
+        _records.Clear();
+
+        Answered<IpRenewalByHand.PeriodClosePreview>(await Preview()).PaymentNotice.Should().BeNull();
+        Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose()).PaymentNotice.Should().BeNull();
+
+        _recordStore.Created.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_factsnapshot").Should().NotContain("priorPaymentStep");
+    }
+
+    [Fact]
+    public async Task APaidPeriod_IsNotOpen_AndNothingIsSaidOfItsPayment()
+    {
+        await APaymentAt(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt);
+        Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+
+        var shown = Answered<IpRenewalByHand.PeriodClosePreview>(await Preview());
+
+        shown.PaymentNotice.Should().BeNull();
+        shown.Refusal.Should().NotBeNull();
+        shown.Refusal!.Detail.Should().NotContain("under way");
+        (await IsRefusedWithNothingWritten(() => SendPeriodClose(), 409, shown.Refusal.Code)).Should().NotContain("under way");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APaymentThatStartsAfterThePreview_IsAConflict(bool afterTheRequestReadTheRow)
+    {
+        await APaymentAt(IpRenewalDecisionRules.PipelineInstructedToPay);
+        var seen = Row.RowVersion;
+        Answered<IpRenewalByHand.PeriodClosePreview>(await Preview()).PaymentNotice.Should().BeNull();
+        void Starts()
+        {
+            Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineReminderSent);
+            Row.RowVersion = "77";
+        }
+
+        if (afterTheRequestReadTheRow)
+            _lease.OnAcquire = _ => Starts();
+        else
+            Starts();
+
+        var refusal = RefusalIn(await SendPeriodClose(seen: seen));
+
+        (refusal.Status, refusal.Code).Should().Be((409, IpErrorCodes.ChangeConflict));
+        Option(Row, "sprk_outcome").Should().BeNull();
+        _engine.Raises.Should().BeEmpty();
+        _lease.OnAcquire = null;
+        Answered<IpRenewalByHand.PeriodClosePreview>(await Preview()).PaymentNotice.Should().NotBeNull("the person looks again");
+    }
+
+    [Fact]
+    public async Task WithoutAccess_NothingIsSaidOfAPaymentUnderWay()
+    {
+        await APaymentAt(IpRenewalDecisionRules.PipelineReminderSent);
+        _caller.Rights = AccessRights.None;
+
+        var details = new[]
+        {
+            await IsRefusedWithNothingWritten(Preview, 404, IpErrorCodes.RecordNotFound),
+            await IsRefusedWithNothingWritten(() => SendPeriodClose(), 404, IpErrorCodes.RecordNotFound),
+        };
+
+        details.Should().NotContain(d => d.Contains("payment", StringComparison.OrdinalIgnoreCase));
     }
 
     // ── Doubles ───────────────────────────────────────────────────────────────────────────────────────────────────────

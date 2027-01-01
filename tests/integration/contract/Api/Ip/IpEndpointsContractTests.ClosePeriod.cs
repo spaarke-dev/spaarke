@@ -236,7 +236,7 @@ public partial class IpEndpointsContractTests
         preview.StatusCode.Should().Be(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
         using var shown = JsonDocument.Parse(await preview.Content.ReadAsStringAsync());
         shown.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            "period", "dueDate", "lastPayableDate", "outcome", "rowVersion", "answers", "refusal", "closesOpenTasks");
+            "period", "dueDate", "lastPayableDate", "outcome", "rowVersion", "answers", "refusal", "closesOpenTasks", "paymentNotice");
         var rowVersion = shown.RootElement.GetProperty("rowVersion").GetString();
 
         var response = await SendAsync(("POST", $"/api/ip/renewals/{world.RenewalId:D}/close-period",
@@ -252,6 +252,7 @@ public partial class IpEndpointsContractTests
                 ["alreadyRecorded"] = "False",
                 ["followsWithDailyCheck"] = "False",
                 ["followUp"] = string.Empty,
+                ["paymentNotice"] = string.Empty,
             });
         world.Row().GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaidOtherChannel);
         world.Written.Should().ContainSingle();

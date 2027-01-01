@@ -21,18 +21,26 @@ internal sealed partial class IpRenewalByHand
 
     /// <summary>What the form shows before a period is closed. <paramref name="Refusal"/> null: it can be closed now.</summary>
     /// <param name="ClosesOpenTasks">The period's open Tasks are closed with it.</param>
+    /// <param name="PaymentNotice"><see cref="PaymentIsUnderWay"/> while a payment of the period is under way, or null.</param>
     internal sealed record PeriodClosePreview(
         int Period, string? DueDate, string? LastPayableDate, string Outcome, string RowVersion, IReadOnlyList<AnswerOption> Answers, PreviewRefusal? Refusal,
-        bool ClosesOpenTasks);
+        bool ClosesOpenTasks, string? PaymentNotice);
 
     /// <summary>The period is closed.</summary>
     /// <param name="AlreadyRecorded">This same request had closed it before.</param>
     /// <param name="FollowUp">One of <see cref="FollowUps"/>, or null.</param>
-    internal sealed record PeriodClosed(Guid RenewalId, string Outcome, bool AlreadyRecorded, string? FollowUp)
+    /// <param name="PaymentNotice"><see cref="PaymentWasUnderWay"/> when the close's record names a payment that was under way, or null.</param>
+    internal sealed record PeriodClosed(Guid RenewalId, string Outcome, bool AlreadyRecorded, string? FollowUp, string? PaymentNotice)
     {
         /// <summary>Whether <paramref name="FollowUp"/> says something. The name is the contract's and promises nothing.</summary>
         public bool FollowsWithDailyCheck => FollowUp is not null;
     }
+
+    /// <summary>What the preview says of a payment that is under way (<see cref="IpRenewalDecisionRules.PaymentStepOf"/>).</summary>
+    internal const string PaymentIsUnderWay = "A payment for this period is under way. Closing the period does not stop that payment.";
+
+    /// <summary>What the answer says of it when the period is closed.</summary>
+    internal const string PaymentWasUnderWay = "A payment for this period was under way. Closing the period did not stop it.";
 
     private sealed record CloseRequest(string Outcome, string Reason, string RowVersion);
 
@@ -73,7 +81,8 @@ internal sealed partial class IpRenewalByHand
             return (null, refusal);
         return (Results.Ok(new PeriodClosePreview(
             look.Period, Text(row.DueDate), Text(row.GraceEnd ?? row.DueDate), IpRenewalDecisionKey.OutcomeText(row.Outcome), version, answers,
-            refusal is null ? null : new PreviewRefusal(refusal.Code, refusal.Detail), ClosesOpenTasks: true)), null);
+            refusal is null ? null : new PreviewRefusal(refusal.Code, refusal.Detail), ClosesOpenTasks: true,
+            IpRenewalDecisionRules.PaymentStepOf(row) is null ? null : PaymentIsUnderWay)), null);
     }, ct);
 
     /// <summary>Closes period <paramref name="renewalId"/> with the answer in <paramref name="body"/>, in the order of the type's remarks.</summary>
@@ -112,7 +121,8 @@ internal sealed partial class IpRenewalByHand
         var facts = new IpPeriodCloseFacts(
             renewalId, caller.RightId, DesignItemId: null, look.Period, IpRenewalDecisionKey.ToStoredSecond(createdOn),
             IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision), row.DecidedOn, row.DueDate!.Value,
-            row.GraceEnd ?? row.DueDate.Value, request.Outcome, caller.Person, IpPeriodCloseRecords.HashOf(request.Reason));
+            row.GraceEnd ?? row.DueDate.Value, request.Outcome, caller.Person, IpPeriodCloseRecords.HashOf(request.Reason))
+        { PriorPaymentStep = IpRenewalDecisionRules.PaymentStepOf(row) };
         return await FromTheWriteOnAsync(renewalId, async () =>
         {
             await _records.WriteIpPeriodCloseAsync(facts, request.Reason, _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
@@ -131,7 +141,9 @@ internal sealed partial class IpRenewalByHand
             return (null, repeat && SaysNothingOfARepeat(written.Code) ? NotConfirmed : RefusalOf(written.Code));
 
         var alreadyRecorded = repeat || written.Outcome == IpRenewalWriteOutcome.AlreadyWritten;
-        (IResult?, Refusal?) Closed(string? followUp) => (Results.Ok(new PeriodClosed(facts.RenewalId, facts.Outcome, alreadyRecorded, followUp)), null);
+        // From the record, also for a repeat: the row names no payment any more.
+        var paymentNotice = facts.PriorPaymentStep is null ? null : PaymentWasUnderWay;
+        (IResult?, Refusal?) Closed(string? followUp) => (Results.Ok(new PeriodClosed(facts.RenewalId, facts.Outcome, alreadyRecorded, followUp, paymentNotice)), null);
         if (alreadyRecorded)
         {
             // The caller whose close this is: CloseAsync confirmed their rights and made or matched these facts. Nothing is asked as them here, so there is no token.

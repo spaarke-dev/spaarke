@@ -30,7 +30,8 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// reason, so one person's record that never reached the row does not stand in the way of another person's. The statement names neither: a second
 /// person's statement on the same row meets the first. The close and the statement also name when the row was created: a row created again has the same id, and
 /// a close of it or a statement about it is another record. The true outcome has that from the statement, whose id it names. No key holds the decided-on that
-/// the record states for the row: a repeat finds its record and keeps the first value.</para>
+/// the record states for the row: a repeat finds its record and keeps the first value. The close of a period with a payment under way names the payment's step
+/// at the end.</para>
 /// <para><b>The record id.</b> The key text hashes to a <see cref="Guid"/> (its SHA-256's first 16 bytes, as <see cref="IpCloseDecisionKey"/>),
 /// and the record's primary id is <see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of it, the derivation every keyed entry uses.</para>
 /// <para><b>The action code.</b> A user decision's record carries <see cref="EngineActionCodeOf"/> of its decision. OPEN POINT for rules task
@@ -232,7 +233,9 @@ internal static class IpRenewalDecisionKey
                          ?? throw new ArgumentException("The earlier decision is not one this key takes.", nameof(facts));
         return PersonClosePrefix + RenewalText(facts.RenewalId) + "-" + StampText(facts.RowCreatedOn) + "-" + Checked(facts.PriorOutcome, OpenOutcomes) + "-"
                + transition + "-" + DateText(facts.DueDate) + "-" + DateText(facts.LastPayableDate) + "-" + Checked(facts.Outcome, PersonCloseOutcomes) + "-"
-               + facts.ClosedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash;
+               + facts.ClosedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + facts.ReasonHash
+               // Only a close of a period with a payment under way has this part, so every other key stays as it is.
+               + (facts.PriorPaymentStep is { } step ? "-" + step : string.Empty);
     }
 
     /// <summary>The key text of the statement that a period was closed by mistake: the row, when it was created and what it held. Not the person: there is one
@@ -304,6 +307,12 @@ internal static class IpRenewalDecisionKey
         IpRenewalDecisionRules.PipelineLapsed => "LAPSED",
         { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
     };
+
+    /// <summary>Whether <paramref name="step"/> is a name that <see cref="IpRenewalDecisionRules.PaymentStepOf"/> gives.</summary>
+    internal static bool IsPaymentStep(string? step) =>
+        step is PaymentStepNotStated or "UNPROCESSED" or "REMINDER_SENT" or "INSTRUCTED_TO_ABANDON" or "PAID_AWAITING_RECEIPT" or "RECEIPT_RECEIVED" or "CLOSED"
+            or "ABANDONED"
+        || (step is { Length: > 3 } && step.StartsWith("OPT", StringComparison.Ordinal) && step[3..].All(char.IsAsciiDigit));
 
     /// <summary>Whether <paramref name="priorDecisionFact"/> is a name <see cref="PriorText"/> writes.</summary>
     internal static bool IsPriorText(string? priorDecisionFact) => TransitionOfFacts(priorDecisionFact, null) is not null;

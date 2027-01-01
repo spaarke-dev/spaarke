@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Ip;
 /// </summary>
 public sealed class IpPeriodCloseKeyTests
 {
-    public static TheoryData<string> Records => new() { "close", "close on hold, not payable, with a design item", "statement", "paid", "not payable after all" };
+    public static TheoryData<string> Records => new() { "close", "close on hold, not payable, with a design item", "close with a payment under way", "statement", "paid", "not payable after all" };
 
     private static IpPeriodRecordFacts Of(string record) => record switch
     {
@@ -23,6 +23,7 @@ public sealed class IpPeriodCloseKeyTests
             Close(outcome: IpRenewalDecisionKey.OutcomeNotPayable, prior: ClosedAt, design: Guid.Parse("c105e000-0000-4000-8000-0000000000d1"), toWrite: ClosedAt.AddSeconds(1))
                 with
             { PriorOutcome = "ON_HOLD" },
+        "close with a payment under way" => Close(prior: ClosedAt, toWrite: ClosedAt.AddSeconds(1)) with { PriorPaymentStep = "REMINDER_SENT" },
         "statement" => Mistake(),
         "paid" => TrueOutcome(toWrite: ClosedAt.AddSeconds(1)),
         _ => TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeNotPayable, toWrite: ClosedAt.AddSeconds(1)),
@@ -57,6 +58,26 @@ public sealed class IpPeriodCloseKeyTests
         IpRenewalDecisionKey.TrueOutcomeKeyOf(TrueOutcome()).Should().Be(
             $"ip-renewal-true-outcome-dr-sprk_decisionrecord-{Mistake().RecordId:D}-PAID-20260501-{IpPeriodCloseRecords.HashOf(Reference)}-{Person:D}-{reason}");
         IpRenewalDecisionKey.TrueOutcomeKeyOf(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeAbandoned)).Should().Contain("-ABANDONED-0-0-");
+    }
+
+    [Fact]
+    public void ACloseWithAPaymentUnderWay_HasAnIdForEachStep_AndSaysTheStepInItsFacts()
+    {
+        var ordinary = Close(prior: ClosedAt, toWrite: ClosedAt.AddSeconds(1));
+        IpRenewalDecisionKey.PersonCloseKeyOf(ordinary with { PriorPaymentStep = "NOT_STATED" })
+            .Should().Be(IpRenewalDecisionKey.PersonCloseKeyOf(ordinary) + "-NOT_STATED");
+        long?[] pipelines =
+        [
+            null, 100000042L, .. Enumerable.Range((int)IpRenewalDecisionRules.PipelineUnprocessed, 9).Select(p => (long?)p)
+                .Except([IpRenewalDecisionRules.PipelineInstructedToPay, IpRenewalDecisionRules.PipelineLapsed]),
+        ];
+        var closes = pipelines.Select(p => ordinary with { PriorPaymentStep = IpRenewalDecisionKey.PaymentStepText(p) }).ToList();
+
+        closes.Append(ordinary).Select(c => c.RecordId).Should().OnlyHaveUniqueItems();
+        foreach (var close in closes)
+            IpPeriodRecordFacts.Parse(close.Kind, SnapshotOf(close)).Should().Be(close);
+        SnapshotOf(ordinary).Should().NotContain("priorPaymentStep");
+        IpPeriodRecordFacts.Parse(ordinary.Kind, SnapshotOf(closes[0]).Replace("\"NOT_STATED\"", "null")).Should().BeNull("a fact without a value is not one this module writes");
     }
 
     [Fact]
@@ -115,7 +136,7 @@ public sealed class IpPeriodCloseKeyTests
     {
         "another period than the renewal's", "a close of a closed period", "a close as paid", "a last payable date before the due date", "a close without its decided-on",
         "a close that writes no later decided-on", "a part of a second", "a statement on an abandoned period", "a payment without a date", "a payment without a reference",
-        "a date without a payment", "no reason",
+        "a date without a payment", "no reason", "a payment step that is no payment's", "an unknown payment step", "a payment step without a Pay",
     };
 
     [Theory]
@@ -137,6 +158,9 @@ public sealed class IpPeriodCloseKeyTests
             "a payment without a date" => paid with { PaidOn = null },
             "a payment without a reference" => paid with { ReferenceHash = null },
             "a date without a payment" => paid with { TrueOutcome = IpRenewalDecisionKey.OutcomeAbandoned, ReferenceHash = null },
+            "a payment step that is no payment's" => close with { PriorPaymentStep = "INSTRUCTED_TO_PAY" },
+            "an unknown payment step" => close with { PriorPaymentStep = "SOON" },
+            "a payment step without a Pay" => close with { PriorDecision = IpRenewalDecisionKey.Hold, PriorPaymentStep = "REMINDER_SENT" },
             _ => close with { ReasonHash = "" },
         };
         var snapshot = SnapshotOf(facts);

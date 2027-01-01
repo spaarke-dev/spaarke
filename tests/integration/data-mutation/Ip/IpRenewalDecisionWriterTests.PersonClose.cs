@@ -30,7 +30,10 @@ public sealed partial class IpRenewalDecisionWriterTests
         return new IpPeriodCloseFacts(
             Renewal, Right, null, 4, row.CreatedOn!.Value, IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision),
             row.DecidedOn, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, outcome, by ?? Ann, IpPeriodCloseRecords.HashOf(reason))
-        { DecidedOnToWrite = IpRenewalDecisionKey.NextDecidedOn(_time.GetUtcNow().UtcDateTime, row.DecidedOn) };
+        {
+            DecidedOnToWrite = IpRenewalDecisionKey.NextDecidedOn(_time.GetUtcNow().UtcDateTime, row.DecidedOn),
+            PriorPaymentStep = IpRenewalDecisionRules.PaymentStepOf(row),
+        };
     }
 
     /// <summary>Stores the record of <paramref name="facts"/> as the record writer would.</summary>
@@ -181,10 +184,15 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("the decided-on")]
     [InlineData("the due date")]
     [InlineData("the last payable date")]
+    [InlineData("a payment under way")]
+    [InlineData("no payment under way")]
+    [InlineData("another step of the payment")]
     [InlineData("a decided-on that is not later")]
     public async Task ARecordMadeFromAnotherStateOfTheRow_IsARetry(string differs)
     {
         await Decide(IpRenewalDecisionKey.Pay);
+        if (differs is "no payment under way" or "another step of the payment")
+            Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineReminderSent);
         var facts = CloseFacts();
         facts = differs switch
         {
@@ -193,6 +201,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             "the decided-on" => facts with { PriorDecidedOn = facts.PriorDecidedOn!.Value.AddSeconds(-1) },
             "the due date" => facts with { DueDate = facts.DueDate.AddDays(1) },
             "the last payable date" => facts with { LastPayableDate = facts.LastPayableDate.AddDays(1) },
+            "a payment under way" or "another step of the payment" => facts with { PriorPaymentStep = "PAID_AWAITING_RECEIPT" },
+            "no payment under way" => facts with { PriorPaymentStep = null },
             _ => facts with { PriorDecidedOn = null, DecidedOnToWrite = facts.PriorDecidedOn },
         };
         Recorded(facts);

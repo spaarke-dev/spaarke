@@ -112,6 +112,25 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         (await TrustOf(row)).Should().Be(new IpPeriodRecordTrust.Trusted(facts with { DecidedOnToWrite = NowStored }, Person));
     }
 
+    /// <summary>A stored close from before the payment's step could be a fact: its texts never change.</summary>
+    [Fact]
+    public async Task AStoredCloseWithoutAPaymentStep_IsReadAndTrusted_AndTheSameCloseStillMeetsIt()
+    {
+        const string snapshot =
+            "{\"facts\":{\"renewalId\":\"345b0128-d61c-8649-be38-f3f53261392e\",\"rightId\":\"c105e000-0000-4000-8000-0000000000a1\",\"designItemId\":null,\"periodNumber\":4,\"rowCreatedOn\":\"2026-03-01T08:30:15Z\"," +
+            "\"priorOutcome\":\"NONE\",\"priorDecision\":\"PAY\",\"priorDecidedOn\":\"2026-12-20T09:00:00Z\",\"dueDate\":\"2026-06-01\",\"lastPayableDate\":\"2026-12-01\"," +
+            "\"periodCloseOutcome\":\"PAID_OTHER_CHANNEL\",\"closedBy\":\"c105e000-0000-4000-8000-0000000000b1\",\"reasonHash\":\"9737045AE51EDEB2D0D2FCFEF3DF73A46869DCFBB6DB50944B0E73F82E96A730\",\"decidedOnToWrite\":\"2026-12-20T09:30:00Z\"}}";
+        const string hash = "9B1E33523E75A7E4935D1336CEBB40A26D73869613C66C2433992BFD81CD2368";
+        var facts = Close(prior: ClosedAt);
+        var stored = StoredAs(facts with { DecidedOnToWrite = NowStored });
+        stored.Id = Guid.Parse("54686284-c4a7-f9be-5db7-8ce808499ea1");
+        stored["sprk_factsnapshot"] = snapshot;
+
+        (await TrustOf(stored)).Should().Be(new IpPeriodRecordTrust.Trusted(facts with { DecidedOnToWrite = NowStored }, Person));
+        facts.RecordId.Should().Be(stored.Id);
+        DecisionRecordWriter.IpPeriodRecordHash(facts, facts.ActionCode, Person, Reason).Should().Be(hash);
+    }
+
     [Fact]
     public async Task AStatement_AndATrueOutcome_AreRecordedAndTrusted_TheReferenceInTheStepOnly()
     {

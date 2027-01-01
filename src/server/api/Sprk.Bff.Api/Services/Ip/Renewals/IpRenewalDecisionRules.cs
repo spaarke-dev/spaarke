@@ -1192,12 +1192,15 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         if (close.PriorOutcome != IpRenewalDecisionKey.OutcomeText(row.Outcome) || close.PriorDecision != IpRenewalDecisionKey.PriorText(row.Decision)
             || StoredOn(close.PriorDecidedOn) != StoredOn(row.DecidedOn) || close.DueDate != row.DueDate
-            || close.LastPayableDate != (row.GraceEnd ?? row.DueDate) || !IsAfterRow(close.DecidedOnToWrite, row))
+            || close.LastPayableDate != (row.GraceEnd ?? row.DueDate) || close.PriorPaymentStep != PaymentStepOf(row) || !IsAfterRow(close.DecidedOnToWrite, row))
         {
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
         }
 
-        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, ByHandColumns(close.Outcome, by, close.DecidedOnToWrite));
+        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, ByHandColumns(close.Outcome, by, close.DecidedOnToWrite))
+        {
+            PaymentStepMissing = close.PriorPaymentStep == IpRenewalDecisionKey.PaymentStepNotStated,
+        };
     }
 
     /// <summary>

@@ -40,6 +40,9 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     /// <summary>The facts that tell a statement "closed by mistake" and a true outcome.</summary>
     internal static readonly IReadOnlyList<string> TellingFactsOfMistakes = [MistakeFact, TrueOutcomeFact];
 
+    // Only in a close of a period with a payment under way.
+    private protected const string PriorPaymentStepFact = "priorPaymentStep";
+
     private const string DecidedOnToWriteFact = "decidedOnToWrite";
     private const string RowCreatedOnFact = "rowCreatedOn";
 
@@ -131,6 +134,8 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
             DateOnly Date(string name) => DateOnly.ParseExact(Required(name), "yyyy-MM-dd", CultureInfo.InvariantCulture);
             DateTime? Stamp(string name) =>
                 Str(name) is { } text ? IpRenewalDecisionKey.DecidedOnOfFact(text) ?? throw new FormatException($"{name} is not a date-time") : null;
+            string? PaymentStep() => !facts.TryGetProperty(PriorPaymentStepFact, out var step) ? null
+                : step.GetString() ?? throw new FormatException($"no {PriorPaymentStepFact}");
             string? NotTrustedStatement()
             {
                 var (stated, code) = (facts.TryGetProperty(StatementNotTrustedFact, out var flag), facts.TryGetProperty(StatementNotTrustedCodeFact, out var why));
@@ -149,7 +154,7 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                     renewal, right, item, period, RowCreated(),
                     Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"), Date("dueDate"), Date("lastPayableDate"),
                     Required(CloseFact), Id("closedBy"), Required("reasonHash"))
-                { DecidedOnToWrite = Stamp(DecidedOnToWriteFact) },
+                { DecidedOnToWrite = Stamp(DecidedOnToWriteFact), PriorPaymentStep = PaymentStep() },
                 IpPeriodRecordKind.Mistake => new IpMistakeStatementFacts(
                     renewal, right, item, period, RowCreated(), Required(MistakeFact), Stamp("mistakenDecidedOn")),
                 _ => new IpTrueOutcomeFacts(
@@ -204,6 +209,10 @@ internal sealed record IpPeriodCloseFacts(
 {
     internal override IpPeriodRecordKind Kind => IpPeriodRecordKind.Close;
 
+    /// <summary>The step of the payment that was under way before the close (<see cref="IpRenewalDecisionRules.PaymentStepOf"/>); null when there was none.
+    /// It is in the record's facts and in its key only when there was one, so every other record stays as it is.</summary>
+    internal string? PriorPaymentStep { get; init; }
+
     internal override string ActionCode => IpRenewalDecisionKey.PersonCloseActionCodeOf(Outcome);
 
     internal override Guid KeyId => IpRenewalDecisionKey.KeyIdOf(IpRenewalDecisionKey.PersonCloseKeyOf(this));
@@ -215,6 +224,7 @@ internal sealed record IpPeriodCloseFacts(
         && IpRenewalDecisionKey.OpenOutcomes.Contains(PriorOutcome) && IpRenewalDecisionKey.IsPriorText(PriorDecision)
         && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(Outcome) && LastPayableDate >= DueDate && ClosedBy != Guid.Empty
         && IpPeriodCloseRecords.IsHash(ReasonHash)
+        && (PriorPaymentStep is null || (PriorDecision == IpRenewalDecisionKey.Pay && IpRenewalDecisionKey.IsPaymentStep(PriorPaymentStep)))
         && (DecidedOnToWrite is not { } on || PriorDecidedOn is not { } prior || on > IpRenewalDecisionKey.ToStoredSecond(prior));
 
     internal override bool ComesAfter(IpPeriodRecordFacts earlier) => earlier is IpPeriodCloseFacts close && close.RenewalId == RenewalId;
@@ -225,6 +235,7 @@ internal sealed record IpPeriodCloseFacts(
         new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)),
         new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)), new(TellingFactOf(Kind), Outcome), new("closedBy", Text(ClosedBy)),
         new("reasonHash", ReasonHash),
+        .. PriorPaymentStep is { } step ? new KeyValuePair<string, object?>[] { new(PriorPaymentStepFact, step) } : [],
     ];
 }
 
