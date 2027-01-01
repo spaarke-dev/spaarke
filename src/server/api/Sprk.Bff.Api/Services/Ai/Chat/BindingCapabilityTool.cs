@@ -226,7 +226,8 @@ public sealed class BindingCapabilityTool : AIFunction
     /// <summary>
     /// Whether a capability starts in a turn whose message check gave no answer: only when everything that it does is known to write
     /// nothing. That holds for its disposition, for its workflow when its Action is coded, and for its target: a Binding that names a
-    /// playbook does not start. Whatever is not known does not start.
+    /// playbook does not start. Whatever is not known does not start. A prompted Action can run a nested turn with tools of its own
+    /// (<see cref="AdvisoryCapabilityRunner"/>): that turn has no answer either, and its tools follow the same rule.
     /// </summary>
     /// <param name="binding">The Binding.</param>
     /// <param name="workflow">The registered workflow of its <see cref="Binding.WorkflowClass"/>, or null when there is none.</param>
@@ -400,7 +401,7 @@ public sealed class BindingCapabilityTool : AIFunction
         // no second scorer/classifier exists (a firing numeric/multi-call producer is a documented
         // follow-on that sets this flag without any dispatch-spine change).
         var request = new SessionDispatchRequest(
-            _tenantId, dispatchSessionId, _binding.BindingId, args, ModelTierOverride: _modelTierOverride);
+            _tenantId, dispatchSessionId, _binding.BindingId, args, ModelTierOverride: _modelTierOverride, SafetyPerimeter: _safetyPerimeter);
 
         try
         {

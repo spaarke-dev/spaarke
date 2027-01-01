@@ -57,11 +57,14 @@ public sealed class UnansweredCheckCapabilitySeamTests
 
     // ── The rule ─────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>Every disposition, and whether it writes nothing. A new one fails here until it is listed.</summary>
+    /// <summary>
+    /// Every disposition, and whether it writes nothing. A new one fails here until it is listed. Compose writes: the page saves a
+    /// Compose tab with unsaved work when it is closed.
+    /// </summary>
     private static readonly Dictionary<BindingDisposition, bool> WritesNothing = new()
     {
         [BindingDisposition.Informational] = true,
-        [BindingDisposition.Compose] = true,
+        [BindingDisposition.Compose] = false,
         [BindingDisposition.SurfaceLaunch] = true,
         [BindingDisposition.WorkProduct] = false,
         [BindingDisposition.Email] = false,
@@ -114,6 +117,7 @@ public sealed class UnansweredCheckCapabilitySeamTests
         { "a work product", Plain with { Disposition = BindingDisposition.WorkProduct } },
         { "an email", Plain with { Disposition = BindingDisposition.Email } },
         { "a notification", Plain with { Disposition = BindingDisposition.Notification } },
+        { "a prompted compose capability, whose draft the page saves", Plain with { Disposition = BindingDisposition.Compose } },
         { "a workflow that writes", Coded(WritesClass) },
         { "a workflow that is not registered", Coded("NotRegistered") },
         { "a coded Action without a workflow", Coded(null) },
@@ -162,7 +166,6 @@ public sealed class UnansweredCheckCapabilitySeamTests
     public static TheoryData<string, Binding> Started => new()
     {
         { "informational", Plain },
-        { "compose", Plain with { Disposition = BindingDisposition.Compose } },
         { "surface launch", Plain with { Disposition = BindingDisposition.SurfaceLaunch } },
         { "a workflow that only reads", Coded(ReadsClass) },
     };
@@ -191,6 +194,7 @@ public sealed class UnansweredCheckCapabilitySeamTests
             {
                 data.Add(checkIsOn, MatterSummary);
                 data.Add(checkIsOn, Plain with { Disposition = BindingDisposition.WorkProduct });
+                data.Add(checkIsOn, Plain with { Disposition = BindingDisposition.Compose });
                 data.Add(checkIsOn, Coded(WritesClass));
                 data.Add(checkIsOn, Plain with { HasKnownDisposition = false });
                 data.Add(checkIsOn, Plain with { PlaybookId = Guid.NewGuid() });

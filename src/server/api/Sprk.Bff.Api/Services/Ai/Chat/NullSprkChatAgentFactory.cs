@@ -65,6 +65,7 @@ public sealed class NullSprkChatAgentFactory : SprkChatAgentFactory
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
         ChatTurnScanInput? turnScanInput = null,
+        Middleware.SafetyPerimeterSignal? outerSafetyPerimeter = null,
         CancellationToken cancellationToken = default)
     {
         LogDisabled(nameof(CreateAgentAsync));

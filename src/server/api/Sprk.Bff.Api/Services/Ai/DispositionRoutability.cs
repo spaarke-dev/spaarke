@@ -61,8 +61,9 @@ public static class DispositionRoutability
         public required bool Routable { get; init; }
 
         /// <summary>
-        /// Whether the routing leg writes, sends or creates something on the server. The session ledger entry that every disposition gets
-        /// does not count, and neither does the run record of every dispatch that runs. True for a disposition whose leg is not built.
+        /// Whether the routing leg writes, sends or creates something on the server, or leaves a payload that the page saves by itself
+        /// (a Compose tab with unsaved work is saved when it is closed). The session ledger entry that every disposition gets does not
+        /// count, and neither does the run record of every dispatch that runs. True for a disposition whose leg is not built.
         /// </summary>
         public required bool Writes { get; init; }
 
@@ -81,7 +82,7 @@ public static class DispositionRoutability
         new Entry { Disposition = BindingDisposition.Informational, LedgerValue = "informational", Routable = true, Writes = false },
         new Entry { Disposition = BindingDisposition.WorkProduct,   LedgerValue = "work_product",  Routable = true, Writes = true },
         new Entry { Disposition = BindingDisposition.Email,         LedgerValue = "email",         Routable = true, Writes = true },
-        new Entry { Disposition = BindingDisposition.Compose,       LedgerValue = ComposeDisposition.DispositionValue, Routable = true, Writes = false },
+        new Entry { Disposition = BindingDisposition.Compose,       LedgerValue = ComposeDisposition.DispositionValue, Routable = true, Writes = true },
         // SurfaceLaunch (assistant-enhancements-r1 — the create-flow fix): a routable PASS-THROUGH like
         // Compose. The dispatch stores the capability's drafted launch payload; the client re-materializes
         // it into a pre-seeded wizard/OOB-form/workspace-tab launch (no server side-effect). Routable ⇒
@@ -133,7 +134,10 @@ public static class DispositionRoutability
     /// </summary>
     public static bool IsAdmissible(BindingDisposition disposition) => For(disposition).Routable;
 
-    /// <summary>Whether the disposition is registered as one that writes nothing on the server (<see cref="Entry.Writes"/>).</summary>
+    /// <summary>
+    /// Whether the disposition is registered as one that writes nothing, on the server or through a save that the page makes by itself
+    /// (<see cref="Entry.Writes"/>).
+    /// </summary>
     public static bool WritesNothing(BindingDisposition disposition) =>
         Registry.TryGetValue(disposition, out var entry) && !entry.Writes;
 

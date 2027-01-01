@@ -25,8 +25,8 @@ namespace Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 ///   scan of its own. The person is told which ones, and exactly the scanned message goes on. When the message without any of them is
 ///   not accepted either, the turn is not answered.</item>
 ///   <item>Otherwise records THIS turn's <see cref="PromptShieldResult.FailedOpen"/> verdict on the
-///   shared signal so the confirmation gate's overlay-2 probe sees a degraded perimeter and gates
-///   WRITES to confirm-required (reads/drafts stay fail-open per D-F0(b)).</item>
+///   shared signal. In a degraded turn the confirmation gate asks before a gated WRITE of Tier 2 or higher, and a tool or capability
+///   that would run without asking runs only when it only reads.</item>
 /// </list>
 ///
 /// <para>
@@ -166,28 +166,27 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
         // prior turn on the same (reused) agent instance.
         _signal.Set(false);
 
-        // Scan happens in a helper (no yield in its try/catch). ScanAsync fails open internally, so a
-        // null result here means "no scan available" (service missing) — treated as not-blocked, not-degraded.
+        // Scan happens in a helper (no yield in its try/catch). ScanAsync fails open internally.
         // The parts belong to one composed message. For any other message the whole text is the prompt: never less is scanned.
         var turn = _turnInput?.ComposedMessage == message ? _turnInput : new ChatTurnScanInput(message, message, []);
         var shieldResult = await ScanAsync(turn, cancellationToken).ConfigureAwait(false);
 
         var fitsOneScan = ChatTurnScanInput.FitsOneScan(turn.TypedMessage, turn.Documents);
-        if (shieldResult is { InputNotAccepted: true })
+        if (shieldResult.InputNotAccepted)
         {
             // Attached text that was not scanned in full is not used. What is left has to pass a scan of its own.
             foreach (var less in turn.WithFewerFiles())
             {
                 turn = less;
                 shieldResult = await ScanAsync(turn, cancellationToken).ConfigureAwait(false);
-                if (shieldResult is not { InputNotAccepted: true })
+                if (!shieldResult.InputNotAccepted)
                 {
                     break;
                 }
             }
         }
 
-        if (shieldResult is { IsBlocked: true })
+        if (shieldResult.IsBlocked)
         {
             _logger.LogWarning(
                 "[F-8][prompt-shield] injection BLOCKED (hard block) — session={SessionId} reason={Reason} attackType={AttackType} latencyMs={LatencyMs:F1}",
@@ -200,7 +199,7 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             yield break;
         }
 
-        if (shieldResult is { InputNotAccepted: true })
+        if (shieldResult.InputNotAccepted)
         {
             _logger.LogWarning(
                 "[F-8][prompt-shield] message not scanned in full — turn not answered, session={SessionId}", _sessionId);
@@ -209,16 +208,16 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             yield break;
         }
 
-        var degraded = shieldResult?.FailedOpen ?? false;
+        var degraded = shieldResult.FailedOpen;
         _signal.Set(degraded);
 
         if (degraded)
         {
             _logger.LogWarning(
-                "[F-8][prompt-shield] perimeter DEGRADED (fail-open) — session={SessionId}; gated WRITES will require confirmation this turn (overlay 2).",
+                "[F-8][prompt-shield] perimeter DEGRADED (fail-open) — session={SessionId}; gated WRITES require confirmation this turn (overlay 2), and what runs without one runs only when it only reads.",
                 _sessionId);
         }
-        else if (shieldResult is not null)
+        else
         {
             _logger.LogInformation(
                 "[F-8][prompt-shield] scan PASSED — session={SessionId} latencyMs={LatencyMs:F1}",
@@ -276,12 +275,11 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     }
 
     /// <summary>
-    /// Runs the shield in a FRESH per-turn DI scope (captive-dependency-safe). Returns the scan result,
-    /// or <c>null</c> when no <see cref="IPromptShieldService"/> is registered (treated as no-scan /
-    /// not-degraded). Any scope/resolution fault fails OPEN (returns a FailedOpen result) so a shield
-    /// infrastructure error can never silently drop the turn.
+    /// Runs the shield in a FRESH per-turn DI scope (captive-dependency-safe). Returns the scan result. A missing
+    /// <see cref="IPromptShieldService"/> and any scope/resolution fault give a FailedOpen result: the turn goes on, without an answer
+    /// of the check.
     /// </summary>
-    private async Task<PromptShieldResult?> ScanAsync(ChatTurnScanInput turn, CancellationToken ct)
+    private async Task<PromptShieldResult> ScanAsync(ChatTurnScanInput turn, CancellationToken ct)
     {
         try
         {
@@ -292,9 +290,9 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             if (shield is null)
             {
                 _logger.LogWarning(
-                    "[F-8][prompt-shield] IPromptShieldService not registered — scan skipped (fail-open), session={SessionId}",
+                    "[F-8][prompt-shield] IPromptShieldService not registered — no scan, failing OPEN (perimeter degraded), session={SessionId}",
                     _sessionId);
-                return null;
+                return PromptShieldResult.FailOpen(0);
             }
 
             var docs = new List<string>(turn.Documents);

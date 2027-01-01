@@ -23,7 +23,7 @@ public sealed class ChatToolHandlerReadsTests
     /// <summary>
     /// Every tool handler that a chat can get, its class and the reason. A new one fails <see cref="EveryHandlerThatAChatCanGet_IsClassified"/>
     /// until it is listed here and in <see cref="ChatToolHandlerReads"/>. "Only reads": stores nothing and sends nothing outside the
-    /// chat session, creates no notification, and starts no playbook, run or job.
+    /// chat session, creates no notification, starts no playbook, run or job, and shows nothing that the page saves by itself.
     /// </summary>
     private static readonly Dictionary<string, (string Class, string Reason)> Classified = new()
     {
@@ -49,7 +49,7 @@ public sealed class ChatToolHandlerReadsTests
         ["MemoryWriteHandler"] = (DoesMore, "stores a memory item"),
         ["RecallSessionFileHandler"] = (OnlyReads, "reads the files of this session, and can rebuild the session's own index of them"),
         ["RiskDetectorHandler"] = (OnlyReads, "the model finds risks in the given text; the result is cached"),
-        ["SendWorkspaceArtifactHandler"] = (OnlyReads, "opens a tab on the page of this session; the server stores nothing"),
+        ["SendWorkspaceArtifactHandler"] = (DoesMore, "opens a tab that can hold a drafted document, which the page saves when the tab is closed"),
         ["TextRefinementHandler"] = (OnlyReads, "the model rewrites the given text and returns it"),
         ["VerifyCitationsHandler"] = (OnlyReads, "looks the citations of the given text up in the internal index"),
         ["WebSearchHandler"] = (DoesMore, "sends the query to the public web search"),
