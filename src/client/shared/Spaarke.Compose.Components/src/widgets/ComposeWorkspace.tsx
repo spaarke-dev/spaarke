@@ -145,6 +145,7 @@ import {
   CONTENT_STATE_MESSAGES,
   type ContentState,
   type LookupResult,
+  showOtherElementsAsText,
 } from '@spaarke/ui-components';
 // FR-14 (task 051) — Review Summary toolbar control: shared types + pure email-body formatting for the
 // persisted record (render-from-persisted; see file docblock). R8 §GAPS-5 Phase 3 adds the WRITE-path
@@ -5167,7 +5168,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         pendingDraftRenderSignalRef.current = { ledgerRef, sessionId: draftSessionId };
         dispatch({
           kind: 'mountDraftHtml',
-          html: bodyHtml,
+          // Written by the model: text, headings, lists, tables, emphasis and links; anything else as text.
+          html: showOtherElementsAsText(bodyHtml),
           fileName: match?.payload?.title,
           containerId: containerIdRef.current,
           // G7 (task 022): transient dedup key for this ledger-resolved (Part A) draft mount.

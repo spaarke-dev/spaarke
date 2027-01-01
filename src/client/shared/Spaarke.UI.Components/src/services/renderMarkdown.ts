@@ -18,8 +18,9 @@
  * @see ADR-021 — Fluent v9 design system, dark mode
  */
 
-import { marked, type MarkedOptions } from 'marked';
+import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { MODEL_ELEMENTS, showOtherElementsAsText } from './modelHtml';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -29,14 +30,6 @@ import DOMPurify from 'dompurify';
  * Options for the renderMarkdown function.
  */
 export interface RenderMarkdownOptions {
-  /**
-   * Allow specific HTML tags through the DOMPurify sanitizer.
-   * By default, DOMPurify strips all dangerous tags (script, iframe, etc.)
-   * but allows standard HTML elements.
-   * @default undefined (use DOMPurify defaults)
-   */
-  allowedTags?: string[];
-
   /**
    * Treat single newlines as `<br>` elements.
    * @default true
@@ -223,66 +216,40 @@ export const SPRK_MARKDOWN_CSS = `
 // Custom renderer (marked v17+ API — token-based methods)
 // ---------------------------------------------------------------------------
 
-/**
- * Configure marked with a custom renderer that opens links in a new tab
- * with security attributes. Uses `marked.use()` which is the v17+ API
- * for renderer customization.
- */
-function configureMarkedRenderer(): void {
-  marked.use({
-    renderer: {
-      link({ href, title, tokens }): string {
-        const titleAttr = title ? ` title="${title}"` : '';
-        const text = this.parser.parseInline(tokens);
-        return `<a href="${href}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`;
-      },
-    },
-  });
-}
+/** `text` for use in HTML text and in a quoted attribute. An entity that is already in it stays one. */
+const escapeText = (text: string): string =>
+  text
+    .replace(/&(?!#?\w+;)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
-// Run once at module load
-configureMarkedRenderer();
+/** The parser of this module only: its renderer does not apply to other users of `marked`, nor theirs here. */
+const markdownParser = new Marked({
+  gfm: true, // GitHub Flavored Markdown (tables, strikethrough, etc.)
+  renderer: {
+    // Links open in a new tab, with security attributes.
+    link({ href, title, tokens }): string {
+      const titleAttr = title ? ` title="${escapeText(title)}"` : '';
+      const text = this.parser.parseInline(tokens);
+      return `<a href="${escapeText(href)}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`;
+    },
+    // A picture is shown as its alt text and its address, both as text.
+    image({ href, text }): string {
+      return escapeText(text ? `${text} (${href})` : href);
+    },
+    // The box of a task list item is not shown, only the space after it.
+    checkbox(): string {
+      return ' ';
+    },
+  },
+});
 
 // ---------------------------------------------------------------------------
 // DOMPurify configuration
 // ---------------------------------------------------------------------------
 
-const DEFAULT_ALLOWED_TAGS = [
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'p',
-  'br',
-  'hr',
-  'strong',
-  'b',
-  'em',
-  'i',
-  'u',
-  's',
-  'del',
-  'a',
-  'ul',
-  'ol',
-  'li',
-  'code',
-  'pre',
-  'blockquote',
-  'table',
-  'thead',
-  'tbody',
-  'tr',
-  'th',
-  'td',
-  'img',
-  'div',
-  'span',
-];
-
-const DEFAULT_ALLOWED_ATTRS = ['href', 'title', 'target', 'rel', 'src', 'alt', 'width', 'height', 'class'];
+const ALLOWED_ATTRS = ['href', 'title', 'target', 'rel', 'class'];
 
 // ---------------------------------------------------------------------------
 // Main function
@@ -295,8 +262,10 @@ const DEFAULT_ALLOWED_ATTRS = ['href', 'title', 'target', 'rel', 'src', 'alt', '
  * custom class prefix). Pair with {@link SPRK_MARKDOWN_CSS} to apply Fluent v9
  * semantic token styles.
  *
- * **Security**: All output is sanitized via DOMPurify. Script tags, event
- * handlers, and other XSS vectors are stripped regardless of input.
+ * **Elements**: the output has only the elements on `MODEL_ELEMENTS`. Any other
+ * element is shown as the text it was written as, and a picture as its alt text
+ * and address. DOMPurify then sanitizes the result (event handlers, URL schemes,
+ * every attribute that is not listed).
  *
  * **Pure function**: No side effects — input string in, HTML string out.
  * The caller decides how to render (typically `dangerouslySetInnerHTML`).
@@ -326,24 +295,16 @@ export function renderMarkdown(markdown: string, options?: RenderMarkdownOptions
   const classPrefix = options?.classPrefix ?? 'sprk-markdown';
   const breaks = options?.breaks ?? true;
 
-  // Configure marked (renderer is set globally via marked.use() at module load)
-  const markedOptions: MarkedOptions = {
-    breaks,
-    gfm: true, // GitHub Flavored Markdown (tables, strikethrough, etc.)
-  };
-
-  // Parse markdown to HTML
-  const rawHtml = marked.parse(markdown, markedOptions) as string;
-
-  // Configure DOMPurify
-  const allowedTags = options?.allowedTags ?? DEFAULT_ALLOWED_TAGS;
-  const purifyConfig: DOMPurify.Config = {
-    ALLOWED_TAGS: allowedTags,
-    ALLOWED_ATTR: DEFAULT_ALLOWED_ATTRS,
-  };
+  // Parse markdown to HTML; every element that is not on the shared list becomes text
+  const rawHtml = showOtherElementsAsText(markdownParser.parse(markdown, { breaks }) as string);
 
   // Sanitize
-  const cleanHtml = DOMPurify.sanitize(rawHtml, purifyConfig);
+  const cleanHtml = DOMPurify.sanitize(rawHtml, {
+    ALLOWED_TAGS: [...MODEL_ELEMENTS],
+    ALLOWED_ATTR: ALLOWED_ATTRS,
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+  });
 
   // Wrap in themed container
   return `<div class="${classPrefix}">${cleanHtml}</div>`;
