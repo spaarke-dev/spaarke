@@ -887,6 +887,49 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventUpdates.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "#4428 must-fire: the external PATCH cannot complete an engine Task whose type records an Action, in both positions of the renewals switch: 409 with words that name no screen, no Action and no renewal; nothing is written")]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction, false, true, "This task can't be completed here. Ask the team you work with to close it for you.")]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction, false, false, "This task can't be completed here. Ask the team you work with to close it for you.")]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction, true, true, "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.")]
+    [InlineData(null, false, true, "This task has no task type, so it can't be completed.")]
+    public async Task Patch_ATaskThatRecordsAnAction_IsNotCompletedHere(string? type, bool actionGone, bool renewalsOn, string expected)
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = "response";
+        _fixture.RenewalStamps.TypeCodes[Event] = type;
+        _fixture.RenewalStamps.RenewalsOn = renewalsOn;
+        if (actionGone)
+            _fixture.RenewalStamps.ActionGone.Add(Event);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Code(response, "errorCode")).Should().Be("rules.close.use_closure_route");
+        (await Code(response, "title")).Should().Be("Task can't be completed here");
+        (await Code(response, "detail")).Should().Be(expected);
+        _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "#4428 fail closed: the external PATCH of an engine Task to Completed with no release in force, or when its read faults, is 503 and writes nothing")]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.None)]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.Faults)]
+    public async Task Patch_Completed_WithoutARelease_Is503(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead release)
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = "response";
+        _fixture.RenewalStamps.Release = release;
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("secret-detail").And.NotContain("rules.");
+        _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "405b: the external PATCH declares the statuses it answers a renewal Task with")]
     public void Patch_DeclaresItsRenewalAnswers()
     {
@@ -928,12 +971,15 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventUpdates.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "405b access first: a view-only reader's PATCH of a renewal Task to Completed is the same 403 as any event's, and its stamps are never read")]
-    public async Task Patch_ARenewalTask_ByAViewOnlyReader_IsTheUsual403()
+    [Theory(DisplayName = "405b access first (and #4428): a view-only reader's PATCH of a Task that is completed elsewhere is the same 403 as any event's, and neither its stamps nor the release are read")]
+    [InlineData("period:3/due")]
+    [InlineData("response")]
+    public async Task Patch_ARenewalTask_ByAViewOnlyReader_IsTheUsual403(string member)
     {
         _fixture.Principal = Contact((Matter, ExternalAccessLevel.ViewOnly));
         EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
-        _fixture.RenewalStamps.MemberKeys[Event] = "period:3/due";
+        _fixture.RenewalStamps.MemberKeys[Event] = member;
+        _fixture.RenewalStamps.TypeCodes[Event] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction;
 
         using var client = _fixture.CreateAuthenticatedClient();
         using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
@@ -941,6 +987,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await Code(response, "reasonCode")).Should().Be("sdap.access.deny.event_update");
         _fixture.RenewalStamps.Asked.Should().BeEmpty();
+        _fixture.RenewalStamps.ReleaseReads.Should().Be(0);
     }
 
     [Fact]
