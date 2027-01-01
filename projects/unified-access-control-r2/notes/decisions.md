@@ -4378,3 +4378,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5178 (rules 405o S2c-1): AGREE at 261ef71f07ad3e7a1f9113c7bb2742667ffbb840, with a clean complete run and green checks; conditions before Raise in the private notes.
 - 2027-01-01: PR 5177 (rules 414c c3a) landed as 2598402ab180b254b6c3573ea7f9c0408fcef94c.
 - 2027-01-01: PR 5178 (rules 405o S2c-1) landed as c897ba375d377218543411ef00d1bb0b0eb36aa2.
+- 2027-01-01: PR 5179 (rules 414c follow-up): AGREE at 70cb64a2d72bad1397aeea11c7db226414a76dfe, with green checks.
