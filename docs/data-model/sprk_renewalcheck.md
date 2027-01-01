@@ -105,6 +105,10 @@ A right that could not be checked has the state `could_not_check` with the reaso
 
 The walk decides what each slot would start and keeps it in the transaction that records the slot. A later step of the tick, or a later tick, reads the slots whose kind is `evaluate`, `resend`, `check_pass`, `started` or `unread`, decides again on fresh reads, and writes `started` with the run, the time and the count, on the version it read, before it submits the evaluation.
 
+When a right cannot be decided about, its slots that a later tick acts on get the kind `unread`, and their rows are written also when they say so already. The last run, the last attempt and the attempts stay. Starts are made in the order of their due dates; the rights with an `unread` slot come after them, the one whose row was written longest ago first.
+
+What a person has to decide is a finding of the check itself, with the finding code `start_needs_person` and the code of the decision in Reason Code.
+
 | Display name | Logical name | Type | Description |
 |---|---|---|---|
 | Attempts | `sprk_attempts` | Whole number from 0 | How often a start was made once more for the inputs in Attempts Of: a failed run sent again, or a start that left no run (task 405o). Every other attempt is read from the runs. Written before the start is made. |

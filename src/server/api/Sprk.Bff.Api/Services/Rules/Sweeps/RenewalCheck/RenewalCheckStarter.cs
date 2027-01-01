@@ -55,10 +55,12 @@ internal sealed record RenewalStartCounts
 /// <remarks>
 /// <para><b>Before each submit, in this order:</b> the switch and the mode; everything of the right again, the check's own rows first and the stored choices of left-out Tasks last, and the
 /// decision again by the rules of the walk (<see cref="RenewalCheckService.DecideAgainAsync"/>); the switch and the mode once more; then the row says that the start is made. Only when that
-/// write went through is the job submitted, and then also when the tick is cancelled. Another decision than the remembered one is kept and nothing is started. A read that faults leaves
-/// everything as it is for a later tick. After the first job the queue does not take the tick makes no more starts.</para>
+/// write went through is the job submitted, and then also when the tick is cancelled. Another decision than the remembered one is kept and nothing is started. After a read that
+/// faults it is kept that the right could not be decided about, for a later tick. After the first job the queue does not take the tick makes no more starts.</para>
 /// <para><b>The time of a tick.</b> First the rights whose started run has ended, in at most half of the time, then the starts, then, with what is left, the rights that could not be decided
-/// about. What one of those starts is kept and made by the next tick. So neither of the two can keep the starts from being made, and what was not reached is counted.</para>
+/// about. What one of those starts is kept and made by the next tick. So neither of the two can keep the starts from being made, and what was not reached is counted. Starts are
+/// made in the order of their due dates. Of the rights that could not be decided about the one that was tried longest ago is first, and each of them is tried after every start. When the close
+/// records hold the first one, the others are left to a later tick.</para>
 /// <para><b>Left-out Tasks.</b> The stored choices are asked about the one right: a close record that is not trusted is shown for the right it names and holds no other. Only one that cannot be
 /// read at all holds every start (<see cref="RunRecorder.CloseChoiceToComeAsync"/>).</para>
 /// <para><b>What was started</b> is looked at by each later tick, in one read of the runs by their ids. Once a run has ended, or counts as failed
@@ -138,7 +140,7 @@ internal sealed class RenewalCheckStarter
         internal async Task DoAsync(IReadOnlyList<RenewalDueStart> due, Func<Task<RenewalCheckTick?>> tickOf)
         {
             var ended = await EndedAsync(due).ConfigureAwait(false);
-            var undecided = RightsOf(due.Where(d => d.Start.Kind == RenewalStartKind.Wait)).Except(ended).ToList();
+            var undecided = due.Where(d => d.Start.Kind == RenewalStartKind.Wait).OrderBy(d => d.Version).ThenBy(d => d.Key.RightId).Select(d => d.Key.RightId).Except(ended).ToList();
             var remembered = due.Where(d => d.Start.Kind is not (RenewalStartKind.Started or RenewalStartKind.Wait)).ToList();
             if (await tickOf().ConfigureAwait(false) is not { } tick)
             {
@@ -155,7 +157,7 @@ internal sealed class RenewalCheckStarter
             while (done < inOrder.Count && Counts.Made < most && Counts.Faulted == 0 && HasTime(time) && await StartAsync(inOrder[done], tick).ConfigureAwait(false))
                 done++;
 
-            var (kept, undecidedLeft) = await LookAgainAsync(undecided, time, tick).ConfigureAwait(false);
+            var (kept, undecidedLeft) = await LookAgainAsync(undecided, time, tick, endsWhenHeld: true).ConfigureAwait(false);
             Counts = Counts with { Waiting = endedLeft + inOrder.Skip(done).Concat(kept).DistinctBy(s => s.Key).Count() + undecidedLeft };
         }
 
@@ -192,38 +194,52 @@ internal sealed class RenewalCheckStarter
             }
         }
 
-        /// <summary>Decides about <paramref name="rights"/> again while there is time and the starts are allowed: the starts among what was decided, and how many of the rights are left.</summary>
-        private async Task<(List<RenewalDueStart> Starts, int Left)> LookAgainAsync(IReadOnlyList<Guid> rights, TimeSpan until, RenewalCheckTick tick)
+        /// <summary>
+        /// Decides about <paramref name="rights"/> again while there is time and the starts are allowed: the starts among what was decided, and how many of the rights are left. With
+        /// <paramref name="endsWhenHeld"/> it ends after the first right when the close records hold that one: they hold the others too.
+        /// </summary>
+        private async Task<(List<RenewalDueStart> Starts, int Left)> LookAgainAsync(IReadOnlyList<Guid> rights, TimeSpan until, RenewalCheckTick tick, bool endsWhenHeld = false)
         {
             var starts = new List<RenewalDueStart>();
-            var done = 0;
-            for (; done < rights.Count && HasTime(until) && starter.IsOn; done++)
-                starts.AddRange(await LookAgainAsync(rights[done], tick).ConfigureAwait(false));
+            var (done, ends) = (0, false);
+            while (!ends && done < rights.Count && HasTime(until) && starter.IsOn)
+            {
+                var (found, isHeld) = await LookAgainAsync(rights[done], tick).ConfigureAwait(false);
+                starts.AddRange(found);
+                ends = endsWhenHeld && isHeld && done == 0;
+                done++;
+            }
+
             return (starts, rights.Count - done);
         }
 
-        /// <summary>Decides about a right again, keeps what was decided, and gives the starts among it.</summary>
-        private async Task<IEnumerable<RenewalDueStart>> LookAgainAsync(Guid rightId, RenewalCheckTick tick)
+        /// <summary>Decides about a right again, keeps what was decided, and gives the starts among it, and whether the close records hold one.</summary>
+        private async Task<(IEnumerable<RenewalDueStart> Starts, bool IsHeld)> LookAgainAsync(Guid rightId, RenewalCheckTick tick)
         {
             var again = await starter._service.DecideAgainAsync(rightId, tick, ct).ConfigureAwait(false);
             if (again.Code is not null || again.Records.Any(r => r.Start!.IsUnread))
                 Counts = Counts with { NotReadable = Counts.NotReadable + 1 };
 
-            return again.Code is null && await KeepAsync(again, tick).ConfigureAwait(false)
+            var starts = await KeepAsync(rightId, again, tick).ConfigureAwait(false)
                 ? again.Records.Where(r => r.Start!.Starts).Select(r => new RenewalDueStart(r.Key, new RenewalStoredStart(r.Start!.Kind, null, r.Start.RunOf(rightId)), null, r.DueDate))
                 : [];
+            return (starts, again.Records.Any(r => r.Start!.IsOfCloseRecords));
         }
 
-        private async Task<bool> KeepAsync(RenewalDecidedAgain again, RenewalCheckTick tick)
+        /// <summary>Keeps what was decided again, or that the right could not be read for it.</summary>
+        private async Task<bool> KeepAsync(Guid rightId, RenewalDecidedAgain again, RenewalCheckTick tick)
         {
             try
             {
-                if ((await starter._store.RecordStartsAsync(again.Records, again.Stored, tick.Identity, ct).ConfigureAwait(false)).IsKept)
+                var write = again.Code is null
+                    ? await starter._store.RecordStartsAsync(again.Records, again.Stored, tick.Identity, ct).ConfigureAwait(false)
+                    : await starter._store.RecordUndecidedAsync(rightId, again.Stored, tick.Identity, ct).ConfigureAwait(false);
+                if (write.IsKept)
                     return true;
             }
             catch (Exception ex) when (!IsCancelled(ex, ct))
             {
-                Say(again.Records[0].Key.RightId, RenewalServiceReasons.NotRecorded, ex);
+                Say(rightId, RenewalServiceReasons.NotRecorded, ex);
             }
 
             Counts = Counts with { NotKept = Counts.NotKept + 1 };
@@ -241,12 +257,13 @@ internal sealed class RenewalCheckStarter
             if (again.Code is not null || again.Records.FirstOrDefault(r => r.Key == due.Key) is not { Start: { IsUnread: false } start } record)
             {
                 Counts = Counts with { NotReadable = Counts.NotReadable + 1 };
+                await KeepAsync(rightId, again, tick).ConfigureAwait(false);
                 return true;
             }
 
             if (start.Kind != due.Start.Kind || start.RunOf(rightId) != due.Start.RunId)
             {
-                if (await KeepAsync(again, tick).ConfigureAwait(false))
+                if (await KeepAsync(rightId, again, tick).ConfigureAwait(false))
                     Counts = Counts with { ChangedSince = Counts.ChangedSince + 1 };
                 return true;
             }

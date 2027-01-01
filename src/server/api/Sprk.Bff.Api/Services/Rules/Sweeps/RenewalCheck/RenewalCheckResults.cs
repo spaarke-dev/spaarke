@@ -51,10 +51,16 @@ internal static class RenewalOwnCodes
     /// <summary>An open or abandoned period whose row holds an office zone that is none.</summary>
     internal const string PeriodOfficeZoneInvalid = "period_office_zone_invalid";
 
+    /// <summary>
+    /// A person decides about a period, because the check starts no evaluation for it (<see cref="RenewalStartDecision.NeedsPerson"/>), made one again that left no run, or holds an item of it that
+    /// is not needed. The reason is the code of the decision; none for a start that was made again.
+    /// </summary>
+    internal const string StartNeedsPerson = "start_needs_person";
+
     internal static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
         CouldNotCheck, SourceActionEmpty, PlanForReview, AbandonedWithoutRecord, NoPeriodClaim, PeriodNotRecorded, CompletionActionWithoutRun, NoCompletionAction, RenewalRunFailed,
-        PeriodWithoutOfficeZone, PeriodOfficeZoneInvalid,
+        PeriodWithoutOfficeZone, PeriodOfficeZoneInvalid, StartNeedsPerson,
     };
 }
 
