@@ -114,10 +114,16 @@ internal sealed class DocketingAccess
             .Select(row => row.Id).Where(asked.Contains).ToHashSet();
     }
 
-    /// <summary>On both tables every column of <see cref="Protection"/> is there and is not field-secured, or the application is proven to read it.</summary>
-    internal static async Task<bool> ProtectionIsReadableAsync(IGenericEntityService entities, ILogger logger, CancellationToken ct)
+    /// <summary><see cref="AreReadableAsync"/> for <see cref="Protection"/>.</summary>
+    internal static Task<bool> ProtectionIsReadableAsync(IGenericEntityService entities, ILogger logger, CancellationToken ct) =>
+        AreReadableAsync(entities, Protection, logger, ct);
+
+    /// <summary>Whether an empty value of each of the columns means that nothing is set: the column is there, and it is not field-secured or the
+    /// application is proven to read it.</summary>
+    internal static async Task<bool> AreReadableAsync(
+        IGenericEntityService entities, IReadOnlyList<(string Table, string[] Columns)> asked, ILogger logger, CancellationToken ct)
     {
-        foreach (var (table, columns) in Protection)
+        foreach (var (table, columns) in asked)
         {
             var known = await entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
             if (!columns.All(known.ContainsKey))
