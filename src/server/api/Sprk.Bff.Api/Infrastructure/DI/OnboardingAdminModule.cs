@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Monitoring;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Services.Onboarding.Signals;
 
@@ -69,6 +70,13 @@ public static class OnboardingAdminModule
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<OnboardingSignalOptions>, OnboardingSignalOptionsValidator>();
         services.AddTransient<ImportBatchSignalPublisher>();
+
+        // Task 043: who may set and clear Don't Monitor. Task 046 adds the route and moves these to its own module.
+        services.AddOptions<MonitoringAdminOptions>()
+            .Bind(configuration.GetSection(MonitoringAdminOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<MonitoringAdminOptions>, MonitoringAdminOptionsValidator>();
+        services.AddScoped<MonitoringAdministrators>();
         return services;
     }
 }

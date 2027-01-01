@@ -333,6 +333,12 @@ public partial class RecordOwnerAssignmentCensusTests
             + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
             + "Its shape: RunRowLines.",
             WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.TaskChoice.cs", "sprk_processingjob", 1, Disposition.Seam,
+            "spaarke-rules-engine-r1 task 408b-2: CreateTaskChoiceRowAsync, the Tasks a person left out when recording an Action (job type RulesEvaluation, "
+            + "deterministic id): owned by the team its caller resolved for the Action itself; throws without one, and the write answers owner undecided."),
+        new CensusEntry("RunRecorder.CloseChoice.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 408b-2: OpenCloseChoiceAsync, the record of a close with the Tasks a person left out at it (job type RulesEvaluation, "
+            + "deterministic id): owned through RecordOwnershipContext.ContentOf over the source Action, as the completion Action of that close is; without a team nothing is written."),
         new CensusEntry("RunRecorder.Deletion.cs", "sprk_processingjob", 1, Disposition.Waived,
             "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): DeletionMarkRequest, the mark that a person deleted an Action or the Action of a "
             + "renewal period (job type RulesEvaluation, fixed id), created in the delete's own transaction and so not through RecordCreationService. It "
@@ -688,6 +694,8 @@ public partial class RecordOwnerAssignmentCensusTests
         // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
         new OwnerSeam("BulkRecordWriter.cs", "BuildCreateTarget", RefusesAndBindsTheOwner),
         new OwnerSeam("BulkRecordWriter.cs", "RequireOwner", RefusesAnUnboundOwner),
+        // spaarke-rules-engine-r1 task 408b-2: the row of the Tasks a person left out when recording an Action.
+        new OwnerSeam("RunRecorder.TaskChoice.cs", "CreateTaskChoiceRowAsync", Refusal),
     };
 
     /// <summary>The refusal every seam throws: "... refusing to create ... app-owned ..." (a stray throw elsewhere in
@@ -887,6 +895,10 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
         new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.TaskChoice.cs", "CreateTaskChoiceRowAsync", 1, OwnerWriteKind.Seam,
+            "spaarke-rules-engine-r1 task 408b-2: the owner the Action itself gets, resolved by the caller; throws without a team."),
+        new OwnerWriteEntry("RunRecorder.CloseChoice.cs", "OpenCloseChoiceAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-rules-engine-r1 task 408b-2: the record of a close with a list is owned over the source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
         new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): the mark \"deleted by a person\", in the delete's own transaction; its caller asks for the "
             + "Secure Record owner team and prepares nothing without it."),
@@ -4988,6 +5000,7 @@ public partial class RecordOwnerAssignmentCensusTests
     private static readonly IReadOnlyDictionary<string, string> PersonLessWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
+        ["RunRecorder.CloseChoice.cs"] = "record of a close with a list (task 408b-2): the engine's own row; the person who closed is in its document and in the Task's provenance",
         ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",

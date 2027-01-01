@@ -51,7 +51,7 @@ public sealed class ActionRuleLookupTests
 
         Assert.Single(selected);
         Assert.NotEmpty(plan.Intents.OfType<CloseTaskIntent>());
-        Assert.Empty(ActionRuleLookup.Build([Compile(NonFinal())]).For(ResponseFiledAction, [])); // the control: only the block brings the rule in
+        Assert.Empty(ActionRuleLookup.Build([Compile(NonFinal())]).For(ResponseFiledAction, [], [])); // the control: only the block brings the rule in
     }
 
     [Fact(DisplayName = "4435: a triggered rule and an open block of another rule are both selected, in list order, and the plan is the same")]
@@ -145,7 +145,7 @@ public sealed class ActionRuleLookupTests
         Assert.Single(selected);
         Assert.Equal(PlanDiagnosticKind.LeftOutByPerson, Assert.Single(Plan(rules).Diagnostics).Kind);
         Assert.Equal(PlanJson.Canonical(Plan(rules)), PlanJson.Canonical(Plan(selected)));
-        Assert.Empty(ActionRuleLookup.Build(rules).For(later, [])); // the control: only the left-out Task brings the rule in
+        Assert.Empty(ActionRuleLookup.Build(rules).For(later, [], [])); // the control: only the left-out Task brings the rule in
     }
 
     [Fact(DisplayName = "4435 (negative): an unknown Action type selects nothing, and an empty one is refused")]
@@ -153,8 +153,9 @@ public sealed class ActionRuleLookupTests
     {
         var lookup = ActionRuleLookup.Build([Compile(NonFinal())]);
 
-        Assert.Empty(lookup.For("NO.SUCH.ACTION", []));
-        Assert.Throws<ArgumentException>(() => lookup.For(string.Empty, []));
+        Assert.Empty(lookup.For("NO.SUCH.ACTION", [], []));
+        Assert.Throws<ArgumentException>(() => lookup.For(string.Empty, [], []));
+        Assert.Throws<ArgumentNullException>(() => lookup.For("NO.SUCH.ACTION", [], null!));
     }
 
     private static void Trigger(JsonObject rule, string code) => rule["match"]!["trigger"] = code;
@@ -162,7 +163,7 @@ public sealed class ActionRuleLookupTests
     /// <summary>Evaluates with every rule and with the selected ones, asserts the same plan bytes, and returns the selection.</summary>
     private static IReadOnlyList<CompiledRule> SamePlan(CompiledRule[] rules, string actionType, OpenBlock[] blocks, out OutcomePlan plan, params (string Name, FactValue Value)[] facts)
     {
-        var selected = ActionRuleLookup.Build(rules).For(actionType, blocks);
+        var selected = ActionRuleLookup.Build(rules).For(actionType, blocks, []);
         plan = Evaluator.Evaluate(Context(Action(actionType, Mailed), UsPatent(facts), rules, blocks));
         var narrowed = Evaluator.Evaluate(Context(Action(actionType, Mailed), UsPatent(facts), selected, blocks));
 

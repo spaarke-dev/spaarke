@@ -39,7 +39,7 @@ public sealed class CandidateAccessAuthTests
         var services = new ServiceCollection();
         services.AddSingleton<IFactResolver>(new IpFactResolver(ip, NullLogger<IpFactResolver>.Instance));
         var access = new FactResolverCandidateAccess(services.BuildServiceProvider(), new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero)));
-        return new CandidateDispositions(_store, access, _recorder, TimeProvider.System, NullLogger<CandidateDispositions>.Instance);
+        return new CandidateDispositions(_store, access, _recorder, ClosedDoor.New(), TimeProvider.System, NullLogger<CandidateDispositions>.Instance);
     }
 
     private static FakeIpFactSource Ip()

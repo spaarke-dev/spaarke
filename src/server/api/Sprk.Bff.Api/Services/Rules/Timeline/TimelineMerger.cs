@@ -2,6 +2,7 @@ using NodaTime;
 using NodaTime.Text;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Timeline;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 
 namespace Sprk.Bff.Api.Services.Rules.Timeline;
 
@@ -56,16 +57,7 @@ public static class TimelineMerger
                 throw new ArgumentException("There is not one serialized item for each projected item.", nameof(projectedItems));
             }
 
-            // Recorded engine Tasks only: a manual Task or an Action has no rule and member of its own to collide with.
-            var real = new HashSet<(string RuleKey, string MemberKey)>();
-            foreach (var e in actual)
-            {
-                if (e is { EngineStamped: true, Kind: ActualEventKind.Task, RuleKey: { } key, MemberKey: { } member })
-                {
-                    real.Add((key, member));
-                }
-            }
-
+            var real = RealTasks(actual);
             for (var i = 0; i < projection.Items.Count; i++)
             {
                 var item = projection.Items[i];
@@ -80,6 +72,48 @@ public static class TimelineMerger
         }
 
         return entries.OrderBy(e => e, Comparer<TimelineEntry>.Create(Compare)).ToList();
+    }
+
+    /// <summary>
+    /// The Tasks of <paramref name="projection"/> that a person left out (task 408b-2), without those a recorded engine Task has the rule and member of: a real Task is shown as it
+    /// is. Null when there are none.
+    /// </summary>
+    /// <param name="actual">The recorded events of the right.</param>
+    /// <param name="projection">The projection, made with the choices the reader may see.</param>
+    /// <param name="choices">Those choices.</param>
+    internal static IReadOnlyList<TimelineLeftOutTask>? LeftOut(IReadOnlyList<ActualEvent> actual, TimelineProjection projection, IReadOnlyList<StoredTaskChoice> choices)
+    {
+        if (projection.LeftOut.Count == 0)
+        {
+            return null;
+        }
+
+        var real = RealTasks(actual);
+        var shown = new List<TimelineLeftOutTask>();
+        foreach (var left in projection.LeftOut.Where(l => !real.Contains((l.Item.Rule.RuleKey, l.Item.MemberKey))))
+        {
+            var action = Guid.ParseExact(left.ActionId, "D");
+            var choice = choices.First(c => c.ActionId == action).Choice;
+            shown.Add(new TimelineLeftOutTask(action, left.Item.Rule.RuleKey, left.Item.Rule.Version, left.Item.MemberKey, left.Item.TypeCode,
+                LocalDatePattern.Iso.Format(left.Item.Date), LocalDatePattern.Iso.Format(left.Entry.SeenDueDate), choice.ChosenBy, choice.ChosenAt, choices.First(c => c.ActionId == action).TaskOf(left.Entry).HasReason));
+        }
+
+        return shown.Count == 0 ? null : shown;
+    }
+
+    /// <summary>The rule and member of the recorded engine Tasks: a manual Task or an Action has none of its own to collide with.</summary>
+    private static HashSet<(string RuleKey, string MemberKey)> RealTasks(IReadOnlyList<ActualEvent> actual)
+    {
+        var real = new HashSet<(string RuleKey, string MemberKey)>();
+        foreach (var e in actual)
+        {
+            if (e is { EngineStamped: true, Kind: ActualEventKind.Task, RuleKey: { } key, MemberKey: { } member })
+            {
+                real.Add((key, member));
+            }
+        }
+
+        return real;
     }
 
     /// <summary>Whether a Task of the other alternative of <paramref name="item"/>'s renewal period is already recorded (task 405c).</summary>

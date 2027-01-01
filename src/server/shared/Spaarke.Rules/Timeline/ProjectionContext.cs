@@ -52,4 +52,13 @@ public sealed class ProjectionContext
     /// as real Tasks. This is how a right already in force has its later fee periods projected without an expected Action.
     /// </summary>
     public IReadOnlyList<EvaluationAction> RecordedActions { get; init; } = [];
+
+    /// <summary>
+    /// What a person left out when recording some of <see cref="RecordedActions"/> (task 408b-2), each entry one the reader of the timeline may see; empty: none. A Task they leave
+    /// out is one of <see cref="TimelineProjection.LeftOut"/> and no item. A host that may not show an entry does not give it: the projection is then the one without it.
+    /// </summary>
+    public IReadOnlyList<TaskChoice> TaskChoices { get; init; } = [];
+
+    /// <summary>The right, spelled as <see cref="TaskChoiceEntry.RightId"/>. Read only with <see cref="TaskChoices"/>.</summary>
+    public string? RightId { get; init; }
 }

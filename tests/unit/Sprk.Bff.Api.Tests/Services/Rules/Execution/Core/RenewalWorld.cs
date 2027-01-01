@@ -249,7 +249,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     private CompletionActionEnqueuer Completions() => new(Entities.Object, this, RenewalReleaseTestData.Jobs([], () => false),
         new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(Entities.Object),
-        NullLogger<CompletionActionEnqueuer>.Instance);
+        new RunRecorder(Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance);
 
     /// <summary>The run row of <paramref name="plan"/>, as the evaluation job leaves it: its plan, the plan's hash and what its renewal parts were made from.</summary>
     /// <returns>The run's id.</returns>

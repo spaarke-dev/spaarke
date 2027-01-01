@@ -398,7 +398,7 @@ internal sealed class DocketEvaluator
         Interlocked.Increment(ref c.Rights);
         foreach (var (code, cycle) in triggers)
         {
-            IReadOnlyList<CompiledRule> rules = EvalPath == DocketContent.EvalPathAll ? Release.Content.Rules : Release.Index.RulesForAction(code, []);
+            IReadOnlyList<CompiledRule> rules = EvalPath == DocketContent.EvalPathAll ? Release.Content.Rules : Release.Index.RulesForAction(code, [], []);
             if (rules.Count == 0) { Interlocked.Increment(ref c.EmptyRuleSets); continue; }
             var baseDate = cycle ? mapped.Grant ?? mapped.Filing : AsOf.PlusDays(-(int)(Hash.Fnv(code + r.Index.ToString(CultureInfo.InvariantCulture)) % 90));
             var context = new EvaluationContext

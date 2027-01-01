@@ -53,8 +53,30 @@ public sealed record RunCandidate
     /// <summary>How often the Action was as confirmed again after a difference: a new difference is then told anew.</summary>
     public int ActionRestored { get; init; }
 
+    /// <summary>
+    /// Why the Tasks a person left out with the confirmation were created all the same, or others than those were left out (a <see cref="TaskChoiceNotUsed"/>; task 408b-2); null when
+    /// that did not happen.
+    /// </summary>
+    public string? ChoiceNotUsed { get; init; }
+
     /// <summary>When the Action was last compared with the candidate, ISO 8601 UTC. Not set by a look that could not tell.</summary>
     public string? ActionCheckedAt { get; init; }
+}
+
+/// <summary>Why what a person left out with a confirmation or a close was not used as it was: the stable words of <see cref="RunCandidate.ChoiceNotUsed"/> and <see cref="RunCloseChoice.Ended"/>.</summary>
+internal static class TaskChoiceNotUsed
+{
+    /// <summary>What was stored is not as this application wrote it, or not of this confirmation: every Task is created.</summary>
+    internal const string NotTrusted = "not_trusted";
+
+    /// <summary>The Action has a choice of an earlier confirmation, which stands.</summary>
+    internal const string OtherChoice = "other_choice";
+
+    /// <summary>The Action of the close is recorded and somebody changed it before its evaluation was submitted, so nothing more is done with it here.</summary>
+    internal const string AlreadyRecorded = "already_recorded";
+
+    /// <summary>The close was ended before because the Task was open or had another close, and has it again: every Task is created.</summary>
+    internal const string ClosedAgain = "closed_again";
 }
 
 /// <summary>A trusted register entry as it was read: what it holds, and the row version its next write is conditional on.</summary>
@@ -356,7 +378,7 @@ public partial class RunRecorder
         }
     }
 
-    /// <summary>What an entry holds when its candidate is finished: nothing is left to look after but an event nobody was told about, and its Action.</summary>
+    /// <summary>What an entry holds when its candidate is finished: nothing is left to look after but an event nobody was told about, a choice that was not used, and its Action.</summary>
     internal static RunCandidate Finished(RunCandidate candidate) => candidate with { Stored = true, Deleted = false, RefusedReason = null, Reviewer = null, RefusedReviewer = null };
 
     private Dictionary<string, object> CandidateFields(CandidateEntry read, RunCandidate next, bool open)
@@ -373,6 +395,7 @@ public partial class RunRecorder
             : next.RefusedReviewer is not null ? CandidateCaseKind.ReviewerCannotRead
             : next.ActionMismatch is not null ? CandidateCaseKind.ActionNotAsConfirmed
             : next.EventNotTold ? CandidateCaseKind.EventNotTold
+            : next.ChoiceNotUsed is not null ? CandidateCaseKind.ChoiceNotUsed
             : null;
         return open
             ? new Dictionary<string, object> { [ResultColumn] = state.Serialize(), [ErrorCodeColumn] = state.ErrorCode is { } kind ? kind : DBNull.Value }

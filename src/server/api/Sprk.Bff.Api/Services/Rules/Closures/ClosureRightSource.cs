@@ -52,8 +52,7 @@ internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid so
 /// link-mismatch answer never depends on what the request names.
 /// </summary>
 /// <remarks>
-/// <para><b>Not the interactive commit's seam.</b> <c>ActionRightSource</c> takes only an Action and a right, and an Action's
-/// <c>sprk_regardingipright</c> can be written by a person. A closable row always carries the engine's own stamp, so this one takes the row. The
+/// <para><b>Why it takes the row.</b> An Action's <c>sprk_regardingipright</c> can be written by a person. A closable row always carries the engine's own stamp, so this one takes the row. The
 /// Action's link never decides alone: it can only disagree. Reads app-only, after the caller's own checks; writes nothing and evaluates no facts.</para>
 /// <para><b>What the Action says now</b> (task 405ag; uac-r2, 2026-12-25). Whether it moved or has no right any more is <see cref="SourceActionNow"/>'s to say, as in a run,
 /// so the close, the confirmation and a run's review entry give one answer. An Action that cannot be read is a fault, and never one of the two.</para>

@@ -11,7 +11,6 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
-using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
 
@@ -94,8 +93,7 @@ public class EngineRightStampGuardTests
 
     /// <summary>
     /// The four create sites take the right as a parameter; these are the only places a right is handed to them, each with its verified
-    /// source: the evaluate job's right read from the Action (ruling A) and the interactive service's right source (task 408; today
-    /// <c>NoActionRightSource</c>, which answers Unavailable, so it runs nothing); recalculation's matched Task's own right
+    /// source: the evaluate job's right read from the Action (ruling A); recalculation's matched Task's own right
     /// (<c>TaskEngineRightAsync</c>, ruling C), passed through <see cref="FieldWriteRequest.EngineRightId"/> to
     /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
     /// Task 405b part 2: a renewal period's completion takes its right from the intake (the right its verified claim row carries) or from the
@@ -105,7 +103,7 @@ public class EngineRightStampGuardTests
     /// </summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
     [
-        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService), typeof(RenewalTaskWrites),
+        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(RenewalTaskWrites),
             typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem)]), // task 405n slice 2c: the verified held item's own right; the request is compared, never executed
         (typeof(PlanExecutionRequest), "set_" + nameof(PlanExecutionRequest.RightId), []),
         (typeof(ClaimOnlyRow), nameof(ClaimOnlyRow.Create), [typeof(RecalculationService)]),
@@ -116,7 +114,7 @@ public class EngineRightStampGuardTests
         (typeof(RenewalPeriodCompletion), "set_" + nameof(RenewalPeriodCompletion.RightId), []),
     ];
 
-    [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, the interactive right source, recalculation's Task read)")]
+    [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, recalculation's Task read)")]
     public void TheRightsOrigins_AreOnlyTheVerifiedSources()
     {
         var found = Origins(BffTypes.Value);

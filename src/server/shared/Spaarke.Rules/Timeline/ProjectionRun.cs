@@ -41,6 +41,7 @@ internal sealed class ProjectionRun
     private readonly List<CompiledRule> _rules;
     private readonly ActionRuleLookup _lookup;
     private readonly List<ProjectedItem> _items = [];
+    private readonly List<ProjectedLeftOutTask> _leftOut = [];
     private readonly List<ProjectionDiagnostic> _diagnostics = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
     private readonly HashSet<string> _listed = new(StringComparer.Ordinal);
@@ -117,6 +118,7 @@ internal sealed class ProjectionRun
             EngineVersion = _context.Settings.EngineVersion,
             CalendarVersions = _calendars.ToList(),
             Items = _items,
+            LeftOut = _leftOut.OrderBy(l => l.Item, Comparer<ProjectedItem>.Create(Compare)).ToList(),
             NextSteps = nextSteps,
             Diagnostics = _diagnostics,
         };
@@ -170,7 +172,7 @@ internal sealed class ProjectionRun
                 Origin = ProjectedTriggerOrigin.RecordedAction,
                 Action = action,
                 Facts = _context.Facts,
-                Rules = _lookup.For(action.TypeCode, []).Where(IsCycleRule).ToList(),
+                Rules = _lookup.For(action.TypeCode, [], []).Where(IsCycleRule).ToList(),
                 Basis = ProjectedDateBasis.Computed,
                 OpenPeriod = openPeriod,
             });
@@ -297,7 +299,7 @@ internal sealed class ProjectionRun
             Origin = ProjectedTriggerOrigin.ExpectedAction,
             Action = new EvaluationAction { ActionId = "projected:" + spec.ActionTypeCode, TypeCode = spec.ActionTypeCode, BaseDate = date },
             Facts = Overlay(_context.Facts, codes),
-            Rules = _lookup.For(spec.ActionTypeCode, []),
+            Rules = _lookup.For(spec.ActionTypeCode, [], []),
             Basis = basis,
             OpenPeriod = openPeriod,
         };
@@ -329,6 +331,7 @@ internal sealed class ProjectionRun
             AsOf = _context.AsOf,
             CalendarKnownAt = _context.CalendarKnownAt,
             OpenBlocks = [],
+            LeftOut = [],
             Catalog = _context.Catalog,
         });
 
@@ -404,15 +407,25 @@ internal sealed class ProjectionRun
         Absorb(plan, start);
 
         var raises = plan.Intents.OfType<RaiseRenewalIntent>().ToList();
+        var leftOut = LeftOutOf(start, plan);
         foreach (var intent in plan.Intents)
         {
             switch (intent)
             {
                 case CreateTaskIntent { EventKind: PlanEventKind.Task, DueDate: { } due } task:
                     var periodOfTask = raises.FirstOrDefault(r => SameRule(r.Rule, task.Rule));
-                    if (!IsReal(start, continuing, periodOfTask))
+                    if (IsReal(start, continuing, periodOfTask))
+                    {
+                        break;
+                    }
+
+                    if (!leftOut.TryGetValue(task.IntentId, out var by))
                     {
                         AddTask(start, task, due, periodOfTask, trigger);
+                    }
+                    else if (due <= _horizonEnd)
+                    {
+                        _leftOut.Add(new ProjectedLeftOutTask { Item = ItemOf(start, task, due, periodOfTask, trigger), ActionId = by.ActionId, Entry = by.Entry });
                     }
 
                     break;
@@ -434,6 +447,32 @@ internal sealed class ProjectionRun
                 && t.MemberKey.StartsWith(raise.MemberKey + "/", StringComparison.Ordinal));
             Track(start, raise, all, continuing, last);
         }
+    }
+
+    /// <summary>
+    /// Task 408b-2: the Tasks of <paramref name="plan"/>, by intent id, that a person left out when recording the Action <paramref name="start"/> stands for. Only a start on the
+    /// date a recorded Action of the type has stands for one; with more than one such Action, each of them left the Task out. <see cref="TaskChoices.Apply"/> decides.
+    /// </summary>
+    private Dictionary<string, (string ActionId, TaskChoiceEntry Entry)> LeftOutOf(Start start, OutcomePlan plan)
+    {
+        var none = new Dictionary<string, (string ActionId, TaskChoiceEntry Entry)>(StringComparer.Ordinal);
+        if (_context.TaskChoices.Count == 0 || _context.RightId is not { } right || start.Basis != ProjectedDateBasis.Computed)
+        {
+            return none;
+        }
+
+        Dictionary<string, (string ActionId, TaskChoiceEntry Entry)>? all = null;
+        foreach (var recorded in _context.RecordedActions
+            .Where(a => string.Equals(a.TypeCode, start.Action.TypeCode, StringComparison.Ordinal) && a.BaseDate == start.Action.BaseDate)
+            .OrderBy(a => a.ActionId, StringComparer.Ordinal))
+        {
+            var own = _context.TaskChoices.FirstOrDefault(c => string.Equals(c.ActionId, recorded.ActionId, StringComparison.Ordinal));
+            var left = TaskChoices.Apply(plan, own is null ? null : own with { ActionId = plan.Source.ActionId }, right, firstRun: false).LeftOut
+                .ToDictionary(l => l.Task.IntentId, l => (recorded.ActionId, l.Entry), StringComparer.Ordinal);
+            all = all is null ? left : all.Where(pair => left.ContainsKey(pair.Key)).ToDictionary(StringComparer.Ordinal);
+        }
+
+        return all ?? none;
     }
 
     /// <summary>The calendars and the diagnostics of a simulated step.</summary>
@@ -484,7 +523,11 @@ internal sealed class ProjectionRun
             return;
         }
 
-        _items.Add(new ProjectedItem
+        _items.Add(ItemOf(start, task, due, raise, trigger));
+    }
+
+    private ProjectedItem ItemOf(Start start, CreateTaskIntent task, LocalDate due, RaiseRenewalIntent? raise, ProjectedTrigger trigger) =>
+        new()
         {
             Kind = ProjectedItemKind.Task,
             Rule = task.Rule,
@@ -503,8 +546,7 @@ internal sealed class ProjectionRun
             Trigger = trigger,
             Step = _steps,
             Trace = task.Trace,
-        });
-    }
+        };
 
     private void AddRenewal(Start start, RaiseRenewalIntent renewal, ProjectedTrigger trigger)
     {

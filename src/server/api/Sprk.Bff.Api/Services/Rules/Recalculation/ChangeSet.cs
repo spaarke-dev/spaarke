@@ -345,6 +345,34 @@ internal sealed record SecureWaiting(int Partitions, int Items)
             : null;
 }
 
+/// <summary>A Task of a plan that a person left out when recording its Action (task 408b-2), and the date the plan gives it: ids, keys and dates, never who or why.</summary>
+/// <param name="Key">The Action, the rule and the member.</param>
+/// <param name="RightId">The Action's own right, which the Task would be on.</param>
+/// <param name="Before">The date that was stored for the Task when the set was calculated.</param>
+/// <param name="After">The date the plan gives; the same as <paramref name="Before"/> when it did not move.</param>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="ChangeSetItem"/>, a Task that is there or is to be created. (2) Extension: a further kind of item
+/// is counted and shown with the others, and this one must be in no count. (3) Cost of doing nothing: an apply has no plan any more, so a left-out Task keeps an old date, and
+/// the later Tasks that are calculated from it are wrong.
+/// </remarks>
+internal sealed record LeftOutTaskDate(ChangeSetMatchKey Key, Guid RightId, DateOnly Before, DateOnly After)
+{
+    /// <summary>
+    /// True when <see cref="Before"/> was the date the person saw: no run had given another one. False with no <see cref="BeforeRunId"/>: the set does not say where the date
+    /// was from (one stored before it was kept), and a rollback leaves the date.
+    /// </summary>
+    public bool BeforeIsSeenDate { get; init; }
+
+    /// <summary>The run that had given <see cref="Before"/>; null when none had, and when it is not known.</summary>
+    public Guid? BeforeRunId { get; init; }
+
+    internal string? Problem() =>
+        Key is null ? "a left-out Task names its key"
+        : RightId == Guid.Empty ? "a left-out Task names its right"
+        : BeforeRunId == Guid.Empty || (BeforeIsSeenDate && BeforeRunId is not null) ? "the date of a left-out Task was the seen one or a run's, not both"
+        : Key.Problem();
+}
+
 /// <summary>
 /// A recalculation change set (task 413a-2): the per-Task before and after values of one run, over the non-secure partition only. The
 /// per-line diff is stored as a Stored File and the <c>sprk_rulesimulation</c> row carries counts and statuses only
@@ -402,6 +430,12 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     /// </summary>
     public IReadOnlyList<NotCalculatedActions> NotCalculated { get; init; } = [];
 
+    /// <summary>
+    /// Task 408b-2: the Tasks of the plans that a person left out when recording their Action, each with the date it had and the date the plan gives. They are no items and are in
+    /// no count. Applying the set stores the date with the choice and creates nothing. An output that shows them asks <c>LeftOutTaskVisibility</c> for each one first.
+    /// </summary>
+    public IReadOnlyList<LeftOutTaskDate> LeftOutByPerson { get; init; } = [];
+
     /// <summary>The text a person reads for <see cref="NotCalculated"/>; null when there are none.</summary>
     internal string? NotCalculatedText => NotCalculatedActions.TextOf(NotCalculated);
 
@@ -434,7 +468,7 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     public int ClaimOnlyCount => Items.Count(i => i.Kind == ChangeSetItemKind.ClaimOnly);
 
     /// <summary>True when the change set has more than <see cref="MaxItems"/> items.</summary>
-    public bool IsTooLarge => Items.Count > MaxItems;
+    public bool IsTooLarge => Items.Count > MaxItems || LeftOutByPerson.Count > MaxItems;
 
     /// <summary>Why the change set cannot be stored (size aside: <see cref="IsTooLarge"/>), or <see langword="null"/> when it can.</summary>
     internal string? Problem()
@@ -462,6 +496,8 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
             return "a change set names each omitted Action once, with its code";
         if (NotCalculated is null || NotCalculated.Any(n => n is null || n.Problem() is not null) || NotCalculated.DistinctBy(n => n.Code).Count() != NotCalculated.Count)
             return "a change set counts the Actions it does not calculate once per known reason";
+        if (LeftOutByPerson is null || LeftOutByPerson.Any(l => l is null || l.Problem() is not null) || LeftOutByPerson.DistinctBy(l => l.Key).Count() != LeftOutByPerson.Count)
+            return "a change set names each left-out Task once, with its right";
         if (NotSelectedCount + Omitted.Count > ErrorCount)
             return "the omitted Actions are part of the error count";
 

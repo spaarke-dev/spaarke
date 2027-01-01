@@ -24,7 +24,8 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// not know the kind and refuses a report that has one, the same way. Slice 2g: a <c>claimOnly</c> line of a renewal period's Task is not written any more, and a
 /// report that has one is refused whole (<see cref="ChangeSetItem.IsGuardedPeriodTask"/>); the change set is calculated again. Task 405ad: <c>answeringAction</c> on a
 /// date whose plan is another Action's than the Task's source Action, and <c>omitted</c>, the Actions left out with their codes. Both absent when there are none; an
-/// earlier build knows neither, so it refuses such a report whole. The same holds for <c>notCalculated</c> (<see cref="NotCalculatedActions"/>: codes and counts, no id).</remarks>
+/// earlier build knows neither, so it refuses such a report whole. The same holds for <c>notCalculated</c> (<see cref="NotCalculatedActions"/>: codes and counts, no id), and for <c>leftOutByPerson</c> of task 408b-2
+/// (<see cref="LeftOutTaskDate"/>: ids, keys and dates; where the earlier date was from is absent in one that does not say).</remarks>
 internal static class ChangeSetReport
 {
     /// <summary>The report's schema marker; a later shape gets a new one.</summary>
@@ -52,6 +53,8 @@ internal static class ChangeSetReport
             Renewals = changeSet.Renewals.Count == 0 ? null : changeSet.Renewals.OrderBy(r => r.ActionId).ToList<ActionRenewalInputs?>(),
             Omitted = changeSet.Omitted.Count == 0 ? null : changeSet.Omitted.OrderBy(o => o.ActionId).ToList<OmittedAction?>(),
             NotCalculated = changeSet.NotCalculated.Count == 0 ? null : changeSet.NotCalculated.OrderBy(n => n.Code, StringComparer.Ordinal).ToList<NotCalculatedActions?>(),
+            LeftOutByPerson = changeSet.LeftOutByPerson.Count == 0 ? null : changeSet.LeftOutByPerson
+                .OrderBy(l => l.Key.SourceActionId).ThenBy(l => l.Key.RuleKey, StringComparer.Ordinal).ThenBy(l => l.Key.MemberKey, StringComparer.Ordinal).ToList<LeftOutTaskDate?>(),
         };
         return JsonSerializer.SerializeToUtf8Bytes(document, Options);
     }
@@ -86,7 +89,8 @@ internal static class ChangeSetReport
             _ => (ChangeSetOrigin)0, // a value this build does not know
         };
         if (origin == 0 || document.Renewals?.Any(r => r is null) == true || document.Omitted?.Any(o => o is null || o.Problem() is not null) == true
-            || document.NotCalculated?.Any(n => n is null || n.Problem() is not null) == true)
+            || document.NotCalculated?.Any(n => n is null || n.Problem() is not null) == true
+            || document.LeftOutByPerson?.Any(l => l is null || l.Problem() is not null) == true)
             return null;
 
         var items = new List<ChangeSetItem>(document.Items.Count);
@@ -107,6 +111,7 @@ internal static class ChangeSetReport
             Renewals = document.Renewals?.Select(r => r!).ToList() ?? [],
             Omitted = document.Omitted?.Select(o => o!).ToList() ?? [],
             NotCalculated = document.NotCalculated?.Select(n => n!).ToList() ?? [],
+            LeftOutByPerson = document.LeftOutByPerson?.Select(l => l!).ToList() ?? [],
         };
     }
 
@@ -189,6 +194,9 @@ internal static class ChangeSetReport
 
         /// <summary>Task 405ad: the Actions not calculated, by reason; absent when there are none, and in an earlier report.</summary>
         public List<NotCalculatedActions?>? NotCalculated { get; init; }
+
+        /// <summary>Task 408b-2: the Tasks a person left out; absent when there are none, and in an earlier report.</summary>
+        public List<LeftOutTaskDate?>? LeftOutByPerson { get; init; }
     }
 
     private sealed record ReportLine(
@@ -223,4 +231,7 @@ internal sealed record ChangeSetReportContent(string ReleaseId, IReadOnlyList<Ch
 
     /// <summary>Task 405ad: <see cref="RecalculationChangeSet.NotCalculated"/> as the report carries it.</summary>
     public IReadOnlyList<NotCalculatedActions> NotCalculated { get; init; } = [];
+
+    /// <summary>Task 408b-2: <see cref="RecalculationChangeSet.LeftOutByPerson"/> as the report carries it.</summary>
+    public IReadOnlyList<LeftOutTaskDate> LeftOutByPerson { get; init; } = [];
 }

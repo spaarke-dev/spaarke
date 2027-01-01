@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Sprk.Bff.Api.Services.Rules.Timeline;
 
@@ -146,6 +147,59 @@ public sealed record TimelineDiagnostic(string Code, string Message)
         !includeProjected ? [] : nextDatesNotChecked ? [CallerScopedFacts, NextDatesNotChecked] : [CallerScopedFacts];
 }
 
+/// <summary>
+/// A Task the rules would create for a recorded Action, and that a person left out when recording it (task 408b-2). Only for a reader who may see the Action and the right
+/// (<see cref="Evaluation.LeftOutTaskVisibility"/>); for anybody else the timeline is the one without the choice.
+/// </summary>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="TimelineEntry"/>, a recorded row or a projected item. (2) Extension: a further source of entry
+/// would be listed as a coming Task by a client that does not know it. (3) Cost of doing nothing: a reader does not see that a Task is missing on purpose.
+/// </remarks>
+/// <param name="ActionId">The recorded Action.</param>
+/// <param name="RuleKey">The rule of the Task.</param>
+/// <param name="RuleVersion">The version of that rule the date is from.</param>
+/// <param name="MemberKey">The member key inside the rule.</param>
+/// <param name="TypeCode">The Task type code.</param>
+/// <param name="Date">The due date the rules give now (<c>yyyy-MM-dd</c>).</param>
+/// <param name="SeenDate">The due date the person saw.</param>
+/// <param name="LeftOutBy">The person (<c>systemuser</c>).</param>
+/// <param name="LeftOutAt">When, in UTC.</param>
+/// <param name="HasReason">Whether the person gave a reason.</param>
+public sealed record TimelineLeftOutTask(
+    Guid ActionId, string RuleKey, int RuleVersion, string MemberKey, string? TypeCode, string Date, string SeenDate, Guid LeftOutBy, string LeftOutAt, bool HasReason)
+{
+    /// <summary>The name of <see cref="LeftOutBy"/>, as the reader reads it. Absent when it could not be read.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LeftOutByName { get; init; }
+}
+
+/// <summary>Why a person left out one Task (task 408b-2), for one reader (<see cref="Evaluation.LeftOutTaskVisibility.ReasonAsync"/>).</summary>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="TimelineLeftOutTask.HasReason"/> says that there is one, and <see cref="Evaluation.LeftOutReason"/>
+/// is the answer inside the server. (2) Extension: the timeline is read for a whole right or family, and a reason is read for one Task on request. (3) Cost of doing nothing: a reason
+/// that was asked for and stored is shown to nobody.
+/// </remarks>
+/// <param name="State">One of the constants of this type.</param>
+/// <param name="Reason">The text as the person typed it; only with <see cref="Shown"/>.</param>
+public sealed record LeftOutReasonResponse(string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null)
+{
+    /// <summary>The reason is in <see cref="Reason"/>.</summary>
+    public const string Shown = "shown";
+
+    /// <summary>No reason was given.</summary>
+    public const string None = "none";
+
+    /// <summary>A reason was given and cannot be shown now.</summary>
+    public const string CannotBeShown = "cannotBeShown";
+
+    // The text is not printed.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("State = ").Append(State);
+        return true;
+    }
+}
+
 /// <summary>The timeline of one right.</summary>
 /// <param name="RightId">The right.</param>
 /// <param name="AsOf">The date the timeline was read for (<c>yyyy-MM-dd</c>).</param>
@@ -161,13 +215,23 @@ public sealed record RightTimelineResponse(
     IReadOnlyList<TimelineEntry> Entries,
     int SuppressedProjected,
     TimelineProjectionView? Projection,
-    IReadOnlyList<TimelineDiagnostic> Diagnostics);
+    IReadOnlyList<TimelineDiagnostic> Diagnostics)
+{
+    /// <summary>The Tasks a person left out, by date; in no count. Absent when there are none for this reader.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TimelineLeftOutTask>? LeftOutByPerson { get; init; }
+}
 
 /// <summary>One member of a family timeline: the right and its own next steps and diagnostics.</summary>
 /// <param name="RightId">The member right.</param>
 /// <param name="SuppressedProjected">Projected items of this member left out because a real Task exists.</param>
 /// <param name="Projection">The member's projection view; null when projected items were not asked for.</param>
-public sealed record FamilyTimelineMember(Guid RightId, int SuppressedProjected, TimelineProjectionView? Projection);
+public sealed record FamilyTimelineMember(Guid RightId, int SuppressedProjected, TimelineProjectionView? Projection)
+{
+    /// <summary>As <see cref="RightTimelineResponse.LeftOutByPerson"/>, for this member.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TimelineLeftOutTask>? LeftOutByPerson { get; init; }
+}
 
 /// <summary>The timeline of a family: its members' timelines merged in date order.</summary>
 /// <param name="FamilyId">The family.</param>
@@ -261,4 +325,10 @@ public static class TimelineCodes
 
     /// <summary>The timeline service cannot be built in this environment (503).</summary>
     public const string NotConfigured = "rules.timeline.not_configured";
+
+    /// <summary>The query names no Task: the right, the rule key or the member key is missing or malformed (400).</summary>
+    public const string LeftOutTaskInvalid = "rules.timeline.left_out_task_invalid";
+
+    /// <summary>What was left out of the Action cannot be read now (503).</summary>
+    public const string LeftOutUnavailable = "rules.timeline.left_out_unavailable";
 }

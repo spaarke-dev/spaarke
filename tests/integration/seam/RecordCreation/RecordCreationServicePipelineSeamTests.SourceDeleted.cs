@@ -51,7 +51,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var reads = ReadsOfWhatWasCreated();
         var actions = new CompletionActionEnqueuer(reads.Object, Creator(reads), RenewalReleaseTestData.Jobs(submitted),
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), TrustedRightTestSupport.Over(reads.Object),
-            NullLogger<CompletionActionEnqueuer>.Instance);
+            new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(reads.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance);
         return actions.RecordPeriodAsync(
             new RenewalPeriodCompletion(ParentEvent, DoNotRenewExecutionTests.RenewalRight, 1, RenewalFeePaid, new LocalDate(2026, 12, 8), EngineStamp, recorder),
             FixedCorrelation, CancellationToken.None);
