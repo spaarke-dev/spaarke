@@ -56,6 +56,7 @@ export const UNFINISHED_KINDS = [
   'SETTLEMENT_NOT_TRUSTED',
   'ANSWERS_DIFFER',
   'FILING_TYPE_ACTION',
+  'PRIORITY_STATEMENT',
 ] as const;
 
 /** One entry; `kind` and `code` are the server's own, so a newer server's are kept as they are. */
@@ -70,7 +71,7 @@ export interface UnfinishedEntry {
 
 export interface UnfinishedList {
   entries: UnfinishedEntry[];
-  /** There are also entries for rights the administrator can't open. */
+  /** There are also entries for rights the administrator can't open; statements about priority are not part of it. */
   othersExist: boolean;
   /** The kinds whose source could not be read, or not all of it. */
   notRead: string[];
