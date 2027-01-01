@@ -719,6 +719,39 @@ describe('Change decision', () => {
     ]);
   });
 
+  it('before a decision is chosen, a reason is asked for when every decision on offer needs one', async () => {
+    const all = [answer('PAY', { reasonRequired: true }), answer('HOLD', { reasonRequired: true })];
+    renderPage({ action: 'decision', previews: [response(200, decisionBody({ decision: 'ABANDON', answers: all }))] });
+    await shown();
+    expect(screen.getByLabelText(/^Reason/)).toHaveProperty('required', true);
+    expect(screen.getByText('It is kept with the record of this change.')).toBeTruthy();
+    expect(screen.queryByText(/^Optional/)).toBeNull();
+  });
+
+  it('before a decision is chosen, the reason is optional when one on offer needs none', async () => {
+    renderPage({ action: 'decision', previews: [response(200, decisionBody())] });
+    await shown();
+    expect(screen.getByLabelText(/^Reason/)).toHaveProperty('required', false);
+    expect(screen.getByText('Optional. It is kept with the record of this change.')).toBeTruthy();
+  });
+
+  it.each([
+    ['the period is refused', { refusal: refusal('ip_renewal_period_not_open') }],
+    [
+      'each decision is refused, for reasons of its own',
+      {
+        answers: [
+          answer('PAY', { refusal: refusal('ip_renewal_period_not_open') }),
+          answer('HOLD', { refusal: refusal('ip_renewal_payment_under_way') }),
+        ],
+      },
+    ],
+  ])('says nothing of the instruction when %s', async (_, over) => {
+    renderPage({ action: 'decision', previews: [response(200, decisionBody({ instructionNotice: NOTICE, ...over }))] });
+    await shown();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
   it("a refused answer can't be chosen, and the page says why", async () => {
     const answers = [
       answer('PAY'),
@@ -802,6 +835,25 @@ describe('Change decision', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
+  it('a state that could not be read is not open: the answers stay, and another decision can be sent', async () => {
+    const { posts } = renderPage({
+      action: 'decision',
+      previews: [response(200, decisionBody())],
+      changes: [refused(503, 'ip_renewal_mistake_unreadable'), changed(null)],
+    });
+    await confirmHold();
+    await press('Change decision');
+    const said = (await screen.findByRole('alert')).textContent;
+    expect(said).toMatch(/The state could not be read/);
+    expect(said).not.toMatch(/It is not known whether this was recorded/);
+    await shown();
+    expect(screen.getByRole('radio', { name: 'Hold' })).toHaveProperty('checked', true);
+    choose('Pay');
+    await press('Continue');
+    await press('Change decision');
+    expect(posts.map(p => JSON.parse(p.raw).decision)).toEqual(['HOLD', 'PAY']);
+  });
+
   it('after a conflict the person is told to reload, and reloading reads the period again', async () => {
     const { posts, gets } = renderPage({
       action: 'decision',
@@ -818,6 +870,7 @@ describe('Change decision', () => {
     );
     await press('Reload');
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(period());
     await within(period()).findByText('Decision: Do not pay');
     expect(gets).toHaveLength(3);
 

@@ -46,6 +46,7 @@ import {
   renewalProblemText,
   renewalRefusalText,
   renewalStateLabel,
+  type IIpRenewalAnswer,
   type IIpRenewalForm,
   type IIpRenewalPeriodView,
   type IpRenewalAction,
@@ -131,9 +132,12 @@ const FOLLOW_UP_TEXTS: Record<IpRenewalFollowUp, string> = {
   open_tasks_stay_open: 'Open Tasks of this period stay open. Please cancel them.',
 };
 
-/** What the server or the page says about the period beyond its facts: a standing instruction, a payment under way. */
-function noticesOf(view: IIpRenewalPeriodView): string[] {
-  return [view.decision?.instructionNotice, view.paymentNotice].filter((n): n is string => !!n);
+/**
+ * What the server or the page says about the period beyond its facts: a standing instruction, when a decision can be made (`canDecide`), and
+ * a payment under way.
+ */
+function noticesOf(view: IIpRenewalPeriodView, canDecide: boolean): string[] {
+  return [canDecide ? view.decision?.instructionNotice : null, view.paymentNotice].filter((n): n is string => !!n);
 }
 
 /** The question of the confirmation. */
@@ -148,9 +152,12 @@ function question(action: IpRenewalAction, view: IIpRenewalPeriodView, form: IIp
 /** What follows from it, one sentence each. */
 function consequences(action: IpRenewalAction, view: IIpRenewalPeriodView, form: IIpRenewalForm): string[] {
   if (action === 'close') {
-    return [...(view.closesOpenTasks ? ['The open Tasks of this period are closed with it.'] : []), ...noticesOf(view)];
+    return [
+      ...(view.closesOpenTasks ? ['The open Tasks of this period are closed with it.'] : []),
+      ...noticesOf(view, true),
+    ];
   }
-  if (action === 'decision') return noticesOf(view);
+  if (action === 'decision') return noticesOf(view, true);
   return action === 'mistake'
     ? [
         `It is recorded as "${renewalStateLabel(view.outcome)}".`,
@@ -166,10 +173,11 @@ function consequences(action: IpRenewalAction, view: IIpRenewalPeriodView, form:
 // The server's answer to the last request
 // ---------------------------------------------------------------------------
 
-const RequestProblem: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalActionState }> = ({
-  action,
-  renewal: { refused, lost, busy, retry, reload },
-}) => {
+const RequestProblem: React.FC<{
+  action: IpRenewalAction;
+  renewal: IIpRenewalActionState;
+  onReload: () => void;
+}> = ({ action, renewal: { refused, lost, busy, retry }, onReload }) => {
   const styles = useStyles();
   // The form is longer than a small window, and the person pressed a button at its foot: bring the message to them.
   const bar = React.useRef<HTMLDivElement>(null);
@@ -209,7 +217,7 @@ const RequestProblem: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalAct
       </MessageBarBody>
       {action === 'decision' && refused.problem.code === IP_RENEWAL_CODES.conflict && (
         <MessageBarActions>
-          <Button onClick={reload} disabled={busy}>
+          <Button onClick={onReload} disabled={busy}>
             Reload
           </Button>
         </MessageBarActions>
@@ -222,17 +230,25 @@ const RequestProblem: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalAct
 // The period
 // ---------------------------------------------------------------------------
 
-const PeriodArea: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalActionState }> = ({ action, renewal }) => {
+const PeriodArea: React.FC<{
+  action: IpRenewalAction;
+  renewal: IIpRenewalActionState;
+  areaRef: React.Ref<HTMLDivElement>;
+}> = ({ action, renewal, areaRef }) => {
   const styles = useStyles();
-  const { state, view, refusal, administrator, askAgain, busy } = renewal;
+  const { state, view, refusal, offered, administrator, askAgain, busy } = renewal;
   const refusalText = refusal && renewalRefusalText(refusal, action);
   // To an administrator the report that can't be used is no end: the choice below says what they can do.
   const notTrusted = refusal?.code === IP_RENEWAL_CODES.notTrusted;
   const showRefusal = refusalText && !(notTrusted && administrator !== 'no');
   const failed = state.kind === 'failed' ? renewalProblemText(state.problem, false, action) : null;
+  // The instruction's sentence is shown only while a decision can be made.
+  const canDecide = refusal === null && offered.some(a => a.refusal === null);
   // The live region is always there, so that a screen reader hears each change of its content.
   return (
     <div
+      ref={areaRef}
+      tabIndex={-1}
       className={mergeClasses(styles.lines, styles.fixed)}
       role="status"
       aria-live="polite"
@@ -246,7 +262,7 @@ const PeriodArea: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalActionS
       )}
       {view && describeRenewal(view).map(line => <Text key={line}>{line}</Text>)}
       {view &&
-        noticesOf(view).map(notice => (
+        noticesOf(view, canDecide).map(notice => (
           <MessageBar key={notice} intent="warning" className={styles.fixed}>
             <MessageBarBody>{notice}</MessageBarBody>
           </MessageBar>
@@ -323,6 +339,16 @@ const AdministratorChoice: React.FC<{ renewal: IIpRenewalActionState }> = ({ ren
 // The answers
 // ---------------------------------------------------------------------------
 
+/**
+ * Whether a reason must be given. A decision says for itself whether it needs one, and while none is chosen, the reason is required when every
+ * decision on offer needs one. Every other command needs a reason.
+ */
+function needsReason(action: IpRenewalAction, offered: readonly IIpRenewalAnswer[], chosen: IIpRenewalForm['outcome']) {
+  if (action !== 'decision') return true;
+  if (chosen === '') return offered.length > 0 && offered.every(a => a.reasonRequired === true);
+  return offered.find(a => a.outcome === chosen)?.reasonRequired === true;
+}
+
 const AnswersForm: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalActionState; disabled: boolean }> = ({
   action,
   renewal,
@@ -335,9 +361,7 @@ const AnswersForm: React.FC<{ action: IpRenewalAction; renewal: IIpRenewalAction
     const text = renewalRefusalText(refusal, action);
     return [`${IP_RENEWAL_CHOICE_LABELS[outcome]}: ${text.title}. ${text.body}`];
   });
-  // A decision says for itself whether it needs a reason; every other command needs one.
-  const reasonRequired =
-    action !== 'decision' || offered.find(a => a.outcome === form.outcome)?.reasonRequired === true;
+  const reasonRequired = needsReason(action, offered, form.outcome);
   return (
     <>
       {action !== 'mistake' && (
@@ -472,6 +496,13 @@ const RenewalAction: React.FC<IIpRenewalActionsProps> = props => {
     wasConfirming.current = confirming;
   }, [confirming]);
 
+  // "Reload" is gone once it is pressed: the focus goes to the period, which is read again.
+  const periodArea = React.useRef<HTMLDivElement>(null);
+  const reload = () => {
+    periodArea.current?.focus();
+    renewal.reload();
+  };
+
   // The button of the administrator's way is gone once it is chosen: the focus goes to the first answer.
   const answers = React.useRef<HTMLDivElement>(null);
   const { asAdministrator } = renewal;
@@ -517,8 +548,8 @@ const RenewalAction: React.FC<IIpRenewalActionsProps> = props => {
   return (
     <div className={styles.root}>
       <div className={styles.body}>
-        <RequestProblem action={action} renewal={renewal} />
-        {!confirming && <PeriodArea action={action} renewal={renewal} />}
+        <RequestProblem action={action} renewal={renewal} onReload={reload} />
+        {!confirming && <PeriodArea action={action} renewal={renewal} areaRef={periodArea} />}
         {!confirming && view && <AdministratorChoice renewal={renewal} />}
         {showForm && (
           <div ref={answers} className={styles.form}>
