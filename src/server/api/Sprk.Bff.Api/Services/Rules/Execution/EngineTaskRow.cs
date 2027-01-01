@@ -41,18 +41,10 @@ internal static class EngineTaskRow
     /// writer-only on BFF paths only, so a stamped row a person created, or one the BFF created for a person, is not an engine row. A row read
     /// without these columns fails closed only for <c>createdby</c>; callers read all three (<see cref="CreatorColumns"/>).
     /// </summary>
-    internal static bool IsAppCreated(Entity row, Guid app)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return app != Guid.Empty
-               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedByColumn)?.Id == app
-               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedOnBehalfByColumn) is null
-               && row.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName) is null;
-    }
+    internal static bool IsAppCreated(Entity row, Guid app) => RulesEventColumns.IsAppCreated(row, app);
 
     /// <summary>The columns <see cref="IsAppCreated"/> reads; every read it is asked of selects all of them.</summary>
-    internal static readonly string[] CreatorColumns =
-        [Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, RecordCreatorPersonColumn.LogicalName];
+    internal static readonly string[] CreatorColumns = [.. RulesEventColumns.CreatorColumns];
 
     /// <summary>
     /// A row recalculation may treat as a plan's Task of <paramref name="actionId"/> (task 413a-3; uac-r2 K3 ruling): an engine Task with a member
