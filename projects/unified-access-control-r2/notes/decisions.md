@@ -4306,3 +4306,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5156 (unused playbook step removed) AGREE at 9e15d3170c882a11a0f1cc372ead36bf7561ab63; merges only after the owner's yes, asked here.
 - 2027-01-01: PR 5157 (405o S2a) AGREE at 868f1690f8b5596f3ad23981dd472adb158d3c23.
 - 2027-01-01: PR 5149 AGREE at the new head 43638bc679229328d535ef4ed86cf7d0015466d2 (one constant reused, behaviour the same).
+- 2027-01-01: onboarding: scripts that write are dry runs unless -Apply is given: theirs and the two deleting ones in one small PR, the other ten as one issue.
