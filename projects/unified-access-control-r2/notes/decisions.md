@@ -4401,3 +4401,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5195: AGREE carried to 9e1d7594f92e9dcf361eb61a5975e802129342d0. SpaarkeMaster source then holds script 1.5.0 beside control 1.6.14: no package is packed or imported before its control is 1.6.16 or later.
 - 2027-01-01: PR 5118: AGREE carried to 1a78ef8f339016eafff3ffc470eaa8ef07a55210 (clean merge, test formatting, one names-only line in the event reader inventory). Merge conditions unchanged.
 - 2027-01-01: PR 5198 (511 registration): AGREE at 71e66cf72731a947a809ae9570b51f6fd41881e3 by reading. Merges after the owner has approved the texts; the text commit comes to uac-r2. Stays off; every switch is its own owner step.
+- 2027-01-01: data-onboarding: an import never updates a sprk_communication through a match (flag and skip stay); refused when the mapping is loaded and again by the writer, in task 037.
