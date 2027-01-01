@@ -116,7 +116,7 @@ public sealed class IntakeWorkflowRunRowTests
         return (await store.ListRunsAsync(status: null, stage: null, pageSize: 50, page: 1, CancellationToken.None)).Runs.Select(r => r.RunId).ToList();
     }
 
-    /// <summary>As Dataverse answers: an empty column meets no text condition, also not a negative one.</summary>
+    /// <summary>The stricter reading: an empty column meets no text condition, also not a negative one.</summary>
     private static bool Meets(Entity row, FilterExpression filter)
     {
         filter.Filters.Should().BeEmpty();

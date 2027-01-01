@@ -363,7 +363,8 @@ public class IntakeRunStore
     internal static bool IsWorkflowRun(Guid? requestId, string? harnessKey) =>
         requestId is null && DurableRunIds.IsWorkflowHarnessKey(harnessKey);
 
-    /// <summary>The query's form of "not <see cref="IsWorkflowRun"/>". An empty column meets no text condition, so it is named.</summary>
+    /// <summary>The query's form of "not <see cref="IsWorkflowRun"/>". An empty key is named, so the result does not depend on how a
+    /// negative condition treats it.</summary>
     private static FilterExpression NotAWorkflowRun()
     {
         var filter = new FilterExpression(LogicalOperator.Or);
