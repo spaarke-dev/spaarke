@@ -163,6 +163,7 @@ public class DraftedEmailHtmlTests
     [InlineData("https://example.test/", "example\uFF61com")]
     [InlineData("https://example.test/", "\uF0B7 example.com")]
     [InlineData("https://example.test/", "EXAMPLE.COM")]
+    [InlineData("https://example.test/", "\uFFFE example.com")]
     [InlineData("https://example.test/", "See example.com.")]
     [InlineData("https://example.test/", "contract.final.com")]
     [InlineData("https://example.test/", "example.legal")]
@@ -199,6 +200,8 @@ public class DraftedEmailHtmlTests
     [InlineData("https://example.test/a", "J.Smith memo")]
     [InlineData("https://example.test/a", "3.Termination")]
     [InlineData("https://example.test/a", "Node.js guide")]
+    [InlineData("https://example.test/a", "(Node.js):")]
+    [InlineData("https://example.test/a", "\uFFFE the matter")]
     [InlineData("https://example.test/a", "review.Please see")]
     [InlineData("https://example.test/a", "Budget.xlsm\u2026")]
     [InlineData("https://example.test/a", "\u00DCber-")]
@@ -329,6 +332,8 @@ public class DraftedEmailHtmlTests
     public void Reduce_WithANarrowSpaceInLinkText_ComparesWithAndWithoutIt(string space)
     {
         DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">example{space}.com</a>").Html.Should().Be($"example{space}.com");
+        DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">example{space}.com{space}today</a>").Html.Should().Be($"example{space}.com{space}today");
+        DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">example.c{space}om{space}today</a>").Html.Should().Be($"example.c{space}om{space}today");
         DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">see{space}example.com</a>").Html.Should().Be($"see{space}example.com");
 
         var kept = DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">the{space}matter</a>");

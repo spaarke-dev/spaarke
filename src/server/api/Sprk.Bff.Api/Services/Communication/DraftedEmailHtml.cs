@@ -824,22 +824,23 @@ public static class DraftedEmailHtml
 
         /// <summary>
         /// Whether the text names a host or an email address that is not the target's, or cannot be compared. A space narrower
-        /// than an ordinary one is read both as a space and as nothing.
+        /// than an ordinary one is read both as a space and as nothing, and a word with one in it is no plain word.
         /// </summary>
         internal static bool NamesAnotherAddress(string shown, LinkTarget target)
         {
             var closed = string.Concat(shown.Split(NarrowSpaces));
-            return TextNamesAnother(shown, target) || (closed.Length < shown.Length && TextNamesAnother(closed, target));
+            return TextNamesAnother(shown, target, mayBePlain: true)
+                || (closed.Length < shown.Length && TextNamesAnother(closed, target, mayBePlain: false));
         }
 
-        private static bool TextNamesAnother(string shown, LinkTarget target) =>
+        private static bool TextNamesAnother(string shown, LinkTarget target, bool mayBePlain) =>
             Comparable(shown) is not { } text
             || text
                 .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .SelectMany(word => word.Split(Separators, StringSplitOptions.RemoveEmptyEntries))
-                .Any(word => WordNamesAnother(word, target));
+                .Any(word => WordNamesAnother(word, target, mayBePlain));
 
-        private static bool WordNamesAnother(string word, LinkTarget target)
+        private static bool WordNamesAnother(string word, LinkTarget target, bool mayBePlain)
         {
             var scheme = word.IndexOf("://", StringComparison.Ordinal);
             if (scheme >= 0)
@@ -848,7 +849,7 @@ public static class DraftedEmailHtml
                 var authority = word[(scheme + 3)..].TrimStart('/', '\\');
                 var end = authority.IndexOfAny(AfterHost);
                 var host = (end < 0 ? authority : authority[..end]).TrimEnd('.', '!', '*', '\'', '’', '…');
-                return (host.Length > 0 && !IsHostOf(host, target)) || HostsNameAnother(word[..scheme], target);
+                return (host.Length > 0 && !IsHostOf(host, target)) || HostsNameAnother(word[..scheme], target, mayBePlain: false);
             }
 
             var at = word.IndexOf('@');
@@ -863,13 +864,13 @@ public static class DraftedEmailHtml
                 }
             }
 
-            return HostsNameAnother(word, target);
+            return HostsNameAnother(word, target, mayBePlain);
         }
 
         // "host/path" names its host; the path may hold a file name that only looks like one.
-        private static bool HostsNameAnother(string word, LinkTarget target)
+        private static bool HostsNameAnother(string word, LinkTarget target, bool mayBePlain)
         {
-            var isPlain = IsPlainWord(word);
+            var isPlain = mayBePlain && TopLevelDomains.All.Count > 0 && IsPlainWord(word);
             foreach (var part in word.Split(AfterHost, StringSplitOptions.RemoveEmptyEntries))
             {
                 var found = false;
