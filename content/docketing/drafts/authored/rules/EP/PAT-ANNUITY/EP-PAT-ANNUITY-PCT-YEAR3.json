@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-ANNUITY-PCT-YEAR3",
+  "version": 1,
+  "title": "EP renewal fee for year 3 of an application from the PCT that claims no priority",
+  "description": "Draft - not counsel-verified. Year 3 fee of an entry without a priority claim: check and pay by the day shown. For a European application from a PCT application that claims no priority: the 31 months for the entry then count from the international filing date and end after the normal due day of year 3. For an entry on or before that normal due day, with a request for early processing, the fee is due at the end of the month of the second anniversary and payable with the additional fee until the end of the sixth month after it (Rule 51(1) and (2) EPC). Otherwise it is due on the last day of the 31 months (Rule 159(1)(g) EPC; Guidelines A-X, 5.2.4) and payable with the additional fee until six months after that day (Rule 51(2)). The rule shows the day of entry and six months after it when the entry is earlier than the end of the 31 months, because a request for early processing needs the fee; the legal day is then the same or a later one. It never shows a day before the second anniversary of the international filing, nor one after the 31 months, and no late end after the six months that follow them. Where the entry comes on or before the normal end of the late period of year 3, EP-PAT-ANNUITY-PENDING-PCT shows year 3 as well. No Task is made while it is not known whether priority is claimed: EP-PAT-ANNUITY-PENDING-PCT names that fact. No Task is made when the renewal scope is off or unknown; with monitor only the Tasks are made, and a scope with no value is read as engine managed. It writes no renewal period. Dates are shown without a move for closed days. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["AN-01", "AN-33", "AN-34", "AN-35", "AN-37"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["EP-PAT-EPCT"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] },
+      { "attr": "asset.priorityClaim.code", "test": "in", "values": ["NONE"] },
+      { "attr": "asset.renewalScope.code", "test": "notIn", "values": ["OFF", "UNKNOWN"], "matchesNull": true }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-ANNUITY-PCT-YEAR3",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+      "class": "Mandatory",
+      "closureGroup": "YEAR_3",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.parent.dates.filing" },
+        { "op": "plus", "period": "P2Y7M" },
+        { "op": "earliestOf", "kind": "actionBaseDate", "whenNull": "cannotEvaluate" },
+        { "op": "latestOf", "kind": "assetDate", "fact": "asset.parent.dates.filing", "period": "P2Y", "sign": "plus", "whenNull": "cannotEvaluate" },
+        { "op": "roll", "mode": "none" }
+      ],
+      "finalDueMember": "late"
+    },
+    {
+      "key": "late",
+      "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+      "class": "Mandatory",
+      "closureGroup": "YEAR_3",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "assetDate", "fact": "asset.parent.dates.filing" },
+        { "op": "plus", "period": "P2Y7M" },
+        { "op": "earliestOf", "kind": "actionBaseDate", "whenNull": "cannotEvaluate" },
+        { "op": "graceAfter", "period": "P6M" },
+        { "op": "latestOf", "kind": "assetDate", "fact": "asset.parent.dates.filing", "period": "P2Y6M", "sign": "plus", "whenNull": "cannotEvaluate" },
+        { "op": "roll", "mode": "none" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    { "code": "YEAR_3", "policy": "firstCompletes", "closeGate": "Confirm" }
+  ],
+  "sources": [
+    { "authorityCode": "EPC-R159", "part": "trigger", "locator": "Rule 159(1)(g) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r159.html" },
+    { "authorityCode": "EPC-R159", "part": "offset", "member": "due", "locator": "Rule 159(1)(g) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r159.html" },
+    { "authorityCode": "EPC-R51", "part": "general", "locator": "Rule 51(1) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    { "authorityCode": "EPC-R51", "part": "extension", "member": "late", "locator": "Rule 51(2) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    {
+      "authorityCode": "EPO-GL-A-X-5.2.4",
+      "part": "general",
+      "locator": "Guidelines for Examination in the EPO, A-X, 5.2.4",
+      "url": "https://www.epo.org/en/legal/guidelines-epc/2026/a_x_5_2_4.html"
+    }
+  ]
+}

@@ -119,5 +119,6 @@
       "hasDesignItemRows": false,
       "skippedThroughPeriod": 1
     }
-  }
+  },
+  "priorityClaim": { "code": null }
 }

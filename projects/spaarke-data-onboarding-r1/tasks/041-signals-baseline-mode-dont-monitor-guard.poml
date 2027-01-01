@@ -4,7 +4,7 @@
     <title>Signals baseline mode, Baselined resolution, batch and Don't Monitor guard terms</title>
     <phase>4 Cutover</phase>
     <gate>after 012 (Don't Monitor section) and 040; built on OUR branch, ontology-r1 reviews `Services/Signals/**`</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api: modifies `SignalWriter`, `PredicateCompiler`, the episode planner and the worklist read filters, plus a schema value read by that code.</rigor-reason>
     <model-tier>opus</model-tier>

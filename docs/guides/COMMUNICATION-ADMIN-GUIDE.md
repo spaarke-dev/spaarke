@@ -76,7 +76,7 @@ Navigate to the **Communication Accounts** entity in the model-driven app and cr
 
 | Field | Logical Name | Notes |
 |-------|-------------|-------|
-| Send Enabled | `sprk_sendenabled` | Set to **Yes** to allow outbound sending. |
+| Send Enabled | `sprk_sendenabled` | Set to **Yes** to allow outbound sending. **No** (the default of a new account) means the application sends nothing from this mailbox, status emails included, also when the account is inactive (unless the same address has an active account set to Yes); a change takes up to 5 minutes. A person's own send from their own mailbox does not depend on it. |
 | Is Default Sender | `sprk_isdefaultsender` | Set to **Yes** if this is the fallback sender. Only ONE account should be the default. |
 
 **Receive Configuration**:
@@ -878,7 +878,7 @@ The **Communication Account** form includes the following sections:
 |-------|-----|
 | Missing `Mail.Send` application permission | Grant permission + admin consent |
 | Mailbox not in Exchange security group | Add to "SDAP Mailbox Access" group; wait 30 minutes |
-| `sprk_sendenabled` not set to Yes | Update the account record |
+| `sprk_sendenabled` is No (`MAILBOX_SEND_DISABLED`) | Set it to Yes on the account record; it takes up to 5 minutes |
 | Approved sender configuration not found | Ensure account record is active and `sprk_sendenabled = Yes` |
 | BFF Redis cache stale (5-min TTL) | Wait for cache expiry or restart API |
 

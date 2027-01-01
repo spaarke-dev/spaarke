@@ -109,12 +109,12 @@ BeforeAll {
         replacedstate = 64; replacedfinding = 64; release = 100; officecode = 20
     }
     $script:Wholes = @('period', 'throughperiod', 'storedthroughperiod', 'expectedthroughperiod', 'passesseen', 'fingerprintplanner',
-        'attempts', 'findinggeneration', 'noticesdue', 'noticessent', 'ackperiod', 'countplanned', 'countequal', 'counttostart', 'counttoshow',
+        'attempts', 'findinggeneration', 'ackperiod', 'countplanned', 'countequal', 'counttostart', 'counttoshow',
         'countcouldnotplan', 'countcouldnotcheck', 'countnorule', 'countignored', 'countreplaced', 'countnative', 'countacknowledged', 'countsealmismatch',
         'countbeforeseal', 'countnoseal', 'countsealduesoon', 'countsealnoperiod', 'countfindingmade', 'countfindingreopened', 'countfindingclosed', 'countfindingnotown', 'countfindingnoowner',
-        'countfindingnotdone', 'countlinesquiet', 'countassigneenone', 'countassigneerefused', 'countassigneenotanswered')
+        'countfindingnotdone', 'countlinesquiet', 'countassigneenone', 'countassigneerefused', 'countassigneenotanswered', 'countfindingunassigned')
     $script:DateOnlys = @('duedate', 'storeddate', 'ackgracedate', 'quietuntil', 'sealearliestdue')
-    $script:DateTimes = @('firstseenon', 'lastattempton', 'ackon', 'passstartedon', 'passendedon', 'rightwalkdoneon', 'taskwalkdoneon', 'actionwalkdoneon')
+    $script:DateTimes = @('firstseenon', 'lastattempton', 'ackon', 'passstartedon', 'passendedon', 'firsttryon', 'rightwalkdoneon', 'taskwalkdoneon', 'actionwalkdoneon')
     $script:Choices = [ordered]@{
         kind      = 'Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert', 'Finding Task', 'Finding line'
         sealcheck = 'Not checked', 'Checked'

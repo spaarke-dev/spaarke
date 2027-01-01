@@ -236,8 +236,8 @@ public sealed class RenewalFactNotCounted(string ruleKey, string fact)
 /// <para><b>What counts only when it is there.</b> <see cref="WhenPresent"/>: the facts of the right's reinstatement that decide its plan (contract 1.9.0; task
 /// 405d). The contract leaves them out for a right that was never reinstated; its text then has no line for them, so its value is the one it always was. The
 /// lowest open and the last not payable period of the other rows have a line only when there is one, and so have the facts that count since a later planner
-/// (<see cref="RenewalFactDecision.CountsFrom"/>): the parent's filing date, the entry date and the first application (task 405ak), and whose
-/// level each standing instruction is (task 405ap).</para>
+/// (<see cref="RenewalFactDecision.CountsFrom"/>): the parent's filing date, the entry date and the first application (task 405ak), whose
+/// level each standing instruction is (task 405ap), and whether priority is claimed (task 405am).</para>
 /// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
 /// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
 /// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
@@ -271,7 +271,7 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 8;
+    public const int PlannerNumber = 9;
 
     /// <summary>The first planner that plans after a not payable period, and the first whose fingerprints have a line for it (task 405ad).</summary>
     internal const int NotPayablePlanner = 4;
@@ -288,6 +288,11 @@ public static class RenewalInputsFingerprint
     /// period is raised from it.
     /// </summary>
     public const int InstructionSourcePlanner = 8;
+
+    /// <summary>
+    /// The first planner whose fingerprints count whether priority is claimed (task 405am, S6). No plan of an earlier one that can be compared was made from it.
+    /// </summary>
+    internal const int PriorityClaimPlanner = 9;
 
     /// <summary>
     /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
@@ -619,6 +624,9 @@ public static class RenewalInputsFingerprint
             [IpFactDocument.FirstApplicationFilingTypeFact] = RenewalFactDecision.Input(FactKind.Text, FirstFilingPlanner),
             [IpFactDocument.FirstApplicationFilingDateFact] = RenewalFactDecision.Input(FactKind.Date, FirstFilingPlanner),
 
+            // Whether priority is claimed: a PCT entry's rules take the right by it, and no period is counted from it (contract 1.14.0; task 405am).
+            ["asset.priorityClaim.code"] = RenewalFactDecision.Input(FactKind.Text, PriorityClaimPlanner),
+
             // The client's scope and standing instruction.
             ["asset.renewalScope.code"] = RenewalFactDecision.Input(FactKind.Text),
             ["asset.renewalInstruction.code"] = RenewalFactDecision.Input(FactKind.Text),
@@ -725,7 +733,6 @@ public static class RenewalInputsFingerprint
             "asset.planning.approvedOn",
             "asset.planning.filingBatchId",
             "asset.planning.targetFilingDate",
-            "asset.priorityClaim.code",
             "asset.renewal.lastPaidOn",
             "asset.renewalScope.source",
             "asset.status.closedReasonCode",
