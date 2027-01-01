@@ -269,7 +269,7 @@ public static class IpEndpoints
             .WithDescription("Internal users only, with Read and Write on the renewal's right and on the renewal, and Read on the right's other renewals (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
                 "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
                 "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
-                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
+                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed, ip_family_missing or " +
                 "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
                 "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
                 "closed; send the same request again." + FollowUpDescription)
@@ -341,7 +341,7 @@ public static class IpEndpoints
             .WithSummary("State that a renewal period was closed by mistake")
             .WithDescription("Internal users only, with Read and Write on the renewal's right and Read on its renewals (404 ip_record_not_found otherwise). Body: reason (1 to 2000 characters) and " +
                 "rowVersion. Only a period closed by hand takes a statement (409 ip_renewal_mistake_not_applicable). From then on the period counts as not settled, until its " +
-                "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed) or ip_change_conflict. The same request " +
+                "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed), ip_family_missing or ip_change_conflict. The same request " +
                 "sent again by the same person answers 200 and records nothing. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the record of " +
                 "the mistake. 503 ip_renewal_mistake_unreadable and 500 ip_renewal_close_not_confirmed: send the same request again." + FollowUpDescription)
             .Produces<IpRenewalByHand.MistakeStated>(StatusCodes.Status200OK)
@@ -360,7 +360,7 @@ public static class IpEndpoints
                 "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, 1900-01-01 or later and not in the future) and reference (1 to 100 characters), both " +
                 "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
                 "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
-                "ip_renewal_period_not_open (the right is closed) or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
+                "ip_renewal_period_not_open (the right is closed), ip_family_missing or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
                 "record of the mistake. The same request sent again by the same person answers 200 and records nothing." + FollowUpDescription)
             .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
