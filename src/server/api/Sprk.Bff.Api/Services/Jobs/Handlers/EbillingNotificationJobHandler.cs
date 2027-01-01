@@ -550,12 +550,12 @@ internal class EbillingNotificationJobHandler : IJobHandler
 
     /// <summary>
     /// The typed codes of the send path's own refusals that are raised BEFORE the channel send (so the message provably did not go out): a request
-    /// that fails validation, an unapproved or unset sender, the daily send limit, and a regarding association that could not be derived while the
+    /// that fails validation, an unapproved or unset sender, a mailbox not enabled for sending, the daily send limit, and a regarding association that could not be derived while the
     /// record is prepared. An ALLOW-LIST (review K4): a typed failure with any other code is not assumed to be pre-send.
     /// </summary>
     internal static readonly IReadOnlySet<string> PreSendRefusalCodes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "VALIDATION_ERROR", "INVALID_SENDER", "NO_DEFAULT_SENDER", "DAILY_SEND_LIMIT_REACHED", "CORE_ANCESTOR_DERIVATION_FAILED",
+        "VALIDATION_ERROR", "INVALID_SENDER", "NO_DEFAULT_SENDER", "DAILY_SEND_LIMIT_REACHED", CommunicationService.MailboxSendDisabledCode, "CORE_ANCESTOR_DERIVATION_FAILED",
     };
 
     /// <summary>

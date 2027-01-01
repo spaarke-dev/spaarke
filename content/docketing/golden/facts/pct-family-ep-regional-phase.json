@@ -150,5 +150,6 @@
     "code": "ENGINE_MANAGED",
     "source": "DEFAULT"
   },
-  "renewal": null
+  "renewal": null,
+  "priorityClaim": { "code": "CLAIMED" }
 }

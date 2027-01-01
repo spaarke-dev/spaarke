@@ -4,10 +4,10 @@
   "ruleKey": "DE-PAT-ANNUITY-PCT-NEXT",
   "version": 1,
   "title": "German yearly fees of an application or patent from the PCT, next fee after a payment",
-  "description": "Draft - not counsel-verified. Fires when a yearly fee is recorded as paid and plans the next one, with the same cycle as DE-PAT-ANNUITY-PCT. Yearly fees for years 3 to 20, due on the last day of the month of the filing anniversary (PatKostG section 3(2)), payable from one year before. Free of surcharge to the end of the second month after the due day, with surcharge to the end of the sixth month (section 7(1)); the rule shows the due day and the end of the sixth month. Counted from the international filing date, read from the parent PCT application. The periods for payment start only on entry into the national phase; the rule shows the normal dates, which are not later. Planned only with a priority claim: without one the entry can come after the late period of year 3 and the fee would be passed over. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "description": "Draft - not counsel-verified. Fires when a yearly fee is recorded as paid and plans the next one, with the same cycle as DE-PAT-ANNUITY-PCT. Yearly fees for years 3 to 20, due on the last day of the month of the filing anniversary (PatKostG section 3(2)), payable from one year before. Free of surcharge to the end of the second month after the due day, with surcharge to the end of the sixth month (section 7(1)); the rule shows the due day and the end of the sixth month. Counted from the international filing date, read from the parent PCT application. The periods for payment start only on entry into the national phase; the rule shows the normal dates, which are not later. Planned only when the PCT application claims priority; while it is not known whether it does nothing is planned and the plan names the fact. An entry from a PCT application that claims no priority is not planned; the gaps list says why. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
   "ruleType": "CycleSchedule",
   "assurance": "authored-draft",
-  "gaps": ["AN-03", "AN-04", "AN-05", "AN-12", "AN-21", "AN-24", "AN-25", "AN-26", "AN-27", "MG-01"],
+  "gaps": ["AN-03", "AN-04", "AN-05", "AN-12", "AN-21", "AN-24", "AN-25", "AN-26", "AN-27", "MG-01", "AN-35", "AN-36"],
   "effective": { "from": "2020-01-01" },
   "governingDate": { "kind": "cycleDate" },
   "scope": { "offices": ["DE"], "ipTypes": ["PATENT"] },
@@ -16,7 +16,7 @@
     "tests": [
       { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-NP"] },
       { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] },
-      { "attr": "asset.dates.earliestPriority", "test": "isNull", "value": false }
+      { "attr": "asset.priorityClaim.code", "test": "in", "values": ["CLAIMED"] }
     ]
   },
   "hitPolicy": "Unique",

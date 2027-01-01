@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 
 namespace Sprk.Bff.Api.Services.SystemAlerts;
 
@@ -10,6 +11,7 @@ namespace Sprk.Bff.Api.Services.SystemAlerts;
 /// <see cref="DeadLetterQueueService.AllowedQueueNames"/>, raises <c>queues:failed</c> with the number of failed messages, or resolves it
 /// when there are none. The communication queue has <c>communications:held</c> instead, with the number of held e-mails (FR-22),
 /// and one <c>communications:held-email</c> row for each of them, the list in the app (FR-27).
+/// It also asks whether the daily renewal check is late, <c>rules:renewal-check-not-finished</c> (FR-24).
 /// Where <c>SystemAlerts:AzureResourceGroupId</c> is set, it also shows the fired Azure alerts of that resource group (FR-26).
 /// </summary>
 /// <remarks>
@@ -59,7 +61,7 @@ public sealed class SystemAlertSweepJob : IScheduledJob
     public string DisplayName => "System Alert Sweep";
 
     public string Description =>
-        "Raises a system alert for each queue with failed messages or held e-mails, and for fired Azure alerts where set, and closes it "
+        "Raises a system alert for each queue with failed messages or held e-mails, for a daily renewal check that is late, and for fired Azure alerts where set, and closes it "
         + "when the cause is gone.";
 
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
@@ -120,10 +122,34 @@ public sealed class SystemAlertSweepJob : IScheduledJob
             checks = checks.Append(("held-email-list", ct => CheckHeldEmailListAsync(queues, ct)));
         }
 
+        // The answer is asked for inside the check, so that a fault of it is a fault of this source only.
+        checks = checks.Append(("renewal-check", ct => CheckRenewalCheckAsync(services, ct)));
+
         return string.IsNullOrWhiteSpace(azureResourceGroupId)
             ? checks
             : checks.Append(("azure-alerts", ct => CheckAzureAlertsAsync(
                 services.GetRequiredService<AzureAlertReader>(), azureResourceGroupId, ct)));
+    }
+
+    /// <summary>
+    /// The daily renewal check. Late raises, not late resolves, and while that is not known yet the row stays as it is. While it does not raise findings, nothing else would close its row about unassigned
+    /// ones, so that is done here. The row that a person closes (<see cref="SystemAlertCode.RulesRenewalCheckLook"/>) is never touched.
+    /// </summary>
+    private async Task CheckRenewalCheckAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var check = await services.GetRequiredService<RenewalCheckLateness>().AskAsync(ct).ConfigureAwait(false); // throws when it is not known
+
+        if (check.IsLate is { } late)
+        {
+            await (late
+                ? _alerts.RaiseAsync(SystemAlertCode.RulesRenewalCheckNotFinished, ct: ct)
+                : _alerts.ResolveAsync(SystemAlertCode.RulesRenewalCheckNotFinished, ct: ct)).ConfigureAwait(false);
+        }
+
+        if (!check.RaisesFindings)
+        {
+            await _alerts.ResolveAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, ct: ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

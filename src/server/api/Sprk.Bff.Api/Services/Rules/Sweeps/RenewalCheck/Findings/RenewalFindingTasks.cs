@@ -42,7 +42,7 @@ internal sealed record RenewalFindingWork(Guid RightId, Func<IReadOnlyList<Renew
 /// after it is about them; when the write is not done, the lines from before are stored again. Every write of the Task is conditional on the version it was read at. A fault is counted, never thrown, and the next pass tries again.</para>
 /// <para><b>Assignee.</b> <see cref="RenewalFindingAssignee"/> is asked at each write of the Task and when the paralegal is another one. Only an assignee this class set is taken
 /// away. No answer changes nothing.
-/// Once a person cleared or changed the assignee, this class sets nobody on that Task again, also when the paralegal is another one.</para>
+/// Once a person cleared or changed the assignee, this class sets nobody on that Task again, also when the paralegal is another one, unless a stop came in between.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>IpCreatingActionWriter</c> (the create), <c>RightNotice</c> (a sealed engine Task) and
 /// <c>RenewalCheckStore</c> (the memory). (2) Extension: the first two make rows that are never opened again or written to, and the third writes only its own table. (3) Cost of doing
 /// nothing: what the check finds stays in its own table, where nobody who pays a renewal sees it.</para>
@@ -273,6 +273,7 @@ internal sealed class RenewalFindingTasks
             await keeper._entities.CreateAsync(row, ct).ConfigureAwait(false);
             await _restamp.RestampAfterCreateAsync(Table, row.Id, row.Attributes.Keys.ToArray(), keeper._logger, "[RENEWAL-CHECK] finding Task").ConfigureAwait(false);
             Counts = Counts with { FindingTasksMade = 1 };
+            CountAssignee(assign.Contact);
             await SaveAsync(_kept with { State = RenewalFindingTaskStates.Made, TextHash = RenewalFindingText.HashOf(text), Assigned = assign.Contact }, Shown()).ConfigureAwait(false);
         }
 
@@ -316,7 +317,10 @@ internal sealed class RenewalFindingTasks
             }
 
             if (isOpen && work.NotChecked)
+            {
+                CountAssignee(task.AssignedTo);
                 return;
+            }
 
             if (isOpen)
             {
@@ -367,6 +371,7 @@ internal sealed class RenewalFindingTasks
                     Counts = Counts with { FindingTasksReopened = 1 };
             }
 
+            CountAssignee(assign.Write ? assign.Contact : task.AssignedTo);
             var assigned = assign.Write ? assign.Contact : isOwn ? task.AssignedTo : _kept.Assigned;
             await SaveAsync(_kept with { State = RenewalFindingTaskStates.Made, TextHash = hash, Assigned = assigned, Asked = assign.Asked }, Shown()).ConfigureAwait(false);
         }
@@ -421,6 +426,9 @@ internal sealed class RenewalFindingTasks
                     return new Assignment(false, null, null);
             }
         }
+
+        /// <summary>Counts the Task, which is open, when <paramref name="assignedTo"/> is nobody. That says how the Task stands, whoever left it so.</summary>
+        private void CountAssignee(Guid? assignedTo) => Counts = Counts with { FindingTasksUnassigned = assignedTo is null ? 1 : 0 };
 
         // ── The Task and the memory ──
 
@@ -479,6 +487,7 @@ internal sealed class RenewalFindingTasks
                 return false;
             }
 
+            Counts = Counts with { RowsReplaced = Counts.RowsReplaced + write.Replaced.Count };
             if (write.Outcome != RenewalWriteOutcome.Unchanged)
                 _rows = null;
             _kept = task;

@@ -1,0 +1,370 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-ANNUITY-PCT-YEAR3",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "entry-in-month-31",
+      "title": "Entry on the last day of the 31 months, 2021-04-20: year 3 is due that day, late until 2021-10-20",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-04-20" },
+      "asOf": "2021-04-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-20",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-04-20",
+            "due": "2021-04-20",
+            "finalDue": "2021-10-20"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-10-20",
+            "due": "2021-10-20"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "entry-before-month-31",
+      "title": "Entry 2021-04-12: the entry day and six months after it; the law allows until 2021-04-20 and 2021-10-20",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-04-12" },
+      "asOf": "2021-04-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-12",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-04-12",
+            "due": "2021-04-12",
+            "finalDue": "2021-10-12"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-10-12",
+            "due": "2021-10-12"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "early-entry",
+      "title": "Entry 2020-05-01, before year 3 falls due: the second anniversary and six months after it; the law allows until 2020-09-30 and 2021-03-31 (Rule 51(1) and (2) EPC)",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2020-05-01" },
+      "asOf": "2020-05-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2020-05-01",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2020-09-20",
+            "due": "2020-09-20",
+            "finalDue": "2021-03-20"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-03-20",
+            "due": "2021-03-20"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "entry-after-the-due-day-before-the-late-end",
+      "title": "Entry 2020-12-01: the entry day and six months after it; the law allows until 2021-04-20 and 2021-10-20 (the series shows year 3 as well, with its normal days)",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2020-12-01" },
+      "asOf": "2020-12-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2020-12-01",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2020-12-01",
+            "due": "2020-12-01",
+            "finalDue": "2021-06-01"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-06-01",
+            "due": "2021-06-01"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "entry-after-month-31",
+      "title": "Entry recorded with the day 2021-06-01: the last day of the 31 months and six months after it",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-06-01" },
+      "asOf": "2021-06-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-06-01",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-04-20",
+            "due": "2021-04-20",
+            "finalDue": "2021-10-20"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-10-20",
+            "due": "2021-10-20"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "months-end-in-february",
+      "title": "PCT filed 2018-07-31: the 31 months end on 2021-02-28, the six months after that day on 2021-08-28; entry recorded with the day 2021-03-01",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-03-01" },
+      "asOf": "2021-03-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-07-31",
+        "asset.dates.filing": "2018-07-31",
+        "asset.dates.nationalPhaseEntry": "2021-03-01",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-02-28",
+            "due": "2021-02-28",
+            "finalDue": "2021-08-28"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-08-28",
+            "due": "2021-08-28"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "months-end-in-a-leap-year",
+      "title": "PCT filed 2021-07-31: the 31 months end on 2024-02-29, the six months after that day on 2024-08-29; entry recorded with the day 2024-03-01",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2024-03-01" },
+      "asOf": "2024-03-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2021-07-31",
+        "asset.dates.filing": "2021-07-31",
+        "asset.dates.nationalPhaseEntry": "2024-03-01",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2024-02-29",
+            "due": "2024-02-29",
+            "finalDue": "2024-08-29"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2024-08-29",
+            "due": "2024-08-29"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "provider-decides",
+      "title": "Renewal scope monitor only: the same two days",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-04-20" },
+      "asOf": "2021-04-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-20",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null,
+        "asset.renewalScope.code": "MONITOR_ONLY"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-04-20",
+            "due": "2021-04-20",
+            "finalDue": "2021-10-20"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2021-10-20",
+            "due": "2021-10-20"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "missing-priority-claim",
+      "title": "The fact document does not say whether priority is claimed: said, nothing planned",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-04-20" },
+      "asOf": "2021-04-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-20",
+        "asset.dates.earliestPriority": null,
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.priorityClaim.code"] }
+    },
+    {
+      "key": "missing-international-date",
+      "title": "The PCT application has no filing date recorded: said, nothing planned",
+      "source": "Rules 51(2) and 159(1)(g) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-04-20" },
+      "asOf": "2021-04-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-20",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.parent.dates.filing"] }
+    }
+  ]
+}

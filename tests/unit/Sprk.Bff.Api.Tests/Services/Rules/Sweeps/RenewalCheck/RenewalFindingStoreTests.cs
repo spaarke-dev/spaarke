@@ -60,25 +60,12 @@ public sealed class RenewalFindingStoreTests
         Assert.Equal(3, _world.Rows.Count);
     }
 
-    /// <summary>The numbers of the notices are another writer's, and stay.</summary>
-    [Fact]
-    public async Task TheNumbersOfTheNotices_Stay()
-    {
-        await RecordAsync(Task);
-        var id = _world.Rows.Single().Id;
-        _world.Change(id, RenewalCheckWorld.App, (Column.NoticesDue, 3), (Column.NoticesSent, 2));
-
-        await RecordAsync(Task with { State = States.Quieted });
-
-        Assert.Equal((3, 2, States.Quieted), (_world.Row(id)[Column.NoticesDue], _world.Row(id)[Column.NoticesSent], _world.Row(id)[Column.CheckState]));
-    }
-
     [Fact]
     public async Task ARowThatChangedMeanwhile_WritesNothing()
     {
         await RecordAsync(Task, Shown);
         var read = await ReadAsync();
-        _world.Change(_world.Rows.First(r => r.Contains(Column.FindingTaskId)).Id, RenewalCheckWorld.App, (Column.NoticesDue, 1));
+        _world.Change(_world.Rows.First(r => r.Contains(Column.FindingTaskId)).Id, RenewalCheckWorld.App);
 
         var write = await _world.Store.RecordFindingTaskAsync(Right, Task with { State = States.Making }, [Quiet], read, _world.NotChanged, default);
 

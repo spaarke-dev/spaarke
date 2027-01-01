@@ -79,6 +79,7 @@ internal static class RenewalFixtures
         ["asset.parent.lastPaidPeriod"] = FactValue.Null,
         ["asset.parentChain.firstApplication.filingTypeCode"] = FactValue.Null,
         ["asset.parentChain.firstApplication.filingDate"] = FactValue.Null,
+        ["asset.priorityClaim.code"] = FactValue.Null,
         ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
         ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
         ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
