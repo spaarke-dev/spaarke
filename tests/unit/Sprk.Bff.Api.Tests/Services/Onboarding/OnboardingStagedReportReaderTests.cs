@@ -260,6 +260,10 @@ public sealed class OnboardingStagedReportReaderTests
             ["OnboardingAdmin:BatchApproverBusinessUnitId"] = Guid.NewGuid().ToString(),
         });
         FluentActions.Invoking(byId.Validate).Should().NotThrow();
+
+        var monitoring = StartupOf(new() { ["MonitoringAdmin:TeamId"] = "not-a-guid" }); // task 043: registered in the same module
+        FluentActions.Invoking(monitoring.Validate).Should().Throw<OptionsValidationException>()
+            .Which.Message.Should().Contain("MonitoringAdmin:TeamId must be");
     }
 
     // ── uac-r2 gate (2026-12-09) K-d: four-eyes off is logged at start ───────────────────────────────────────────────

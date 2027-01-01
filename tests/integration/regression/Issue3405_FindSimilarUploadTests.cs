@@ -126,7 +126,9 @@ public sealed class Issue3405_FindSimilarUploadTests
 
         // Upload through the real route as the signed-in user, so the identity the upload is held under is the one the route
         // resolves, and the lookup below is the one the related-documents route makes for the same user.
+        var beforeUpload = DateTimeOffset.UtcNow;
         var uploadId = await UploadThroughRouteAsync(service, Uploader);
+        var afterUpload = DateTimeOffset.UtcNow;
         _deployment.Setup(d => d.GetSearchClientAsync(Tenant, It.IsAny<CancellationToken>())).ReturnsAsync(CreateSearchClient());
 
         var httpContext = CallerContext(Uploader);
@@ -145,7 +147,7 @@ public sealed class Issue3405_FindSimilarUploadTests
         var uploadNode = graph.Nodes.Single(n => n.Id == uploadId.ToString());
         uploadNode.Data.IsOrphanFile.Should().BeTrue(
             "the upload has no Dataverse record, so the viewer must not offer to preview or open one");
-        uploadNode.Data.ModifiedOn.Year.Should().Be(2026, "the upload's own row shows when it was uploaded, not a blank date");
+        uploadNode.Data.ModifiedOn.Should().BeOnOrAfter(beforeUpload).And.BeOnOrBefore(afterUpload, "the upload's own row shows when it was uploaded, not a blank date");
 
         _access.Verify(
             a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.Is<IReadOnlyList<Guid>>(ids => ids.Contains(UnreadableDocument)),
