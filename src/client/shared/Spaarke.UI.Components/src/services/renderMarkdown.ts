@@ -205,11 +205,6 @@ export const SPRK_MARKDOWN_CSS = `
   border-top: 1px solid var(--colorNeutralStroke2);
   margin: var(--spacingVerticalM) 0;
 }
-
-.sprk-markdown img {
-  max-width: 100%;
-  height: auto;
-}
 `.trim();
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import type { Editor } from '@tiptap/react';
 import { ComposeDraftTabContext } from '../context/composeDraftTab';
 import { signInAs } from '../__tests__/helpers/signedInPerson';
 import { saveComposeDraft } from './composeDraftStore';
+import { plainStyleValue } from './composeIndentExtension';
 import { persistActiveComposeLogicalId } from './composeIdentity';
 import { ComposeWorkspace } from './ComposeWorkspace';
 
@@ -111,6 +112,34 @@ it('a style attribute of a drafted document loads nothing', async () => {
   expect(surface.textContent).toBe('Text');
   expect(loading).toEqual([]);
   expect(surface.innerHTML).not.toContain('url(');
+});
+
+it.each(['1.5', '36pt', '-18pt', '0', '.5in', '12.25px', '120%', 'normal', 'auto'])('the indent or spacing value %s is kept', value => {
+  expect(plainStyleValue(value)).toBe(value);
+});
+
+it.each([
+  '',
+  'var(--a,(;background:url(//example.com/a.png);z:0))',
+  'calc(1px + 2px)',
+  '1px;color:red',
+  '1px 2px',
+  'url(//example.com/a.png)',
+  '1px\n;',
+  'v\\61r(--a)',
+])('the indent or spacing value %j is not', value => {
+  expect(plainStyleValue(value)).toBeNull();
+});
+
+it('a drafted document keeps its plain spacing, and no other value', async () => {
+  const nested = 'var(--a,(;background:url(//example.com/a.png);z:0))';
+  const { surface, loading } = await openDrafted(
+    `<p style="margin-left: 36pt; line-height: 1.5">One</p><p style="margin-left:${nested};line-height:var(--b,(;margin-left:0))">Two</p>`
+  );
+  expect(surface.textContent).toBe('OneTwo');
+  expect(surface.innerHTML).toContain('margin-left: 36pt');
+  expect(surface.innerHTML).not.toMatch(/url\(|var\(/);
+  expect(loading).toEqual([]);
 });
 
 it('a drafted document keeps its headings, lists, tables, emphasis and links', async () => {
