@@ -132,6 +132,31 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         (await TrustOf(stored)).Should().Be(new IpPeriodRecordTrust.Trusted(facts with { DecidedOnToWrite = NowStored }, Person));
         facts.RecordId.Should().Be(stored.Id);
         DecisionRecordWriter.IpPeriodRecordHash(facts, facts.ActionCode, Person, Reason).Should().Be(hash);
+
+        // The same close, whose facts now name who decided before.
+        DecisionRecordWriter.IpPeriodRecordHash(
+            facts with { PriorActor = IpRenewalDecisionKey.ActorPerson, PriorDecidedBy = OtherPerson.ToString("D") }, facts.ActionCode, Person, Reason).Should().Be(hash);
+    }
+
+    /// <summary>Who decided before never makes another close of the same one: the record that is there stands, with what it says or does not say of it.</summary>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("PERSON", "c105e000-0000-4000-8000-0000000000b2")]
+    [InlineData("NOT_STATED", "NOT_STATED")]
+    public async Task TheSameClose_MeetsItsRecord_WhateverThatSaysOfWhoDecidedBefore(string? actor, string? by)
+    {
+        var (h, writer) = World();
+        var recorded = Close(prior: ClosedAt) with { PriorActor = actor, PriorDecidedBy = by };
+        await WriteAsync(writer, recorded);
+
+        var again = await WriteAsync(writer, recorded with { PriorActor = IpRenewalDecisionKey.ActorInstruction, PriorDecidedBy = null });
+
+        (again.RecordId, again.AlreadyRecorded).Should().Be((recorded.RecordId, true));
+        h.Created.Should().ContainSingle();
+        var facts = FactsOf<IpPeriodCloseFacts>(Stored(h));
+        (facts.PriorActor, facts.PriorDecidedBy).Should().Be((actor, by));
+        h.Created[0].Attributes.Where(a => by is not null && a.Value is string text && text.Contains(by, StringComparison.Ordinal)).Select(a => a.Key)
+            .Should().BeSubsetOf(["sprk_factsnapshot"]);
     }
 
     [Fact]

@@ -47,6 +47,10 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     // Only in a close of a period with a payment under way.
     private protected const string PriorPaymentStepFact = "priorPaymentStep";
 
+    // Who made the earlier decision. In a change of the decision always; in a close only when the row held a decision.
+    private protected const string PriorActorFact = "priorActor";
+    private protected const string PriorDecidedByFact = "priorDecidedBy";
+
     private const string DecidedOnToWriteFact = "decidedOnToWrite";
     private const string RowCreatedOnFact = "rowCreatedOn";
 
@@ -142,6 +146,15 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                 Str(name) is { } text ? IpRenewalDecisionKey.DecidedOnOfFact(text) ?? throw new FormatException($"{name} is not a date-time") : null;
             string? PaymentStep() => !facts.TryGetProperty(PriorPaymentStepFact, out var step) ? null
                 : step.GetString() ?? throw new FormatException($"no {PriorPaymentStepFact}");
+            // Both or neither: a close of a period without a decision has none of them, and so has a close recorded before they were.
+            (string? Actor, string? By) DecidedBefore()
+            {
+                var (hasActor, hasBy) = (facts.TryGetProperty(PriorActorFact, out var actor), facts.TryGetProperty(PriorDecidedByFact, out var by));
+                if (!hasActor && !hasBy)
+                    return (null, null);
+                return hasActor && hasBy && actor.GetString() is { } known ? (known, by.GetString()) : throw new FormatException("half an earlier decision");
+            }
+
             string? NotTrustedStatement()
             {
                 var (stated, code) = (facts.TryGetProperty(StatementNotTrustedFact, out var flag), facts.TryGetProperty(StatementNotTrustedCodeFact, out var why));
@@ -150,6 +163,7 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                 return stated && code && flag.GetBoolean() && why.GetString() is { } known ? known : throw new FormatException("half a statement not trusted");
             }
 
+            var decidedBefore = kind == IpPeriodRecordKind.Close ? DecidedBefore() : default;
             DateTime RowCreated() => Stamp(RowCreatedOnFact) ?? throw new FormatException($"no {RowCreatedOnFact}");
 
             var (renewal, right, item, period) =
@@ -160,7 +174,12 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                     renewal, right, item, period, RowCreated(),
                     Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"), Date("dueDate"), Date("lastPayableDate"),
                     Required(CloseFact), Id("closedBy"), Required("reasonHash"))
-                { DecidedOnToWrite = Stamp(DecidedOnToWriteFact), PriorPaymentStep = PaymentStep() },
+                {
+                    DecidedOnToWrite = Stamp(DecidedOnToWriteFact),
+                    PriorPaymentStep = PaymentStep(),
+                    PriorActor = decidedBefore.Actor,
+                    PriorDecidedBy = decidedBefore.By,
+                },
                 IpPeriodRecordKind.Mistake => new IpMistakeStatementFacts(
                     renewal, right, item, period, RowCreated(), Required(MistakeFact), Stamp("mistakenDecidedOn")),
                 IpPeriodRecordKind.TrueOutcome => new IpTrueOutcomeFacts(
@@ -169,7 +188,7 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                 { DecidedOnToWrite = Stamp(DecidedOnToWriteFact), StatementNotTrustedCode = NotTrustedStatement() },
                 IpPeriodRecordKind.DecisionChange => new IpDecisionChangeFacts(
                     renewal, right, item, period, RowCreated(), Required("rowVersion"), Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"),
-                    Str("priorActor"), Str("priorDecidedBy") is null ? null : Id("priorDecidedBy"), Date("dueDate"), Date("lastPayableDate"),
+                    Str(PriorActorFact), Str(PriorDecidedByFact) is null ? null : Id(PriorDecidedByFact), Date("dueDate"), Date("lastPayableDate"),
                     Required(DecisionChangeFact), Id("changedBy"), Str("reasonHash"))
                 { DecidedOnToWrite = Stamp(DecidedOnToWriteFact) },
                 _ => throw new FormatException("not a kind this module writes"),
@@ -227,6 +246,15 @@ internal sealed record IpPeriodCloseFacts(
     /// It is in the record's facts and in its key only when there was one, so every other record stays as it is.</summary>
     internal string? PriorPaymentStep { get; init; }
 
+    /// <summary>Who made the decision the row held before the close (<see cref="IpRenewalDecisionRules.DecidedBefore"/>):
+    /// <see cref="IpRenewalDecisionKey.ActorPerson"/>, <see cref="IpRenewalDecisionKey.ActorInstruction"/> or <see cref="IpRenewalDecisionKey.NotStated"/>; null
+    /// when it held none, and in a close recorded without it. Not in the record's key or its hash.</summary>
+    internal string? PriorActor { get; init; }
+
+    /// <summary>The person of that decision, as an id, or <see cref="IpRenewalDecisionKey.NotStated"/>; null for an instruction's, and where
+    /// <see cref="PriorActor"/> is null. Shown in no answer and no log. Not in the record's key or its hash.</summary>
+    internal string? PriorDecidedBy { get; init; }
+
     internal override string ActionCode => IpRenewalDecisionKey.PersonCloseActionCodeOf(Outcome);
 
     internal override Guid KeyId => IpRenewalDecisionKey.KeyIdOf(IpRenewalDecisionKey.PersonCloseKeyOf(this));
@@ -239,7 +267,18 @@ internal sealed record IpPeriodCloseFacts(
         && IpRenewalDecisionKey.PersonCloseOutcomes.Contains(Outcome) && LastPayableDate >= DueDate && ClosedBy != Guid.Empty
         && IpPeriodCloseRecords.IsHash(ReasonHash)
         && (PriorPaymentStep is null || (PriorDecision == IpRenewalDecisionKey.Pay && IpRenewalDecisionKey.IsPaymentStep(PriorPaymentStep)))
+        && IsDecidedBeforeFitting()
         && (DecidedOnToWrite is not { } on || PriorDecidedOn is not { } prior || on > IpRenewalDecisionKey.ToStoredSecond(prior));
+
+    private bool IsDecidedBeforeFitting() => PriorActor switch
+    {
+        null => PriorDecidedBy is null,
+        _ when PriorDecision == IpRenewalDecisionKey.PriorText(null) => false,
+        IpRenewalDecisionKey.ActorInstruction => PriorDecidedBy is null,
+        IpRenewalDecisionKey.ActorPerson or IpRenewalDecisionKey.NotStated =>
+            PriorDecidedBy == IpRenewalDecisionKey.NotStated || (Guid.TryParseExact(PriorDecidedBy, "D", out var by) && by != Guid.Empty),
+        _ => false,
+    };
 
     internal override bool ComesAfter(IpPeriodRecordFacts earlier) => earlier is IpPeriodCloseFacts or IpDecisionChangeFacts && earlier.RenewalId == RenewalId;
 
@@ -250,6 +289,7 @@ internal sealed record IpPeriodCloseFacts(
         new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)), new(TellingFactOf(Kind), Outcome), new("closedBy", Text(ClosedBy)),
         new("reasonHash", ReasonHash),
         .. PriorPaymentStep is { } step ? new KeyValuePair<string, object?>[] { new(PriorPaymentStepFact, step) } : [],
+        .. PriorActor is { } actor ? new KeyValuePair<string, object?>[] { new(PriorActorFact, actor), new(PriorDecidedByFact, PriorDecidedBy) } : [],
     ];
 }
 
@@ -374,8 +414,8 @@ internal sealed record IpDecisionChangeFacts(
     private protected override IEnumerable<KeyValuePair<string, object?>> OwnFactValues() =>
     [
         RowCreatedOnValue(RowCreatedOn), new("rowVersion", RowVersion), new("priorOutcome", PriorOutcome), new("priorDecision", PriorDecision),
-        new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)), new("priorActor", PriorActor),
-        new("priorDecidedBy", PriorDecidedBy is { } by ? Text(by) : null), new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)),
+        new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)), new(PriorActorFact, PriorActor),
+        new(PriorDecidedByFact, PriorDecidedBy is { } by ? Text(by) : null), new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)),
         new(TellingFactOf(Kind), ChangedDecision), new("changedBy", Text(ChangedBy)), new("reasonHash", ReasonHash),
     ];
 }

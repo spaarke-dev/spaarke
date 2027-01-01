@@ -27,12 +27,15 @@ public sealed partial class IpRenewalDecisionWriterTests
     private IpPeriodCloseFacts CloseFacts(string outcome = OtherChannel, Guid? by = null, string reason = Why)
     {
         var row = IpRenewalDecisionWriter.RowOf(Row);
+        var (actor, decidedBy) = IpRenewalDecisionRules.DecidedBefore(row);
         return new IpPeriodCloseFacts(
             Renewal, Right, null, 4, row.CreatedOn!.Value, IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision),
             row.DecidedOn, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, outcome, by ?? Ann, IpPeriodCloseRecords.HashOf(reason))
         {
             DecidedOnToWrite = IpRenewalDecisionKey.NextDecidedOn(_time.GetUtcNow().UtcDateTime, row.DecidedOn),
             PriorPaymentStep = IpRenewalDecisionRules.PaymentStepOf(row),
+            PriorActor = actor,
+            PriorDecidedBy = decidedBy,
         };
     }
 
@@ -188,6 +191,8 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("no payment under way")]
     [InlineData("another step of the payment")]
     [InlineData("a decided-on that is not later")]
+    [InlineData("who decided")]
+    [InlineData("the person who decided")]
     public async Task ARecordMadeFromAnotherStateOfTheRow_IsARetry(string differs)
     {
         await Decide(IpRenewalDecisionKey.Pay);
@@ -203,6 +208,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             "the last payable date" => facts with { LastPayableDate = facts.LastPayableDate.AddDays(1) },
             "a payment under way" or "another step of the payment" => facts with { PriorPaymentStep = "PAID_AWAITING_RECEIPT" },
             "no payment under way" => facts with { PriorPaymentStep = null },
+            "who decided" => facts with { PriorActor = IpRenewalDecisionKey.ActorInstruction, PriorDecidedBy = null },
+            "the person who decided" => facts with { PriorDecidedBy = Ben.ToString("D") },
             _ => facts with { PriorDecidedOn = null, DecidedOnToWrite = facts.PriorDecidedOn },
         };
         Recorded(facts);

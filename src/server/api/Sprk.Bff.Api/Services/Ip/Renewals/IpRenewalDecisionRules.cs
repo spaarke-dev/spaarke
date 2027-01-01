@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
@@ -1215,6 +1216,21 @@ internal static class IpRenewalDecisionRules
         };
     }
 
+    /// <summary>
+    /// Who made the decision that <paramref name="row"/> holds, as a close's facts name it: the actor, and the person's id for a person's decision. What the row
+    /// does not say of its decision is <see cref="IpRenewalDecisionKey.NotStated"/>. An instruction's decision has no person; without a decision both are null.
+    /// </summary>
+    internal static (string? Actor, string? By) DecidedBefore(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (IpRenewalDecisionKey.PriorText(row.Decision) == IpRenewalDecisionKey.PriorText(null))
+            return (null, null);
+        var actor = ActorTextOf(row) ?? IpRenewalDecisionKey.NotStated;
+        return actor == IpRenewalDecisionKey.ActorInstruction
+            ? (actor, null)
+            : (actor, row.DecidedBy is { } by && by != Guid.Empty ? by.ToString("D", CultureInfo.InvariantCulture) : IpRenewalDecisionKey.NotStated);
+    }
+
     /// <summary>The facts of the Decision Record for <paramref name="decision"/> by <paramref name="person"/> on the row as read, which
     /// <see cref="DecideChange"/> takes; null when they would not be complete.</summary>
     internal static IpDecisionChangeFacts? ChangeFactsOf(
@@ -1293,7 +1309,9 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         if (close.PriorOutcome != IpRenewalDecisionKey.OutcomeText(row.Outcome) || close.PriorDecision != IpRenewalDecisionKey.PriorText(row.Decision)
             || StoredOn(close.PriorDecidedOn) != StoredOn(row.DecidedOn) || close.DueDate != row.DueDate
-            || close.LastPayableDate != (row.GraceEnd ?? row.DueDate) || close.PriorPaymentStep != PaymentStepOf(row) || !IsAfterRow(close.DecidedOnToWrite, row))
+            || close.LastPayableDate != (row.GraceEnd ?? row.DueDate) || close.PriorPaymentStep != PaymentStepOf(row) || !IsAfterRow(close.DecidedOnToWrite, row)
+            // A close recorded without who decided before says nothing of it.
+            || (close.PriorActor is not null && (close.PriorActor, close.PriorDecidedBy) != DecidedBefore(row)))
         {
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
         }

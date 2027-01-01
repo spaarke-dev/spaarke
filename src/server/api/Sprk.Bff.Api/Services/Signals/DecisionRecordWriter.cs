@@ -4865,14 +4865,15 @@ public sealed class DecisionRecordWriter
     }
 
     /// <summary>The stable hash of such an entry (stored in <c>sprk_steps</c> beside the key): its code, the facts as handed in (without the decided-on
-    /// this writer sets), the person and the reason's hash.</summary>
+    /// this writer sets, and for a close without who made the earlier decision, which a repeat takes from the stored record), the person and the reason's
+    /// hash.</summary>
     internal static string IpPeriodRecordHash(Ip.Renewals.IpPeriodRecordFacts facts, string code, Guid person, string? reason)
     {
         ArgumentNullException.ThrowIfNull(facts);
         var canonical = new
         {
             code,
-            facts = facts.ToFactValues(),
+            facts = (facts is Ip.Renewals.IpPeriodCloseFacts close ? close with { PriorActor = null, PriorDecidedBy = null } : facts).ToFactValues(),
             person,
             reasonHash = reason is null ? null : Ip.Renewals.IpPeriodCloseRecords.HashOf(reason),
         };

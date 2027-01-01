@@ -322,7 +322,10 @@ internal static class IpRenewalDecisionKey
     };
 
     /// <summary>What a record's facts say of a payment under way whose row names no step.</summary>
-    internal const string PaymentStepNotStated = "NOT_STATED";
+    internal const string PaymentStepNotStated = NotStated;
+
+    /// <summary>What a record's facts say of a value that the row should name and does not.</summary>
+    internal const string NotStated = "NOT_STATED";
 
     /// <summary>The name of a row's <c>sprk_pipeline</c> as the step of a payment under way (<see cref="IpRenewalDecisionRules.PaymentStepOf"/>):
     /// <see cref="PaymentStepNotStated"/> for none, and <c>OPT{value}</c> for a value this helper does not name.</summary>

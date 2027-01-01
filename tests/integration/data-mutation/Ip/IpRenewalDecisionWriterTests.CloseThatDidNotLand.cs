@@ -1,10 +1,13 @@
+using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -117,6 +120,67 @@ public sealed partial class IpRenewalDecisionWriterTests
         // The tab of the Decision Records selects none of a period's records, landed or not.
         DecisionActionCatalog.IpPeriodCloseActions.Should().NotBeEmpty();
         SignalReadService.SignalLessKinds.SelectMany(k => k.Codes).Should().NotIntersectWith(DecisionActionCatalog.IpPeriodCloseActions.Select(a => a.Code));
+    }
+
+    /// <summary>What a close's record says of who made the decision that the row held, for each of the rows a close meets. None stops the close.</summary>
+    [Theory]
+    [InlineData("no decision", null, null)]
+    [InlineData("undecided", null, null)]
+    [InlineData("a person", "PERSON", "c105e000-0000-4000-8000-0000000000b2")]
+    [InlineData("an instruction", "INSTRUCTION", null)]
+    [InlineData("an instruction and a person", "INSTRUCTION", null)]
+    [InlineData("a person who is not named", "PERSON", "NOT_STATED")]
+    [InlineData("nobody", "NOT_STATED", "NOT_STATED")]
+    [InlineData("an unknown actor", "NOT_STATED", "c105e000-0000-4000-8000-0000000000b2")]
+    public async Task AClose_RecordsWhoDecidedBefore_AndShowsItNowhere(string held, string? actor, string? by)
+    {
+        if (held != "no decision")
+        {
+            Row["sprk_decision"] = new OptionSetValue((int)(held == "undecided" ? IpRenewalDecisionRules.DecisionUndecided : IpRenewalDecisionRules.DecisionHold));
+            Row["sprk_decidedon"] = At.UtcDateTime.AddDays(-1);
+            Row["sprk_decidedbyid"] = held is "a person who is not named" or "nobody" or "an instruction" ? null : new EntityReference("systemuser", Ben);
+            Row["sprk_decisionactor"] = held switch
+            {
+                "nobody" or "undecided" => null,
+                "an unknown actor" => new OptionSetValue(7),
+                "an instruction" or "an instruction and a person" => new OptionSetValue((int)IpRenewalDecisionRules.ActorStanding),
+                _ => new OptionSetValue((int)IpRenewalDecisionRules.ActorUser),
+            };
+        }
+
+        var seen = Row.RowVersion;
+        static string Said<T>(IResult answer) => JsonSerializer.Serialize(Answered<T>(answer));
+        var shown = Said<IpRenewalByHand.PeriodClosePreview>(await Preview());
+        var closed = await SendPeriodClose(seen: seen);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        var again = await SendPeriodClose(seen: seen);
+
+        Answered<IpRenewalByHand.PeriodClosed>(again).Should().Be(Answered<IpRenewalByHand.PeriodClosed>(closed) with { AlreadyRecorded = true });
+        var record = _recordStore.Created.Should().ContainSingle().Subject;
+        var facts = CloseIn(record);
+        (facts.PriorActor, facts.PriorDecidedBy).Should().Be((actor, by));
+        record.GetAttributeValue<string>("sprk_factsnapshot").Contains("\"priorActor\"", StringComparison.Ordinal).Should().Be(actor is not null);
+        foreach (var said in new[] { shown, Said<IpRenewalByHand.PeriodClosed>(closed), Said<IpRenewalByHand.PeriodClosed>(again) }.Concat(_log.Messages).Concat(_handLog.Messages))
+            said.Should().NotContainAny(Ben.ToString("D"), "priorDecidedBy", "NOT_STATED", "INSTRUCTION");
+        _engine.Raises.Select(r => r.ToString()).Should().NotContain(r => r!.Contains(Ben.ToString("D")));
+    }
+
+    /// <summary>The record of the first attempt does not say who decided before. The same close goes through with it.</summary>
+    [Fact]
+    public async Task ACloseThatDidNotLand_WhoseRecordDoesNotSayWhoDecidedBefore_GoesThroughWithThatRecord()
+    {
+        await APaymentAt(IpRenewalDecisionRules.PipelineInstructedToPay);
+        var lost = await ACloseThatDoesNotLand();
+        lost.PriorActor.Should().NotBeNull();
+        _recordStore.Created[0]["sprk_factsnapshot"] = IpPeriodCloseSamples.SnapshotOf(lost with { PriorActor = null, PriorDecidedBy = null });
+        var seen = Row.RowVersion;
+
+        var closed = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: seen));
+        var again = Answered<IpRenewalByHand.PeriodClosed>(await SendPeriodClose(seen: seen));
+
+        again.Should().Be(closed with { AlreadyRecorded = true });
+        CloseIn(_recordStore.Created.Should().ContainSingle().Subject).PriorActor.Should().BeNull();
+        DecidedOn.Should().Be(lost.DecidedOnToWrite!.Value);
     }
 
     private async Task NothingIsStated()

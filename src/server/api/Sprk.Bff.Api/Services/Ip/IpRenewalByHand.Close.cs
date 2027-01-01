@@ -118,11 +118,12 @@ internal sealed partial class IpRenewalByHand
         if (await NotOpenNowAsync(look, caller, ct).ConfigureAwait(false) is { } notOpen)
             return (null, notOpen);
 
+        var (priorActor, priorDecidedBy) = IpRenewalDecisionRules.DecidedBefore(row);
         var facts = new IpPeriodCloseFacts(
             renewalId, caller.RightId, DesignItemId: null, look.Period, IpRenewalDecisionKey.ToStoredSecond(createdOn),
             IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision), row.DecidedOn, row.DueDate!.Value,
             row.GraceEnd ?? row.DueDate.Value, request.Outcome, caller.Person, IpPeriodCloseRecords.HashOf(request.Reason))
-        { PriorPaymentStep = IpRenewalDecisionRules.PaymentStepOf(row) };
+        { PriorPaymentStep = IpRenewalDecisionRules.PaymentStepOf(row), PriorActor = priorActor, PriorDecidedBy = priorDecidedBy };
         return await FromTheWriteOnAsync(renewalId, async () =>
         {
             await _records.WriteIpPeriodCloseAsync(facts, request.Reason, _reinstatements.NewIdentities(), CancellationToken.None).ConfigureAwait(false);
