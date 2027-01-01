@@ -295,7 +295,6 @@ public sealed partial class EmailProposeSeamTests
                 entities.Object,
                 new ConfigurationBuilder().Build(),
                 assessed.Object,
-                Mock.Of<IActionSeam>(),
                 TestRoutingGate.Disabled(),
                 new RecordOwnershipResolverDouble(),
                 Mock.Of<IFieldMappingDataverseService>(),

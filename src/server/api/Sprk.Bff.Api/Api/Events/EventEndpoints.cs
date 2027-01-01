@@ -161,7 +161,8 @@ public static class EventEndpoints
             .WithDescription("Changes the event status to Completed. " +
                 "Can only complete events with status Draft, Open, On Hold or Reassigned. " +
                 "Returns 200 OK with action details on success, 400 if status transition is invalid, 404 if not found. " +
-                "A renewal task of the rules engine is 409 rules.close.use_closure_route: it is closed on the closure route; " +
+                "A renewal task of the rules engine, and any engine task whose type records an Action on completion, is 409 rules.close.use_closure_route: " +
+                "it is closed on the closure route; " +
                 "503 when that could not be checked.")
             .Produces<EventActionResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -541,7 +542,7 @@ public static class EventEndpoints
             EventCapabilityStatus.UseClosureRoute => Results.Problem(
                 detail: result.Message,
                 statusCode: StatusCodes.Status409Conflict,
-                title: ProblemDetailsHelper.RecordOwnerRefusedTitle(result.ReasonCode),
+                title: result.ClosureRouteTitle ?? ProblemDetailsHelper.RecordOwnerRefusedTitle(result.ReasonCode),
                 extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
             EventCapabilityStatus.ClosureRouteCheckUnavailable => Results.Problem(
                 detail: result.Message,

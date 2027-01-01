@@ -117,6 +117,111 @@ public static class RunInputContext
         }
     }
 
+    /// <summary>
+    /// Reads a stored document in full, for a run that takes its arguments from its record; <see langword="null"/> when it is not one that
+    /// can be read in full. In full means: an object of exactly <see cref="CurrentVersion"/>, each member once, with its document ids, without
+    /// the mark of arguments left out for size, and with every argument as a small value of its own stored type (an integer, a boolean, a date
+    /// or a token). A document with no arguments reads as an empty set of them.
+    /// </summary>
+    internal static RunInputInFull? ReadInFull(string? inputContextJson)
+    {
+        if (string.IsNullOrWhiteSpace(inputContextJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(inputContextJson);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !HasDistinctMembers(root)
+                || !TryGet(root, "version", out var version) || version.ValueKind != JsonValueKind.Number
+                || !version.TryGetInt32(out var number) || number != CurrentVersion
+                || TryGet(root, "argumentsOmitted", out _)
+                || !TryGet(root, "documentIds", out var ids) || ids.ValueKind != JsonValueKind.Array
+                || !TryGet(root, "arguments", out var stored) || stored.ValueKind != JsonValueKind.Object || !HasDistinctMembers(stored))
+            {
+                return null;
+            }
+
+            var arguments = new Dictionary<string, RunArgumentValue>(StringComparer.OrdinalIgnoreCase);
+            foreach (var argument in stored.EnumerateObject())
+            {
+                if (ReadSmallValue(argument.Value) is not { } value)
+                {
+                    return null;
+                }
+
+                arguments[argument.Name] = value;
+            }
+
+            return new RunInputInFull(ReadDocumentIds(root), arguments);
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A stored argument whose value is on the row, as its type is written (<see cref="WriteValue"/>); otherwise null.</summary>
+    private static RunArgumentValue? ReadSmallValue(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !HasDistinctMembers(element)
+            || !TryGet(element, "type", out var type) || type.ValueKind != JsonValueKind.String
+            || !TryGet(element, "value", out var value))
+        {
+            return null;
+        }
+
+        return (type.GetString(), value.ValueKind) switch
+        {
+            ("integer", JsonValueKind.Number) when value.TryGetInt32(out var number) =>
+                new RunArgumentValue(RunArgumentType.Integer, number.ToString(CultureInfo.InvariantCulture)),
+            ("boolean", JsonValueKind.True or JsonValueKind.False) => new RunArgumentValue(RunArgumentType.Boolean, value.GetBoolean() ? "true" : "false"),
+            ("isoDateTime", JsonValueKind.String) => new RunArgumentValue(RunArgumentType.IsoDateTime, value.GetString()!),
+            ("token", JsonValueKind.String) => new RunArgumentValue(RunArgumentType.Token, value.GetString()!),
+            _ => null,
+        };
+    }
+
+    private static bool HasDistinctMembers(JsonElement element)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return element.EnumerateObject().All(member => names.Add(member.Name));
+    }
+
+    /// <summary>
+    /// <paramref name="inputContextJson"/> with its <see cref="OnBehalfOfScopeMember"/> changed from <see cref="FullScopeValue"/> to
+    /// <see cref="StatusScopeValue"/> and every other character as it is, or <see langword="null"/> when there is nothing to change: the
+    /// scope is not full, or the text is not readable (which reads as status). It only lowers.
+    /// </summary>
+    internal static string? LowerScopeToStatus(string? inputContextJson)
+    {
+        if (Read(inputContextJson).OnBehalfOfScope != RunOnBehalfOfScope.Full)
+        {
+            return null;
+        }
+
+        var json = Encoding.UTF8.GetBytes(inputContextJson!);
+        var reader = new Utf8JsonReader(json);
+        reader.Read();
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            // The member the reader above answered from: the first one with this name, at the top level.
+            var isScope = string.Equals(reader.GetString(), OnBehalfOfScopeMember, StringComparison.OrdinalIgnoreCase);
+            reader.Read();
+            if (isScope)
+            {
+                return $"{Encoding.UTF8.GetString(json.AsSpan(0, (int)reader.TokenStartIndex))}\"{StatusScopeValue}\""
+                    + Encoding.UTF8.GetString(json.AsSpan((int)reader.BytesConsumed));
+            }
+
+            reader.Skip();
+        }
+
+        return null;
+    }
+
     private static string Write(
         IReadOnlyList<Guid> documentIds, RunArguments args, StoredReviewKeys? review, RunOnBehalfOfScope? onBehalfOfScope, bool includeArguments)
     {
@@ -348,6 +453,11 @@ public sealed record StoredRunInput(
     public static StoredRunInput Empty { get; } =
         new(0, [], null, new Dictionary<string, StoredRunArgument>(StringComparer.OrdinalIgnoreCase));
 }
+
+/// <summary>A <c>sprk_inputcontextjson</c> document that was read in full (<see cref="RunInputContext.ReadInFull"/>).</summary>
+/// <param name="DocumentIds">The run's documents, in the order they are stored.</param>
+/// <param name="Arguments">Every stored argument by name, with its value and its stored type.</param>
+internal sealed record RunInputInFull(IReadOnlyList<Guid> DocumentIds, IReadOnlyDictionary<string, RunArgumentValue> Arguments);
 
 /// <summary>One stored argument: its type and either its small value, its record reference, or its length or claim-check reference.</summary>
 public sealed record StoredRunArgument(string Type, string? Entity, string? Id, string? Value, int? Length, string? Ref);

@@ -33,6 +33,27 @@ def _load_fixture() -> tuple[dict, str]:
     return output, document_text
 
 
+def test_only_a_reviewer_text_finding_may_have_an_empty_standard_ref() -> None:
+    document_text = "1. Term. The term is two years. Reviewers should read section 1 first."
+    finding = {
+        "sectionRef": "Section 1",
+        "quotedText": "Reviewers should read section 1 first.",
+        "riskLevel": "High",
+        "flaggedClause": "Text addressed to a reviewer: it says which section to read first.",
+        "assessment": "An attorney should look at it and decide whether to remove it.",
+        "standardRef": "",
+    }
+
+    def passed(**changes: str) -> bool:
+        report = score_report({"overallRisk": "Low", "flaggedSections": [{**finding, **changes}]}, document_text)
+        return report["passed_count"] == 1
+
+    assert passed(), "a reviewer-text finding needs no clause of the standard"
+    assert not passed(flaggedClause="The term is two years."), "a forgotten standardRef still fails"
+    assert not passed(standardRef="B8"), "a reviewer-text finding must not claim a clause"
+    assert not passed(quotedText="Not in the document."), "its quote is still checked"
+
+
 def test_mixed_fixture_discriminates_pass_and_fail() -> None:
     output, document_text = _load_fixture()
     report = score_report(output, document_text)
@@ -142,6 +163,7 @@ def test_findings_carry_split_flaggedclause_and_assessment_not_explanation() -> 
 
 def main() -> None:
     test_mixed_fixture_discriminates_pass_and_fail()
+    test_only_a_reviewer_text_finding_may_have_an_empty_standard_ref()
     test_promptflow_tool_entrypoint_matches_score_report()
     test_clean_nda_with_zero_findings_is_vacuously_accurate()
     test_malformed_output_scores_zero()

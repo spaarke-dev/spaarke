@@ -266,9 +266,9 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
-        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 7, Disposition.Routed,
+        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 5, Disposition.Routed,
             "AI review-log rows carry the message's suggestions — content of the communication (ContentOf); a refusal "
-            + "throws inside the best-effort enrichment step. The seventh is the \"Submit as request\" suggestion "
+            + "throws inside the best-effort enrichment step. The fifth is the \"Submit as request\" suggestion "
             + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),
@@ -333,6 +333,11 @@ public partial class RecordOwnerAssignmentCensusTests
             + "a close (job type RulesEvaluation, deterministic ids): a row of the application's own store, created before what it is about. An entry holds ids, "
             + "codes and states only and names no person. The tries hold ids, a code, the number of tries and one value of the close, and name no person. "
             + "Its shape: RunRowLines.",
+            WaiverKind.Permanent),
+        new CensusEntry("DurableRunStore.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-ai-platform-consolidation-r1 task 063h: OpenDocumentRunRowAsync, a workflow's run over documents (job type 7, harness key wf:{key}, fixed id): "
+            + "a row of the application's own store, created before the run it records. It is always owned by the Secure Record owner team; its documents and its "
+            + "starter are in its state column only. The ownership resolver is asked over every document first, and a refusal writes nothing. Its shape: RunRowLines.",
             WaiverKind.Permanent),
         new CensusEntry("RunRecorder.TaskChoice.cs", "sprk_processingjob", 1, Disposition.Seam,
             "spaarke-rules-engine-r1 task 408b-2: CreateTaskChoiceRowAsync, the Tasks a person left out when recording an Action (job type RulesEvaluation, "
@@ -896,6 +901,8 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
         new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenSecureTeamRowAsync", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 tasks 500b and 405as: the register entry of a docket candidate and the tries of finishing a close; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("DurableRunStore.cs", "OpenDocumentRunRowAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ai-platform-consolidation-r1 task 063h: a workflow's run over documents; the Secure Record owner team, asked in the method; none or several creates nothing."),
         new OwnerWriteEntry("RunRecorder.TaskChoice.cs", "CreateTaskChoiceRowAsync", 1, OwnerWriteKind.Seam,
             "spaarke-rules-engine-r1 task 408b-2: the owner the Action itself gets, resolved by the caller; throws without a team."),
         new OwnerWriteEntry("RunRecorder.CloseChoice.cs", "OpenCloseChoiceAsync", 1, OwnerWriteKind.Routed,
@@ -5003,6 +5010,7 @@ public partial class RecordOwnerAssignmentCensusTests
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
         ["RunRecorder.CloseChoice.cs"] = "record of a close with a list (task 408b-2): the engine's own row; the person who closed is in its document and in the Task's provenance",
         ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain. The tries of finishing a close (task 405as): written by a job; ids, a code, the number of tries and one value of the close, no person. Who closed is in the Task's provenance",
+        ["DurableRunStore.cs"] = "a workflow's run over documents (task 063h): the engine's own row. Who started it is in the run's state, which the runner reads, and not in a column of the row",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",

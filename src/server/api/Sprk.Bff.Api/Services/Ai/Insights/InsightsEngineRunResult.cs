@@ -43,6 +43,12 @@ public sealed record InsightsEngineRunResult(
     DeclineResponse? Decline)
 {
     /// <summary>
+    /// The sentence of the run that failed before it produced an artifact or a decline; null when no failure was reported.
+    /// It is the text of the run's <c>RunFailed</c> event, which the engine has already made safe to show.
+    /// </summary>
+    public string? FailureMessage { get; init; }
+
+    /// <summary>
     /// True when the run produced an artifact (sufficient-evidence path).
     /// Mutually exclusive with <see cref="HasDecline"/> in well-formed runs.
     /// </summary>
@@ -55,8 +61,8 @@ public sealed record InsightsEngineRunResult(
     public bool HasDecline => Decline is not null;
 
     /// <summary>
-    /// True when the run produced neither artifact nor decline. Indicates a malformed
-    /// playbook or engine error; <see cref="InsightsOrchestrator"/> logs a Warning and
+    /// True when the run produced neither artifact nor decline: the run failed
+    /// (<see cref="FailureMessage"/>), or the playbook is malformed; <see cref="InsightsOrchestrator"/> logs a Warning and
     /// emits a scaffold decline so the facade contract's "exactly one of artifact/decline"
     /// invariant is preserved for Zone B callers.
     /// </summary>

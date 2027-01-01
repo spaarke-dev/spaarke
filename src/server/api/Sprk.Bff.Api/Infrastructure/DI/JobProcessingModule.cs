@@ -91,6 +91,17 @@ public static class JobProcessingModule
         // cache through ITenantCache. Unconditional like its callers: IAgreementAi resolves to its Null peer when the AI gate is off.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeSubjectClassifier>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler>();
+
+        // spaarke-ai-platform-consolidation-r1 task 063h (FR-25): the workflow runner, on the same runner core. ADR-052 placement: queue → ADR-004
+        // IJobHandler in the BFF. Unconditional, like its own dependencies (NotificationRecipientAccess and IGenericEntityService are); the run
+        // records (PlaybookRunRecordStore, DurableRunRecorder) exist only with the analysis services and are optional. Every workflow is off until
+        // DurableRunner:Workflows:{key}:Enabled is true (ADR-032); no IDurableWorkflow is registered yet.
+        services.AddOptions<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunnerOptions>()
+            .Bind(configuration.GetSection(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunnerOptions.SectionName));
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableWorkflowRegistry>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunAccessCheck>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunJobHandler>();
         // Task 017: the approval's claim / approve / reject transitions and their one authorization chain (the claim route and the
         // approve-intake / reject-intake executors). Scoped: it uses the caller's request and the scoped ContactUserRepresentation.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();

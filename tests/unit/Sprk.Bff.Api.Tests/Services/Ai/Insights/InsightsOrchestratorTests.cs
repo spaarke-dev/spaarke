@@ -304,6 +304,25 @@ public class InsightsOrchestratorTests
     }
 
     [Fact]
+    public async Task AnswerQuestionAsync_RunFailed_SaysSoWithTheRunsOwnSentence()
+    {
+        _cacheMock.Setup(c => c.GetOrExecuteAsync(
+                It.IsAny<InsightsPlaybookExecutionRequest>(),
+                It.IsAny<Func<CancellationToken, IAsyncEnumerable<PlaybookStreamEvent>>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(InsightsEngineRunResult.Empty with { FailureMessage = "Node 'Collect' failed: The index is not available." });
+
+        var result = await CreateSut().AnswerQuestionAsync(MakeAgentRequest());
+
+        result.Artifact.Should().BeNull();
+        result.CacheHit.Should().BeFalse();
+        result.Decline!.Reason.Should().Be("run-failed");
+        result.Decline.Explanation.Should().Be(
+            "The question could not be answered because the playbook run failed. Node 'Collect' failed: The index is not available.");
+        result.Decline.ConfidenceInDecline.Should().Be(0.0);
+    }
+
+    [Fact]
     public async Task AnswerQuestionAsync_PropagatesCancellation()
     {
         using var cts = new CancellationTokenSource();

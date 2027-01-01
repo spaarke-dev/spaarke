@@ -83,8 +83,9 @@
  *       to write the 5 denormalized fields to form attributes so they save
  *       with the record on first save. Also populate
  *       `window.__sprk_regarding_pending__` for the SRFR-040 presave webresource fallback.
- *     * UPDATE mode (host record id): use `context.webAPI.updateRecord(...)`
- *       with the applyResolverFields payload (existing UPDATE-mode write path).
+ *     * A SAVED host (host record id): nothing is written (v1.6.15, #5080 —
+ *       opening a record's form changes nothing on the record). A saved record
+ *       is filed by a pick only.
  *   - Populate `selectedTarget` React state so the Row 2 hyperlink works immediately.
  *
  * All existing v1.3.x features preserved: refresh button, auto-refresh,
@@ -317,7 +318,7 @@ import type { ISecureFlagReader } from './handlers/bffWrites';
 // in index.ts and the manifest attributes on every release (SRFR-033).
 // ---------------------------------------------------------------------------
 
-const BUILD_DATE = '2026-10-05';
+const BUILD_DATE = '2027-01-01';
 
 /**
  * spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the warning shown when the BFF saved a re-file with some of the
@@ -743,6 +744,33 @@ function detectPrePopulatedParent(
 }
 
 /**
+ * v1.6.15 (#5080) — Whether the form that is open NOW is still the one the auto-detect started on.
+ *
+ * `Xrm.Page` is the form on screen, so after an await it can be another record's form. The late steps
+ * write only while that form still holds the detected parent, in the lookup and in `sprk_regardingrecordid`
+ * (which the first step filled). A record id alone is no reason to stop: a new record saved quickly still
+ * gets its record type and number.
+ */
+function isDetectedFormStillOpen(detected: { recordId: string; lookupAttribute: string }): boolean {
+  const xrm = getXrm('page') as unknown as HostXrm | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const page = xrm?.Page as any;
+  try {
+    const same = (id: unknown): boolean =>
+      typeof id === 'string' && cleanGuid(id).toLowerCase() === detected.recordId.toLowerCase();
+
+    if (!same(page?.getAttribute?.(detected.lookupAttribute)?.getValue?.()?.[0]?.id)) return false;
+
+    const recordIdAttr = page.getAttribute('sprk_regardingrecordid');
+    if (!recordIdAttr) return true;
+    const stored = recordIdAttr.getValue?.();
+    return stored ? same(stored) : !getHostRecordId();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * v1.4.0 (SRFR-045) — Xrm.Page setValue helpers for CREATE-mode auto-detect.
  *
  * When a child form is in CREATE mode (no host record id yet), the write
@@ -924,8 +952,12 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
   // On mount, detect if any bound `sprk_regarding{Entity}` lookup is
   // pre-populated (subgrid-driven "+ new" flow). First hit → resolve the
   // Record Type + record-number via shared primitives → write the 5
-  // denormalized fields. CREATE mode uses setValue on form attributes;
-  // UPDATE mode uses updateRecord (existing applyRegardingSelection path).
+  // denormalized fields with setValue on form attributes, so they ride the
+  // INSERT.
+  //
+  // A NEW host only (v1.6.15, #5080): opening a saved record's form changes
+  // nothing on the record, whatever its lookups and related-record fields hold.
+  // A saved record is filed by handlePickerSelect only.
   //
   // The effect runs once per mount (autoDetectFiredRef guard). Read-only
   // mode SKIPS auto-detect — the resolver fields shouldn't be mutated on
@@ -941,6 +973,10 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
       autoDetectFiredRef.current = true;
       return;
     }
+    if (getHostRecordId()) {
+      autoDetectFiredRef.current = true;
+      return;
+    }
 
     const detected = detectPrePopulatedParent(catalog);
     if (!detected) {
@@ -950,383 +986,349 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
     autoDetectFiredRef.current = true;
 
     const runAutoDetect = async (): Promise<void> => {
-      const hostRecordId = getHostRecordId();
-      const isCreateMode = !hostRecordId;
-
       console.log('[RegardingResolver auto-detect] fired', {
         hostEntity,
-        hostRecordId: hostRecordId ?? '(none — CREATE mode)',
         detected: {
           entityType: detected.entityType,
           recordId: detected.recordId,
           recordName: detected.recordName,
           lookupAttribute: detected.lookupAttribute,
         },
-        mode: isCreateMode ? 'CREATE' : 'UPDATE',
       });
 
       try {
-        if (isCreateMode) {
-          // ============================================================
-          // v1.4.6 (SRFR-057) — Two-phase CREATE-mode auto-detect writes
-          // ============================================================
-          //
-          // Root cause of v1.4.5 UAT bug: the previous implementation
-          // gated ALL setValue calls behind three sequential `await`
-          // calls (resolveRecordType, resolveRecordDisplayNameFieldName,
-          // retrieveMultipleRecords). If the user hit Save before all
-          // awaits resolved (or if any await threw), NONE of the fields
-          // fired. Screenshot from 2026-07-08 UAT confirmed: subgrid
-          // "+ New" created an Event where `_sprk_regardingproject_value`
-          // was populated (by Dataverse relationship mapping) but all 5
-          // resolver fields were NULL.
-          //
-          // Two-phase fix:
-          //
-          //   Phase 1 (immediate / synchronous): write the 3 always-known
-          //   fields — `sprk_regardingrecordid`, `sprk_regardingrecordname`
-          //   (using detected.recordName as the baseline; may be the
-          //   parent's Primary Name which for sprk_matter/sprk_project is
-          //   the number, but it's SOMETHING — better than blank), and
-          //   `sprk_regardingrecordurl` (buildRecordUrl is synchronous).
-          //   Populate `selectedTarget` React state + the SRFR-040
-          //   presave bridge. This runs BEFORE any await so a fast-save
-          //   still captures 3-of-5 fields with reasonable defaults.
-          //
-          //   Phase 2 (async catch-up): resolve `sprk_regardingrecordtype`
-          //   (as soon as resolveRecordType returns — writes as its own
-          //   micro-step), then in parallel resolve display-name AND
-          //   record-number. When those come back, RE-write recordname
-          //   if it differs (polish) and write recordnumber if resolved.
-          //   Also update the presave bridge with the polished values.
-          //
-          // Key invariant: users who save quickly get all 5 fields with
-          // reasonable defaults; the display-name refinement is a
-          // "polish" that happens if the user is still on the form.
-          // ============================================================
+        // ============================================================
+        // v1.4.6 (SRFR-057) — Two-phase CREATE-mode auto-detect writes
+        // ============================================================
+        //
+        // Root cause of v1.4.5 UAT bug: the previous implementation
+        // gated ALL setValue calls behind three sequential `await`
+        // calls (resolveRecordType, resolveRecordDisplayNameFieldName,
+        // retrieveMultipleRecords). If the user hit Save before all
+        // awaits resolved (or if any await threw), NONE of the fields
+        // fired. Screenshot from 2026-07-08 UAT confirmed: subgrid
+        // "+ New" created an Event where `_sprk_regardingproject_value`
+        // was populated (by Dataverse relationship mapping) but all 5
+        // resolver fields were NULL.
+        //
+        // Two-phase fix:
+        //
+        //   Phase 1 (immediate / synchronous): write the 3 always-known
+        //   fields — `sprk_regardingrecordid`, `sprk_regardingrecordname`
+        //   (using detected.recordName as the baseline; may be the
+        //   parent's Primary Name which for sprk_matter/sprk_project is
+        //   the number, but it's SOMETHING — better than blank), and
+        //   `sprk_regardingrecordurl` (buildRecordUrl is synchronous).
+        //   Populate `selectedTarget` React state + the SRFR-040
+        //   presave bridge. This runs BEFORE any await so a fast-save
+        //   still captures 3-of-5 fields with reasonable defaults.
+        //
+        //   Phase 2 (async catch-up): resolve `sprk_regardingrecordtype`
+        //   (as soon as resolveRecordType returns — writes as its own
+        //   micro-step), then in parallel resolve display-name AND
+        //   record-number. When those come back, RE-write recordname
+        //   if it differs (polish) and write recordnumber if resolved.
+        //   Also update the presave bridge with the polished values.
+        //
+        // Key invariant: users who save quickly get all 5 fields with
+        // reasonable defaults; the display-name refinement is a
+        // "polish" that happens if the user is still on the form.
+        // ============================================================
 
-          // --- Phase 1: immediate, synchronous writes ---
-          const recordUrl = buildRecordUrl(detected.entityType, detected.recordId);
+        // --- Phase 1: immediate, synchronous writes ---
+        const recordUrl = buildRecordUrl(detected.entityType, detected.recordId);
 
-          console.log('[RegardingResolver auto-detect] Phase 1 begin', {
-            field: 'sprk_regardingrecordid',
-            value: detected.recordId,
-          });
-          setFormTextValue('sprk_regardingrecordid', detected.recordId);
+        console.log('[RegardingResolver auto-detect] Phase 1 begin', {
+          field: 'sprk_regardingrecordid',
+          value: detected.recordId,
+        });
+        setFormTextValue('sprk_regardingrecordid', detected.recordId);
 
-          console.log('[RegardingResolver auto-detect] Phase 1', {
+        console.log('[RegardingResolver auto-detect] Phase 1', {
+          field: 'sprk_regardingrecordname',
+          value: detected.recordName,
+          note: 'baseline value — may be refined in Phase 2',
+        });
+        setFormTextValue('sprk_regardingrecordname', detected.recordName);
+
+        console.log('[RegardingResolver auto-detect] Phase 1', {
+          field: 'sprk_regardingrecordurl',
+          value: recordUrl,
+        });
+        setFormTextValue('sprk_regardingrecordurl', recordUrl);
+
+        // Populate selectedTarget so Row 2 hyperlink works immediately
+        // (even before Phase 2 completes).
+        setSelectedTarget({
+          entityType: detected.entityType,
+          recordId: detected.recordId,
+          recordName: detected.recordName,
+        });
+
+        // Populate SRFR-040 presave bridge with baseline values. Phase 2
+        // will re-write this global with polished values if resolution
+        // completes before the user saves.
+        (
+          window as unknown as {
+            __sprk_regarding_pending__?: Record<string, unknown>;
+          }
+        ).__sprk_regarding_pending__ = {
+          hostEntity,
+          entityType: detected.entityType,
+          entitySet: undefined,
+          lookupAttribute: detected.lookupAttribute,
+          recordId: detected.recordId,
+          recordName: detected.recordName,
+          recordUrl,
+          recordNumber: null,
+          // Baseline: no stamp derived yet. Phase 2d overwrites this. If the
+          // user saves before 2d resolves, the record is created WITHOUT an
+          // inherited-access stamp — an under-grant, never an over-grant, and
+          // the honest state given we do not yet know the ancestor.
+          ancestorStamps: [],
+          clearLookups: [],
+        };
+
+        console.log('[RegardingResolver auto-detect] Phase 1 complete', {
+          wrote: ['sprk_regardingrecordid', 'sprk_regardingrecordname', 'sprk_regardingrecordurl'],
+          selectedTarget: 'populated',
+          __sprk_regarding_pending__: 'populated with baseline values',
+        });
+
+        // --- Phase 2a: resolveRecordType + write recordtype lookup ---
+        // Run this on its own so it fires as soon as resolveRecordType
+        // returns — independent of display-name / record-number
+        // resolution latency.
+        try {
+          const recordType = await resolveRecordType(writeCtx.webApi, detected.entityType);
+          // #5080 — another form is open by now: nothing of this one is written there.
+          if (!isDetectedFormStillOpen(detected)) return;
+          if (recordType) {
+            console.log('[RegardingResolver auto-detect] Phase 2a', {
+              field: 'sprk_regardingrecordtype',
+              recordType,
+            });
+            setFormLookupValue('sprk_regardingrecordtype', 'sprk_recordtype_ref', recordType.id, recordType.name);
+            // Notify PCF class so the bound lookup output tracks
+            onRecordTypeChanged({
+              id: recordType.id,
+              name: recordType.name,
+              entityType: 'sprk_recordtype_ref',
+            });
+          } else {
+            console.warn(
+              '[RegardingResolver auto-detect] Phase 2a: resolveRecordType returned null — sprk_regardingrecordtype left blank (NFR-06 graceful-blank)'
+            );
+          }
+        } catch (rtErr) {
+          console.warn('[RegardingResolver auto-detect] Phase 2a: resolveRecordType failed:', rtErr);
+        }
+
+        // --- Phase 2b: async display-name resolution (polish) ---
+        // Fire in parallel with record-number resolution below. If this
+        // completes and yields a different value than detected.recordName,
+        // RE-write sprk_regardingrecordname AND update the bridge.
+        const displayNamePromise = (async (): Promise<string | null> => {
+          try {
+            const displayField = await resolveRecordDisplayNameFieldName(writeCtx.webApi, detected.entityType);
+            if (!displayField) return null;
+            const primaryIdAttr = `${detected.entityType}id`;
+            const query = `?$filter=${primaryIdAttr} eq ${detected.recordId}` + `&$select=${displayField}&$top=1`;
+            const result = await writeCtx.webApi.retrieveMultipleRecords(detected.entityType, query, 1);
+            const raw = result.entities?.[0]?.[displayField];
+            if (typeof raw === 'string' && raw.trim().length > 0) {
+              return raw.trim();
+            }
+            return null;
+          } catch (err) {
+            console.warn(
+              '[RegardingResolver auto-detect] Phase 2b: display-name resolution failed; keeping baseline (NFR-06 graceful-blank):',
+              err
+            );
+            return null;
+          }
+        })();
+
+        // --- Phase 2c: async record-number resolution (polish) ---
+        // If the target entity's catalog nominates a record-number field
+        // AND that field has a value, write it to
+        // `sprk_regardingrecordnumber` AND update the bridge so the
+        // presave webresource still writes it on save.
+        const recordNumberPromise = (async (): Promise<string | null> => {
+          try {
+            const numberField = await resolveRecordNumberFieldName(writeCtx.webApi, detected.entityType);
+            if (!numberField) return null;
+            const primaryIdAttr = `${detected.entityType}id`;
+            const query = `?$filter=${primaryIdAttr} eq ${detected.recordId}` + `&$select=${numberField}&$top=1`;
+            const result = await writeCtx.webApi.retrieveMultipleRecords(detected.entityType, query, 1);
+            const raw = result.entities?.[0]?.[numberField];
+            if (typeof raw === 'string' && raw.trim().length > 0) {
+              return raw.trim();
+            }
+            if (typeof raw === 'number') {
+              return String(raw);
+            }
+            return null;
+          } catch (err) {
+            console.warn(
+              '[RegardingResolver auto-detect] Phase 2c: record-number resolution failed; keeping baseline null (NFR-06 graceful-blank):',
+              err
+            );
+            return null;
+          }
+        })();
+
+        // --- Phase 2d: FR-26 core-ancestor derivation + stamp (task 051) ---
+        //
+        // The subgrid "+ New" path is a genuine SET transition: Dataverse's
+        // relationship mapping populated ONE `sprk_regarding{X}` lookup, but if
+        // X is a CHILD record (a Communication, a Document…) that lookup is a
+        // relationship, NOT an access edge. The child being created inherits
+        // nothing until X's ultimate CORE ancestor is denormalized onto it.
+        //
+        // Derivation is delegated to the shared service (ADR-024) — the same
+        // one-hop, fail-closed function the manual-pick path uses. Where a CORE
+        // parent was detected, it returns the parent itself, and the stamp is
+        // the very lookup Dataverse already set; staging it again is a no-op.
+        //
+        // Runs in parallel with 2b/2c: independent read, no ordering coupling.
+        const ancestorPromise = (async (): Promise<ICoreAncestorStamp[]> => {
+          try {
+            const derivation = await deriveCoreAncestorStamps(writeCtx.webApi, detected.entityType, detected.recordId);
+            if (derivation.status === 'error') {
+              // Fail-closed on the WRITE, not on the form: we must never block
+              // or crash the host save (FR-24). We simply refuse to invent a
+              // stamp we could not verify, and say so loudly — a silently
+              // unstamped child is invisible to everyone who should see it.
+              console.error(
+                '[RegardingResolver auto-detect] Phase 2d: FR-26 core-ancestor derivation FAILED for ' +
+                  `${detected.entityType}(${detected.recordId}). The record will be created WITHOUT an ` +
+                  "inherited-access stamp and will not be visible to the parent's principals. " +
+                  'Re-open the record and re-pick the regarding target to re-stamp it. ' +
+                  `Cause: ${derivation.error ?? 'unknown'}`
+              );
+              return [];
+            }
+            return derivation.stamps;
+          } catch (err) {
+            console.error('[RegardingResolver auto-detect] Phase 2d: core-ancestor derivation threw:', err);
+            return [];
+          }
+        })();
+
+        const [resolvedDisplayName, resolvedRecordNumber, ancestorStamps] = await Promise.all([
+          displayNamePromise,
+          recordNumberPromise,
+          ancestorPromise,
+        ]);
+
+        // ⚠️ SUPERSESSION GUARD — FR-26 access correctness (task 051 code-review C-1).
+        //
+        // Everything below writes the ACCESS BOUNDARY: it stages ancestor lookups straight onto the
+        // form and then republishes `__sprk_regarding_pending__` WHOLESALE with `clearLookups: []`.
+        // Both awaits above are network round-trips, and a user can pick a different target inside
+        // that window. `handlePickerSelect` will already have published its own bridge carrying the
+        // correct stamps AND clear-list; without this guard we clobber it and the INSERT lands under
+        // the AUTO-DETECTED ancestor instead of the chosen one — the old ancestor's principals gain
+        // access, the intended ones do not, and nothing surfaces an error.
+        //
+        // `autoDetectFiredRef` does NOT cover this: it guards re-entry of the effect, not supersession
+        // by a pick. `pickerSelectGenerationRef` is the file's established mechanism for exactly this
+        // (see handlePickerSelect, which checks it after each of its own awaits); it starts at 0 and
+        // increments on every pick, so any non-zero value means a pick has taken ownership.
+        if (pickerSelectGenerationRef.current !== 0) {
+          console.log(
+            '[RegardingResolver auto-detect] Phase 2 superseded by a user selection — abandoning the ' +
+              "auto-detected stamps rather than overwriting the picked target's bridge (FR-26)."
+          );
+          return;
+        }
+
+        // #5080 — the same check as after Phase 2a: the reads above took time as well.
+        if (!isDetectedFormStillOpen(detected)) return;
+
+        console.log('[RegardingResolver auto-detect] Phase 2 async catch-up complete', {
+          resolvedDisplayName: resolvedDisplayName ?? '(none — kept baseline)',
+          resolvedRecordNumber: resolvedRecordNumber ?? '(none — kept null)',
+          ancestorStamps: ancestorStamps.map(s => `${s.lookupAttribute}=${s.recordId}`),
+        });
+
+        // Stage each stamp onto the form so it rides the INSERT. A stamp whose
+        // column is not on the form cannot be staged — `setFormLookupValue`
+        // returns false — and that is an FR-26 inheritance hole worth an error,
+        // not a warn: the row saves fine and looks correct, but nobody who
+        // should inherit access to it can see it.
+        for (const stamp of ancestorStamps) {
+          // Label the lookup with the parent's name where the stamp IS the
+          // detected parent (a CORE target); a derived grandparent's name is
+          // not known here and the column is typically hidden anyway.
+          const label = stamp.entityType === detected.entityType ? (resolvedDisplayName ?? detected.recordName) : '';
+          const staged = setFormLookupValue(stamp.lookupAttribute, stamp.entityType, stamp.recordId, label);
+          if (!staged) {
+            console.error(
+              `[RegardingResolver auto-detect] FR-26: could not stage ancestor stamp "${stamp.lookupAttribute}" ` +
+                `(${stamp.entityType} ${stamp.recordId}) — the column is not an attribute on this form, so it ` +
+                'cannot ride the INSERT. Add the column to the form (it may be hidden). This child will NOT ' +
+                "inherit that ancestor's access."
+            );
+          }
+        }
+
+        // Refine recordname if resolved to a different value.
+        if (
+          typeof resolvedDisplayName === 'string' &&
+          resolvedDisplayName.length > 0 &&
+          resolvedDisplayName !== detected.recordName
+        ) {
+          console.log('[RegardingResolver auto-detect] Phase 2 re-write', {
             field: 'sprk_regardingrecordname',
-            value: detected.recordName,
-            note: 'baseline value — may be refined in Phase 2',
+            from: detected.recordName,
+            to: resolvedDisplayName,
+            note: 'display-name polish over baseline',
           });
-          setFormTextValue('sprk_regardingrecordname', detected.recordName);
-
-          console.log('[RegardingResolver auto-detect] Phase 1', {
-            field: 'sprk_regardingrecordurl',
-            value: recordUrl,
-          });
-          setFormTextValue('sprk_regardingrecordurl', recordUrl);
-
-          // Populate selectedTarget so Row 2 hyperlink works immediately
-          // (even before Phase 2 completes).
+          setFormTextValue('sprk_regardingrecordname', resolvedDisplayName);
+          // Also refine selectedTarget so Row 2 label reflects the polish.
           setSelectedTarget({
             entityType: detected.entityType,
             recordId: detected.recordId,
-            recordName: detected.recordName,
+            recordName: resolvedDisplayName,
           });
-
-          // Populate SRFR-040 presave bridge with baseline values. Phase 2
-          // will re-write this global with polished values if resolution
-          // completes before the user saves.
-          (
-            window as unknown as {
-              __sprk_regarding_pending__?: Record<string, unknown>;
-            }
-          ).__sprk_regarding_pending__ = {
-            hostEntity,
-            entityType: detected.entityType,
-            entitySet: undefined,
-            lookupAttribute: detected.lookupAttribute,
-            recordId: detected.recordId,
-            recordName: detected.recordName,
-            recordUrl,
-            recordNumber: null,
-            // Baseline: no stamp derived yet. Phase 2d overwrites this. If the
-            // user saves before 2d resolves, the record is created WITHOUT an
-            // inherited-access stamp — an under-grant, never an over-grant, and
-            // the honest state given we do not yet know the ancestor.
-            ancestorStamps: [],
-            clearLookups: [],
-          };
-
-          console.log('[RegardingResolver auto-detect] Phase 1 complete', {
-            wrote: ['sprk_regardingrecordid', 'sprk_regardingrecordname', 'sprk_regardingrecordurl'],
-            selectedTarget: 'populated',
-            __sprk_regarding_pending__: 'populated with baseline values',
-          });
-
-          // --- Phase 2a: resolveRecordType + write recordtype lookup ---
-          // Run this on its own so it fires as soon as resolveRecordType
-          // returns — independent of display-name / record-number
-          // resolution latency.
-          try {
-            const recordType = await resolveRecordType(writeCtx.webApi, detected.entityType);
-            if (recordType) {
-              console.log('[RegardingResolver auto-detect] Phase 2a', {
-                field: 'sprk_regardingrecordtype',
-                recordType,
-              });
-              setFormLookupValue('sprk_regardingrecordtype', 'sprk_recordtype_ref', recordType.id, recordType.name);
-              // Notify PCF class so the bound lookup output tracks
-              onRecordTypeChanged({
-                id: recordType.id,
-                name: recordType.name,
-                entityType: 'sprk_recordtype_ref',
-              });
-            } else {
-              console.warn(
-                '[RegardingResolver auto-detect] Phase 2a: resolveRecordType returned null — sprk_regardingrecordtype left blank (NFR-06 graceful-blank)'
-              );
-            }
-          } catch (rtErr) {
-            console.warn('[RegardingResolver auto-detect] Phase 2a: resolveRecordType failed:', rtErr);
-          }
-
-          // --- Phase 2b: async display-name resolution (polish) ---
-          // Fire in parallel with record-number resolution below. If this
-          // completes and yields a different value than detected.recordName,
-          // RE-write sprk_regardingrecordname AND update the bridge.
-          const displayNamePromise = (async (): Promise<string | null> => {
-            try {
-              const displayField = await resolveRecordDisplayNameFieldName(writeCtx.webApi, detected.entityType);
-              if (!displayField) return null;
-              const primaryIdAttr = `${detected.entityType}id`;
-              const query = `?$filter=${primaryIdAttr} eq ${detected.recordId}` + `&$select=${displayField}&$top=1`;
-              const result = await writeCtx.webApi.retrieveMultipleRecords(detected.entityType, query, 1);
-              const raw = result.entities?.[0]?.[displayField];
-              if (typeof raw === 'string' && raw.trim().length > 0) {
-                return raw.trim();
-              }
-              return null;
-            } catch (err) {
-              console.warn(
-                '[RegardingResolver auto-detect] Phase 2b: display-name resolution failed; keeping baseline (NFR-06 graceful-blank):',
-                err
-              );
-              return null;
-            }
-          })();
-
-          // --- Phase 2c: async record-number resolution (polish) ---
-          // If the target entity's catalog nominates a record-number field
-          // AND that field has a value, write it to
-          // `sprk_regardingrecordnumber` AND update the bridge so the
-          // presave webresource still writes it on save.
-          const recordNumberPromise = (async (): Promise<string | null> => {
-            try {
-              const numberField = await resolveRecordNumberFieldName(writeCtx.webApi, detected.entityType);
-              if (!numberField) return null;
-              const primaryIdAttr = `${detected.entityType}id`;
-              const query = `?$filter=${primaryIdAttr} eq ${detected.recordId}` + `&$select=${numberField}&$top=1`;
-              const result = await writeCtx.webApi.retrieveMultipleRecords(detected.entityType, query, 1);
-              const raw = result.entities?.[0]?.[numberField];
-              if (typeof raw === 'string' && raw.trim().length > 0) {
-                return raw.trim();
-              }
-              if (typeof raw === 'number') {
-                return String(raw);
-              }
-              return null;
-            } catch (err) {
-              console.warn(
-                '[RegardingResolver auto-detect] Phase 2c: record-number resolution failed; keeping baseline null (NFR-06 graceful-blank):',
-                err
-              );
-              return null;
-            }
-          })();
-
-          // --- Phase 2d: FR-26 core-ancestor derivation + stamp (task 051) ---
-          //
-          // The subgrid "+ New" path is a genuine SET transition: Dataverse's
-          // relationship mapping populated ONE `sprk_regarding{X}` lookup, but if
-          // X is a CHILD record (a Communication, a Document…) that lookup is a
-          // relationship, NOT an access edge. The child being created inherits
-          // nothing until X's ultimate CORE ancestor is denormalized onto it.
-          //
-          // Derivation is delegated to the shared service (ADR-024) — the same
-          // one-hop, fail-closed function the manual-pick path uses. Where a CORE
-          // parent was detected, it returns the parent itself, and the stamp is
-          // the very lookup Dataverse already set; staging it again is a no-op.
-          //
-          // Runs in parallel with 2b/2c: independent read, no ordering coupling.
-          const ancestorPromise = (async (): Promise<ICoreAncestorStamp[]> => {
-            try {
-              const derivation = await deriveCoreAncestorStamps(
-                writeCtx.webApi,
-                detected.entityType,
-                detected.recordId
-              );
-              if (derivation.status === 'error') {
-                // Fail-closed on the WRITE, not on the form: we must never block
-                // or crash the host save (FR-24). We simply refuse to invent a
-                // stamp we could not verify, and say so loudly — a silently
-                // unstamped child is invisible to everyone who should see it.
-                console.error(
-                  '[RegardingResolver auto-detect] Phase 2d: FR-26 core-ancestor derivation FAILED for ' +
-                    `${detected.entityType}(${detected.recordId}). The record will be created WITHOUT an ` +
-                    "inherited-access stamp and will not be visible to the parent's principals. " +
-                    'Re-open the record and re-pick the regarding target to re-stamp it. ' +
-                    `Cause: ${derivation.error ?? 'unknown'}`
-                );
-                return [];
-              }
-              return derivation.stamps;
-            } catch (err) {
-              console.error('[RegardingResolver auto-detect] Phase 2d: core-ancestor derivation threw:', err);
-              return [];
-            }
-          })();
-
-          const [resolvedDisplayName, resolvedRecordNumber, ancestorStamps] = await Promise.all([
-            displayNamePromise,
-            recordNumberPromise,
-            ancestorPromise,
-          ]);
-
-          // ⚠️ SUPERSESSION GUARD — FR-26 access correctness (task 051 code-review C-1).
-          //
-          // Everything below writes the ACCESS BOUNDARY: it stages ancestor lookups straight onto the
-          // form and then republishes `__sprk_regarding_pending__` WHOLESALE with `clearLookups: []`.
-          // Both awaits above are network round-trips, and a user can pick a different target inside
-          // that window. `handlePickerSelect` will already have published its own bridge carrying the
-          // correct stamps AND clear-list; without this guard we clobber it and the INSERT lands under
-          // the AUTO-DETECTED ancestor instead of the chosen one — the old ancestor's principals gain
-          // access, the intended ones do not, and nothing surfaces an error.
-          //
-          // `autoDetectFiredRef` does NOT cover this: it guards re-entry of the effect, not supersession
-          // by a pick. `pickerSelectGenerationRef` is the file's established mechanism for exactly this
-          // (see handlePickerSelect, which checks it after each of its own awaits); it starts at 0 and
-          // increments on every pick, so any non-zero value means a pick has taken ownership.
-          if (pickerSelectGenerationRef.current !== 0) {
-            console.log(
-              '[RegardingResolver auto-detect] Phase 2 superseded by a user selection — abandoning the ' +
-                "auto-detected stamps rather than overwriting the picked target's bridge (FR-26)."
-            );
-            return;
-          }
-
-          console.log('[RegardingResolver auto-detect] Phase 2 async catch-up complete', {
-            resolvedDisplayName: resolvedDisplayName ?? '(none — kept baseline)',
-            resolvedRecordNumber: resolvedRecordNumber ?? '(none — kept null)',
-            ancestorStamps: ancestorStamps.map(s => `${s.lookupAttribute}=${s.recordId}`),
-          });
-
-          // Stage each stamp onto the form so it rides the INSERT. A stamp whose
-          // column is not on the form cannot be staged — `setFormLookupValue`
-          // returns false — and that is an FR-26 inheritance hole worth an error,
-          // not a warn: the row saves fine and looks correct, but nobody who
-          // should inherit access to it can see it.
-          for (const stamp of ancestorStamps) {
-            // Label the lookup with the parent's name where the stamp IS the
-            // detected parent (a CORE target); a derived grandparent's name is
-            // not known here and the column is typically hidden anyway.
-            const label = stamp.entityType === detected.entityType ? (resolvedDisplayName ?? detected.recordName) : '';
-            const staged = setFormLookupValue(stamp.lookupAttribute, stamp.entityType, stamp.recordId, label);
-            if (!staged) {
-              console.error(
-                `[RegardingResolver auto-detect] FR-26: could not stage ancestor stamp "${stamp.lookupAttribute}" ` +
-                  `(${stamp.entityType} ${stamp.recordId}) — the column is not an attribute on this form, so it ` +
-                  'cannot ride the INSERT. Add the column to the form (it may be hidden). This child will NOT ' +
-                  "inherit that ancestor's access."
-              );
-            }
-          }
-
-          // Refine recordname if resolved to a different value.
-          if (
-            typeof resolvedDisplayName === 'string' &&
-            resolvedDisplayName.length > 0 &&
-            resolvedDisplayName !== detected.recordName
-          ) {
-            console.log('[RegardingResolver auto-detect] Phase 2 re-write', {
-              field: 'sprk_regardingrecordname',
-              from: detected.recordName,
-              to: resolvedDisplayName,
-              note: 'display-name polish over baseline',
-            });
-            setFormTextValue('sprk_regardingrecordname', resolvedDisplayName);
-            // Also refine selectedTarget so Row 2 label reflects the polish.
-            setSelectedTarget({
-              entityType: detected.entityType,
-              recordId: detected.recordId,
-              recordName: resolvedDisplayName,
-            });
-          }
-
-          // Write record-number if resolved.
-          if (typeof resolvedRecordNumber === 'string' && resolvedRecordNumber.length > 0) {
-            console.log('[RegardingResolver auto-detect] Phase 2 write', {
-              field: 'sprk_regardingrecordnumber',
-              value: resolvedRecordNumber,
-            });
-            setFormTextValue('sprk_regardingrecordnumber', resolvedRecordNumber);
-          }
-
-          // Refresh the presave bridge with the polished values (in case
-          // the user is still on the form). Idempotent — safe to overwrite.
-          (
-            window as unknown as {
-              __sprk_regarding_pending__?: Record<string, unknown>;
-            }
-          ).__sprk_regarding_pending__ = {
-            hostEntity,
-            entityType: detected.entityType,
-            entitySet: undefined,
-            lookupAttribute: detected.lookupAttribute,
-            recordId: detected.recordId,
-            recordName: resolvedDisplayName ?? detected.recordName,
-            recordUrl,
-            recordNumber: resolvedRecordNumber,
-            // FR-26: republish the stamps on the bridge so the presave handler
-            // re-stages them at OnSave — belt-and-braces with the setValue calls
-            // above, which a later form re-render could in principle discard.
-            // A fresh CREATE form has nothing to clear.
-            ancestorStamps,
-            clearLookups: [],
-          };
-        } else {
-          // UPDATE mode: host record exists — use applyRegardingSelection
-          // which internally calls webApi.updateRecord with the full payload.
-          const selection: IRegardingSelection = {
-            entityType: detected.entityType,
-            recordId: detected.recordId,
-            recordName: detected.recordName,
-          };
-          const result = await applyRegardingSelection(writeCtx, selection);
-          if (!result.success) {
-            console.warn('[RegardingResolver] Auto-detect UPDATE-mode applyRegardingSelection failed:', result.error);
-            return;
-          }
-          // Task 158 fix round 3 (item 4): saved; some of the email's documents are still being filed.
-          if (result.documentsStillFiling) setWarning(STILL_FILING_WARNING);
-
-          setSelectedTarget(selection);
-
-          // Notify PCF class so the bound lookup output tracks.
-          try {
-            const recordType = await resolveRecordType(writeCtx.webApi, detected.entityType);
-            if (recordType) {
-              onRecordTypeChanged({
-                id: recordType.id,
-                name: recordType.name,
-                entityType: 'sprk_recordtype_ref',
-              });
-            }
-          } catch (rtErr) {
-            console.warn('[RegardingResolver] Auto-detect resolveRecordType for output notify failed:', rtErr);
-          }
         }
+
+        // Write record-number if resolved.
+        if (typeof resolvedRecordNumber === 'string' && resolvedRecordNumber.length > 0) {
+          console.log('[RegardingResolver auto-detect] Phase 2 write', {
+            field: 'sprk_regardingrecordnumber',
+            value: resolvedRecordNumber,
+          });
+          setFormTextValue('sprk_regardingrecordnumber', resolvedRecordNumber);
+        }
+
+        // The bridge is for a record's first save only. Once the record is saved, nothing is left for it to carry.
+        if (getHostRecordId()) return;
+
+        // Refresh the presave bridge with the polished values (in case
+        // the user is still on the form). Idempotent — safe to overwrite.
+        (
+          window as unknown as {
+            __sprk_regarding_pending__?: Record<string, unknown>;
+          }
+        ).__sprk_regarding_pending__ = {
+          hostEntity,
+          entityType: detected.entityType,
+          entitySet: undefined,
+          lookupAttribute: detected.lookupAttribute,
+          recordId: detected.recordId,
+          recordName: resolvedDisplayName ?? detected.recordName,
+          recordUrl,
+          recordNumber: resolvedRecordNumber,
+          // FR-26: republish the stamps on the bridge so the presave handler
+          // re-stages them at OnSave — belt-and-braces with the setValue calls
+          // above, which a later form re-render could in principle discard.
+          // A fresh CREATE form has nothing to clear.
+          ancestorStamps,
+          clearLookups: [],
+        };
       } catch (err) {
         // Defensive: never crash the host form.
         console.warn('[RegardingResolver] Auto-detect from subgrid failed:', err);
