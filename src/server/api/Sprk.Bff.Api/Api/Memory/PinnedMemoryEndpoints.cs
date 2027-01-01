@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Memory;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Memory;
@@ -159,6 +160,7 @@ public static class PinnedMemoryEndpoints
 
     internal const string TextRefusedCode = "memory.text-not-saved";
     internal const string TextNotCheckedCode = "memory.text-not-saved-now";
+    internal const string TextTooLongToCheckCode = "memory.text-too-long-to-check";
     internal const string ConversationEmptyCode = "memory.conversation-empty";
     internal const string ConversationNotStoredYetCode = "memory.conversation-not-stored-yet";
     internal const string ConversationEmptyDetail = "No messages of this conversation are stored that can be saved, so nothing was saved.";
@@ -871,15 +873,19 @@ public static class PinnedMemoryEndpoints
         SavedTextCheck textCheck, string title, string content, HttpContext httpContext, ILogger logger, CancellationToken ct)
     {
         var use = await textCheck.CheckAsync(title, content, ct);
-        if (use == SavedTextUse.Allowed)
+        if (use == SentTextUse.Allowed)
         {
             return null;
         }
 
         logger.LogInformation("[PINNED-MEMORY] text not stored outcome={Outcome}. CorrelationId={CorrelationId}", use, httpContext.TraceIdentifier);
-        return use == SavedTextUse.Refused
-            ? NotSaved(httpContext, StatusCodes.Status422UnprocessableEntity, TextRefusedCode, SavedTextCheck.RefusedDetail)
-            : NotSaved(httpContext, StatusCodes.Status503ServiceUnavailable, TextNotCheckedCode, SavedTextCheck.NoAnswerDetail);
+        var (status, code) = use switch
+        {
+            SentTextUse.Refused => (StatusCodes.Status422UnprocessableEntity, TextRefusedCode),
+            SentTextUse.NotInFull => (StatusCodes.Status422UnprocessableEntity, TextTooLongToCheckCode),
+            _ => (StatusCodes.Status503ServiceUnavailable, TextNotCheckedCode),
+        };
+        return NotSaved(httpContext, status, code, SavedTextCheck.DetailOf(use));
     }
 
     private static IResult NotSaved(HttpContext httpContext, int status, string code, string detail) =>

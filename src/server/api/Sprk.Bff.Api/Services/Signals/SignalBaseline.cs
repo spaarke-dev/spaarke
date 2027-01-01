@@ -27,7 +27,7 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// episode decides between them and a pass.</para>
 /// <para><b>Codes.</b> A trigger policy does not say which column of a reference table its codes are, so a policy with a rule that tests a
 /// code on a lookup column is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
-/// <para><b>No registration.</b> Nothing calls it yet; the first caller (task 045) registers it.</para>
+/// <para><b>Registration.</b> <c>MonitoringModule</c>, for its first caller, the Don't Monitor route.</para>
 /// <para>§11: <i>Existing</i> - <see cref="SignalReevaluationJob"/> evaluates every policy, but with no batch or record of its own and it raises.
 /// <i>Extension</i> - a scheduled job may not depend on the lease (Enforced by: <c>WorkloadPlacementGuardTests</c>), and which hits are live is a
 /// question of the import, not of the rules. <i>Cost of doing nothing</i> - a release or a cleared flag floods the worklists.</para>
@@ -36,6 +36,9 @@ public sealed class SignalBaseline
 {
     /// <summary>The batch does not exist.</summary>
     public const string BatchNotFound = "batch_not_found";
+
+    /// <summary>The read did not return the record.</summary>
+    public const string RecordNotReturned = "record_not_returned";
 
     /// <summary>The batch is not in Baselining.</summary>
     public const string BatchNotBaselining = "batch_not_baselining";
@@ -138,8 +141,8 @@ public sealed class SignalBaseline
 
     /// <summary>
     /// Baselines what would raise once the Don't Monitor flag of one record is cleared: the policies are evaluated as if that one record were
-    /// not flagged, for the subjects that depend on it only. A record that is not flagged is left alone. The flag stays as it is: the caller
-    /// clears it afterwards.
+    /// not flagged, for the subjects that depend on it only. A record that is not flagged is left alone, and one that the read does not
+    /// return is Failed (<see cref="RecordNotReturned"/>). The flag stays as it is: the caller clears it afterwards.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="table"/> has no Don't Monitor flag, or <paramref name="id"/> is empty.</exception>
     /// <exception cref="SignalEvaluationRefusedException">The run's reads are not proven; nothing was written.</exception>
@@ -152,17 +155,24 @@ public sealed class SignalBaseline
         {
             var record = (Table: table, Id: id);
             var run = await _evaluator.BeginRunAsync(token, despiteFlag: record).ConfigureAwait(false);
+            var judged = await _evaluator.JudgeAsync(run, table, [id], dueColumn: null, token).ConfigureAwait(false);
+            if (judged.Count == 0)
+            {
+                _logger.LogWarning("Baseline pass of {Table} {RecordId}: the read did not return the record; nothing was evaluated.", table, id);
+                return new SignalBaselineResult(SignalBaselineOutcome.Failed, RecordNotReturned);
+            }
+
             // Its conditions count already, so its new ones are real work and not a starting point.
-            var leftOut = await _evaluator.LeftOutAsync(run, table, [id], dueColumn: null, token).ConfigureAwait(false);
-            if (!leftOut.Any(row => row.Verdict == SignalGuardVerdict.Flagged))
+            if (!judged.Any(row => row.Verdict == SignalGuardVerdict.Flagged))
             {
                 return new SignalBaselineResult(SignalBaselineOutcome.Completed);
             }
 
             var result = await PassAsync(run, new RecordScope(_evaluator, hold, record, Today()), cursor: null, int.MaxValue, token).ConfigureAwait(false);
             _logger.LogInformation(
-                "Baseline pass of {Table} {RecordId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} willRaise={WillRaise} refused={Refused}.",
-                table, id, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused);
+                "Baseline pass of {Table} {RecordId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} standsBaselined={StandsBaselined} " +
+                "willRaise={WillRaise} refused={Refused}.",
+                table, id, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.StandsBaselined, result.WillRaise, result.Refused);
             return result;
         }, ct);
     }
@@ -234,7 +244,12 @@ public sealed class SignalBaseline
                         passedOver.Add(policy.Code);
                         break;
                     case PolicyBaselineState.Done:
-                        total = total with { WillRaise = total.WillRaise + part.WillRaise, Refused = total.Refused + part.Refused };
+                        total = total with
+                        {
+                            WillRaise = total.WillRaise + part.WillRaise,
+                            Refused = total.Refused + part.Refused,
+                            StandsBaselined = total.StandsBaselined + part.BaselinedSubjects.Count,
+                        };
                         pastDue.AddRange(scope.PastDue.Where(row => part.BaselinedSubjects.Contains(row.Id))
                             .Select(row => new SignalBaselineItem(policy.Code, row.Table, row.Id)));
                         break;
@@ -342,7 +357,8 @@ public sealed class SignalBaseline
         protected abstract bool OpenFutureDoItemsAreLive(string table);
     }
 
-    /// <summary>One flagged record: it is not live, wherever it counts.</summary>
+    /// <summary>One flagged record: it is not live, wherever it counts. It reads no column of a live rule, so it needs no proof that one can be
+    /// read.</summary>
     private sealed class RecordScope(SignalEvaluator evaluator, ScheduledJobLeaseHold hold, (string Table, Guid Id) record, DateTime today) : Scope(hold, today)
     {
         public override async Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct) =>
@@ -478,6 +494,11 @@ public sealed record SignalBaselineResult(SignalBaselineOutcome Outcome, string?
 {
     /// <summary>The Signals written as Baselined.</summary>
     public int Baselined { get; init; }
+
+    /// <summary>The hits that are not live and whose latest Signal stands as Baselined at the end of the call: those in <see cref="Baselined"/> and
+    /// those of an earlier call, also one for a batch. A hit with evidence dated after the pass can be in this number and in
+    /// <see cref="WillRaise"/>.</summary>
+    public int StandsBaselined { get; init; }
 
     /// <summary>At most how many of the hits raise a Signal once the rows count: the live ones, also while a mute or a quiet window holds them back
     /// or when their core record is refused, and those that are not live but whose evidence is dated after the pass, or whose open Signal is of

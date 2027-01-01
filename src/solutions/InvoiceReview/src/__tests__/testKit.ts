@@ -417,7 +417,7 @@ export function mockDecisionApi(initial: ApprovalState = approval()): MockDecisi
       })
     ),
     addAdjustment: jest.fn(async () =>
-      ok({ adjustment: { lineId: lineId(90), adjustmentId: 'a1', method: 'percent', value: 5, amount: -250, reason: 'Courtesy', ruleId: null, reviewedOn: '2026-11-03T10:00:00Z' }, removedLineId: null, totals: null, alreadyApplied: false })
+      ok({ adjustment: { lineId: lineId(90), adjustmentId: 'a1', method: 'percent', value: 5, amount: 250, reason: 'Courtesy', ruleId: null, reviewedOn: '2026-11-03T10:00:00Z' }, removedLineId: null, totals: null, alreadyApplied: false })
     ),
     removeAdjustment: jest.fn(async (_i: string, id: string) => ok({ adjustment: null, removedLineId: id, totals: null, alreadyApplied: false })),
     getBlocked: jest.fn(async () => ok(blockedSubmission())),

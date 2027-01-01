@@ -413,6 +413,51 @@ public class InsightsPlaybookExecutionCacheTests
     }
 
 
+    [Theory]
+    [InlineData("Node 'Collect' failed: The index is not available.", "Node 'Collect' failed: The index is not available.")]
+    [InlineData("", PlaybookStreamEvent.RunFailedMessage)]
+    public async Task GetOrExecuteAsync_RunFailed_ReturnsItsSentenceAndDoesNotCache(string error, string expected)
+    {
+        var request = new InsightsPlaybookExecutionRequest(PlaybookA, Subject, null, ScopeHashAlice, TenantId);
+
+        var result = await CreateSut().GetOrExecuteAsync(request, ct => ThenRunFailed(EngineStreamWithoutArtifact(ct), error));
+
+        result.IsEmpty.Should().BeTrue();
+        result.FailureMessage.Should().Be(expected);
+        _cacheMock.Verify(
+            c => c.SetAsync<InsightArtifact>(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+                It.IsAny<InsightArtifact>(), It.IsAny<TimeSpan?>(),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task GetOrExecuteAsync_RunFailedAfterItsAnswer_KeepsTheAnswer()
+    {
+        var request = new InsightsPlaybookExecutionRequest(PlaybookA, Subject, null, ScopeHashAlice, TenantId);
+
+        var result = await CreateSut().GetOrExecuteAsync(
+            request, ct => ThenRunFailed(EngineStreamWith(MakeInferenceArtifact(), ct), "Node 'Notify' failed: x"));
+
+        result.HasArtifact.Should().BeTrue();
+        result.FailureMessage.Should().BeNull();
+    }
+
+    private static async IAsyncEnumerable<PlaybookStreamEvent> ThenRunFailed(
+        IAsyncEnumerable<PlaybookStreamEvent> events, string error)
+    {
+        await foreach (var playbookEvent in events)
+        {
+            if (playbookEvent.Type != PlaybookEventType.RunCompleted)
+            {
+                yield return playbookEvent;
+            }
+        }
+
+        yield return PlaybookStreamEvent.RunFailed(Guid.NewGuid(), PlaybookA, error);
+    }
+
     [Fact]
     public async Task EvictAsync_RemovesUnderComposedKey()
     {

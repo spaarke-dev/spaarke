@@ -420,6 +420,22 @@ export class DispatchFailedError extends Error {
   }
 }
 
+/** The code of a dispatch or a confirmation that can be sent again shortly (`SessionDispatchOrchestrator.cs`). */
+export const DISPATCH_TRY_AGAIN_CODE = 'dispatch.text-not-checked';
+
+/** What the person reads when the server did not run a capability on the texts of the request (`SessionDispatchOrchestrator.cs`). */
+const TEXT_FAILURE_BY_CODE: ReadonlyMap<string, string> = new Map([
+  ['dispatch.text-refused', 'This text cannot be used.'],
+  ['dispatch.text-not-checked-in-full', 'This text is too long to be checked in full. Use a shorter part of it.'],
+  [DISPATCH_TRY_AGAIN_CODE, 'This text could not be checked right now. Try again shortly.'],
+]);
+
+/** The sentence for a dispatch that was not run because of the texts it was given; `undefined` for every other error. */
+export function dispatchTextFailure(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' ? TEXT_FAILURE_BY_CODE.get(code) : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Implementation
 // ---------------------------------------------------------------------------

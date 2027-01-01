@@ -29,9 +29,8 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// </para>
 /// <para>
 /// <b>Trust boundary (NFR-06 / ADR-015).</b> This facade PRODUCES candidate tasks only — it NEVER creates
-/// or proposes a Dataverse record itself. The verify-cited-text check, the deadline-bearing → human-confirm
-/// gate, and the actual create (via <see cref="IActionSeam.CreateTaskAsync"/>) or PENDING store are the
-/// CALLER's responsibility (task 040's enrichment step) — the model is instructed to cite verbatim and to
+/// or proposes a Dataverse record itself. The verify-cited-text check and the PENDING store are the
+/// CALLER's responsibility (task 040's enrichment step); the task is created when a person confirms it — the model is instructed to cite verbatim and to
 /// report a due date only when one is concretely stated, but code is the enforcement.
 /// </para>
 /// <para>
@@ -78,7 +77,7 @@ public sealed record CommunicationCreateTaskRequest
 }
 
 /// <summary>A single RAW candidate follow-up task/event from the CREATE-TASK-FROM-EMAIL Action's structured
-/// output — BEFORE the caller's verify-cited-text check and the deadline-bearing → confirm gate.</summary>
+/// output — BEFORE the caller's verify-cited-text check and a person's confirm.</summary>
 public sealed record TaskCandidate(
     string Subject,
     string Description,

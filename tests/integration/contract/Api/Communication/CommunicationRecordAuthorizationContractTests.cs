@@ -692,6 +692,42 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.Entities.Verify(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_event"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    /// <summary>A task found in an attachment is confirmed against the attachment's text, read as the person confirming sees it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProposalCreateTaskApply_QuoteOnlyInAnAttachment_IsConfirmedOnlyWhenTheCallerCanReadIt(bool documentVisible)
+    {
+        var reviewLogId = Guid.NewGuid();
+        var communication = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        var document = Guid.NewGuid();
+        ProposalRow(reviewLogId, communication, matter, createTask: true, targetField: "__attach_action__:abcd1234",
+            suggestion: """{"subject":"Countersign","citation":{"source":"attachment","quotedText":"countersign by Friday"}}""");
+        VisibleCommunication(communication);
+        AppOnlyCommunication(communication, subject: "Please see the attached notice");
+        GrantTaskRights(matter);
+        OpenProposal(reviewLogId);
+        _host.Query.Visible("sprk_communicationattachments", communication,
+            $$"""{"sprk_communicationattachmentid":"{{Guid.NewGuid()}}","_sprk_document_value":"{{document}}","sprk_name":"notice.txt"}""");
+        if (documentVisible)
+        {
+            _host.Query.Visible("sprk_documents", document,
+                $$"""{"sprk_documentid":"{{document}}","sprk_graphdriveid":"b!drive-161","sprk_graphitemid":"item-notice","sprk_filename":"notice.txt"}""");
+        }
+
+        _host.DownloadContent = System.Text.Encoding.UTF8.GetBytes("NOTICE. Please countersign by Friday.");
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, $"/api/communications/proposals/{reviewLogId}/create-task/apply", new { }));
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(documentVisible ? HttpStatusCode.OK : HttpStatusCode.UnprocessableEntity, body);
+        if (!documentVisible)
+            body.Should().Contain("https://spaarke.com/errors/ATTACHMENT_UNREADABLE", "the Tasks tab reads this type");
+        _host.Entities.Verify(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_event"), It.IsAny<CancellationToken>()),
+            documentVisible ? Times.Once() : Times.Never());
+    }
+
     // =============================================================================================
     // POST /{communicationId}/tasks/{taskId}/undo — communication visibility
     // =============================================================================================
@@ -2863,14 +2899,15 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     };
 
     private void ProposalRow(
-        Guid reviewLogId, Guid communication, Guid matter, bool createTask, int action = ReviewActionProposed, string? suggestion = null)
+        Guid reviewLogId, Guid communication, Guid matter, bool createTask, int action = ReviewActionProposed, string? suggestion = null,
+        string? targetField = null)
     {
         var row = new DataverseEntity("sprk_emailreviewlog", reviewLogId)
         {
             ["sprk_communication"] = new EntityReference("sprk_communication", communication),
             ["sprk_targetentity"] = "sprk_matter",
             ["sprk_targetrecordid"] = matter.ToString(),
-            ["sprk_targetfield"] = createTask ? "__create_task__:reply-brief" : "sprk_description",
+            ["sprk_targetfield"] = targetField ?? (createTask ? "__create_task__:reply-brief" : "sprk_description"),
             ["sprk_action"] = new OptionSetValue(action),
             ["sprk_aisuggestion"] = suggestion ?? (createTask
                 ? """{"subject":"File the reply brief","citation":{"quotedText":"reply brief"}}"""

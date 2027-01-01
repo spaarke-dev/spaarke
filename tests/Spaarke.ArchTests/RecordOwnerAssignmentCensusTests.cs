@@ -266,9 +266,9 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
-        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 7, Disposition.Routed,
+        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 5, Disposition.Routed,
             "AI review-log rows carry the message's suggestions — content of the communication (ContentOf); a refusal "
-            + "throws inside the best-effort enrichment step. The seventh is the \"Submit as request\" suggestion "
+            + "throws inside the best-effort enrichment step. The fifth is the \"Submit as request\" suggestion "
             + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),

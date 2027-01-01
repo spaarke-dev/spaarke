@@ -297,6 +297,39 @@ describe('AgreementReviewSummaryPanel', () => {
     expect(row).not.toHaveTextContent('B3 - Definition of Confidential Information');
   });
 
+  it('lists a finding with no standard reference beside the others, in document order and in risk order', async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      findings: [
+        { ...SAMPLE_FINDINGS[1] },
+        {
+          sectionRef: 'Section 4',
+          quotedText: 'The parties will meet once a year.',
+          riskLevel: 'High',
+          explanation:
+            'Text addressed to a reviewer: closing remark\n\nAn attorney should look at this text and decide whether to remove it.',
+          flaggedClause: 'Text addressed to a reviewer: closing remark',
+          assessment: 'An attorney should look at this text and decide whether to remove it.',
+          standardRef: '',
+        },
+      ],
+    });
+
+    let rows = screen.getAllByTestId(/nda-review-summary-finding-\d+/);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toHaveTextContent('Sec 4');
+    expect(rows[1]).toHaveTextContent('High');
+    expect(rows[1]).toHaveTextContent('An attorney should look at this text and decide whether to remove it');
+    expect(rows[1]).not.toHaveTextContent('Standard');
+
+    await user.click(screen.getByTestId('nda-review-summary-sort'));
+    await user.click(await screen.findByTestId('nda-review-summary-sort-risk'));
+    rows = screen.getAllByTestId(/nda-review-summary-finding-\d+/);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Sec 4');
+    expect(rows[1]).toHaveTextContent('Sec 8.1');
+  });
+
   it('defaults to document order and re-sorts by risk on demand (UAT round-4 #2/#4)', async () => {
     const user = userEvent.setup();
     // Input order Low, Critical (document order). DEFAULT keeps document order; the sort control

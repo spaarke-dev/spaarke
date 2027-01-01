@@ -33,6 +33,12 @@ import { Extension } from '@tiptap/core';
 /** Same two paraId-/textAlign-bearing block types every sibling additive attribute extension targets. */
 const INDENT_NODE_TYPES = ['paragraph', 'heading'] as const;
 
+/** A number, a length, or the words `normal` and `auto`: everything the projection writes (`1.5`, `36pt`) and ordinary HTML has. */
+const PLAIN_STYLE_VALUE = /^(?:-?(?:\d+\.?\d*|\.\d+)(?:[a-z]{1,4}|%)?|normal|auto)$/i;
+
+/** `value` when it is a plain indent or spacing value, else null: `mergeAttributes` needs a value without `;` and `:`. */
+export const plainStyleValue = (value: string): string | null => (PLAIN_STYLE_VALUE.test(value) ? value : null);
+
 /**
  * Additive TipTap extension registering `indentMarginLeft`/`indentTextIndent` node attributes on
  * `paragraph` + `heading`, sourced from (and re-emitted as) the CSS `margin-left`/`text-indent` inline
@@ -49,7 +55,7 @@ export const ComposeIndentExtension = Extension.create({
         attributes: {
           indentMarginLeft: {
             default: null,
-            parseHTML: (element: HTMLElement) => element.style.marginLeft || null,
+            parseHTML: (element: HTMLElement) => plainStyleValue(element.style.marginLeft),
             renderHTML: (attributes: Record<string, unknown>) => {
               const value = attributes.indentMarginLeft as string | null;
               return value ? { style: `margin-left: ${value}` } : {};
@@ -68,7 +74,7 @@ export const ComposeIndentExtension = Extension.create({
           // prevent, on a value where the two readings differ by more than an order of magnitude.
           spacingLineHeight: {
             default: null,
-            parseHTML: (element: HTMLElement) => element.style.lineHeight || null,
+            parseHTML: (element: HTMLElement) => plainStyleValue(element.style.lineHeight),
             renderHTML: (attributes: Record<string, unknown>) => {
               const value = attributes.spacingLineHeight as string | null;
               return value ? { style: `line-height: ${value}` } : {};
@@ -76,7 +82,7 @@ export const ComposeIndentExtension = Extension.create({
           },
           spacingMarginTop: {
             default: null,
-            parseHTML: (element: HTMLElement) => element.style.marginTop || null,
+            parseHTML: (element: HTMLElement) => plainStyleValue(element.style.marginTop),
             renderHTML: (attributes: Record<string, unknown>) => {
               const value = attributes.spacingMarginTop as string | null;
               return value ? { style: `margin-top: ${value}` } : {};
@@ -84,7 +90,7 @@ export const ComposeIndentExtension = Extension.create({
           },
           spacingMarginBottom: {
             default: null,
-            parseHTML: (element: HTMLElement) => element.style.marginBottom || null,
+            parseHTML: (element: HTMLElement) => plainStyleValue(element.style.marginBottom),
             renderHTML: (attributes: Record<string, unknown>) => {
               const value = attributes.spacingMarginBottom as string | null;
               return value ? { style: `margin-bottom: ${value}` } : {};
@@ -92,7 +98,7 @@ export const ComposeIndentExtension = Extension.create({
           },
           indentTextIndent: {
             default: null,
-            parseHTML: (element: HTMLElement) => element.style.textIndent || null,
+            parseHTML: (element: HTMLElement) => plainStyleValue(element.style.textIndent),
             renderHTML: (attributes: Record<string, unknown>) => {
               const value = attributes.indentTextIndent as string | null;
               return value ? { style: `text-indent: ${value}` } : {};

@@ -19,6 +19,8 @@ internal static class NotificationRecipientAccessDoubles
             null!, null!, null!, null!, null!, null!, null!, null!);
         access.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(decision);
+        access.Setup(a => a.CheckReadAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((decision, "test"));
         return access;
     }
 

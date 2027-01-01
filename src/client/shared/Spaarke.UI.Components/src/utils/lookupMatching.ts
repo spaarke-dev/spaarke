@@ -2,9 +2,9 @@
  * lookupMatching.ts
  * Fuzzy-match an AI-generated display name against Dataverse lookup results.
  *
- * Used by the AI pre-fill flow to resolve AI-returned display names
- * (e.g. "Patent", "Jane Smith") to Dataverse lookup IDs so that
- * LookupField can render them as selected chips.
+ * Used by the AI pre-fill flow to resolve AI-returned display names of types and
+ * practice areas (e.g. "Patent") to Dataverse lookup IDs so that LookupField can
+ * render them as selected chips.
  *
  * @example
  * ```typescript
@@ -23,17 +23,16 @@ import type { ILookupItem } from '../types/LookupTypes';
 /**
  * Fuzzy-match an AI-generated display name against Dataverse lookup results.
  *
- * Scoring (highest wins, minimum 0.4 to accept):
+ * Scoring (highest wins):
  *   1.0  — exact match (case-insensitive)
  *   0.8  — one string starts with the other ("Corporate" <-> "Corporate Law")
  *   0.7  — one string is contained in the other ("Trans" in "Transactional")
- *   0.5  — single result from Dataverse contains() filter (already relevant)
  *
- * Returns null if no candidate scores above threshold.
+ * Returns null if no candidate's name matches.
  *
- * @param aiValue - The display name returned by AI (e.g. "Patent", "Jane Smith")
+ * @param aiValue - The display name returned by AI (e.g. "Patent")
  * @param candidates - Dataverse lookup results to match against
- * @returns The best matching lookup item, or null if no match above threshold
+ * @returns The best matching lookup item, or null if none matches
  */
 export function findBestLookupMatch(aiValue: string, candidates: ILookupItem[]): ILookupItem | null {
   if (candidates.length === 0) return null;
@@ -61,12 +60,5 @@ export function findBestLookupMatch(aiValue: string, candidates: ILookupItem[]):
     }
   }
 
-  // If no strong match but Dataverse contains() returned exactly one result,
-  // trust it — the server-side filter already validated relevance.
-  if (bestScore < 0.4 && candidates.length === 1) {
-    bestScore = 0.5;
-    bestItem = candidates[0];
-  }
-
-  return bestScore >= 0.4 ? bestItem : null;
+  return bestItem;
 }

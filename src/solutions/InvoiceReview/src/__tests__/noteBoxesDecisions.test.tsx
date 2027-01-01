@@ -409,8 +409,8 @@ describe('the blocked submission: the Note box on Override and Return', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('the invoice adjustment: the Note box on add and remove', () => {
-  const adj = () => line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
-  const withAdjustment = () => review([line(1), adj()], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: -250, approved: 4750 } });
+  const adj = () => line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+  const withAdjustment = () => review([line(1), adj()], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: 250, approved: 4750 } });
 
   async function toAdjust(decision: MockDecisionApi, reviews: InvoiceReview | InvoiceReview[] = clean()) {
     const { api } = renderDecisions(reviews, decision);

@@ -146,7 +146,7 @@ public class MemoryGovernanceEndpointsTests
 
     [Theory]
     [InlineData("refused", StatusCodes.Status422UnprocessableEntity)]
-    [InlineData("not in full", StatusCodes.Status503ServiceUnavailable)]
+    [InlineData("not in full", StatusCodes.Status422UnprocessableEntity)]
     [InlineData("no answer", StatusCodes.Status503ServiceUnavailable)]
     public async Task SeedUserMemory_StoresNothing_WhenTheTextIsNotPassed(string answer, int status)
     {

@@ -208,6 +208,52 @@ public class RulesEventPageReaderTests
         FactsAskedOf(w).Should().BeEmpty();
     }
 
+    /// <summary>Both rights are in the page. Neither may look complete, so the row counts for both.</summary>
+    [Theory]
+    [InlineData("sprk_engineright", "sprk_regardingipright")]
+    [InlineData("sprk_regardingipright", "sprk_engineright")]
+    public async Task ATaskThatNamesTwoRightsOfThePage_IsLeftOut_AndCountsForBoth(string first, string second)
+    {
+        var w = World();
+        var task = w.Row(Events, EngineTask);
+        (task[first], task[second]) = (Ref("sprk_ipright", Right), Ref("sprk_ipright", SecondRight));
+
+        var page = await ReadAsync(w);
+
+        page.Rows.Select(r => r.Id).Should().Equal(Action);
+        page.LeftOut.Should().Be(1);
+        page.LeftOutPerRight.Should().BeEquivalentTo(new Dictionary<Guid, int> { [Right] = 1, [SecondRight] = 1 });
+        FactsAskedOf(w).Should().NotContain(EngineTask);
+    }
+
+    [Fact]
+    public async Task ATaskThatNamesASecondRightOfThePageNow_IsNotStored_AndCountsForBoth()
+    {
+        var w = World();
+        var reader = await ReaderAsync(w);
+        var page = await reader.ReadAsync(Rights(), CancellationToken.None);
+        w.Row(Events, EngineTask)["sprk_regardingipright"] = Ref("sprk_ipright", SecondRight);
+
+        var toStore = await reader.StillOrdinaryAsync(page, ToStore(Rights()), CancellationToken.None);
+
+        toStore.Rows.Select(r => r.Id).Should().Equal(Action);
+        toStore.LeftOut.Should().Be(1);
+        toStore.LeftOutPerRight.Should().BeEquivalentTo(new Dictionary<Guid, int> { [Right] = 1, [SecondRight] = 1 });
+    }
+
+    /// <summary>The row's own rule holds too, whoever asks it.</summary>
+    [Fact]
+    public void AnEngineRowWithAnotherRightBesideIt_IsNotCheckedByItsOwnRule()
+    {
+        var w = World();
+        var task = w.Row(Events, EngineTask);
+        RulesEventRow.StandingOf(task, isActionKind: false, InMemoryEntityWorld.ApplicationIdentity).Should().Be(RulesRowStanding.EngineSealAndHoldNotChecked);
+
+        task["sprk_regardingipright"] = Ref("sprk_ipright", SecondRight);
+
+        RulesEventRow.StandingOf(task, isActionKind: false, InMemoryEntityWorld.ApplicationIdentity).Should().Be(RulesRowStanding.NotChecked);
+    }
+
     /// <summary>A second link to a right that the shared list gets later is not compared with the page, so it is refused even where it names a right of the page.</summary>
     [Theory]
     [InlineData("sprk_regardingipright", true)]
@@ -349,7 +395,6 @@ public class RulesEventPageReaderTests
         ["the key of a candidate"] = (r => r["sprk_intentkey"] = "cand:0123", true),
         ["the key of a candidate, in capitals"] = (r => r["sprk_intentkey"] = "CAND:0123", true),
         ["the key of an Action from a candidate, in capitals"] = (r => r["sprk_intentkey"] = "CAND-ACTION:0123", true),
-        ["another right beside it"] = (r => r["sprk_regardingipright"] = Ref("sprk_ipright", SecondRight), true),
         ["the same right beside it"] = (r => r["sprk_regardingipright"] = Ref("sprk_ipright", Right), true),
     };
 

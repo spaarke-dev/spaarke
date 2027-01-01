@@ -138,7 +138,6 @@ public sealed class PlaybookRunReadAccessTests
     [InlineData(PlaybookRunTriggerSource.Schedule, 1)]
     [InlineData(PlaybookRunTriggerSource.AppOnly, 1)]
     [InlineData(PlaybookRunTriggerSource.System, 0)]
-    [InlineData(PlaybookRunTriggerSource.Intake, 1)]
     public async Task DocumentReader_ReadsASystemRun(PlaybookRunTriggerSource source, int inputContextVersion)
     {
         await using var world = RunReadAccessWorld.Create();

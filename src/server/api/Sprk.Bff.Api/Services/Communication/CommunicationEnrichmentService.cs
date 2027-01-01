@@ -49,7 +49,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     private readonly IGenericEntityService _genericEntityService;
     private readonly IConfiguration _configuration;
     private readonly ICommunicationAssessedProducer _assessedProducer;
-    private readonly IActionSeam _actionSeam;
     private readonly Engine.CategoryRoutingGate _routingGate;
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
 
@@ -83,7 +82,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// second pending-store mechanism. This sentinel can never collide with a real allow-listed field name
     /// (Job B's allow-list only ever contains real Dataverse field logical names).
     /// </summary>
-    private const string CreateTaskSentinelFieldPrefix = "__create_task__:";
+    private const string CreateTaskSentinelFieldPrefix = EmailTaskProposal.FromEmailPrefix;
 
     /// <summary>
     /// Task 041 (FR-13) — the <c>sprk_emailreviewlog.sprk_targetfield</c> sentinel PREFIX for an
@@ -93,7 +92,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// <see cref="LoadOpenProposalFieldsAsync"/>'s existing per-field walk. Suffixed with a stable hash of
     /// (attachment file name + candidate subject) so distinct actions across attachments do not collide.
     /// </summary>
-    private const string AttachmentActionSentinelFieldPrefix = "__attach_action__:";
+    private const string AttachmentActionSentinelFieldPrefix = EmailTaskProposal.FromAttachmentPrefix;
 
     /// <summary>
     /// Task 041 (FR-13) — the provenance label written to <c>sprk_emailreviewlog.sprk_actor</c> for
@@ -198,7 +197,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         IGenericEntityService genericEntityService,
         IConfiguration configuration,
         ICommunicationAssessedProducer assessedProducer,
-        IActionSeam actionSeam,
         Engine.CategoryRoutingGate routingGate,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         IFieldMappingDataverseService fieldMapping,
@@ -209,7 +207,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         _genericEntityService = genericEntityService;
         _configuration = configuration;
         _assessedProducer = assessedProducer ?? throw new ArgumentNullException(nameof(assessedProducer));
-        _actionSeam = actionSeam ?? throw new ArgumentNullException(nameof(actionSeam));
         _routingGate = routingGate ?? throw new ArgumentNullException(nameof(routingGate));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _fieldMapping = fieldMapping ?? throw new ArgumentNullException(nameof(fieldMapping));
@@ -273,12 +270,12 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         // (implied follow-up work vs a field-update proposal), so it is its own step/method, independent of
         // email-propose's allow-list gating.
         await RunStepAsync("email-create-task", communicationId,
-            () => RunEmailCreateTaskAsync(communicationId, direction, message, triageResult, ct, ownerLookups));
+            () => RunEmailCreateTaskAsync(communicationId, message, triageResult, ct, ownerLookups));
 
         // Attachment-grounded action extraction (task 041, FR-13): best-effort, non-fatal (NFR-04). Runs after
         // email-create-task; extracts an action stated ONLY in an attachment (grounded per-attachment on the
         // extracted attachment text, deterministically cost-gated to likely action-triggers), cited to the
-        // attachment + a machine-verified page locator, and feeds the SAME Job C create leg (no forked create).
+        // attachment + a machine-verified page locator, and waits for a person like a task found in the email itself.
         await RunStepAsync("email-attachment-action", communicationId,
             () => RunEmailAttachmentActionAsync(communicationId, message, triageResult, ct, ownerLookups));
 
@@ -1075,7 +1072,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
 
             await StoreProposedRowAsync(
                 communicationId, entityLogicalName, recordId, allowRow, candidate,
-                oldValue, coercedValue, privilegeFlagged, ct, ownerLookups).ConfigureAwait(false);
+                oldValue, coercedValue, privilegeFlagged, EmailTaskProposal.IsFromEmailAlone(message), ct, ownerLookups).ConfigureAwait(false);
             storedCount++;
         }
 
@@ -1268,6 +1265,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string? oldValue,
         string coercedValue,
         bool privilegeFlagged,
+        bool fromEmailAlone,
         CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
@@ -1286,6 +1284,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             confidence = candidate.Confidence,
             requireConfirm = allowRow.RequireConfirm,
             privilegeFlagged, // ADR-015: carried as a flag, never a suppress/auto-act decision
+            fromEmailAlone,
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -1341,12 +1340,10 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// email-communication-intelligence-r1 task 040 (FR-14). For a communication associated to one of the 7
     /// core records (task 020), extracts candidate follow-up tasks/events implied by the email content —
     /// grounded in the already-produced triage output (hoisted, no second classification) — and, for each
-    /// surviving candidate, either creates it immediately via the SHIPPED create-task write core
-    /// (<see cref="IActionSeam.CreateTaskAsync"/> → <c>TaskActionCore</c>) when it carries NO concrete
-    /// deadline and the message was received, or stores it PENDING (an <c>sprk_emailreviewlog</c> <c>Proposed</c> row — reusing task 030's
-    /// Decision-1 pending-store pattern, no new table) for HUMAN CONFIRM when it DOES carry a deadline
-    /// (NFR-06 / ADR-015 — nothing deadline-bearing auto-finalizes) or the message was sent (#4448). Every created/proposed item carries a
-    /// citation to the source communication (email + locator).
+    /// surviving candidate, stores it PENDING (an <c>sprk_emailreviewlog</c> <c>Proposed</c> row — reusing task 030's
+    /// Decision-1 pending-store pattern, no new table) for HUMAN CONFIRM. Nothing is created here, with or without a due date,
+    /// received or sent (owner 2027-01-01); <see cref="CommunicationCreateTaskApplyService"/> creates the task a person confirms.
+    /// Every proposed item carries a citation to the source communication (email + locator).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1357,18 +1354,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// LLM cost for the same email without a corresponding benefit.
     /// </para>
     /// <para>
-    /// <b>Reuse, no fork (FR-14 / ADR-039).</b> The create is the SAME session-agnostic write core Job B's
-    /// apply step (task 031) and the chat-loop CREATE-TASK@v1 capability's <c>dataverse.create_record</c>
-    /// tool both ultimately reach (<c>TaskActionCore</c>) — reached here via the ADR-013
-    /// <see cref="IActionSeam"/> facade (already registered unconditionally, not AI-model-gated). No second
-    /// create mechanism is introduced.
-    /// </para>
-    /// <para>
-    /// <b>Uniform audit trail.</b> EVERY surviving candidate is stored as a <c>Proposed</c> row FIRST
-    /// (<see cref="StoreCreateTaskProposedRowAsync"/>) — this is the citation-bearing audit record task 041
-    /// and any future review surface can read. A candidate created at once gets a SECOND
-    /// <c>Applied</c> row once the create succeeds (<see cref="WriteCreateTaskAppliedRowAsync"/>); a
-    /// waiting candidate's <c>Proposed</c> row is left OPEN (no later terminal row) — the exact
+    /// <b>Uniform audit trail.</b> EVERY surviving candidate is stored as a <c>Proposed</c> row
+    /// (<see cref="StoreCreateTaskProposedRowAsync"/>) and left OPEN (no later terminal row) — the exact
     /// "open/pending" shape task 030/031/032 already established, reusing <see cref="LoadOpenProposalFieldsAsync"/>
     /// unmodified (it is generic over any <c>sprk_targetfield</c> string, sentinel or real) rather than
     /// forking a second idempotency query.
@@ -1381,7 +1368,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// </para>
     /// </remarks>
     private async Task RunEmailCreateTaskAsync(
-        Guid communicationId, CommunicationDirection direction, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -1436,7 +1423,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             }
 
             var openSentinels = await LoadOpenProposalFieldsAsync(communicationId, entityLogicalName, ct).ConfigureAwait(false);
-            var createdCount = 0;
             var pendingCount = 0;
 
             foreach (var candidate in candidates)
@@ -1462,58 +1448,16 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                     continue;
                 }
 
-                // NFR-06 / ADR-015: deadline-bearing candidates NEVER auto-finalize. #4448 (owner 2026-12-25): nor does anything
-                // found in a sent message. A reply quotes the request it answers, and Spaarke's own emails describe the task just
-                // assigned, so creating at once would duplicate work that already exists.
-                var requireConfirm = candidate.DueDate.HasValue
-                    || direction == CommunicationDirection.Outgoing
-                    || message.MayBeSentBySaver;
-                var proposedRowId = await StoreCreateTaskProposedRowAsync(
-                    communicationId, entityLogicalName, recordId, sentinelField, candidate, requireConfirm, ct, ownerLookups).ConfigureAwait(false);
-
-                if (requireConfirm)
-                {
-                    // The Proposed row is left OPEN for human confirm; nothing is created here.
-                    pendingCount++;
-                    _logger.LogInformation(
-                        "Enrichment[email-create-task] candidate '{Subject}' stored PENDING for human confirm (Direction: {Direction}, DueDate: {DueDate:yyyy-MM-dd}) | CommunicationId: {CommunicationId}.",
-                        candidate.Subject, direction, candidate.DueDate, communicationId);
-                    continue;
-                }
-
-                // Received and non-deadline-bearing: create immediately via the SHIPPED create-task write core.
-                var description = BuildCreatedTaskDescription(candidate, communicationId);
-                var createResult = await _actionSeam.CreateTaskAsync(
-                    new CreateTaskRequest
-                    {
-                        Subject = Truncate(candidate.Subject, 200),
-                        Description = description,
-                        DueDate = null,
-                        RegardingObjectId = recordId,
-                        RegardingObjectType = entityLogicalName,
-                    },
-                    ct).ConfigureAwait(false);
-
-                if (createResult.Success && createResult.TaskId != Guid.Empty)
-                {
-                    await WriteCreateTaskAppliedRowAsync(
-                        communicationId, entityLogicalName, recordId, sentinelField, candidate, createResult.TaskId, ct, ownerLookups)
-                        .ConfigureAwait(false);
-                    createdCount++;
-                }
-                else
-                {
-                    // Degraded/failed create — the Proposed row stays open (no Applied row), so a future
-                    // re-enrichment can retry rather than silently losing the candidate.
-                    _logger.LogWarning(
-                        "Enrichment[email-create-task] create-task did not succeed for '{Subject}' ({Error}); Proposed row left open for retry | CommunicationId: {CommunicationId}.",
-                        candidate.Subject, createResult.Error, communicationId);
-                }
+                // Owner 2027-01-01: every task found in an email waits for a person. The Proposed row stays open; nothing is created here.
+                await StoreCreateTaskProposedRowAsync(
+                    communicationId, entityLogicalName, recordId, sentinelField, candidate, EmailTaskProposal.IsFromEmailAlone(message), ct, ownerLookups)
+                    .ConfigureAwait(false);
+                pendingCount++;
             }
 
             _logger.LogInformation(
-                "Enrichment[email-create-task] processed {CandidateCount} candidate(s) for {Entity}: {CreatedCount} created, {PendingCount} pending human confirm | CommunicationId: {CommunicationId}.",
-                candidates.Count, entityLogicalName, createdCount, pendingCount, communicationId);
+                "Enrichment[email-create-task] processed {CandidateCount} candidate(s) for {Entity}: {PendingCount} pending human confirm | CommunicationId: {CommunicationId}.",
+                candidates.Count, entityLogicalName, pendingCount, communicationId);
         }
         catch (Exception ex)
         {
@@ -1535,18 +1479,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         return CreateTaskSentinelFieldPrefix + Convert.ToHexString(hash)[..8];
     }
 
-    /// <summary>Appends the source-communication citation as a provenance line to a created task's
-    /// description (FR-14 — every created/proposed item carries a citation to the source communication).</summary>
-    private static string BuildCreatedTaskDescription(TaskCandidate candidate, Guid communicationId)
-    {
-        var locator = candidate.Citation?.Locator ?? candidate.Citation?.Source ?? "email";
-        var quoted = candidate.Citation?.QuotedText ?? string.Empty;
-        var provenance = $"Provenance: source communication {communicationId:D}; {locator}. \"{quoted}\"";
-        return string.IsNullOrWhiteSpace(candidate.Description)
-            ? provenance
-            : $"{candidate.Description}\n\n{provenance}";
-    }
-
     /// <summary>
     /// Stores ONE candidate as a PENDING <c>sprk_emailreviewlog</c> <c>Proposed</c> row — the SAME
     /// Decision-1 pending-store reuse as Job B (task 030), keyed by <paramref name="sentinelField"/> instead
@@ -1559,7 +1491,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         Guid recordId,
         string sentinelField,
         TaskCandidate candidate,
-        bool requireConfirm,
+        bool fromEmailAlone,
         CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
@@ -1578,7 +1510,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             },
             reason = candidate.Reason,
             confidence = candidate.Confidence,
-            requireConfirm, // NFR-06/ADR-015: deadline-bearing; #4448: sent
+            requireConfirm = true,
+            fromEmailAlone,
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -1605,60 +1538,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             communicationId, entityLogicalName, candidate.Subject, candidate.DueDate.HasValue);
 
         return rowId;
-    }
-
-    /// <summary>
-    /// Writes the resolution <c>Applied</c> row for a non-deadline-bearing candidate that was created
-    /// immediately — mirroring Job B's append-only Proposed→terminal-row convention (task 030/031), except
-    /// there is no separate human-confirm turn for a non-deadline candidate (it is system auto-finalized, so
-    /// both rows carry <c>Machine</c> actor type). The <c>Proposed</c> row itself is NEVER mutated
-    /// (append-only).
-    /// </summary>
-    private async Task WriteCreateTaskAppliedRowAsync(
-        Guid communicationId,
-        string entityLogicalName,
-        Guid recordId,
-        string sentinelField,
-        TaskCandidate candidate,
-        Guid createdTaskId,
-        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
-    {
-        var suggestion = new
-        {
-            kind = "create-task",
-            subject = candidate.Subject,
-            createdTaskId,
-            citation = new
-            {
-                source = candidate.Citation?.Source,
-                locator = candidate.Citation?.Locator,
-                quotedText = candidate.Citation?.QuotedText,
-            },
-            confidence = candidate.Confidence,
-        };
-        var suggestionJson = JsonSerializer.Serialize(suggestion);
-
-        var name = $"Created task: {candidate.Subject}";
-        var entity = new Entity("sprk_emailreviewlog")
-        {
-            ["sprk_name"] = Truncate(name, 850),
-            ["sprk_communication"] = new EntityReference("sprk_communication", communicationId),
-            ["sprk_actortype"] = new OptionSetValue(ReviewActorTypeMachine),
-            ["sprk_action"] = new OptionSetValue(ReviewActionApplied),
-            ["sprk_actor"] = ConsumerTypes.EmailCreateTask,
-            ["sprk_targetentity"] = Truncate(entityLogicalName, 100),
-            ["sprk_targetrecordid"] = Truncate(recordId.ToString(), 100),
-            ["sprk_targetfield"] = Truncate(sentinelField, 100),
-            ["sprk_confidence"] = (decimal)candidate.Confidence,
-            ["sprk_sourceref"] = Truncate(candidate.Citation?.Locator ?? candidate.Citation?.Source ?? string.Empty, 1000),
-            ["sprk_aisuggestion"] = suggestionJson,
-        };
-
-        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
-
-        _logger.LogInformation(
-            "Enrichment[email-create-task] created task {TaskId} and stored Applied row | CommunicationId: {CommunicationId}, Entity: {Entity}, Subject: {Subject}.",
-            createdTaskId, communicationId, entityLogicalName, candidate.Subject);
     }
 
     // ── Task 042 (FR-12): regarding-vs-related intent ────────────────────────────
@@ -1758,6 +1637,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             // The reviewer's choices (r5 renders); r1 supplies the data (C-3). Nothing auto-finalizes.
             options = new[] { "create-new-record", "file-onto-referenced", "dismiss" },
             requireConfirm = true, // ADR-015: never auto-finalized
+            fromEmailAlone = true, // the detector reads the subject and the body only
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -1824,12 +1704,11 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// CREATE-TASK-FROM-EMAIL Action (reused via <see cref="ICommunicationCreateTaskAi"/>) on ONLY that
     /// attachment's text (empty subject/body — so the model can structurally only cite the attachment,
     /// capturing an action stated ONLY in an attachment), then MACHINE-VERIFIES the cited span exists in that
-    /// attachment and CODE-DERIVES the page number of the span before feeding the SAME Job C create leg
-    /// (<see cref="IActionSeam.CreateTaskAsync"/>) — deadline-bearing candidates are stored PENDING for human
-    /// confirm (NFR-06 / ADR-015), never auto-finalized. Best-effort / non-fatal (NFR-04): any failure logs +
-    /// degrades, never throws up the enrichment/capture path. Reuses the extraction Action, the create leg,
+    /// attachment and CODE-DERIVES the page number of the span before storing the candidate PENDING for human
+    /// confirm, as <see cref="RunEmailCreateTaskAsync"/> does. Best-effort / non-fatal (NFR-04): any failure logs +
+    /// degrades, never throws up the enrichment/capture path. Reuses the extraction Action,
     /// the append-only audit convention, and the open-proposal idempotency walk — no new Action, facade,
-    /// create mechanism, or closed-catalog consumer type (§11).
+    /// or closed-catalog consumer type (§11).
     /// </summary>
     private async Task RunEmailAttachmentActionAsync(
         Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
@@ -1878,7 +1757,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             var (entityLogicalName, recordId) = associations[0];
             var tenantId = _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"] ?? "";
             var openSentinels = await LoadOpenProposalFieldsAsync(communicationId, entityLogicalName, ct).ConfigureAwait(false);
-            var createdCount = 0;
             var pendingCount = 0;
 
             foreach (var attachment in flagged)
@@ -1933,47 +1811,14 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                         communicationId, entityLogicalName, recordId, sentinelField, attachment, page, locator, candidate, ct, ownerLookups)
                         .ConfigureAwait(false);
 
-                    if (candidate.DueDate.HasValue)
-                    {
-                        // NFR-06 / ADR-015: deadline-bearing candidates NEVER auto-finalize.
-                        pendingCount++;
-                        _logger.LogInformation(
-                            "Enrichment[email-attachment-action] deadline-bearing candidate '{Subject}' from '{Locator}' stored PENDING for human confirm (DueDate: {DueDate:yyyy-MM-dd}) | CommunicationId: {CommunicationId}.",
-                            candidate.Subject, locator, candidate.DueDate, communicationId);
-                        continue;
-                    }
-
-                    var description = BuildAttachmentActionTaskDescription(candidate, communicationId, locator);
-                    var createResult = await _actionSeam.CreateTaskAsync(
-                        new CreateTaskRequest
-                        {
-                            Subject = Truncate(candidate.Subject, 200),
-                            Description = description,
-                            DueDate = null,
-                            RegardingObjectId = recordId,
-                            RegardingObjectType = entityLogicalName,
-                        },
-                        ct).ConfigureAwait(false);
-
-                    if (createResult.Success && createResult.TaskId != Guid.Empty)
-                    {
-                        await WriteAttachmentActionAppliedRowAsync(
-                            communicationId, entityLogicalName, recordId, sentinelField, attachment, page, locator, candidate, createResult.TaskId, ct, ownerLookups)
-                            .ConfigureAwait(false);
-                        createdCount++;
-                    }
-                    else
-                    {
-                        _logger.LogWarning(
-                            "Enrichment[email-attachment-action] create-task did not succeed for '{Subject}' ({Error}); Proposed row left open for retry | CommunicationId: {CommunicationId}.",
-                            candidate.Subject, createResult.Error, communicationId);
-                    }
+                    // Owner 2027-01-01: every task found in an email waits for a person, as in email-create-task.
+                    pendingCount++;
                 }
             }
 
             _logger.LogInformation(
-                "Enrichment[email-attachment-action] processed {FlaggedCount} flagged attachment(s) for {Entity}: {CreatedCount} created, {PendingCount} pending human confirm | CommunicationId: {CommunicationId}.",
-                flagged.Count, entityLogicalName, createdCount, pendingCount, communicationId);
+                "Enrichment[email-attachment-action] processed {FlaggedCount} flagged attachment(s) for {Entity}: {PendingCount} pending human confirm | CommunicationId: {CommunicationId}.",
+                flagged.Count, entityLogicalName, pendingCount, communicationId);
         }
         catch (Exception ex)
         {
@@ -2000,17 +1845,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// the derived page (<c>"contract.pdf p.3"</c>) or just the file name when the page is not resolvable.</summary>
     private static string BuildAttachmentLocator(string fileName, int? page) =>
         page.HasValue ? $"{fileName} p.{page.Value}" : fileName;
-
-    /// <summary>Provenance line for a created attachment-action task — cites the source communication + the
-    /// machine-verified attachment locator + the verbatim span.</summary>
-    private static string BuildAttachmentActionTaskDescription(TaskCandidate candidate, Guid communicationId, string locator)
-    {
-        var quoted = candidate.Citation?.QuotedText ?? string.Empty;
-        var provenance = $"Provenance: source communication {communicationId:D}; attachment {locator}. \"{quoted}\"";
-        return string.IsNullOrWhiteSpace(candidate.Description)
-            ? provenance
-            : $"{candidate.Description}\n\n{provenance}";
-    }
 
     /// <summary>Stores ONE attachment-action candidate as a PENDING <c>Proposed</c> <c>sprk_emailreviewlog</c>
     /// row — same append-only convention as Job B/C, with <c>kind="attachment-action"</c>, the
@@ -2046,7 +1880,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             },
             reason = candidate.Reason,
             confidence = candidate.Confidence,
-            requireConfirm = candidate.DueDate.HasValue, // NFR-06/ADR-015: deadline-bearing requires confirm
+            requireConfirm = true,
+            fromEmailAlone = false,
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -2071,62 +1906,6 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         _logger.LogInformation(
             "Enrichment[email-attachment-action] stored Proposed row | CommunicationId: {CommunicationId}, TargetEntity: {Entity}, Subject: {Subject}, Locator: {Locator}, DeadlineBearing: {DeadlineBearing}.",
             communicationId, entityLogicalName, candidate.Subject, locator, candidate.DueDate.HasValue);
-    }
-
-    /// <summary>Writes the terminal <c>Applied</c> row for an attachment-action candidate created immediately
-    /// (non-deadline-bearing) — mirrors Job C's append-only convention; the <c>Proposed</c> row is never
-    /// mutated.</summary>
-    private async Task WriteAttachmentActionAppliedRowAsync(
-        Guid communicationId,
-        string entityLogicalName,
-        Guid recordId,
-        string sentinelField,
-        AttachmentExtractedText attachment,
-        int? page,
-        string locator,
-        TaskCandidate candidate,
-        Guid createdTaskId,
-        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
-    {
-        var suggestion = new
-        {
-            kind = "attachment-action",
-            subject = candidate.Subject,
-            createdTaskId,
-            citation = new
-            {
-                source = "attachment",
-                attachmentFileName = attachment.FileName,
-                attachmentDocumentId = attachment.DocumentId,
-                page,
-                locator,
-                quotedText = candidate.Citation?.QuotedText,
-            },
-            confidence = candidate.Confidence,
-        };
-        var suggestionJson = JsonSerializer.Serialize(suggestion);
-
-        var name = $"Created attachment-action task: {candidate.Subject}";
-        var entity = new Entity("sprk_emailreviewlog")
-        {
-            ["sprk_name"] = Truncate(name, 850),
-            ["sprk_communication"] = new EntityReference("sprk_communication", communicationId),
-            ["sprk_actortype"] = new OptionSetValue(ReviewActorTypeMachine),
-            ["sprk_action"] = new OptionSetValue(ReviewActionApplied),
-            ["sprk_actor"] = AttachmentActionActor,
-            ["sprk_targetentity"] = Truncate(entityLogicalName, 100),
-            ["sprk_targetrecordid"] = Truncate(recordId.ToString(), 100),
-            ["sprk_targetfield"] = Truncate(sentinelField, 100),
-            ["sprk_confidence"] = (decimal)candidate.Confidence,
-            ["sprk_sourceref"] = Truncate(locator, 1000),
-            ["sprk_aisuggestion"] = suggestionJson,
-        };
-
-        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
-
-        _logger.LogInformation(
-            "Enrichment[email-attachment-action] created task {TaskId} and stored Applied row | CommunicationId: {CommunicationId}, Entity: {Entity}, Subject: {Subject}, Locator: {Locator}.",
-            createdTaskId, communicationId, entityLogicalName, candidate.Subject, locator);
     }
 
     // ── Step 4.10: "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18) ──

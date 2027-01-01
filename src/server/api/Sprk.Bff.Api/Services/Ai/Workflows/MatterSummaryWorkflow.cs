@@ -191,6 +191,9 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     public string WorkflowClassRef => nameof(MatterSummaryWorkflow);
 
     /// <inheritdoc />
+    public bool PutsArgumentsInPrompt => false;
+
+    /// <inheritdoc />
     /// <returns>The normalized <c>sum-chat-v1</c> output as a <see cref="JsonElement"/>.</returns>
     public virtual async Task<object?> ExecuteAsync(CodedWorkflowContext context, CancellationToken cancellationToken)
     {

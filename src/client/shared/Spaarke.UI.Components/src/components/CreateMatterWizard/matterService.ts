@@ -233,16 +233,6 @@ export class MatterService {
       lookups.push({ col: 'sprk_mattertype', entitySet: 'sprk_mattertype_refs', guid: form.matterTypeId });
     if (form.practiceAreaId)
       lookups.push({ col: 'sprk_practicearea', entitySet: 'sprk_practicearea_refs', guid: form.practiceAreaId });
-    if (form.assignedAttorneyId)
-      lookups.push({ col: 'sprk_assignedattorney1', entitySet: 'contacts', guid: form.assignedAttorneyId });
-    if (form.assignedParalegalId)
-      lookups.push({ col: 'sprk_assignedparalegal1', entitySet: 'contacts', guid: form.assignedParalegalId });
-    if (form.assignedOutsideCounselId)
-      lookups.push({
-        col: 'sprk_assignedlawfirm1',
-        entitySet: 'sprk_organizations',
-        guid: form.assignedOutsideCounselId,
-      });
 
     for (const lk of lookups) {
       const navProp = navPropMap[lk.col] ?? lk.col;
@@ -747,7 +737,7 @@ export async function fetchAiDraftSummary(
 // ---------------------------------------------------------------------------
 
 /**
- * Search sprk_organization records by name fragment.
+ * Search active sprk_organization records by name fragment.
  * Returns up to 10 matching organizations as ILookupItem.
  */
 export async function searchOrganizationsAsLookup(
@@ -761,7 +751,7 @@ export async function searchOrganizationsAsLookup(
   const safeFilter = nameFilter.trim().replace(/'/g, "''");
   const query =
     `?$select=sprk_organizationid,sprk_organizationname` +
-    `&$filter=contains(sprk_organizationname,'${safeFilter}')` +
+    `&$filter=contains(sprk_organizationname,'${safeFilter}') and statecode eq 0` +
     `&$orderby=sprk_organizationname asc` +
     `&$top=10`;
 

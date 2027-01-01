@@ -261,11 +261,18 @@ function buildAdHocBody(form: TaskFormState, regarding: ReconcileRegarding): Rec
 /** The BFF's refusal of a base date on an engine Task. The task exists by then; the fields sent with it were not saved. */
 const ENGINE_BASE_DATE_REFUSAL = 'record_update.regarding_locked.base_date';
 
+/** The BFF could not read an attachment the task may have been taken from, so it could not check the quote. Nothing was created. */
+const ATTACHMENT_UNREADABLE_TYPE = '/ATTACHMENT_UNREADABLE';
+
 /** What a failed create says. Read structurally: `authenticatedFetch` throws an error carrying `problemDetails`. */
 function createFailureMessage(err: unknown): string {
-  const detail = (err as { problemDetails?: { detail?: unknown } | null } | null)?.problemDetails?.detail;
+  const problem = (err as { problemDetails?: { detail?: unknown; type?: unknown } | null } | null)?.problemDetails;
+  const detail = problem?.detail;
   if (typeof detail === 'string' && detail.includes(ENGINE_BASE_DATE_REFUSAL)) {
     return 'The task was created, but the other changes were not saved: the base date of this task is set by the rules engine and cannot be changed here.';
+  }
+  if (typeof problem?.type === 'string' && problem.type.endsWith(ATTACHMENT_UNREADABLE_TYPE)) {
+    return 'The task was not created: an attachment of this email could not be read, so the text the task comes from could not be checked. Try again, or add the task yourself.';
   }
   return 'Create failed — try again.';
 }
@@ -305,7 +312,10 @@ export const TaskReconcileTab: React.FC<TaskReconcileTabProps> = ({
     }
     setState('loading');
     try {
-      const res = await authenticatedFetch(`/communications/queue-feed?regarding=${encodeURIComponent(scope)}`);
+      // Scoped to this email too: the record's feed is a page of its first items, and a waiting one could fall off it.
+      const res = await authenticatedFetch(
+        `/communications/queue-feed?regarding=${encodeURIComponent(scope)}&communicationId=${encodeURIComponent(communicationId)}`
+      );
       const data = (await res.json()) as RawQueueFeedResult;
       const mapped = (data.items ?? [])
         .filter(i => i.kind === CREATE_TASK_KIND && i.communicationId === communicationId && i.reviewLogId)

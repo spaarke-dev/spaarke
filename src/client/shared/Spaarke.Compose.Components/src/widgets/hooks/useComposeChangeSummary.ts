@@ -37,6 +37,7 @@
  */
 
 import * as React from 'react';
+import { dispatchTextFailure } from '@spaarke/ui-components';
 
 import { buildComposeChangesText } from '../composeChangesText';
 import type { PullAnnotationsResult } from '../useComposeWordShuttle';
@@ -59,6 +60,8 @@ export type ComposeChangeSummaryOutcome =
   | { kind: 'no-changes' }
   /** Dispatched. `changeCount` is what the operand described, for a confirmation line. */
   | { kind: 'dispatched'; changeCount: number }
+  /** The dispatch was not run because of its text; the Assistant says why, so there is nothing more to tell. */
+  | { kind: 'not-run' }
   /** The pull or the dispatch failed. `message` is user-safe (ADR-019) and carries no document content. */
   | { kind: 'failed'; message: string };
 
@@ -113,7 +116,10 @@ export function useComposeChangeSummary(options: UseComposeChangeSummaryOptions)
           kind: 'dispatched',
           changeCount: (pulled.revisions?.length ?? 0) + (pulled.comments?.length ?? 0),
         };
-      } catch {
+      } catch (error) {
+        if (dispatchTextFailure(error)) {
+          return { kind: 'not-run' };
+        }
         // ADR-019: no raw server detail reaches the user, and no document content reaches this string.
         return {
           kind: 'failed',

@@ -550,7 +550,6 @@ public class SecureChildOwnershipWriterTests
             entities.Object,
             new ConfigurationBuilder().Build(),
             Mock.Of<ICommunicationAssessedProducer>(),
-            Mock.Of<IActionSeam>(),
             TestRoutingGate.Disabled(),
             ownership,
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),

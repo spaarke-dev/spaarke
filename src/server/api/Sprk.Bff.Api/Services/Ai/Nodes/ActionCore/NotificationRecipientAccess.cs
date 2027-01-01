@@ -97,7 +97,10 @@ public class NotificationRecipientAccess
     private readonly ILogger<NotificationRecipientAccess> _logger;
 
     // Per (record, recipient): settled answers only.
-    private readonly ConcurrentDictionary<(string Table, Guid RecordId, Guid RecipientId), NotificationRecipientDecision> _answers = new();
+    private readonly ConcurrentDictionary<(string Table, Guid RecordId, Guid RecipientId), Verdict> _answers = new();
+
+    // The refusals CheckAsync has logged.
+    private readonly ConcurrentDictionary<(string Table, Guid RecordId, Guid RecipientId), bool> _refusalsLogged = new();
 
     // Per recipient.
     private readonly ConcurrentDictionary<Guid, bool> _externality = new();
@@ -136,15 +139,57 @@ public class NotificationRecipientAccess
     public virtual async Task<NotificationRecipientDecision> CheckAsync(
         Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
     {
-        var table = recordTable?.Trim().ToLowerInvariant();
-        if (recipientId == Guid.Empty || recordId == Guid.Empty || string.IsNullOrEmpty(table))
+        var table = TableOf(recordTable);
+        var verdict = await AnswerAsync(recipientId, table, recordId, ct).ConfigureAwait(false);
+        if (verdict.Reason == NotFullyNamedReason)
         {
             _logger.LogWarning(
                 "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId}: the record or recipient " +
                 "is not fully named (missing_record_or_recipient), so whether the recipient can read it cannot be checked (fail closed).",
                 recipientId, table, recordId);
-            return NotificationRecipientDecision.Unverified;
         }
+        else if (verdict.Decision == NotificationRecipientDecision.Unverified)
+        {
+            _logger.LogWarning(
+                "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId}: whether the recipient " +
+                "can read it could not be checked ({Reason}); fail closed.",
+                recipientId, table, recordId, verdict.Reason);
+        }
+        else if (verdict.Decision == NotificationRecipientDecision.Refused && _refusalsLogged.TryAdd((table!, recordId, recipientId), true))
+        {
+            // Once per (record, recipient), also when CheckReadAsync kept the answer first.
+            _logger.LogInformation(
+                "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId} ({Reason}).",
+                recipientId, table, recordId, verdict.Reason);
+        }
+
+        return verdict.Decision;
+    }
+
+    /// <summary>
+    /// The same answer as <see cref="CheckAsync"/>, with its reason code, for a caller that sends no notification: how far the person a run
+    /// acts for may read it (<c>RunOnBehalfOfResolver</c>, the only caller). This type logs nothing here; the caller logs its own outcome.
+    /// Never throws, except the caller's own cancellation.
+    /// </summary>
+    internal virtual async Task<(NotificationRecipientDecision Decision, string Reason)> CheckReadAsync(
+        Guid personId, string? recordTable, Guid recordId, CancellationToken ct)
+    {
+        var verdict = await AnswerAsync(personId, TableOf(recordTable), recordId, ct).ConfigureAwait(false);
+        return (verdict.Decision, verdict.Reason);
+    }
+
+    private const string NotFullyNamedReason = "missing_record_or_recipient";
+
+    private static string? TableOf(string? recordTable) => recordTable?.Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// The one answer both checks give: a record or person that is not fully named, and every fault, is Unverified; a settled answer is kept
+    /// (<see cref="_answers"/>), an Unverified one never.
+    /// </summary>
+    private async Task<Verdict> AnswerAsync(Guid recipientId, string? table, Guid recordId, CancellationToken ct)
+    {
+        if (recipientId == Guid.Empty || recordId == Guid.Empty || string.IsNullOrEmpty(table))
+            return Verdict.Unknown(NotFullyNamedReason);
 
         if (_answers.TryGetValue((table, recordId, recipientId), out var known))
             return known;
@@ -159,24 +204,9 @@ public class NotificationRecipientAccess
             verdict = Verdict.Unknown("exception:" + ex.GetType().Name);
         }
 
-        if (verdict.Decision == NotificationRecipientDecision.Unverified)
-        {
-            _logger.LogWarning(
-                "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId}: whether the recipient " +
-                "can read it could not be checked ({Reason}); fail closed.",
-                recipientId, table, recordId, verdict.Reason);
-            return verdict.Decision;
-        }
-
-        _answers[(table, recordId, recipientId)] = verdict.Decision;
-        if (verdict.Decision == NotificationRecipientDecision.Refused)
-        {
-            _logger.LogInformation(
-                "[NOTIFY-RECIPIENT-ACCESS] No notification for recipient {RecipientId} about {Table} {RecordId} ({Reason}).",
-                recipientId, table, recordId, verdict.Reason);
-        }
-
-        return verdict.Decision;
+        if (verdict.Decision != NotificationRecipientDecision.Unverified)
+            _answers[(table, recordId, recipientId)] = verdict;
+        return verdict;
     }
 
     private async Task<Verdict> DecideAsync(Guid recipientId, string table, Guid recordId, CancellationToken ct)

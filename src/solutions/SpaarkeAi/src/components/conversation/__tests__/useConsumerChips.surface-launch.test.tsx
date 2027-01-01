@@ -136,6 +136,9 @@ describe('useConsumerChips when an action could not run', () => {
     ['dispatch.files-required', NEEDS_FILE],
     ['dispatch.files-without-text', 'I found no text in the file. If you just added it, wait a few seconds and try again.'],
     ['dispatch.binding-not-found', "Sorry — that action isn't available."],
+    ['dispatch.text-refused', 'This text cannot be used.'],
+    ['dispatch.text-not-checked-in-full', 'This text is too long to be checked in full. Use a shorter part of it.'],
+    ['dispatch.text-not-checked', 'This text could not be checked right now. Try again shortly.'],
     ['dispatch.internal-error', GENERAL],
     [undefined, GENERAL],
   ])('says what the person can do for %s', async (code, text) => {
@@ -147,6 +150,37 @@ describe('useConsumerChips when an action could not run', () => {
     });
     await flush();
     expect(inject.mock.calls.map(([message]) => message.content)).toEqual([text]);
+  });
+});
+
+describe('useConsumerChips and the chips of an action that failed', () => {
+  it.each([
+    ['dispatch.text-not-checked', true],
+    ['dispatch.text-refused', false],
+    ['dispatch.text-not-checked-in-full', false],
+    ['dispatch.internal-error', false],
+  ])('after %s the chips are on show: %s', async (code, shown) => {
+    dispatchConsumerMock
+      .mockResolvedValueOnce({
+        streamId: 's',
+        status: 'complete',
+        disposition: 'informational',
+        result: { tldr: 'A summary.' },
+        chips: [{ label: 'Create a matter', bindingId: 'b-create-matter' }],
+      } as unknown as DispatchConsumerResult)
+      .mockRejectedValueOnce(Object.assign(new Error('raw text of the server'), { code }));
+    const { result } = renderHook(() => useConsumerChips(makeDeps()));
+    await act(async () => {
+      result.current.dispatchBinding('b-first');
+    });
+    await flush();
+    await act(async () => {
+      result.current.dispatchBinding('b-create-matter');
+    });
+    await flush();
+
+    render(<FluentProvider theme={webLightTheme}>{result.current.consumerChipsSlot}</FluentProvider>);
+    expect(screen.queryByTestId('consumer-chip-b-create-matter') !== null).toBe(shown);
   });
 });
 

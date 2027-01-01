@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Tests.TestSupport;
 
@@ -53,6 +54,13 @@ public sealed class FakeFileCheck : IPromptShieldService
             : PromptShieldResult.Safe(1));
     }
 
+    /// <summary>The check of sent texts as the server builds it for a request, switched on or off.</summary>
+    public static SentTextCheck BuildSent(IPromptShieldService? shield, bool isOn = true, PromptShieldTelemetry? telemetry = null) =>
+        new(Switch(isOn), shield, telemetry);
+
+    /// <summary>The check of sent texts for a test that is not about it.</summary>
+    public static SentTextCheck SentTextsUnchecked => BuildSent(null, isOn: false);
+
     /// <summary>The file check as the server builds it, switched on or off.</summary>
     public static SessionFileTextCheck Build(
         IPromptShieldService? shield,
@@ -62,10 +70,7 @@ public sealed class FakeFileCheck : IPromptShieldService
         ITenantCache? cache = null,
         bool on = true,
         TimeProvider? time = null) => new(
-        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            [PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey] = on ? "true" : "false",
-        }).Build(),
+        Switch(on),
         shield,
         sessions ?? new SessionInMemory(null),
         rehydration,
@@ -73,6 +78,11 @@ public sealed class FakeFileCheck : IPromptShieldService
         cache ?? Mock.Of<ITenantCache>(),
         NullLogger<SessionFileTextCheck>.Instance,
         time);
+
+    private static IConfiguration Switch(bool on) => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        [PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey] = on ? "true" : "false",
+    }).Build();
 
     /// <summary>The file check of a server where it is switched off.</summary>
     public static SessionFileTextCheck Off() => Build(null, on: false);

@@ -578,8 +578,8 @@ describe('the blocked submission: an unsure Override or Return stays locked acro
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('the invoice adjustment after an unsure send or a stale page', () => {
-  const adj = () => line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
-  const withAdjustment = () => review([line(1), adj()], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: -250, approved: 4750 } });
+  const adj = () => line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+  const withAdjustment = () => review([line(1), adj()], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: 250, approved: 4750 } });
   const WIZARD = { name: 'Decide invoice', hidden: true } as const;
 
   async function openWizard(): Promise<HTMLElement> {
@@ -723,7 +723,7 @@ describe('the invoice adjustment after an unsure send or a stale page', () => {
     await within(d).findByTestId('confirm-decision');
     release({
       ok: true,
-      value: { adjustment: { lineId: lineId(90), adjustmentId: 'a1', method: 'percent', value: 5, amount: -250, reason: 'Courtesy', ruleId: null, reviewedOn: '2026-11-03T10:00:00Z' }, removedLineId: null, totals: null, alreadyApplied: false },
+      value: { adjustment: { lineId: lineId(90), adjustmentId: 'a1', method: 'percent', value: 5, amount: 250, reason: 'Courtesy', ruleId: null, reviewedOn: '2026-11-03T10:00:00Z' }, removedLineId: null, totals: null, alreadyApplied: false },
     });
     // The page reads the server's state even though the step is gone.
     await waitFor(() => expect(api.getReview.mock.calls.length).toBeGreaterThan(reads));

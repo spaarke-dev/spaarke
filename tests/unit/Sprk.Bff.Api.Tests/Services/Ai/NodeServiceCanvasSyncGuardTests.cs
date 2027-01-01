@@ -229,6 +229,18 @@ public class NodeServiceCanvasSyncGuardTests
             "the existing canvas node is updated in place");
     }
 
+    /// <summary>The Send Email step was removed; its name keeps its reserved number, so a stored layout never turns the step into another one.</summary>
+    [Fact]
+    public async Task Sync_TheRemovedSendEmailStep_KeepsItsReservedNumber()
+    {
+        var h = new FakeDataverse();
+
+        await CreateService(h).SyncCanvasToNodesAsync(PlaybookId, new CanvasLayoutDto { Nodes = [new CanvasNodeDto { Id = "canvas-1", Type = "sendEmail" }], Edges = [] });
+
+        h.WriteBodies.Should().ContainSingle(w => w.Method == "POST" && w.Url.EndsWith("/sprk_playbooknodes"))
+            .Which.Body.Should().Contain("\"sprk_executortype\":21");
+    }
+
     [Fact]
     public async Task Sync_UserAuthoredPlaybookWithNoNodes_StillCreatesNodes()
     {

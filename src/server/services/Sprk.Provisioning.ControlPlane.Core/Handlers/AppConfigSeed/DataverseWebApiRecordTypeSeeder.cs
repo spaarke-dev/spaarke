@@ -58,6 +58,8 @@ public sealed class DataverseWebApiRecordTypeSeeder : IAppConfigSeeder
         new RecordTypeSeedItem("contact", "Person", "Person", "PERS", "fullname", "sprk_regardingcontact", null),
         new RecordTypeSeedItem("sprk_analysis", "Analysis", "Analysis", "ANA", "sprk_analysisname", "sprk_regardinganalysis", "sprk_analysis_number"),
         new RecordTypeSeedItem("sprk_budget", "Budget", "Budget", "BDGT", "sprk_budgetname", "sprk_regardingbudget", "sprk_budgetnumber"),
+        // The same row as in scripts/dataverse/Setup-OnboardingBatchSchema.ps1. A budget revision has no record-number column.
+        new RecordTypeSeedItem("sprk_budgetrevision", "Budget Revision", "Budget Revision", "BDRV", "sprk_name", "sprk_regardingbudgetrevision", null),
         // field-mapping-server-write-path-r1 task 028 (FR-17): a field-mapping profile names its tables through this catalog, so an
         // Analysis -> Communication profile (the send-time subject/body fill) needs a Communication row. It also gives a record filed
         // under a communication (To Do, Event, Memo, ...) its pair type, which was left empty without it. Communication has no

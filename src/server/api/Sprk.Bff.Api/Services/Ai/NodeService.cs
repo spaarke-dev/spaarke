@@ -1086,7 +1086,7 @@ public class NodeService : INodeService
         "parallel" => ExecutorType.Parallel,
         "wait" => ExecutorType.Wait,
         "createTask" => ExecutorType.CreateTask,
-        "sendEmail" => ExecutorType.SendEmail,
+        "sendEmail" => ExecutorType.SendEmail, // removed step: a stored layout keeps its reserved number, which the run and the validation refuse
         "updateRecord" => ExecutorType.UpdateRecord,
         "callWebhook" => ExecutorType.CallWebhook,
         "sendTeamsMessage" => ExecutorType.SendTeamsMessage,

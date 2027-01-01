@@ -10,6 +10,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Azure.Core;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -70,6 +71,52 @@ public sealed class DataverseWebApiRecordTypeSeederTests
             "Communication has no record-number column, so it never joins the identifier reverse-lookup roster");
 
         DataverseWebApiRecordTypeSeeder.SeedRecordTypes.Select(r => r.TypeCode).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void Onboarding046_TheSchemaScriptsBudgetRevisionRow_HasTheValuesOfTheSeed()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "dataverse", "Setup-OnboardingBatchSchema.ps1"));
+
+        DifferencesFromTheSeed(script).Should().BeEmpty();
+        DataverseWebApiRecordTypeSeeder.SeedRecordTypes.Select(r => r.TypeCode).Should().OnlyHaveUniqueItems().And.NotContain("INVL", "it is the invoice line's");
+
+        // Must-fire controls: another value, another casing, a record number field.
+        DifferencesFromTheSeed(script.Replace("'BDRV'", "'BDGT'", StringComparison.Ordinal)).Should().Equal("sprk_recordtypecode");
+        DifferencesFromTheSeed(script.Replace("= 'Budget Revision'", "= 'Budget revision'", StringComparison.Ordinal))
+            .Should().Equal("sprk_recorddisplayname", "sprk_recordtypename");
+        DifferencesFromTheSeed(script.Replace("sprk_regardingrecordnumberfield = $null", "sprk_regardingrecordnumberfield = 'sprk_name'", StringComparison.Ordinal))
+            .Should().Equal("sprk_regardingrecordnumberfield");
+    }
+
+    /// <summary>The columns in which the script's <c>$BudgetRevisionRecordType</c> and the seed's row of <c>sprk_budgetrevision</c> differ.</summary>
+    private static IReadOnlyList<string> DifferencesFromTheSeed(string script)
+    {
+        var block = Regex.Match(script, @"(?ms)^\$BudgetRevisionRecordType = \[ordered\]@\{(.*?)^\}").Groups[1].Value;
+        var row = Regex.Matches(block, @"(?m)^\s*(\w+)\s*= (?:'([^']*)'|\$null)\s*$")
+            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Success ? m.Groups[2].Value : null);
+        var seed = DataverseWebApiRecordTypeSeeder.SeedRecordTypes.Single(r => r.LogicalName == "sprk_budgetrevision");
+        var expected = new Dictionary<string, string?>
+        {
+            ["sprk_recordlogicalname"] = seed.LogicalName,
+            ["sprk_recordtypename"] = seed.TypeName,
+            ["sprk_recorddisplayname"] = seed.DisplayName,
+            ["sprk_recordtypecode"] = seed.TypeCode,
+            ["sprk_recorddisplaynamefield"] = seed.DisplayNameField,
+            ["sprk_regardingfield"] = seed.RegardingField,
+            ["sprk_regardingrecordnumberfield"] = seed.RegardingRecordNumberField,
+        };
+        return expected.Keys.Union(row.Keys)
+            .Where(c => !expected.TryGetValue(c, out var a) || !row.TryGetValue(c, out var b) || a != b)
+            .Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static string RepoRoot()
+    {
+        // A worktree's .git is a file; a regular checkout's is a directory.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Path.Exists(Path.Combine(dir.FullName, ".git"))) dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException($"No repo root above '{AppContext.BaseDirectory}'.");
     }
 
     [Fact]
