@@ -22,7 +22,8 @@
 - **E, check in the PR:** (1) the budget's result is handed on with `For` set to the revision, otherwise `StampAsync` ignores it and writes no stamp, without an error; test through the real `StampAsync`. (2) a `sprk_recordtype_ref` row for `sprk_budgetrevision` (none on dev 2026-12-31), for every environment, in the owner's request; the stamp job leaves typed and untyped records alone.
 - **Also check:** the request leaves `AssigneeSystemUserId` empty (all ten tables), with a test on a budget with matter and project. The `monitoring.flag.*` records are not listed in the Decided tab; no reader of ours treats an empty core pair as "no restriction" (read 2026-12-31).
 - **uac-r2 agreed to the `For` change 2026-12-31:** only in that one place of the writer, after its checks, with a comment; no helper and no change of the resolver's behaviour. Listing `monitoring.flag.*` in the Decided tab later goes to uac-r2 first (it would show the person's reason).
-- The two lookups on `sprk_decisionrecord` and the record type row still need the owner's yes (the onboarding session asks).
+- **On dev since 2027-01-01 02:37Z WITHOUT the owner's yes** (their script run by mistake without `-DryRun`): both lookups on `sprk_decisionrecord` and the `sprk_budgetrevision` type row. Seen read only: settings like the other subject lookups, no record uses them. The onboarding session asks the owner: keep or remove. We said they can stay from our side.
+- **Writer role:** we agreed to `prvAppendTosprk_BudgetRevision` (Global) in the role SOURCE. The live role lacks it (69 privileges, read only check); the live grant needs the owner's own yes and uac-r2's look, before the build that writes these records. Check in the PR: real line (not pending), new section in `security-roles.md`, next expectations file through provisioning-r1.
 
 ## #5028: "who is the caller" not answered says "try again"
 
