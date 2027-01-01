@@ -33,7 +33,7 @@
 | DEF-76 | The log line and the exception text for a failed Dataverse transaction carry codes and ids only. Not urgent | IP module | #5152 |
 | DEF-77 | IP administrators' list: rights whose priority statement and links do not agree (kind `PRIORITY_STATEMENT`). Done, PR #5166, master ed766b2f0f | IP module | #5163 |
 | DEF-78 | Field-security target for the family of a right (`IpRightFamily`). Done: PR #5170 (5dd8bd0ff8) | IP module | #5167 |
-| DEF-79 | A renewal decision needs the right's family. Own small PR after DEF-78 | IP module | #5168 |
+| DEF-79 | A renewal decision needs the right's family. Done: PR #5175 (ad79acde55) | IP module | #5168 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
