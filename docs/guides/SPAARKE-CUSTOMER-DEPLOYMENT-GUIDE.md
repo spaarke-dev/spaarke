@@ -2150,10 +2150,13 @@ A BFF build whose Signal evaluation reads the column evaluates nothing and write
 evaluation refuses and raises its alert, so run the script when no nightly evaluation is due. The next evaluation after the grants recovers
 by itself.
 
-**The Monitoring administrators team (spaarke-data-onboarding-r1 task 043).** Per environment, in this order: create the team with
-`scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id>` (dry run first, then `-Apply`, then `-Verify`), let the owner
-set its membership (Dataverse makes the account that ran `-Apply` a member, and `-Apply` then ends with exit 1: the owner removes that
-account unless it is wanted), and only then set the App Service settings (section `MonitoringAdmin`; no stamp channel writes them):
+**The Monitoring administrators team (spaarke-data-onboarding-r1 task 043).** Per environment, in this order:
+
+1. Dry run: `scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -EnvironmentUrl <url> -BusinessUnitId <id>`. Without `-EnvironmentUrl` the script uses `DATAVERSE_URL`, else DEV.
+2. With the owner's OK, the same command with `-Apply`, outside DEV also with `-Environment <host label>`. Dataverse makes the account that ran it a member, and `-Apply` then ends with exit 1 although the team was created.
+3. The owner sets the membership, and removes that account unless it is wanted.
+4. The same command with `-Verify`, by the account that ran `-Apply`: it prints the member count and says when that account is still a member.
+5. Only then the App Service settings (section `MonitoringAdmin`; no stamp channel writes them):
 
 | Setting | Meaning |
 |---|---|

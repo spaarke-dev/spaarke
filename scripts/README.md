@@ -106,7 +106,7 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1
 ```
 
 ### `dataverse/Setup-MonitoringAdministratorsTeam.ps1`
-**Purpose:** Creates the owner team "Monitoring administrators" in one business unit (spaarke-data-onboarding-r1 task 043), without a role and without members; it never adds or removes a member. Dry run by default; `-Apply` creates the team when it is missing; `-Verify` prints its id, type and member count and exits 1 when it is missing, duplicated or no owner team. Exit 2 = refused, nothing written. Set `MonitoringAdmin__TeamId` after the owner set the membership.
+**Purpose:** Creates the owner team "Monitoring administrators" in one business unit (spaarke-data-onboarding-r1 task 043), without a role. Dataverse makes the account that runs `-Apply` a member; `-Apply` then exits 1, and the owner removes that account unless it is wanted. The script itself never adds or removes a member. Dry run by default; `-Apply` creates the team when it is missing; `-Verify` prints its id, type and member count and exits 1 when it is missing, duplicated or no owner team. Exit 2 = refused, nothing written. Set `MonitoringAdmin__TeamId` after the owner set the membership.
 **Usage:** 🟡 Dry-run only until the owner approves the environment. Outside DEV `-Apply` also needs `-Environment <host label>`. Test: `tests/scripts/Setup-MonitoringAdministratorsTeam.Tests.ps1`.
 ```powershell
 pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id>           # preview

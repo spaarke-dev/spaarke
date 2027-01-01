@@ -54,7 +54,7 @@ Settings: the approver team's settings are declared in the deployment guide only
 
 ## Known limit
 
-- Dataverse makes the caller a member of a team at its create. The script changes no membership: `-Apply` then ends with exit 1, and every mode names that account's membership (no name, no id) while it lasts. The order in the guide holds in any case: create, the owner sets the membership, then the setting.
+- Dataverse makes the caller a member of a team at its create. The script changes no membership: `-Apply` then ends with exit 1, and every later run by that account says that it is still a member (no name, no id); a run by another account shows the count only. The order in the guide holds in any case: create, the owner sets the membership, then the setting.
 - A wrong owner team in the customer's subtree is told apart only by the optional name. The batch approver team is always refused.
 - `-Verify` checks the team, not whether the unit is in the customer's subtree; the BFF refuses such a team.
 
@@ -65,6 +65,7 @@ Each rule was broken once and restored; the named tests failed.
 | Broken | Failed tests |
 |---|---|
 | `MonitoringAdministratorsTests` (35 tests) | |
+| The batch approver team not refused | 1 |
 | Empty user id not refused | 1 |
 | Id not required | 4 |
 | Customer unit not asked | 4 |
@@ -88,6 +89,8 @@ Each rule was broken once and restored; the named tests failed.
 | A member after the create not reported | 1 |
 | The members' names read | 6 |
 | The root unit accepted | 1 |
+| The caller's membership not named | 1 |
+| `TheStartUpValidation_RefusesANameOnlyTeam`: the new validator not registered | 1 |
 | Guards | |
 | The flag in a column list of the external SPA | 1 (`NothingOfTheExternalSpaNamesTheFlag`) |
 | The column on `sprk_billingevent` in the solution source | 1 (`NoOtherTableDeclaresTheColumn`) |

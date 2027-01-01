@@ -12,8 +12,8 @@
                 an owner team.
 
     This script never adds or removes a member; the owner sets the membership. It reads the ids of the members to count them, never a name.
-    Dataverse makes the caller a member of a team at its create. -Apply then ends with exit 1, and every mode says so for as long as that
-    account is a member: the owner removes it, unless it is wanted, before the setting that gives the team its duty.
+    Dataverse makes the caller a member of a team at its create. -Apply then ends with exit 1, and every later run by that account says so
+    while it is a member: the owner removes it, unless it is wanted, before the setting that gives the team its duty.
 
     The BFF finds the team by its id: put the printed id in MonitoringAdmin__TeamId. The unit must be the customer's main unit or one below it.
 
