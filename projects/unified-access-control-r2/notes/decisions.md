@@ -4382,3 +4382,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01, owner, verbatim, in the release coordinator's session (read there): "3. Yes to both uac-r2 questions" = (1) every task the AI finds in a received email waits for a person's yes, also without a due date; (2) PR 5156 may be merged. Built by uac-r2; messaging merges 5156.
 - 2027-01-01: PR 5156 (messaging-r4) landed as 765b4db0911bdb091fe9f9584c39607770ca8001.
 - 2027-01-01: PR 5174 (rules row 178): AGREE carried to 44326540030434308abfdc32d8ded63e248a7ded.
+- 2027-01-01: PRs of consolidation-r1, AGREE by reading, details in the private notes: 5180 at 47b393ea0851e81e7b91583d52b95e313e0623fd, 5182 at 1822248bab7fdd61c4a2ddb7dc92b71a279ef5ef, 5183 at d811382bdda0d668dd7125444fa595f9eb467bc5; each merges on green checks.
