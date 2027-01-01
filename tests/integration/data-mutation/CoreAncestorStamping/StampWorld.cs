@@ -123,6 +123,9 @@ internal sealed class StampWorld
     private readonly Dictionary<string, Exception> _scanFaults = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Exception> _probeFaults = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Every table whose columns were asked for, in order.</summary>
+    public List<string> Probes { get; } = [];
+
     /// <param name="seam">ISS-010 (#3184): wraps the world's Dataverse (a counting seam); none by default.</param>
     /// <param name="resolverLogger">
     /// The real <see cref="CoreAncestorResolver"/>'s logger (default: none) — GitHub #2049 asserts the level of its
@@ -228,7 +231,7 @@ internal sealed class StampWorld
 
         Resolver = new CoreAncestorResolver(
             Service,
-            (entity, _) => (_probeFaults.GetValueOrDefault(entity) ?? ProbeFault) is { } probeFault ? Task.FromException<IReadOnlySet<string>>(probeFault) : Task.FromResult<IReadOnlySet<string>>(
+            (entity, _) => Probed(entity) is { } probeFault ? Task.FromException<IReadOnlySet<string>>(probeFault) : Task.FromResult<IReadOnlySet<string>>(
                 new HashSet<string>(
                     _columns.TryGetValue(entity, out var c) ? c : Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase)),
             resolverLogger ?? NullLogger<CoreAncestorResolver>.Instance);
@@ -350,6 +353,12 @@ internal sealed class StampWorld
             _columns[entity] = columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         columns.Add(column);
         return this;
+    }
+
+    private Exception? Probed(string entity)
+    {
+        Probes.Add(entity);
+        return _probeFaults.GetValueOrDefault(entity) ?? ProbeFault;
     }
 
     /// <summary>Every read of <paramref name="entity"/>'s columns throws <paramref name="fault"/>.</summary>
