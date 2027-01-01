@@ -90,8 +90,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             _entities.Object, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _bffApplications, NullLogger<IpReinstatementReader>.Instance);
         var mistakes = IpPeriodCloseSamples.MistakeReader(_entities.Object, reinstatements);
         var writer = new IpRenewalDecisionWriter(
-            _entities.Object, _lease, _confirmation, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _standingRecords.WriteAsync, _time, reinstatements,
-            mistakes, _log, _bffApplications);
+            _entities.Object, _lease, _confirmation, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _standingRecords.WriteAsync,
+            _recordWriter!.WriteIpPeriodDecisionChangeAsync, _time, reinstatements, mistakes, _log, _bffApplications);
         return (reinstatements, mistakes, writer);
     }
 

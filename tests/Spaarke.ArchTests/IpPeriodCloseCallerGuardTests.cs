@@ -16,9 +16,10 @@ namespace Spaarke.ArchTests;
 /// and Write on the right, the availability and the row.</item>
 /// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): <c>IpRenewalByHand.StateMistakeAsync</c> for the statement of a mistake,
 /// <c>IpRenewalByHand.TrueOutcomeAsync</c> for the true outcome; the same checks came first.</item>
-/// <item><b>The record of a changed decision</b> (<c>DecisionRecordWriter.WriteIpPeriodDecisionChangeAsync</c>): no caller yet.</item>
+/// <item><b>The record of a changed decision</b> (<c>DecisionRecordWriter.WriteIpPeriodDecisionChangeAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
+/// which hands it to W5 as a delegate; W5 has it written under the lease, reads it back and checks it.</item>
 /// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
-/// who may ask. W5 reads them under the right's lease, for the true outcome; <c>IpRenewalByHand.StatementsAsync</c> after the caller's access was checked, and
+/// who may ask. W5 reads them under the right's lease, for the true outcome and a changed decision; <c>IpRenewalByHand.StatementsAsync</c> after the caller's access was checked, and
 /// <c>IpStageChange.LapsedPeriodAsync</c>, for a reinstatement and its preview, after the caller's Write on the right was. The rules engine asks in one place,
 /// <c>RenewalMistakeStatements.ReadAsync</c>, for its own decisions about a period's Tasks and Actions; its callers are pinned in
 /// <c>IpRenewalCorrectionIntakeCallerGuardTests</c>. The administrators' list (<c>IpUnfinishedList.MistakesAsync</c>) reads them behind the administrator role and
@@ -49,7 +50,7 @@ public class IpPeriodCloseCallerGuardTests
     ];
 
     /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
-    private static readonly string[] EmptyPins = ["decision change record"];
+    private static readonly string[] EmptyPins = [];
 
     private const string ByHand = "Sprk.Bff.Api.Services.Ip.IpRenewalByHand";
 
@@ -102,18 +103,20 @@ public class IpPeriodCloseCallerGuardTests
     {
         "close record" => (Sig(RecordWriter, "WriteIpPeriodCloseAsync", Renewals + "IpPeriodCloseFacts", "System.String", Identities, Ct), new HashSet<MemberSig> { CloseRoute }),
         "correction record" => (Sig(RecordWriter, "WriteIpPeriodCorrectionAsync", Renewals + "IpPeriodCorrection", Identities, Ct), new HashSet<MemberSig> { MistakeRoute, TrueOutcomeStep }),
-        "decision change record" => (Sig(RecordWriter, "WriteIpPeriodDecisionChangeAsync", Renewals + "IpDecisionChangeFacts", "System.String", Identities, Ct), new HashSet<MemberSig>()),
+        "decision change record" => (Sig(RecordWriter, "WriteIpPeriodDecisionChangeAsync", Renewals + "IpDecisionChangeFacts", "System.String", Identities, Ct), IpRenewalDecisionWriterCallerGuardTests.AllowedStandingRecordCallers),
         "statements in force" => (Sig(Reader, "ReadInForceAsync", RightIds, Ct), new HashSet<MemberSig>
         {
             Sig("Sprk.Bff.Api.Services.Ip.IpStageChange", "LapsedPeriodAsync", "System.Guid", "System.DateOnly", "Spaarke.Dataverse.IGenericEntityService", Reader,
                 Logger, "System.String", Ct),
         }),
-        // The reader's own short form, W5's judgement of a true outcome, the routes' one read of a right's statements, and the rules engine's one read (task 405ad).
+        // The reader's own short form, W5's judgement of a true outcome and of a changed decision, the routes' one read of a right's statements, and the rules engine's one read (task 405ad).
         "statements and clashes" => (Sig(Reader, "ReadAsync", RightIds, Ct), new HashSet<MemberSig>
         {
             Sig(Reader, "ReadInForceAsync", RightIds, Ct),
             Sig(IpRenewalDecisionWriterCallerGuardTests.Writer, "JudgeByHandAsync", IpRenewalDecisionWriterCallerGuardTests.Input, Renewals + "IpRenewalDecisionRow",
                 "System.Int32", Renewals + "IpRenewalRightStatus", "System.Guid", "System.Guid", Ct),
+            Sig(IpRenewalDecisionWriterCallerGuardTests.Writer, "ChangeGroundOfRowAsync", Renewals + "IpRenewalDecisionRow", "System.Int32", "System.Guid",
+                "System.Guid", Ct),
             Sig(ByHand, "StatementsAsync", ByHand + "/Caller", Ct),
             Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RenewalMistakeStatements", "ReadAsync", "System.Guid", Ct),
             Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.CorrectedCompletionActions", "StatementsOf", Reader),

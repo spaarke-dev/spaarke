@@ -91,6 +91,10 @@ internal static class IpPeriodCloseSamples
     internal static IpClosedByMistakeReader NoStatements() => new(Mock.Of<IGenericEntityService>(MockBehavior.Strict), IpReinstatementSamples.NoneReader(),
         NullLogger<IpClosedByMistakeReader>.Instance);
 
+    /// <summary>What W5 is given to have a changed decision recorded, for a test in which nobody changes one.</summary>
+    internal static Task<DecisionRecordWriteResult> NoDecisionChange(IpDecisionChangeFacts facts, string? reason, ApplicationRecordIdentities identities, CancellationToken ct) =>
+        throw new InvalidOperationException("No decision is changed here.");
+
     /// <summary>The identities of a server whose Ontology writer is <paramref name="writer"/>, and which knows no BFF user.</summary>
     internal static ApplicationRecordIdentities Identities(Guid? writer = null) =>
         new(Mock.Of<IGenericEntityService>(MockBehavior.Strict), _ => Task.FromResult(writer ?? IpReinstatementSamples.Writer), new HashSet<Guid>());
