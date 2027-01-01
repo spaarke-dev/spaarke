@@ -81,6 +81,9 @@ internal sealed class IpFactSource : IIpFactSource
     internal const string RightEntitySet = "sprk_iprights";
     internal const string FamilyEntitySet = "sprk_ipfamilies";
 
+    /// <summary>The log's code for a person's read of a right that names no family.</summary>
+    internal const string NoFamilyNamedCode = "ip_facts.no_family_named";
+
     private const string RightTable = IpFamilyInvariant.RightTable;
     private const string RightIdColumn = IpFactRows.RightIdColumn;
     private const string FamilyTable = IpFamilyInvariant.FamilyTable;
@@ -280,8 +283,12 @@ internal sealed class IpFactSource : IIpFactSource
         var subject = IpFactRows.RightOf(subjectRow);
 
         // A person's read needs the right's family: without one the question has no answer, as in MayReadAsync.
+        // It lasts until the row is put right, so it has its own code in the log.
         if (reader is not null && subject.FamilyId is null)
+        {
+            _logger.LogWarning("IP facts refused | RightId: {RightId} | Code: {Code}", rightId, NoFamilyNamedCode);
             throw new IpFactAccessUnansweredException(FamilyEntitySet, Guid.Empty);
+        }
 
         // A user sees a related right (an ancestor, a child or designation, the other end of a link), in this family or another, only when
         // the person may read THAT right: reading the subject and its family says nothing about a sibling whose inherited share was removed.

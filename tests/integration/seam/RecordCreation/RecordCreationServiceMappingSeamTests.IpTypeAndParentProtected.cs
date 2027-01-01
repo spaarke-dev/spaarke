@@ -72,13 +72,15 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     /// <summary>A right always has a family by then, so what shows the protection of the family is the warning: without it the rule is only passed over.</summary>
-    [Fact(DisplayName = "IP family: a create-time rule aimed at it gives the warning, and the family the caller names is kept")]
-    public async Task CreateAsync_ARuleAimedAtTheFamily_GivesTheWarning_AndTheCallersFamilyIsKept()
+    [Theory(DisplayName = "IP family: a create-time rule aimed at it or at its stamp gives the warning, and the family the caller names is kept")]
+    [InlineData("sprk_familyid")]
+    [InlineData("sprk_regardingipfamily")]
+    public async Task CreateAsync_ARuleAimedAtTheFamily_GivesTheWarning_AndTheCallersFamilyIsKept(string column)
     {
         var (request, _) = ARightUnderItsFamily(
             new() { ["sprk_source"] = new EntityReference(FamilyTable, MappedTarget), ["sprk_title"] = "From the family" },
-            [Rule("sprk_source", "sprk_familyid", Lookup), Rule("sprk_title", "sprk_title", Text)]);
-        _user.Columns["sprk_ipright"]["sprk_familyid"] = ("Lookup", true);
+            [Rule("sprk_source", column, Lookup), Rule("sprk_title", "sprk_title", Text)]);
+        _user.Columns["sprk_ipright"][column] = ("Lookup", true);
 
         var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
 
@@ -86,7 +88,8 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         var fields = _creates.Should().ContainSingle().Subject.Fields.ToDictionary(f => f.Key, f => (object?)f.Value);
         StringOf(fields, "sprk_FamilyId@odata.bind").Should().Be($"/sprk_ipfamilies({RightsFamily:D})");
         StringOf(fields, "sprk_title").Should().Be("From the family");
-        outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Detail.Contains("sprk_familyid"));
+        outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Detail.Contains(column));
+        fields.Values.Select(v => $"{v}").Should().NotContain(v => v.Contains($"{MappedTarget:D}"), "the rule's family is nowhere on the new right");
         RecordTableRules.RefuseWriterOnlyColumns("sprk_ipright", ["sprk_familyid"]).Should().BeNull("a person or the wizard gives it on the create");
     }
 

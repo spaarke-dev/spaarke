@@ -395,6 +395,8 @@ public class OntologyWriterBaseDateGuardTests
             Assert.Equal([column], DecisionRecordWriter.IpCloseStrayAttributes(new Entity("sprk_ipright", Guid.NewGuid()) { [column] = new EntityReference("sprk_x", Guid.NewGuid()) }));
     }
 
+    // The questions about every application that reads a right leave the Ontology writer out because of this fact. If a read of sprk_ipright is ever added to
+    // Reads for the writer's connection, that exclusion ends and goes back to unified-access-control-r2 for a decision.
     [Fact(DisplayName = "Ontology writer and a right's family: its connection reads no right, and its one update of a right carries neither the family nor its stamp")]
     public void TheWritersConnectionUsesNeitherTheFamilyNorItsStamp()
     {
