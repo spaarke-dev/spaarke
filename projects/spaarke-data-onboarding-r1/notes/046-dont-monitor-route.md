@@ -32,7 +32,9 @@ No route, filter, service, Decision Record entry, regarding map or lineage row y
 | `sprk_regardingfield` | `sprk_regardingbudgetrevision` |
 | `sprk_regardingrecordnumberfield` | empty |
 
-Section G creates it when no row names the table. Two rows, or one with other values, stop the run before any write. Provisioning seeds the same row (`DataverseWebApiRecordTypeSeeder`). The code is unique among the seed's codes and the invoice line's `INVL`, which only its own script creates.
+Section G creates it when no row, active or not, names the table or uses the code. More than one such row, an inactive one or one with other values stops the run before any write; a row is never repaired. Provisioning seeds the same row (`DataverseWebApiRecordTypeSeeder`). The code is unique among the seed's codes and the invoice line's `INVL`, which only its own script creates.
+
+An existing environment that gets the columns by solution import gets the row from the same script with `-RecordTypeRowOnly -DataverseUrl <url> -Apply`, after the import and before the BFF build.
 
 ### `SignalBaseline.BaselineRecordAsync`
 

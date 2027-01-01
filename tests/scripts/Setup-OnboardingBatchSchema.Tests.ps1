@@ -12,6 +12,7 @@
 #   - -VerifyOnly (D-242, the customer stamp after the SpaarkeMaster export): read calls only; passes on a complete world, fails loudly
 #     (exit 1, every missing item listed) on any missing column, option, secured lookup or permission row, and works on a non-DEV URL;
 #   - section G (task 046), the Decision Record's budget subjects and the record type row of sprk_budgetrevision, only behind its switch;
+#   - -RecordTypeRowOnly: that row alone in an existing environment, with its refusals, its stop cases and its read-back;
 #   - section F (task 041), the Baselined option of sprk_signal.sprk_resolutiontype, only behind its switch.
 #
 # Pester 3.4 under pwsh 7 (not Windows PowerShell 5.1, not Pester 6):  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1
@@ -24,7 +25,7 @@ $script:CustomerUrl = 'https://customer1.crm.dynamics.com'
 # Column auditing (owner decision 2026-12-08) is part of the world "as planned": the fake starts the ten audited lookups ON (-Audited)
 # unless the caller passes -AuditOff (DEV today), so every older test keeps asserting what it always did. -AuditOffKey 'table.column'
 # starts ONE audited lookup off.
-function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$Apply, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '', [switch]$IncludeSignalBaselinedValue, [string]$SignalWorld = 'Five', [switch]$IncludeDecisionRecordBudgetLookups, [string]$BudgetWorld = 'Absent') {
+function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$Apply, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '', [switch]$IncludeSignalBaselinedValue, [string]$SignalWorld = 'Five', [switch]$IncludeDecisionRecordBudgetLookups, [string]$BudgetWorld = 'Absent', [switch]$RecordTypeRowOnly, [switch]$NoUrl, [string]$EnvUrl = '') {
     $fixture = Join-Path $PSScriptRoot 'fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1'
     $extra = @(
         if ($IncludeDecisionRecordLookup) { '-IncludeDecisionRecordLookup' }
@@ -40,6 +41,9 @@ function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLoo
         if ($VerifyOnly) { '-VerifyOnly' }
         if ($MigrationClientId) { '-MigrationClientId' }
         if ($Url) { '-Url'; $Url }
+        if ($RecordTypeRowOnly) { '-RecordTypeRowOnly' }
+        if ($NoUrl) { '-NoUrl' }
+        if ($EnvUrl) { '-EnvUrl'; $EnvUrl }
     )
     $raw = (& pwsh -NoProfile -File $fixture -ScriptPath $script:ScriptPath -Scenario $Scenario -Runs $Runs @extra 2>&1 | Out-String)
     $text = [regex]::Replace($raw, "\x1b\[[0-9;]*m", '')
@@ -274,6 +278,7 @@ Describe 'section G: the budget subjects of a Decision Record (-IncludeDecisionR
         @{ World = 'OtherRow'; Why = 'has other values \(sprk_regardingrecordnumberfield\)' }
         @{ World = 'InactiveRow'; Why = 'has other values \(statecode\)' }
         @{ World = 'OtherTarget'; Why = "sprk_regardingbudget already exists as a lookup to 'sprk_matter'" }
+        @{ World = 'CodeElsewhere'; Why = 'found by name or code BDRV\) has other values \(sprk_recordlogicalname, ' }
     ) {
         param($World, $Why)
         $r = Invoke-AgainstFake 'Ok' -Apply -IncludeDecisionRecordBudgetLookups -BudgetWorld $World
@@ -307,6 +312,165 @@ Describe 'section G: the budget subjects of a Decision Record (-IncludeDecisionR
         $r.Exit | Should Be '1'
         $r.Text | Should Match 'VERIFY-ONLY FAILED: 1 item\(s\)'
         $r.Text | Should Match "- $table\.sprk_regardingbudget auditing"
+    }
+}
+
+# Task 046: the row alone, for an existing environment that gets the columns by solution import.
+Describe '-RecordTypeRowOnly: the record type row of sprk_budgetrevision alone' {
+    $row = 'sprk_recordtype_ref[sprk_budgetrevision]'
+    function Invoke-RowOnly([string]$World, [switch]$Apply, [switch]$DryRun, [switch]$VerifyOnly, [int]$Runs = 1) {
+        return Invoke-AgainstFake 'Ok' -RecordTypeRowOnly -Url $script:CustomerUrl -BudgetWorld $World -Apply:$Apply -DryRun:$DryRun -VerifyOnly:$VerifyOnly -Runs $Runs
+    }
+    function Get-Reads($r) { return @([regex]::Matches($r.Text, 'RUNNER-READ: ([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() }) }
+    function Get-Calls($r) { return [regex]::Match($r.Text, 'RUNNER-CALLS: (\d+)').Groups[1].Value }
+    $columnRead = "EntityDefinitions\(LogicalName='sprk_decisionrecord'\)/Attributes\(LogicalName='sprk_regardingbudgetrevision'\)"
+
+    It 'a dry run in another environment says it would create the row, and writes nothing' {
+        $r = Invoke-RowOnly 'ColumnsOnly'
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $head = ($r.RunText[1].Trim() -split "`r?`n" | Select-Object -First 3) -join "`n"
+        $head | Should Match 'Environment : https://customer1\.crm\.dynamics\.com'
+        $head | Should Match 'Mode\s+: DRY-RUN \(the default'
+        $r.Text | Should Match "WOULD CREATE $([regex]::Escape($row))"
+        $r.Text | Should Match 'DRY RUN: nothing was written'
+        $reads = @(Get-Reads $r)
+        $reads.Count | Should Be 2
+        $reads[0] | Should Match $columnRead
+        $reads[1] | Should Match "^sprk_recordtype_refs\?.*sprk_recordlogicalname eq 'sprk_budgetrevision' or sprk_recordtypecode eq 'BDRV'$"
+    }
+
+    Context '-Apply, twice' {
+        $r = Invoke-RowOnly 'ColumnsOnly' -Apply -Runs 2
+
+        It 'the first run sends exactly one POST of the row and nothing else, after it named the environment' {
+            Get-RunExit $r 1 | Should Be '0'
+            Get-RunWrites $r 1 | Should Be '1'
+            Get-RunPublished $r 1 | Should Be ''
+            @([regex]::Matches($r.RunText[1], 'RUNNER-RECORDTYPE: ')).Count | Should Be 1
+            $r.RunText[1] | Should Match '(?s)Environment : https://customer1.*Mode\s+: APPLY.*RUNNER-RECORDTYPE: .*CREATED .*read back'
+        }
+
+        It 'sends the same values as the provisioning seed row of sprk_budgetrevision' {
+            $seeder = Join-Path $repoRoot 'src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiRecordTypeSeeder.cs'
+            $line = @(Get-Content -LiteralPath $seeder | Where-Object { $_ -match 'new RecordTypeSeedItem\("sprk_budgetrevision",' })
+            $line.Count | Should Be 1
+            # The seed's constructor order: logical name, type name, display name, code, display name field, regarding field, number field.
+            $seed = @([regex]::Matches(($line[0] -replace '^.*?RecordTypeSeedItem\(', ''), '"([^"]*)"|\bnull\b') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { '<null>' } })
+            $columns = 'sprk_recordlogicalname', 'sprk_recordtypename', 'sprk_recorddisplayname', 'sprk_recordtypecode', 'sprk_recorddisplaynamefield', 'sprk_regardingfield', 'sprk_regardingrecordnumberfield'
+            $sent = [regex]::Match($r.RunText[1], 'RUNNER-RECORDTYPE: (\{.*\})').Groups[1].Value | ConvertFrom-Json
+            (@($sent.PSObject.Properties.Name | Sort-Object) -join ',') | Should BeExactly (@($columns | Sort-Object) -join ',')
+            (@($columns | ForEach-Object { if ($null -eq $sent.$_) { '<null>' } else { $sent.$_ } }) -join '|') | Should BeExactly ($seed -join '|')
+        }
+
+        It 'the second run writes nothing' {
+            Get-RunExit $r 2 | Should Be '0'
+            Get-RunWrites $r 2 | Should Be '0'
+            $r.RunText[2] | Should Match "exists\s+$([regex]::Escape($row))"
+        }
+    }
+
+    It 'a dry run on an existing row says it exists' {
+        $r = Invoke-RowOnly 'Present' -DryRun
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "exists\s+$([regex]::Escape($row))"
+        $r.Text | Should Not Match 'WOULD CREATE'
+    }
+
+    It 'stops with exit 2 and writes nothing on <World> (<Mode>)' -TestCases @(
+        @{ World = 'TwoRows'; Mode = 'Apply'; Why = '2 sprk_recordtype_ref rows name sprk_budgetrevision or use the code BDRV' }
+        @{ World = 'OtherRow'; Mode = 'Apply'; Why = 'has other values \(sprk_regardingrecordnumberfield\)' }
+        @{ World = 'InactiveRow'; Mode = 'Apply'; Why = 'has other values \(statecode\)' }
+        @{ World = 'CodeElsewhere'; Mode = 'Apply'; Why = 'found by name or code BDRV\) has other values \(sprk_recordlogicalname, ' }
+        @{ World = 'TwoRows'; Mode = 'DryRun'; Why = '2 sprk_recordtype_ref rows' }
+        @{ World = 'InactiveRow'; Mode = 'VerifyOnly'; Why = 'has other values \(statecode\)' }
+    ) {
+        param($World, $Mode, $Why)
+        $switches = @{ $Mode = $true }
+        $r = Invoke-RowOnly $World @switches
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match $Why
+    }
+
+    It 'exits 1 when the row does not read back as exactly one matching row (<World>)' -TestCases @(
+        @{ World = 'NotKept'; Why = 'does not read back as one matching row: no row is found' }
+        @{ World = 'StoredTwice'; Why = 'does not read back as one matching row: 2 sprk_recordtype_ref rows' }
+    ) {
+        param($World, $Why)
+        $r = Invoke-RowOnly $World -Apply
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '1'
+        $r.Text | Should Match $Why
+        $r.Text | Should Not Match 'Nothing was changed'
+        $r.Text | Should Not Match '(?-i)\bCREATED\b'
+    }
+
+    It 'refuses an environment without the column: exit 2, one metadata read, no write' {
+        $r = Invoke-RowOnly 'Absent' -Apply
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'has no column sprk_regardingbudgetrevision in https://customer1\.crm\.dynamics\.com; import the solution first'
+        $reads = @(Get-Reads $r)
+        $reads.Count | Should Be 1
+        $reads[0] | Should Match $columnRead
+    }
+
+    It '-VerifyOnly exits 1 when the row is missing, and 0 when it is there' {
+        $missing = Invoke-RowOnly 'ColumnsOnly' -VerifyOnly
+        $missing.Exit | Should Be '1'
+        $missing.Writes | Should Be '0'
+        $missing.Text | Should Match "VERIFY-ONLY FAILED: $([regex]::Escape($row)) is missing"
+        $there = Invoke-RowOnly 'Present' -VerifyOnly
+        $there.Exit | Should Be '0'
+        $there.Writes | Should Be '0'
+    }
+
+    It 'refuses without -DataverseUrl on the command line, also with $env:DATAVERSE_URL set (<Env>): exit 2, no call' -TestCases @(
+        @{ Env = '' }
+        @{ Env = 'https://customer1.crm.dynamics.com' }
+    ) {
+        param($Env)
+        $r = Invoke-AgainstFake 'Ok' -RecordTypeRowOnly -NoUrl -EnvUrl $Env -BudgetWorld 'ColumnsOnly' -Apply
+        $r.Exit | Should Be '2'
+        Get-Calls $r | Should Be '0'
+        $r.Text | Should Match 'REFUSED - nothing was read or written: -RecordTypeRowOnly needs -DataverseUrl'
+    }
+
+    It 'refuses a URL that is not an https environment URL: exit 2, no call' {
+        $r = Invoke-AgainstFake 'Ok' -RecordTypeRowOnly -Url 'http://customer1.crm.dynamics.com' -BudgetWorld 'ColumnsOnly' -Apply
+        $r.Exit | Should Be '2'
+        Get-Calls $r | Should Be '0'
+        $r.Text | Should Match 'is not an https environment URL'
+    }
+
+    It 'refuses together with <Switch>: exit 2, no call' -TestCases @(
+        @{ Switch = 'IncludeStoredFile' }
+        @{ Switch = 'IncludeDecisionRecordLookup' }
+        @{ Switch = 'IncludeDecisionRecordBudgetLookups' }
+        @{ Switch = 'IncludeSignalBaselinedValue' }
+        @{ Switch = 'MigrationClientId' }
+    ) {
+        param($Switch)
+        $other = @{ $Switch = $true }
+        $r = Invoke-AgainstFake 'Ok' -RecordTypeRowOnly -Url $script:CustomerUrl -BudgetWorld 'ColumnsOnly' -Apply @other
+        $r.Exit | Should Be '2'
+        Get-Calls $r | Should Be '0'
+        $r.Text | Should Match 'REFUSED - nothing was read or written: -RecordTypeRowOnly runs alone'
+    }
+
+    It 'still refuses -Apply with -DryRun: exit 2, no call' {
+        $r = Invoke-RowOnly 'ColumnsOnly' -Apply -DryRun
+        $r.Exit | Should Be '2'
+        Get-Calls $r | Should Be '0'
+    }
+
+    It 'without the switch the script still creates items only in DEV (must-not-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -BudgetWorld 'ColumnsOnly' -Url $script:CustomerUrl -Apply
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'creates items only in https://spaarkedev1\.crm\.dynamics\.com'
     }
 }
 

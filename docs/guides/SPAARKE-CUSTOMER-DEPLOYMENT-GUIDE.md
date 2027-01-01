@@ -2190,11 +2190,15 @@ Signals may rise anyway, the answer says how many, and the caller confirms these
 
 **Release order for a BFF that has this route.** In every environment, in this order:
 
-1. The columns: `sprk_regardingbudget` and `sprk_regardingbudgetrevision` on `sprk_decisionrecord`, and the `sprk_recordtype_ref` row of
-   `sprk_budgetrevision` (`scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups`, on DEV; a SpaarkeMaster
-   release and the provisioning seed elsewhere). The BFF writes and reads both columns: with a build that names them and an environment that
-   lacks them, writes and scans of Decision Records fail.
-2. The role line: Append To on `sprk_budgetrevision` in the role of the identity that writes Decision Records.
+1. The columns: `sprk_regardingbudget` and `sprk_regardingbudgetrevision` on `sprk_decisionrecord` (a SpaarkeMaster release; on DEV,
+   `scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups`). The BFF writes and reads both columns: with a
+   build that names them and an environment that lacks them, writes and scans of Decision Records fail.
+   Then the `sprk_recordtype_ref` row of `sprk_budgetrevision`, which is data and not in the solution. A new environment gets it from the
+   provisioning seed. An existing one gets it, after the import and before the BFF build, from
+   `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -RecordTypeRowOnly -DataverseUrl https://<customer>.crm.dynamics.com -Apply`
+   (without `-Apply` it is a dry run; `-VerifyOnly` checks it).
+2. The role line: Append To on `sprk_budgetrevision` in the role of the identity that writes Decision Records (in the same import where the
+   solution carries it).
 3. The BFF build.
 4. The Monitoring administrators team, as above.
 5. The setting `MonitoringAdmin__TeamId`. Until it is set, the route refuses everyone.
