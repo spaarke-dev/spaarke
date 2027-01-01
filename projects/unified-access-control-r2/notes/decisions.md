@@ -4286,3 +4286,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: mcp-r2: the saved matter summary is made from the matter's own records, shape agreed (private notes); server first, then the two record header controls. Matter health text: owner of the playbook asked.
 - 2027-01-01: 405o S2a (rules): read at e035bb1b39, findings sent; new guard entry agreed; AGREE follows at the SHA on master.
 - 2027-01-01: create wizards (consolidation-r1): the create wizards save only values that are shown on the form; shape agreed with conditions (private notes).
+- 2027-01-01: PR 5146 (intake): AGREE holds at b0018b3fce1b7011e44ff3727f8bad0758b74d7d (one guard list line after 937c8c7831).
