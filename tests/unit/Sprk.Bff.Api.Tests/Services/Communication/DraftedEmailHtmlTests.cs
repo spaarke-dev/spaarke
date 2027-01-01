@@ -155,13 +155,25 @@ public class DraftedEmailHtmlTests
     [InlineData("https://example.test/", "https://localhost/a")]
     [InlineData("https://example.test/", "\uFF45xample.com")]
     [InlineData("https://example.test/", "a@example.test")]
-    [InlineData("https://example.test/", "sub.example.test")]
-    [InlineData("https://www.example.test/", "sub.example.test")]
+    [InlineData("https://example.com/", "sub.example.com")]
+    [InlineData("https://www.example.com/", "sub.example.com")]
     [InlineData("https://www.example.test/", "www.www.example.test")]
     [InlineData("https://www.com/", "https://com/")]
     [InlineData("https://example.test/", "example\u3002com")]
     [InlineData("https://example.test/", "example\uFF61com")]
     [InlineData("https://example.test/", "\uF0B7 example.com")]
+    [InlineData("https://example.test/", "EXAMPLE.COM")]
+    [InlineData("https://example.test/", "See example.com.")]
+    [InlineData("https://example.test/", "contract.final.com")]
+    [InlineData("https://example.test/", "example.legal")]
+    [InlineData("https://example.test/", "files.zip")]
+    [InlineData("https://example.test/", "example.\u0441om")]
+    [InlineData("https://example.test/", "\u0435xample.js")]
+    [InlineData("https://example.test/", "xn--xample-2of.js")]
+    [InlineData("https://example.test/", "example.xn--p1ai")]
+    [InlineData("https://example.test/", "www.example.js")]
+    [InlineData("https://example.test/", "example.js/a")]
+    [InlineData("https://example.test/", "example.js:8443")]
     [InlineData("mailto:a@example.test", "b@example.test")]
     [InlineData("mailto:a@example.test", "a@example.com")]
     [InlineData("mailto:a@example.test", "Mail: a@example.com!")]
@@ -182,6 +194,13 @@ public class DraftedEmailHtmlTests
     [InlineData("https://example.test/", "www.example.test")]
     [InlineData("https://www.example.test/", "example.test")]
     [InlineData("https://www.example.test/", "See https://example.test/a")]
+    [InlineData("https://example.test/a", "123 S.Ct. 456")]
+    [InlineData("https://example.test/a", "Fed.R.Evid. 401")]
+    [InlineData("https://example.test/a", "J.Smith memo")]
+    [InlineData("https://example.test/a", "3.Termination")]
+    [InlineData("https://example.test/a", "Node.js guide")]
+    [InlineData("https://example.test/a", "review.Please see")]
+    [InlineData("https://example.test/a", "Budget.xlsm\u2026")]
     [InlineData("https://example.test/a", "\u00DCber-")]
     [InlineData("https://example.test/a", "\u05D4\u05E1\u05DB\u05DD-")]
     [InlineData("https://example.test/a", "Kl\uFFFDger")]
@@ -315,6 +334,21 @@ public class DraftedEmailHtmlTests
         var kept = DraftedEmailHtml.Reduce($"<a href=\"https://example.test/\">the{space}matter</a>");
         kept.Html.Should().Be($"<a href=\"https://example.test/\">the{space}matter</a>");
         kept.HasRemovals.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Reduce_WithAHostSplitByElementsInLinkText_ReadsItAsOneWord()
+    {
+        DraftedEmailHtml.Reduce("<a href=\"https://example.test/\">exam<b>ple.</b><i>co</i>m</a>").Html
+            .Should().Be("exam<b>ple.</b><i>co</i>m");
+    }
+
+    [Fact]
+    public void TopLevelDomains_HoldTheWholeList()
+    {
+        TopLevelDomains.All.Should().HaveCount(1435).And.Contain(
+            ["com", "net", "org", "legal", "law", "io", "zip", "aaa", "zw", "xn--p1ai", "xn--fiqs8s", "xn--vermgensberatung-pwb"]);
+        TopLevelDomains.All.Should().OnlyContain(domain => domain.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'));
     }
 
     [Fact]

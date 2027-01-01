@@ -869,6 +869,7 @@ public static class DraftedEmailHtml
         // "host/path" names its host; the path may hold a file name that only looks like one.
         private static bool HostsNameAnother(string word, LinkTarget target)
         {
+            var isPlain = IsPlainWord(word);
             foreach (var part in word.Split(AfterHost, StringSplitOptions.RemoveEmptyEntries))
             {
                 var found = false;
@@ -881,7 +882,7 @@ public static class DraftedEmailHtml
                     }
 
                     var run = part[start..i].Trim('.', '-', '_');
-                    if (!LooksLikeHost(run))
+                    if (!LooksLikeHost(run, isPlain))
                     {
                         continue;
                     }
@@ -913,7 +914,34 @@ public static class DraftedEmailHtml
             char.IsLetterOrDigit(character) || char.IsSurrogate(character) || character is '.' or '-' or '_'
             || CharUnicodeInfo.GetUnicodeCategory(character) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark;
 
-        private static bool LooksLikeHost(string text)
+        // A word of ASCII letters, digits and signs alone, with nothing in it that only an address has.
+        private static bool IsPlainWord(string word)
+        {
+            var first = 0;
+            var end = word.Length;
+            while (first < end && char.IsPunctuation(word[first]))
+            {
+                first++;
+            }
+
+            while (end > first && char.IsPunctuation(word[end - 1]))
+            {
+                end--;
+            }
+
+            var text = word.AsSpan(first, end - first);
+            return System.Text.Ascii.IsValid(text)
+                && text.IndexOfAny(AfterHost) < 0
+                && !text.Contains('@')
+                && !text.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+                && !text.Contains("xn--", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Whether the text has the form of a host. In a plain word its ending must also be a top-level domain that exists:
+        /// "S.Ct." and "Node.js" are words.
+        /// </summary>
+        private static bool LooksLikeHost(string text, bool isPlain)
         {
             var labels = text.Split('.');
             if (labels.Length < 2 || labels.Any(label => label.Length == 0))
@@ -928,7 +956,9 @@ public static class DraftedEmailHtml
             }
 
             return last.StartsWith("xn--", StringComparison.Ordinal)
-                || (last.Length >= 2 && !last.Any(char.IsDigit) && !FileEndings.Contains(last));
+                || (isPlain
+                    ? TopLevelDomains.All.Contains(last)
+                    : last.Length >= 2 && !last.Any(char.IsDigit) && !FileEndings.Contains(last));
         }
 
         /// <summary>The text with one form for each letter and dot, or null when it is too long or has no such form.</summary>
