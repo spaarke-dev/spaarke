@@ -44,7 +44,7 @@ internal sealed record ProposedPlan(string PlanJson, string PlanHash, string Rel
 internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnly OfficeDate)
 {
     /// <summary>What every claim key of a candidate starts with.</summary>
-    internal const string ClaimPrefix = "cand:";
+    internal const string ClaimPrefix = RulesEventColumns.CandidateKeyPrefix;
 
     /// <summary>What every claim key of <paramref name="rightId"/> starts with.</summary>
     internal static string ClaimPrefixOf(Guid rightId) => $"{ClaimPrefix}{rightId:N}:";
@@ -159,7 +159,7 @@ internal static class CandidateStop
 internal sealed record DocketCandidate
 {
     /// <summary>The catalog event type of a candidate row. Hard-wired (the catalog entry is created with the adapter, see the task notes).</summary>
-    internal const string TypeCode = "SYS.DOCKET_CANDIDATE";
+    internal const string TypeCode = RulesEventColumns.CandidateTypeCode;
 
     /// <summary>The longest Action type code (fits the claim key's 200 characters with the key's other parts).</summary>
     internal const int ActionCodeMaxLength = 100;

@@ -64,7 +64,8 @@ internal sealed record IpRenewalStandingAnswer
 /// </list>
 /// <para><b>The standing path</b> (uac-r2 ruling on the 064a stop point: option (b), with conditions 1-4). Under the right's lease: (a) the
 /// trusted row; (b) the decision DERIVED from the right's stored data read as the application (<see cref="IpRenewalDecisionRules.StandingDecisionOf"/>:
-/// scope, then the instruction right, parent, family, from its from-period; a pay only from that level's service start date); (c) the row judged (<see cref="IpRenewalDecisionRules.DecideStanding"/>)
+/// scope, then the instruction right, parent, family, from its from-period; a pay only from that level's service start date). While the right's family is not known
+/// the path ends here, for every row, Unavailable <c>ip_renewal.family_unknown</c>; (c) the row judged (<see cref="IpRenewalDecisionRules.DecideStanding"/>)
 /// BEFORE any record, so a period that needs nothing gets no record; (d) the keyed record written FIRST, as the Decision Record writer, at
 /// <see cref="IpRenewalDecisionKey.StandingRecordIdOf"/> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>, idempotent); (e) the record
 /// READ BACK at the recomputed id and checked exactly as any record (<see cref="IpRenewalDecisionRules.StandingRecordProblem"/>); the write's own
@@ -507,7 +508,11 @@ internal sealed partial class IpRenewalDecisionWriter
                     }
                     else
                     {
-                        if (IpFactCodes.InstructionEnd(facts.InstructionLevels, period) is { } end)
+                        if (derived.Code == IpRenewalPeriodRules.FamilyUnknownCode)
+                        {
+                            _logger.LogWarning("[IP-RENEWAL-DECISION] the right's family is not known | RightId: {RightId} | Code: {Code}", rightId, derived.Code);
+                        }
+                        else if (IpFactCodes.InstructionEnd(facts.InstructionLevels, period) is { } end)
                         {
                             _logger.LogWarning("[IP-RENEWAL-DECISION] renewal instruction | RightId: {RightId} | Code: {Code} | Source: {Source}",
                                 rightId, IpFactCodes.InstructionEndedCode, IpRenewalDecisionRules.LevelKindOf(end));
@@ -901,13 +906,15 @@ internal sealed partial class IpRenewalDecisionWriter
 
     /// <summary>
     /// The period's standing on the row as judged, when nothing is written: THE one judgement of the standing entry and of
-    /// <see cref="ReadPeriodStandingAsync"/>. A standing Abandon whose look-up ends is Settled when it stays (<see cref="IpRenewalDecisionRules.AbandonStays"/>);
+    /// <see cref="ReadPeriodStandingAsync"/>. While the right's family is not known it is unavailable, whatever the row holds. A standing Abandon whose look-up ends is Settled when it stays (<see cref="IpRenewalDecisionRules.AbandonStays"/>);
     /// one that does not stay is Open, and the standing entry takes it back. When that cannot be told, because the row has no date or the series cannot be
     /// judged, the answer is a refusal, never Settled and never Open; what cannot be read now is unavailable. Every other row is classified as it stands.
     /// </summary>
     private async Task<IpRenewalStandingAnswer> JudgedPeriodStandingAsync(
         IpRenewalDecisionRow row, int period, Guid me, IpRenewalRightStatus right, IpRenewalStandingDerivation derived, Guid rightId, CancellationToken ct)
     {
+        if (derived.Code == IpRenewalPeriodRules.FamilyUnknownCode)
+            return IpRenewalStandingAnswer.Unavailable(derived.Code);
         var ended = IpRenewalDecisionRules.HoldsEndedStandingDecision(row, derived);
         if (derived.LevelUnread && IpRenewalDecisionRules.HoldsOpenStandingDecision(row))
             return IpRenewalStandingAnswer.Unavailable(IpRenewalDecisionRules.UnavailableCode);
@@ -1005,7 +1012,8 @@ internal sealed partial class IpRenewalDecisionWriter
     }
 
     /// <summary>The right's, its procedural parent's and its family's standing-instruction data, read as the application (condition 3). Internal
-    /// since task 064h: W3 reads the two scope values from it (<see cref="IpRenewalPeriodRules.ScopeProblem"/>), so the scope is read in one place.</summary>
+    /// since task 064h: W3 reads from it whether the family is known, and the two scope values (<see cref="IpRenewalPeriodRules.ScopeProblem"/>), so both are read
+    /// in one place. A right that is not there has no facts: its family is not called unknown.</summary>
     internal async Task<IpRenewalStandingFacts> StandingFactsAsync(Guid rightId, CancellationToken ct)
     {
         var right = await OneAsync(IpRenewalPeriodWriter.RightTable, IpRenewalPeriodWriter.RightIdColumn, rightId,
@@ -1032,7 +1040,7 @@ internal sealed partial class IpRenewalDecisionWriter
             ParentServiceStart = ServiceStart(parent),
             FamilyServiceStart = ServiceStart(family),
             ParentUnread = parent is null && right?.GetAttributeValue<EntityReference>(ParentColumn) is not null,
-            FamilyUnread = family is null && right?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightFamilyColumn) is not null,
+            FamilyUnread = right is not null && family is null,
         };
 
         static DateOnly? ServiceStart(Entity? level) =>

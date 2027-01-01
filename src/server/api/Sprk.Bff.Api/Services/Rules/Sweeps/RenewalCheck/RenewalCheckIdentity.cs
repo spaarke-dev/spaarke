@@ -45,6 +45,12 @@ internal static class RenewalCheckEvents
 
     /// <summary>Warning, at most once for a complete pass: what it found that a system alert is raised for, as counts, under the correlation id of that alert.</summary>
     internal static readonly EventId PassAlerts = new(50581, nameof(PassAlerts));
+
+    /// <summary>Warning: an evaluation the check was to start was not started, or the starts of a tick ended before their work was done. Nothing else is changed by it.</summary>
+    internal static readonly EventId NotStarted = new(50582, nameof(NotStarted));
+
+    /// <summary>Error, only for a complete pass: the close records the check cannot use, each with the right it names, under the correlation id of the alert that is raised for them.</summary>
+    internal static readonly EventId CloseRecords = new(50583, nameof(CloseRecords));
 }
 
 internal enum RenewalIdentityState

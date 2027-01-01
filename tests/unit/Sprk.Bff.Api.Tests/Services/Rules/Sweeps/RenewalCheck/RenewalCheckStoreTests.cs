@@ -301,7 +301,7 @@ public sealed class RenewalCheckStoreTests
 
         var slot = (await ReadAsync()).Slot(Key)!;
         Assert.Equal(new RenewalAcknowledgement(7, RenewalCheckWorld.Person, Day1, Due), slot.Acknowledgement);
-        Assert.Equal((2, Day1), (slot.Attempts, slot.LastAttemptOn!.Value));
+        Assert.Equal((2, "rnwchk1:p007:x", new RenewalLastStart(RenewalCheckWorld.Person, Day1)), (slot.Attempts, slot.AttemptsOf, slot.LastStart));
     }
 
     [Fact]
@@ -358,7 +358,7 @@ public sealed class RenewalCheckStoreTests
         Assert.Equal((8, RenewalCheckCodes.Start), (slot.ExpectedPeriod, slot.State));
         Assert.Equal(
             (null, null, 0, null),
-            (slot.Acknowledgement, slot.Fingerprint, slot.Attempts, slot.LastAttemptOn));
+            (slot.Acknowledgement, slot.Fingerprint, slot.Attempts, slot.LastStart));
         var row = _world.Row(SlotId());
         Assert.Equal(old.GetAttributeValue<EntityReference>("createdby").Id.ToString(), row[Column.ReplacedCreator]);
         Assert.Equal(old.GetAttributeValue<EntityReference>("modifiedby").Id.ToString(), row[Column.ReplacedModifier]);
@@ -747,7 +747,7 @@ public sealed class RenewalCheckStoreTests
     private static (string, object?)[] LaterColumns() =>
     [
         (Column.AckPeriod, 7), (Column.AckBy, RenewalCheckWorld.Person.ToString("D")), (Column.AckOn, Day1.UtcDateTime), (Column.AckGraceDate, Due.ToDateTimeUnspecified()),
-        (Column.Attempts, 2), (Column.LastAttemptOn, Day1.UtcDateTime),
+        (Column.Attempts, 2), (Column.AttemptsOf, "rnwchk1:p007:x"), (Column.LastAttemptOn, Day1.UtcDateTime), (Column.LastRunId, RenewalCheckWorld.Person.ToString("D")),
     ];
 
     /// <summary>The slot's row, complete, in the three ways that make it someone else's.</summary>

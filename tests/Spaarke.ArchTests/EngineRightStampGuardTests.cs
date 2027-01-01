@@ -305,6 +305,17 @@ public class EngineRightStampGuardTests
     /// </summary>
     private const string SealFile = "src/server/shared/Spaarke.Rules/Plans/EventSeal.cs";
 
+    /// <summary>
+    /// Task 414c: the files of the library <c>Spaarke.Rules.Data</c> that may name the column, by repo-relative path equality: its name, which the BFF's constant refers to, and the reader
+    /// of the Actions and Tasks about a page of rights. The library has no member that writes (<see cref="RulesDataLibrarySurfaceGuardTests"/>).
+    /// </summary>
+    private static readonly string[] LibraryFiles =
+    [
+        "src/server/shared/Spaarke.Rules.Data/RulesEventColumns.cs",
+        "src/server/shared/Spaarke.Rules.Data/RulesEventPageReader.cs",
+        "src/server/shared/Spaarke.Rules.Data/RulesEventRow.cs",
+    ];
+
     /// <summary>The ownership parents, whose <c>Citations</c> declares the engine right a citation (uac-r2, 2026-12-17: accepted).</summary>
     private const string CitationFile = "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs";
 
@@ -350,6 +361,7 @@ public class EngineRightStampGuardTests
         Assert.Contains(files, f => IsTheAllowedSharedMention(f.Item1, f.Item2));
         Assert.Contains(files, f => IsTheAllowedCitationMention(f.Item1, f.Item2));
         Assert.Contains(files, f => f.Item1.Replace('\\', '/') == SealFile && Names(f.Item2));
+        Assert.All(LibraryFiles, file => Assert.Contains(files, f => f.Item1.Replace('\\', '/') == file && Names(f.Item2)));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -387,6 +399,8 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs", CitationFileText()), // the resolver asks the list; it keeps no copy
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", CitationFileText()), // the same mention, another file
             ("other/" + CitationFile, CitationFileText()),
+            ("src/server/shared/Spaarke.Rules.Data/IpFactPageReader.cs", "RulesEventColumns.EngineRight"), // task 414c: another file of the library
+            ("other/" + LibraryFiles[0], "EngineRight"),
             ("other/" + SealFile, "public Guid? EngineRight { get; init; }"), // task 405h: the seal's own file only
             ("src/server/shared/Spaarke.Rules/Plans/Other.cs", "public Guid? EngineRight { get; init; }"),
         ];
@@ -420,7 +434,7 @@ public class EngineRightStampGuardTests
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
         files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text) && !IsTheAllowedCitationMention(f.Path, f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
-            .Where(p => p != SealFile && !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
+            .Where(p => p != SealFile && !LibraryFiles.Contains(p) && !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
             .ToArray();
 

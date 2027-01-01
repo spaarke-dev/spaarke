@@ -15,6 +15,24 @@ internal sealed record RenewalStoredFingerprint(string Value, int PlannerNumber)
 /// <summary>What a person acknowledged (written by task 405p). The right is the row's own.</summary>
 internal sealed record RenewalAcknowledgement(int Period, Guid By, DateTimeOffset On, LocalDate? GraceDate);
 
+/// <summary>The decision about a slot as its row keeps it (task 405o).</summary>
+/// <param name="Kind">What was decided.</param>
+/// <param name="Code">Why, as in <see cref="RenewalStartDecision.Code"/>.</param>
+/// <param name="RunId">The run that a start would make or take up again: it stands for the Action and the pass key, from which it is computed.</param>
+internal sealed record RenewalStoredStart(RenewalStartKind Kind, string? Code, Guid? RunId);
+
+/// <summary>The last evaluation the check started for a slot.</summary>
+/// <param name="RunId">Its run, which is there once the evaluation has begun.</param>
+/// <param name="On">When it was started.</param>
+internal sealed record RenewalLastStart(Guid RunId, DateTimeOffset On);
+
+/// <summary>A slot that a later tick acts on: its start is made or still to be made, or could not be decided.</summary>
+internal sealed record RenewalDueStart(RenewalCheckKey Key, RenewalStoredStart Start, RenewalLastStart? Last, LocalDate? DueDate)
+{
+    /// <summary>The version number of its row: of two rows the one with the lower number was written longer ago. 0 when it is not known.</summary>
+    public long Version { get; init; }
+}
+
 /// <summary>The stored row of one right and slot.</summary>
 internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)
 {
@@ -30,10 +48,20 @@ internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)
 
     public RenewalStoredFingerprint? Fingerprint { get; init; }
 
-    /// <summary>For display (task 405o): the attempts that decide are read from the runs.</summary>
+    /// <summary>What the check decided to start for the slot (task 405o); null when nothing was decided, or nothing is to be started or said.</summary>
+    public RenewalStoredStart? Start { get; init; }
+
+    /// <summary>The last evaluation the check started for the slot; null when it started none.</summary>
+    public RenewalLastStart? LastStart { get; init; }
+
+    /// <summary>How often a start was made once more for the inputs <see cref="AttemptsOf"/>. Every other attempt is read from the runs.</summary>
     public int Attempts { get; init; }
 
-    public DateTimeOffset? LastAttemptOn { get; init; }
+    /// <summary>What <see cref="Attempts"/> counts for: the inputs (<see cref="RenewalCheckPassKey.InputsOf"/>) and the Action (<see cref="RenewalCheckRecord.StartInputsOf"/>).</summary>
+    public string? AttemptsOf { get; init; }
+
+    /// <summary>How often a start was made once more for these inputs and this Action.</summary>
+    internal int AttemptsFor(string? inputs) => string.Equals(AttemptsOf, inputs, StringComparison.Ordinal) ? Attempts : 0;
 
     public RenewalAcknowledgement? Acknowledgement { get; init; }
 }
@@ -207,6 +235,13 @@ internal sealed record RenewalCheckRecord(RenewalCheckKey Key, RenewalComparison
 
     /// <summary>Why the expected period could not be checked, when that is so: it is then the state, and <see cref="Outcome"/> holds the results that stand.</summary>
     public string? NotChecked { get; init; }
+
+    /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing, and nothing is then kept of an earlier decision.</summary>
+    public RenewalStartDecision? Start { get; init; }
+
+    /// <summary>What a start of <paramref name="actionId"/> for the slot is counted by: the inputs and the Action; null when the inputs cannot be written.</summary>
+    internal string? StartInputsOf(Guid actionId) =>
+        Period is { } period && Fingerprint is { } of && RenewalCheckPassKey.InputsOf(of.PlannerNumber, period, of.Value) is { } inputs ? $"{inputs}:{actionId:N}" : null;
 
     /// <summary>What is kept as the state: the result that asks for nothing, a start or another look, else the first finding.</summary>
     internal (string Code, string? Reason) State
@@ -456,8 +491,12 @@ internal sealed class RenewalCheckRows
             DueDate = Column.DateIn(row, Column.DueDate),
             LastTaskId = Column.IdIn(row, Column.TaskId),
             Fingerprint = FingerprintIn(row, Column.Fingerprint, Column.FingerprintPlanner),
+            Start = RenewalStartKinds.Of(Column.CodeIn(row, Column.StartKind)) is { } start
+                ? new RenewalStoredStart(start, Column.CodeIn(row, Column.StartCode), Column.IdIn(row, Column.StartRunId))
+                : null,
+            LastStart = Column.IdIn(row, Column.LastRunId) is { } run && Column.InstantIn(row, Column.LastAttemptOn) is { } started ? new RenewalLastStart(run, started) : null,
             Attempts = Column.CountIn(row, Column.Attempts),
-            LastAttemptOn = Column.InstantIn(row, Column.LastAttemptOn),
+            AttemptsOf = Column.CodeIn(row, Column.AttemptsOf),
             Acknowledgement = row.GetAttributeValue<int?>(Column.AckPeriod) is { } period && Column.IdIn(row, Column.AckBy) is { } by
                     && Column.InstantIn(row, Column.AckOn) is { } on
                 ? new RenewalAcknowledgement(period, by, on, Column.DateIn(row, Column.AckGraceDate))

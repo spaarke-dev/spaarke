@@ -55,6 +55,26 @@ public sealed class SearchAuthorizationSharedMethodTests
     private const string Documents = "sprk_documents";
     private const string CallerOid = "6f0c1a52-0000-4000-8000-000000000027";
 
+    // ══ The table of a record parent ═════════════════════════════════════════════════════════════════════════════════
+
+    [Theory(DisplayName = "The logical name of a parent's entity set is the table's own name, not the shorthand the routes also accept")]
+    [InlineData("sprk_matters", "sprk_matter")]
+    [InlineData("sprk_projects", "sprk_project")]
+    [InlineData("sprk_workassignments", "sprk_workassignment")]
+    [InlineData("sprk_invoices", "sprk_invoice")]
+    public void LogicalNameOf_AnAuthorizableEntitySet_IsTheTablesLogicalName(string entitySet, string logicalName)
+    {
+        SemanticSearchAuthorizationFilter.LogicalNameOf(entitySet).Should().Be(logicalName);
+    }
+
+    [Fact(DisplayName = "An entity set the search routes do not authorize has no logical name: it throws, it is never an empty one")]
+    public void LogicalNameOf_AnEntitySetThatIsNotAuthorizable_Throws()
+    {
+        var lookup = () => SemanticSearchAuthorizationFilter.LogicalNameOf("sprk_documents");
+
+        lookup.Should().Throw<InvalidOperationException>();
+    }
+
     // ══ Document search ══════════════════════════════════════════════════════════════════════════════════════════════
 
     [Fact(DisplayName = "scope=entity, readable parent: the method returns the route's rows and counts — off-parent rows dropped, SPE pointers stripped, an unreadable document trimmed")]

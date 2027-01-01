@@ -147,7 +147,7 @@ FOR EACH playbook:
     E. Prompt-driven node (executor type ∈ {AiAnalysis=0, AiCompletion=1, AiEmbedding=2}) has NULL Action FK
        → 🔴 ERROR — executor's `Validate()` will fail at runtime ("Action FK required for prompt-driven executor"). Recommended: pick or author an Action row via `jps-action-create`.
 
-    F. Pure executor (Condition, Start, ReturnResponse, EntityNameValidator, UpdateRecord, SendEmail, CreateTask, CallWebhook, SendTeamsMessage, etc. — anything NOT in the prompt-driven trio) has NON-NULL Action FK
+    F. Pure executor (Condition, Start, ReturnResponse, EntityNameValidator, UpdateRecord, CreateTask, CallWebhook, SendTeamsMessage, etc. — anything NOT in the prompt-driven trio) has NON-NULL Action FK
        → 🟡 WARNING — Action FK is unused at runtime for pure executors. Not load-bearing but suggests author confusion about the R7 model. Recommended: NULL out the FK.
 
     G. Compose strategy + scope hints on multi-output playbooks

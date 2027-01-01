@@ -96,6 +96,10 @@ public sealed class CloseChoiceRecordTests
         EvaluateActionJobHandler.IsReservedPassKey(closed.State.PassKey!).Should().BeTrue();
     }
 
+    [Fact(DisplayName = "405o: the id of a close record is this one for this close: scripts/rules/Save-CloseRecord.ps1 computes it too, and its tests hold the same pair")]
+    public void TheIdOfARecord_IsTheOneTheScriptComputes() =>
+        RunRecorder.CloseChoiceRunIdFor(new Guid("01234567-89ab-cdef-0123-456789abcdef")).Should().Be(new Guid("875955b0-602e-51ee-b5b4-1752142eab5a"));
+
     [Fact(DisplayName = "408b-2: the block id is the only thing of an entry that changes with the Action; a Task of an earlier block keeps that block's id")]
     public async Task OnlyTheBlockId_IsTranslated()
     {

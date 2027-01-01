@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -10,17 +11,21 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Sprk.Bff.Api.Services.SystemAlerts;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Column = Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckColumns;
 using Rights = Sprk.Bff.Api.Tests.Services.Rules.Sweeps.RenewalCheck.RenewalCheckReaderWorld;
 
@@ -70,6 +75,9 @@ internal sealed class RenewalCheckJobWorld
 
     internal Rights Stored => World.Stored;
 
+    /// <summary>The office of a right: one the rules expect renewals of, or one they expect nothing of, so that no period of the right is missing.</summary>
+    internal void ExpectRenewals(Guid right, bool expected) => Stored.Facts[right]["asset.office.st3Code"] = FactValue.OfText(expected ? "US" : "ZZ");
+
     internal RenewalCheckWorld Table => World.Table;
 
     internal FakeTimeProvider Clock => World.Clock;
@@ -101,6 +109,23 @@ internal sealed class RenewalCheckJobWorld
     /// <summary>Every job that was submitted to the queue a tick has: the one way an evaluation is started (<see cref="JobSubmissionService"/>).</summary>
     internal List<JobContract> Submitted { get; } = [];
 
+    /// <summary>Whether the queue refuses the next job.</summary>
+    internal Func<bool> QueueFails { get; set; } = () => false;
+
+    /// <summary>The settings as they are at the moment they are read, as the configuration of a running application has them.</summary>
+    private sealed class Settings(RenewalCheckJobWorld world) : ConfigurationProvider, IConfigurationSource
+    {
+        public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
+
+        public override bool TryGet(string key, out string? value)
+        {
+            value = key == RenewalCheckStarter.ModeKey ? world.Options.Mode
+                : key == IpRenewalsOptions.EnabledKey ? world.Finding.Renewals.Enabled.ToString()
+                : null;
+            return value is not null;
+        }
+    }
+
     /// <summary>The one call that times out, by its number.</summary>
     internal int FaultAtCall { get; set; }
 
@@ -112,7 +137,7 @@ internal sealed class RenewalCheckJobWorld
         services.AddSingleton(typeof(ILogger<>), typeof(Logger<>));
         services.AddSingleton(_dataverse.Object);
         services.AddSingleton<TimeProvider>(Clock);
-        services.AddSingleton(RenewalReleaseTestData.Jobs(Submitted));
+        services.AddSingleton(RenewalReleaseTestData.Jobs(Submitted, () => QueueFails()));
         services.AddSingleton<IOptions<RenewalCheckOptions>>(new OptionsWrapper<RenewalCheckOptions>(Options));
         services.AddScoped<OfficeReleaseLoad>(_ => _ => LoadFault is { } fault
             ? Task.FromException<RuleStoreLoad>(fault)
@@ -124,6 +149,9 @@ internal sealed class RenewalCheckJobWorld
         services.AddScoped(_ => Finding.Tasks());
         services.AddSingleton(AlertService());
         services.AddScoped(_ => Stored.StartActions());
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Add(new Settings(this)).Build());
+        services.AddScoped(_ => new RunRecorder(_dataverse.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance));
+        services.AddScoped<RenewalCheckStarter>();
         services.AddScoped<RenewalCheckSweep>();
         await using var provider = services.BuildServiceProvider(validateScopes: true);
         var result = await new RenewalCheckJob(provider.GetRequiredService<IServiceScopeFactory>(), Clock)

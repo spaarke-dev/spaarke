@@ -467,7 +467,7 @@ internal sealed record LookupUserMembershipNodeConfig
     /// unified-access-control-r2 task 152 (ADR-034 Amendment A3): <c>"people"</c> selects the people-targeting
     /// surface (records FOR the user — human Created By, Assigned To via the linked contact, personal ownership;
     /// never team/BU/organization ownership). <c>null</c> keeps the default AI-scoping surface. Required as
-    /// <c>"people"</c> on every node whose output reaches a CreateNotification, SendEmail or briefing node.
+    /// <c>"people"</c> on every node whose output reaches a CreateNotification or briefing node.
     /// </summary>
     [JsonPropertyName("targeting")]
     public string? Targeting { get; init; }
