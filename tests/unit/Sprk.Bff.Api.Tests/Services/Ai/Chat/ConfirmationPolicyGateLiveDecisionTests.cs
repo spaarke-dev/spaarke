@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 
@@ -438,6 +439,7 @@ public class ConfirmationPolicyGateLiveDecisionTests
         services.AddHttpContextAccessor();
         services.AddSingleton<IOptions<DataverseOptions>>(
             Options.Create(new DataverseOptions { EnvironmentUrl = EnvUrl }));
+        services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         var rootServices = services.BuildServiceProvider();
         pending = rootServices.GetRequiredService<PendingPlanManager>();
 

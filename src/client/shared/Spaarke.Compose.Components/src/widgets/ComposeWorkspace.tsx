@@ -114,6 +114,7 @@ import { useComposeWorkspaceReceivers } from './useComposeWorkspaceReceivers';
 // standalone LegalWorkspace mount (no bridge provider) → registration is skipped, Save still works.
 import {
   useComposeActiveDocumentRegistration,
+  useWithdrawComposeActiveDocument,
   useRegisterComposeRedlineAcceptHandler,
   useRegisterComposeVisibilityHandler,
   useRegisterComposeInsertSuggestionHandler,
@@ -145,6 +146,7 @@ import {
   CONTENT_STATE_MESSAGES,
   type ContentState,
   type LookupResult,
+  showOtherElementsAsText,
 } from '@spaarke/ui-components';
 // FR-14 (task 051) — Review Summary toolbar control: shared types + pure email-body formatting for the
 // persisted record (render-from-persisted; see file docblock). R8 §GAPS-5 Phase 3 adds the WRITE-path
@@ -979,7 +981,7 @@ export interface ComposeWorkspaceProps {
    * spaarkeai-compose-r2 (multi-Compose-tab) — whether THIS editor's workspace tab is the ACTIVE
    * (visible) tab. Defaults to `true` (standalone / single-instance mounts are always "active").
    * When `false`, this instance suppresses the load-time active-document auto-registrations and
-   * the visibility-conduit visible=true register, so only the ACTIVE tab's document is the
+   * the visibility-conduit register, so only the ACTIVE tab's document is the
    * session's active document. The becoming-active re-registration flows through the tab-scoped
    * `tab_change` effect.
    */
@@ -1858,7 +1860,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         setChangeSummaryMessage(outcome.message);
         return;
       case 'dispatched':
-        // The Assistant renders the summary. Nothing to say here — a banner would duplicate it.
+      case 'not-run':
+        // The Assistant renders the summary, or says why there is none. A banner would duplicate it.
         return;
     }
   }, [state.documentRef?.speDriveItemId, effectiveDriveId, tenantId, requestSummary]);
@@ -4678,11 +4681,14 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           // ActiveDocument.DocumentSessionId → a typed revise/draft (TEXT path) routes into THIS doc session.
           // task 012 (r6): register the RETAINED bytes (the server's minted-id echo when present) so
           // the chat-session copy shares the mount's paraId universe.
-          void registerActiveDocumentRef.current?.({
-            docxBytes: retainedBytes,
-            fileName: file.name,
-            documentSessionId: browseDocumentSessionId,
-          });
+          // Only while this tab is still in view; the tab_change effect below registers it when it comes back.
+          if (isActiveTabRef.current !== false) {
+            void registerActiveDocumentRef.current?.({
+              docxBytes: retainedBytes,
+              fileName: file.name,
+              documentSessionId: browseDocumentSessionId,
+            });
+          }
         })();
       };
       reader.onerror = () => {
@@ -4730,36 +4736,27 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   }, [mountBornInEditor]);
 
   // -------------------------------------------------------------------------
-  // R3 — "Visible to assistant" toggle → active-document register/withdraw
+  // R3 — the active document follows the active workspace tab
   // -------------------------------------------------------------------------
-  // The toggle lives on the WORKSPACE tab strip (WorkspacePane.handleToggleVisibility), but the
-  // loaded document BYTES live HERE. When the user toggles it ON we register the doc's identity +
-  // extracted text into the chat context via the SAME conduit the Browse / stored-doc (DEF-10) /
-  // upload auto-registers use (`registerActiveDocument` → chat upload → ChatSessionFile RAG +
-  // ActiveDocument); OFF withdraws it (`visible: false` in the POST body, mapped server-side). No new
-  // conduit machinery (§11) — this handler just parameterizes the existing one with `visible`.
-  const handleComposeVisibilityChange = React.useCallback(
-    (visible: boolean): void => {
-      if (state.status !== 'loaded' && state.status !== 'saving') return;
-      if (!state.docxBytes) return;
-      // spaarkeai-compose-r2 (multi-Compose-tab): the visibility conduit is single-slot (the bridge
-      // holds ONE editor handler; the last-mounted instance wins the slot). Guard the REGISTER
-      // (visible=true) so an INACTIVE instance holding the slot cannot claim the session's active
-      // document when WorkspacePane drives visible=true for a DIFFERENT active Compose tab — the
-      // active tab registers via the tab-scoped tab_change effect below. A WITHDRAW (visible=false,
-      // switch to a non-document tab) is session-level and safe from any instance, so it is allowed
-      // through regardless of active state.
-      if (visible && isActiveTabRef.current === false) return;
-      void registerActiveDocumentRef.current?.({
-        docxBytes: state.docxBytes,
-        fileName: state.documentRef?.fileName,
-        documentSessionId: state.sessionId,
-        sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
-        visible,
-      });
-    },
-    [state.status, state.docxBytes, state.documentRef?.fileName, state.documentRef?.speDriveItemId, state.sessionId]
-  );
+  // WorkspacePane decides when a Compose tab is in view, but the loaded document BYTES live HERE. This
+  // handler registers the doc's identity + extracted text into the chat context via
+  // the SAME conduit the Browse / stored-doc (DEF-10) / upload auto-registers use
+  // (`registerActiveDocument` → chat upload → ChatSessionFile RAG + ActiveDocument).
+  const handleComposeVisibilityChange = React.useCallback((): void => {
+    if (state.status !== 'loaded' && state.status !== 'saving') return;
+    if (!state.docxBytes) return;
+    // spaarkeai-compose-r2 (multi-Compose-tab): the visibility conduit is single-slot (the bridge
+    // holds ONE editor handler; the last-mounted instance wins the slot). An INACTIVE instance holding
+    // the slot must not claim the session's active document when WorkspacePane drives it for a
+    // DIFFERENT active Compose tab — the active tab registers via the tab-scoped tab_change effect below.
+    if (isActiveTabRef.current === false) return;
+    void registerActiveDocumentRef.current?.({
+      docxBytes: state.docxBytes,
+      fileName: state.documentRef?.fileName,
+      documentSessionId: state.sessionId,
+      sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
+    });
+  }, [state.status, state.docxBytes, state.documentRef?.fileName, state.documentRef?.speDriveItemId, state.sessionId]);
   useRegisterComposeVisibilityHandler(handleComposeVisibilityChange);
 
   // -------------------------------------------------------------------------
@@ -4832,6 +4829,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   // on a standalone LegalWorkspace mount with no bridge provider — Save is unaffected.
   const sharedActiveDocumentKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    // Every load registers the file again: it may have left view while it was loading.
+    if (state.status === 'loading' || state.status === 'error') sharedActiveDocumentKeyRef.current = null;
     if (state.status !== 'loaded') return;
     const speDriveItemId = state.documentRef?.speDriveItemId;
     // Only a STORED host document has a real SPE drive-item id; transient mounts set it to ''.
@@ -4900,6 +4899,24 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
     });
   });
+
+  // -------------------------------------------------------------------------
+  // The tab in view has no file to share
+  // -------------------------------------------------------------------------
+  // The empty start state, a load that failed and a document without file bytes (a blank page, drafted text)
+  // register nothing, so the file registered before is withdrawn. Only an instance told it is the active tab
+  // does this: the prop is absent on a standalone mount. A tab opened with content is 'empty' until its load
+  // starts and registers that content itself, so it does not count. (A half-provisioned document never loads.)
+  const withdrawActiveDocument = useWithdrawComposeActiveDocument();
+  const isOpenedWithContent = !!(initialDocumentRef || initialUploadRef || initialDraftRef);
+  const hasNothingToShare =
+    (state.status === 'empty' && (!isOpenedWithContent || missingDrivePointer)) ||
+    state.status === 'error' ||
+    (state.status === 'loaded' && !state.docxBytes);
+  const isKnownActiveTab = props.isActiveTab === true;
+  React.useEffect(() => {
+    if (isKnownActiveTab && hasNothingToShare) withdrawActiveDocument();
+  }, [isKnownActiveTab, hasNothingToShare, withdrawActiveDocument]);
 
   // -------------------------------------------------------------------------
   // The tab's own unsaved draft comes before what the tab was opened with
@@ -5167,7 +5184,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         pendingDraftRenderSignalRef.current = { ledgerRef, sessionId: draftSessionId };
         dispatch({
           kind: 'mountDraftHtml',
-          html: bodyHtml,
+          // Written by the model: text, headings, lists, tables, emphasis and links; anything else as text.
+          html: showOtherElementsAsText(bodyHtml),
           fileName: match?.payload?.title,
           containerId: containerIdRef.current,
           // G7 (task 022): transient dedup key for this ledger-resolved (Part A) draft mount.
@@ -5449,7 +5467,6 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   // Render
   // -------------------------------------------------------------------------
   const showEditor = state.status === 'loaded' || state.status === 'saving';
-  const isOpenedWithContent = !!(initialDocumentRef || initialUploadRef || initialDraftRef);
 
   return (
     <div

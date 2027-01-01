@@ -1656,7 +1656,7 @@ public class SprkChatAgentFactory
                 // by id downstream (ADR-015 Path A, honest). This is the id-not-content
                 // boundary the project rests on — the trim is proven by a governance test.
                 var label = ResolveTabLabel(tab, state);
-                var block = $"- Tab {i + 1}{activeMarker}: widgetType={tab.WidgetType} label=\"{label}\"\n";
+                var block = $"- Tab {i + 1}{activeMarker}: widgetType={ModelFileName.Of(tab.WidgetType)} label=\"{label}\"\n";
 
                 if (sb.Length + block.Length > WorkspaceStateBlockMaxCharsRich)
                 {
@@ -1686,8 +1686,11 @@ public class SprkChatAgentFactory
             }
             sb.Append("\n### Active Item\n");
             sb.Append("The item the user is currently acting on. Identity handle only — fetch its content by id via the appropriate tool (ADR-015: no content is carried here).\n");
-            sb.Append($"- id: {activeItem.Id}\n");
-            sb.Append($"- type: {activeItem.Type}\n");
+            sb.Append($"- id: {ActiveItemIdOf(activeItem.Id)}\n");
+            if (ActiveItemTypes.TryGetValue(activeItem.Type, out var activeItemType))
+            {
+                sb.Append($"- type: {activeItemType}\n");
+            }
             sb.Append($"- label: \"{ModelFileName.Of(activeItem.Label)}\"\n");
         }
 
@@ -1721,8 +1724,15 @@ public class SprkChatAgentFactory
             _ => null,
         };
 
-        return !string.IsNullOrWhiteSpace(derived) ? ModelFileName.Of(derived) : tab.WidgetType;
+        return ModelFileName.Of(!string.IsNullOrWhiteSpace(derived) ? derived : tab.WidgetType);
     }
+
+    /// <summary>The kinds of active item that the pages send.</summary>
+    private static readonly HashSet<string> ActiveItemTypes = new(StringComparer.OrdinalIgnoreCase) { "compose", "document", "email" };
+
+    /// <summary>A GUID in the form it came in (with or without hyphens); any other id as one short line.</summary>
+    private static string ActiveItemIdOf(string id) =>
+        Guid.TryParse(id, out var guid) ? guid.ToString(id.Trim().Length == 32 ? "N" : "D") : ModelFileName.Of(id);
 
     /// <summary>
     /// R6 Task 074 (Pillar 9 / FR-57) — server-side derivation of the agent-visible state

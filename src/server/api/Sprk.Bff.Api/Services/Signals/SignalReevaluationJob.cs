@@ -715,7 +715,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
                 .Where(c => c.ReplacesSignalId is null // an open Signal of another core record is not this pass's to close
                     && !(alreadyBaselined.Contains(c.Hit.SubjectId) && RaisesAnyway(c.Hit)))
                 .ToList();
-            var baselinedSubjects = alreadyBaselined
+            var baselinedSubjects = alreadyBaselined.Intersect(notLive)
                 .Except(creates.Select(c => c.Hit.SubjectId)).Except(plan.RefusedHits.Select(h => h.SubjectId)).ToHashSet();
 
             // The cap counts what is written, so refused hits never use it up. A batch is never larger than what may still be written.

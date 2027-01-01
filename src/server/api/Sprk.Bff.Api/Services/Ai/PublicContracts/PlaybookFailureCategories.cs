@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -36,6 +37,9 @@ public static class PlaybookFailureCategories
 
     /// <summary>The prefix of the run record's code for a run that stopped because a node failed.</summary>
     public const string NodeFailedPrefix = "playbook_node_failed";
+
+    /// <summary>The run record's code for a run that did not start because its playbook has an active step that was removed from the product.</summary>
+    public const string RemovedStepCode = "playbook_has_removed_step";
 
     /// <summary>#5051: the run record's code for a run that stopped because its document has no text a playbook can use.</summary>
     public const string DocumentUnreadableCode = "playbook_document_unreadable";
@@ -100,7 +104,19 @@ public static class PlaybookFailureCategories
                 or ToolErrorCodes.InvalidConfiguration
                 or ToolErrorCodes.ValidationFailed
                 or "playbook_has_no_nodes"
+                or RemovedStepCode
                 or "legacy_requires_http_context"
+                // An intake run: its harness, or the AI it needs, is switched off or not set up.
+                or "intake.harness_disabled"
+                or "intake.ai_disabled"
+                or "intake.harness_contract"
+                // A workflow run: its workflow is switched off, broke its own declaration, or its stored run is not one it can go on from.
+                or DurableRunCodes.WorkflowDisabled
+                or DurableRunCodes.StepContract
+                or DurableRunCodes.ResultNotAccepted
+                or DurableRunCodes.StateNotSound
+                or DurableRunCodes.ArgumentsChanged
+                or DurableRunCodes.RecordMismatch
                 or PlaybookRunReasonCodes.Unavailable => Configuration,
 
             // Temporary: a timeout, throttling, a dependency fault, back-pressure, or the run was stopped (a shutdown). The shared values of
@@ -110,6 +126,16 @@ public static class PlaybookFailureCategories
                 or NodeErrorCodes.AgentConcurrencyExceeded
                 or ToolErrorCodes.RateLimitExceeded
                 or ToolErrorCodes.DependencyUnavailable
+                // An intake run that ran out of attempts, or whose next step could not be queued.
+                or "intake.retries_exhausted"
+                or "intake.processing_failed"
+                or "intake.enqueue_failed"
+                or "intake.triage_trigger_not_queued"
+                or "intake.approval_trigger_not_queued"
+                // A workflow run that could not ask or read something it needs, or whose delivery failed.
+                or DurableRunCodes.AccessNotChecked
+                or DurableRunCodes.ArgumentsNotReadable
+                or DurableRunCodes.ProcessingFailed
                 or PlaybookRunReasonCodes.HostStopping
                 or PlaybookRunReasonCodes.NotAccepted
                 or PlaybookRunReasonCodes.RunLimit
@@ -119,6 +145,7 @@ public static class PlaybookFailureCategories
             // user, or Dataverse refused it (#4179).
             PlaybookRunReasonCodes.AuthUnavailable
                 or PlaybookRunReasonCodes.AuthExpired
+                or DurableRunCodes.AccessRefused
                 or NodeErrorCodes.QueryNoRunUser
                 or NodeErrorCodes.QueryNoReadAccess
                 or NodeErrorCodes.QueryIdentityRefused
@@ -127,7 +154,13 @@ public static class PlaybookFailureCategories
             // The input the node needs is missing or unusable.
             ToolErrorCodes.InvalidContent
                 or DocumentUnreadableCode
+                // An intake run whose content is not usable, or is not a request.
+                or "intake.content_invalid"
+                or "intake.not_an_intake_request"
                 or "EVIDENCE_REQUIRED" => Input,
+
+            // The run failed, and nothing says why: the general code.
+            PlaybookRunReasonCodes.Failed => Unknown,
 
             // Deliberately unknown (a retry mostly fails the same way, or the meaning is unclear): MODEL_ERROR (malformed model JSON or any
             // model exception, content-filter rejections included), playbook.run-time-limit (a run that hit the 50-minute cap hits it again),

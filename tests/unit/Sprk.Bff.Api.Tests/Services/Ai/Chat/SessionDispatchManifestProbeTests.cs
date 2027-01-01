@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
@@ -463,6 +464,7 @@ public class SessionDispatchManifestProbeTests
             textSource.Object,
             outputRouter ?? router.Object,
             pendingPlanManager,
+            FakeFileCheck.SentTextsUnchecked,
             Options.Create(new EventRulesOptions
             {
                 // Bounded + deterministic: 0 ms delay (no wall-clock waits in tests —

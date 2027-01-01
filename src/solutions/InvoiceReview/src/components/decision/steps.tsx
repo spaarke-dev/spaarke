@@ -43,7 +43,7 @@ import { isNoteRefusal, noteArgs, noteMember, noteProblem, noteRefusalMessage } 
 import { noticeKindOf, noticeToSend } from '../../services/noticeModel';
 import { NoteField } from '../NoteField';
 import { approveBlocker, firmNeededBlocker, INVOICE_OUTCOME_LABEL, outcomeOfApproval, type InvoiceOutcome } from '../../services/decisionModel';
-import { isAdjustment, isDecided, money, shortDate, signedMoney } from '../../services/reviewModel';
+import { adjustmentMoney, isAdjustment, isDecided, money, shortDate } from '../../services/reviewModel';
 import { isRightsUnanswered, type ReviewLine } from '../../services/invoiceReviewApi';
 import { adjustmentFormDirty, useWiz } from './wizardContext';
 
@@ -83,9 +83,9 @@ function Totals() {
       <Caption1 className={s.muted}>Billed</Caption1>
       <Text>{money(t.billed)}</Text>
       <Caption1 className={s.muted}>Line adjustments</Caption1>
-      <Text>{signedMoney(t.lineAdjustments)}</Text>
+      <Text>{adjustmentMoney(t.lineAdjustments)}</Text>
       <Caption1 className={s.muted}>Invoice adjustments</Caption1>
-      <Text data-testid="wizard-invoice-adj">{signedMoney(t.invoiceAdjustments)}</Text>
+      <Text data-testid="wizard-invoice-adj">{adjustmentMoney(t.invoiceAdjustments)}</Text>
       <Caption1 className={s.muted}>Approved total</Caption1>
       <Text weight="semibold" data-testid="wizard-approved">
         {money(t.approved)}
@@ -360,7 +360,7 @@ export function AdjustStep() {
           {adjustments.map(a => (
             <div key={a.id} className={s.adjRow} role="listitem" data-testid={`adjustment-${a.id}`}>
               <Text className={s.adjText}>
-                {signedMoney(a.amount)}
+                {adjustmentMoney(a.amount)}
                 {a.reason ? ` · ${a.reason}` : ''}
               </Text>
               {!readOnly && (
@@ -474,7 +474,7 @@ export function AdjustStep() {
           onSubmit={() => void confirmRemove()}
         >
           <Text>
-            Remove the adjustment of {signedMoney(removeDialog.line.amount)}
+            Remove the adjustment of {adjustmentMoney(removeDialog.line.amount)}
             {removeDialog.line.reason ? ` (${removeDialog.line.reason})` : ''}? The approved total is recalculated by the server.
           </Text>
           <NoteField
@@ -563,10 +563,10 @@ export function ConfirmStep({ notifySkipped }: { notifySkipped: boolean }) {
             <Caption1 className={s.muted}>Billed</Caption1>
             <Text>{money(review.totals.billed)}</Text>
             <Caption1 className={s.muted}>Line adjustments</Caption1>
-            <Text>{signedMoney(review.totals.lineAdjustments)}</Text>
+            <Text>{adjustmentMoney(review.totals.lineAdjustments)}</Text>
             <Caption1 className={s.muted}>Invoice adjustments</Caption1>
             <Text data-testid="confirm-invoice-adj">
-              {adjustments.length === 0 ? 'None' : `${signedMoney(review.totals.invoiceAdjustments)} · ${adjustments.map(a => a.reason ?? 'no reason').join('; ')}`}
+              {adjustments.length === 0 ? 'None' : `${adjustmentMoney(review.totals.invoiceAdjustments)} · ${adjustments.map(a => a.reason ?? 'no reason').join('; ')}`}
             </Text>
             <Caption1 className={s.muted}>Approved total</Caption1>
             <Text weight="semibold" data-testid="confirm-approved">

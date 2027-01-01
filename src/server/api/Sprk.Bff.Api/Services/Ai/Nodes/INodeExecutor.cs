@@ -153,7 +153,10 @@ public enum ExecutorType
     /// <summary>Create Dataverse task.</summary>
     CreateTask = 20,
 
-    /// <summary>Send email via Microsoft Graph.</summary>
+    /// <summary>
+    /// Removed: the Send Email step has no executor, and a playbook with an active one does not run. The number stays reserved, so stored steps
+    /// keep their meaning: never reuse it. An email from a playbook needs a new design.
+    /// </summary>
     SendEmail = 21,
 
     /// <summary>Update Dataverse entity.</summary>
@@ -336,7 +339,7 @@ public static class ExecutorSideEffects
     public static readonly IReadOnlyDictionary<ExecutorType, string> SideEffecting = new Dictionary<ExecutorType, string>
     {
         [ExecutorType.CreateTask] = "CreateTaskNodeExecutor creates a Dataverse to-do (TaskActionCore)",
-        [ExecutorType.SendEmail] = "SendEmailNodeExecutor sends mail through Microsoft Graph",
+        [ExecutorType.SendEmail] = "sending an email (removed, no executor registered; the number stays reserved)",
         [ExecutorType.UpdateRecord] = "UpdateRecordNodeExecutor updates a Dataverse row (UpdateRecordActionCore)",
         [ExecutorType.CallWebhook] = "an outbound HTTP call to an external endpoint (no executor registered)",
         [ExecutorType.SendTeamsMessage] = "a Teams message (no executor registered)",

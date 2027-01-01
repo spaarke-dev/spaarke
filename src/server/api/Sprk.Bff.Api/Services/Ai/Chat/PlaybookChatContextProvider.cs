@@ -40,19 +40,6 @@ public class PlaybookChatContextProvider : IChatContextProvider
     internal const int MaxEnrichmentTokens = 150;
 
     /// <summary>
-    /// Maps raw page type values to human-readable labels for the enrichment block.
-    /// Unknown or unmapped page types result in enrichment being skipped.
-    /// </summary>
-    private static readonly Dictionary<string, string> PageTypeLabels = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["entityrecord"] = "main form view",
-        ["entitylist"] = "list view",
-        ["dashboard"] = "dashboard view",
-        ["webresource"] = "workspace view",
-        ["custom"] = "custom page view"
-    };
-
-    /// <summary>
     /// R7 Wave 12 task 152 (audit 120 Gap C) — default <see cref="ChatHostContext.PageType"/>
     /// applied at the entity-enrichment guard when the client did not populate one.
     /// <para>
@@ -670,20 +657,11 @@ public class PlaybookChatContextProvider : IChatContextProvider
         }
 
         // R7 Wave 12 task 152 (audit 120 Gap C): apply DefaultPageType when client omitted the field.
-        // "unknown" is the client's explicit not-known signal and is NOT defaulted. Since H7 the page
-        // sentence is OPTIONAL — missing/unknown/unmapped page types drop only the sentence.
+        // ChatHostContext.UnknownPageType has no label and is NOT defaulted: it drops only the page sentence.
         var pageType = string.IsNullOrWhiteSpace(hostContext.PageType)
             ? DefaultPageType
             : hostContext.PageType;
-        string? humanReadablePageType = null;
-        if (!string.IsNullOrWhiteSpace(pageType) &&
-            !string.Equals(pageType, "unknown", StringComparison.OrdinalIgnoreCase) &&
-            !PageTypeLabels.TryGetValue(pageType, out humanReadablePageType))
-        {
-            _logger.LogDebug(
-                "Unmapped page type '{PageType}'; omitting the page sentence from entity enrichment",
-                pageType);
-        }
+        ChatHostContext.PageTypeLabels.TryGetValue(pageType, out var humanReadablePageType);
 
         return (hostContext.EntityType, hostContext.EntityId, entityName, humanReadablePageType);
     }

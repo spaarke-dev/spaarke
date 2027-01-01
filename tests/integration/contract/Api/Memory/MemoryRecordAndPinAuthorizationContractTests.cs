@@ -443,7 +443,8 @@ public partial class MemoryRecordAndPinAuthorizationContractTests
             builder.Services.AddSingleton<IMemoryAccessAuthorizer>(new MemoryAccessAuthorizer(Identities.Object));
             builder.Services.AddSingleton(Mock.Of<IAuditLogService>());
             builder.Services.AddSingleton<ChatSessionManager>(Sessions);
-            builder.Services.AddSingleton(new SavedTextCheck(
+            builder.Services.AddScoped<SavedTextCheck>();
+            builder.Services.AddScoped(_ => new SentTextCheck(
                 new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     [PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey] = _checkIsOn ? "true" : "false",

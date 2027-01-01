@@ -158,7 +158,7 @@ Pure executors (`Condition`, `Start`, `DeliverOutput`, `LookupUserMembership`, e
 no-op), and **`targeting`** (optional; `"people"` or omitted).
 
 > **`targeting` (unified-access-control-r2 task 152, ADR-034 Amendment A3).** A LookupUserMembership node whose output
-> reaches a **CreateNotification, SendEmail or briefing** node MUST set `"targeting": "people"`. It selects the records
+> reaches a **CreateNotification or briefing** node MUST set `"targeting": "people"`. It selects the records
 > FOR the user — the ones they created (a human Created By), the ones naming them in an "Assigned *" contact column
 > (through their linked contact), and the ones they personally own — and never records reached only through team,
 > business-unit or organization ownership (a BU's default team contains the whole BU, so the default surface notifies
@@ -575,7 +575,7 @@ The first decision is **which executor will run this node?** That choice is reco
 |---|---|---|---|
 | Generic AI | `0–2` | `AiAnalysis` (0), `AiCompletion` (1), `AiEmbedding` (2) | Prompt-driven LLM work. Pick `AiAnalysis` if tools or document context are needed; `AiCompletion` for pure prompt → structured output; `AiEmbedding` to generate vectors. |
 | Business logic | `10–12` | `RuleEngine`, `Calculation`, `DataTransform` | Deterministic non-LLM compute. |
-| Side-effect actions | `20–24` | `CreateTask`, `SendEmail`, `UpdateRecord`, `CallWebhook`, `SendTeamsMessage` | Outbound writes to Dataverse / Graph / external systems. |
+| Side-effect actions | `20–24` | `CreateTask`, `UpdateRecord`, `CallWebhook`, `SendTeamsMessage` | Outbound writes to Dataverse / external systems. `21` (Send Email) is removed and reserved; an email from a playbook needs a new design first. |
 | Control flow | `30–33` | `Condition`, `Parallel`, `Wait`, `Start` | Branching, fan-out, gates, canvas anchors. |
 | Delivery | `40–42` | `DeliverOutput`, `DeliverToIndex`, `DeliverComposite` | Terminal nodes that emit the playbook result. |
 | Notification + query | `50–52` | `CreateNotification`, `QueryDataverse`, `LookupUserMembership` | In-app messaging + Dataverse reads + membership resolution. A `LookupUserMembership` node feeding a notification MUST set `"targeting": "people"` (see below). |

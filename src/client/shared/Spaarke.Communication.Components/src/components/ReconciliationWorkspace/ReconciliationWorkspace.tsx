@@ -804,7 +804,9 @@ export const ReconciliationWorkspace: React.FC<ReconciliationWorkspaceProps> = (
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetchFn(`/communications/queue-feed?regarding=${encodeURIComponent(scope)}`);
+        const res = await fetchFn(
+          `/communications/queue-feed?regarding=${encodeURIComponent(scope)}&communicationId=${encodeURIComponent(openRecordId)}`
+        );
         const data = (await res.json()) as { items?: Array<{ kind?: string; communicationId?: string }> };
         const items = (data.items ?? []).filter(i => i.communicationId === openRecordId);
         if (cancelled) return;

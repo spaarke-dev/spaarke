@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -145,7 +146,7 @@ public sealed class PreferenceMemoryCapture : IPreferenceMemoryCapture
                 RetentionClass = "tier-3-user-owned",
             };
 
-            if (await _textCheck.CheckAsync(key, value, ct).ConfigureAwait(false) != SavedTextUse.Allowed)
+            if (await _textCheck.CheckAsync(key, value, ct).ConfigureAwait(false) != SentTextUse.Allowed)
             {
                 return PreferenceMemoryCaptureOutcome.Skipped("the text was not passed for saving");
             }

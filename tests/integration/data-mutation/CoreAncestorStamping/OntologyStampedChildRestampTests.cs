@@ -48,7 +48,8 @@ public class OntologyStampedChildRestampTests
             ("sprk_regardinginvoiceline", "sprk_billingevent"),
         }.Concat(table == "sprk_decisionrecord"
             // spaarke-ip-module-r1 task 023 c4 (uac-r2, 2026-12-09): a Decision Record is filed under an IP right; a Signal never is.
-            ? new[] { ("sprk_regardingipright", "sprk_ipright") }
+            // spaarke-data-onboarding-r1 task 046: nor under a budget. A budget revision is no source: its writer stamps it from its budget.
+            ? new[] { ("sprk_regardingipright", "sprk_ipright"), ("sprk_regardingbudget", "sprk_budget") }
             : []));
 
         CoreAncestorResolver.StampSourceColumns[table].Select(s => s.Column).Should().NotIntersectWith(

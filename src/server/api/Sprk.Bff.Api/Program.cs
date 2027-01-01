@@ -265,6 +265,9 @@ builder.Services.AddOnboardingModule(builder.Configuration, builder.Environment)
 // staged-report reader. Unconditional (ADR-032): an unset approver team or staging endpoint refuses at runtime (403 / 503).
 builder.Services.AddOnboardingAdminModule(builder.Configuration);
 
+// Don't Monitor (spaarke-data-onboarding-r1 tasks 043, 046): the route's checks and service, and the baseline pass it is the first caller of.
+builder.Services.AddMonitoringModule(builder.Configuration);
+
 // (The I4 tenant-container-resolver diagnostic was retired by customer-provisioning-orchestration-r1 task 227f:
 // SpeContainerOwnershipGuard is the BFF's one definition of this stamp's containers.)
 

@@ -82,11 +82,10 @@ Registry: [`NodeExecutorRegistry.cs`](../../src/server/api/Sprk.Bff.Api/Services
 | `DeliverToIndexNodeExecutor` | Deliver To Index (41) | Queues the document for RAG indexing | Needs doc metadata |
 | `CreateTaskNodeExecutor` | Create Task (20) | Creates a Dataverse task | Self-contained config |
 | `CreateNotificationNodeExecutor` | Create Notification (50) | Creates an in-app notification | Self-contained config |
-| `SendEmailNodeExecutor` | Send Email (21) | Sends email via Graph | Self-contained config |
 | `ConditionNodeExecutor` | Condition (30) | Branch gate (emits `selectedBranch`) | Yes |
 | `DeliverComposite` / `DeliverOutput` | 42 / 40 | Compose/deliver final section output | Yes |
 
-> **Important**: `UpdateRecordNodeExecutor`, `CreateTaskNodeExecutor`, `CreateNotificationNodeExecutor`, and `SendEmailNodeExecutor` **all accept the same Playbook-Builder wrapper config format** and therefore share the Part 4 exposure whenever an upstream **multi-line or quote-bearing** value is templated into their config. Update Record is simply the one profiling hits first.
+> **Important**: `UpdateRecordNodeExecutor`, `CreateTaskNodeExecutor` and `CreateNotificationNodeExecutor` **all accept the same Playbook-Builder wrapper config format** and therefore share the Part 4 exposure whenever an upstream **multi-line or quote-bearing** value is templated into their config. Update Record is simply the one profiling hits first.
 
 > **Who the write runs as** (#2257, owner round 123, "run as the user"): `UpdateRecordNodeExecutor` writes AS the person who started the run (`NodeExecutionContext.StartedBy = Person`, the user in `NodeExecutionContext.UserId`): a node playbook run from any HTTP entry (the playbook run routes, `/api/ai/analysis/execute` for a non-profile playbook, Insights ask, workspace pre-fill, the Console's re-analysis tool) writes with the caller's own rights. Paths A and B do not run this node (Direct Action). The app-only analysis job (Path C, for a playbook other than Document Profile, which it profiles on the Direct Action spine) is a system run (`StartedBy = System`) and writes app-only. Either way the node's payload is asked `InheritedAccessPermission.RefuseAppOnlyWrite` (fix round 1: it is the playbook author's configuration or a model's, never the runner's). A person's run whose user cannot be resolved fails the node with `playbook.run_user_unresolved` and writes nothing; a write Dataverse refuses for that person fails it with `playbook.write_access_denied`. The rule: `PlaybookRunWriteIdentity` (`Services/Ai/IPlaybookOrchestrationService.cs`); the full statement is in `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, I-16.
 
@@ -246,7 +245,7 @@ Step by step:
 
 ### Blast radius
 
-Any node whose config uses the **wrapper format** AND into which an upstream **multi-line or quote-bearing** value is templated: **Update Record, Create Task, Create Notification, Send Email**. Any playbook that writes AI narrative back to a record (profiling, and potentially Insights / Daily-Briefing variants that use nodes) is exposed. The direct-Action consumers are not.
+Any node whose config uses the **wrapper format** AND into which an upstream **multi-line or quote-bearing** value is templated: **Update Record, Create Task, Create Notification**. Any playbook that writes AI narrative back to a record (profiling, and potentially Insights / Daily-Briefing variants that use nodes) is exposed. The direct-Action consumers are not.
 
 ### Fix options (owner to choose — not yet applied)
 
@@ -264,7 +263,7 @@ Any node whose config uses the **wrapper format** AND into which an upstream **m
 
 - [ ] **Know which spine you're on.** A change in `OfficeService`/`UploadFinalizationWorker`/`AppOnlyAnalysisService` (Path C) runs the **direct Action** via `ProfileViaLinearActionAsync` (the node playbook only when the AI seams are null), as do `AnalysisEndpoints`' profile pipeline and `DocumentProfileAi`. A non-profile playbook on the app-only job, or any node playbook run, still goes through the node engine and does not fail the same way.
 - [ ] **If you add a field to the profile write-back**, add it to **both** the node playbook's Update Record `fieldMappings` (Dataverse config) **and** `DocumentProfileOutputMapper` / `DocumentProfileFieldMapper` (direct-Action path), or the two spines will drift.
-- [ ] **If an upstream value can be multi-line or contain quotes** and it flows into a node config (Update Record, Create Task, Create Notification, Send Email), you are in Part 4 territory until Fix 1/3 lands. Verify the **rendered** config, not just the stored template.
+- [ ] **If an upstream value can be multi-line or contain quotes** and it flows into a node config (Update Record, Create Task, Create Notification), you are in Part 4 territory until Fix 1/3 lands. Verify the **rendered** config, not just the stored template.
 - [ ] **Never trust a green stored-config test as proof profiling works.** The bug only appears in the *rendered* config. Test the render, or test end-to-end (save → query `sprk_document.sprk_filesummarystatus != Failed`).
 - [ ] **Verify after any change**: fresh add-in save → `SELECT TOP 4 sprk_documentname, sprk_filesummarystatus, sprk_documenttype FROM sprk_document ORDER BY createdon DESC` → expect `filesummarystatus = Completed (100000002)` and an AI-set `sprk_documenttype`. App Insights cross-check: `traces | where message contains 'Failed to parse update record'` should be empty.
 - [ ] **Respect the AI facade** (ADR-013): Office/Communication code reaches AI only via `Services/Ai/PublicContracts/`. Do not inject node executors or `IOpenAiClient` into the save pipeline.

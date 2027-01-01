@@ -843,6 +843,59 @@ public class CoreAncestorStampReconciliationJobTests
             .Should().Contain($"{table}:{OntologyRow:D}");
     }
 
+    private static readonly Guid Budget = Guid.Parse("04600000-0000-0000-0000-000000000b01");
+    private static readonly Guid BudgetRevision = Guid.Parse("04600000-0000-0000-0000-000000000b02");
+
+    /// <summary>spaarke-data-onboarding-r1 task 046: a Decision Record about <paramref name="subject"/> as its writer files it, with matter A,
+    /// under a budget that is now under matter B; the pair with or without the record type row of its subject.</summary>
+    private static StampWorld BudgetDecisionWorld(string subject, bool typed)
+    {
+        var id = subject == "sprk_budget" ? Budget : BudgetRevision;
+        var typeRef = Guid.Parse("04600000-0000-0000-0000-0000000000f1");
+        var world = new StampWorld().Row("sprk_budget", Budget, [("sprk_matter", "sprk_matter", MatterB)]);
+        if (typed)
+        {
+            world.RecordType(typeRef, subject);
+        }
+
+        return world.Row("sprk_decisionrecord", OntologyRow,
+            [
+                ($"sprk_regarding{subject["sprk_".Length..]}", subject, id), ("sprk_regardingmatter", "sprk_matter", MatterA),
+                .. typed ? [("sprk_regardingrecordtype", "sprk_recordtype_ref", typeRef)] : Array.Empty<(string, string, Guid)>(),
+            ],
+            pairId: id.ToString());
+    }
+
+    [Theory(DisplayName = "046: the job and the after-create step leave the stamps of a Decision Record about a budget revision as the writer set them")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADecisionRecordAboutABudgetRevision_KeepsItsStamps(bool typed)
+    {
+        var world = BudgetDecisionWorld("sprk_budgetrevision", typed);
+
+        var created = await world.AfterWriteRestamp.AfterWriteAsync(
+            "sprk_decisionrecord", OntologyRow, ["sprk_regardingbudgetrevision", "sprk_regardingmatter", "sprk_regardingrecordid", "sprk_regardingrecordtype"]);
+        var run = await Job(world, reportOnlyTables: "").ExecuteAsync(Context(), CancellationToken.None);
+
+        created.Complete.Should().BeTrue();
+        world.Patches.Should().BeEmpty();
+        world.Lookup("sprk_decisionrecord", OntologyRow, "sprk_regardingmatter").Should().Be(MatterA);
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        Counts(run).GetProperty("stale").GetInt32().Should().Be(0);
+    }
+
+    [Theory(DisplayName = "046 must-fire: the job reads a Decision Record's budget, and repairs its stamp when writes are released")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADecisionRecordAboutABudget_IsRepaired(bool typed)
+    {
+        var world = BudgetDecisionWorld("sprk_budget", typed);
+
+        await Job(world, reportOnlyTables: "").ExecuteAsync(Context(), CancellationToken.None);
+
+        world.Lookup("sprk_decisionrecord", OntologyRow, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
     private static readonly Guid InvoiceLine = Guid.Parse("02600000-0000-0000-0000-000000000b01");
     private static readonly Guid LineProject = Guid.Parse("02600000-0000-0000-0000-00000000000c");
 

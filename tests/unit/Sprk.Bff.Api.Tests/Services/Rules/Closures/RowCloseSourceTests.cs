@@ -954,6 +954,74 @@ public sealed class RowCloseSourceTests
         rig.Kept.Single().Should().Match<RunCloseFinish>(k => !k.Listed && k.Ended == CloseFinishCodes.Finished);
     }
 
+    [Theory(DisplayName = "405o: a close that is not finished and whose record was changed is finished by nobody while the record is there; once that one record is gone its Action is recorded with every Task, never with one too few, and the close is on the list")]
+    [InlineData("the close")]
+    [InlineData("the claim")]
+    [InlineData("the choice row")]
+    public async Task AChangedRecordThatIsGone_LeavesNoTaskOut(string after)
+    {
+        var rig = await RowCloseRig.EndedAsync(after, list: true);
+        var record = rig.Closes.RowOf(rig.Closes.Records.Single());
+        record["modifiedby"] = new EntityReference("systemuser", Person);
+
+        (await rig.Closes.FinishAsync()).Finished.Should().Be(0);
+        (await rig.RunAsync()).Should().Be(Nothing);
+        rig.Rows.Submitted.Should().BeEmpty();
+        ((await rig.Closes.ChoiceRowAsync()) is null).Should().Be(after != "the choice row", "the test's premise");
+
+        rig.Rows.ConfirmRuns.Remove(record.Id, out _).Should().BeTrue();
+        (await rig.RunAsync()).Should().Be(OneFinished);
+
+        rig.Rows.Submitted.Should().ContainSingle();
+        rig.Rows.Claims.Rows.Should().ContainSingle();
+        (await CountedAsync(rig)).Should().BeEmpty("every Task is made");
+        rig.Evaluated();
+        (await rig.RunAsync()).Should().Be(Nothing);
+        await ShouldBeListedAsync(rig, CloseFinishCodes.CloseRecordGone);
+        rig.Rows.Submitted.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405o: a finished close whose Action is evaluated needs its record no more: once it is gone no Action is recorded, no run is started, nothing is listed, and the choice of the Action stays; without the run every Task is made instead")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task AFinishedRecordThatIsGone(bool isEvaluated, bool wasChanged)
+    {
+        var rig = await RowCloseRig.EndedAsync("nothing", list: true);
+        var record = rig.Closes.RowOf(rig.Closes.Records.Single());
+        rig.Closes.Records.Single().Started.Should().BeTrue("the test's premise");
+        await rig.Closes.ShouldLeaveOutTheFirstAsync();
+        if (isEvaluated)
+            rig.Evaluated();
+        if (wasChanged)
+            record["modifiedby"] = new EntityReference("systemuser", Person);
+        var (action, submitted) = (rig.Closes.ActionId, rig.Rows.Submitted.Count);
+
+        rig.Rows.ConfirmRuns.Remove(record.Id, out _).Should().BeTrue();
+        rig.Closes.Clock.Advance(TaskRowCloseSource.SubmitLimit);
+        (await rig.RunAsync()).Should().Be(isEvaluated ? Nothing : OneFinished);
+        rig.Closes.Clock.Advance(TaskRowCloseSource.Recent + TaskRowCloseSource.SubmitLimit);
+
+        rig.Closes.ActionId.Should().Be(action);
+        rig.Rows.Claims.Rows.Should().ContainSingle();
+        if (isEvaluated)
+        {
+            (await rig.RunAsync()).Should().Be(Nothing);
+            rig.Rows.Submitted.Should().HaveCount(submitted);
+            rig.Kept.Should().BeEmpty();
+            await rig.Closes.ShouldLeaveOutTheFirstAsync();
+        }
+        else
+        {
+            (await CountedAsync(rig)).Should().BeEmpty("every Task is made");
+            rig.Rows.Submitted.Should().HaveCount(submitted + 1).And.OnlyContain(j => j.IdempotencyKey == rig.Rows.Submitted[0].IdempotencyKey);
+        }
+    }
+
+    /// <summary>The Tasks that the evaluation of the completion Action leaves out.</summary>
+    private static async Task<IReadOnlyList<RunLeftOutTask>> CountedAsync(RowCloseRig rig) => [.. (await rig.Closes.ChoiceRowAsync())?.Tasks.Where(task => !task.NotCounted) ?? []];
+
     [Theory(DisplayName = "405as must-fire: another release applies when the try is made than when the close was judged: nothing is recorded and no try counted; the next run judges it again")]
     [InlineData(true)]
     [InlineData(false)]

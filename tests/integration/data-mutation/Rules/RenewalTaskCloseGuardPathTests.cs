@@ -27,7 +27,8 @@ namespace Sprk.Bff.Api.Tests.DataMutation.Rules;
 /// spaarke-rules-engine-r1 task 405b (uac-r2 ruling 2026-12-22, on #4428): <see cref="RenewalTaskCloseGuard"/> on every generic update writer that can carry an
 /// event's status. Per writer: a renewal due or grace Task set to Completed is refused with <c>rules.close.use_closure_route</c> and nothing is
 /// written; another status of it, another engine Task and a person's event are written as before; a person who cannot read the Task gets
-/// Dataverse's own answer; a failed check writes nothing. The complete route, the MCP tool and the External PATCH have their own suites.
+/// Dataverse's own answer; a failed check writes nothing. #4428: the same for an engine Task whose type records an Action when it is completed, in the release in force.
+/// The complete route, the MCP tool and the External PATCH have their own suites.
 /// </summary>
 public sealed class RenewalTaskCloseGuardPathTests
 {
@@ -106,7 +107,7 @@ public sealed class RenewalTaskCloseGuardPathTests
     private Task OutputMapping(object? status, Guid? person = null) =>
         new DataverseUpdateHandler(_writes.Object, App(), new StampWorld().Restamper, new RecordOwnershipResolverDouble(),
                 SecureRootFilingGateFixtures.NothingSecure(), NullLogger<DataverseUpdateHandler>.Instance,
-                SecureChildReconcilerFixtures.OverEmptyWorld(), readAsPerson: _asPerson.Object, renewals: _stamps.Renewals)
+                SecureChildReconcilerFixtures.OverEmptyWorld(), readAsPerson: _asPerson.Object, renewals: _stamps.Renewals, releases: _stamps.Releases)
             .UpdateAsync(Event, Row, new Dictionary<string, object?> { ["statuscode"] = status }, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None,
                 impersonateSystemUserId: person);
 
@@ -156,6 +157,7 @@ public sealed class RenewalTaskCloseGuardPathTests
                     .AddSingleton(new StampWorld().Restamper)
                     .AddSingleton(_asPerson.Object)
                     .AddSingleton(_stamps.Renewals)
+                    .AddSingleton(_stamps.Releases)
                     .AddSingleton<IRecordOwnershipResolver>(new RecordOwnershipResolverDouble())
                     .BuildServiceProvider()
                     .GetRequiredService<IServiceScopeFactory>(),
@@ -218,7 +220,7 @@ public sealed class RenewalTaskCloseGuardPathTests
             _writes.Object, new StampWorld().Restamper,
             [new FieldMappingRuleDto { SourceField = "statuscode", TargetField = "statuscode", SourceFieldType = "OptionSet", TargetFieldType = "OptionSet" }],
             new Dictionary<string, object?> { ["statuscode"] = status },
-            Event, new[] { Row }, Person, NullLogger.Instance, CancellationToken.None, appOnlyEntities: App(), renewals: _stamps.Renewals);
+            Event, new[] { Row }, Person, NullLogger.Instance, CancellationToken.None, appOnlyEntities: App(), renewals: _stamps.Renewals, releases: _stamps.Releases);
         return (updated, failed, errors.ToList());
     }
 
@@ -226,7 +228,7 @@ public sealed class RenewalTaskCloseGuardPathTests
 
     private Task<OwnedChildWrite.RefileOutcome> Refile(string body, IGenericEntityService? app) =>
         OwnedChildWrite.RefileAsync(_user.Object, Mock.Of<IRecordOwnershipResolver>(), Event, Row, "sprk_events", "sprk_eventid",
-            new DataverseWriteItemMapper.MappedItem(body, ["statuscode"]), Person, CancellationToken.None, app, logger: NullLogger.Instance, renewals: _stamps.Renewals);
+            new DataverseWriteItemMapper.MappedItem(body, ["statuscode"]), Person, CancellationToken.None, app, logger: NullLogger.Instance, renewals: _stamps.Renewals, releases: _stamps.Releases);
 
     private void TheCallerReads(int status) =>
         _user.Setup(u => u.GetAsync(It.Is<string>(p => p.StartsWith($"sprk_events({Row:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
@@ -274,6 +276,29 @@ public sealed class RenewalTaskCloseGuardPathTests
     {
         Stored(RenewalStampReads.RenewalDue);
         _stamps.RenewalsOn = renewalsOn;
+
+        var (status, patched) = await UpdateChildAsync();
+
+        (status, patched).Should().Be(renewalsOn ? (409, false) : (204, true));
+        _stamps.Asked.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "#4428: the child-record update core hands the host's own release in force to the check: a Task whose type records an Action is refused, one whose type records none is the caller's own PATCH")]
+    [InlineData(RenewalStampReads.RecordsAnAction, true)]
+    [InlineData(RenewalStampReads.RecordsNothing, false)]
+    public async Task ChildRecordUpdate_FollowsTheHostsRelease(string type, bool refused)
+    {
+        AnOrdinaryTask(type);
+
+        var (status, patched) = await UpdateChildAsync();
+
+        (status, patched).Should().Be(refused ? (409, false) : (204, true));
+        _stamps.ReleaseReads.Should().Be(1);
+    }
+
+    /// <summary>A child route's update of the event to Completed: its status, and whether the caller's own PATCH was sent.</summary>
+    private async Task<(int Status, bool Patched)> UpdateChildAsync()
+    {
         _user.Setup(u => u.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string path, CancellationToken _) => Ok(path.StartsWith("EntityDefinitions(LogicalName='sprk_event')?", StringComparison.Ordinal)
                 ? """{ "EntitySetName": "sprk_events", "PrimaryIdAttribute": "sprk_eventid" }"""
@@ -289,16 +314,14 @@ public sealed class RenewalTaskCloseGuardPathTests
                 .AddSingleton(SecureChildReconcilerFixtures.OverEmptyWorld())
                 .AddSingleton(App())
                 .AddSingleton(_stamps.Renewals)
+                .AddSingleton(_stamps.Releases)
                 .BuildServiceProvider(),
         };
 
         var reply = await new DecisionRouteCores().UpdateChildAsync(
             http, Event, Row, JsonSerializer.SerializeToElement(new { statuscode = EventStatusCode.Completed }), CancellationToken.None);
 
-        reply.Status.Should().Be(renewalsOn ? 409 : 204);
-        _user.Verify(u => u.PatchAsync(It.Is<string>(p => p.StartsWith($"sprk_events({Row:D})", StringComparison.Ordinal)), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            renewalsOn ? Times.Never() : Times.Once());
-        _stamps.Asked.Should().ContainSingle();
+        return (reply.Status, _user.Invocations.Any(i => i.Method.Name == nameof(IDataverseUserClient.PatchAsync) && ((string)i.Arguments[0]).StartsWith($"sprk_events({Row:D})", StringComparison.Ordinal)));
 
         static DataverseUserResponse Ok(string json) => DataverseUserResponse.Ok(200, JsonDocument.Parse(json).RootElement.Clone());
     }
@@ -341,7 +364,7 @@ public sealed class RenewalTaskCloseGuardPathTests
     {
         Stored(RenewalStampReads.RenewalDue);
 
-        (await RenewalTaskCloseGuard.RefuseCompletionAsync(App(), renewals: null, Row, NullLogger.Instance, CancellationToken.None))!
+        (await RenewalTaskCloseGuard.RefuseCompletionAsync(App(), renewals: null, _stamps.Releases, Row, NullLogger.Instance, CancellationToken.None))!
             .RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
     }
 
@@ -385,16 +408,16 @@ public sealed class RenewalTaskCloseGuardPathTests
 
     // ── The HTTP answer of a writer's refusal ──
 
-    [Theory(DisplayName = "405b: a refused completion is 409 and a failed check 503, each with its code and a title that is not about an owner")]
-    [InlineData(RenewalTaskCloseGuard.UseClosureRouteCode, 409)]
-    [InlineData(RenewalTaskCloseGuard.CheckUnavailableCode, 503)]
-    public void HttpAnswer(string code, int status)
+    [Theory(DisplayName = "405b: a refused completion is 409 and a failed check 503, each with its code and a title that is not about an owner; the failed check's title speaks of a Task of any kind")]
+    [InlineData(RenewalTaskCloseGuard.UseClosureRouteCode, 409, "Renewal task")]
+    [InlineData(RenewalTaskCloseGuard.CheckUnavailableCode, 503, "Task check unavailable")]
+    public void HttpAnswer(string code, int status, string title)
     {
         var problem = Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefused(code, "a reason", "event")
             .Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails;
 
         problem.Status.Should().Be(status);
-        problem.Title.Should().StartWith("Renewal task");
+        problem.Title.Should().Be(title);
         problem.Extensions.Values.Should().Contain(code);
     }
 
@@ -402,15 +425,12 @@ public sealed class RenewalTaskCloseGuardPathTests
 
     private const string NoticeMember = "notice:sample-a:s1";
 
-    private Task<RecordOwnerResolution?> RefuseAsync(bool? renewalsOn, RightNoticeKinds? kinds)
+    private Task<RecordOwnerResolution?> RefuseAsync(bool? renewalsOn)
     {
         if (renewalsOn is { } on)
             _stamps.RenewalsOn = on;
-        return RenewalTaskCloseGuard.RefuseCompletionAsync(App(), renewalsOn is null ? null : _stamps.Renewals, Row, NullLogger.Instance, CancellationToken.None, kinds);
+        return RenewalTaskCloseGuard.RefuseCompletionAsync(App(), renewalsOn is null ? null : _stamps.Renewals, _stamps.Releases, Row, NullLogger.Instance, CancellationToken.None);
     }
-
-    private static RightNoticeKinds AKind() => new(new RightNoticeKind("SYS.NOTICE.SAMPLE-A", "sample-a", "A name", "A description",
-        new RightNoticeCloseRule(new HashSet<Spaarke.Rules.Model.ContentCompletionOutcome>(), "a.code", "A text.")));
 
     [Theory(DisplayName = "405d must-fire: a notice on a right is completed on the closure route only, in both positions of the renewal switch, with a code, title and words of its own that do not speak of a renewal")]
     [InlineData(true)]
@@ -420,13 +440,14 @@ public sealed class RenewalTaskCloseGuardPathTests
     {
         Stored(NoticeMember);
 
-        var refusal = (await RefuseAsync(renewalsOn, AKind()))!;
+        var refusal = (await RefuseAsync(renewalsOn))!;
 
         refusal.RefusalCode.Should().Be("rules.close.use_closure_route.notice");
         refusal.Reason.Should().Contain("docket task list").And.Contain("Close").And.NotContainEquivalentOf("renewal");
         var problem = Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefused(refusal.RefusalCode, refusal.Reason, "event")
             .Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails;
         (problem.Status, problem.Title).Should().Be((409, "Task closed in the docket"));
+        _stamps.ReleaseReads.Should().Be(0, "its kind says how it is closed, never a release");
     }
 
     [Fact(DisplayName = "405ad must-fire: the correction Task of a renewal closed by mistake is refused with the list that production has, in both positions of the switch")]
@@ -435,7 +456,7 @@ public sealed class RenewalTaskCloseGuardPathTests
         Stored(RightNotice.MemberKeyOf(RightNoticeKinds.ClosedByMistake, Guid.NewGuid().ToString("D"))!);
 
         foreach (var on in new[] { true, false })
-            (await RefuseAsync(on, kinds: null))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+            (await RefuseAsync(on))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
     }
 
     [Fact(DisplayName = "405d must-fire: a notice of a kind that is not in the list is refused too")]
@@ -443,7 +464,7 @@ public sealed class RenewalTaskCloseGuardPathTests
     {
         Stored("notice:sample-z:s1");
 
-        (await RefuseAsync(false, AKind()))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
+        (await RefuseAsync(false))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
     }
 
     [Fact(DisplayName = "405d must-fire: a notice whose Action was deleted is never sent to the docket task list, which refuses it too")]
@@ -452,13 +473,13 @@ public sealed class RenewalTaskCloseGuardPathTests
         Stored(NoticeMember);
         _stamps.ActionGone.Add(Row);
 
-        var refusal = (await RefuseAsync(false, AKind()))!;
+        var refusal = (await RefuseAsync(false))!;
 
         RenewalTaskCloseGuard.ActionIsGone(refusal).Should().BeTrue();
         refusal.Reason.Should().Contain("can't be closed any more").And.NotContain("docket task list").And.NotContainEquivalentOf("renewal");
     }
 
-    [Theory(DisplayName = "405d must-not-fire: with the switch off, a renewal due or grace Task, another engine Task and a person's event are completed as before once a kind is listed; with none listed nothing is read")]
+    [Theory(DisplayName = "405d must-not-fire: with the switch off, a renewal due or grace Task, another engine Task and a person's event are completed as before, with one read of the event")]
     [InlineData(RenewalStampReads.RenewalDue)]
     [InlineData(RenewalStampReads.RenewalGrace)]
     [InlineData(RenewalStampReads.BlockMember)]
@@ -467,18 +488,16 @@ public sealed class RenewalTaskCloseGuardPathTests
     {
         Stored(member);
 
-        (await RefuseAsync(false, AKind())).Should().BeNull();
+        (await RefuseAsync(false)).Should().BeNull();
         _stamps.Asked.Should().ContainSingle();
-        (await RefuseAsync(false, new RightNoticeKinds())).Should().BeNull();
-        _stamps.Asked.Should().ContainSingle("with no kind there is no notice to ask for");
     }
 
-    [Fact(DisplayName = "405d fail closed: with the switch off and a kind listed, a stamp read that faults refuses the completion")]
+    [Fact(DisplayName = "405d fail closed: with the switch off, a stamp read that faults refuses the completion")]
     public async Task SwitchOff_AFault_Refuses()
     {
         _stamps.Fault = new TimeoutException("down");
 
-        (await RefuseAsync(false, AKind()))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode);
+        (await RefuseAsync(false))!.RefusalCode.Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode);
     }
 
     [Fact(DisplayName = "405d: with the switch on, every generic writer refuses a notice under its own code and writes nothing")]
@@ -493,6 +512,262 @@ public sealed class RenewalTaskCloseGuardPathTests
         (await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", App())).OwnerRefusal!.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteNoticeCode);
 
         Written.Should().BeFalse();
+    }
+
+    // ── Any other engine Task, by what its type records in the release in force (#4428) ──
+
+    private const string CloseWords = "this task is completed in the docket task list with Close, so that its next steps are started";
+
+    private static readonly string[] Writers = ["output mapping", "update record", "push", "re-file core"];
+
+    /// <summary>An engine Task that is neither a renewal due or grace Task nor a notice, of <paramref name="type"/> (null: of none).</summary>
+    private void AnOrdinaryTask(string? type, string member = RenewalStampReads.BlockMember)
+    {
+        Stored(member);
+        _stamps.TypeCodes[Row] = type;
+    }
+
+    /// <summary>The Task set to Completed by <paramref name="writer"/>: the refusal's code and words, or none when it was written (the re-file core: left to the caller's own PATCH).</summary>
+    private async Task<(string? Code, string? Text)> CompleteBy(string writer)
+    {
+        switch (writer)
+        {
+            case "output mapping": return Of(await RefusalOf(() => OutputMapping(EventStatusCode.Completed)));
+            case "update record": return Of(await RefusalOf(() => UpdateRecord(EventStatusCode.Completed)));
+            case "push": return (await PushErrorsAsync(EventStatusCode.Completed)).Errors.Select(e => (e.ReasonCode, (string?)e.Error)).SingleOrDefault();
+            default:
+                TheCallerReads(200);
+                return (await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", App())).OwnerRefusal is { } refusal ? (refusal.RefusalCode, refusal.Reason) : default;
+        }
+
+        static (string?, string?) Of(RecordOwnerUnresolvedException? refusal) => (refusal?.RefusalCode, refusal?.Message);
+    }
+
+    public static TheoryData<string, bool> WritersAndSwitch()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var writer in Writers)
+        {
+            data.Add(writer, true);
+            data.Add(writer, false);
+        }
+
+        return data;
+    }
+
+    [Theory(DisplayName = "#4428 must-fire: an engine Task whose type records an Action when it is completed is completed on the closure route only, in both positions of the renewals switch: every writer says where, names neither the Action nor the type, and writes nothing")]
+    [MemberData(nameof(WritersAndSwitch))]
+    public async Task ATaskWhoseTypeRecordsAnAction_IsRefused(string writer, bool renewalsOn)
+    {
+        AnOrdinaryTask(RenewalStampReads.RecordsAnAction);
+        _stamps.RenewalsOn = renewalsOn;
+
+        var (code, text) = await CompleteBy(writer);
+
+        code.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        text.Should().Contain(CloseWords).And.NotContain(RenewalStampReads.TheAction).And.NotContain(RenewalStampReads.RecordsAnAction).And.NotContainEquivalentOf("renewal")
+            .And.NotContainEquivalentOf("release").And.NotContain(RenewalStampReads.TheReleaseId).And.NotContain(Row.ToString("D"));
+        Written.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "#4428 must-not-fire: an engine Task whose type records nothing when it is completed is completed as before by every writer, with one read of the release in force")]
+    [MemberData(nameof(WritersAndSwitch))]
+    public async Task ATaskWhoseTypeRecordsNothing_IsCompleted(string writer, bool renewalsOn)
+    {
+        AnOrdinaryTask(RenewalStampReads.RecordsNothing);
+        _stamps.RenewalsOn = renewalsOn;
+
+        (await CompleteBy(writer)).Should().Be(default((string?, string?)));
+
+        if (writer != "re-file core")
+            Written.Should().BeTrue();
+        _stamps.ReleaseReads.Should().Be(1);
+    }
+
+    [Theory(DisplayName = "#4428: what the release in force says decides: the outcome asked is Completed, a type the release does not know records nothing, and a renewal instruction Task is judged like any other Task")]
+    [InlineData(RenewalStampReads.RecordsAnAction, RenewalStampReads.BlockMember, true)]
+    [InlineData(RenewalStampReads.RecordsAnAction, RenewalStampReads.RenewalInstruction, true)]
+    [InlineData(RenewalStampReads.RecordsNothing, RenewalStampReads.RenewalInstruction, false)]
+    [InlineData(RenewalStampReads.RecordsOnlyWhenAbandoned, RenewalStampReads.BlockMember, false)]
+    [InlineData("PAT.UNKNOWN.TEST", RenewalStampReads.BlockMember, false)]
+    public async Task TheReleaseDecides(string type, string member, bool refused)
+    {
+        AnOrdinaryTask(type, member);
+
+        (await RefuseAsync(false))?.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        ((await RefuseAsync(false)) is not null).Should().Be(refused);
+    }
+
+    [Theory(DisplayName = "#4428 must-not-fire: a person's Task, a missing row, a renewal due or grace Task and a notice cost no read of the release in force, whatever it would say")]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData(RenewalStampReads.RenewalDue, true)]
+    [InlineData(RenewalStampReads.RenewalDue, false)]
+    [InlineData(RenewalStampReads.RenewalGrace, true)]
+    [InlineData(RenewalStampReads.RenewalGrace, false)]
+    [InlineData(NoticeMember, true)]
+    [InlineData(NoticeMember, false)]
+    public async Task OtherRows_ReadNoRelease(string? member, bool renewalsOn)
+    {
+        Stored(member);
+        _stamps.TypeCodes[Row] = RenewalStampReads.RecordsAnAction;
+        _stamps.Release = RenewalStampReads.ReleaseRead.Faults;
+
+        var refusal = await RefuseAsync(renewalsOn);
+
+        refusal?.RefusalCode.Should().Be(member == NoticeMember ? RenewalTaskCloseGuard.UseClosureRouteNoticeCode : RenewalTaskCloseGuard.UseClosureRouteCode);
+        (refusal is not null).Should().Be(member == NoticeMember || member is not null && renewalsOn);
+        _stamps.ReleaseReads.Should().Be(0);
+
+        _stamps.Missing.Add(Row);
+        (await RefuseAsync(renewalsOn)).Should().BeNull();
+        _stamps.ReleaseReads.Should().Be(0);
+    }
+
+    public static TheoryData<string> EachWriter() => new(Writers);
+
+    [Theory(DisplayName = "#4428: a Task without a Task type is refused, as the closure route refuses it, and is not sent there; nothing is written")]
+    [MemberData(nameof(EachWriter))]
+    public async Task ATaskWithoutAType_IsRefused(string writer)
+    {
+        AnOrdinaryTask(type: null);
+
+        var (code, text) = await CompleteBy(writer);
+
+        code.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        text.Should().Contain("this task has no task type, so it can't be completed").And.NotContain("docket task list");
+        Written.Should().BeFalse();
+    }
+
+    /// <summary>An engine row of <paramref name="type"/> (null: of none) with the confirmation state <paramref name="state"/> (null: with none).</summary>
+    private void ARowAt(int? state, string? type = null)
+    {
+        AnOrdinaryTask(type);
+        if (state is { } value)
+            _stamps.ConfirmationStates[Row] = value;
+    }
+
+    [Theory(DisplayName = "#4428 must-not-fire: a row without a Task type that awaits a person's confirmation is a held item, not a Task: every writer writes it, in both positions of the renewals switch, and the release in force is not read")]
+    [MemberData(nameof(WritersAndSwitch))]
+    public async Task AHeldItem_IsNotATask(string writer, bool renewalsOn)
+    {
+        ARowAt((int)EngineConfirmationState.Pending);
+        _stamps.RenewalsOn = renewalsOn;
+        _stamps.Release = RenewalStampReads.ReleaseRead.Faults;
+
+        (await CompleteBy(writer)).Should().Be(default((string?, string?)));
+
+        if (writer != "re-file core")
+            Written.Should().BeTrue();
+        _stamps.ReleaseReads.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "#4428 must-fire: a row without a Task type that has no confirmation state, or another one than awaiting a person, is refused, in both positions of the renewals switch")]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData((int)EngineConfirmationState.Confirmed, true)]
+    [InlineData((int)EngineConfirmationState.Confirmed, false)]
+    [InlineData((int)EngineConfirmationState.AutoCreated, true)]
+    [InlineData((int)EngineConfirmationState.AutoCreated, false)]
+    [InlineData(100000002, true)] // a value the engine does not write
+    [InlineData(100000002, false)]
+    public async Task ARowWithoutAType_ThatIsNotHeld_IsRefused(int? state, bool renewalsOn)
+    {
+        ARowAt(state);
+
+        var refusal = (await RefuseAsync(renewalsOn))!;
+
+        refusal.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        RenewalTaskCloseGuard.HasNoTaskType(refusal).Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "#4428 must-fire: a row that awaits a person's confirmation and has a Task type is judged by its type, in both positions of the renewals switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APendingRowWithAType_IsJudgedByItsType(bool renewalsOn)
+    {
+        ARowAt((int)EngineConfirmationState.Pending, RenewalStampReads.RecordsAnAction);
+
+        var refusal = (await RefuseAsync(renewalsOn))!;
+
+        refusal.RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        refusal.Reason.Should().Be(CloseWords);
+        _stamps.ReleaseReads.Should().Be(1);
+    }
+
+    [Theory(DisplayName = "#4428 fail closed: with no release in force, a fault of its read or no reader of it, an engine Task is not completed (503) and nothing is written; the answer tells nothing of the fault")]
+    [InlineData(RenewalStampReads.ReleaseRead.None)]
+    [InlineData(RenewalStampReads.ReleaseRead.Faults)]
+    public async Task WithoutARelease_NothingIsCompleted(RenewalStampReads.ReleaseRead release)
+    {
+        AnOrdinaryTask(RenewalStampReads.RecordsNothing);
+        _stamps.Release = release;
+
+        foreach (var writer in Writers)
+        {
+            var (code, text) = await CompleteBy(writer);
+            code.Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode, writer);
+            text.Should().Contain("could not be checked; try again").And.NotContain("secret-detail");
+        }
+
+        Written.Should().BeFalse();
+        (await RenewalTaskCloseGuard.RefuseCompletionAsync(App(), _stamps.Renewals, releases: null, Row, NullLogger.Instance, CancellationToken.None))!
+            .RefusalCode.Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode);
+    }
+
+    [Fact(DisplayName = "#4428: a Task whose Action was deleted is not sent to the docket task list, which refuses it too; one whose type records nothing is completed as before")]
+    public async Task AnOrdinaryTaskWhoseActionIsGone()
+    {
+        _stamps.ActionGone.Add(Row);
+        AnOrdinaryTask(RenewalStampReads.RecordsAnAction);
+
+        var refusal = (await RefuseAsync(true))!;
+
+        RenewalTaskCloseGuard.ActionIsGone(refusal).Should().BeTrue();
+        refusal.Reason.Should().Contain("can't be closed any more").And.NotContain("docket task list").And.NotContainEquivalentOf("renewal");
+        Title(refusal).Should().Be("Task can't be completed here");
+
+        AnOrdinaryTask(RenewalStampReads.RecordsNothing);
+        (await RefuseAsync(true)).Should().BeNull();
+    }
+
+    [Theory(DisplayName = "#4428: a writer that runs as a person refuses a readable Task; one they cannot read goes to Dataverse as before, so the refusal tells them nothing")]
+    [InlineData("row", RenewalTaskCloseGuard.UseClosureRouteCode)]
+    [InlineData("none", null)]
+    [InlineData("fault", RenewalTaskCloseGuard.CheckUnavailableCode)]
+    public async Task AnOrdinaryTask_AsAPerson(string reads, string? code)
+    {
+        AnOrdinaryTask(RenewalStampReads.RecordsAnAction);
+        ThePersonReads(reads);
+
+        (await RefusalOf(() => OutputMapping(EventStatusCode.Completed, Person)))?.RefusalCode.Should().Be(code);
+        (await RefusalOf(() => UpdateRecord(EventStatusCode.Completed, Person)))?.RefusalCode.Should().Be(code);
+        Written.Should().Be(code is null);
+
+        TheCallerReads(reads switch { "row" => 200, "none" => 404, _ => 503 });
+        var outcome = await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", App());
+        (outcome.OwnerRefusal?.RefusalCode, outcome.NotARefile).Should().Be((code, code is null));
+    }
+
+    [Fact(DisplayName = "#4428: the HTTP answer of an ordinary Task is 409 with a title that does not speak of a renewal; a renewal Task keeps its own")]
+    public async Task AnOrdinaryTask_HasItsOwnTitle()
+    {
+        AnOrdinaryTask(RenewalStampReads.RecordsAnAction);
+        Title((await RefuseAsync(true))!).Should().Be("Task can't be completed here");
+
+        AnOrdinaryTask(type: null);
+        Title((await RefuseAsync(true))!).Should().Be("Task can't be completed here");
+
+        Stored(RenewalStampReads.RenewalDue);
+        Title((await RefuseAsync(true))!).Should().Be("Renewal task");
+    }
+
+    private static string? Title(RecordOwnerResolution refusal)
+    {
+        var problem = Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerRefused(refusal.RefusalCode, refusal.Reason, "event")
+            .Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails;
+        problem.Status.Should().Be(409);
+        return problem.Title;
     }
 
     // ── What counts as a completion ──

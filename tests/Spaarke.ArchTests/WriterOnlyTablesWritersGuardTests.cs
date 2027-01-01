@@ -113,6 +113,7 @@ public class WriterOnlyTablesWritersGuardTests
         "Sprk.Bff.Api.Services.Office.OfficeJobStatusService",
         "Sprk.Bff.Api.Services.Intake.IntakeRunStore",
         "Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1",
+        "Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore",
         "Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator",
         "Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder",
         "Sprk.Bff.Api.Services.Ip.IpProcessingJobStore",

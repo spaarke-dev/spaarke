@@ -81,6 +81,12 @@ internal sealed record RenewalStartDecision(RenewalStartKind Kind, string? Code 
     /// <summary>It was not made, because a read it needs faulted or was not whole.</summary>
     internal bool IsUnread => this is { Kind: RenewalStartKind.Wait, Code: RenewalStartCodes.ReadUnavailable };
 
+    /// <summary>It was not made because of the close records, which hold every right alike: they have the alert, and no right has a finding for it.</summary>
+    internal bool IsOfCloseRecords { get; init; }
+
+    /// <summary>A person is to know of it, and has to decide when it stays so. What passes by itself is not among them.</summary>
+    internal bool NeedsPerson => Kind == RenewalStartKind.Show || (IsUnread && !IsOfCloseRecords);
+
     /// <summary>The run a start makes or takes up again; null for any other decision. Two decisions with one run are of the same Action and pass key.</summary>
     internal Guid? RunOf(Guid rightId) => ActionId is { } action && PassKey is { } key ? RunRecorder.RunIdFor(action, rightId, key) : null;
 }

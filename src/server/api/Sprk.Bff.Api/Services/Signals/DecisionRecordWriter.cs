@@ -451,6 +451,42 @@ public sealed record MatchConfirmationRecordRequest(
     DateTimeOffset? DecidedOn = null);
 
 /// <summary>
+/// spaarke-data-onboarding-r1 task 046: the ONE idempotency key of a Don't Monitor decision's Decision Record: the record and the request.
+/// Its prefix (<c>dont-monitor-dr-</c>) differs from every other key's. The value, the reason and the person are in the content hash.
+/// </summary>
+public static class DontMonitorDecisionKey
+{
+    /// <summary>The key as the log carries it: <c>dont-monitor-dr-{table}-{id}-{requestId}</c>.</summary>
+    public static string Of(string table, Guid id, Guid requestId) => $"dont-monitor-dr-{table}-{id:D}-{requestId:D}";
+
+    /// <summary>The key as a <see cref="Guid"/>, the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(string table, Guid id, Guid requestId) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(table, id, requestId))).AsSpan(0, 16));
+}
+
+/// <summary>spaarke-data-onboarding-r1 task 046: ONE person's decision to set or clear Don't Monitor on a record, for
+/// <see cref="DecisionRecordWriter.WriteDontMonitorDecisionAsync"/>.</summary>
+/// <param name="Subject">The record, under which the Decision Record is filed.</param>
+/// <param name="RequestId">The client's id of the request; with the subject, the key.</param>
+/// <param name="DontMonitor">The value asked for.</param>
+/// <param name="Reason">The person's reason (<c>sprk_reason</c>).</param>
+/// <param name="ConfirmedByUserId">The person, resolved by the BFF from the authenticated caller.</param>
+public sealed record DontMonitorDecisionRecordRequest(
+    DecisionRecordRef Subject, Guid RequestId, bool DontMonitor, string Reason, Guid ConfirmedByUserId)
+{
+    /// <summary>What the pass before a clear counted; null when no pass ran.</summary>
+    public DontMonitorPassCounts? Pass { get; init; }
+
+    /// <summary>True when this request changed the flag, false when the flag had the value before, null when nobody can tell who set it. The record
+    /// says which of the three it is.</summary>
+    public bool? FlagChanged { get; init; } = true;
+}
+
+/// <summary>The counts of a baseline pass in the facts of a clear. <paramref name="StandsBaselined"/> is what stands as baselined when the flag was
+/// cleared, by an earlier pass too; <paramref name="PassedOver"/> is the number of policies, without their codes.</summary>
+public sealed record DontMonitorPassCounts(int WillRaise, int Refused, int StandsBaselined, int PassedOver);
+
+/// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
 /// and the row version the close was decided on (read by the server in the same request, never a client value). Its prefix
 /// (<c>ip-close-dr-</c>) differs from every other key's. The record's primary id is <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
@@ -761,6 +797,10 @@ public static class DecisionRecordRefusalReason
     /// checked (a Dataverse fault on the lookup). Nothing was written; a retry may succeed.</summary>
     public const string ImportBatchLookupFailed = "decision_import_batch_lookup_failed";
 
+    /// <summary>spaarke-data-onboarding-r1 task 046: a read that a Don't Monitor decision needs (its earlier records, or the revision it is about)
+    /// faulted. Nothing was written; a retry may succeed.</summary>
+    public const string DontMonitorLookupFailed = "decision_dont_monitor_lookup_failed";
+
     /// <summary>spaarke-ip-module-r1 task 037a: whether a family wizard run's Decision Record already exists could not be checked (the lookup, or
     /// the writer identity it is narrowed by, faulted), or the run's derived record id is taken by a row that is not this writer's wizard record,
     /// so nothing was written. A retry may succeed.</summary>
@@ -821,6 +861,43 @@ public sealed class DecisionRecordOwner
         Assignee == assignee && Parents.SequenceEqual(parents);
 }
 
+/// <summary>spaarke-data-onboarding-r1 task 046: the core and the owner (with the filing) of a Don't Monitor decision's record, as
+/// <see cref="DecisionRecordWriter.PreflightDontMonitorDecisionAsync"/> answered them before the flag is written.</summary>
+/// <param name="Core">The one core; null when the record has none or more than one.</param>
+/// <param name="Owner">The owner and the filing, applied as they are.</param>
+public sealed record DontMonitorFiling(DecisionRecordCore? Core, DecisionRecordOwner Owner);
+
+/// <summary>
+/// What a budget revision is filed under. <c>CoreAncestorTaxonomy.IntermediateRootColumns</c> has no core for a revision: it has its budget's.
+/// </summary>
+/// <param name="BudgetId">The budget that the revision names.</param>
+/// <param name="OwnMatterId">The matter that the revision names itself.</param>
+/// <param name="Derived">The derivation of the budget; null without a budget.</param>
+internal sealed record BudgetRevisionFiling(Guid? BudgetId, Guid? OwnMatterId, CoreAncestorResult? Derived)
+{
+    internal const string RevisionTable = "sprk_budgetrevision";
+    internal const string BudgetTable = "sprk_budget";
+
+    /// <summary>Reads the revision as the application and derives the stamps of its budget; null when the revision does not exist. A read that
+    /// faults is thrown; a derivation that failed is in <see cref="Derived"/>.</summary>
+    internal static async Task<BudgetRevisionFiling?> ReadAsync(
+        Func<QueryExpression, CancellationToken, Task<EntityCollection>> read, CoreAncestorResolver coreAncestors, Guid revisionId,
+        CoreAncestorIntent intent, CancellationToken ct)
+    {
+        var query = new QueryExpression(RevisionTable) { ColumnSet = new ColumnSet(BudgetTable, "sprk_matter"), TopCount = 1, NoLock = true };
+        query.Criteria.AddCondition($"{RevisionTable}id", ConditionOperator.Equal, revisionId);
+        if ((await read(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault() is not { } revision)
+        {
+            return null;
+        }
+
+        var budget = revision.GetAttributeValue<EntityReference>(BudgetTable)?.Id;
+        return new BudgetRevisionFiling(
+            budget, revision.GetAttributeValue<EntityReference>("sprk_matter")?.Id,
+            budget is { } id ? await coreAncestors.ResolveStampsAsync(BudgetTable, id, ct, intent).ConfigureAwait(false) : null);
+    }
+}
+
 /// <summary>
 /// Task 142: a Decision Record's filing under <paramref name="Subject"/> as computed once: the columns the shared regarding builder and
 /// the core-ancestor stamp wrote (subject lookup, ADR-024 pair, <c>sprk_regarding{core}</c> stamps, inherited Access Permission), and
@@ -862,6 +939,15 @@ public static class DecisionRecordEvents
     /// <summary>Warning (task 042b, D-169): a filed communication's gate record could not be re-owned, read back, or have its shares
     /// revoked. Ids only; the filing stands.</summary>
     public static readonly EventId FilingReownFailed = new(50317, nameof(FilingReownFailed));
+
+    /// <summary>Error (spaarke-data-onboarding-r1 task 046): Don't Monitor was changed and its Decision Record was not written. Table, record id,
+    /// request id, value and the refusal reason only, never the person or their reason.</summary>
+    public static readonly EventId DontMonitorNotRecorded = new(50389, nameof(DontMonitorNotRecorded));
+
+    /// <summary>Error (spaarke-data-onboarding-r1 task 046): a write of Don't Monitor was not answered or met another row version, so whether it landed is
+    /// not known, and the request ended without a Decision Record. Table, record id, request id, value, the type of the fault and the end only, never
+    /// the person or their reason.</summary>
+    public static readonly EventId DontMonitorNotAnswered = new(50388, nameof(DontMonitorNotAnswered));
 }
 
 /// <summary>Thrown when the writer refuses a review. NOTHING was written. The commit route reports it and writes no record.</summary>
@@ -877,6 +963,10 @@ public sealed class DecisionRecordRefusedException : Exception
     /// <c>AlreadyRecordedOrRefuse</c>). Typed so a caller never reads <see cref="Exception.Message"/> to tell it from the other
     /// <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> refusals.</summary>
     public bool IsOtherContent { get; }
+
+    /// <summary>Set only for a Don't Monitor decision that is refused because a record is filed under nothing, or is of a table that gives no
+    /// answer: true for the record the decision is about, false for the one it belongs to.</summary>
+    public bool? SubjectIsUnfiled { get; init; }
 
     public DecisionRecordRefusedException(
         string reason, string message, string? ownerRefusalCode = null, Exception? innerException = null, bool isOtherContent = false)
@@ -1043,6 +1133,7 @@ public sealed class DecisionRecordWriter
         RecordProcedure,
         ImportBatch,
         MatchConfirmation,
+        DontMonitor,
     }
 
     /// <summary>
@@ -1059,6 +1150,8 @@ public sealed class DecisionRecordWriter
         KeyedEntry.ImportBatch,
         // spaarke-data-onboarding-r1 task 034: a confirmed pair is one record per (batch, pair, hash, person).
         KeyedEntry.MatchConfirmation,
+        // spaarke-data-onboarding-r1 task 046: a Don't Monitor decision is one record per (record, request id).
+        KeyedEntry.DontMonitor,
     }.ToFrozenSet();
 
     /// <summary>Task 084h-5: the entry points this writer creates with a derived record id; <see cref="DerivedRecordIdEntriesByDefault"/> in
@@ -3132,6 +3225,327 @@ public sealed class DecisionRecordWriter
             facts.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.TryGetGuid(out var stated) && stated == id;
     }
 
+    // ── spaarke-data-onboarding-r1 task 046: a person sets or clears Don't Monitor ───────────────────────────────────────────────────
+
+    /// <summary>The decider role recorded in the fact snapshot of a Don't Monitor decision.</summary>
+    internal const string DontMonitorDeciderRole = "monitoring-administrator";
+
+    /// <summary>What a record says when the flag had the value before the request.</summary>
+    internal const string DontMonitorHadTheValue =
+        "the flag already had this value when this request ran";
+
+    /// <summary>What a record says when nobody can tell who set the flag.</summary>
+    internal const string DontMonitorChangeNotKnown =
+        "the flag has this value; whether this request or somebody else set it is not known";
+
+    private static readonly object[] DontMonitorLookupCodes =
+        [.. DecisionActionCatalog.MonitoringActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    /// <summary>The Decision Record already written for this request (its record and request id); null when there is none. Writes nothing.</summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusedException.IsOtherContent"/>: the request id is recorded
+    /// with another value, reason or person. <see cref="DecisionRecordRefusalReason.DontMonitorLookupFailed"/>: the lookup faulted.</exception>
+    public async Task<Guid?> FindDontMonitorDecisionAsync(DontMonitorDecisionRecordRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var recorded = await FindKeyedRecordsAsync(
+            request.Subject,
+            DontMonitorDecisionKey.IdOf(request.Subject.Entity, request.Subject.Id, request.RequestId),
+            DontMonitorLookupCodes,
+            static code => DecisionActionCatalog.TryGetMonitoring(code, out _),
+            DecisionRecordRefusalReason.DontMonitorLookupFailed,
+            "Whether the Don't Monitor decision's Decision Record already exists could not be checked, so nothing was written.",
+            ct).ConfigureAwait(false);
+        if (recorded.Count == 0)
+        {
+            return null;
+        }
+
+        var (code, hash) = (DontMonitorCode(request.DontMonitor), DontMonitorHash(request));
+        var same = recorded.FirstOrDefault(r => r.Code == code && r.Hash == hash);
+        return same.Id != Guid.Empty
+            ? same.Id
+            : throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "This request id is already recorded for this record with another value, reason or person; nothing was written.",
+                isOtherContent: true);
+    }
+
+    /// <summary>
+    /// Everything that can refuse the Decision Record of this request for good, asked before the flag is written: the request, the column sizes, the
+    /// subject, the core, the owner and what the record is filed under. <see cref="WriteDontMonitorDecisionAsync"/> takes the answer and files and owns the record by it without a
+    /// read of its own. Writes nothing.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException">The record would be refused, or a read faulted.</exception>
+    public async Task<DontMonitorFiling> PreflightDontMonitorDecisionAsync(DontMonitorDecisionRecordRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        try
+        {
+            var plan = ValidateDontMonitor(request);
+            _ = Content(DontMonitorReview(request, plan, core: null), plan);
+            await RequireFiledAsync(request.Subject, request.Subject, ct).ConfigureAwait(false);
+            var (core, derived) = await DontMonitorCoreAsync(request.Subject, ct).ConfigureAwait(false);
+            var (_, owner) = await FiledAndOwnedAsync(DontMonitorReview(request, plan, core), handed: null, ct, derived).ConfigureAwait(false);
+            if (!owner.Resolution.IsSecureOwner)
+            {
+                var gaveTheOwner = owner.Resolution.OrdinaryParent;
+                await RequireFiledAsync(
+                    gaveTheOwner is null ? null : new DecisionRecordRef(gaveTheOwner.EntityLogicalName, gaveTheOwner.RecordId), request.Subject, ct)
+                    .ConfigureAwait(false);
+            }
+
+            return new DontMonitorFiling(core, owner);
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.RequestId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a Don't Monitor decision, filed under the record it is about, with the filing and owner that
+    /// <see cref="PreflightDontMonitorDecisionAsync"/> answered, keyed by <see cref="DontMonitorDecisionKey"/> with a derived record id. The caller
+    /// looks for the key first (<see cref="FindDontMonitorDecisionAsync"/>); a concurrent attempt of the same request finds the first record.
+    /// </summary>
+    /// <remarks>Class Judgement, outcome Authorized, code <c>monitoring.flag.set</c> or <c>monitoring.flag.clear</c>. No Signal, no policy version and
+    /// no assignee. That the person may decide is the caller's judgment.</remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation).</exception>
+    public async Task<DecisionRecordWriteResult> WriteDontMonitorDecisionAsync(
+        DontMonitorDecisionRecordRequest request, DontMonitorFiling filing, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(filing);
+        try
+        {
+            var plan = ValidateDontMonitor(request);
+            var review = DontMonitorReview(request, plan, filing.Core) with { ReviewHash = DontMonitorHash(request) };
+            try
+            {
+                var written = await CreateAsync(
+                    review, plan with { RecordId = RecordIdFor(KeyedEntry.DontMonitor, review.ReviewId) }, filing.Owner, ct).ConfigureAwait(false);
+                return written with { ConfirmedByUserId = request.ConfirmedByUserId };
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                if (await FindDontMonitorDecisionAsync(request, ct).ConfigureAwait(false) is not { } found)
+                {
+                    throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.DontMonitorLookupFailed, taken);
+                }
+
+                await FinishIfThisCallsRecordAsync(taken, found).ConfigureAwait(false);
+                return new DecisionRecordWriteResult(found, plan.Class, []) { AlreadyRecorded = true, ConfirmedByUserId = request.ConfirmedByUserId };
+            }
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.RequestId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>The tables whose rows need no filing to be the subject of a Don't Monitor decision or to give its record the owner. A budget and a
+    /// budget revision need a core (<see cref="DontMonitorCoreAsync"/>).</summary>
+    private static readonly string[] TakenWithoutFiling =
+        ["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice", IpFamilyTable, BudgetRevisionFiling.BudgetTable, BudgetRevisionFiling.RevisionTable];
+
+    /// <summary>
+    /// The one judgement of a record that is filed under nothing, for the record the decision is about and for the record whose business unit gave
+    /// the ordinary owner. A communication and an IP right are refused, whoever owns them; a service request or another child row is refused unless a
+    /// team owns it. What files a record is the ownership resolver's answer for its row (<see cref="RecordOwnershipContext.OrderedParentsOf"/>); a
+    /// communication, a To Do, an event and another service request do not file a service request, and only its family files an IP right. No record,
+    /// and a table on neither side, are refused.
+    /// </summary>
+    private async Task RequireFiledAsync(DecisionRecordRef? record, DecisionRecordRef subject, CancellationToken ct)
+    {
+        if (record is not null && TakenWithoutFiling.Contains(record.Entity))
+        {
+            return;
+        }
+
+        if (record is null || !(record.Entity == "sprk_servicerequest" || RecordOwnershipResolver.IsReparentableChild(record.Entity)))
+        {
+            throw Unfiled();
+        }
+
+        Entity? row;
+        try
+        {
+            var query = new QueryExpression(record.Entity) { ColumnSet = new ColumnSet(true), TopCount = 1, NoLock = true };
+            query.Criteria.AddCondition($"{record.Entity}id", ConditionOperator.Equal, record.Id);
+            row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.DontMonitorLookupFailed,
+                "What the record the decision is about is filed under could not be read, so nothing was written.",
+                innerException: ex);
+        }
+
+        bool Files(RecordOwnershipParent parent) =>
+            parent != new RecordOwnershipParent(record.Entity, record.Id)
+            && !(record.Entity == "sprk_servicerequest"
+                && parent.EntityLogicalName is GateSubjectEntity or "sprk_todo" or "sprk_event" or "sprk_servicerequest");
+
+        var isFiled = row is not null && (record.Entity == IpRightTable
+            ? row.GetAttributeValue<EntityReference>("sprk_familyid") is not null
+            : RecordOwnershipContext.OrderedParentsOf(row).Any(Files));
+        var mayBeUnfiled = record.Entity is not (GateSubjectEntity or IpRightTable)
+            && row?.GetAttributeValue<EntityReference>("owningteam") is { Id: var team } && team != Guid.Empty;
+        if (!isFiled && !mayBeUnfiled)
+        {
+            throw Unfiled();
+        }
+
+        DecisionRecordRefusedException Unfiled() =>
+            new(DecisionRecordRefusalReason.SubjectUnfileable, "The record the decision is about, or the one it belongs to, is not filed; nothing was written.")
+            {
+                SubjectIsUnfiled = record == subject,
+            };
+    }
+
+    /// <summary>
+    /// The core of the record and the derivation its filing uses. A budget or a budget revision needs at least one core; a revision's filing uses
+    /// the derivation of its budget (<see cref="BudgetRevisionFiling"/>).
+    /// </summary>
+    private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> DontMonitorCoreAsync(DecisionRecordRef subject, CancellationToken ct)
+    {
+        if (subject.Entity is not (BudgetRevisionFiling.BudgetTable or BudgetRevisionFiling.RevisionTable))
+        {
+            return await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+        }
+
+        static DecisionRecordRefusedException Unfileable(string why, bool? subjectIsUnfiled = null) =>
+            new(DecisionRecordRefusalReason.SubjectUnfileable, $"The decision's subject cannot be filed: {why}; nothing was written.")
+            {
+                SubjectIsUnfiled = subjectIsUnfiled,
+            };
+
+        var (budget, ownMatter, ofBudget) = subject.Entity == BudgetRevisionFiling.BudgetTable
+            ? (subject, null, null)
+            : await ReadRevisionAsync(subject.Id, ct).ConfigureAwait(false) is { BudgetId: { } budgetId } revision
+                ? (new DecisionRecordRef(BudgetRevisionFiling.BudgetTable, budgetId), revision.OwnMatterId, revision.Derived)
+                : throw Unfileable("it is a budget revision that does not exist or names no budget");
+
+        var (core, derived) = await ResolveBillingCoreAsync(budget, ct, ofBudget).ConfigureAwait(false);
+        if (derived is not { Stamps.Count: > 0 })
+        {
+            throw Unfileable("the budget names no matter and no project", ownMatter is null ? budget == subject : null);
+        }
+
+        if (ownMatter is { } own && !derived.Stamps.Any(s => s.EntityType == "sprk_matter" && s.RecordId == own))
+        {
+            throw Unfileable("the budget revision names another matter than its budget");
+        }
+
+        return (core, derived with { For = (subject.Entity, subject.Id) });
+    }
+
+    private async Task<BudgetRevisionFiling?> ReadRevisionAsync(Guid revisionId, CancellationToken ct)
+    {
+        try
+        {
+            return await BudgetRevisionFiling.ReadAsync(
+                (query, token) => _entities.RetrieveMultipleAsync(query, token), _coreAncestors, revisionId, CoreAncestorIntent.Write, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.DontMonitorLookupFailed,
+                "The budget revision the decision is about could not be read, so nothing was written.",
+                innerException: ex);
+        }
+    }
+
+    private static string DontMonitorCode(bool dontMonitor) =>
+        dontMonitor ? DecisionActionCatalog.SetDontMonitorCode : DecisionActionCatalog.ClearDontMonitorCode;
+
+    /// <summary>What a request IS besides its key: the value, the reason and the person. What the flag or the pass was when it ran is in the facts
+    /// only, so a repeat is the same request.</summary>
+    internal static string DontMonitorHash(DontMonitorDecisionRecordRequest r) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            code = DontMonitorCode(r.DontMonitor),
+            reason = r.Reason,
+            person = r.ConfirmedByUserId,
+        }))));
+
+    private static DecisionRecordRequest DontMonitorReview(DontMonitorDecisionRecordRequest r, Plan plan, DecisionRecordCore? core)
+    {
+        var facts = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["table"] = r.Subject.Entity,
+            ["recordId"] = r.Subject.Id,
+            ["dontMonitor"] = r.DontMonitor,
+            ["person"] = r.ConfirmedByUserId,
+            ["flagChanged"] = r.FlagChanged is { } changed ? changed : "unknown",
+        };
+        if (r.FlagChanged != true)
+        {
+            facts["note"] = r.FlagChanged == false ? DontMonitorHadTheValue : DontMonitorChangeNotKnown;
+        }
+
+        if (r.Pass is { } pass)
+        {
+            facts["willRaise"] = pass.WillRaise;
+            facts["refused"] = pass.Refused;
+            facts["standAsBaselinedWhenCleared"] = pass.StandsBaselined;
+            facts["passedOverPolicies"] = pass.PassedOver;
+        }
+        else if (!r.DontMonitor)
+        {
+            facts["baselineRan"] = false;
+        }
+
+        return new DecisionRecordRequest(
+            ReviewId: DontMonitorDecisionKey.IdOf(r.Subject.Entity, r.Subject.Id, r.RequestId),
+            PolicyVersionId: Guid.Empty,
+            Core: core,
+            ItemSubject: r.Subject,
+            ConfirmedByUserId: r.ConfirmedByUserId,
+            DecidedOn: null,
+            Steps: plan.Steps.Select(s => s.Step).ToList(),
+            FollowOns: [],
+            GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+            ResolvedSignalIds: [],
+            FactValues: facts,
+            DeciderRole: DontMonitorDeciderRole,
+            Because: null,
+            Reason: r.Reason);
+    }
+
+    private static Plan ValidateDontMonitor(DontMonitorDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!DecisionActionCatalog.TryGetMonitoring(DontMonitorCode(r.DontMonitor), out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The decision is not a monitoring action in the catalog, so the record class cannot be derived.");
+        }
+
+        if (r.Subject is null || r.Subject.Id == Guid.Empty || !SignalEvaluator.HasFlag(r.Subject.Entity))
+            throw Invalid("Subject is required and must be a record of a table that has the flag.");
+        if (r.RequestId == Guid.Empty) throw Invalid("RequestId is required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: the decision is always a person's.");
+        if (string.IsNullOrWhiteSpace(r.Reason) || r.Reason.Length > ReasonMaxLength) throw Invalid("Reason is required and must fit sprk_reason.");
+
+        var (outcome, name) = (r.FlagChanged, r.DontMonitor) switch
+        {
+            (null, true) => ("Unknown", "Monitoring is off, by whom is not known"),
+            (null, false) => ("Unknown", "Monitoring is on, by whom is not known"),
+            (false, true) => ("Unchanged", "Monitoring was already off"),
+            (false, false) => ("Unchanged", "Monitoring was already on"),
+            (true, true) => ("Set", "Monitoring turned off"),
+            _ => ("Cleared", "Monitoring turned on"),
+        };
+        var step = new DecisionRecordStep(definition.Code, Taken: true, new Dictionary<string, object?> { ["dontMonitor"] = r.DontMonitor }, outcome);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        return new Plan(RecordedDecisionClass.Judgement, AuthorizedOutcome, steps, steps, Name: name);
+    }
+
     // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──────────
 
     /// <summary>The IP right table: the subject of a non-routine close's record.</summary>
@@ -5035,9 +5449,11 @@ public sealed class DecisionRecordWriter
     /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.FilingFailed"/>: the record-type catalog read
     /// faulted, or it has no row for the core (the record could not carry its core pair, which an invoice-family subject requires), or the
     /// derivation faulted. <see cref="DecisionRecordRefusalReason.SubjectUnfileable"/>: the derivation failed on a data condition.</exception>
-    private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> ResolveBillingCoreAsync(DecisionRecordRef subject, CancellationToken ct)
+    /// <param name="alreadyDerived">The derivation of <paramref name="subject"/>, when the caller has it.</param>
+    private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> ResolveBillingCoreAsync(
+        DecisionRecordRef subject, CancellationToken ct, CoreAncestorResult? alreadyDerived = null)
     {
-        var derived = await _coreAncestors.ResolveStampsAsync(subject.Entity, subject.Id, ct).ConfigureAwait(false);
+        var derived = alreadyDerived ?? await _coreAncestors.ResolveStampsAsync(subject.Entity, subject.Id, ct).ConfigureAwait(false);
         if (!derived.Succeeded)
         {
             // Classified HERE, as the filing step classifies its own (FileUnderSubjectAsync): handing no core on would let a second

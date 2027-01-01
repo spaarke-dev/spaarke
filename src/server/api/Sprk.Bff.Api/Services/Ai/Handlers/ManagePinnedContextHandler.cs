@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Models.Memory;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Safety;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -485,13 +486,12 @@ public sealed class ManagePinnedContextHandler : IToolHandler
         };
 
         var use = await _textCheck.CheckAsync(pin.Title, pin.Content, cancellationToken).ConfigureAwait(false);
-        if (use != SavedTextUse.Allowed)
+        if (use != SentTextUse.Allowed)
         {
-            var isRefused = use == SavedTextUse.Refused;
             return ToolResult.Error(
                 HandlerId, tool.Id, tool.Name,
-                isRefused ? SavedTextCheck.RefusedDetail : SavedTextCheck.NoAnswerDetail,
-                isRefused ? ToolErrorCodes.InvalidContent : ToolErrorCodes.DependencyUnavailable,
+                SavedTextCheck.DetailOf(use),
+                use == SentTextUse.NoAnswer ? ToolErrorCodes.DependencyUnavailable : ToolErrorCodes.InvalidContent,
                 new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = _timeProvider.GetUtcNow() });
         }
 

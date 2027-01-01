@@ -158,4 +158,10 @@ internal static class WidgetContextTypes
     public const string MatterGrid = "matter-grid";
     public const string Dashboard = "dashboard";
     public const string Calendar = "calendar";
+
+    private static readonly string[] All = [Email, Document, ComposeDoc, MatterGrid, Dashboard, Calendar];
+
+    /// <summary>The value of this list that <paramref name="contextType"/> names, or null for any other text.</summary>
+    public static string? Listed(string? contextType) =>
+        All.FirstOrDefault(listed => string.Equals(listed, contextType, StringComparison.OrdinalIgnoreCase));
 }

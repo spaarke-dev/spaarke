@@ -41,5 +41,10 @@ const markedFn: SyncRenderer & {
 export const marked = markedFn;
 export default markedFn;
 
+/** The class renderMarkdown.ts makes its parser from; `parse` is the same pass-through. */
+export class Marked {
+  parse = noopRender;
+}
+
 // Type-only export proxies — empty objects suffice for ts-jest type erasure.
 export type MarkedOptions = Record<string, unknown>;

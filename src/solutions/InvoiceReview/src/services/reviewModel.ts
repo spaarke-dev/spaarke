@@ -432,7 +432,7 @@ const SORT_KEY: Readonly<Record<LineSortColumn, (l: ReviewLine) => string | numb
   timekeeper: l => timekeeperText(l).trim() || null,
   narrative: l => l.narrative?.trim() || null,
   hours: l => (l.type === 'Fee' ? l.quantity : null),
-  amount: l => l.amount,
+  amount: l => (isAdjustment(l) ? -l.amount : l.amount),
   // Severity first, then how many findings; a line with none is the lowest.
   findings: l => {
     const b = findingsBadge(l);
@@ -772,11 +772,18 @@ export function money(n: number | null | undefined): string {
   return n < 0 ? `−${MONEY.format(-n)}` : MONEY.format(n);
 }
 
-export function signedMoney(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  if (n === 0) return MONEY.format(0);
-  return n < 0 ? `−${MONEY.format(-n)}` : `+${MONEY.format(n)}`;
+/**
+ * An adjustment as its effect on the approved total. The server's adjustment figures are deductions (`InvoiceTotalsCalculator`: approved =
+ * billed + added - line adjustments - invoice adjustments), so 40 is shown as "−40.00" and a disallowed credit, -100, as "+100.00".
+ */
+export function adjustmentMoney(deduction: number | null | undefined): string {
+  if (deduction === null || deduction === undefined || !Number.isFinite(deduction)) return '—';
+  if (deduction === 0) return MONEY.format(0);
+  return deduction > 0 ? `−${MONEY.format(deduction)}` : `+${MONEY.format(-deduction)}`;
 }
+
+/** A line's amount in the list and the line pane: as billed for a Fee or Expense line, as its effect on the total for an Adjustment line. */
+export const lineAmountText = (line: ReviewLine): string => (isAdjustment(line) ? adjustmentMoney(line.amount) : money(line.amount));
 
 /** yyyy-mm-dd -> "12 Mar 2025" (read as a calendar date, never shifted by the time zone). */
 export function shortDate(iso: string | null | undefined): string {

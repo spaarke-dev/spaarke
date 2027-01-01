@@ -1071,17 +1071,28 @@ internal sealed class CompletionActionEnqueuer
         if (own.TypeCode is not { } taskTypeCode)
             return null;
         var hasMember = own.BlockId is not null && own.MemberKey is not null;
-        return CompletionActions.Decide(new TaskCompletion
+        return ActionOf(own.EventId, taskTypeCode, hasMember ? (own.BlockId!, own.MemberKey!) : null, outcome, closedOn, cause, catalog);
+    }
+
+    private static EvaluationAction? ActionOf(
+        Guid taskId, string taskTypeCode, (string BlockId, string MemberKey)? member, ContentCompletionOutcome outcome, LocalDate closedOn, CompletionCause cause, CatalogSet catalog) =>
+        CompletionActions.Decide(new TaskCompletion
         {
-            TaskId = own.EventId.ToString("D", CultureInfo.InvariantCulture),
+            TaskId = taskId.ToString("D", CultureInfo.InvariantCulture),
             TaskTypeCode = taskTypeCode,
             Outcome = outcome,
             CompletionDate = closedOn,
             Cause = cause,
-            BlockId = hasMember ? own.BlockId : null,
-            MemberKey = hasMember ? own.MemberKey : null,
+            BlockId = member?.BlockId,
+            MemberKey = member?.MemberKey,
         }, catalog).Action;
-    }
+
+    /// <summary>
+    /// #4428: whether a person's close of Task <paramref name="taskId"/> with <paramref name="outcome"/> records an Action, by the decision <see cref="RecordAsync"/> itself asks. For a path that
+    /// closes nothing (<see cref="RenewalTaskCloseGuard"/>). The day and the block are no part of the answer, so none is given.
+    /// </summary>
+    internal static bool RecordsAnAction(Guid taskId, string taskTypeCode, ContentCompletionOutcome outcome, CatalogSet catalog) =>
+        ActionOf(taskId, taskTypeCode, member: null, outcome, LocalDate.MinIsoValue, CompletionCause.Person, catalog) is not null;
 
     /// <summary>
     /// Task 408b-2: what a person's close of <paramref name="own"/> would record, and whether that is possible, without writing anything. The key and the question about a deleted Action are those of

@@ -16,6 +16,7 @@ using ModelContextProtocol.Protocol;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Tests.Api.Mcp.Playbooks;
 using Xunit;
 
@@ -37,6 +38,7 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     [InlineData(NodeErrorCodes.AgentFeatureDisabled, PlaybookFailureCategories.Configuration)]
     [InlineData("ai.playbook.orchestration.disabled", PlaybookFailureCategories.Configuration)]
     [InlineData("playbook_has_no_nodes", PlaybookFailureCategories.Configuration)]
+    [InlineData(PlaybookFailureCategories.RemovedStepCode, PlaybookFailureCategories.Configuration)]
     [InlineData("legacy_requires_http_context", PlaybookFailureCategories.Configuration)]
     [InlineData(PlaybookRunReasonCodes.Unavailable, PlaybookFailureCategories.Configuration)]
     [InlineData(NodeErrorCodes.Timeout, PlaybookFailureCategories.Transient)]
@@ -59,6 +61,16 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     [InlineData(ToolErrorCodes.InvalidContent, PlaybookFailureCategories.Input)]
     [InlineData(ToolErrorCodes.InvalidConfiguration, PlaybookFailureCategories.Configuration)]
     [InlineData(ToolErrorCodes.ValidationFailed, PlaybookFailureCategories.Configuration)]
+    [InlineData(IntakeRunCodes.HarnessDisabled, PlaybookFailureCategories.Configuration)]
+    [InlineData(IntakeRunCodes.AiDisabled, PlaybookFailureCategories.Configuration)]
+    [InlineData(IntakeRunCodes.HarnessContract, PlaybookFailureCategories.Configuration)]
+    [InlineData(IntakeRunCodes.Exhausted, PlaybookFailureCategories.Transient)]
+    [InlineData(IntakeRunCodes.ProcessingFailed, PlaybookFailureCategories.Transient)]
+    [InlineData(IntakeRunCodes.EnqueueFailed, PlaybookFailureCategories.Transient)]
+    [InlineData(IntakeRunCodes.TriageTriggerNotQueued, PlaybookFailureCategories.Transient)]
+    [InlineData(IntakeRunCodes.ApprovalTriggerNotQueued, PlaybookFailureCategories.Transient)]
+    [InlineData(IntakeRunCodes.ContentInvalid, PlaybookFailureCategories.Input)]
+    [InlineData(IntakeRunCodes.NotAnIntakeRequest, PlaybookFailureCategories.Input)]
     [InlineData(NodeErrorCodes.ModelError, PlaybookFailureCategories.Unknown)]
     [InlineData(ToolErrorCodes.InternalError, PlaybookFailureCategories.Unknown)]
     [InlineData(PlaybookRunReasonCodes.TimeLimit, PlaybookFailureCategories.Unknown)]

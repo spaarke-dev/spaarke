@@ -337,12 +337,6 @@ const PROJECT_FORM: ICreateProjectFormState = {
   practiceAreaId: '',
   practiceAreaName: '',
   projectName: 'Test Project',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   description: '',
   isSecure: false,
 };
@@ -353,12 +347,6 @@ const MATTER_FORM: ICreateMatterFormState = {
   practiceAreaId: '',
   practiceAreaName: '',
   matterName: 'Test Matter',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   summary: '',
 };
 

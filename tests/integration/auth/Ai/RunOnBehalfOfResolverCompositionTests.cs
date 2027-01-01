@@ -80,7 +80,8 @@ public sealed class RunOnBehalfOfResolverCompositionTests
         rig.Rights[Pick(where)] = rights;
 
         (await rig.Resolve()).Should().Be(new RunOnBehalfOfDecision(UserId, RunOnBehalfOfScope.Status));
-        rig.ReasonLogged.Should().Contain("subject_refused");
+        rig.ReasonLogged.Should().Contain("subject_refused:recipient_cannot_read").And.NotContain(UserId.ToString("D"));
+        rig.AccessLog.Should().BeEmpty("a run's start sends no notification");
     }
 
     [Theory(DisplayName = "063f condition 1 fault (must fire): the principal-access question unanswered, throwing, or never answering gives Status (within the 3 s budget)")]
@@ -93,7 +94,32 @@ public sealed class RunOnBehalfOfResolverCompositionTests
 
         (await rig.Resolve().WaitAsync(TimeSpan.FromSeconds(15)))
             .Should().Be(new RunOnBehalfOfDecision(UserId, RunOnBehalfOfScope.Status));
-        rig.ReasonLogged.Should().Contain(fault == "hangs" ? "scope_check_failed" : "subject_unverified");
+        rig.ReasonLogged.Should().Contain(fault switch
+        {
+            "hangs" => "scope_check_failed",
+            "throws" => "subject_unverified:exception:InvalidOperationException",
+            _ => "subject_unverified:principal_access_unanswered",
+        }).And.NotContain(UserId.ToString("D"));
+        rig.AccessLog.Should().BeEmpty("a run's start sends no notification");
+    }
+
+    [Fact(DisplayName = "063g: CheckReadAsync and CheckAsync give one kept answer; only CheckAsync logs, a refusal once, also when CheckReadAsync kept it first")]
+    public async Task ReadCheck_SharesTheAnswer_AndLeavesTheNotificationLogToCheckAsync()
+    {
+        var rig = new Rig();
+        rig.Rights[Request] = AccessRights.None;
+        var access = rig.Access();
+
+        (await access.CheckReadAsync(UserId, RequestTable, Request, CancellationToken.None))
+            .Should().Be((NotificationRecipientDecision.Refused, "recipient_cannot_read"));
+        (await access.CheckReadAsync(Guid.Empty, RequestTable, Request, CancellationToken.None))
+            .Should().Be((NotificationRecipientDecision.Unverified, "missing_record_or_recipient"));
+        rig.AccessLog.Should().BeEmpty();
+
+        (await access.CheckAsync(UserId, RequestTable, Request, CancellationToken.None)).Should().Be(NotificationRecipientDecision.Refused);
+        (await access.CheckAsync(UserId, RequestTable, Request, CancellationToken.None)).Should().Be(NotificationRecipientDecision.Refused);
+        rig.AccessLog.Should().ContainSingle().Which.Should().Contain("recipient_cannot_read");
+        rig.ProbeAsked.Should().ContainSingle("the answer is kept for both");
     }
 
     // ── 2. No Access ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -288,6 +314,9 @@ public sealed class RunOnBehalfOfResolverCompositionTests
 
         public List<string> Log { get; } = new();
 
+        /// <summary>What the evaluator itself logged.</summary>
+        public List<string> AccessLog { get; } = new();
+
         public string ReasonLogged => string.Join("\n", Log);
 
         public Task<RunOnBehalfOfDecision> Resolve()
@@ -302,7 +331,7 @@ public sealed class RunOnBehalfOfResolverCompositionTests
             dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection([user]));
 
-            var resolver = new RunOnBehalfOfResolver(dataverse.Object, Access(), new ListLogger(Log));
+            var resolver = new RunOnBehalfOfResolver(dataverse.Object, Access(), new ListLogger<RunOnBehalfOfResolver>(Log));
             return resolver.ResolveAsync(RunId, new EntityReference("systemuser", UserId), Subject, CancellationToken.None);
         }
 
@@ -345,7 +374,7 @@ public sealed class RunOnBehalfOfResolverCompositionTests
 
             var access = new Mock<NotificationRecipientAccess>(
                 probe.Object, null!, ancestors, identities.Object, Visibility.Seam, Mock.Of<IDirectThreadAccessService>(), entities.Object,
-                NullLogger<NotificationRecipientAccess>.Instance)
+                new ListLogger<NotificationRecipientAccess>(AccessLog))
             {
                 CallBase = true,
             };
@@ -368,7 +397,7 @@ public sealed class RunOnBehalfOfResolverCompositionTests
         }
     }
 
-    private sealed class ListLogger(List<string> entries) : ILogger<RunOnBehalfOfResolver>
+    private sealed class ListLogger<T>(List<string> entries) : ILogger<T>
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 

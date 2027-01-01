@@ -21,6 +21,10 @@ public static partial class RulesModule
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        // #4428: the release in force as a close reads it, for the check every other path asks before it completes an event (RenewalTaskCloseGuard). Concrete
+        // (ADR-010); scoped, as the rule store it reads. Justification (section 11) in the type's remarks.
+        services.AddScoped<ClosureReleaseInForce>();
+
         // Concrete (ADR-010): one request's close. Scoped: it holds the request's scoped entity service and engine writer.
         // Task 408b B1: the ONE place that sets a right source (RightSourceWiringGuardTests).
         services.AddScoped(sp =>

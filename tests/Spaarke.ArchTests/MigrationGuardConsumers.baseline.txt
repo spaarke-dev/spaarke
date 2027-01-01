@@ -55,6 +55,7 @@ IntakeEngineCompletionJobHandler | not-a-consumer | Intake engine completion for
 IntakeEngineCompletionProcessor | not-a-consumer | Service Bus processor for intake completions
 IntakeEngineTimeoutJobHandler | not-a-consumer | Intake engine timeouts for a user's intake run
 IntakeRunJobHandler | not-a-consumer | Runs a user's intake
+DurableRunJobHandler | not-a-consumer | Runs a workflow a person started over documents that person chose; reads no landing rows on its own
 ContractEngineTimeoutJobHandler | not-a-consumer | Ends a user's contract review run whose engine dispatch timed out; writes run records only
 RecordPrefillJobHandler | not-a-consumer | Pre-fills a user's Copilot draft from the files they attached; reads and writes the draft only, no Dataverse row
 ContractReviewJobHandler | not-a-consumer | Finishes a contract review a signed-in user started on one document; writes run records only

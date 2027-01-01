@@ -8,8 +8,6 @@
  *   +---------------------------+------------------------------+
  *   |  Matter Name (Input, full-width) *                       |
  *   +---------------------------+------------------------------+
- *   |  Assigned Attorney (lookup)|  Assigned Paralegal (lookup) |
- *   +---------------------------+------------------------------+
  *   |  Summary (Textarea, full-width) + "Generate with AI"     |
  *   +----------------------------------------------------------+
  *
@@ -55,8 +53,6 @@ import { DataverseLookupField } from '../LookupField';
 import {
   searchMatterTypes,
   searchPracticeAreas,
-  searchContactsAsLookup,
-  searchOrganizationsAsLookup,
   fetchAiDraftSummary,
   AI_DRAFT_UNAVAILABLE_MESSAGE,
 } from './matterService';
@@ -81,12 +77,6 @@ function buildInitialFormState(): ICreateMatterFormState {
     practiceAreaId: '',
     practiceAreaName: '',
     matterName: '',
-    assignedAttorneyId: '',
-    assignedAttorneyName: '',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     summary: '',
   };
 }
@@ -390,17 +380,11 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
         // BFF may return old or new field names -- handle both
         matterTypeName: (data.matterTypeName || data.matterType) as string | undefined,
         practiceAreaName: (data.practiceAreaName || data.practiceArea) as string | undefined,
-        assignedAttorneyName: data.assignedAttorneyName as string | undefined,
-        assignedParalegalName: data.assignedParalegalName as string | undefined,
-        assignedOutsideCounselName: data.assignedOutsideCounselName as string | undefined,
       },
     }),
     lookupResolvers: {
       matterTypeName: v => searchMatterTypes(dataService, v),
       practiceAreaName: v => searchPracticeAreas(dataService, v),
-      assignedAttorneyName: v => searchContactsAsLookup(dataService, v),
-      assignedParalegalName: v => searchContactsAsLookup(dataService, v),
-      assignedOutsideCounselName: v => searchOrganizationsAsLookup(dataService, v),
     },
     onApply: handlePrefillApply,
     // Skip the native pre-fill ONLY when the form was seeded (Assistant hand-off draft)
@@ -438,21 +422,6 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
     [dataService]
   );
 
-  const _handleSearchAttorneys = React.useCallback(
-    (query: string) => searchContactsAsLookup(dataService, query),
-    [dataService]
-  );
-
-  const _handleSearchParalegals = React.useCallback(
-    (query: string) => searchContactsAsLookup(dataService, query),
-    [dataService]
-  );
-
-  const _handleSearchOutsideCounsel = React.useCallback(
-    (query: string) => searchOrganizationsAsLookup(dataService, query),
-    [dataService]
-  );
-
   // -- Lookup change handlers --
 
   const handleMatterTypeChange = React.useCallback(
@@ -474,45 +443,6 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
         type: 'SET_LOOKUP',
         idField: 'practiceAreaId',
         nameField: 'practiceAreaName',
-        id: item?.id ?? '',
-        name: item?.name ?? '',
-      });
-    },
-    [editField]
-  );
-
-  const _handleAttorneyChange = React.useCallback(
-    (item: ILookupItem | null) => {
-      editField({
-        type: 'SET_LOOKUP',
-        idField: 'assignedAttorneyId',
-        nameField: 'assignedAttorneyName',
-        id: item?.id ?? '',
-        name: item?.name ?? '',
-      });
-    },
-    [editField]
-  );
-
-  const _handleParalegalChange = React.useCallback(
-    (item: ILookupItem | null) => {
-      editField({
-        type: 'SET_LOOKUP',
-        idField: 'assignedParalegalId',
-        nameField: 'assignedParalegalName',
-        id: item?.id ?? '',
-        name: item?.name ?? '',
-      });
-    },
-    [editField]
-  );
-
-  const _handleOutsideCounselChange = React.useCallback(
-    (item: ILookupItem | null) => {
-      editField({
-        type: 'SET_LOOKUP',
-        idField: 'assignedOutsideCounselId',
-        nameField: 'assignedOutsideCounselName',
         id: item?.id ?? '',
         name: item?.name ?? '',
       });
@@ -576,18 +506,6 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
 
   const practiceAreaValue: ILookupItem | null = form.practiceAreaId
     ? { id: form.practiceAreaId, name: form.practiceAreaName }
-    : null;
-
-  const _attorneyValue: ILookupItem | null = form.assignedAttorneyId
-    ? { id: form.assignedAttorneyId, name: form.assignedAttorneyName }
-    : null;
-
-  const _paralegalValue: ILookupItem | null = form.assignedParalegalId
-    ? { id: form.assignedParalegalId, name: form.assignedParalegalName }
-    : null;
-
-  const _outsideCounselValue: ILookupItem | null = form.assignedOutsideCounselId
-    ? { id: form.assignedOutsideCounselId, name: form.assignedOutsideCounselName }
     : null;
 
   /**
