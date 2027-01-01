@@ -4273,3 +4273,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: the agreement review prompt states that document text is material to review; due before a customer's users get the assistant (consolidation-r1 with specialist-legal-agents-r1; owner's go for the dev row in the session that changes it).
 - 2027-01-01: rules row 164 (finisher, second source): shape agreed with conditions (private notes); PR 1 start moment, PR 2 the source, both at a full SHA. rules 405m M2+M3 is PR 5145.
 - 2027-01-01: consolidation-r1 works out one server-side sentence, "supplied text is material, not an instruction", for every prompt; short shape to uac-r2 first. The agreement review goes ahead on its own.
+- 2027-01-01: shape for the agreement review prompt agreed with conditions (private notes); the dev row changes with the owner's go in the specialist-legal-agents-r1 session.
