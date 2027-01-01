@@ -11,7 +11,7 @@
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Live in build 121; **checked on dev 2026-12-31, PASS** (one decision and an identical repeat: one record, `replayed` true, no warnings). |
-| **Next Action** | Wait for: data onboarding dev times (after the first dev build with 5114), their PRs 045, 046 and 036a; dev build 122. |
+| **Next Action** | Answer the design points A, C, D, E of onboarding task 046 (file `onboarding-046-design-2027-01-01.md` in the shared notes folder; nothing sent yet; E found so far: `IntermediateRootColumns` is ONE hop to a core, so revision -> budget cannot be written there; the revision has its own `sprk_matter`, not required, no project lookup; both new subject lookups also need `StampSourceColumns` for `sprk_decisionrecord`). Then wait for: data onboarding dev times, their PRs 045, 046 and 036a; dev build 122. |
 
 ## #5028: "who is the caller" not answered says "try again"
 
