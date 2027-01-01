@@ -4353,3 +4353,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5171 landed as agreed: 922bdfbf89 (tree checked). The dry run of the table script comes to uac-r2 after the next part.
 - 2027-01-01: rules 414 c3a (reader of Actions and open Tasks): three questions answered, guard lines agreed with conditions (private notes); full SHA to come.
 - 2027-01-01: rules 405o S2c: five design questions answered (private notes); each slice comes at its full SHA, the mode stays off.
+- 2027-01-01: rules 414 c3a: one more question answered, the variant without new tables (private notes).
