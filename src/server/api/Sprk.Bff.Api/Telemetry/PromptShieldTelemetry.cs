@@ -10,7 +10,8 @@ namespace Sprk.Bff.Api.Telemetry;
 ///
 /// Emitted instruments:
 ///   - <c>ai_safety_prompt_shield_blocked_total</c>  Counter  — blocked requests by reason
-///   - <c>ai_safety_prompt_shield_latency_ms</c>    Histogram — P50/P95/P99 latency per scan
+///   - <c>ai_safety_prompt_shield_latency_ms</c>    Histogram — P50/P95/P99 latency per scan that ended before its time limit
+///   - <c>ai_safety_prompt_shield_over_limit_total</c> Counter — scans without an answer in full at their time limit
 ///   - <c>ai_safety_sent_text_checks_total</c>      Counter  — checks of sent texts by route and outcome
 ///
 /// Labels on blocked counter:
@@ -18,8 +19,11 @@ namespace Sprk.Bff.Api.Telemetry;
 ///
 /// Labels on latency histogram:
 ///   - <c>outcome</c>: <c>blocked</c> | <c>safe</c> | <c>fail_open</c>
-///   - <c>fail_open_cause</c>: <c>timeout</c> | <c>error</c> | <c>auth</c> (task 230b) | <c>input</c> | <c>-</c> (when not fail-open).
-///     A fail-open scan records ONE sample, outcome <c>fail_open</c> — never also <c>safe</c>.
+///   - <c>fail_open_cause</c>: <c>error</c> | <c>auth</c> (task 230b) | <c>input</c> | <c>-</c> (when not fail-open).
+///     A fail-open scan records ONE sample, outcome <c>fail_open</c> — never also <c>safe</c>. A scan over its limit records none.
+///
+/// Labels on over-limit counter:
+///   - <c>limit_ms</c>: the time limit of the scan, in milliseconds
 ///
 /// Labels on the sent-text counter:
 ///   - <c>route</c>: <c>saved</c> | <c>refine</c> | <c>dispatch</c>
@@ -32,14 +36,8 @@ public sealed class PromptShieldTelemetry : IDisposable
     private readonly Meter _meter;
     private readonly Counter<long> _blockedTotal;
     private readonly Histogram<double> _latencyMs;
+    private readonly Counter<long> _overLimitTotal;
     private readonly Counter<long> _sentTextChecks;
-    private volatile bool _hasCompletedScan;
-
-    /// <summary>
-    /// True once a scan has got its answers since the process started. <see cref="PromptShieldService"/> reads it to choose the time
-    /// limit; it is kept here because the service is created per request.
-    /// </summary>
-    public bool HasCompletedScan => _hasCompletedScan;
 
     public PromptShieldTelemetry()
     {
@@ -53,7 +51,12 @@ public sealed class PromptShieldTelemetry : IDisposable
         _latencyMs = _meter.CreateHistogram<double>(
             name: "ai_safety_prompt_shield_latency_ms",
             unit: "ms",
-            description: "Wall-clock latency of each Prompt Shield API scan.");
+            description: "Wall-clock latency of each Prompt Shield API scan that ended before its time limit.");
+
+        _overLimitTotal = _meter.CreateCounter<long>(
+            name: "ai_safety_prompt_shield_over_limit_total",
+            unit: "{scan}",
+            description: "Prompt Shield scans without an answer in full at their time limit, by limit.");
 
         _sentTextChecks = _meter.CreateCounter<long>(
             name: "ai_safety_sent_text_checks_total",
@@ -66,8 +69,6 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// </summary>
     public void RecordScan(PromptShieldResult result, double latencyMs)
     {
-        _hasCompletedScan = true;
-
         if (result.IsBlocked)
         {
             var reason = result.BlockReason switch
@@ -95,7 +96,7 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// <summary>
     /// Records a fail-open outcome (service unavailable — request allowed through with warning).
     /// </summary>
-    /// <param name="cause"><c>timeout</c>, <c>error</c>, <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text was not accepted)</param>
+    /// <param name="cause"><c>error</c>, <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text was not accepted)</param>
     /// <param name="latencyMs">Elapsed time before the failure was detected.</param>
     public void RecordFailOpen(string cause, double latencyMs)
     {
@@ -103,6 +104,10 @@ public sealed class PromptShieldTelemetry : IDisposable
             new KeyValuePair<string, object?>("outcome", "fail_open"),
             new KeyValuePair<string, object?>("fail_open_cause", cause));
     }
+
+    /// <summary>Records a scan that had no answer in full at its time limit: the limit, not the time as if it were an answer's.</summary>
+    public void RecordOverLimit(TimeSpan limit) =>
+        _overLimitTotal.Add(1, new KeyValuePair<string, object?>("limit_ms", (long)limit.TotalMilliseconds));
 
     /// <summary>Records one check of a sent text (<see cref="SentTextCheck"/>).</summary>
     internal void RecordSentText(SentTextRoute route, SentTextUse use) => _sentTextChecks.Add(1,

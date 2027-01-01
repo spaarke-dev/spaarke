@@ -19,8 +19,8 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// Empty when the block reason is not <see cref="PromptShieldBlockReason.DocumentInjection"/>.
 /// </param>
 /// <param name="LatencyMs">
-/// Wall-clock time (milliseconds) spent calling the Content Safety API.
-/// Populated regardless of whether the request was blocked, to drive OTEL histograms.
+/// Wall-clock time (milliseconds) spent calling the Content Safety API, whether or not the request was blocked.
+/// Without an answer in full at the time limit it is the time waited, not the time of an answer.
 /// </param>
 public sealed record PromptShieldResult(
     bool IsBlocked,

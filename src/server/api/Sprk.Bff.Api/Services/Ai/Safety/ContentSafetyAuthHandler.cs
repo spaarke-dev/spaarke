@@ -40,16 +40,10 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// (spaarke-auth-v4-dataverse-MI FR-E1). There is no API key: the setting was removed from
 /// appsettings.template.json because it referenced a Key Vault secret that does not exist.
 ///
-/// ⚠️ CORRECT AUTH IS NOT SUFFICIENT FOR A WORKING PERIMETER. Over the full 90-day App
-/// Insights retention window measured 2026-08-21, dev recorded 122 Prompt Shield scans and
-/// ZERO completions: every one was cancelled at the 100ms
-/// <see cref="PromptShieldService"/> deadline and failed OPEN. Auth is not the bottleneck —
-/// <c>DefaultAzureCredential.GetToken</c> averages 7ms (p95 1ms) and the token is cached by
-/// <see cref="ContentSafetyTokenProvider"/>; the shieldPrompt call itself does not answer
-/// inside the budget (43 dependency records, all resultCode=0, p50 92ms / p95 99ms — i.e.
-/// client-side cancellation, never a server response). Restoring an API key would NOT fix
-/// this. Before trusting this perimeter in ANY environment, check
-/// scripts/kql/ai-metering/shield-coverage.kql for a non-zero completed count.
+/// Correct auth alone does not show that the checks get their answers in time: see
+/// scripts/kql/ai-metering/shield-coverage.kql for the completed count of an environment.
+///
+/// One instance serves the named client for the life of the process, so it keeps no setting and no token itself.
 /// </summary>
 public sealed class ContentSafetyAuthHandler : DelegatingHandler
 {

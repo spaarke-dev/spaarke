@@ -228,7 +228,7 @@ The BFF reads these keys (code: `Infrastructure/DI/AiSafetyModule.cs`, `Services
 | `AiSafety__ContentSafety__ManagedIdentity__Enabled` | `true` | Bearer-token auth with the BFF's managed identity. |
 | `AiSafety__PromptShield__ChatPipelineEnabled` | `true` | Turns on the pre-LLM Prompt Shield scan in the chat pipeline (template default `false`). |
 
-Optional: `AiSafety__PromptShield__TimeoutMs` (Prompt Shield deadline in milliseconds for a typed message alone; default `500`; at least 2 seconds until the first scan of the process has completed). No API key setting is present. `AiSafety__ContentSafety__ApiKey` is for local development only. Do not set it in a deployed environment: when it is non-empty and managed identity is not enabled, the BFF sends the key instead of a token.
+Optional: `AiSafety__PromptShield__TimeoutMs` (time limit in milliseconds of a Prompt Shield check that is one call; default `2000`; a lower value has no effect). No API key setting is present. `AiSafety__ContentSafety__ApiKey` is for local development only. Do not set it in a deployed environment: when it is non-empty and managed identity is not enabled, the BFF sends the key instead of a token.
 
 ### Azure CLI Commands
 

@@ -8,6 +8,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Telemetry;
@@ -99,6 +101,50 @@ public class AiSafetyModuleTests
         var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(PromptShieldService.HttpClientName);
 
         client.BaseAddress.Should().Be(new Uri("https://sprk-acme-prod-contentsafety.cognitiveservices.azure.com/"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("50")]
+    [InlineData("10000")]
+    public void TheNamedClient_KeepsTheTimeLimitOfAGroundednessCheck_WhateverThePromptCheckIsSetTo(string? promptCheckMs)
+    {
+        using var provider = Provider(promptCheckMs);
+
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(PromptShieldService.HttpClientName);
+
+        client.Timeout.Should().Be(TimeSpan.FromMilliseconds(550));
+    }
+
+    [Fact]
+    public void TheNamedClient_KeepsIdleConnections_ForTheLifeOfItsHandler()
+    {
+        using var provider = Provider();
+
+        var lifetime = provider.GetRequiredService<IOptionsMonitor<HttpClientFactoryOptions>>().Get(PromptShieldService.HttpClientName).HandlerLifetime;
+        var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(PromptShieldService.HttpClientName);
+        while (handler is DelegatingHandler outer)
+        {
+            handler = outer.InnerHandler!;
+        }
+
+        lifetime.Should().Be(Timeout.InfiniteTimeSpan);
+        var sockets = handler.Should().BeOfType<SocketsHttpHandler>().Which;
+        sockets.PooledConnectionIdleTimeout.Should().Be(TimeSpan.FromSeconds(100));
+        sockets.PooledConnectionLifetime.Should().Be(TimeSpan.FromMinutes(5), "a handler that stays follows a change of address only on a new connection");
+        sockets.UseCookies.Should().BeFalse();
+    }
+
+    private static ServiceProvider Provider(string? promptCheckMs = null)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = promptCheckMs })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddAiSafetyModule(configuration, Env("Testing"));
+        return services.BuildServiceProvider();
     }
 
     [Theory]
