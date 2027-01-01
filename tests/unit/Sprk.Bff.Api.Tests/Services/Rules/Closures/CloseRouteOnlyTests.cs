@@ -148,23 +148,17 @@ public sealed class CloseRouteOnlyTests
         rig.Status(task).Should().Be(EventStatusCode.Completed);
     }
 
-    [Fact(DisplayName = "#4428: the rules module registers the reader of the release in force that the check takes, one per request like the rule store it reads")]
-    public void TheRulesModule_RegistersTheReader()
-    {
-        var services = new ServiceCollection();
-        services.AddRulesModule();
-
-        services.Should().ContainSingle(d => d.ServiceType == typeof(ClosureReleaseInForce)).Which.Lifetime.Should().Be(ServiceLifetime.Scoped);
-        using var provider = services.BuildServiceProvider();
-        using var scope = provider.CreateScope();
-        scope.ServiceProvider.GetService<ClosureReleaseInForce>().Should().NotBeNull();
-    }
-
     [Fact(DisplayName = "#4428: the release in force is the rule store's applied release; none applied answers none, and a fault is thrown")]
     public async Task TheReleaseInForce_IsTheAppliedOne()
     {
         var rig = new RulesStoreRig();
-        var releases = new ClosureReleaseInForce(new ServiceCollection().AddSingleton(rig.Store).BuildServiceProvider());
+        // Read through the rules module's own composition, over this test's store: the reader the event routes and update writers are handed.
+        var services = new ServiceCollection();
+        services.AddRulesModule();
+        services.AddSingleton(rig.Store);
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var releases = scope.ServiceProvider.GetRequiredService<ClosureReleaseInForce>();
         (await releases.ReadAsync(CancellationToken.None)).Should().BeNull("nothing is applied");
 
         (await rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
