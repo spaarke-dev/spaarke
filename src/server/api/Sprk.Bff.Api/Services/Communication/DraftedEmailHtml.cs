@@ -796,6 +796,7 @@ public static class DraftedEmailHtml
         private static readonly char[] Separators = ['<', '>', '"', '“', '”', '„', '«', '»', '(', ')', '[', ']', '{', '}', '|', ',', ';'];
         private static readonly char[] NarrowSpaces = ['\u2006', '\u2008', '\u2009', '\u200A', '\u202F', '\u205F', '\u2028', '\u2029'];
         private static readonly char[] AfterHost = ['/', '\\', '?', '#', ':'];
+        private static readonly char[] Delimiters = [.. AfterHost, '@'];
 
         // File endings that are not top-level domains: "Agreement.docx" is a document, not a host.
         private static readonly HashSet<string> FileEndings = new(StringComparer.Ordinal)
@@ -804,10 +805,13 @@ public static class DraftedEmailHtml
             "xls", "xlsx", "xml",
         };
 
-        /// <summary>Whether the text is the address itself, with or without its scheme.</summary>
+        /// <summary>
+        /// Whether the text is the address itself, with or without its scheme. A text whose compared form has more of
+        /// <see cref="Delimiters"/> than it shows is not: a sign such as U+2105 holds a slash that a person does not see as one.
+        /// </summary>
         internal static bool IsTheAddress(string shown, LinkTarget target)
         {
-            if (Comparable(shown) is not { } text)
+            if (Comparable(shown) is not { } text || text.Count(Delimiters.Contains) > shown.Count(Delimiters.Contains))
             {
                 return false;
             }
