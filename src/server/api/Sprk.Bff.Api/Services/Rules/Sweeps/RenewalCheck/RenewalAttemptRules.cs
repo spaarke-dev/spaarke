@@ -65,6 +65,7 @@ internal static class RenewalAttemptRules
         [IpRenewalPeriodRules.ChangedCode] = RenewalNextAttempt.OnceADay,
         [IpRenewalPeriodRules.StandingPendingCode] = RenewalNextAttempt.OnceADay,
         [IpRenewalPeriodRules.UnavailableCode] = RenewalNextAttempt.OnceADay,
+        [IpRenewalPeriodRules.FamilyUnknownCode] = RenewalNextAttempt.OnceADay,
 
         // A read or a claim that faulted: it passes too.
         [IpRenewalPeriodRules.ReinstatementUnavailableCode] = RenewalNextAttempt.OnceADay,

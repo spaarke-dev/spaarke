@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services;
@@ -73,6 +74,9 @@ internal sealed class RenewalCheckJobWorld
     internal RenewalFindingWorld Finding { get; }
 
     internal Rights Stored => World.Stored;
+
+    /// <summary>The office of a right: one the rules expect renewals of, or one they expect nothing of, so that no period of the right is missing.</summary>
+    internal void ExpectRenewals(Guid right, bool expected) => Stored.Facts[right]["asset.office.st3Code"] = FactValue.OfText(expected ? "US" : "ZZ");
 
     internal RenewalCheckWorld Table => World.Table;
 

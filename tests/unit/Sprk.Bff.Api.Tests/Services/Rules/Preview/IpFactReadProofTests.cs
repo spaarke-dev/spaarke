@@ -50,7 +50,7 @@ public class IpFactReadProofTests
     [Fact]
     public void WhatReadsForARun_TakesTheProof_AndNoConnection()
     {
-        foreach (var reader in new[] { typeof(IpFactPageReader), typeof(IpFactReferenceTables), typeof(IpSecureTeam) })
+        foreach (var reader in new[] { typeof(IpFactPageReader), typeof(IpFactReferenceTables), typeof(IpSecureTeam), typeof(RulesEventPageReader) })
         {
             var open = reader.GetMethods(Declared).Cast<MethodBase>().Concat(reader.GetConstructors(Declared)).Where(m => !m.IsPrivate)
                 .Select(m => m.GetParameters().Select(p => p.ParameterType).ToList()).ToList();

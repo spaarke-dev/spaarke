@@ -152,6 +152,7 @@ public sealed class RenewalCheckAlertsTests
         await world.PassAsync();
         (StatusOf(world.Alert(Unassigned)!), world.Alert(Unassigned)!.GetAttributeValue<int>(SystemAlertColumns.TimesSeen)).Should().Be((Open, 2), "nothing was written on the Task, and it is still so");
 
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightB, true);
         world.Stored.AddTask("period:1/due", right: RenewalCheckReaderWorld.RightB, change: r => r[EventStateColumns.DueDate] = new DateTime(2027, 2, 10));
         world.Clock.Advance(TimeSpan.FromDays(1));
         await world.PassAsync();
@@ -299,6 +300,8 @@ public sealed class RenewalCheckAlertsTests
         var world = await World.CreateAsync();
         world.Options.Mode = "Raise";
         world.Options.MissingSealAlertThreshold = 0;
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightA, false);
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightB, false);
         return world;
     }
 
@@ -314,11 +317,15 @@ public sealed class RenewalCheckAlertsTests
             RenewalCheckWorld.Person);
 
     /// <summary>Right A has a payment Task with another date than the rule gives, which is a line of its finding Task from the second pass on.</summary>
-    private static Task AddFindingAsync(World world) => world.World.AddPeriodAsync((member, row) =>
+    private static Task AddFindingAsync(World world)
     {
-        if (member == RenewalMembers.Due)
-            row[EventStateColumns.DueDate] = new DateTime(2027, 2, 10);
-    });
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightA, true);
+        return world.World.AddPeriodAsync((member, row) =>
+        {
+            if (member == RenewalMembers.Due)
+                row[EventStateColumns.DueDate] = new DateTime(2027, 2, 10);
+        });
+    }
 
     private static int? StatusOf(Entity row) => row.GetAttributeValue<OptionSetValue>(SystemAlertColumns.Status)?.Value;
 

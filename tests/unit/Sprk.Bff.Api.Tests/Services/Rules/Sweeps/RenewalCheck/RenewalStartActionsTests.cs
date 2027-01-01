@@ -866,7 +866,8 @@ public class RenewalStartActionsTests
 
             right.Slots.Where(s => s.Slot == world.Slot).Should().ContainSingle().Which.Should().Match<RenewalSlotResult>(s =>
                 s.State == RenewalCheckCodes.NothingDue && s.Reason == reason && s.Period == null && !s.ToStart && s.Start == ItemNotNeeded);
-            right.Findings.Should().BeEmpty();
+            right.Findings.Select(f => (f.Row.Code, f.Row.Period, f.Row.Reason)).Should()
+                .BeEquivalentTo([(RenewalOwnCodes.StartNeedsPerson, (int?)1, RenewalItemCodes.NotNeeded), (RenewalOwnCodes.StartNeedsPerson, 2, RenewalItemCodes.NotNeeded)]);
         }
 
         (await world.RowsAsync()).Slot(World.Key(world.Slot)).Should().Match<RenewalSlotRow>(r =>
@@ -935,7 +936,7 @@ public class RenewalStartActionsTests
             .Should().Equal(without.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))).And.NotBeEmpty();
     }
 
-    [Theory(DisplayName = "405o: a Task in the slot of a held item is compared in that slot: the findings and counts are those without the item, and the slot has its own row")]
+    [Theory(DisplayName = "405o: a Task in the slot of a held item is compared in that slot: the findings and counts are those without the item, with one more that the item is not needed, and the slot has its own row")]
     [InlineData("asset.office.st3Code", "ZZ")]
     [InlineData("asset.ipType", "TRADEMARK")]
     public async Task AHeldItemBesideATask(string fact, string value)
@@ -954,9 +955,11 @@ public class RenewalStartActionsTests
         var without = await OfAsync(held: false);
         var with = await OfAsync(held: true);
 
-        with.Page.Counts.Should().Be(without.Page.Counts);
+        (string, string?, int?) item = (RenewalOwnCodes.StartNeedsPerson, with.Slot, 1);
+        with.Page.Counts.Should().Be(without.Page.Counts with { ToShow = without.Page.Counts.ToShow + 1 });
+        without.Page.Rights.Single().Findings.Should().NotBeEmpty();
         with.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))
-            .Should().Equal(without.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))).And.NotBeEmpty();
+            .Should().BeEquivalentTo([.. without.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period)), item]);
         without.Rows.Slot(World.Key(without.Slot)).Should().BeNull();
         with.Rows.Slot(World.Key(with.Slot)).Should().NotBeNull();
         (with.Rows.Slot(World.Key(null)) is not null).Should().Be(value == "ZZ", "with no answer about the right as a whole, no Task is left for a record of it");
