@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2027-01-01, 02:11Z.
+> **Last Updated**: 2027-01-01, 03:42Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
 | **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5), #5031 (c3f30e53a5), #5018 (d48d37724b, 038b), #5024 (bd57b61692, after-create step), #5050 (c11d2e554c, follow-up job for renewals), #5052 (bef8b7971d, Support User account in the readers check), #5062 (cadad5d875, caller answers), #5079 (1e05f1f5cc, script tests in two parts). #5089 (205ee0c960, first filing right), #5100 (a6011ea88e, conflict after our own write). Look on DEV build 124 passed and cleaned up. #5137 (308ee96cd4, fact priorityClaim). Open: none |
-| **Next Action** | 1. PR #5149 (DEF-70, DEF-74), head 96181a176d: uac-r2 agreed to this head; merge it when all checks are green (ArchTests three parts, unit logs without "Failed!"), pinned to the head; SHA to uac-r2 and the coordinator; close #4969 and #5112, remove the worktree. Then DEF-75 (#5150, cascade rule). 2. Short look on DEV (plan in the private `ip-dev-check-build-112.md`): the watch of build 127 passed; when the owner is signed in to the Browser pane with their own account (Test User 1 now). 3. Shape of the list of contradictions (none stated beside a claimed link) to uac-r2 before code. 4. Lock A3. 5. Slice A of the lapse design: contract text first. 6. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. Done 2026-12-31: `sprk_priorityclaim` is on DEV (-Apply and -Verify exit 0) and the fact `priorityClaim` is on master (PR #5137, 308ee96cd4, contract 1.14.0), not deployed. No open owner question on it. |
+| **Next Action** | 1. PR #5149 (DEF-70, DEF-74), head 43638bc679: uac-r2 agreed to this head (a clean merge of master keeps it); merge it, pinned to the head, when every check is green; SHA to uac-r2 and the coordinator; close #4969 and #5112. 2. DEF-75 (#5150) on `ip-r1/cascade-missing-table` in the same worktree, on top of 5149: written and reviewed (one Opus pass, no F1/F4); the two review fixes (ask once per cascade, test of FoundNothingUnder in FilingRouteOwnerLookupCacheTests) are uncommitted and need their test run; then push, PR after 5149 has landed, full SHA with the difference against master to uac-r2. 3. Short look on DEV (plan in the private `ip-dev-check-build-112.md`): the watch of build 127 passed; when the owner is signed in to the Browser pane with their own account (Test User 1 now). 3. Shape of the list of contradictions (none stated beside a claimed link) to uac-r2 before code. 4. Lock A3. 5. Slice A of the lapse design: contract text first. 6. DEF-66: contract text and the payment condition first; its capability waits for rules' 405o. Done 2026-12-31: `sprk_priorityclaim` is on DEV (-Apply and -Verify exit 0) and the fact `priorityClaim` is on master (PR #5137, 308ee96cd4, contract 1.14.0), not deployed. No open owner question on it. |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,7 +19,7 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipsmall` | `ip-r1/small-fixes` | DEF-70 and DEF-74 | PR #5149 open |
+| `C:\wt\ipsmall` | `ip-r1/small-fixes` | DEF-70 and DEF-74 | PR #5149 open; the worktree now has `ip-r1/cascade-missing-table` (DEF-75) checked out |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
