@@ -4372,3 +4372,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5176 landed: 19bd2e8637f0341d7bcb0c835691dd72a58e1966 (reported by IP).
 - 2027-01-01: IP #4925 (change the decision on a renewal period): contract text agreed with conditions (private notes).
 - 2027-01-01: IP #4925: second text (closing by hand) agreed with conditions (private notes).
+- 2027-01-01: consolidation-r1, small change to how answers are shown: AGREE at ddae047aabaf85e1c469dbb48396106f2bb9ca8e (private notes); needed in every build outside dev.
