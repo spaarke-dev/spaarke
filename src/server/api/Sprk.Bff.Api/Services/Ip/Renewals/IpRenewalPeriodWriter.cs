@@ -23,7 +23,7 @@ internal enum IpRenewalWriteOutcome
     /// <summary>Final: nothing was written, and the caller never retries it. Logged at Warning.</summary>
     Refused,
 
-    /// <summary>Retryable: the lease is held, the row is not in the state read before it, or a read or write faulted; or (W3, code
+    /// <summary>Retryable: the lease is held, the right's family is not known, the row is not in the state read before it, or a read or write faulted; or (W3, code
     /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>) the period was written but its standing decision was not yet. It never promises
     /// that nothing was written: a write whose answer was lost may be stored. Logged at Warning; the engine retries, and the re-send judges the
     /// row as it stands and finishes what is left.</summary>
@@ -172,6 +172,9 @@ internal abstract record IpRenewalWouldCreate
 /// stored one; an undecided row takes another; a decided row takes one only where it has no confirmed zone. An open row that matches in
 /// everything but the zone is Updated with that column alone; a closed row is history and is never rewritten for a zone. W5 reads it
 /// (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
+/// <para><b>Family not known.</b> Asked before the scope, whatever the right itself holds: a right that names no family, or one whose row is not found, is
+/// <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>). Nothing is written, on every path: no new period, no
+/// change of one that is there, no next renewal date, and no standing hand-off.</para>
 /// <para><b>Provider scope (task 064h).</b> Under the lease, after the right is reloaded, a resolved provider scope of Off (the right's own, else its
 /// family's, else Engine-managed: <see cref="IpFactCodes.ResolveRenewalScope"/>, read through W5's <see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>)
 /// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>, and a value this code does not know is, with
@@ -572,7 +575,7 @@ internal sealed class IpRenewalPeriodWriter
     }
 
     /// <summary>
-    /// THE checks of W3, in order, for the write and for <see cref="WouldCreateAsync"/> alike: shape, right, scope, (for the write) the state the
+    /// THE checks of W3, in order, for the write and for <see cref="WouldCreateAsync"/> alike: shape, right, its family, scope, (for the write) the state the
     /// caller read, the right's reinstatement, its renewal history, and the rest of <see cref="IpRenewalPeriodRules.Decide"/>. Reads only. A fault is thrown.
     /// </summary>
     /// <remarks>The state comes before the history: a row that moved after the caller read it is retryable, and the retry judges the row as it
@@ -590,12 +593,14 @@ internal sealed class IpRenewalPeriodWriter
         if (RightProblem(right) is { } rightProblem)
             return Judgement.Refuse(rightProblem);
 
-        // Task 064h: provider scope Off or unknown (the right's own, else its family's) writes nothing: final. Read as the application, from W5's one read.
+        // Read as the application, from W5's one read. Before the scope: while the family is not known, a scope of the right's own is not judged either.
         var scopes = await _decisions.StandingFactsAsync(period.RightId, ct).ConfigureAwait(false);
+        if (scopes.FamilyUnread)
+            return Judgement.Unavailable(IpRenewalPeriodRules.FamilyUnknownCode);
+
+        // Task 064h: provider scope Off or unknown (the right's own, else its family's) writes nothing: final.
         if (IpRenewalPeriodRules.ScopeProblem(scopes.RightScope, scopes.FamilyScope) is { } scopeProblem)
             return Judgement.Refuse(scopeProblem);
-        if (scopes.ScopeUnread)
-            return Judgement.Unavailable(IpRenewalPeriodRules.UnavailableCode);
 
         // One read, so the row at the id and the right's other rows are one version of the history.
         var rows = (await IpRenewalHistorySource.ReadRowsAsync(_entities, [period.RightId], RowColumns, ct).ConfigureAwait(false)).Select(RowOf).ToList();
