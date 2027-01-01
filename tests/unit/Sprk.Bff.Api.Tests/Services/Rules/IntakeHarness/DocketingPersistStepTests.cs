@@ -485,12 +485,16 @@ public sealed class DocketingPersistStepTests
     [Fact]
     public async Task ADocumentGivesAtMostItsLimitOfItems()
     {
-        var world = new DocketingWorld(string.Join('\n', Enumerable.Range(10, 40).Select(n => $"US Application No. 99/000,0{n}")
-            .Concat(Enumerable.Range(10, 20).Select(n => $"Your ref: P2099-00{n}"))));
+        var world = new DocketingWorld(string.Join('\n', Enumerable.Range(1, 7).Select(Line)
+            .Concat(Enumerable.Range(1, 8).Select(n => $"Application No. 99-000-10{n}"))
+            .Concat(Enumerable.Range(1, 8).Select(n => $"99/000,20{n}"))
+            .Concat(Enumerable.Range(1, 8).Select(n => $"Your ref: P2099-000{n}"))));
+        for (var n = 1; n <= 8; n++)
+            world.Add(app: $"9900020{n}");
 
         var result = await world.RunAsync();
 
-        result.UnplacedItems.Count.Should().BeLessThanOrEqualTo(DocketingResult.MaxItems + 1);
+        result.UnplacedItems.Should().HaveCount(DocketingResult.MaxItems + 1);
         result.UnplacedItems.Select(i => i.Number).Should().Equal(Enumerable.Range(1, result.UnplacedItems.Count));
         result.UnplacedItems[^1].Code.Should().Be(IntakeUnplacedReasons.NotReadWhole);
     }
