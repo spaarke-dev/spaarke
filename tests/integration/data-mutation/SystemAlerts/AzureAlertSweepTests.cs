@@ -175,7 +175,7 @@ public sealed class AzureAlertSweepTests
         var result = await RunAsync();
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Be("1 of 5 sources could not be read.");
+        result.ErrorMessage.Should().Be("1 of 6 sources could not be read.");
         _rows.Writes.Skip(before).Should().ContainSingle("only the queue's row changes")
             .Which.Fields["sprk_key"].Should().Be("queues:failed:" + JobsQueue);
     }
@@ -205,7 +205,7 @@ public sealed class AzureAlertSweepTests
 
         var result = await RunAsync();
 
-        (result.Success, result.ProcessedItems).Should().Be((true, 4), "the queues and the list of held e-mails are the only sources");
+        (result.Success, result.ProcessedItems).Should().Be((true, 5), "the queues, the list of held e-mails and the daily renewal check are the only sources");
         _azure.Requests.Should().BeEmpty();
         _credential.Scopes.Should().BeEmpty();
     }
@@ -257,6 +257,7 @@ public sealed class AzureAlertSweepTests
             new CommunicationTelemetry(),
             Options.Create(new ServiceBusOptions { QueueName = JobsQueue, IntakeEngineCompletionQueueName = "intake-done" }),
             NullLogger<DeadLetterQueueService>.Instance));
+        registrations.AddScoped(_ => new RenewalCheckSource().Question(_time));
         using var services = registrations.BuildServiceProvider();
         var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == _alertOptions);
         var alerts = new SystemAlertService(

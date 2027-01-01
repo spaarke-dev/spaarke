@@ -99,8 +99,6 @@ internal static partial class RenewalCheckColumns
     internal const string FindingAssignee = "sprk_findingassignee";
     internal const string FindingAsked = "sprk_findingasked";
     internal const string QuietUntil = "sprk_quietuntil";
-    internal const string NoticesDue = "sprk_noticesdue";
-    internal const string NoticesSent = "sprk_noticessent";
     internal const string AckPeriod = "sprk_ackperiod";
     internal const string AckBy = "sprk_ackby";
     internal const string AckOn = "sprk_ackon";
@@ -112,6 +110,7 @@ internal static partial class RenewalCheckColumns
     internal const string ReplacedFinding = "sprk_replacedfinding";
     internal const string PassStartedOn = "sprk_passstartedon";
     internal const string PassEndedOn = "sprk_passendedon";
+    internal const string FirstTryOn = "sprk_firsttryon";
     internal const string RightPosition = "sprk_rightposition";
     internal const string RightWalkDoneOn = "sprk_rightwalkdoneon";
     internal const string TaskPosition = "sprk_taskposition";
@@ -144,6 +143,7 @@ internal static partial class RenewalCheckColumns
     internal const string CountAssigneeNone = "sprk_countassigneenone";
     internal const string CountAssigneeRefused = "sprk_countassigneerefused";
     internal const string CountAssigneeNotAnswered = "sprk_countassigneenotanswered";
+    internal const string CountFindingUnassigned = "sprk_countfindingunassigned";
     internal const string SealEarliestDue = "sprk_sealearliestdue";
     internal const string SealCheck = "sprk_sealcheck";
     internal const string SealAlert = "sprk_sealalert";
@@ -189,8 +189,6 @@ internal static partial class RenewalCheckColumns
         [FindingAssignee] = new(RenewalCheckColumnKind.Id, IdLength),
         [FindingAsked] = new(RenewalCheckColumnKind.Id, IdLength),
         [QuietUntil] = new(RenewalCheckColumnKind.DateOnly),
-        [NoticesDue] = new(RenewalCheckColumnKind.Whole),
-        [NoticesSent] = new(RenewalCheckColumnKind.Whole),
         [AckPeriod] = new(RenewalCheckColumnKind.Whole),
         [AckBy] = new(RenewalCheckColumnKind.Id, IdLength),
         [AckOn] = new(RenewalCheckColumnKind.DateTime),
@@ -202,6 +200,7 @@ internal static partial class RenewalCheckColumns
         [ReplacedFinding] = new(RenewalCheckColumnKind.Code, 64),
         [PassStartedOn] = new(RenewalCheckColumnKind.DateTime),
         [PassEndedOn] = new(RenewalCheckColumnKind.DateTime),
+        [FirstTryOn] = new(RenewalCheckColumnKind.DateTime),
         [RightPosition] = new(RenewalCheckColumnKind.Id, IdLength),
         [RightWalkDoneOn] = new(RenewalCheckColumnKind.DateTime),
         [TaskPosition] = new(RenewalCheckColumnKind.Id, IdLength),
@@ -234,6 +233,7 @@ internal static partial class RenewalCheckColumns
         [CountAssigneeNone] = new(RenewalCheckColumnKind.Whole),
         [CountAssigneeRefused] = new(RenewalCheckColumnKind.Whole),
         [CountAssigneeNotAnswered] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingUnassigned] = new(RenewalCheckColumnKind.Whole),
         [SealEarliestDue] = new(RenewalCheckColumnKind.DateOnly),
         [SealCheck] = new(RenewalCheckColumnKind.Choice),
         [SealAlert] = new(RenewalCheckColumnKind.Choice),

@@ -35,6 +35,7 @@
   </context>
   <constraints>
     <constraint source="FR-24">rules:check-late is raised by the sweep, not by the check, and resolved by a complete check. rules:no-paralegal is one row with a total, raised at the end of a complete pass and resolved at 0. An incomplete pass changes neither its number nor its status.</constraint>
+    <constraint source="FR-24">Codes as built (spaarke-rules-engine-r1 task 405m): rules:renewal-check-not-finished for rules:check-late, rules:renewal-findings-unassigned for rules:no-paralegal (it counts finding tasks assigned to nobody), and rules:renewal-check-look, a general code that a person closes.</constraint>
     <constraint source="NFR-01">The total is never split by matter, client or person, and the row names no right.</constraint>
     <constraint source="project">spaarke-rules-engine-r1 owns the check: agree on the call and on how "finished" is read before starting.</constraint>
     <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>

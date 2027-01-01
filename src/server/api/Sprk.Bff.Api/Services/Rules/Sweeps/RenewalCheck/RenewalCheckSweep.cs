@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
+using Sprk.Bff.Api.Services.SystemAlerts;
 using Column = Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckColumns;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
@@ -75,7 +76,8 @@ internal static class RenewalTickCodes
 /// <summary>
 /// spaarke-rules-engine-r1 task 405l: one tick of the daily renewal check. It opens the day's pass or goes on with the open one, walks over the rights
 /// (<see cref="RenewalCheckService"/>) and then over all open engine Tasks, and keeps the state of the pass after every page. It starts nothing
-/// and writes only <c>sprk_renewalcheck</c>; in mode Raise, with <c>Rules:IpRenewals:Enabled</c>, it also has the Tasks that show the findings kept (<see cref="RenewalFindingTasks"/>).
+/// and writes only <c>sprk_renewalcheck</c>; in mode Raise, with <c>Rules:IpRenewals:Enabled</c>, it also has the Tasks that show the findings kept (<see cref="RenewalFindingTasks"/>),
+/// and raises the system alerts about a complete pass.
 /// </summary>
 /// <remarks>
 /// <para><b>When.</b> The first tick at or after the daily start (UTC) opens a pass, unless one that started since then is there. An open pass is always gone on with, also past the
@@ -90,6 +92,8 @@ internal static class RenewalTickCodes
 /// with its id and no right. What it did not see as not verified is cleared at its end.</para>
 /// <para><b>The start of sealing</b> is asked once in each tick. While it cannot be read the second walk waits, at most <see cref="SealStartPatience"/>; it then goes on, names no
 /// Task without a seal, and the pass says that not every seal was checked.</para>
+/// <para><b>System alerts</b> (task 405m). Raised after the state of a complete pass is kept, with the pass's own id (<see cref="PassIdOf"/>) and no other. They change neither the pass
+/// nor the result of the tick. What a "look" alert stands for, and every count, is in the log line with the same id (<see cref="RenewalCheckEvents.PassAlerts"/>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="RenewalCheckService"/> checks one page; <c>MissSweepService</c> is the same shape for another
 /// sweep. (2) Extension: the page service has no state between pages, which its own tests hold, and a job type decides nothing (ADR-036). (3) Cost of doing nothing: no pass opens,
 /// goes on or ends, and nothing calls the page service.</para>
@@ -113,13 +117,15 @@ internal sealed class RenewalCheckSweep
     private readonly RenewalCheckService _service;
     private readonly RenewalFindingTasks _findingTasks;
     private readonly OfficeReleaseLoad _load;
+    private readonly SystemAlertService _alerts;
     private readonly RenewalCheckOptions _options;
     private readonly TimeProvider _clock;
     private readonly ILogger<RenewalCheckSweep> _logger;
 
     public RenewalCheckSweep(
         IGenericEntityService dataverse, RenewalCheckIdentity identity, RenewalCheckStore store, RenewalCheckReader reader, RenewalCheckService service,
-        RenewalFindingTasks findingTasks, OfficeReleaseLoad load, IOptions<RenewalCheckOptions> options, TimeProvider clock, ILogger<RenewalCheckSweep> logger)
+        RenewalFindingTasks findingTasks, OfficeReleaseLoad load, SystemAlertService alerts, IOptions<RenewalCheckOptions> options, TimeProvider clock,
+        ILogger<RenewalCheckSweep> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _identity = identity ?? throw new ArgumentNullException(nameof(identity));
@@ -128,6 +134,7 @@ internal sealed class RenewalCheckSweep
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _findingTasks = findingTasks ?? throw new ArgumentNullException(nameof(findingTasks));
         _load = load ?? throw new ArgumentNullException(nameof(load));
+        _alerts = alerts ?? throw new ArgumentNullException(nameof(alerts));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -167,6 +174,9 @@ internal sealed class RenewalCheckSweep
             run.Code, run.RightsAsked, run.TasksAsked, run.ToAskAgain, run.State?.PassStartedOn, run.State?.PassEndedOn, correlationId);
         return run;
     }
+
+    /// <summary>The id of a pass, for its alerts and its log line: made from its start, which no other pass has.</summary>
+    internal static string PassIdOf(DateTimeOffset passStartedOn) => $"renewal-check-{Column.InstantCode(passStartedOn)}";
 
     /// <summary>One tick's work. <see cref="_state"/> is what the pass has so far; <see cref="_stored"/> is what is kept of it.</summary>
     private sealed class Tick(RenewalCheckSweep sweep, RenewalIdentityAnswer identity, FactCaller caller, RenewalCheckMode mode, DateTimeOffset started, CancellationToken ct)
@@ -237,7 +247,7 @@ internal sealed class RenewalCheckSweep
             return started >= today && !(state?.PassStartedOn >= today);
         }
 
-        /// <summary>The open pass when it began with this release, else a new one.</summary>
+        /// <summary>The open pass when it began with this release, else a new one, which keeps the first try of a pass that did not end.</summary>
         private async Task TakeUpAsync(string releaseId)
         {
             var before = _stored.State;
@@ -247,6 +257,7 @@ internal sealed class RenewalCheckSweep
             _state = IsOpen(before) && before!.ReleaseId == releaseId ? before : new RenewalPassState
             {
                 PassStartedOn = Column.ToSecond(started),
+                FirstTryOn = IsOpen(before) ? before!.FirstTryOn ?? before.PassStartedOn : Column.ToSecond(started),
                 ReleaseId = releaseId,
                 SealChecked = true,
                 MissingSealAlertRaised = before?.MissingSealAlertRaised ?? false,
@@ -267,11 +278,13 @@ internal sealed class RenewalCheckSweep
             _state = _state with { Mode = mode, SealStart = sealStart, Counts = _state.Counts with { RowsIgnored = _state.Counts.RowsIgnored + notOwn.Count, RowsReplaced = _state.Counts.RowsReplaced + replaced } };
         }
 
+        private bool IsOverTheThreshold(RenewalPassCounts counts) => counts.MissingSeals > sweep._options.MissingSealAlertThreshold;
+
         /// <summary>Keeps the state, with the alert about missing seals as it stands by now. False: another writer changed it, or it cannot be told who did; the tick ends.</summary>
         private async Task<bool> SaveAsync()
         {
             var wasOpen = _stored.State?.MissingSealAlertRaised ?? false;
-            _state = _state with { MissingSealAlertRaised = _state.Counts.MissingSeals > sweep._options.MissingSealAlertThreshold || (_state.MissingSealAlertRaised && !_state.IsComplete) };
+            _state = _state with { MissingSealAlertRaised = IsOverTheThreshold(_state.Counts) || (_state.MissingSealAlertRaised && !_state.IsComplete) };
             var write = await _store.WriteRunStateAsync(_state, _stored, identity, ct).ConfigureAwait(false);
             if (write.IsKept && _state.MissingSealAlertRaised && !wasOpen)
             {
@@ -282,6 +295,8 @@ internal sealed class RenewalCheckSweep
 
             if (write.IsKept)
             {
+                if (_state.PassEndedOn is not null)
+                    await AlertAsync().ConfigureAwait(false); // From what was just written: the read that follows can fail, and no later tick would say it.
                 _stored = await _store.ReadRunStateAsync(identity, ct).ConfigureAwait(false);
                 if (_stored.State is { } now && now.PassStartedOn == _state.PassStartedOn && now.Rights.Position == _state.Rights.Position && now.Tasks.Position == _state.Tasks.Position
                     && now.Counts == _state.Counts)
@@ -459,12 +474,44 @@ internal sealed class RenewalCheckSweep
             {
                 Tasks = _state.Tasks with { DoneOn = now },
                 PassEndedOn = now,
+                FirstTryOn = null,
                 Counts = _state.Counts with { RowsIgnored = _state.Counts.RowsIgnored + gone.NotUsed.Count, RowsReplaced = _state.Counts.RowsReplaced + replaced },
             };
             if (!await SaveAsync().ConfigureAwait(false))
                 return RenewalTickCodes.StateConflict;
             await SayRowsNotOwnAsync(_state).ConfigureAwait(false);
             return RenewalTickCodes.Completed;
+        }
+
+        /// <summary>
+        /// The system alerts about the pass, which is complete and kept. Only when it raises findings; a call to the alerts never throws.
+        /// <para>"Look" is raised once, whatever and however much there is to look at, and never closed here: a person does that. "Unassigned" has the number of open finding Tasks
+        /// that nobody is assigned to. It is closed at none, but only by a pass that checked every right and whose counts of finding Tasks not done, not its own and without an owner are 0, as such a Task may be one of them.</para>
+        /// </summary>
+        private async Task AlertAsync()
+        {
+            if (_tick!.FindingTasks is null)
+                return;
+
+            var counts = _state.Counts;
+            var seals = IsOverTheThreshold(counts);
+            var look = seals || counts.RowsReplaced > 0;
+            var pass = PassIdOf(_state.PassStartedOn);
+            if (look || counts.FindingTasksUnassigned > 0)
+            {
+                sweep._logger.LogWarning(RenewalCheckEvents.PassAlerts,
+                    "[RENEWAL-CHECK] The complete pass {PassId} needs a look: {Look}. Tasks with no seal over the threshold: {SealCase} ({MadeBeforeSeal} made before the seal, {HasNoSeal} without one). "
+                    + "Rows replaced: {ReplacedCase} ({RowsReplaced}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
+                    pass, look, seals, counts.MadeBeforeSeal, counts.HasNoSeal, counts.RowsReplaced > 0, counts.RowsReplaced, counts.FindingTasksUnassigned,
+                    counts.FindingAssigneesNone, counts.FindingAssigneesRefused, counts.FindingAssigneesNotAnswered);
+            }
+
+            if (look)
+                await sweep._alerts.RaiseAsync(SystemAlertCode.RulesRenewalCheckLook, correlationId: pass, ct: ct).ConfigureAwait(false);
+            if (counts.FindingTasksUnassigned > 0)
+                await sweep._alerts.RaiseAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, affected: counts.FindingTasksUnassigned, correlationId: pass, ct: ct).ConfigureAwait(false);
+            else if (counts is { CouldNotCheck: 0, FindingTasksNotDone: 0, FindingTasksNotOwn: 0, FindingTasksWithoutOwner: 0 })
+                await sweep._alerts.ResolveAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, ct: ct).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -111,7 +111,7 @@ public sealed class SystemAlertSweepJobTests : IClassFixture<SystemAlertSweepJob
         var result = await RunAsync();
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Be("1 of 4 sources could not be read.");
+        result.ErrorMessage.Should().Be("1 of 5 sources could not be read.");
         Row(JobsQueue).Attributes.Should().BeEquivalentTo(before.Attributes, "its row is neither raised nor resolved");
         StatusOf(Row(OtherQueue)).Should().Be(Open);
         Heartbeats().Should().Be(2, "one for each attempt");
@@ -191,6 +191,7 @@ public sealed class SystemAlertSweepJobTests : IClassFixture<SystemAlertSweepJob
                 new CommunicationTelemetry(),
                 Options.Create(new ServiceBusOptions { QueueName = JobsQueue, IntakeEngineCompletionQueueName = OtherQueue }),
                 NullLogger<DeadLetterQueueService>.Instance))
+            .AddScoped(_ => new RenewalCheckSource().Question(_time))
             .BuildServiceProvider();
         var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == _alertOptions);
         var alerts = new SystemAlertService(
