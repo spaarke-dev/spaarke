@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
@@ -25,6 +26,7 @@ using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.Finance.Files;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 using Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.FeedWorld;
@@ -94,6 +96,48 @@ public sealed class DocketingRegistrationTests
         foreach (var step in new Func<Task>[] { atMatch, atPersist })
             await step.Should().ThrowAsync<InvalidOperationException>();
         world.Store.All.Should().BeEmpty();
+    }
+
+    /// <summary>A whole run of a docketing request with two documents, through the real run handler and the committed request type.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunOfTwoDocuments_AsksEachOnItsOwn_AndADeletedOneDoesNotStopTheOther(bool isFirstDeleted)
+    {
+        var second = Guid.Parse("51100000-0000-4000-8000-0000000000d2");
+        var world = new DocketingWorld("Document Code: CTNF\nMail Date: December 1, 2026\nUS Application No. 99/000,001");
+        world.Add(app: "99000001", id: Right);
+        var asked = new List<Guid>();
+        world.FilingQuestion = (id, _) =>
+        {
+            asked.Add(id);
+            return Task.FromResult(world.Filing);
+        };
+        if (isFirstDeleted)
+            world.Deleted.Add(IntakeRunTestBed.DocumentId);
+
+        var bed = new IntakeRunTestBed(requestType: 100000004);
+        bed.SeedDocument(second);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, second]);
+        bed.FixSubjects(runId, IntakeRunTestBed.DocumentId, second);
+        var routing = new Mock<IConsumerRoutingService>();
+        routing.Setup(r => r.ResolveBindingAsync(ConsumerTypes.IntakeHarness, DocketingIntakeHarness.HarnessKey, It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Binding { BindingId = Guid.NewGuid(), ConsumerType = ConsumerTypes.IntakeHarness, ConsumerCode = DocketingIntakeHarness.HarnessKey });
+        var handler = new IntakeRunJobHandler(
+            bed.Store, new IntakeHarnessRegistry([world.Harness()], routing.Object, NullLogger<IntakeHarnessRegistry>.Instance),
+            bed.CreateClassifier(), [bed.Door], bed.Options, bed.Signals.Object, bed.Time, NullLogger<IntakeRunJobHandler>.Instance);
+
+        var outcome = await handler.ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        bed.ClassifyCalls.Should().Be(0, "docketing calls no AI");
+        asked.Distinct().Should().Equal(isFirstDeleted ? [second] : [IntakeRunTestBed.DocumentId, second]);
+        world.Store.All.Should().ContainSingle("both letters are about one event").Which.Sources.Should().HaveCount(isFirstDeleted ? 1 : 2);
+        var outputs = bed.Run(runId).State.Outputs!;
+        if (isFirstDeleted)
+            outputs.UnplacedCounts.Should().Equal(1, 0);
+        else
+            outputs.UnplacedCounts.Should().BeNull();
     }
 
     private static DocketingWorld World(OdpWorld rights)

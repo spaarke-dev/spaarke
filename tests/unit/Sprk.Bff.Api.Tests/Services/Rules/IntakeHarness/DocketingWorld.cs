@@ -123,8 +123,8 @@ internal sealed class DocketingWorld
             new Mock<ISpeFileOperations>().Object,
             new Mock<ITextExtractor>().Object,
             NullLogger<IntakeContentTextReader>.Instance);
-        _content.Setup(c => c.ReadTextAsync(DocumentId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
+        _content.Setup(c => c.ReadTextAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, CancellationToken _) =>
             {
                 Reads.Add("text");
                 return ReadFault is null ? Text : throw ReadFault;
@@ -163,6 +163,9 @@ internal sealed class DocketingWorld
 
     /// <summary>What the read of the document's row throws.</summary>
     public Exception? DocumentFault { get; set; }
+
+    /// <summary>The documents that are deleted.</summary>
+    public HashSet<Guid> Deleted { get; } = [];
 
     /// <summary>The document's row has its created date.</summary>
     public bool HasCreatedDate { get; set; } = true;
@@ -358,6 +361,8 @@ internal sealed class DocketingWorld
         switch (table)
         {
             case "sprk_document":
+                if (Deleted.Contains(id))
+                    throw Gone();
                 if (DocumentFault is { } fault)
                     throw fault;
                 if (HasCreatedDate)
