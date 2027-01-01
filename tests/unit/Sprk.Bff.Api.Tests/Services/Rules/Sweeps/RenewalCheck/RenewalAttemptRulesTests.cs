@@ -98,8 +98,57 @@ public class RenewalAttemptRulesTests
     public void APassingRefusal(string code)
     {
         RenewalAttemptRules.NextOf(code).Should().Be(RenewalNextAttempt.OnceADay);
+        if (RenewalAttemptRules.IsOfTheFamily(code))
+            return;
         Enumerable.Range(1, 4).Select(real => RenewalAttemptRules.MayRepeat(code, real)).Should().Equal(true, true, false, false);
         Enumerable.Range(1, 4).Select(real => RenewalAttemptRules.IsShown(code, real)).Should().Equal(false, true, true, true);
+    }
+
+    [Fact(DisplayName = "405o: a refusal for the right's family is attempted again once a day however often it came, and shows nobody the period; only its two codes are of that kind")]
+    public void ARefusalForTheFamily()
+    {
+        string[] codes = [IpRenewalPeriodRules.FamilyUnknownCode, EvaluateActionJobHandler.FamilyUnreadableCode];
+
+        RenewalAttemptRules.ByCode.Keys.Where(RenewalAttemptRules.IsOfTheFamily).Should().BeEquivalentTo(codes);
+        RenewalAttemptRules.IsOfTheFamily(null).Should().BeFalse();
+        foreach (var code in codes)
+        {
+            RenewalAttemptRules.NextOf(code).Should().Be(RenewalNextAttempt.OnceADay);
+            new[] { 1, 3, 50 }.Should().OnlyContain(real => RenewalAttemptRules.MayRepeat(code, real) && !RenewalAttemptRules.IsShown(code, real));
+        }
+    }
+
+    [Theory(DisplayName = "405o: a check pass ended for the right's family only when its own trusted run failed with one of the two codes; everything else is a real attempt")]
+    [InlineData("as it ends", true)]
+    [InlineData("while it was read", true)]
+    [InlineData("only its execution has the code", true)]
+    [InlineData("another code", false)]
+    [InlineData("not failed", false)]
+    [InlineData("a person changed the row", false)]
+    [InlineData("a run of another attempt", false)]
+    public void APassThatEndedForTheFamily(string what, bool isOfTheFamily)
+    {
+        var passKey = (what == "a run of another attempt" ? RenewalCheckPassKey.Of(Key.Planner, Key.Period, Key.Fingerprint, 2)! : Key).ToString();
+        var status = what == "not failed" ? RulesRunStatus.InProgress : RulesRunStatus.Failed;
+        var state = new RulesRunState
+        {
+            RunId = RunRecorder.RunIdFor(Action, Right, passKey),
+            ActionEventId = Action,
+            RightId = Right,
+            PassKey = passKey,
+            Status = status,
+            ErrorCode = what switch
+            {
+                "only its execution has the code" => null,
+                "while it was read" => EvaluateActionJobHandler.FamilyUnreadableCode,
+                "another code" => IpRenewalPeriodRules.UnavailableCode,
+                _ => IpRenewalPeriodRules.FamilyUnknownCode,
+            },
+            Execution = what == "only its execution has the code" ? new RunExecution(nameof(PlanExecutionState.Executed), IpRenewalPeriodRules.FamilyUnknownCode) : null,
+        };
+
+        RenewalAttemptRules.EndedForTheFamily(
+            new StoredRun(status, state, "1", what == "a person changed the row" ? RunIntegrity.Unverified : RunIntegrity.Intact), Action, Right, Key).Should().Be(isOfTheFamily);
     }
 
     [Theory(DisplayName = "405o: a refusal that waits for something is not repeated for the same fingerprint")]

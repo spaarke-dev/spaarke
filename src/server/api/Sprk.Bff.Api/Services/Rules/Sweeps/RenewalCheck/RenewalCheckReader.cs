@@ -4,8 +4,10 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules;
 using Spaarke.Rules.Bundles;
+using Spaarke.Rules.Data;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -174,7 +176,7 @@ internal sealed partial class RenewalCheckReader
         var answers = new List<RenewalRightRead>(rightIds.Count);
         foreach (var right in rightIds)
         {
-            var (code, read, fault) = await ReadRightAsync(right, [.. events[right]], actions, release, slots, seal, caller, ct).ConfigureAwait(false);
+            var (code, read, fault, withoutFamily) = await ReadRightAsync(right, [.. events[right]], actions, release, slots, seal, caller, ct).ConfigureAwait(false);
             if (code is not null)
             {
                 _logger.LogWarning(RenewalCheckEvents.NotRead, "[RENEWAL-CHECK] Right {RightId} could not be checked ({Code}, {ExceptionType}).", right, code, fault?.GetType().Name);
@@ -185,13 +187,13 @@ internal sealed partial class RenewalCheckReader
                     right, string.Join(", ", read.Tasks.Where(t => t.IsUnverified).Select(t => $"{t.Row.Id:D}={t.Row.Seal}")));
             }
 
-            answers.Add(new RenewalRightRead(right, code, read));
+            answers.Add(new RenewalRightRead(right, code, read) { WithoutFamily = withoutFamily });
         }
 
         return answers;
     }
 
-    private async Task<(string? Code, RenewalCheckRight? Right, Exception? Fault)> ReadRightAsync(
+    private async Task<(string? Code, RenewalCheckRight? Right, Exception? Fault, RenewalRightWithoutFamily? WithoutFamily)> ReadRightAsync(
         Guid rightId, IReadOnlyList<Entity> events, PageActions actions, CompiledRuleIndex release, IReadOnlyDictionary<string, string> slots, RenewalTaskSealCheck seal, FactCaller caller,
         CancellationToken ct)
     {
@@ -203,7 +205,7 @@ internal sealed partial class RenewalCheckReader
             foreach (var row in events.OrderBy(r => r.Id))
             {
                 if (seal.Ask(row).State == RenewalSealState.NotAvailable && MemberOf(row.GetAttributeValue<string>(EngineEventColumns.MemberKey)) is not null)
-                    return (RenewalReadCodes.SealUnavailable, null, null);
+                    return (RenewalReadCodes.SealUnavailable, null, null, null);
                 if (TaskOf(row, seal, slots, named: null) is { } task)
                     tasks.Add(task);
                 else if (HeldItemOf(row, seal, slots) is { } item)
@@ -216,8 +218,10 @@ internal sealed partial class RenewalCheckReader
 
             stage = RenewalReadCodes.FactsUnavailable;
             var plan = await _inputs.PlanRightAsync(rightId, rows.Own, release, caller, ct).ConfigureAwait(false);
+            if (plan.State == RenewalRightPlanState.FamilyNotFound)
+                return (RenewalReadCodes.FamilyNotFound, null, null, await WithoutFamilyAsync(rightId, events, tasks, held, rows, actions, seal, ct).ConfigureAwait(false));
             if (CodeOf(plan.State) is { } notAsked)
-                return (notAsked, null, null);
+                return (notAsked, null, null, null);
 
             stage = RenewalReadCodes.AttemptsUnavailable;
             var planned = new List<RenewalCheckSlot>();
@@ -235,19 +239,12 @@ internal sealed partial class RenewalCheckReader
             {
                 RightId = rightId,
                 Closed = facts.TryGet(LifecycleFact, out var lifecycle) && string.Equals(lifecycle.Text, ClosedLifecycle, StringComparison.Ordinal),
+                FamilyIsUnknown = !plan.FamilyIsKnown,
                 Slots = planned,
                 AskedWith = plan.AskedWith,
                 Tasks = tasks,
                 HeldItems = held,
-                Rows = [.. rows.AtPeriods.Select(r => new RenewalRowState
-                {
-                    Id = r.Id,
-                    Period = r.Period,
-                    PeriodsCovered = r.PeriodsCovered,
-                    Trusted = r.Trusted,
-                    Outcome = r.Outcome,
-                    DueDate = r.DueDate is { } due ? LocalDate.FromDateOnly(due) : null,
-                })],
+                Rows = StatesOf(rows),
                 PeriodRows = rows.AtPeriods,
                 Claims = ClaimsIn(events, seal, rightId),
                 Completions = [.. actions.Completions[rightId]],
@@ -261,13 +258,57 @@ internal sealed partial class RenewalCheckReader
                 SkippedThroughPeriod = RenewalInputsRead.SkippedThroughPeriodIn(facts),
                 OfficeCode = facts.TryGet(OfficeFact, out var office) ? office.Text : null,
                 FilingTypeCode = facts.TryGet(FilingTypeFact, out var filingType) ? filingType.Text : null,
-            }, null);
+            }, null, null);
         }
         catch (Exception ex) when (!IsCancelled(ex, ct))
         {
-            return (stage, null, ex);
+            return (stage, null, ex, null);
         }
     }
+
+    /// <summary>What there is of a right whose family's row is not found. Its lifecycle and its own renewal scope are read here, because there are no facts that say them; a fault is thrown.</summary>
+    private async Task<RenewalRightWithoutFamily> WithoutFamilyAsync(
+        Guid rightId, IReadOnlyList<Entity> events, IReadOnlyList<RenewalCheckTask> tasks, IReadOnlyList<RenewalHeldItem> held, IpRenewalRightRows rows, PageActions actions,
+        RenewalTaskSealCheck seal, CancellationToken ct)
+    {
+        var row = await _dataverse.RetrieveAsync(IpRenewalPeriodWriter.RightTable, rightId, [IpStatusRules.LifecycleColumn, IpRenewalDecisionWriter.ScopeColumn], ct).ConfigureAwait(false);
+        var isClosed = row.GetAttributeValue<OptionSetValue>(IpStatusRules.LifecycleColumn)?.Value == IpStatusRules.ClosedLifecycle;
+        return new RenewalRightWithoutFamily(
+            new RenewalCheckRight
+            {
+                RightId = rightId,
+                Closed = isClosed,
+                FamilyIsUnknown = true,
+                Slots = [],
+                Tasks = tasks,
+                HeldItems = held,
+                Rows = StatesOf(rows),
+                PeriodRows = rows.AtPeriods,
+                Claims = ClaimsIn(events, seal, rightId),
+                Completions = [.. actions.Completions[rightId]],
+                ActionsWithFailedRun = actions.ActionsWithFailedRun(rightId),
+                DesignItemRowsNotCompared = rows.OfDesignItems,
+                HistoryUnreadable = false,
+                ParentHistoryUnreadable = false,
+                LastRecordedPeriod = null,
+                ParentLastPaidPeriod = null,
+                SkippedThroughPeriod = null,
+            },
+            IsManaged: !isClosed && row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionWriter.ScopeColumn)?.Value != IpFactCodes.RenewalScopeOff);
+    }
+
+    private static IReadOnlyList<RenewalRowState> StatesOf(IpRenewalRightRows rows) =>
+    [
+        .. rows.AtPeriods.Select(r => new RenewalRowState
+        {
+            Id = r.Id,
+            Period = r.Period,
+            PeriodsCovered = r.PeriodsCovered,
+            Trusted = r.Trusted,
+            Outcome = r.Outcome,
+            DueDate = r.DueDate is { } due ? LocalDate.FromDateOnly(due) : null,
+        }),
+    ];
 
     private static string? CodeOf(RenewalRightPlanState state) => state switch
     {
