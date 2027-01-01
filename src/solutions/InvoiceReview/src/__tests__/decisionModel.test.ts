@@ -137,7 +137,7 @@ describe('approvalSignature', () => {
     const same = review([line(1), flagged(2)]);
     expect(approvalSignature(a)).toBe(approvalSignature(same));
     expect(approvalSignature(review([line(1), line(2)]))).not.toBe(approvalSignature(a));
-    expect(approvalSignature(review([line(1), flagged(2)], { totals: { ...a.totals, invoiceAdjustments: -250, approved: 4750 } }))).not.toBe(approvalSignature(a));
+    expect(approvalSignature(review([line(1), flagged(2)], { totals: { ...a.totals, invoiceAdjustments: 250, approved: 4750 } }))).not.toBe(approvalSignature(a));
     const held = review([line(1), flagged(2)]);
     held.header.held = true;
     expect(approvalSignature(held)).not.toBe(approvalSignature(a));
