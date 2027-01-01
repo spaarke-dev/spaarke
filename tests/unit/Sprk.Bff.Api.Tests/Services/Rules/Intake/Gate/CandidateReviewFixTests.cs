@@ -21,7 +21,7 @@ public sealed class CandidateReviewFixTests
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero));
 
     private CandidateDispositions Dispositions(ICandidateAccess? access = null) =>
-        new(_store, access ?? _access, _recorder, _time, NullLogger<CandidateDispositions>.Instance);
+        new(_store, access ?? _access, _recorder, ClosedDoor.New(), _time, NullLogger<CandidateDispositions>.Instance);
 
     private async Task<DocketCandidate> Seed(CandidateSignal signal) =>
         (await new CandidateIntake(_store, NullLogger<CandidateIntake>.Instance).SubmitAsync(signal, CancellationToken.None)).Candidate!;
@@ -237,6 +237,9 @@ public sealed class CandidateReviewFixTests
 
         public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadManyAsync(
             IReadOnlyCollection<Guid> rightIds, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) => throw new InvalidOperationException("resolver fault");
+
+        public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(
+            IReadOnlyCollection<Guid> taskIds, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) => throw new InvalidOperationException("resolver fault");
 
         public Task<bool> CanCallerRecordAsync(Guid rightId, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) =>
             throw new InvalidOperationException("resolver fault");

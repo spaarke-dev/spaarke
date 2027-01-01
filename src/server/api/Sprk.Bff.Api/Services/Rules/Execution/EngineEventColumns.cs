@@ -32,23 +32,23 @@ internal static class EngineEventColumns
     internal const string Source = Spaarke.Dataverse.Invariants.RecordColumnSets.EventSourceColumn;
 
     /// <summary><c>sprk_source</c> Engine (task 300; never 4, which is onboarding's Migration).</summary>
-    internal const int EngineSourceValue = 5;
+    internal const int EngineSourceValue = RulesEventColumns.EngineSourceValue;
 
     /// <summary>The statutory bar (Date Only). Path A (ontology D-27 / D-63, spec ADR Tensions row 3): the engine writes it only through
     /// <c>EngineEventWriter</c>; the user due-date route never names it. A generic person writer can still set it as a manual value (owner question Q-305-2).</summary>
-    internal const string FinalDueDate = "sprk_finalduedate";
+    internal const string FinalDueDate = RulesEventColumns.FinalDueDate;
 
     /// <summary>The base date (Date Only): a system Action's own date at create (task 403), and an allow-listed <c>UpdateField</c> column of the engine route (task 404; anchor-date recalculation, task 413).</summary>
-    internal const string BaseDate = "sprk_basedate";
+    internal const string BaseDate = RulesEventColumns.BaseDate;
 
     // ── Provenance stamps ──
-    internal const string RuleKey = "sprk_rulekey";
-    internal const string RuleVersion = "sprk_ruleversion";
-    internal const string ReleaseId = "sprk_releaseid";
-    internal const string ContentHash = "sprk_contenthash";
-    internal const string EngineVersion = "sprk_engineversion";
-    internal const string CalendarVersion = "sprk_calendarversion";
-    internal const string SourceAction = "sprk_sourceaction";
+    internal const string RuleKey = RulesEventColumns.RuleKey;
+    internal const string RuleVersion = RulesEventColumns.RuleVersion;
+    internal const string ReleaseId = RulesEventColumns.ReleaseId;
+    internal const string ContentHash = RulesEventColumns.ContentHash;
+    internal const string EngineVersion = RulesEventColumns.EngineVersion;
+    internal const string CalendarVersion = RulesEventColumns.CalendarVersion;
+    internal const string SourceAction = RulesEventColumns.SourceAction;
     internal const string RunId = "sprk_runid";
     internal const string FieldProvenance = "sprk_fieldprovenance";
 
@@ -71,7 +71,7 @@ internal static class EngineEventColumns
     /// (<c>rules.recalc.task_engine_right_mismatch</c>), as the completion enqueuer and the evaluate job refuse a right that differs from the Task's
     /// or the Action's; a refused write is logged and counted, never silently made under another right.
     /// </summary>
-    internal const string EngineRight = "sprk_engineright";
+    internal const string EngineRight = RulesEventColumns.EngineRight;
 
     /// <summary>The table <see cref="EngineRight"/> targets (the IP module's right).</summary>
     internal const string EngineRightTable = "sprk_ipright";
@@ -85,14 +85,14 @@ internal static class EngineEventColumns
     internal const string EngineSeal = "sprk_engineseal";
 
     // ── Block ──
-    internal const string BlockId = "sprk_blockid";
-    internal const string MemberKey = "sprk_memberkey";
-    internal const string ClosureGroup = "sprk_closuregroup";
+    internal const string BlockId = RulesEventColumns.BlockId;
+    internal const string MemberKey = RulesEventColumns.MemberKey;
+    internal const string ClosureGroup = RulesEventColumns.ClosureGroup;
     internal const string FamilyStatus = "sprk_familystatus";
 
     // ── Outcome, claim and intake ──
     internal const string CompletionOutcome = "sprk_completionoutcome";
-    internal const string IntentKey = "sprk_intentkey";
+    internal const string IntentKey = RulesEventColumns.IntentKey;
     internal const string IntakeChannel = "sprk_intakechannel";
     internal const string ConfidenceBand = "sprk_confidenceband";
     internal const string CandidateId = "sprk_candidateid";
@@ -163,7 +163,7 @@ internal static class EngineEventColumns
     ];
 
     /// <summary>The stamps every engine write must carry (FR-14: "an engine write without rule key, rule version, release and content hash fails").</summary>
-    internal static readonly IReadOnlyList<string> RequiredStamps = [RuleKey, RuleVersion, ReleaseId, ContentHash];
+    internal static readonly IReadOnlyList<string> RequiredStamps = RulesEventColumns.RequiredStamps;
 
     /// <summary>
     /// The identity stamps: set by the engine at create and never changed afterwards, not even by the engine (the intent key holds the
@@ -179,12 +179,7 @@ internal static class EngineEventColumns
     /// so an origin of 5 set some other way is not enough. A row read without the columns answers <see langword="false"/> (fail closed). A
     /// shape test: it never decides on its own that a row is trusted (task 405h: <see cref="EngineRowSeal.Verify"/> does).
     /// </summary>
-    internal static bool IsEngineStamped(Entity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return row.GetAttributeValue<OptionSetValue>(Source)?.Value == EngineSourceValue
-               && RequiredStamps.All(column => row.GetAttributeValue<string>(column) is { Length: > 0 } value && !string.IsNullOrWhiteSpace(value));
-    }
+    internal static bool IsEngineStamped(Entity row) => RulesEventColumns.IsEngineStamped(row);
 
     /// <summary>
     /// Task 411-pre (for the miss sweep, task 411; uac-r2 condition 2026-12-11): the office zone of a stored engine Task, or no zone and why.

@@ -388,6 +388,9 @@ public class IpStageChangeAppWriteGuardTests
             "Reads the levels above the right; writes the renewal row and the standing instruction."),
         ["Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter"] = ("sprk_familyid",
             "Reads the family; writes the renewal row and the right's next renewal date."),
+        ["Sprk.Bff.Api.Services.Signals.DecisionRecordWriter"] = ("sprk_familyid",
+            "Reads whether a right names its family, for a Don't Monitor decision (RequireFiledAsync). The right's update that it sends with a close or a reinstatement "
+            + "is refused when it has a column outside NonRoutineCloseColumns, and the family is not one of them."),
         ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver"] = ("sprk_parentrightid",
             "A list of lookups that do not decide a row's owner. It writes the owner; when a family move's owner assignment fails it puts back the family that move "
             + "replaced, and a right's family move reaches it only from IpKeyFieldChange.MoveParentAsync, after the comparison."),

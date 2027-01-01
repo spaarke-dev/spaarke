@@ -71,7 +71,7 @@ One row = one node in a playbook's execution graph (parent: `sprk_analysisplaybo
 | 11 | Calculation | | 51 | Query Dataverse |
 | 12 | Data Transform | | 52 | Lookup User Membership |
 | 20 | Create Task | | 60 | Agent Service |
-| 21 | Send Email | | 70 | Grounding Verify |
+| 21 | Send Email (step removed, number reserved) | | 70 | Grounding Verify |
 | 22 | Update Record | | 80 | Live Fact |
 | 23 | Call Webhook | | 90 | Index Retrieve |
 | 24 | Send Teams Message | | 100 | Evidence Sufficiency |

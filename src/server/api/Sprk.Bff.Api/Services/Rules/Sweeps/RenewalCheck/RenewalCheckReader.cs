@@ -199,12 +199,15 @@ internal sealed partial class RenewalCheckReader
         try
         {
             var tasks = new List<RenewalCheckTask>();
+            var held = new List<RenewalHeldItem>();
             foreach (var row in events.OrderBy(r => r.Id))
             {
                 if (seal.Ask(row).State == RenewalSealState.NotAvailable && MemberOf(row.GetAttributeValue<string>(EngineEventColumns.MemberKey)) is not null)
                     return (RenewalReadCodes.SealUnavailable, null, null);
                 if (TaskOf(row, seal, slots, named: null) is { } task)
                     tasks.Add(task);
+                else if (HeldItemOf(row, seal, slots) is { } item)
+                    held.Add(item);
             }
 
             // The rows before the facts, so that a row written in between shows as a difference and is not missed.
@@ -233,7 +236,9 @@ internal sealed partial class RenewalCheckReader
                 RightId = rightId,
                 Closed = facts.TryGet(LifecycleFact, out var lifecycle) && string.Equals(lifecycle.Text, ClosedLifecycle, StringComparison.Ordinal),
                 Slots = planned,
+                AskedWith = plan.AskedWith,
                 Tasks = tasks,
+                HeldItems = held,
                 Rows = [.. rows.AtPeriods.Select(r => new RenewalRowState
                 {
                     Id = r.Id,
@@ -275,7 +280,7 @@ internal sealed partial class RenewalCheckReader
     };
 
     /// <summary>The slot of each rule key of <paramref name="release"/>; a key that is in more than one slot is left out.</summary>
-    private static IReadOnlyDictionary<string, string> SlotsOf(CompiledRuleIndex release) => release.Content.Rules
+    internal static IReadOnlyDictionary<string, string> SlotsOf(CompiledRuleIndex release) => release.Content.Rules
         .GroupBy(r => r.Document.RuleKey, r => r.Document.Slot, StringComparer.Ordinal)
         .Select(g => (Rule: g.Key, Slots: g.Distinct(StringComparer.Ordinal).ToList())).Where(r => r.Slots.Count == 1)
         .ToDictionary(r => r.Rule, r => r.Slots[0], StringComparer.Ordinal);
@@ -365,6 +370,13 @@ internal sealed partial class RenewalCheckReader
             Guid.TryParseExact(row.GetAttributeValue<string>(EngineEventColumns.RunId), "D", out var run) ? run : null,
             row.GetAttributeValue<string>(EngineEventColumns.IntentKey));
     }
+
+    /// <summary>The pending held item of a period that <paramref name="row"/> is, by its sealed stamps; null for every other row.</summary>
+    private static RenewalHeldItem? HeldItemOf(Entity row, RenewalTaskSealCheck seal, IReadOnlyDictionary<string, string> slots) =>
+        seal.Ask(row).Verified is { } own && string.IsNullOrWhiteSpace(own.TypeCode) && MemberOf(own.MemberKey) is { } member && slots.GetValueOrDefault(own.RuleKey) is { } slot
+        && StateOf(row).State == RenewalTaskState.Open
+            ? new RenewalHeldItem(row.Id, slot, member.Period)
+            : null;
 
     /// <summary>Open or closed by the status alone, with the engine outcome of a closed one. An outcome this build does not know is closed with none.</summary>
     private static (RenewalTaskState State, ContentCompletionOutcome? Outcome) StateOf(Entity row)

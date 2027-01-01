@@ -147,6 +147,103 @@ public class CoreAncestorStampReconciliationJobTests
         world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB, "the readable tables still repaired");
     }
 
+    [Fact(DisplayName = "#4969: a stamped table that is not installed is skipped, counted and named; the run is ok and the other tables are repaired")]
+    public async Task TableThatIsNotInstalled_IsSkipped_CountedAndNamed_AndTheRunIsOk()
+    {
+        var log = new StampLog<CoreAncestorStampReconciliationJob>();
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_todo", Todo,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString())
+            .NotInstalled("sprk_memo");
+
+        var run = await Job(world, logger: log).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        run.ErrorMessage.Should().BeNull();
+        Counts(run).GetProperty("status").GetString().Should().Be(CoreAncestorStampReconciliationJob.StatusOk);
+        Counts(run).GetProperty("scanFailures").GetInt32().Should().Be(0);
+        Counts(run).GetProperty("notInstalled").GetInt32().Should().Be(1);
+        Counts(run).GetProperty("notInstalledTables").EnumerateArray().Select(e => e.GetString()).Should().Equal("sprk_memo");
+        log.Lines.Should().ContainSingle(l => l.Contains("heartbeat")).Which.Should().Contain("notInstalled=1 notInstalledTables=[sprk_memo]");
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
+    [Fact(DisplayName = "#4969: an untyped pair is looked up in the tables the environment has; a source table that is not installed holds no row, so the orphaned copy is cleared and the run is ok")]
+    public async Task OrphanedCopy_WhereAnotherSourceTableIsNotInstalled_IsCleared_AndTheRunIsOk()
+    {
+        var world = new StampWorld()
+            .RecordType(MatterTypeRef, "sprk_matter")
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterA)])
+            .Row("sprk_todo", Todo, [("sprk_regardingmatter", "sprk_matter", MatterA)], pairId: Communication.ToString())
+            .NotInstalled("sprk_ipright");
+
+        var run = await Job(world).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        Counts(run).GetProperty("status").GetString().Should().Be(CoreAncestorStampReconciliationJob.StatusOk);
+        Counts(run).GetProperty("unverified").GetInt32().Should().Be(0);
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().BeNull();
+    }
+
+    [Fact(DisplayName = "#4969: the cascade below a repaired row leaves out a table that is not installed; the repair and the other tables do not fail")]
+    public async Task CascadeBelowARepairedRow_LeavesOutATableThatIsNotInstalled()
+    {
+        // A memo can be filed under an event, so the repair of the event would cascade into the memos.
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", Event,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString())
+            .Row("sprk_todo", TodoUnderEvent,
+                [("sprk_regardingevent", "sprk_event", Event), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Event.ToString())
+            .NotInstalled("sprk_memo");
+
+        var run = await Job(world).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        run.ErrorMessage.Should().BeNull();
+        Counts(run).GetProperty("repairFailures").GetInt32().Should().Be(0);
+        Counts(run).GetProperty("repaired").GetInt32().Should().Be(1);
+        Counts(run).GetProperty("cascaded").GetInt32().Should().Be(1);
+        world.Lookup("sprk_event", Event, "sprk_regardingmatter").Should().Be(MatterB);
+        world.Lookup("sprk_todo", TodoUnderEvent, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
+    [Theory(DisplayName = "#4969: a column read that fails for any other reason is a FAILED run, and no table is taken for not installed")]
+    [InlineData("a missing record")]
+    [InlineData("a timeout")]
+    [InlineData("another table, whose name begins with this one")]
+    [InlineData("another code")]
+    public async Task ColumnReadThatFailsForAnotherReason_IsAFailedRun(string what)
+    {
+        const string metadataRead = "Could not find an entity with name sprk_memo and id 00000000-0000-0000-0000-000000000000 (36934440).";
+        var fault = what switch
+        {
+            "a missing record" => StampWorld.MetadataFault(-2147220969, $"Entity 'sprk_memo' With Id = {Todo:D} Does Not Exist"),
+            "a timeout" => new TimeoutException("metadata read of sprk_memo timed out"),
+            "another table, whose name begins with this one" =>
+                StampWorld.MetadataFault(-2147220969, metadataRead.Replace("sprk_memo", "sprk_memoextra", StringComparison.Ordinal)),
+            _ => StampWorld.MetadataFault(-2147204784, metadataRead),
+        };
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_todo", Todo,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString())
+            .FailProbe("sprk_memo", fault);
+
+        var run = await Job(world).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeFalse();
+        run.ErrorMessage.Should().Contain("sprk_memo");
+        Counts(run).GetProperty("status").GetString().Should().Be(CoreAncestorStampReconciliationJob.StatusError);
+        Counts(run).GetProperty("scanFailures").GetInt32().Should().Be(1);
+        Counts(run).GetProperty("notInstalled").GetInt32().Should().Be(0);
+    }
+
     [Fact(DisplayName = "Task 156: report-only (dry run) reports every stale row and writes NOTHING; an unparseable switch is report-only too")]
     public async Task ReportOnly_WritesNothing()
     {
@@ -744,6 +841,59 @@ public class CoreAncestorStampReconciliationJobTests
             .Should().Equal("sprk_decisionrecord", "sprk_signal");
         Counts(run).GetProperty("sampleStale").EnumerateArray().Select(e => e.GetString())
             .Should().Contain($"{table}:{OntologyRow:D}");
+    }
+
+    private static readonly Guid Budget = Guid.Parse("04600000-0000-0000-0000-000000000b01");
+    private static readonly Guid BudgetRevision = Guid.Parse("04600000-0000-0000-0000-000000000b02");
+
+    /// <summary>spaarke-data-onboarding-r1 task 046: a Decision Record about <paramref name="subject"/> as its writer files it, with matter A,
+    /// under a budget that is now under matter B; the pair with or without the record type row of its subject.</summary>
+    private static StampWorld BudgetDecisionWorld(string subject, bool typed)
+    {
+        var id = subject == "sprk_budget" ? Budget : BudgetRevision;
+        var typeRef = Guid.Parse("04600000-0000-0000-0000-0000000000f1");
+        var world = new StampWorld().Row("sprk_budget", Budget, [("sprk_matter", "sprk_matter", MatterB)]);
+        if (typed)
+        {
+            world.RecordType(typeRef, subject);
+        }
+
+        return world.Row("sprk_decisionrecord", OntologyRow,
+            [
+                ($"sprk_regarding{subject["sprk_".Length..]}", subject, id), ("sprk_regardingmatter", "sprk_matter", MatterA),
+                .. typed ? [("sprk_regardingrecordtype", "sprk_recordtype_ref", typeRef)] : Array.Empty<(string, string, Guid)>(),
+            ],
+            pairId: id.ToString());
+    }
+
+    [Theory(DisplayName = "046: the job and the after-create step leave the stamps of a Decision Record about a budget revision as the writer set them")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADecisionRecordAboutABudgetRevision_KeepsItsStamps(bool typed)
+    {
+        var world = BudgetDecisionWorld("sprk_budgetrevision", typed);
+
+        var created = await world.AfterWriteRestamp.AfterWriteAsync(
+            "sprk_decisionrecord", OntologyRow, ["sprk_regardingbudgetrevision", "sprk_regardingmatter", "sprk_regardingrecordid", "sprk_regardingrecordtype"]);
+        var run = await Job(world, reportOnlyTables: "").ExecuteAsync(Context(), CancellationToken.None);
+
+        created.Complete.Should().BeTrue();
+        world.Patches.Should().BeEmpty();
+        world.Lookup("sprk_decisionrecord", OntologyRow, "sprk_regardingmatter").Should().Be(MatterA);
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        Counts(run).GetProperty("stale").GetInt32().Should().Be(0);
+    }
+
+    [Theory(DisplayName = "046 must-fire: the job reads a Decision Record's budget, and repairs its stamp when writes are released")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADecisionRecordAboutABudget_IsRepaired(bool typed)
+    {
+        var world = BudgetDecisionWorld("sprk_budget", typed);
+
+        await Job(world, reportOnlyTables: "").ExecuteAsync(Context(), CancellationToken.None);
+
+        world.Lookup("sprk_decisionrecord", OntologyRow, "sprk_regardingmatter").Should().Be(MatterB);
     }
 
     private static readonly Guid InvoiceLine = Guid.Parse("02600000-0000-0000-0000-000000000b01");

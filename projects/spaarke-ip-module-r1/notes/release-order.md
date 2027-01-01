@@ -15,6 +15,7 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
    - Read-only check of the codes, in every environment, new ones included: `Set-IpFilingTypeCreatingActions.ps1 -EnvironmentUrl <url> -Verify`, exit 0 and "PASS: 50 of 50" with the seed of today. It compares every filing type with the seed file, so an empty code fails. A filing type that is only in that environment and has no code fails it too: its rights can't leave Planned, so its code is decided first. `-Apply` fills empty codes only; a filled code that differs is listed and changed only with `-OverwriteDifferent`.
 7. **No family number pattern with the client in it** in an environment without `sprk_organization.sprk_organization_number`, until #4738 is settled. The default pattern does not use the client, so this is no condition for the build.
 8. **The creating Action's id carries its Action type code** (contract §2.1). Before the first build with it goes to an environment that already runs the IP module: count the rights that have a creating Action, read-only, right before the deploy. More than 0: stop; the owner decides what happens to those Actions first.
+9. **`sprk_ipright.sprk_priorityclaim` exists before the first build with fact contract 1.14.0 (PR #5137, 308ee96cd4): the solution release with the column comes first, in every environment.** Every read of a right's facts asks for the column.
 
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.
@@ -127,3 +128,29 @@ Notes:
 - **Until the first build in which the creating Action has its id from the right, the trigger and the code:** no IP right is created or imported in a customer environment, test records included. Right before that build, the number of creating Actions there is 0.
 - **Before IP is opened to users in an environment:** its SpaarkeMaster release has the IP forms, views and menu entries that `Deploy-IpMatterManagementUi.ps1` specifies, and that script's `-Verify` passes there.
 - **Renewal outcome `CANCELLED`:** no code writes it. Before anything does, its meaning is agreed in the fact contract, and the next period never follows it by itself. An import of renewal rows (OQ-7) refuses or translates it.
+
+## Added 2026-12-29
+
+- **Stamps of Signals and Decision Records**, in every environment, before its first renewal row and before moving a right to another family is offered there: look at the report of the stamp reconciliation job for these two tables, then set `CoreAncestor:StampReconciliation:ReportOnlyTables` so that the job also repairs them. With the owner's go for that environment.
+- **DEF-66 (#4925)**, changing the decision on a renewal period, is a condition for `Rules:IpRenewals:Enabled`.
+- **`Set-IpPartySchema.ps1 -Verify`**, where the IP tables are installed: a "NOT YET" line in the row census is not a pass. Run it again; if it stays, uac-r2 looks at it.
+
+## Added 2026-12-30
+
+- **The renewal routes follow the caller's rights on the renewal rows (#4943, PR #5019).** In every environment, in this order: `Set-IpFieldSecurity.ps1 -Target IpRenewalRow -Verify` exits 0; the renewal lines of the IP roles; then the first holder of an IP role on a build with this change. Where people already hold an IP role, the renewal lines come before that build.
+- **Before `IpRulesEngineCapabilities.TakesClosedByMistake` or `TakesReinstatement` goes true:** the screens show the server's own sentences on the renewal routes, and the administrators' list speaks of renewals as well as rights (screens slice, DEF-55).
+
+## Added 2026-12-31
+
+- **First filing right of a family (#4958, PR #5089).** The count per environment runs before the choice is offered on a screen.
+- **Log category.** With #5048 (on DEV by build 120), the reinstatement reader logs under `Spaarke.Rules.Data.IpReinstatementReader`. A log filter or alert that names the old category is changed with the release.
+- **Before `IpRulesEngineCapabilities.TakesReinstatement` goes true:** DEF-73 (#5101) is live.
+- **Before the first IP role in an environment:** a check that the BFF application user has organisation-wide Read on `sprk_decisionrecord`, and can read `sprk_confirmedby` and `sprk_actioncode` where a column profile covers them (PR #5100).
+
+## Added 2027-01-01
+
+- **Before `CoreAncestor:StampReconciliation:ReportOnlyTables` is changed in an environment:** read `notInstalledTables` in the stamp reconciliation job's report as well. A table that the environment has must not be named there (PR #5149, #5160).
+- **Before `sprk_ipright.sprk_priorityclaim` is locked by field security in an environment:** a build is live there in which both the fact `priorityClaim` and the kind `PRIORITY_STATEMENT` of the administrators' list answer for a person without Read on the column.
+- **Before `sprk_torightid`, `sprk_fromrightid`, `sprk_linktypeid` or `sprk_claimed` of `sprk_iprightlink` is locked by field security in an environment:** uac-r2 agrees first, with a proof that the BFF application user reads the column.
+- **Target `IpRightFamily` of `Set-IpFieldSecurity.ps1` (#5167), per environment:** the family of a right changes only through its own route. After `IpRightTypeAndParent`; needs a BFF build with e81be54b7c (DEV: build 116 or later) and with PRs #5169 (8b3aec102e) and #5170 (5dd8bd0ff8). `-Verify` ends 0 right before and right after `-Apply`, and again after a change of profiles or application users. While it is set, a way back to an older build needs `-Revert` of this target first; the Release coordinator is told before `-Apply`. Before the first IP role, before a family move is offered and before `Rules:IpRenewals:Enabled` there. uac-r2 names the builds it needs besides, and asks the owner.
+- **Before `Rules:IpRenewals:Enabled` in any environment:** DEF-79 (#5168, PR #5175) is live there, and so is the rules engine's part that follows it: the daily check starts such a period again by itself once the right's family is known.

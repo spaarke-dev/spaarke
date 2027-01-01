@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Timeline;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -14,6 +15,7 @@ public static partial class RulesModule
     {
         services.TryAddSingleton<IFamilyMemberSource, UnavailableFamilyMemberSource>();
         services.AddScoped<ActualEventReader>();
+        services.AddScoped<LeftOutTaskVisibility>();
         services.AddScoped<TimelineService>();
     }
 }

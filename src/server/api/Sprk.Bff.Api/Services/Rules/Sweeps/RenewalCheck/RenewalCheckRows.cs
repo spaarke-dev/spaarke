@@ -15,6 +15,24 @@ internal sealed record RenewalStoredFingerprint(string Value, int PlannerNumber)
 /// <summary>What a person acknowledged (written by task 405p). The right is the row's own.</summary>
 internal sealed record RenewalAcknowledgement(int Period, Guid By, DateTimeOffset On, LocalDate? GraceDate);
 
+/// <summary>The decision about a slot as its row keeps it (task 405o).</summary>
+/// <param name="Kind">What was decided.</param>
+/// <param name="Code">Why, as in <see cref="RenewalStartDecision.Code"/>.</param>
+/// <param name="RunId">The run that a start would make or take up again: it stands for the Action and the pass key, from which it is computed.</param>
+internal sealed record RenewalStoredStart(RenewalStartKind Kind, string? Code, Guid? RunId);
+
+/// <summary>The last evaluation the check started for a slot.</summary>
+/// <param name="RunId">Its run, which is there once the evaluation has begun.</param>
+/// <param name="On">When it was started.</param>
+internal sealed record RenewalLastStart(Guid RunId, DateTimeOffset On);
+
+/// <summary>A slot that a later tick acts on: its start is made or still to be made, or could not be decided.</summary>
+internal sealed record RenewalDueStart(RenewalCheckKey Key, RenewalStoredStart Start, RenewalLastStart? Last, LocalDate? DueDate)
+{
+    /// <summary>The version number of its row: of two rows the one with the lower number was written longer ago. 0 when it is not known.</summary>
+    public long Version { get; init; }
+}
+
 /// <summary>The stored row of one right and slot.</summary>
 internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)
 {
@@ -30,24 +48,65 @@ internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)
 
     public RenewalStoredFingerprint? Fingerprint { get; init; }
 
-    /// <summary>The fingerprint at the last cancel of the period (task 405o).</summary>
-    public RenewalStoredFingerprint? CancelFingerprint { get; init; }
+    /// <summary>What the check decided to start for the slot (task 405o); null when nothing was decided, or nothing is to be started or said.</summary>
+    public RenewalStoredStart? Start { get; init; }
 
-    /// <summary>For display (task 405o): the attempts that decide are read from the runs.</summary>
+    /// <summary>The last evaluation the check started for the slot; null when it started none.</summary>
+    public RenewalLastStart? LastStart { get; init; }
+
+    /// <summary>How often a start was made once more for the inputs <see cref="AttemptsOf"/>. Every other attempt is read from the runs.</summary>
     public int Attempts { get; init; }
 
-    public DateTimeOffset? LastAttemptOn { get; init; }
+    /// <summary>What <see cref="Attempts"/> counts for: the inputs (<see cref="RenewalCheckPassKey.InputsOf"/>) and the Action (<see cref="RenewalCheckRecord.StartInputsOf"/>).</summary>
+    public string? AttemptsOf { get; init; }
 
-    /// <summary>The Task that shows the findings, and how often it had to be made again (task 405m).</summary>
-    public Guid? FindingTaskId { get; init; }
-
-    public int FindingGeneration { get; init; }
-
-    public int NoticesDue { get; init; }
-
-    public int NoticesSent { get; init; }
+    /// <summary>How often a start was made once more for these inputs and this Action.</summary>
+    internal int AttemptsFor(string? inputs) => string.Equals(AttemptsOf, inputs, StringComparison.Ordinal) ? Attempts : 0;
 
     public RenewalAcknowledgement? Acknowledgement { get; init; }
+}
+
+/// <summary>The stored states of a right's finding Task (task 405m).</summary>
+internal static class RenewalFindingTaskStates
+{
+    /// <summary>A write of the Task has begun and nothing says yet that it is done.</summary>
+    internal const string Making = "making";
+
+    internal const string Made = "made";
+
+    /// <summary>A person cancelled the Task, and the lines that were on it are quiet.</summary>
+    internal const string Quieted = "quieted";
+
+    /// <summary>The states of a line: it is on the Task, or quiet after a cancel. A line that is gone has none.</summary>
+    internal const string LineShown = "shown";
+
+    internal const string LineQuiet = "quiet";
+}
+
+/// <summary>What is stored of the one Task that shows a right's findings (task 405m).</summary>
+/// <param name="TaskId">The Task.</param>
+/// <param name="Generation">1, and one more each time a person deleted the Task.</param>
+/// <param name="State">One of <see cref="RenewalFindingTaskStates"/>.</param>
+internal sealed record RenewalFindingTaskRow(Guid TaskId, int Generation, string State)
+{
+    /// <summary>The hash of the text that was written last.</summary>
+    public string? TextHash { get; init; }
+
+    /// <summary>The contact the check assigned the Task to; null when it assigned nobody.</summary>
+    public Guid? Assigned { get; init; }
+
+    /// <summary>The contact the last answer is about; null when there is no answer.</summary>
+    public Guid? Asked { get; init; }
+}
+
+/// <summary>What is stored of one line of that Task: a period and which of its Tasks, both null for the line about the right as a whole.</summary>
+/// <param name="Period">The period.</param>
+/// <param name="Member">Which Task of it: <see cref="RenewalMembers.Due"/>, <see cref="RenewalMembers.Grace"/> or <see cref="RenewalMembers.Instruction"/>.</param>
+/// <param name="ShownDate">The date the line shows.</param>
+/// <param name="QuietUntil">The day a quiet line comes back; null: it is on the Task.</param>
+internal sealed record RenewalFindingLineRow(int? Period, string? Member, LocalDate? ShownDate, LocalDate? QuietUntil = null)
+{
+    internal bool IsQuiet => QuietUntil is not null;
 }
 
 /// <summary>A stored finding that the last pass saw.</summary>
@@ -85,16 +144,24 @@ internal sealed record RenewalFindingRow(Guid Id, RenewalCheckKey Key, string Co
     /// It may be shown: two passes saw it, or its due date is within <see cref="DueSoonDays"/> of <paramref name="today"/> or past. That a Task has no seal needs no second
     /// pass. Worked out from what is stored; nobody is told here.
     /// </summary>
-    internal bool IsReadyToShow(LocalDate today) =>
-        PassesSeen >= RenewalCheckStore.EnoughPasses || IsDueSoon(today) || Code is RenewalCheckCodes.TaskMadeBeforeSeal or RenewalCheckCodes.TaskHasNoSeal;
+    internal bool IsReadyToShow(LocalDate today) => IsReadyToShow(today, DueDate);
 
-    internal bool IsDueSoon(LocalDate today) => DueDate is { } due && due <= today.PlusDays(DueSoonDays);
+    /// <summary>The same for a line that shows <paramref name="due"/>: that date counts, and not the one of the finding (task 405m).</summary>
+    internal bool IsReadyToShow(LocalDate today, LocalDate? due) =>
+        PassesSeen >= RenewalCheckStore.EnoughPasses || IsDueSoon(today, due) || Code is RenewalCheckCodes.TaskMadeBeforeSeal or RenewalCheckCodes.TaskHasNoSeal;
+
+    internal bool IsDueSoon(LocalDate today) => IsDueSoon(today, DueDate);
+
+    private static bool IsDueSoon(LocalDate today, LocalDate? due) => due <= today.PlusDays(DueSoonDays);
 
     /// <summary>
     /// It is shown one by one. While the alert about missing seals is open (<see cref="RenewalPassState.MissingSealAlertRaised"/>), a missing seal is part of the alert, unless its
     /// period is due soon. Every other finding is always shown by itself.
     /// </summary>
-    internal bool IsShownByItself(LocalDate today, bool alertOpen) => !alertOpen || !RenewalMissingSeal.Is(Code) || IsDueSoon(today);
+    internal bool IsShownByItself(LocalDate today, bool alertOpen) => IsShownByItself(today, alertOpen, DueDate);
+
+    /// <summary>The same for a line that shows <paramref name="due"/> (task 405m).</summary>
+    internal bool IsShownByItself(LocalDate today, bool alertOpen, LocalDate? due) => !alertOpen || !RenewalMissingSeal.Is(Code) || IsDueSoon(today, due);
 }
 
 /// <summary>The codes of a Task whose seal is missing. A seal that does not match is not one of them.</summary>
@@ -168,6 +235,13 @@ internal sealed record RenewalCheckRecord(RenewalCheckKey Key, RenewalComparison
 
     /// <summary>Why the expected period could not be checked, when that is so: it is then the state, and <see cref="Outcome"/> holds the results that stand.</summary>
     public string? NotChecked { get; init; }
+
+    /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing, and nothing is then kept of an earlier decision.</summary>
+    public RenewalStartDecision? Start { get; init; }
+
+    /// <summary>What a start of <paramref name="actionId"/> for the slot is counted by: the inputs and the Action; null when the inputs cannot be written.</summary>
+    internal string? StartInputsOf(Guid actionId) =>
+        Period is { } period && Fingerprint is { } of && RenewalCheckPassKey.InputsOf(of.PlannerNumber, period, of.Value) is { } inputs ? $"{inputs}:{actionId:N}" : null;
 
     /// <summary>What is kept as the state: the result that asks for nothing, a start or another look, else the first finding.</summary>
     internal (string Code, string? Reason) State
@@ -257,6 +331,30 @@ internal sealed record RenewalPassCounts
 
     public int MissingSealNoPeriod { get; init; }
 
+    /// <summary>The Tasks that show a right's findings (task 405m), counted only when the check keeps them.</summary>
+    public int FindingTasksMade { get; init; }
+
+    public int FindingTasksReopened { get; init; }
+
+    public int FindingTasksClosed { get; init; }
+
+    public int FindingTasksNotOwn { get; init; }
+
+    public int FindingTasksWithoutOwner { get; init; }
+
+    public int FindingTasksNotDone { get; init; }
+
+    public int FindingLinesQuiet { get; init; }
+
+    public int FindingAssigneesNone { get; init; }
+
+    public int FindingAssigneesRefused { get; init; }
+
+    public int FindingAssigneesNotAnswered { get; init; }
+
+    /// <summary>The open finding Tasks that are assigned to nobody after this pass, whoever or whatever left them so. The three counts above say why the check itself named nobody.</summary>
+    public int FindingTasksUnassigned { get; init; }
+
     /// <summary>The engine Tasks whose seal is missing, both kinds together.</summary>
     internal int MissingSeals => MadeBeforeSeal + HasNoSeal;
 
@@ -278,6 +376,17 @@ internal sealed record RenewalPassCounts
         HasNoSeal = HasNoSeal + more.HasNoSeal,
         MissingSealDueSoon = MissingSealDueSoon + more.MissingSealDueSoon,
         MissingSealNoPeriod = MissingSealNoPeriod + more.MissingSealNoPeriod,
+        FindingTasksMade = FindingTasksMade + more.FindingTasksMade,
+        FindingTasksReopened = FindingTasksReopened + more.FindingTasksReopened,
+        FindingTasksClosed = FindingTasksClosed + more.FindingTasksClosed,
+        FindingTasksNotOwn = FindingTasksNotOwn + more.FindingTasksNotOwn,
+        FindingTasksWithoutOwner = FindingTasksWithoutOwner + more.FindingTasksWithoutOwner,
+        FindingTasksNotDone = FindingTasksNotDone + more.FindingTasksNotDone,
+        FindingLinesQuiet = FindingLinesQuiet + more.FindingLinesQuiet,
+        FindingAssigneesNone = FindingAssigneesNone + more.FindingAssigneesNone,
+        FindingAssigneesRefused = FindingAssigneesRefused + more.FindingAssigneesRefused,
+        FindingAssigneesNotAnswered = FindingAssigneesNotAnswered + more.FindingAssigneesNotAnswered,
+        FindingTasksUnassigned = FindingTasksUnassigned + more.FindingTasksUnassigned,
     };
 }
 
@@ -288,6 +397,9 @@ internal sealed record RenewalPassState
 
     /// <summary>Null while the pass is not complete.</summary>
     public DateTimeOffset? PassEndedOn { get; init; }
+
+    /// <summary>When the first try since the last complete pass started: a pass that starts again keeps it. Null when the pass is complete.</summary>
+    public DateTimeOffset? FirstTryOn { get; init; }
 
     /// <summary>The walk over the rights, by right id.</summary>
     public RenewalWalk Rights { get; init; }
@@ -324,6 +436,12 @@ internal sealed record RenewalPassState
     /// <summary>Rights no rule covers, by office code.</summary>
     public IReadOnlyDictionary<string, int> NoRuleByOffice { get; init; } = new Dictionary<string, int>();
 }
+
+/// <summary>When the check last ran to its end and began to try again, as far as the run-state row says so (task 405m).</summary>
+/// <param name="IsTrusted">False: there is a row, and it is not one this application wrote. The times are then empty.</param>
+/// <param name="LastCompletedOn">When the last complete pass ended. Null when there is none, and while a pass is open: a first try is always later than the pass before it.</param>
+/// <param name="FirstTryOn">When the first try since then started. Null when there was none.</param>
+internal readonly record struct RenewalPassTimes(bool IsTrusted, DateTimeOffset? LastCompletedOn, DateTimeOffset? FirstTryOn);
 
 /// <summary>A row as it was read, with who wrote it. Only an <see cref="RunIntegrity.Intact"/> row at its own id is ever used.</summary>
 internal sealed record StoredCheckRow(Entity Row, RunIntegrity Integrity)
@@ -373,19 +491,46 @@ internal sealed class RenewalCheckRows
             DueDate = Column.DateIn(row, Column.DueDate),
             LastTaskId = Column.IdIn(row, Column.TaskId),
             Fingerprint = FingerprintIn(row, Column.Fingerprint, Column.FingerprintPlanner),
-            CancelFingerprint = FingerprintIn(row, Column.CancelFingerprint, Column.CancelFingerprintPlanner),
+            Start = RenewalStartKinds.Of(Column.CodeIn(row, Column.StartKind)) is { } start
+                ? new RenewalStoredStart(start, Column.CodeIn(row, Column.StartCode), Column.IdIn(row, Column.StartRunId))
+                : null,
+            LastStart = Column.IdIn(row, Column.LastRunId) is { } run && Column.InstantIn(row, Column.LastAttemptOn) is { } started ? new RenewalLastStart(run, started) : null,
             Attempts = Column.CountIn(row, Column.Attempts),
-            LastAttemptOn = Column.InstantIn(row, Column.LastAttemptOn),
-            FindingTaskId = Column.IdIn(row, Column.FindingTaskId),
-            FindingGeneration = Column.CountIn(row, Column.FindingGeneration),
-            NoticesDue = Column.CountIn(row, Column.NoticesDue),
-            NoticesSent = Column.CountIn(row, Column.NoticesSent),
+            AttemptsOf = Column.CodeIn(row, Column.AttemptsOf),
             Acknowledgement = row.GetAttributeValue<int?>(Column.AckPeriod) is { } period && Column.IdIn(row, Column.AckBy) is { } by
                     && Column.InstantIn(row, Column.AckOn) is { } on
                 ? new RenewalAcknowledgement(period, by, on, Column.DateIn(row, Column.AckGraceDate))
                 : null,
         };
     }
+
+    /// <summary>What is stored of the right's finding Task; null when there is no row of it this application wrote.</summary>
+    internal RenewalFindingTaskRow? FindingTask(Guid rightId) =>
+        OfRight(rightId, RenewalCheckRowKind.FindingTask).Select(r => r.Row).SingleOrDefault() is { } row
+        && Column.IdIn(row, Column.FindingTaskId) is { } task && Column.CodeIn(row, Column.CheckState) is { } state
+            ? new RenewalFindingTaskRow(task, Column.CountIn(row, Column.FindingGeneration), state)
+            {
+                TextHash = Column.CodeIn(row, Column.Fingerprint),
+                Assigned = Column.IdIn(row, Column.FindingAssignee),
+                Asked = Column.IdIn(row, Column.FindingAsked),
+            }
+            : null;
+
+    /// <summary>The lines of the right's finding Task that are on it or quiet.</summary>
+    internal IReadOnlyList<RenewalFindingLineRow> FindingLines(Guid rightId) =>
+    [
+        .. OfRight(rightId, RenewalCheckRowKind.FindingLine).Where(r => Column.CodeIn(r.Row, Column.CheckState) is not null).OrderBy(r => r.Id)
+            .Select(r => new RenewalFindingLineRow(
+                r.Row.GetAttributeValue<int?>(Column.Period), Column.CodeIn(r.Row, Column.Member), Column.DateIn(r.Row, Column.DueDate), Column.DateIn(r.Row, Column.QuietUntil))),
+    ];
+
+    /// <summary>There is a row at the id of the right's one row of that kind, this application's own or not.</summary>
+    internal bool HasRowOf(RenewalCheckRowKind kind, Guid rightId) =>
+        _rows.ContainsKey(Column.IdOf(kind, new Dictionary<string, object?>(StringComparer.Ordinal) { [Column.RightId] = Column.ValueOf(Column.RightId, rightId) }));
+
+    /// <summary>The used rows of a kind whose key has the right and no slot.</summary>
+    internal IEnumerable<StoredCheckRow> OfRight(Guid rightId, RenewalCheckRowKind kind) =>
+        _rows.Values.Where(r => r.Kind == kind && r.Used && Column.IdIn(r.Row, Column.RightId) == rightId);
 
     /// <summary>What <see cref="RenewalComparison"/> is given as remembered; <see cref="RenewalMemory.None"/> when no row of this application holds anything.</summary>
     internal RenewalMemory Memory(RenewalCheckKey key) => new()

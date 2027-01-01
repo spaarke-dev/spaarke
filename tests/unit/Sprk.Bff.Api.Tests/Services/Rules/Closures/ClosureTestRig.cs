@@ -142,6 +142,7 @@ internal sealed class ClosureTestRig
                     throw new DBConcurrencyException("the run row changed");
                 foreach (var (column, value) in fields)
                     row[column] = value is DBNull ? null : value;
+                row["modifiedon"] = Time.GetUtcNow().UtcDateTime;
                 row.RowVersion = (long.Parse(version) + 1).ToString();
             });
         Dataverse.Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -149,9 +150,12 @@ internal sealed class ClosureTestRig
             {
                 if (entity.LogicalName != RunRecorder.RunEntity)
                     throw new InvalidOperationException("the rig creates only run rows");
+                if (FailRunCreate?.Invoke(entity) == true)
+                    throw new TimeoutException("the run row was not created");
                 if (ConfirmRuns.ContainsKey(entity.Id))
-                    throw new InvalidOperationException("duplicate key");
+                    throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, "Cannot insert duplicate key.");
                 var stored = Clone(entity);
+                stored["modifiedon"] = Time.GetUtcNow().UtcDateTime;
                 stored["createdby"] = new EntityReference("systemuser", Engine);
                 stored["modifiedby"] = new EntityReference("systemuser", Engine);
                 stored.RowVersion = "1";
@@ -161,6 +165,8 @@ internal sealed class ClosureTestRig
         Dataverse.Setup(d => d.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string[], CancellationToken>((_, id, columns, _) =>
             {
+                if (FaultRunRead?.Invoke(id) == true)
+                    return Task.FromException<Entity>(RunReadFault);
                 if (id == Run || ConfirmRuns.ContainsKey(id))
                     RunReads++;
                 return id == Run && RunRow() is { } row
@@ -191,6 +197,7 @@ internal sealed class ClosureTestRig
                     await Task.Delay(Timeout.Infinite, ct);
                 if (FailJobs)
                     throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem);
+                OnSubmit?.Invoke();
                 Submitted.Add(job);
             });
     }
@@ -366,6 +373,7 @@ internal sealed class ClosureTestRig
         var services = new ServiceCollection();
         if (SettingsLoader is { } loader)
             services.AddSingleton(loader);
+        services.AddSingleton(Intake.Gate.ClosedDoor.New()); // production's own switch (task 408b-2)
         Register?.Invoke(services);
         return services.BuildServiceProvider();
     }
@@ -373,15 +381,37 @@ internal sealed class ClosureTestRig
     public CompletionActionEnqueuer Enqueuer(IEngineEventCreator? creator = null) => new(Dataverse.Object, creator ?? Claims, Jobs.Object,
         new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
         Evaluation.TrustedRightTestSupport.Over(Dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
-        NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
+        Runs(), CompletionLogger); // the release is read only by the TaskMissed path (task 411c-2)
+
+    /// <summary>The owner that is decided for a run row.</summary>
+    public Func<RecordOwnerResolution> RunOwner { get; set; } =
+        () => new RecordOwnerResolution(RecordOwnerOutcome.Owned, Guid.Parse("40900000-0000-4000-8000-0000000000d1"), null, null);
 
     public RunRecorder Runs()
     {
         var owners = new Mock<IRecordOwnershipResolver>();
         owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new RecordOwnerResolution(RecordOwnerOutcome.Owned, Guid.Parse("40900000-0000-4000-8000-0000000000d1"), null, null));
-        return new(Dataverse.Object, owners.Object, TimeProvider.System, NullLogger<RunRecorder>.Instance);
+            .ReturnsAsync(() => RunOwner());
+        return new(Dataverse.Object, owners.Object, Time, NullLogger<RunRecorder>.Instance);
     }
+
+    /// <summary>Runs with every submit of a job.</summary>
+    public Action? OnSubmit { get; set; }
+
+    /// <summary>Whether the read of the run row with this id faults.</summary>
+    public Func<Guid, bool>? FaultRunRead { get; set; }
+
+    /// <summary>What such a read fails with.</summary>
+    public Exception RunReadFault { get; set; } = new TimeoutException("the run row was not read");
+
+    /// <summary>Whether the create of a run row faults.</summary>
+    public Func<Entity, bool>? FailRunCreate { get; set; }
+
+    /// <summary>The clock of <see cref="Runs"/> and of the run rows' <c>modifiedon</c>.</summary>
+    public TimeProvider Time { get; set; } = TimeProvider.System;
+
+    /// <summary>The logger the enqueuer is built with.</summary>
+    public ILogger<CompletionActionEnqueuer> CompletionLogger { get; set; } = NullLogger<CompletionActionEnqueuer>.Instance;
 
     /// <summary>The confirmation rows (task 409b) the application wrote, by id: the rig's <c>sprk_processingjob</c> rows besides the evaluation run.</summary>
     public Dictionary<Guid, Entity> ConfirmRuns { get; } = new();
@@ -654,8 +684,47 @@ internal sealed class ClosureTestRig
 
     public static TaskConfirmRequest ConfirmRequest() => new(Right);
 
+    /// <summary>Answers a read of many rows (<see cref="Many"/>) in place of the rig, or faults it; null: the rig answers.</summary>
+    public Func<QueryExpression, Func<EntityCollection>, EntityCollection>? OnMany { get; set; }
+
+    /// <summary>Task 405as: a read of rows by a list of ids or keys, or by more conditions than one value each, as Dataverse answers it.</summary>
+    private EntityCollection Many(QueryExpression query)
+    {
+        var ofRuns = query.EntityName == RunRecorder.RunEntity;
+        var found = (ofRuns ? ConfirmRuns.Values : Rows.Values.Concat(Claims.Rows.Select(c => RowOfClaim(c.Key, c.Value.Id)))).Where(r => Meets(r, query.Criteria));
+        foreach (var order in query.Orders.Reverse())
+            found = order.AttributeName == query.EntityName + "id" ? found.OrderBy(r => r.Id) : found.OrderBy(r => r.GetAttributeValue<DateTime>(order.AttributeName));
+        return new EntityCollection((query.TopCount is { } most ? found.Take(most) : found).Select(r => r.To(query.ColumnSet)).ToList());
+    }
+
+    /// <summary>The row of a completion Action that <see cref="Claims"/> holds.</summary>
+    private Entity RowOfClaim(string key, Guid id)
+    {
+        var row = CompletionAction(id);
+        row[EngineEventColumns.IntentKey] = key;
+        row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", Claims.HoldersUnverified ? Forger : Engine);
+        row["modifiedby"] = new EntityReference("systemuser", Claims.NotResumable ? Forger : Engine);
+        return row.Sealed();
+    }
+
     private EntityCollection Query(QueryExpression query)
     {
+        if (query.EntityName is RunRecorder.RunEntity or EngineEventColumns.Table
+            && (query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.In || c.Operator == ConditionOperator.BeginsWith && Equals(c.Values.Single(), RunRecorder.CloseFinishNamePrefix))
+                || query.EntityName == EngineEventColumns.Table && query.Criteria.Filters.Count > 0))
+        {
+            return OnMany is { } instead ? instead(query, () => Many(query)) : Many(query);
+        }
+
+        if (query.EntityName == RunRecorder.RunEntity
+            && query.Criteria.Conditions.Concat(query.Criteria.Filters.SelectMany(f => f.Conditions)).Any(c => c.Operator is ConditionOperator.BeginsWith or ConditionOperator.DoesNotBeginWith))
+        {
+            var byId = query.Orders.Any(o => o.AttributeName == RunRecorder.RunEntity + "id");
+            var met = ConfirmRuns.Values.Where(r => Meets(r, query.Criteria));
+            var matching = (byId ? met.OrderBy(r => r.Id) : met.OrderBy(r => r.GetAttributeValue<DateTime>("modifiedon"))).Select(r => r.To(query.ColumnSet));
+            return new EntityCollection((query.TopCount is { } most ? matching.Take(most) : matching).ToList());
+        }
+
         if (query.EntityName == RunRecorder.RunEntity)
         {
             var name = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == RunRecorder.NameColumn)?.Values.Single();
@@ -720,6 +789,34 @@ internal sealed class ClosureTestRig
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
+    /// <summary>The conditions of a query of run rows, as Dataverse answers them.</summary>
+    private static bool Meets(Entity row, FilterExpression filter)
+    {
+        bool Holds(ConditionExpression c)
+        {
+            var stored = c.AttributeName == row.LogicalName + "id" ? row.Id : row.GetAttributeValue<object>(c.AttributeName) switch { EntityReference r => r.Id, OptionSetValue o => o.Value, var other => other };
+            if (c.Operator == ConditionOperator.In)
+                return stored is not null && c.Values.Contains(stored);
+            var asked = c.Values.SingleOrDefault();
+            return c.Operator switch
+            {
+                ConditionOperator.Equal => Equals(stored, asked),
+                ConditionOperator.NotEqual => stored is not null && !Equals(stored, asked),
+                ConditionOperator.Null => stored is null,
+                ConditionOperator.NotNull => stored is not null,
+                ConditionOperator.LessThan => stored is DateTime at && at < (DateTime)asked!,
+                ConditionOperator.GreaterEqual => stored is DateTime at && at >= (DateTime)asked!,
+                ConditionOperator.GreaterThan => stored is Guid id && id.CompareTo((Guid)asked!) > 0,
+                ConditionOperator.BeginsWith => stored is string text && text.StartsWith((string)asked!, StringComparison.OrdinalIgnoreCase),
+                ConditionOperator.DoesNotBeginWith => stored is string text && !text.StartsWith((string)asked!, StringComparison.OrdinalIgnoreCase),
+                _ => throw new NotSupportedException(c.Operator.ToString()),
+            };
+        }
+
+        var parts = filter.Conditions.Select(Holds).Concat(filter.Filters.Select(f => Meets(row, f)));
+        return filter.FilterOperator == LogicalOperator.And ? parts.All(p => p) : parts.Any(p => p);
+    }
+
     /// <summary>
     /// One <c>ExecuteTransaction</c> over event rows and closure records: every request is a version-conditional update, and one that does not apply rolls
     /// all of them back, with the fault <c>ExecuteTransactionAsync</c> throws for it.
@@ -757,9 +854,11 @@ internal sealed class ClosureTestRig
             foreach (var (column, value) in target.Attributes)
                 stored[column] = value;
             if (isRun)
+                stored["modifiedon"] = Time.GetUtcNow().UtcDateTime;
+            if (isRun)
                 stored.RowVersion = (long.Parse(stored.RowVersion) + 1).ToString();
             else
-                Bump(stored);
+                Written(stored);
         }
 
         AfterTheWrite();
@@ -802,7 +901,7 @@ internal sealed class ClosureTestRig
         {
             foreach (var (column, value) in fields)
                 Rows[id][column] = value;
-            Bump(Rows[id]);
+            Written(Rows[id]);
         }
 
         AfterTheWrite();
@@ -853,6 +952,14 @@ internal sealed class ClosureTestRig
         Bump(Rows[task]);
     }
 
+    /// <summary>What Dataverse sets when the application writes an event row.</summary>
+    private void Written(Entity row)
+    {
+        row["modifiedon"] = Time.GetUtcNow().UtcDateTime;
+        row["modifiedby"] = new EntityReference("systemuser", Engine);
+        Bump(row);
+    }
+
     private static void Bump(Entity row)
     {
         var next = row.GetAttributeValue<long>("versionnumber") + 1;
@@ -879,6 +986,9 @@ internal sealed class ClosureTestRig
         /// <summary>While set, the create is refused with this code before any claim (task 409c).</summary>
         public string? RefuseCreatesWith { get; set; }
 
+        /// <summary>While set, a verified holder is not resumed: somebody changed it since.</summary>
+        public bool NotResumable { get; set; }
+
         /// <summary>While set, a held claim's holder is not verified (a person created it).</summary>
         public bool HoldersUnverified { get; set; }
 
@@ -896,7 +1006,7 @@ internal sealed class ClosureTestRig
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !HoldersUnverified, Resumable = !HoldersUnverified } : null);
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !HoldersUnverified, Resumable = !HoldersUnverified && !NotResumable } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) => Task.FromResult(false);
     }

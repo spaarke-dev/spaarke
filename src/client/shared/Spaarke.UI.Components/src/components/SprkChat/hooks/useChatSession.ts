@@ -169,10 +169,11 @@ export function useChatSession(options: UseChatSessionOptions): IUseChatSessionR
 
       const data = await response.json();
       const historyMessages: IChatMessage[] = (data.messages || []).map(
-        (m: { role: string; content: string; timestamp: string }) => ({
+        (m: { role: string; content: string; timestamp: string; plainLength?: number }) => ({
           role: m.role,
           content: m.content,
           timestamp: m.timestamp,
+          ...(m.plainLength ? { metadata: { plainLength: m.plainLength } } : {}),
         })
       );
 

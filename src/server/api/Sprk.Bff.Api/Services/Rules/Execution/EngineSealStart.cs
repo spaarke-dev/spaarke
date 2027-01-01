@@ -55,7 +55,7 @@ internal sealed class EngineSealStart
         ArgumentNullException.ThrowIfNull(logger);
         try
         {
-            var (startedOn, problem) = await JudgeAsync(dataverse, ct).ConfigureAwait(false);
+            var (startedOn, problem) = await JudgeAsync(dataverse, DefinitionSchemaName, ValueRowId, ct).ConfigureAwait(false);
             if (problem is not null)
                 logger.LogError("[RULES-SEAL] No valid start of sealing is recorded in this environment ({Code}, {Reason}).", NotRecordedCode, problem);
             return new EngineSealStart(startedOn);
@@ -70,14 +70,20 @@ internal sealed class EngineSealStart
     /// <summary>A Dataverse time as UTC (it is UTC whatever its kind says).</summary>
     internal static DateTimeOffset Utc(DateTime stored) => new(DateTime.SpecifyKind(stored, DateTimeKind.Utc));
 
-    private static async Task<(DateTimeOffset? StartedOn, string? Problem)> JudgeAsync(IGenericEntityService dataverse, CancellationToken ct)
+    /// <summary>
+    /// The check itself, for a start that is recorded in this way: the one value of the environment variable <paramref name="schemaName"/>, in the row <paramref name="valueRowId"/>. Exactly one of
+    /// the two is given: the start, or why there is none. A fault is thrown.
+    /// </summary>
+    internal static async Task<(DateTimeOffset? StartedOn, string? Problem)> JudgeAsync(IGenericEntityService dataverse, string schemaName, Guid valueRowId, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
         var definitions = new QueryExpression(IpNumberSettings.DefinitionTable)
         {
             ColumnSet = new ColumnSet(IpNumberSettings.DefinitionIdColumn, TypeColumn, IpNumberSettings.DefaultValueColumn),
             TopCount = 2,
         };
-        definitions.Criteria.AddCondition(IpNumberSettings.SchemaNameColumn, ConditionOperator.Equal, DefinitionSchemaName);
+        definitions.Criteria.AddCondition(IpNumberSettings.SchemaNameColumn, ConditionOperator.Equal, schemaName);
         var found = await RowsAsync(dataverse, definitions, ct).ConfigureAwait(false);
         if (found.Count != 1)
             return (null, found.Count == 0 ? "no_definition" : "definitions");
@@ -91,7 +97,7 @@ internal sealed class EngineSealStart
             return (null, rows.Count == 0 ? "no_value" : "values");
 
         var row = rows[0];
-        if (row.Id != ValueRowId)
+        if (row.Id != valueRowId)
             return (null, "value_row_id");
         if (row.GetAttributeValue<DateTime?>(EngineRowSeal.CreatedOnColumn) is not { } createdOn || row.GetAttributeValue<DateTime?>(ModifiedOnColumn) != createdOn)
             return (null, "value_row_modified");

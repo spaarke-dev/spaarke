@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -15,7 +16,10 @@ public sealed partial class EvaluateActionJobHandler
     /// <summary>The Action's right, type or date is not the confirmed one, or its candidate is not a person's confirmation of it. Failed, never retried.</summary>
     internal const string CandidateMismatchCode = "rules.evaluate.candidate_mismatch";
 
-    /// <summary>The candidate could not be read for the comparison, or the difference could not be recorded in its register entry. Retried.</summary>
+    /// <summary>
+    /// The candidate could not be read for the comparison, or the difference could not be recorded in its register entry. Retried. Task 408b-2: also when that the choice of its confirmation
+    /// is not trusted could not be recorded there; the plan is executed then.
+    /// </summary>
     internal const string CandidateUnavailableCode = "rules.evaluate.candidate_unavailable";
 
     /// <summary>The candidate codes, for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
@@ -64,20 +68,31 @@ public sealed partial class EvaluateActionJobHandler
     /// Keeps the difference on the candidate's register entry, so that a docketing administrator sees it at once and <see cref="CandidateRegisterCheck"/> tells the
     /// people. False when the write faulted. An entry that is not there or not trusted is logged: this review item is then all there is.
     /// </summary>
-    private async Task<bool> RecordChangedActionAsync(RunRecorder recorder, RulesRunState state, Entity action, string reason, CancellationToken ct)
+    private Task<bool> RecordChangedActionAsync(RunRecorder recorder, RulesRunState state, Entity action, string reason, CancellationToken ct) =>
+        ChangeEntryOfAsync(recorder, state, action, entry => entry with { ActionMismatch = reason }, CandidateMismatchCode, ct);
+
+    /// <summary>
+    /// Task 408b-2: keeps on the candidate's register entry that the choice of its confirmation was not used, because what is stored of it is not trusted: the Tasks were created. As
+    /// <see cref="RecordChangedActionAsync"/>; an Action that is no candidate's has no entry, and the run's review item is all there is.
+    /// </summary>
+    private Task<bool> RecordChoiceNotTrustedAsync(RunRecorder recorder, RulesRunState state, Entity action, CancellationToken ct) =>
+        ChangeEntryOfAsync(recorder, state, action, entry => entry with { ChoiceNotUsed = TaskChoiceNotUsed.NotTrusted }, ExecutorCodes.TaskChoiceNotTrusted, ct);
+
+    private async Task<bool> ChangeEntryOfAsync(RunRecorder recorder, RulesRunState state, Entity action, Func<RunCandidate, RunCandidate> change, string code, CancellationToken ct)
     {
-        if (CandidateActionRecorder.CandidateOfClaim(action.GetAttributeValue<string>(Execution.EngineEventColumns.IntentKey)) is not { } candidateId)
-            return true; // not reached: the claim is part of the proof that gave the difference
+        if (CandidateActionRecorder.CandidateOfClaim(action.GetAttributeValue<string>(Execution.EngineEventColumns.IntentKey)) is not { } candidateId
+            || !CandidateActionRecorder.ActionIdsOf(candidateId).Contains(state.ActionEventId))
+            return true; // no candidate's Action
 
         try
         {
-            if (!await recorder.ChangeCandidateAsync(candidateId, entry => entry with { ActionMismatch = reason }, ct).ConfigureAwait(false))
-                _logger.LogError("[RULES-EVAL] run {RunId}: candidate {CandidateId} has no register entry that can be used; the change of its Action is not on the list.", state.RunId, candidateId);
+            if (!await recorder.ChangeCandidateAsync(candidateId, change, ct).ConfigureAwait(false))
+                _logger.LogError("[RULES-EVAL] run {RunId}: candidate {CandidateId} has no register entry that can be used; {Code} is not on the list.", state.RunId, candidateId, code);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("[RULES-EVAL] run {RunId}: the change of candidate {CandidateId}'s Action was not recorded ({ExceptionType}); retried.", state.RunId, candidateId, ex.GetType().Name);
+            _logger.LogWarning("[RULES-EVAL] run {RunId}: {Code} was not recorded for candidate {CandidateId} ({ExceptionType}); retried.", state.RunId, code, candidateId, ex.GetType().Name);
             return false;
         }
     }

@@ -238,8 +238,11 @@ public sealed class OntologyWriterDataverseClient : IDisposable
         return response.UserId;
     }
 
-    public Task<Guid> CreateAsync(Entity entity, CancellationToken ct = default) =>
-        GetOrganizationService().CreateAsync(entity, ct);
+    public async Task<Guid> CreateAsync(Entity entity, CancellationToken ct = default)
+    {
+        await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
+        return await GetOrganizationService().CreateAsync(entity, ct).ConfigureAwait(false);
+    }
 
     public Task<Entity> RetrieveAsync(string entityLogicalName, Guid id, string[] columns, CancellationToken ct = default) =>
         GetOrganizationService().RetrieveAsync(entityLogicalName, id, new ColumnSet(columns), ct);
@@ -280,11 +283,14 @@ public sealed class OntologyWriterDataverseClient : IDisposable
     /// <c>sprk_decisionrecord</c>, so an owner change through <see cref="UpdateAsync"/> is not this identity's to make. The caller decides the
     /// owner (<see cref="GateDecisionRecordSharing"/> takes the ownership resolver's answer) and reads it back.
     /// </summary>
-    public Task AssignAsync(string entityLogicalName, Guid id, EntityReference assignee, CancellationToken ct = default) =>
-        GetOrganizationService().ExecuteAsync(
-            new AssignRequest { Target = new EntityReference(entityLogicalName, id), Assignee = assignee }, ct);
+    public async Task AssignAsync(string entityLogicalName, Guid id, EntityReference assignee, CancellationToken ct = default)
+    {
+        await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
+        await GetOrganizationService().ExecuteAsync(
+            new AssignRequest { Target = new EntityReference(entityLogicalName, id), Assignee = assignee }, ct).ConfigureAwait(false);
+    }
 
-    public Task UpdateAsync(string entityLogicalName, Guid id, Dictionary<string, object> fields, CancellationToken ct = default)
+    public async Task UpdateAsync(string entityLogicalName, Guid id, Dictionary<string, object> fields, CancellationToken ct = default)
     {
         var entity = new Entity(entityLogicalName, id);
         foreach (var (key, value) in fields)
@@ -292,7 +298,8 @@ public sealed class OntologyWriterDataverseClient : IDisposable
             entity[key] = value;
         }
 
-        return GetOrganizationService().UpdateAsync(entity, ct);
+        await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
+        await GetOrganizationService().UpdateAsync(entity, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -300,7 +307,7 @@ public sealed class OntologyWriterDataverseClient : IDisposable
     /// concurrency, <c>ConcurrencyBehavior.IfRowVersionMatches</c>). A row changed since it was read faults with
     /// <c>ConcurrencyVersionMismatch</c> (0x80060882) and nothing is written.
     /// </summary>
-    public Task UpdateIfRowVersionMatchesAsync(
+    public async Task UpdateIfRowVersionMatchesAsync(
         string entityLogicalName, Guid id, string rowVersion, Dictionary<string, object> fields, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rowVersion);
@@ -310,8 +317,9 @@ public sealed class OntologyWriterDataverseClient : IDisposable
             entity[key] = value;
         }
 
-        return GetOrganizationService().ExecuteAsync(
-            new UpdateRequest { Target = entity, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, ct);
+        await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
+        await GetOrganizationService().ExecuteAsync(
+            new UpdateRequest { Target = entity, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -323,7 +331,7 @@ public sealed class OntologyWriterDataverseClient : IDisposable
     /// Extension: this is the multi-request form of the writes this connection already makes, so a Decision Record is still created by the writer
     /// identity (its "already recorded" lookups trust only rows this identity created). Cost of doing nothing: a non-routine IP close and its record
     /// cannot land together (owner option a), so one could exist without the other.</remarks>
-    public Task ExecuteTransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default)
+    public async Task ExecuteTransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(requests);
         if (requests.Count == 0)
@@ -333,7 +341,8 @@ public sealed class OntologyWriterDataverseClient : IDisposable
 
         var transaction = new ExecuteTransactionRequest { Requests = new OrganizationRequestCollection(), ReturnResponses = false };
         transaction.Requests.AddRange(requests);
-        return GetOrganizationService().ExecuteAsync(transaction, ct);
+        await SignalEvaluationRun.BeforeWriteAsync(ct).ConfigureAwait(false);
+        await GetOrganizationService().ExecuteAsync(transaction, ct).ConfigureAwait(false);
     }
 
     /// <summary>R3: disposes the underlying connection (if one was ever built). Safe to call more than once.

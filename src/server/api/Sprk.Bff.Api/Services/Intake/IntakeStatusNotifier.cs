@@ -37,7 +37,8 @@ public static class IntakeStatusCycles
     public const string ReturnWithoutDocuments = "return-without-documents";
 
     /// <summary>The Return and Record stages moved the request to Returned, and the run had nothing to return
-    /// (<see cref="IntakePersistedOutputs.NothingToReturn"/>). The email says so, in every channel: no door sends a message of its own.</summary>
+    /// (<see cref="IntakePersistedOutputs.NothingToReturn"/>). The email says so, in every channel: no door sends a message of its own.
+    /// A Front Door or email requester gets it without the opt-in (<see cref="IntakeStatusNotifier"/>).</summary>
     public const string ReturnNothing = "return-nothing";
 
     /// <summary>A rejection moved the request back to In review. A run is rejected at most once (the rejection ends it), so the run id is the cycle.</summary>
@@ -50,7 +51,7 @@ public sealed record IntakeStageChange(Guid RequestId, Guid RunId, int Stage, st
 /// <summary>What <see cref="IntakeStatusNotifier.OnStageChangedAsync"/> did.</summary>
 public enum IntakeStatusEmailOutcome
 {
-    /// <summary>Nothing to send: the kill switch is off, the request has not opted in, or the stage has no email.</summary>
+    /// <summary>Nothing to send: the kill switch is off, the request has not opted in (and the email needs it), or the stage has no email.</summary>
     NotSent = 0,
 
     /// <summary>One email was handed to the shared-mailbox send.</summary>
@@ -64,13 +65,22 @@ public enum IntakeStatusEmailOutcome
     /// attention. After the marker was claimed the email is never sent again for the same transition.
     /// </summary>
     Failed = 3,
+
+    /// <summary>
+    /// The email could not be sent because of a fault before the send: this try sent nothing, and another try may send it. Given only at those
+    /// places, never derived from the failure's code (<see cref="IntakeStatusNotifier.Codes.Unavailable"/> also stands for a missing mailbox).
+    /// </summary>
+    FailedBeforeSend = 4,
 }
 
 /// <summary>
 /// The requester's status email (spaarke-intake-pipeline-r1 task 020, FR-12): ONE email per stage transition, from the shared legal
-/// mailbox, app-only, threaded, and only when the request's "send email updates" is on and the kill switch is on.
+/// mailbox, app-only, threaded, and only when the kill switch is on and the request's "send email updates" is on (with the one exception below).
 /// </summary>
 /// <remarks>
+/// <para><b>The one email without the opt-in (owner 2026-12-31).</b> A Front Door or email request whose run had nothing to return
+/// (<see cref="IntakeStatusCycles.ReturnNothing"/>) is always answered: no other message tells that requester their report was processed.
+/// The kill switch, the recipient, the marker and the fixed text apply to it as to every other.</para>
 /// <para><b>Who calls it.</b> Only <see cref="IntakeRunStore"/>, from ONE private helper after each successful request-stage write (the
 /// store is the single owner of the stage, ADR-002). It is never called inside a transaction. A source-scan test pins this.</para>
 /// <para><b>Marker before send (ADR-004).</b> The marker <c>intake-status:{runId}:{stage}:{cycleKey}</c> is claimed atomically BEFORE the
@@ -106,7 +116,7 @@ public class IntakeStatusNotifier
     public static class Codes
     {
         public const string NoRecipient = "intake.status_email_no_recipient";
-        public const string Unavailable = "intake.status_email_unavailable";
+        public const string Unavailable = IntakeRunCodes.StatusEmailUnavailable;
         public const string SendFailed = "intake.status_email_send_failed";
     }
 
@@ -154,7 +164,8 @@ public class IntakeStatusNotifier
 
     /// <summary>
     /// Tells the requester about one stage change that was just written. Never throws (except for the caller's own cancellation): a
-    /// failure is the <see cref="IntakeStatusEmailOutcome.Failed"/> outcome with a code in <paramref name="failureCode"/>.
+    /// failure is the <see cref="IntakeStatusEmailOutcome.Failed"/> or <see cref="IntakeStatusEmailOutcome.FailedBeforeSend"/> outcome with a
+    /// code. Every call reads the switch, the opt-in and the recipient anew.
     /// </summary>
     public virtual async Task<(IntakeStatusEmailOutcome Outcome, string? FailureCode)> OnStageChangedAsync(IntakeStageChange change, CancellationToken ct)
     {
@@ -177,10 +188,10 @@ public class IntakeStatusNotifier
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Fail(change, Codes.Unavailable, "the request could not be read", ex);
+            return FailBeforeSend(change, "the request could not be read", ex);
         }
 
-        if (request.GetAttributeValue<bool?>(RequestSendEmailUpdates) != true)
+        if (!MayEmail(request, change))
         {
             return (IntakeStatusEmailOutcome.NotSent, null);
         }
@@ -211,7 +222,7 @@ public class IntakeStatusNotifier
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Fail(change, Codes.Unavailable, "the recipient or thread could not be read", ex);
+            return FailBeforeSend(change, "the recipient or thread could not be read", ex);
         }
 
         if (recipient is null)
@@ -239,7 +250,7 @@ public class IntakeStatusNotifier
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Fail(change, Codes.Unavailable, "the marker could not be claimed; nothing was sent", ex);
+            return FailBeforeSend(change, "the marker could not be claimed; nothing was sent", ex);
         }
 
         var reference = IntakeRequesterThread.Reference(request.GetAttributeValue<string>(RequestNumber), change.RequestId);
@@ -266,11 +277,11 @@ public class IntakeStatusNotifier
             }
             catch (SdapProblemException problem) when (parent is not null && EmailReturn.SendProvablyDidNotGoOut(problem))
             {
-                // The failed reply can take half a minute, so the opt-in and the address are read again: no email when updates were turned off
-                // meanwhile, and none to an address that is no longer the one read before.
+                // The failed reply can take half a minute, so the opt-in and the address are read again: no email that needs the opt-in when
+                // updates were turned off meanwhile, and none to an address that is no longer the one read before.
                 var now = await _entities.RetrieveAsync(
-                    IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, RequestRequestedBy], ct).ConfigureAwait(false);
-                if (now.GetAttributeValue<bool?>(RequestSendEmailUpdates) != true)
+                    IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, IntakeRunStore.RequestChannel, RequestRequestedBy], ct).ConfigureAwait(false);
+                if (!MayEmail(now, change))
                 {
                     return (IntakeStatusEmailOutcome.NotSent, null);
                 }
@@ -304,6 +315,12 @@ public class IntakeStatusNotifier
         return (IntakeStatusEmailOutcome.Sent, null);
     }
 
+    /// <summary>Whether this change is emailed: the requester opted in, or it is the answer a Front Door or email requester always gets.</summary>
+    private static bool MayEmail(Entity request, IntakeStageChange change) =>
+        request.GetAttributeValue<bool?>(RequestSendEmailUpdates) == true
+        || (change is { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnNothing }
+            && request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value is IntakeChannels.FrontDoor or IntakeChannels.Email);
+
     /// <summary>
     /// Claims the marker of a transition WITHOUT sending: used when a write left the request's stage unchanged (a new run's Receive writing
     /// In review over the In review a rejection already told the requester about). The requester was told once for that stage already, so
@@ -327,6 +344,9 @@ public class IntakeStatusNotifier
 
     /// <summary>The marker of one transition:<c>intake-status:{runId}:{stage}:{cycleKey}</c> (task 020).</summary>
     internal static string MarkerKey(IntakeStageChange change) => $"intake-status:{change.RunId:N}:{change.Stage}:{change.CycleKey}";
+
+    private (IntakeStatusEmailOutcome, string?) FailBeforeSend(IntakeStageChange change, string what, Exception ex) =>
+        (IntakeStatusEmailOutcome.FailedBeforeSend, Fail(change, Codes.Unavailable, what, ex).Item2);
 
     private (IntakeStatusEmailOutcome, string?) Fail(IntakeStageChange change, string code, string what, Exception? ex)
     {

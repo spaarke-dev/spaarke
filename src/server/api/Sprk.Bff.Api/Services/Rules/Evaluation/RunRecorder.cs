@@ -387,7 +387,7 @@ public partial class RunRecorder
     /// stored state shows execution began (<see cref="ExecutionBegan"/>) is <see cref="RunWriteOutcome.Superseded"/>, so a second live delivery
     /// that evaluated before the first one wrote its marker never overwrites the first one's plan and never executes. The one exception is
     /// <paramref name="resumesStoredPlan"/>: a delivery that took the run up after execution began and resumes the stored plan itself (the job's
-    /// redelivery after a crash or a failed execution, a commit of the same plan) is written only while the stored plan hash is still the one
+    /// redelivery after a crash or a failed execution) is written only while the stored plan hash is still the one
     /// it resumes. A stored state that does not read as a run (no execution can be ruled out) is Superseded: fail closed, nothing written,
     /// logged at Warning with <see cref="StateUnreadableCode"/>.
     /// </remarks>
@@ -542,6 +542,29 @@ public partial class RunRecorder
         var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
         var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         return rows.Entities.Select(row => new FoundRun(row.Id, StoredOf(row, IntegrityOf(row, app)))).ToList();
+    }
+
+    /// <summary>
+    /// The run rows at <paramref name="runIds"/>, in one query by their primary key (task 405o); an id without a row is not in the answer. Each is judged on its own stamps, and none is left
+    /// out for them: the caller asks <see cref="IsTrustedRunOf"/>. A fault, and no answer, are thrown. Reads only.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="ReadAsync"/>, one run by its id, and <see cref="FindRunsOfActionAsync"/>, the runs of an Action by their
+    /// payloads. (2) Extension: the first throws for a row that is not trusted and asks one id, the second does not find a row whose payload names another Action. (3) Cost of doing nothing:
+    /// the nine attempts of a check pass take nine reads, and one that is not trusted is not counted.
+    /// </remarks>
+    internal async Task<IReadOnlyList<FoundRun>> ReadRunsAsync(IReadOnlyCollection<Guid> runIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(runIds);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(runIds.Count, MaxRunsOfAction, nameof(runIds));
+        if (runIds.Count == 0)
+            return [];
+
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RunEntity) { ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(ReadColumns), TopCount = runIds.Count };
+        query.Criteria.AddCondition(RunIdColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.In, [.. runIds.Cast<object>()]);
+        var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The read of the runs answered no result.");
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        return [.. rows.Entities.Select(row => new FoundRun(row.Id, StoredOf(row, IntegrityOf(row, app))))];
     }
 
     /// <summary>

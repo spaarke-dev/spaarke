@@ -37,17 +37,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         holder[IpRenewalDecisionWriter.ScopeColumn] = scope is { } s ? new OptionSetValue((int)s) : null;
     }
 
-    private Entity FamilyRow()
-    {
-        if (!_families.TryGetValue(Family, out var family))
-        {
-            family = new Entity("sprk_ipfamily", Family);
-            _families[Family] = family;
-            _rights[Right][IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family);
-        }
-
-        return family;
-    }
+    private Entity FamilyRow() => _families[Family];
 
     /// <summary>The standing record's id from an undecided row (the first transition); <see cref="StandingRecordNow"/> from the row as it stands.</summary>
     private Guid StandingRecordOf(string decision) => IpRenewalDecisionKey.StandingRecordIdOf(Renewal, null, null, decision);

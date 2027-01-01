@@ -1288,7 +1288,7 @@ public class SprkChatAgentFactory
 
         // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
         var fileList = string.Join(", ", usable.Select(f =>
-            $"{f.FileName}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
+            $"{ModelFileName.Of(f.FileName)}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
             + $"{(SessionFileTextCheck.UseOf(f) switch
             {
                 SessionFileUse.Refused => " (you cannot use its content; the user can open it)",
@@ -1314,7 +1314,7 @@ public class SprkChatAgentFactory
         {
             suffix +=
                 $" When the user says \"this document\"/\"the document\" or omits a file, the ACTIVE file " +
-                $"({activeFile.FileName}, fileId {activeFile.FileId}) is the default target; to summarize other " +
+                $"({ModelFileName.Of(activeFile.FileName)}, fileId {activeFile.FileId}) is the default target; to summarize other " +
                 $"files or ALL files, pass their fileIds explicitly.";
         }
 
@@ -1656,7 +1656,7 @@ public class SprkChatAgentFactory
                 // by id downstream (ADR-015 Path A, honest). This is the id-not-content
                 // boundary the project rests on — the trim is proven by a governance test.
                 var label = ResolveTabLabel(tab, state);
-                var block = $"- Tab {i + 1}{activeMarker}: widgetType={tab.WidgetType} label=\"{label}\"\n";
+                var block = $"- Tab {i + 1}{activeMarker}: widgetType={ModelFileName.Of(tab.WidgetType)} label=\"{label}\"\n";
 
                 if (sb.Length + block.Length > WorkspaceStateBlockMaxCharsRich)
                 {
@@ -1686,9 +1686,12 @@ public class SprkChatAgentFactory
             }
             sb.Append("\n### Active Item\n");
             sb.Append("The item the user is currently acting on. Identity handle only — fetch its content by id via the appropriate tool (ADR-015: no content is carried here).\n");
-            sb.Append($"- id: {activeItem.Id}\n");
-            sb.Append($"- type: {activeItem.Type}\n");
-            sb.Append($"- label: \"{activeItem.Label}\"\n");
+            sb.Append($"- id: {ActiveItemIdOf(activeItem.Id)}\n");
+            if (ActiveItemTypes.TryGetValue(activeItem.Type, out var activeItemType))
+            {
+                sb.Append($"- type: {activeItemType}\n");
+            }
+            sb.Append($"- label: \"{ModelFileName.Of(activeItem.Label)}\"\n");
         }
 
         return sb.ToString();
@@ -1711,7 +1714,7 @@ public class SprkChatAgentFactory
     private static string ResolveTabLabel(WorkspaceTab tab, WorkspaceTabVisibleState? state)
     {
         if (!string.IsNullOrWhiteSpace(tab.DisplayName))
-            return tab.DisplayName!.Trim();
+            return ModelFileName.Of(tab.DisplayName);
 
         var derived = state switch
         {
@@ -1721,8 +1724,15 @@ public class SprkChatAgentFactory
             _ => null,
         };
 
-        return !string.IsNullOrWhiteSpace(derived) ? derived! : tab.WidgetType;
+        return ModelFileName.Of(!string.IsNullOrWhiteSpace(derived) ? derived : tab.WidgetType);
     }
+
+    /// <summary>The kinds of active item that the pages send.</summary>
+    private static readonly HashSet<string> ActiveItemTypes = new(StringComparer.OrdinalIgnoreCase) { "compose", "document", "email" };
+
+    /// <summary>A GUID in the form it came in (with or without hyphens); any other id as one short line.</summary>
+    private static string ActiveItemIdOf(string id) =>
+        Guid.TryParse(id, out var guid) ? guid.ToString(id.Trim().Length == 32 ? "N" : "D") : ModelFileName.Of(id);
 
     /// <summary>
     /// R6 Task 074 (Pillar 9 / FR-57) — server-side derivation of the agent-visible state
@@ -2042,7 +2052,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.DocumentViewer d:
-                sb.Append($"  filename: {d.Filename}\n");
+                sb.Append($"  filename: {ModelFileName.Of(d.Filename)}\n");
                 sb.Append($"  mimeType: {d.MimeType}\n");
                 sb.Append($"  sizeBytes: {d.SizeBytes}\n");
                 sb.Append($"  hasSelection: {(d.HasSelection ? "true" : "false")}\n");
@@ -2052,7 +2062,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.Dashboard db:
-                sb.Append($"  dashboardName: {db.DashboardName}\n");
+                sb.Append($"  dashboardName: {ModelFileName.IfNamed(db.DashboardName)}\n");
                 if (!string.IsNullOrWhiteSpace(db.LastViewedSection))
                     sb.Append($"  lastViewedSection: {db.LastViewedSection}\n");
                 break;
@@ -2069,8 +2079,8 @@ public class SprkChatAgentFactory
             case WorkspaceTabVisibleState.Email em:
                 // subject/from/date/threadId are identity/metadata fields — always emitted
                 // (background tabs included), mirroring DocumentViewer's filename/mimeType.
-                sb.Append($"  subject: {em.Subject}\n");
-                sb.Append($"  from: {em.From}\n");
+                sb.Append($"  subject: {ModelFileName.IfNamed(em.Subject)}\n");
+                sb.Append($"  from: {ModelFileName.IfNamed(em.From)}\n");
                 sb.Append($"  date: {em.Date}\n");
                 if (!string.IsNullOrWhiteSpace(em.ThreadId))
                     sb.Append($"  threadId: {em.ThreadId}\n");

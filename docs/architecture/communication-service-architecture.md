@@ -215,6 +215,7 @@ Do not add a sixth client-side send implementation; if a new mount emerges, add 
 | Code | HTTP | Scenario |
 |------|------|----------|
 | `INVALID_SENDER` | 400 | Sender not in approved list |
+| `MAILBOX_SEND_DISABLED` | 400 | The shared mailbox's account says Send Enabled = No; refused before anything is sent or written |
 | `DAILY_SEND_LIMIT_REACHED` | 429 | `SendsToday >= DailySendLimit` |
 | `ATTACHMENT_LIMIT_EXCEEDED` | 400 | >150 attachments or >35MB total |
 | `GRAPH_SEND_FAILED` | 502/500 | Graph sendMail API error |

@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Memory;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Memory;
@@ -159,6 +160,7 @@ public static class PinnedMemoryEndpoints
 
     internal const string TextRefusedCode = "memory.text-not-saved";
     internal const string TextNotCheckedCode = "memory.text-not-saved-now";
+    internal const string TextTooLongToCheckCode = "memory.text-too-long-to-check";
     internal const string ConversationEmptyCode = "memory.conversation-empty";
     internal const string ConversationNotStoredYetCode = "memory.conversation-not-stored-yet";
     internal const string ConversationEmptyDetail = "No messages of this conversation are stored that can be saved, so nothing was saved.";
@@ -867,19 +869,23 @@ public static class PinnedMemoryEndpoints
     /// The check of a pin's title and text before it is stored: <see langword="null"/> to store it, else the answer to return.
     /// Every create and update goes through it, after the access answers.
     /// </summary>
-    private static async Task<IResult?> RefuseTextAsync(
+    internal static async Task<IResult?> RefuseTextAsync(
         SavedTextCheck textCheck, string title, string content, HttpContext httpContext, ILogger logger, CancellationToken ct)
     {
         var use = await textCheck.CheckAsync(title, content, ct);
-        if (use == SavedTextUse.Allowed)
+        if (use == SentTextUse.Allowed)
         {
             return null;
         }
 
         logger.LogInformation("[PINNED-MEMORY] text not stored outcome={Outcome}. CorrelationId={CorrelationId}", use, httpContext.TraceIdentifier);
-        return use == SavedTextUse.Refused
-            ? NotSaved(httpContext, StatusCodes.Status422UnprocessableEntity, TextRefusedCode, SavedTextCheck.RefusedDetail)
-            : NotSaved(httpContext, StatusCodes.Status503ServiceUnavailable, TextNotCheckedCode, SavedTextCheck.NoAnswerDetail);
+        var (status, code) = use switch
+        {
+            SentTextUse.Refused => (StatusCodes.Status422UnprocessableEntity, TextRefusedCode),
+            SentTextUse.NotInFull => (StatusCodes.Status422UnprocessableEntity, TextTooLongToCheckCode),
+            _ => (StatusCodes.Status503ServiceUnavailable, TextNotCheckedCode),
+        };
+        return NotSaved(httpContext, status, code, SavedTextCheck.DetailOf(use));
     }
 
     private static IResult NotSaved(HttpContext httpContext, int status, string code, string detail) =>
@@ -944,15 +950,8 @@ public static class PinnedMemoryEndpoints
 
     internal static PinDto ToDto(PinnedContextItem pin)
     {
-        // The wire id is the {pinId} portion of the Cosmos document id, NOT the full doc id.
-        // Recovered via prefix stripping; mirrors ManagePinnedContextHandler.ExtractPinIdFromDocumentId.
-        var prefix = $"{PinnedContextRepository.IdPrefix}_{pin.TenantId}_";
-        var wireId = pin.Id.StartsWith(prefix, StringComparison.Ordinal)
-            ? pin.Id.Substring(prefix.Length)
-            : pin.Id;
-
         return new PinDto(
-            PinId: wireId,
+            PinId: PinIdOf(pin),
             PinType: PinTypeToWire(pin.PinType),
             Title: pin.Title,
             Content: pin.Content,
@@ -960,6 +959,16 @@ public static class PinnedMemoryEndpoints
             CreatedAt: pin.CreatedAt,
             UpdatedAt: pin.UpdatedAt,
             CreatedBy: pin.CreatedBy);
+    }
+
+    /// <summary>
+    /// The {pinId} portion of the Cosmos document id, which the routes and the repository take. Recovered via prefix stripping;
+    /// mirrors ManagePinnedContextHandler.ExtractPinIdFromDocumentId.
+    /// </summary>
+    internal static string PinIdOf(PinnedContextItem pin)
+    {
+        var prefix = $"{PinnedContextRepository.IdPrefix}_{pin.TenantId}_";
+        return pin.Id.StartsWith(prefix, StringComparison.Ordinal) ? pin.Id[prefix.Length..] : pin.Id;
     }
 }
 

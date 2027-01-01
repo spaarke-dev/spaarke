@@ -418,6 +418,9 @@ internal static class RecordFamilyEdges
         // Task 023 criterion 4: a Decision Record about a right (a non-routine close) is filed under the right and carries the family
         // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1; source sync task 046). Never the Signal (uac-r2, 2026-12-09).
         rows.AddRange(Secure("sprk_decisionrecord", ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
+        // spaarke-data-onboarding-r1 task 046: a Don't Monitor decision about a budget or a budget revision is filed under it. Never the Signal.
+        rows.AddRange(Secure("sprk_decisionrecord",
+            ("sprk_regardingbudget", Budget), ("sprk_regardingbudgetrevision", "sprk_budgetrevision")));
 
         // --- a service request's own family: ExternalDataService.ServiceRequestRelations at de38296499 (the document's
         // link is above, from DocumentLinkFields) ---

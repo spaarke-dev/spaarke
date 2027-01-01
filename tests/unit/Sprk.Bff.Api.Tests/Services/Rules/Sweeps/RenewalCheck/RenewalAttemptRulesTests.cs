@@ -1,8 +1,12 @@
+using System.Reflection;
 using FluentAssertions;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Xunit;
 
@@ -15,21 +19,82 @@ public class RenewalAttemptRulesTests
     private static readonly Guid Right = Guid.Parse("405a0000-0000-4000-8000-000000000002");
     private static readonly RenewalCheckPassKey Key = RenewalCheckPassKey.Of(8, 1, "0123456789abcdef0123456789abcdef", 1)!;
 
+    /// <summary>Every code of a refusal that passes. Closed.</summary>
+    private static readonly string[] Passing =
+    [
+        IpRenewalPeriodRules.BusyCode,
+        IpRenewalPeriodRules.LeaseLostCode,
+        IpRenewalPeriodRules.ChangedCode,
+        IpRenewalPeriodRules.StandingPendingCode,
+        IpRenewalPeriodRules.UnavailableCode,
+        IpRenewalPeriodRules.FamilyUnknownCode,
+        IpRenewalPeriodRules.ReinstatementUnavailableCode,
+        ExecutorCodes.RenewalLeaseUnavailable,
+        ExecutorCodes.RenewalInputsUnavailable,
+        ExecutorCodes.PeriodTasksUnread,
+        ExecutorCodes.TaskChoiceUnavailable,
+        ExecutorCodes.ClaimFault,
+        EvaluateActionJobHandler.FamilyUnreadableCode,
+        PlanExecutor.OfficeZoneCalendarsUnavailableCode,
+        RaiseRenewalHandler.Codes.RowUnavailable,
+        RaiseRenewalHandler.Codes.MistakeUnavailable,
+
+        // What the evaluation job ends a run with after a fault that it tries again itself.
+        EvaluateActionJobHandler.RunFaultCode,
+        EvaluateActionJobHandler.FactsFaultCode,
+        EvaluateActionJobHandler.SettingsUnavailableCode,
+        EvaluateActionJobHandler.SubjectStateUnavailableCode,
+        EvaluateActionJobHandler.BaseDateUnavailableCode,
+        EvaluateActionJobHandler.CandidateUnavailableCode,
+        EvaluateActionJobHandler.ReleaseNoneCode,
+        EvaluateActionJobHandler.ReleasePendingCode,
+        EvaluateActionJobHandler.ReleaseUnavailableCode,
+        ReleaseImportErrors.UnknownMarker,
+        TaskMissedRegardingCodes.Unavailable,
+        CompletionRegardingCodes.Unavailable,
+        EngineOpenBlockCodes.Unavailable,
+        EvaluateActionJobHandler.ExecutorFaultCode,
+        EvaluateActionJobHandler.ExecutorFailedCode,
+        EngineEventCreator.EventTypeReadFailedCode,
+    ];
+
+    /// <summary>Every code the evaluation job ends a run with and does not try again.</summary>
+    private static readonly string[] Final =
+    [
+        EvaluateActionJobHandler.CandidateMismatchCode,
+        EvaluateActionJobHandler.ActionIncompleteCode,
+        EvaluateActionJobHandler.BaseDateMismatchCode,
+        EvaluateActionJobHandler.FactsNotConfiguredCode,
+        EvaluateActionJobHandler.FactsContractVersionCode,
+        EvaluateActionJobHandler.EngineFaultCode,
+        EvaluateActionJobHandler.PlanLostCode,
+        EvaluateActionJobHandler.PlanTooLargeCode,
+        .. CodesOf(typeof(TaskMissedRegardingCodes)).Except([TaskMissedRegardingCodes.Unavailable]),
+        .. CodesOf(typeof(CompletionRegardingCodes)).Except([CompletionRegardingCodes.Unavailable]),
+        .. CodesOf(typeof(EngineOpenBlockCodes)).Except([EngineOpenBlockCodes.Unavailable]),
+    ];
+
+    private static IEnumerable<string> CodesOf(Type codes) =>
+        codes.GetFields(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public).Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!);
+
+    public static IEnumerable<object[]> PassingCodes => Passing.Select(c => new object[] { c });
+
+    public static IEnumerable<object[]> FinalCodes => Final.Select(c => new object[] { c });
+
+    [Fact(DisplayName = "405o: the refusals that are attempted again on a later day are these and no other")]
+    public void ThePassingRefusals() =>
+        RenewalAttemptRules.ByCode.Where(c => c.Value == RenewalNextAttempt.OnceADay).Select(c => c.Key).Should().BeEquivalentTo(Passing);
+
+    [Theory(DisplayName = "405o: a run that ended with a code its job does not try again is for a person")]
+    [MemberData(nameof(FinalCodes))]
+    public void AFinalFailure(string code)
+    {
+        RenewalAttemptRules.NextOf(code).Should().Be(RenewalNextAttempt.ByAPerson);
+        RenewalAttemptRules.MayRepeat(code, 1).Should().BeFalse();
+    }
+
     [Theory(DisplayName = "405o: a passing refusal is attempted again on a later day, three real attempts at most, and is shown from its first repeat")]
-    [InlineData(IpRenewalPeriodRules.BusyCode)]
-    [InlineData(IpRenewalPeriodRules.LeaseLostCode)]
-    [InlineData(IpRenewalPeriodRules.ChangedCode)]
-    [InlineData(IpRenewalPeriodRules.StandingPendingCode)]
-    [InlineData(IpRenewalPeriodRules.UnavailableCode)]
-    [InlineData(IpRenewalPeriodRules.ReinstatementUnavailableCode)]
-    [InlineData(ExecutorCodes.RenewalLeaseUnavailable)]
-    [InlineData(ExecutorCodes.RenewalInputsUnavailable)]
-    [InlineData(ExecutorCodes.PeriodTasksUnread)]
-    [InlineData(ExecutorCodes.ClaimFault)]
-    [InlineData(EvaluateActionJobHandler.FamilyUnreadableCode)]
-    [InlineData(PlanExecutor.OfficeZoneCalendarsUnavailableCode)]
-    [InlineData(RaiseRenewalHandler.Codes.RowUnavailable)]
-    [InlineData(RaiseRenewalHandler.Codes.MistakeUnavailable)]
+    [MemberData(nameof(PassingCodes))]
     public void APassingRefusal(string code)
     {
         RenewalAttemptRules.NextOf(code).Should().Be(RenewalNextAttempt.OnceADay);
@@ -59,6 +124,9 @@ public class RenewalAttemptRulesTests
     [InlineData(IpRenewalPeriodRules.DesignItemUnsupportedCode, true)]
     [InlineData(ExecutorCodes.ClaimHolderUnverified, true)]
     [InlineData(ExecutorCodes.HandlerFault, false)]
+    [InlineData(ExecutorCodes.CompensationFault, false)]
+    [InlineData(ExecutorCodes.UnknownKind, false)]
+    [InlineData(ExecutorCodes.AlternativeMissing, false)]
     [InlineData(ExecutorCodes.PeriodDecisionMomentMissing, false)]
     [InlineData(IpRenewalPeriodRules.ClosedPeriodReplannedCode, false)]
     [InlineData("ip_renewal.a_code_of_a_later_version", false)]

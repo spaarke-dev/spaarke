@@ -3,7 +3,7 @@
 > **Project**: spaarke-data-onboarding-r1, task 011 (FR-02, FR-03, FR-09, FR-22, NFR-09)
 > **Last Updated**: 2026-12-27
 > **Status**: Current. Applied on DEV (spaarkedev1) on 2026-12-08 with the owner's OK. `-VerifyOnly` passes and a second run changes nothing. The table, its columns and relationships ship in SpaarkeMaster from the DEV export: they first appear in the first release after 1.3.8.0. Customer environments import the solution, then run the script with `-VerifyOnly`.
-> **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, `-DryRun`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section). [`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSecurity.ps1) (tasks 049 and 035) creates `sprk_loadedby` and the three fallback team columns and secures them with the status and approval columns, per environment and on the owner's OK; see [Field security](#field-security).
+> **Script**: [`scripts/dataverse/Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1) (idempotent, a dry run unless `-Apply`, DEV only; `-IncludeStoredFile` adds the `sprk_storedfile` section). [`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSecurity.ps1) (tasks 049 and 035) creates `sprk_loadedby` and the three fallback team columns and secures them with the status and approval columns, per environment and on the owner's OK; see [Field security](#field-security).
 > **Spec**: `projects/spaarke-data-onboarding-r1/spec.md`. Design: `design.md`.
 
 ## Purpose
@@ -89,6 +89,8 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 
 **Order in every environment, DEV included:** first the BFF whose stage-start route voids an approval (task 042), then the job that refuses to extract a batch with an approval (task 031), then `Setup-OnboardingBatchSecurity.ps1 -Apply`, then the BFF build and the job build that read the fallback team columns (task 035). Where the script ran before it knew these three columns, run `-Apply` again before those builds: a BFF or a job that reads them does not work without them (deployment guide, section 7.6).
 
+**Signal evaluation reads this table** (task 041). A row of a batch counts once the batch is Released or Rolled back and names the person for it. Before each run and before its first write, evaluation proves Read through a field security profile on `sprk_releasedby` and `sprk_rolledbackby`, which must be field-secured, and on `sprk_batchstatus` while that column is field-secured; otherwise it refuses, writes nothing and raises its alert. `Setup-OnboardingBatchSecurity.ps1 -Apply` secures the status before it grants the profiles, so run it when no nightly evaluation is due; the next run recovers by itself. The order for that BFF build, in every environment, is in the deployment guide, section 7.6: flag columns, profiles, memberships and the option value 100000005, then `-Verify` exit 0, then the BFF, then the worklist configuration row again.
+
 There is no four-eyes column: four-eyes is per-environment server config.
 
 Whole-number columns have no schema default (Dataverse allows none): the BFF reads null as "not set", never as 0.
@@ -130,9 +132,9 @@ Every text and multiline column on this table holds **ids, codes, hashes, counts
 
 ## Verification (after the live run)
 
-1. Run the script live, then run it again: the second run must report "Nothing to create or change" and exit 0.
+1. Run the script with `-Apply`, then run it again: the second run must report "Nothing to create or change" and exit 0.
 2. The script's own verify step reads back every column type, both choice value sets, the 0 to 7 job type options plus 8, `RemoveLink` on each new lookup, auditing, the entity set name, and (with `-IncludeStoredFile`) the five purpose values and `IsSecured` on `sprk_storedfile.sprk_importbatch`.
-3. Dry run against DEV (no write call): `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile`.
+3. Dry run against DEV (no write call): `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile`.
 4. **After the SpaarkeMaster export merges (D-242)**, a customer stamp imports the solution and runs `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -DataverseUrl https://<env>.crm.dynamics.com -IncludeStoredFile -IncludeDecisionRecordLookup`: read calls only, exit 0 when every item exists as planned, exit 1 with every missing item listed, exit 2 for a conflicting one. It also checks that the five person lookups are secured with their profile rows, and (with `-MigrationClientId`) the migration identity against the rule in [Field security](#field-security). The create path is for DEV only.
 
 ## Related

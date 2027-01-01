@@ -102,20 +102,21 @@ BeforeAll {
     }
 
     $script:T = 'sprk_renewalcheck'
-    $script:Ids = @('rightid', 'designitemid', 'taskid', 'findingtaskid', 'ackby', 'replacedcreator', 'replacedmodifier', 'rightposition', 'taskposition',
-        'actionposition', 'oldestuncheckedright')
+    $script:Ids = @('rightid', 'designitemid', 'taskid', 'findingtaskid', 'findingassignee', 'findingasked', 'ackby', 'replacedcreator', 'replacedmodifier', 'rightposition', 'taskposition',
+        'actionposition', 'oldestuncheckedright', 'startrunid', 'lastrunid')
     $script:Codes = [ordered]@{
-        slot = 100; findingcode = 64; member = 32; checkstate = 64; reasoncode = 100; fingerprint = 32; cancelfingerprint = 32; replacedversion = 32
-        replacedstate = 64; replacedfinding = 64; release = 100; officecode = 20
+        slot = 100; findingcode = 64; member = 32; checkstate = 64; reasoncode = 100; fingerprint = 32; replacedversion = 32
+        replacedstate = 64; replacedfinding = 64; release = 100; officecode = 20; attemptsof = 100; startkind = 16; startcode = 100
     }
-    $script:Wholes = @('period', 'throughperiod', 'storedthroughperiod', 'expectedthroughperiod', 'passesseen', 'fingerprintplanner', 'cancelfingerprintplanner',
-        'attempts', 'findinggeneration', 'noticesdue', 'noticessent', 'ackperiod', 'countplanned', 'countequal', 'counttostart', 'counttoshow',
+    $script:Wholes = @('period', 'throughperiod', 'storedthroughperiod', 'expectedthroughperiod', 'passesseen', 'fingerprintplanner',
+        'attempts', 'findinggeneration', 'ackperiod', 'countplanned', 'countequal', 'counttostart', 'counttoshow',
         'countcouldnotplan', 'countcouldnotcheck', 'countnorule', 'countignored', 'countreplaced', 'countnative', 'countacknowledged', 'countsealmismatch',
-        'countbeforeseal', 'countnoseal', 'countsealduesoon', 'countsealnoperiod')
-    $script:DateOnlys = @('duedate', 'storeddate', 'ackgracedate', 'sealearliestdue')
-    $script:DateTimes = @('firstseenon', 'lastattempton', 'ackon', 'passstartedon', 'passendedon', 'rightwalkdoneon', 'taskwalkdoneon', 'actionwalkdoneon')
+        'countbeforeseal', 'countnoseal', 'countsealduesoon', 'countsealnoperiod', 'countfindingmade', 'countfindingreopened', 'countfindingclosed', 'countfindingnotown', 'countfindingnoowner',
+        'countfindingnotdone', 'countlinesquiet', 'countassigneenone', 'countassigneerefused', 'countassigneenotanswered', 'countfindingunassigned')
+    $script:DateOnlys = @('duedate', 'storeddate', 'ackgracedate', 'quietuntil', 'sealearliestdue')
+    $script:DateTimes = @('firstseenon', 'lastattempton', 'ackon', 'passstartedon', 'passendedon', 'firsttryon', 'rightwalkdoneon', 'taskwalkdoneon', 'actionwalkdoneon')
     $script:Choices = [ordered]@{
-        kind      = 'Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert'
+        kind      = 'Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert', 'Finding Task', 'Finding line'
         sealcheck = 'Not checked', 'Checked'
         sealalert = 'Not raised', 'Raised'
         mode      = 'Off', 'Report only', 'Raise'

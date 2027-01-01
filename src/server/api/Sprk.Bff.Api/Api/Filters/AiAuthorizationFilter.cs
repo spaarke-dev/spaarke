@@ -51,12 +51,14 @@ public static class AiAuthorizationFilterExtensions
 /// <remarks>
 /// <para>Follows ADR-008: Use endpoint filters for resource-level authorization.
 /// Uses IAiAuthorizationService for FullUAC authorization via RetrievePrincipalAccess.</para>
-/// <para><b>The chat-context evaluation</b> (unified-access-control-r2 task 164; owner rounds 9 and 16): on the four
+/// <para><b>The chat-context evaluation</b> (unified-access-control-r2 task 164; owner rounds 9 and 16): on the six
 /// routes that bind a chat request DTO — <c>POST /api/ai/chat/sessions</c> (<see cref="ChatCreateSessionRequest"/>),
 /// <c>PATCH /api/ai/chat/sessions/{sessionId}/context</c> (<see cref="ChatSwitchContextRequest"/>),
-/// <c>POST /api/ai/chat/sessions/{sessionId}/messages</c> (<see cref="ChatSendMessageRequest"/>) and
-/// <c>POST /api/ai/chat/sessions/{sessionId}/dispatch</c> (<see cref="DispatchSessionRequest"/>) — every record the session is, or is about to be,
-/// pointed at is authorized AS THE CALLER before the handler runs, because the turn reads it app-only afterwards (the
+/// <c>POST /api/ai/chat/sessions/{sessionId}/messages</c> (<see cref="ChatSendMessageRequest"/>),
+/// <c>POST /api/ai/chat/sessions/{sessionId}/dispatch</c> (<see cref="DispatchSessionRequest"/>),
+/// <c>POST /api/ai/chat/sessions/{sessionId}/summarize</c> (<see cref="SummarizeSessionRequest"/>) and
+/// <c>POST /api/ai/chat/sessions/{sessionId}/gates/{gateId}/resolve</c> (<see cref="GateResolveRequest"/>) — every record the
+/// session is, or is about to be, pointed at is authorized AS THE CALLER before the handler runs, because the turn reads it app-only afterwards (the
 /// document summary, the playbook definition, record memory and pinned context). The ids come from the BODY (create,
 /// PATCH, the per-turn document) and from the STORED session (every turn re-authorizes what the session carries, so a
 /// pre-fix session and a revoked caller are both refused).</para>
@@ -101,6 +103,8 @@ public class AiAuthorizationFilter : IEndpointFilter
         typeof(ChatSwitchContextRequest),
         typeof(ChatSendMessageRequest),
         typeof(DispatchSessionRequest),
+        typeof(SummarizeSessionRequest),
+        typeof(GateResolveRequest),
     ];
 
     public AiAuthorizationFilter(IAiAuthorizationService authorizationService, ILogger<AiAuthorizationFilter>? logger = null)
@@ -412,7 +416,8 @@ public class AiAuthorizationFilter : IEndpointFilter
 
                     break;
 
-                case DispatchSessionRequest:
+                case DispatchSessionRequest or SummarizeSessionRequest or GateResolveRequest:
+                case null when dtoType == typeof(SummarizeSessionRequest): // the body of this route is optional
                     storedSession = await ReadRouteSessionAsync(httpContext);
                     if (storedSession is null)
                     {
@@ -420,7 +425,7 @@ public class AiAuthorizationFilter : IEndpointFilter
                     }
 
                     // The dispatch path reads the host record's memory and pinned context; the playbook is the Binding's.
-                    AddStoredContext(storedSession, checks, includeDocument: true, includePlaybook: false);
+                    AddDispatchContext(storedSession, checks);
                     rejection = null;
                     break;
 
@@ -437,6 +442,10 @@ public class AiAuthorizationFilter : IEndpointFilter
                             ["errorCode"] = DispatchSessionEndpoint.ErrorCodeBindingRequired,
                             ["correlationId"] = httpContext.TraceIdentifier,
                         });
+
+                case null when dtoType == typeof(GateResolveRequest):
+                    return Results.Problem(
+                        statusCode: StatusCodes.Status400BadRequest, title: "Bad Request", detail: "A request body is required.");
 
                 default:
                     // A chat route whose body this filter cannot read: never a pass-through (ADR-003).
@@ -592,6 +601,42 @@ public class AiAuthorizationFilter : IEndpointFilter
 
         return null;
     }
+
+    /// <summary>The stored context that a dispatch into <paramref name="session"/> is asked for: all of it but the playbook.</summary>
+    private static void AddDispatchContext(ChatSession session, ChatContextChecks checks) =>
+        AddStoredContext(session, checks, includeDocument: true, includePlaybook: false);
+
+    /// <summary>
+    /// The question that the dispatch route asks about a session, for a dispatch into a session that the route does not name (the
+    /// document session of a conversation). Asked as the caller of <paramref name="httpContext"/>; without one there is no answer.
+    /// </summary>
+    internal static async Task<FinanceCheckVerdict> DecideDispatchContextAsync(HttpContext? httpContext, ChatSession session)
+    {
+        var checks = new ChatContextChecks();
+        AddDispatchContext(session, checks);
+        if (checks.DropStoredHostOf is not null)
+        {
+            return FinanceCheckVerdict.Denied;
+        }
+
+        if (!checks.Undecidable && checks.Documents.Count == 0 && checks.Records.Count == 0 && checks.SpeItems.Count == 0 && checks.Analyses.Count == 0)
+        {
+            return FinanceCheckVerdict.Allowed;
+        }
+
+        if (httpContext is null)
+        {
+            return FinanceCheckVerdict.Faulted;
+        }
+
+        return await ForCaller(httpContext).AreChatContextChecksAllowedAsync(
+            httpContext, checks, CallerResolution.ResolveObjectId(httpContext.User) ?? string.Empty);
+    }
+
+    /// <summary>The filter's decisions for a caller outside its pipeline.</summary>
+    internal static AiAuthorizationFilter ForCaller(HttpContext httpContext) => new(
+        httpContext.RequestServices.GetRequiredService<IAiAuthorizationService>(),
+        httpContext.RequestServices.GetService<ILogger<AiAuthorizationFilter>>());
 
     /// <summary>
     /// The STORED session context a turn will use: the document (a GUID → document Read; an SPE drive-item id → the

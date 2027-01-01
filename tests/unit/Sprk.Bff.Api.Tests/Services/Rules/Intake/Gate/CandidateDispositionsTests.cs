@@ -22,7 +22,7 @@ public sealed class CandidateDispositionsTests
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero));
 
     private CandidateDispositions Dispositions() =>
-        new(_store, _access, _recorder, _time, NullLogger<CandidateDispositions>.Instance);
+        new(_store, _access, _recorder, ClosedDoor.New(), _time, NullLogger<CandidateDispositions>.Instance);
 
     private async Task<DocketCandidate> Seed(CandidateSignal? signal = null)
     {
@@ -532,7 +532,7 @@ public sealed class CandidateDispositionsTests
     {
         var candidate = await Seed();
         var log = new Sprk.Bff.Api.Tests.Services.Rules.Store.ListLogger<CandidateDispositions>();
-        var dispositions = new CandidateDispositions(_store, _access, _recorder, _time, log);
+        var dispositions = new CandidateDispositions(_store, _access, _recorder, ClosedDoor.New(), _time, log);
         Task<DispositionResult> Ask() => dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Cand.Person, "c", CancellationToken.None);
 
         AlreadyThere(false, candidate, Guid.NewGuid());
@@ -721,7 +721,7 @@ public sealed class CandidateDispositionsTests
     public async Task DefaultRecorder_IsUnavailable()
     {
         var candidate = await Seed();
-        var dispositions = new CandidateDispositions(_store, _access, new UnavailableCandidateActionRecorder(), _time, NullLogger<CandidateDispositions>.Instance);
+        var dispositions = new CandidateDispositions(_store, _access, new UnavailableCandidateActionRecorder(), ClosedDoor.New(), _time, NullLogger<CandidateDispositions>.Instance);
 
         var result = await dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Cand.Person, "c", CancellationToken.None);
 

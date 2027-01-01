@@ -53,6 +53,56 @@ internal static class IpFactAssembly
                         && IpInternationalFilingDate.OriginOf(filingTypes.GetValueOrDefault(typeId)?.Route) != IpFilingDateOrigin.Own)
             .Select(r => r.ParentId).OfType<Guid>().Where(id => !rights.ContainsKey(id)).Distinct().ToList();
 
+    /// <summary>
+    /// The right that answers whether <paramref name="subject"/> claims priority (contract 1.14.0), by its filing type's route: the right itself; on a phase route its parent, a PCT
+    /// application; for a validation and a unitary patent its parent, a European patent, and when that one is on a phase route the PCT application above it. Null when a right on the way
+    /// is not named, is of another type or is not among <paramref name="rights"/>. No other right answers in its place.
+    /// </summary>
+    /// <param name="subject">The document's right.</param>
+    /// <param name="rights">The rights that were read for this reader.</param>
+    /// <param name="filingTypes">Their filing types.</param>
+    internal static Guid? PriorityClaimRight(
+        IpFactRight subject, IReadOnlyDictionary<Guid, IpFactRight> rights, IReadOnlyDictionary<Guid, IpFactFilingType> filingTypes)
+    {
+        var origin = OriginOf(subject);
+        if (origin == IpFilingDateOrigin.Own)
+            return subject.Id;
+        var parent = ParentOf(subject, origin);
+        return origin == IpFilingDateOrigin.EuropeanPatent && parent is not null && OriginOf(parent) == IpFilingDateOrigin.PctApplication
+            ? ParentOf(parent, IpFilingDateOrigin.PctApplication)?.Id
+            : parent?.Id;
+
+        IpFactFilingType? TypeOf(IpFactRight right) => right.FilingTypeId is { } id ? filingTypes.GetValueOrDefault(id) : null;
+
+        IpFilingDateOrigin OriginOf(IpFactRight right) => IpInternationalFilingDate.OriginOf(TypeOf(right)?.Route);
+
+        IpFactRight? ParentOf(IpFactRight right, IpFilingDateOrigin of) =>
+            right.ParentId is { } id && rights.GetValueOrDefault(id) is { } above && IpInternationalFilingDate.IsOrigin(of, TypeOf(above)?.Code) ? above : null;
+    }
+
+    /// <summary>The links among <paramref name="links"/> by which <paramref name="right"/> claims priority: from that right, claimed, and of one of the two types that claim an earlier
+    /// filing date (<see cref="IpFactCodes.IsPriorityClaimLinkType"/>).</summary>
+    internal static IReadOnlyList<IpFactLink> PriorityClaimLinks(
+        Guid right, IEnumerable<IpFactLink> links, IReadOnlyDictionary<Guid, IpFactLinkType> linkTypes) =>
+        links.Where(l => l.FromRightId == right && l.Claimed && l.LinkTypeId is { } typeId
+                         && IpFactCodes.IsPriorityClaimLinkType(linkTypes.GetValueOrDefault(typeId)?.Code)).ToList();
+
+    /// <summary>
+    /// The right whose wizard run is asked for besides the subject's: the one that answers (<see cref="PriorityClaimRight"/>), when it is another right, nothing is stated on it and no
+    /// claimed priority link of it was read. Null when no run changes the answer.
+    /// </summary>
+    /// <param name="subject">The document's right.</param>
+    /// <param name="answering">The right that answers.</param>
+    /// <param name="rights">The rights that were read.</param>
+    /// <param name="links">The links of the document.</param>
+    /// <param name="linkTypes">Their types.</param>
+    /// <param name="priorityClaimLinks">The claimed priority links that were read for this answer only (<see cref="IpFactWorld.PriorityClaimLinks"/>).</param>
+    internal static IpFactRight? PriorityClaimRunRight(
+        IpFactRight subject, Guid? answering, IReadOnlyDictionary<Guid, IpFactRight> rights, IEnumerable<IpFactLink> links,
+        IReadOnlyDictionary<Guid, IpFactLinkType> linkTypes, IReadOnlyList<IpFactLink> priorityClaimLinks) =>
+        answering is { } id && id != subject.Id && rights[id] is { PriorityClaim: null } right
+        && priorityClaimLinks.Count == 0 && PriorityClaimLinks(id, links, linkTypes).Count == 0 ? right : null;
+
     /// <summary>The filing types that <paramref name="parents"/> name and that are not among <paramref name="filingTypes"/>.</summary>
     internal static IReadOnlyList<Guid> MissingFilingTypes(
         IEnumerable<IpFactRight> parents, IReadOnlyDictionary<Guid, IpFactFilingType> filingTypes) =>
@@ -74,16 +124,16 @@ internal static class IpFactAssembly
             ? IpRenewalHistory.Judge(renewals, owner, me, creators, reinstatement.SkippedThroughPeriod)
             : IpRenewalHistory.Withheld<IpFactRenewal>());
 
-    /// <summary>The wizard run that created <paramref name="subject"/>: its filing batch id. Null when that is not the id of a run.</summary>
-    internal static Guid? WizardRunIdOf(IpFactRight subject) =>
-        Guid.TryParse(subject.FilingBatchId, out var runId) && runId != Guid.Empty ? runId : null;
+    /// <summary>The wizard run that created <paramref name="right"/>: its filing batch id. Null when that is not the id of a run.</summary>
+    internal static Guid? WizardRunIdOf(IpFactRight right) =>
+        Guid.TryParse(right.FilingBatchId, out var runId) && runId != Guid.Empty ? runId : null;
 
     /// <summary>
-    /// Whether a wizard run that was found (<see cref="WizardRunIdOf"/>) still owes <paramref name="subject"/> its links: it has not completed and is a run of the
+    /// Whether a wizard run that was found (<see cref="WizardRunIdOf"/>) still owes <paramref name="right"/> its links: it has not completed and is a run of the
     /// right's family. A run of another family says nothing about this right (uac-r2 K2-5).
     /// </summary>
-    internal static bool LinksPending(IpFactRight subject, Guid? runFamilyId, bool runCompleted) =>
-        runFamilyId == subject.FamilyId && !runCompleted;
+    internal static bool LinksPending(IpFactRight right, Guid? runFamilyId, bool runCompleted) =>
+        runFamilyId == right.FamilyId && !runCompleted;
 
     /// <summary>The finished world. Every part is required: one that a reader did not read must not look like one that is empty.</summary>
     internal static IpFactWorld World(
@@ -105,7 +155,9 @@ internal static class IpFactAssembly
         bool nextRenewalUnavailable,
         IReadOnlyDictionary<Guid, IpLastingReinstatement> reinstatements,
         IReadOnlyCollection<IpOwnership.OwnershipRow> ownership,
-        bool linksPending) => new()
+        bool linksPending,
+        IReadOnlyList<IpFactLink> priorityClaimLinks,
+        bool priorityClaimLinksPending) => new()
         {
             Subject = subject,
             ReadAsApplication = readAsApplication,
@@ -127,6 +179,8 @@ internal static class IpFactAssembly
             FamilyOwnership = ownership.Where(o => o.RightId is null && o.FamilyId is not null && o.FamilyId == subject.FamilyId).ToList(),
             RightOwnership = ownership.Where(o => o.RightId == subject.Id).ToList(),
             LinksPending = linksPending,
+            PriorityClaimLinks = priorityClaimLinks,
+            PriorityClaimLinksPending = priorityClaimLinksPending,
         };
 
     private static List<Guid> Named(IEnumerable<Guid?> ids) => ids.OfType<Guid>().ToList();

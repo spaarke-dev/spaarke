@@ -48,6 +48,12 @@ public interface ICodedWorkflow
     string WorkflowClassRef { get; }
 
     /// <summary>
+    /// Whether the texts of <see cref="CodedWorkflowContext.ArgumentsJson"/> can reach a prompt, in a prompt of this workflow or in a
+    /// result that holds them; then they are checked before the workflow runs. False only for a workflow whose arguments reach neither.
+    /// </summary>
+    bool PutsArgumentsInPrompt => true;
+
+    /// <summary>
     /// Execute the workflow. <paramref name="context"/> carries the typed arguments
     /// (JSON per the Action row's <c>sprk_inputschema</c>) plus the acting-user identity
     /// for workflows that query Dataverse on the user's behalf.

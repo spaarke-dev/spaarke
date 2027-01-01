@@ -5,6 +5,7 @@ using Moq;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 // Explicit alias to resolve ChatMessage ambiguity between the Dataverse domain model
 // (Sprk.Bff.Api.Models.Ai.Chat.ChatMessage) and the Agent Framework type
@@ -223,6 +224,30 @@ public class SprkChatAgentTests
         systemText.Should().Contain(systemPrompt);
         systemText.Should().Contain(documentSummary);
         systemText.Should().Contain("Current Document Context");
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_NamesTheActiveDocumentInOneForm()
+    {
+        var agent = CreateAgent(CreateContext("System prompt.") with
+        {
+            AnalysisMetadata = new Dictionary<string, string> { ["documentName"] = Name },
+        });
+        IReadOnlyList<AiChatMessage>? capturedMessages = null;
+        _chatClientMock
+            .Setup(c => c.GetStreamingResponseAsync(
+                It.IsAny<IEnumerable<AiChatMessage>>(),
+                It.IsAny<ChatOptions?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<AiChatMessage>, ChatOptions?, CancellationToken>(
+                (msgs, _, _) => capturedMessages = msgs.ToList())
+            .Returns(AsyncEnumerableEmpty<ChatResponseUpdate>());
+
+        await foreach (var _ in agent.SendMessageAsync("Hello", [], CancellationToken.None)) { }
+
+        var systemText = capturedMessages!.First().Text;
+        ShouldNameTheFileThisWay(systemText);
+        systemText.Should().Contain($"**Document**: {Shown}");
     }
 
     [Fact]

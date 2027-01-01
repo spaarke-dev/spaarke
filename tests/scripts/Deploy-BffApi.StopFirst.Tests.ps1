@@ -143,6 +143,39 @@ Describe 'Deploy-BffApi -StopFirst' {
         $r.Output | Should -Not -Match 'AZ\['
     }
 
+    It 'runs -BeforeStop once, after every other check and right before the stop' {
+        $hook = Join-Path $script:Root 'hook-yes.ps1'; Set-Content $hook "Write-Host 'HOOK'; exit 0"
+        $r = Invoke-Deploy "-StopFirst -BeforeStop '$hook'"
+        $r.Code | Should -Be 0 -Because $r.Output
+        [regex]::Matches($r.Output, '(?m)^HOOK').Count | Should -Be 1
+        $r.Output | Should -Match '(?s)LOGS\[Running\].*\nHOOK\s+Stopping [^\n]*\nAZ\[Running\]> webapp stop'
+    }
+    It 'runs a -BeforeStop given by its bare file name' {
+        Set-Content (Join-Path $script:Root 'hook-bare.ps1') "Write-Host 'HOOK'; exit 0"
+        Push-Location $script:Root
+        try { $r = Invoke-Deploy '-StopFirst -BeforeStop hook-bare.ps1' } finally { Pop-Location }
+        $r.Code | Should -Be 0 -Because $r.Output
+        [regex]::Matches($r.Output, '(?m)^HOOK').Count | Should -Be 1
+    }
+    It 'neither stops nor deploys when -BeforeStop <Why>' -ForEach @(
+        @{ Why = 'says no'; Body = 'exit 3'; Message = 'said no \(exit 3\)' }
+        @{ Why = 'throws'; Body = "throw 'busy'"; Message = '-BeforeStop failed: busy' }
+        @{ Why = 'is no file'; Body = $null; Message = 'needs -StopFirst and the path' }
+    ) {
+        $hook = Join-Path $script:Root "hook-$($Why -replace ' ', '-').ps1"; if ($Body) { Set-Content $hook $Body }
+        $r = Invoke-Deploy "-StopFirst -BeforeStop '$hook'"
+        $r.Code | Should -Not -Be 0
+        ($r.Output -replace '\s+', ' ') | Should -Match $Message
+        $r.Output | Should -Not -Match $script:Stop
+        $r.Output | Should -Not -Match $script:Deploy
+    }
+    It 'refuses -BeforeStop without -StopFirst' {
+        $hook = Join-Path $script:Root 'hook-alone.ps1'; Set-Content $hook 'exit 0'
+        $r = Invoke-Deploy "-BeforeStop '$hook'"
+        $r.Code | Should -Be 2
+        $r.Output | Should -Not -Match 'AZ\['
+    }
+
     It 'refuses before it stops anything: <Why>' -ForEach @(
         @{ Why = 'another slot runs'; Arguments = '-StopFirst'; Fault = 'slot-running'; Message = 'not stopped on .*: staging\.' }
         @{ Why = 'the slots cannot be read'; Arguments = '-StopFirst'; Fault = 'slot-unread'; Message = 'Could not read the slots' }

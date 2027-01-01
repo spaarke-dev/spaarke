@@ -8,8 +8,8 @@
  * `{ recordType, field, query }` (task 025), read as the caller; its candidates `{ id, name }` come back as rows keyed by the columns
  * the wizard selected, so the wizard's own mapping reads them unchanged.
  *
- * Declined on purpose (task 025 review): `contact` (the wizards search it for attorney and paralegal, which Copilot may not set, FR-10)
- * and `sprk_organization` (outside counsel; the lookup tool has no organization target). Every other table, every single-row read and
+ * Declined on purpose (task 025 review): `contact` and `sprk_organization` (people and firms, which Copilot may not set, FR-10; the lookup
+ * tool has no organization target). Every other table, every single-row read and
  * every write (`createRecord`, `updateRecord`, `deleteRecord`) is refused: the widget writes only through `spaarke_commit_record_create`
  * when the user presses Finish. A refusal is a rejected promise with a plain message and makes no tool call.
  */

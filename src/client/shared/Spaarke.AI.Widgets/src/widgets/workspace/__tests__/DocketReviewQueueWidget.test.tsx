@@ -985,6 +985,43 @@ describe("the administrators' view", () => {
     keys.mockRestore();
   });
 
+  it('lists the closes that were not finished, each with a link to its Task and to the right', async () => {
+    const [ONE_TASK, OTHER_TASK] = [ME, CANDIDATE];
+    const close = (taskId: string, reason: string) => ({
+      candidateId: null,
+      kind: 'closeNotFinished',
+      reason,
+      rightId: RIGHT,
+      taskId,
+    });
+    const keys = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const cases = [
+      close(ONE_TASK, 'tries_spent'),
+      close(OTHER_TASK, 'not_trusted'),
+      // A Task that was closed twice.
+      close(OTHER_TASK, 'not_trusted'),
+    ];
+    const { host } = setup({
+      [QUEUE]: { body: page([]) },
+      [ATTENTION]: { body: { cases, continuation: null, notAllShown: false } },
+    });
+    await click(await screen.findByRole('tab', { name: 'Needs attention' }));
+    const listed = screen.getAllByTestId('docket-attention-case');
+    expect(listed).toHaveLength(3);
+    expect(listed[0]).toHaveTextContent('This Task was closed, but its next Tasks may be missing. Check them.');
+    expect(listed[1]).toHaveTextContent('The choice of Tasks could not be used, so all Tasks were created.');
+    for (const one of listed) {
+      expect(one).not.toHaveTextContent('Reason:');
+      expect(within(one).queryByRole('button', { name: 'Open the suggestion' })).not.toBeInTheDocument();
+    }
+    await click(within(listed[1]).getByRole('button', { name: 'Open task' }));
+    expect(host.openRecord).toHaveBeenLastCalledWith('sprk_event', OTHER_TASK);
+    await click(within(listed[1]).getByRole('button', { name: 'Open the right' }));
+    expect(host.openRecord).toHaveBeenLastCalledWith('sprk_ipright', RIGHT);
+    expect(keys.mock.calls.filter(call => String(call[0]).includes('same key'))).toHaveLength(0);
+    keys.mockRestore();
+  });
+
   it('is read again after a decision', async () => {
     const cases = (list: unknown[]) => ({ body: { cases: list, continuation: null, notAllShown: false } });
     const { bff } = setup({

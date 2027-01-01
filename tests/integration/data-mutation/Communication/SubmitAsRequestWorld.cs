@@ -258,18 +258,20 @@ internal sealed class SubmitAsRequestWorld
             Intake.Service(), Step(), Pointers.Build(), Intake.Spe.Object, Intake.Bed.Logs.CreateLogger<SubmitAsRequestAccept>());
     }
 
-    /// <summary>The submit of a stored document from Copilot (task 044).</summary>
-    public IntakeDocumentSubmit DocumentSubmit(Person? person = null)
+    /// <summary>The filing question over the real container rules.</summary>
+    public IntakeFilingQuestion Filing()
     {
         var records = new RecordContainerResolver(Intake.Registry.Object, Dataverse.Object, Intake.Bed.Logs.CreateLogger<RecordContainerResolver>());
-        var filing = new IntakeFilingQuestion(
+        return new IntakeFilingQuestion(
             Dataverse.Object,
             new CommunicationContainerResolver(records, Intake.Registry.Object, Intake.Bed.Logs.CreateLogger<CommunicationContainerResolver>()),
             records, SecureChildShareWorld.ColumnProbe(), Intake.Bed.Logs.CreateLogger<IntakeFilingQuestion>());
-        return new IntakeDocumentSubmit(
-            Intake.Bed.Options, Reads(person ?? Alex), new PrivilegeProbe(this), Dataverse.Object, filing, Intake.Service(), Pointers.Build(), Intake.Spe.Object,
-            Intake.Bed.Logs.CreateLogger<IntakeDocumentSubmit>());
     }
+
+    /// <summary>The submit of a stored document from Copilot (task 044).</summary>
+    public IntakeDocumentSubmit DocumentSubmit(Person? person = null) => new(
+        Intake.Bed.Options, Reads(person ?? Alex), new PrivilegeProbe(this), Dataverse.Object, Filing(), Intake.Service(), Pointers.Build(), Intake.Spe.Object,
+        Intake.Bed.Logs.CreateLogger<IntakeDocumentSubmit>());
 
     public Task<IntakeDocumentSubmitResult> SubmitDocumentAsync(Guid document, Guid cardKey, int? type = FrontDoorIntake.NdaRequestType, Person? person = null, string token = Token) =>
         DocumentSubmit(person).SubmitAsync(Http(person ?? Alex), CallerOf(person ?? Alex), token, document, type, cardKey, CancellationToken.None);

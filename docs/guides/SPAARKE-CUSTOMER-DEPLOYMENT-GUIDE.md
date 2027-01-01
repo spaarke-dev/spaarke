@@ -938,6 +938,13 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   and fails closed — nothing moves — until they exist; the field-security script grants the BFF-managed reader / writer
   profiles on them, and until it does, a BFF application user that does not hold System Administrator cannot write them,
   so relocations keep failing closed (retried) in between.
+- ⚠️ **Document links: field security on every environment** (unified-access-control-r2 task 188). `sprk_document.sprk_parentdocument`
+  and `sprk_document.sprk_relatedcommunication` are written only by the BFF and read by every user. SpaarkeMaster secures both from
+  **1.3.7.0**. Before a BFF build is deployed to an environment, run
+  `scripts/Set-DocumentNarrowingFieldSecurity.ps1 -EnvironmentUrl <org> -BffApplicationIds <ids> -SolutionUniqueName SpaarkeMaster -Verify`
+  (read-only); it must exit 0 and names each gap. Pass `-SolutionUniqueName SpaarkeMaster` in every mode: a customer environment
+  does not have the script's default solution, `SpaarkeCore` (only dev does), and the check then fails. `Set-DocumentPointerFieldSecurity.ps1` without a target does not check these two. If it names a gap: dry run
+  (no switch), then `-Apply` with the owner's go, then `-Verify` again. After an `-Apply` that is undone, restart the BFF.
 - `ExternalAccess__ImpersonatedRootSets__Enabled` — **leave unset (false) at deployment** (unified-access-control-r2
   task 036, FR-20). Off, an internal user's (systemuser's) access on the SPA and Teams comes from the BFF's membership
   rules, exactly as before the setting existed. On, Dataverse decides it: the user sees what Dataverse lets them read, and
@@ -2132,12 +2139,71 @@ unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`
 role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
 
 **Release order for a BFF that reads `sprk_dontmonitor` (spaarke-data-onboarding-r1 task 041).** In every environment the column is in
-place and `scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -Verify` exits 0 there before that BFF build is
+place and `scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -Verify`, run by an account with the System Administrator role, exits 0 there before that BFF build is
 active, and no record is flagged before it did. The script creates the column and its profiles on DEV only; parameters, profiles and
 members: [`onboarding-landing-contract.md`](../data-model/onboarding-landing-contract.md).
 The first SpaarkeMaster release after 1.6.0.0 carries the ten columns, the three profiles and the closing reason "Closed - before
 monitoring"; the members of the profiles never travel in a solution. No customer gets a BFF build that reads the column through a
 provisioning run before the H7b that adds those members is live there.
+
+A BFF build whose Signal evaluation reads the column evaluates nothing and writes no Signal until it proves its reads. In every environment:
+
+1. the ten flag columns, their profiles, the profile memberships and the option value 100000005 (Baselined) of `sprk_resolutiontype`;
+2. `-Verify`, exit 0;
+3. the BFF build;
+4. the worklist configuration row again, from `config/worklist.gridconfiguration.json`.
+
+`Setup-OnboardingBatchSecurity.ps1 -Apply` secures `sprk_importbatch.sprk_batchstatus` before it grants the profiles. In between, Signal
+evaluation refuses and raises its alert, so run the script when no nightly evaluation is due. The next evaluation after the grants recovers
+by itself.
+
+**The Monitoring administrators team (spaarke-data-onboarding-r1 task 043).** Per environment, in this order:
+
+1. Dry run: `scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -EnvironmentUrl <url> -BusinessUnitId <id>`. Without `-EnvironmentUrl` the script uses `DATAVERSE_URL`, else DEV.
+2. With the owner's OK, the same command with `-Apply`, outside DEV also with `-Environment <host label>`. Dataverse makes the account that ran it a member, and `-Apply` then ends with exit 1 although the team was created.
+3. The owner sets the membership, and removes that account unless it is wanted.
+4. The same command with `-Verify`, by the account that ran `-Apply`: it prints the member count and says when that account is still a member.
+5. Only then the App Service settings (section `MonitoringAdmin`; no stamp channel writes them):
+
+| Setting | Meaning |
+|---|---|
+| `MonitoringAdmin__TeamId` | The team's id, as the script prints it: an owner team in the customer's business-unit subtree (`ExternalAccess__CustomerBusinessUnitId`). Unset, or the id of the batch approver team: everyone is refused. A value that is not an id stops the BFF at start. |
+| `MonitoringAdmin__TeamName`, `MonitoringAdmin__BusinessUnitId` | Optional, beside the id only: the team must then also have this name and be in this unit. Set the name: it catches the id of another team. Without the id they stop the BFF at start. |
+
+**What the membership allows (task 046).** The owner of the environment sets who is a member. A member may set and clear Don't Monitor with
+`POST /api/monitoring/records/{table}/{id}/dont-monitor`, on records that they may write themselves; the team gives no right on a record. Every
+call gives a reason of 10 to 500 characters and writes one Decision Record about the record, with the person and the reason. Everyone who may
+read that Decision Record can read the reason, and for an invoice everyone who may open its review. Write nothing in it that is not meant for
+them. For a budget or a budget revision, they are the same people as for a Decision Record about its matter or project. A screen that offers
+this must show who can read the reason next to the field, before typing.
+
+A record must be filed first, for example under its matter: a communication that is filed under nothing is refused, and so is a To Do, an event
+or a service request that is filed under nothing and owned by a person. Links to communications, To Dos, events and other service requests do not
+file a service request. An IP family needs no filing; an IP right counts as filed when it names its family, and not by its parent right or its
+matter. A record that gets the owner of its Decision Record from a record that counts as filed under nothing is refused too. The answer says
+"File the record first" for the record itself, and "The record this one belongs to is not filed yet." for the other one: file that one. A To
+Do, an event or a communication under a person's unfiled service request can be decided once the request is filed or a team owns it. A flagged
+record that has lost its filing can be cleared after it is filed again.
+
+A clear first runs the monitoring rules for the record. It can take 90 seconds, and it is refused while a nightly evaluation runs. When
+Signals may rise anyway, the answer says how many, and the caller confirms these numbers.
+
+**Release order for a BFF that has this route.** In every environment, in this order:
+
+1. The columns: `sprk_regardingbudget` and `sprk_regardingbudgetrevision` on `sprk_decisionrecord` (a SpaarkeMaster release; on DEV,
+   `scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups`). The BFF writes and reads both columns: with a
+   build that names them and an environment that lacks them, writes and scans of Decision Records fail.
+   Then the `sprk_recordtype_ref` row of `sprk_budgetrevision`, which is data and not in the solution. A new environment gets it from the
+   provisioning seed. An existing one gets it, after the import and before the BFF build, from
+   `pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -RecordTypeRowOnly -DataverseUrl https://<customer>.crm.dynamics.com -Apply`
+   (without `-Apply` it is a dry run; `-VerifyOnly` checks it).
+2. The role line: Append To on `sprk_budgetrevision` in the role of the identity that writes Decision Records (in the same import where the
+   solution carries it).
+3. The BFF build.
+4. The Monitoring administrators team, as above.
+5. The setting `MonitoringAdmin__TeamId`. Until it is set, the route refuses everyone.
+
+The way back is the reverse: the BFF build first, the columns last.
 
 **Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
 Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use

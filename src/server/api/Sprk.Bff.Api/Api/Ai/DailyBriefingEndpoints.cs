@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
@@ -657,7 +658,7 @@ public static class DailyBriefingEndpoints
             sb.AppendLine("Top Priority Items:");
             foreach (var item in request.PriorityItems)
             {
-                sb.AppendLine($"- [{item.Category}] {item.Title}{(item.DueDate.HasValue ? $" (due {item.DueDate.Value:yyyy-MM-dd})" : "")}");
+                sb.AppendLine($"- [{item.Category}] {ModelFileName.IfNamed(item.Title)}{(item.DueDate.HasValue ? $" (due {item.DueDate.Value:yyyy-MM-dd})" : "")}");
             }
         }
 

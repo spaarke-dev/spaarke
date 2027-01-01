@@ -186,6 +186,39 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>The run error code when the docketing settings cannot be read or used (task 418; retried).</summary>
     internal const string SettingsUnavailableCode = "rules.settings.unavailable";
 
+    /// <summary>The delivery faulted outside of what has a code of its own; retried.</summary>
+    internal const string RunFaultCode = "rules.run.fault";
+
+    /// <summary>The Action has no type code or no base date: final.</summary>
+    internal const string ActionIncompleteCode = "rules.action.incomplete";
+
+    /// <summary>No source of facts is set up: final.</summary>
+    internal const string FactsNotConfiguredCode = "rules.facts.not_configured";
+
+    /// <summary>The facts are of a contract version this build does not know: final.</summary>
+    internal const string FactsContractVersionCode = "rules.facts.contract_version";
+
+    /// <summary>The facts could not be read; retried.</summary>
+    internal const string FactsFaultCode = "rules.facts.fault";
+
+    /// <summary>No rules release is in force; retried.</summary>
+    internal const string ReleaseNoneCode = "rules.release.none";
+
+    /// <summary>The rules release is being activated; retried.</summary>
+    internal const string ReleasePendingCode = "rules.release.pending";
+
+    /// <summary>The rules release could not be loaded, for a reason without a code of its own; retried.</summary>
+    internal const string ReleaseUnavailableCode = "rules.release.unavailable";
+
+    /// <summary>The evaluation itself faulted, which the same inputs do again: final.</summary>
+    internal const string EngineFaultCode = "rules.engine.fault";
+
+    /// <summary>The executor faulted; retried.</summary>
+    internal const string ExecutorFaultCode = "rules.exec.fault";
+
+    /// <summary>The executor ended Failed without a code; retried.</summary>
+    internal const string ExecutorFailedCode = "rules.exec.failed";
+
     /// <summary>
     /// Task 405ag: the right names a family that cannot be read now. Retried; the last delivery leaves the run Failed with it. The one code of it for every run:
     /// an evaluation, the comparison before a renewal write and a recalculation. Never "no family", and never "facts unavailable".
@@ -196,17 +229,19 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     internal const string FamilyUnreadableText = "The right's family could not be read. Run the check again.";
 
     /// <summary>
-    /// The final code of a job whose pass key is reserved for another caller (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
-    /// belongs to the interactive commit. A job carrying it would share the commit's run id and run row, which the run lease (#4382)
-    /// assumes never happens. Poisoned: a retry cannot change the payload. Task 405o: and a key that starts as one of the renewal check and is none.
+    /// The final code of a job whose pass key is reserved (issue #4402): <see cref="InteractiveRulesService.PassKey"/>
+    /// is no evaluation's, and a row that has it is never taken up by a job. <see cref="RunRecorder.TaskChoicePassKey"/> (task 408b-2) is the key of the row that keeps what a person left out, which no run may take up, and so are those of <see cref="RunRecorder.CloseChoicePassKeyPrefix"/>.
+    /// Poisoned: a retry cannot change the payload. Task 405o: and a key that starts as one of the renewal check and is none.
     /// </summary>
     internal const string PassKeyReservedCode = "rules.payload.pass_key_reserved";
 
     private const int PassKeyMaxLength = 48;
 
-    /// <summary>Whether <paramref name="passKey"/> is reserved: the interactive commit's (ordinal; issue #4402), or one of the renewal check (task 405o).</summary>
+    /// <summary>Whether <paramref name="passKey"/> is reserved (ordinal; issue #4402): no evaluation's (task 408b-2), or one of the renewal check (task 405o).</summary>
     internal static bool IsReservedPassKey(string? passKey) =>
-        string.Equals(passKey, Interactive.InteractiveRulesService.PassKey, StringComparison.Ordinal) || Sweeps.RenewalCheck.RenewalCheckPassKey.IsClaimedBy(passKey);
+        string.Equals(passKey, Interactive.InteractiveRulesService.PassKey, StringComparison.Ordinal) || string.Equals(passKey, RunRecorder.TaskChoicePassKey, StringComparison.Ordinal)
+        || passKey?.StartsWith(RunRecorder.CloseChoicePassKeyPrefix, StringComparison.Ordinal) == true
+        || Sweeps.RenewalCheck.RenewalCheckPassKey.IsClaimedBy(passKey);
 
     /// <summary>Whether a delivered job may not carry <paramref name="passKey"/>: a reserved one, but for a readable key of a check pass.</summary>
     private static bool IsRefusedPassKey(string passKey) => IsReservedPassKey(passKey) && Sweeps.RenewalCheck.RenewalCheckPassKey.TryParse(passKey) is null;
@@ -291,7 +326,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         ArgumentNullException.ThrowIfNull(payload);
         if (IsReservedPassKey(payload.PassKey))
         {
-            throw new ArgumentException($"The pass key '{payload.PassKey}' is reserved for the interactive commit (issue #4402) or the renewal check (task 405o).", nameof(payload));
+            throw new ArgumentException($"The pass key '{payload.PassKey}' is reserved: no evaluate job made here may carry it (issue #4402, task 405o).", nameof(payload));
         }
 
         return JobOf(payload, correlationId);
@@ -360,8 +395,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             try
             {
                 return scope is { Recorder: { } recorder, State: { } state }
-                    ? await FailAsync(job, recorder, state, "rules.run.fault", retryable: true, stopwatch, ct).ConfigureAwait(false)
-                    : JobOutcome.Failure(job.JobId, JobType, "rules.run.fault", job.Attempt, stopwatch.Elapsed);
+                    ? await FailAsync(job, recorder, state, RunFaultCode, retryable: true, stopwatch, ct).ConfigureAwait(false)
+                    : JobOutcome.Failure(job.JobId, JobType, RunFaultCode, job.Attempt, stopwatch.Elapsed);
             }
             catch (RulesRunRefusedException refused)
             {
@@ -528,7 +563,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
         if (RunRecorder.ExecutionBegan(state))
         {
-            return await ResumeStoredPlanAsync(job, recorder, state, entities, payload, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
+            return await ResumeStoredPlanAsync(job, recorder, state, entities, payload, action.Row, rightId, correlationId, stopwatch, ct).ConfigureAwait(false);
         }
 
         var earlierPlanHash = state.PlanHash;
@@ -536,7 +571,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.ActionTypeCode = action.TypeCode;
         if (string.IsNullOrWhiteSpace(action.TypeCode) || action.BaseDate is not { } baseDate)
         {
-            return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
+            return await FailAsync(job, recorder, state, ActionIncompleteCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
 
         // 2a0. Task 405a (owner decision Q-IP-4043): a Closed right triggers no rule. Its lifecycle is read app-only now, before anything is
@@ -609,7 +644,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             _logger.LogError(RulesEvaluationEvents.RunFailed,
                 "[RULES-EVAL] run {RunId}: the fact resolver cannot be built here ({ExceptionType}).", runId, ex.GetType().Name);
-            return await FailAsync(job, recorder, state, "rules.facts.not_configured", retryable: false, stopwatch, ct).ConfigureAwait(false);
+            return await FailAsync(job, recorder, state, FactsNotConfiguredCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
 
         // The development-only synthetic portfolio (Rules:Facts:SyntheticPortfolio): every run it answers says so, first and as a review
@@ -635,7 +670,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
         catch (FactContractVersionException)
         {
-            return await FailAsync(job, recorder, state, "rules.facts.contract_version", retryable: false, stopwatch, ct).ConfigureAwait(false);
+            return await FailAsync(job, recorder, state, FactsContractVersionCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
         catch (IpFamilyUnreadException)
         {
@@ -645,7 +680,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
                 "[RULES-EVAL] run {RunId}: the facts read faulted ({ExceptionType}).", runId, ex.GetType().Name);
-            return await FailAsync(job, recorder, state, "rules.facts.fault", retryable: true, stopwatch, ct).ConfigureAwait(false);
+            return await FailAsync(job, recorder, state, FactsFaultCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
 
         var synthetic = syntheticSource || facts.Snapshot?.Source == FactSource.Synthetic;
@@ -688,9 +723,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             var code = load.State switch
             {
-                RuleStoreLoadState.NoRelease => "rules.release.none",
-                RuleStoreLoadState.Pending => "rules.release.pending",
-                _ => load.ErrorCode ?? "rules.release.unavailable",
+                RuleStoreLoadState.NoRelease => ReleaseNoneCode,
+                RuleStoreLoadState.Pending => ReleasePendingCode,
+                _ => load.ErrorCode ?? ReleaseUnavailableCode,
             };
             return await FailAsync(job, recorder, state, code, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
@@ -751,6 +786,16 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 .ConfigureAwait(false);
         }
 
+        //     Task 408b-2: the Tasks people left out when recording earlier Actions of the same right. A read that cannot answer ends the run as one of the open blocks does.
+        var leftOutReader = _services.GetService<EngineLeftOutTaskReader>()
+                            ?? new EngineLeftOutTaskReader(recorder, openBlockReader, entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineLeftOutTaskReader>.Instance);
+        var leftOut = await leftOutReader.ReadAsync([rightId], payload.ActionEventId, createdBefore: null, content.Rules, ct).ConfigureAwait(false);
+        if (leftOut.RefusalCode is { } leftOutCode)
+        {
+            return await FailAsync(job, recorder, state, leftOutCode, retryable: leftOut.Outcome == EngineOpenBlocksOutcome.Unavailable, stopwatch, ct)
+                .ConfigureAwait(false);
+        }
+
         //     Task 411c-3: the missed Task's block and member as the read classified it (its identity checks, asked once); left out: refused.
         ActionRegarding? regarding = null;
         if (missed is not null)
@@ -795,7 +840,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                     Regarding = regarding,
                 },
                 Facts = check?.Facts ?? snapshot.Facts,
-                Rules = index.RulesForAction(action.TypeCode!, openBlocks.Blocks),
+                Rules = index.RulesForAction(action.TypeCode!, openBlocks.Blocks, leftOut.Blocks),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
 
@@ -805,6 +850,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
                 OpenBlocks = openBlocks.Blocks,
+                LeftOut = leftOut.Blocks,
             });
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
@@ -812,7 +858,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             // An evaluator that throws is an engine or content defect: the same inputs throw again, so no retry.
             _logger.LogError(RulesEvaluationEvents.RunFailed,
                 "[RULES-EVAL] run {RunId}: the evaluator faulted ({ExceptionType}).", runId, ex.GetType().Name);
-            return await FailAsync(job, recorder, state, "rules.engine.fault", retryable: false, stopwatch, ct).ConfigureAwait(false);
+            return await FailAsync(job, recorder, state, EngineFaultCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
 
         var canonical = PlanJson.Canonical(plan);
@@ -858,7 +904,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             state.Execution = new RunExecution(NothingToExecute);
         }
-        else if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct,
+        else if (await ExecuteAsync(job, recorder, state, payload, action.Row, rightId, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct,
                      PlanExecutionRequest.OfficeZonesOf(content.Calendars), resumesStoredPlan: false).ConfigureAwait(false) is { } ended)
         {
             return ended;
@@ -875,7 +921,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// run without executing the plan again, keeping its stored execution state; a lifecycle read that faults is retried.
     /// </summary>
     private async Task<JobOutcome> ResumeStoredPlanAsync(
-        JobContract job, RunRecorder recorder, RulesRunState state, IGenericEntityService entities, EvaluateActionPayload payload, Guid rightId,
+        JobContract job, RunRecorder recorder, RulesRunState state, IGenericEntityService entities, EvaluateActionPayload payload, Entity action, Guid rightId,
         string correlationId, Stopwatch stopwatch, CancellationToken ct)
     {
         state.ErrorCode = null;
@@ -898,7 +944,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             state.RunId, job.JobId, job.DeliveryCount, state.PlanHash, releaseId);
 
         var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
-        if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones,
+        if (await ExecuteAsync(job, recorder, state, payload, action, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones,
                 resumesStoredPlan: true).ConfigureAwait(false) is { } ended)
         {
             return ended;
@@ -982,7 +1028,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// The one period of a check pass (task 405o) is the run's own (<see cref="CheckPeriodOf"/>).
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
-        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
+        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Entity action, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
         string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones, bool resumesStoredPlan)
     {
         var runId = state.RunId;
@@ -1032,7 +1078,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
                 "[RULES-EVAL] run {RunId}: the executor faulted ({ExceptionType}).", runId, ex.GetType().Name);
-            result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
+            result = new PlanExecutionResult(PlanExecutionState.Failed, ExecutorFaultCode);
         }
 
         // Task 402: the partial state. Set before the run's status is decided, so a run is never written Failed without every intent's outcome
@@ -1040,8 +1086,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
         state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
         state.DiagnosticsTruncated |= leftOut;
-        return result.State == PlanExecutionState.Failed
-            ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
+
+        // Task 408b-2: a confirmed candidate's choice that is not trusted is on the administrators' list too. Written again by a retry, with the same words.
+        var listed = result.Reviews?.Any(r => r.Kind == RunDiagnostics.TaskChoiceNotTrustedKind) != true
+                     || await RecordChoiceNotTrustedAsync(recorder, state, action, ct).ConfigureAwait(false);
+        return result.State == PlanExecutionState.Failed ? await FailAsync(job, recorder, state, result.Code ?? ExecutorFailedCode, retryable: true, stopwatch, ct).ConfigureAwait(false)
+            : !listed ? await FailAsync(job, recorder, state, CandidateUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false)
             : null;
     }
 

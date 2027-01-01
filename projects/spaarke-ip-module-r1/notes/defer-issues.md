@@ -21,6 +21,19 @@
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-66 | A person can change the decision on a renewal period (Pay, Hold, Do not pay) without an open Task. **Before `Rules:IpRenewals:Enabled` goes on anywhere** | IP module, with the renewal screens (064c-5) | #4925 |
+| DEF-67 | The renewal routes for a person follow the caller's rights on the renewal rows. **Before `TakesClosedByMistake` or `TakesReinstatement` goes true** | IP module, own small slice | #4943 |
+| DEF-68 | Stamped rows that are created directly run the step after the create. **Before moving a right to another family is offered in any environment, DEV included** | IP module, own slice; the owners of the files agree | #4948 |
+| DEF-69 | Choose the first filing right of an IP family, or leave it empty. **Before moving a right to another family is offered in any environment** | IP module, own slice | #4958 |
+| DEF-70 | Stamp reconciliation job: a table that is not installed is skipped, every other fault stays a failure. Done, PR #5149, master 16b451d140 | IP module with uac-r2 | #4969 |
+| DEF-71 | After a conflict on a sent write the stored record decides the answer: stage change, filing type administration. Done, PR #5100 | IP module | #4980 |
+| DEF-73 | A reinstatement found stored runs the steps after its commit. **Before the reinstatement route is switched on anywhere** | IP module | #5101 |
+| DEF-74 | Key-fields: an unknown option sent with a parent, filing type or family change is 400, as when it is sent alone. Done, PR #5149, master 16b451d140 | IP module | #5112 |
+| DEF-75 | The cascade of the ancestor stamps skips and names a child table that is not installed. **Before a BFF with these tables runs in an environment that lacks one**. Done, PR #5160, master 1d57543b58 | IP module, uac-r2 reviews | #5150 |
+| DEF-76 | The log line and the exception text for a failed Dataverse transaction carry codes and ids only. Not urgent | IP module | #5152 |
+| DEF-77 | IP administrators' list: rights whose priority statement and links do not agree (kind `PRIORITY_STATEMENT`). Done, PR #5166, master ed766b2f0f | IP module | #5163 |
+| DEF-78 | Field-security target for the family of a right (`IpRightFamily`). Done: PR #5170 (5dd8bd0ff8) | IP module | #5167 |
+| DEF-79 | A renewal decision needs the right's family. Done: PR #5175 (ad79acde55) | IP module | #5168 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -910,3 +923,53 @@ The order for every environment, the rule on releases and the rollback rule are 
 ## DEF-64 (#4860): the name of an open renewal period follows the years it covers
 
 rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update that changes the periods covered leaves the old years in it. The name follows when it is still the one the writer gave; a name a person changed stays. With the next change to `IpRenewalPeriodWriter` (slice A of the lapse work), and before renewals are switched on for customers.
+
+## DEF-65 (#4905): the parent list leaves out the right itself and the rights below it
+
+2026-12-29. The list in the key details dialog comes by filing type, family and office; the server refuses such a parent on save with its own text. The list takes the right being changed and leaves out that right and the rights below it. With the next change to that dialog (DEF-55, DEF-56).
+
+## DEF-66 (#4925): a person can change the decision on a renewal period
+
+2026-12-29, with rules-engine-r1. Owner D-21a lets a person change the decision until the period is paid or the right has lapsed, away from "Do not pay" only until the lapse date. The decision writer (W5) has the rule; needed are a typed route and an action on the renewal period, with a preview, a reason for "Do not pay" and the line about a payment under way. Tell rules-engine-r1 when it lands: the text of `rules.exec.period_abandonment_kept` then points to it.
+
+## DEF-67 (#4943): the renewal routes follow the caller's rights on the renewal rows
+
+Closing a period by hand, reporting one as closed by mistake and reinstating a right show details of renewal rows. These follow the caller's rights on the renewal rows, as the renewal facts do; a route that changes a row asks for Write on it, too. The routes of DEF-66 do so from the start. With a guard. After the renewal facts slice has landed.
+
+## DEF-68 (#4948): stamped rows created directly run the step after the create
+
+Six writers create a row with its stamp in one send. Each runs the step that `RecordCreationService` runs after a create: one implementation, stamp columns only, after the commit, never failing or repeating the create. With a guard. One Opus pass, SHA to uac-r2.
+
+## DEF-69 (#4958): choose the first filing right of an IP family
+
+One route that sets or empties it, with a server check that the right belongs to the family. One Opus pass, SHA to uac-r2.
+
+## DEF-70 (#4969): stamp reconciliation job, tables that are not installed
+
+In an environment without the IP tables the job's run counts as failed, while the other tables are repaired. A confirmed missing table is skipped and named in the report. With the next change of the job, which also gets its "writes are off" line.
+
+## DEF-71 (#4980): the answer after a conflict on a sent write
+
+**Done 2026-12-31:** PR #5100, master a6011ea88e. The same for a reinstatement is DEF-73 (#5101).
+
+`IpStageChange.WriteStageAsync` and `IpAdminService.ChangeFilingTypeAsync` read the record again after a version conflict before they answer, as the family, parent, base-date and key-field routes do.
+
+## DEF-72 (#5057): on create, a question about a named lookup without an answer
+
+It should be a fault (503), not "not found"; nothing is written in either case. The shared check belongs to unified-access-control-r2, which builds it; the rule of `IpCallerQuestions` moves there and that class goes. Do not widen or copy the class before that.
+
+## DEF-73 (#5101): a reinstatement found stored runs the steps after its commit
+
+Both ways in: the check before the write (a repeated request) and the one after a refused transaction. Pattern: `DecisionRecordWriter.CommitIpCloseAsync` since #4980. A transaction without an answer may stay 500 `ip_save_not_confirmed`.
+
+## DEF-74 (#5112): an unknown option in the application transaction
+
+Required: a value Dataverse does not accept is 400 on both ways of the key-fields change, with nothing changed; a fault that is not about the value stays 500. Existing behaviour, found with the priority claim column.
+
+## DEF-75 (#5150): the cascade and a child table that is not installed
+
+Required: one rule in `CoreAncestorRestamper.CascadeAsync`: a child table that is not installed is skipped and named, not a failure, for every caller; the reconciliation job then no longer adds it to `holdTables`. Own small PR or with the next change there; one Opus review; landed SHA to uac-r2. Until then the solution release comes before the BFF in an environment that lacks one of these tables.
+
+## DEF-76 (#5152): log line of a failed Dataverse transaction
+
+Required: code, failed index, request kind, table and id, without the fault text, in the client's line and in the message of `DataverseTransactionException`. First check that no code decides on that message. Not urgent, no gate.

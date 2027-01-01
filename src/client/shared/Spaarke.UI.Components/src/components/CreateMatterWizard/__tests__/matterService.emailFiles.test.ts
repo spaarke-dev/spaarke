@@ -26,12 +26,6 @@ const FORM: ICreateMatterFormState = {
   practiceAreaId: '',
   practiceAreaName: '',
   matterName: 'Acme v. Widgets',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   summary: '',
 };
 

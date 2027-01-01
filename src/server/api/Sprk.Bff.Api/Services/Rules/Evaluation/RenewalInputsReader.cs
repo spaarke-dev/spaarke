@@ -147,7 +147,8 @@ internal enum RenewalPeriodPlanState
 /// <param name="ThroughPeriod">The last period the period's own row covers; set when asked.</param>
 /// <param name="ReleaseId">The release the planner was asked under; set when asked.</param>
 /// <param name="Slots">The planner's answer for each renewal slot of the right; empty when it was not asked.</param>
-/// <param name="PassedFeesEnd">For a European divisional, <see cref="RenewalInputsReader.PassedFeesEnd"/> of its filing date, from the read the slots were planned from; null for every other right.</param>
+/// <param name="PassedFeesEnd">For a European divisional, <see cref="RenewalInputsReader.PassedFeesEnd"/> of its filing date; for a European entry from a PCT application that claims no
+/// priority, <see cref="RenewalInputsReader.PctYearThreeEnd"/> of that application's filing date. Both from the read the slots were planned from; null for every other right.</param>
 internal sealed record RenewalPeriodPlan(
     RenewalPeriodPlanState State, int ThroughPeriod, string? ReleaseId, IReadOnlyList<RenewalPeriodSlot> Slots, LocalDate? PassedFeesEnd = null)
 {
@@ -191,9 +192,14 @@ internal class RenewalInputsReader
     private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
     private const string FilingTypeFact = "asset.filingType.code";
     private const string FilingFact = "asset.dates.filing";
+    private const string PctFilingFact = "asset.parent.dates.filing";
+    private const string PriorityClaimFact = "asset.priorityClaim.code";
     private const string EuropeanDivisional = "EP-PAT-DIV";
+    private const string EuropeanPctEntry = "EP-PAT-EPCT";
+    private const string NoPriorityClaimed = "NONE";
 
     private static readonly DatePeriod PassedFeesPeriod = DatePeriod.Parse("P6M");
+    private static readonly DatePeriod PctEntryPeriod = DatePeriod.Parse("P2Y7M");
 
     private readonly IGenericEntityService _entities;
     private readonly IServiceProvider _services;
@@ -384,9 +390,11 @@ internal class RenewalInputsReader
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
         }
 
-        var divisional = facts.TryGet(FilingTypeFact, out var type) && string.Equals(type.Text, EuropeanDivisional, StringComparison.Ordinal);
-        var filed = divisional && facts.TryGet(FilingFact, out var filing) ? filing.Date : null;
-        if (divisional && filed is null)
+        // A European divisional, and a European entry from a PCT application that claims no priority, can pay some fees later than the yearly series says.
+        var divisional = Says(facts, FilingTypeFact, EuropeanDivisional);
+        var withoutPriority = !divisional && Says(facts, FilingTypeFact, EuropeanPctEntry) && Says(facts, PriorityClaimFact, NoPriorityClaimed);
+        var filed = (divisional || withoutPriority) && facts.TryGet(divisional ? FilingFact : PctFilingFact, out var filing) ? filing.Date : null;
+        if ((divisional || withoutPriority) && filed is null)
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
 
         if (IpRenewalHistory.IsSkipped(own, RenewalInputsRead.SkippedThroughPeriodIn(facts)))
@@ -409,8 +417,10 @@ internal class RenewalInputsReader
         return new RenewalPeriodPlan(
             RenewalPeriodPlanState.Asked, IpFactCodes.LastPeriodCovered(period, own.PeriodsCovered), content.ReleaseId,
             [.. slots.Select(slot => new RenewalPeriodSlot(slot, slot.Rule is { } rule && NamesACalendar(content.Rules, rule)))],
-            filed is { } day ? PassedFeesEnd(day) : null);
+            filed is not { } day ? null : divisional ? PassedFeesEnd(day) : PctYearThreeEnd(day));
     }
+
+    private static bool Says(FactSnapshot facts, string fact, string code) => facts.TryGet(fact, out var value) && string.Equals(value.Text, code, StringComparison.Ordinal);
 
     /// <summary>
     /// The facts a check pass (<see cref="PlanExecutionRequest.CheckPeriod"/>) plans its period from (task 405ap). A period that stands abandoned under an instruction is history to an ordinary
@@ -509,7 +519,7 @@ internal class RenewalInputsReader
         if (!read.UnavailableFacts.Contains("renewal", StringComparer.Ordinal) && !Agrees(snapshot.Facts, rightId, rows))
             return RenewalRightPlan.NotAsked(RenewalRightPlanState.RowsDiffer);
 
-        var slots = ExpectedRenewal.For(new ProjectionContext
+        var context = new ProjectionContext
         {
             Facts = snapshot.Facts,
             Rules = release.Content.Rules,
@@ -519,8 +529,11 @@ internal class RenewalInputsReader
             Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = release.Content.ReleaseId },
             AsOf = now.InUtc().Date,
             CalendarKnownAt = now,
-        });
-        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. slots.Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))]);
+        };
+        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
+        {
+            AskedWith = context,
+        };
 
         string? FingerprintNow(ExpectedRenewalResult slot) =>
             slot is { Slot: { } name, Period: { } period } && UnknownNeighbours(read, period) is null
@@ -559,6 +572,14 @@ internal class RenewalInputsReader
     /// (Rule 51(3) EPC, third sentence, with Rule 51(2)), by the operator and with no move for a closed day, as the Task of EP-PAT-ANNUITY-DIV-PASSED.
     /// </summary>
     internal static LocalDate PassedFeesEnd(LocalDate filed) => DateOperators.Plus(filed, PassedFeesPeriod);
+
+    /// <summary>
+    /// The last day on which the fee for year 3 of a European entry from a PCT application that claims no priority can be paid, with the additional fee: six months
+    /// from the last day of the 31 months after the PCT application's filing (Rules 159(1)(g) and 51(2) EPC), by the operators and with no move for a closed day, as the last Task of
+    /// EP-PAT-ANNUITY-PCT-YEAR3. In two steps, because the 31 months can end on a shorter month's last day. The entry day is not asked: no fact
+    /// says whether it came with a request for early processing, and without one this is the legal day whatever the entry day.
+    /// </summary>
+    internal static LocalDate PctYearThreeEnd(LocalDate filed) => DateOperators.GraceAfter(DateOperators.Plus(filed, PctEntryPeriod), PassedFeesPeriod);
 
     /// <summary>Whether the last step of <paramref name="rule"/>'s cycle, its roll, names a calendar.</summary>
     private static bool NamesACalendar(IReadOnlyList<CompiledRule> rules, PlanRuleReference rule) =>

@@ -25,6 +25,7 @@ using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
@@ -496,8 +497,7 @@ public sealed class SummarizeSessionEndpointTestFixture : IAsyncLifetime, IDispo
         });
 
         // Required by the AddAiAuthorizationFilter — it resolves IAiAuthorizationService.
-        // The filter's ExtractDocumentIds finds NO document IDs on this endpoint, so the
-        // pass-through path activates; the service is still resolved via DI.
+        // The sessions of these tests are about no record and no document, so it has nothing to ask.
         var authMock = new Mock<IAiAuthorizationService>();
         builder.Services.AddSingleton(authMock.Object);
 
@@ -540,6 +540,7 @@ public sealed class SummarizeSessionEndpointTestFixture : IAsyncLifetime, IDispo
         // Fixes E-30 ctor-drift that shipped this class red on master (see compose-r2 merge note).
         builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.ICodedWorkflowRegistry,
                                    Sprk.Bff.Api.Services.Ai.CodedWorkflowRegistry>();
+        builder.Services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         builder.Services.AddScoped<SessionDispatchOrchestrator>();
 
         // Switch server to TestServer so we get an HttpClient that talks to this in-process app.

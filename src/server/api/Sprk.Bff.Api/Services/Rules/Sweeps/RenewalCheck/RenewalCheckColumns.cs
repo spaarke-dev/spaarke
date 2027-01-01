@@ -52,6 +52,12 @@ internal enum RenewalCheckRowKind
 
     /// <summary>The alert that the application's identity changed; one row for each identity.</summary>
     IdentityAlert = 100000006,
+
+    /// <summary>The one Task that shows a right's findings to a person: its id, its state and what was last written on it.</summary>
+    FindingTask = 100000007,
+
+    /// <summary>One line of that Task: a period and which of its Tasks. Never one for each kind of finding.</summary>
+    FindingLine = 100000008,
 }
 
 /// <summary>
@@ -86,14 +92,18 @@ internal static partial class RenewalCheckColumns
     internal const string PassesSeen = "sprk_passesseen";
     internal const string Fingerprint = "sprk_fingerprint";
     internal const string FingerprintPlanner = "sprk_fingerprintplanner";
-    internal const string CancelFingerprint = "sprk_cancelfingerprint";
-    internal const string CancelFingerprintPlanner = "sprk_cancelfingerprintplanner";
     internal const string Attempts = "sprk_attempts";
     internal const string LastAttemptOn = "sprk_lastattempton";
+    internal const string AttemptsOf = "sprk_attemptsof";
+    internal const string StartKind = "sprk_startkind";
+    internal const string StartCode = "sprk_startcode";
+    internal const string StartRunId = "sprk_startrunid";
+    internal const string LastRunId = "sprk_lastrunid";
     internal const string FindingTaskId = "sprk_findingtaskid";
     internal const string FindingGeneration = "sprk_findinggeneration";
-    internal const string NoticesDue = "sprk_noticesdue";
-    internal const string NoticesSent = "sprk_noticessent";
+    internal const string FindingAssignee = "sprk_findingassignee";
+    internal const string FindingAsked = "sprk_findingasked";
+    internal const string QuietUntil = "sprk_quietuntil";
     internal const string AckPeriod = "sprk_ackperiod";
     internal const string AckBy = "sprk_ackby";
     internal const string AckOn = "sprk_ackon";
@@ -105,6 +115,7 @@ internal static partial class RenewalCheckColumns
     internal const string ReplacedFinding = "sprk_replacedfinding";
     internal const string PassStartedOn = "sprk_passstartedon";
     internal const string PassEndedOn = "sprk_passendedon";
+    internal const string FirstTryOn = "sprk_firsttryon";
     internal const string RightPosition = "sprk_rightposition";
     internal const string RightWalkDoneOn = "sprk_rightwalkdoneon";
     internal const string TaskPosition = "sprk_taskposition";
@@ -127,6 +138,17 @@ internal static partial class RenewalCheckColumns
     internal const string CountNoSeal = "sprk_countnoseal";
     internal const string CountSealDueSoon = "sprk_countsealduesoon";
     internal const string CountSealNoPeriod = "sprk_countsealnoperiod";
+    internal const string CountFindingMade = "sprk_countfindingmade";
+    internal const string CountFindingReopened = "sprk_countfindingreopened";
+    internal const string CountFindingClosed = "sprk_countfindingclosed";
+    internal const string CountFindingNotOwn = "sprk_countfindingnotown";
+    internal const string CountFindingNoOwner = "sprk_countfindingnoowner";
+    internal const string CountFindingNotDone = "sprk_countfindingnotdone";
+    internal const string CountLinesQuiet = "sprk_countlinesquiet";
+    internal const string CountAssigneeNone = "sprk_countassigneenone";
+    internal const string CountAssigneeRefused = "sprk_countassigneerefused";
+    internal const string CountAssigneeNotAnswered = "sprk_countassigneenotanswered";
+    internal const string CountFindingUnassigned = "sprk_countfindingunassigned";
     internal const string SealEarliestDue = "sprk_sealearliestdue";
     internal const string SealCheck = "sprk_sealcheck";
     internal const string SealAlert = "sprk_sealalert";
@@ -165,14 +187,18 @@ internal static partial class RenewalCheckColumns
         [PassesSeen] = new(RenewalCheckColumnKind.Whole),
         [Fingerprint] = new(RenewalCheckColumnKind.Code, 32),
         [FingerprintPlanner] = new(RenewalCheckColumnKind.Whole),
-        [CancelFingerprint] = new(RenewalCheckColumnKind.Code, 32),
-        [CancelFingerprintPlanner] = new(RenewalCheckColumnKind.Whole),
         [Attempts] = new(RenewalCheckColumnKind.Whole),
         [LastAttemptOn] = new(RenewalCheckColumnKind.DateTime),
+        [AttemptsOf] = new(RenewalCheckColumnKind.Code, 100),
+        [StartKind] = new(RenewalCheckColumnKind.Code, 16),
+        [StartCode] = new(RenewalCheckColumnKind.Code, 100),
+        [StartRunId] = new(RenewalCheckColumnKind.Id, IdLength),
+        [LastRunId] = new(RenewalCheckColumnKind.Id, IdLength),
         [FindingTaskId] = new(RenewalCheckColumnKind.Id, IdLength),
         [FindingGeneration] = new(RenewalCheckColumnKind.Whole),
-        [NoticesDue] = new(RenewalCheckColumnKind.Whole),
-        [NoticesSent] = new(RenewalCheckColumnKind.Whole),
+        [FindingAssignee] = new(RenewalCheckColumnKind.Id, IdLength),
+        [FindingAsked] = new(RenewalCheckColumnKind.Id, IdLength),
+        [QuietUntil] = new(RenewalCheckColumnKind.DateOnly),
         [AckPeriod] = new(RenewalCheckColumnKind.Whole),
         [AckBy] = new(RenewalCheckColumnKind.Id, IdLength),
         [AckOn] = new(RenewalCheckColumnKind.DateTime),
@@ -184,6 +210,7 @@ internal static partial class RenewalCheckColumns
         [ReplacedFinding] = new(RenewalCheckColumnKind.Code, 64),
         [PassStartedOn] = new(RenewalCheckColumnKind.DateTime),
         [PassEndedOn] = new(RenewalCheckColumnKind.DateTime),
+        [FirstTryOn] = new(RenewalCheckColumnKind.DateTime),
         [RightPosition] = new(RenewalCheckColumnKind.Id, IdLength),
         [RightWalkDoneOn] = new(RenewalCheckColumnKind.DateTime),
         [TaskPosition] = new(RenewalCheckColumnKind.Id, IdLength),
@@ -206,6 +233,17 @@ internal static partial class RenewalCheckColumns
         [CountNoSeal] = new(RenewalCheckColumnKind.Whole),
         [CountSealDueSoon] = new(RenewalCheckColumnKind.Whole),
         [CountSealNoPeriod] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingMade] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingReopened] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingClosed] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingNotOwn] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingNoOwner] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingNotDone] = new(RenewalCheckColumnKind.Whole),
+        [CountLinesQuiet] = new(RenewalCheckColumnKind.Whole),
+        [CountAssigneeNone] = new(RenewalCheckColumnKind.Whole),
+        [CountAssigneeRefused] = new(RenewalCheckColumnKind.Whole),
+        [CountAssigneeNotAnswered] = new(RenewalCheckColumnKind.Whole),
+        [CountFindingUnassigned] = new(RenewalCheckColumnKind.Whole),
         [SealEarliestDue] = new(RenewalCheckColumnKind.DateOnly),
         [SealCheck] = new(RenewalCheckColumnKind.Choice),
         [SealAlert] = new(RenewalCheckColumnKind.Choice),
@@ -231,6 +269,8 @@ internal static partial class RenewalCheckColumns
         [RenewalCheckRowKind.AcceptedDate] = [RightId, Slot, DesignItemId, TaskId],
         [RenewalCheckRowKind.TaskFinding] = [TaskId],
         [RenewalCheckRowKind.OfficeCount] = [OfficeCode],
+        [RenewalCheckRowKind.FindingTask] = [RightId],
+        [RenewalCheckRowKind.FindingLine] = [RightId, Period, Member],
     };
 
     /// <summary>The fixed id of the run-state row.</summary>

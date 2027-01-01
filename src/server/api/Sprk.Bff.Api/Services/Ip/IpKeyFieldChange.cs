@@ -38,7 +38,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// read before the checks, in one transaction with its change request. What Dataverse would ask of the person is asked as the person directly before it
 /// (<see cref="CallerMayMakeChangeAsync"/>): a missing right is 403 <c>record_creation.denied</c>, a question without an answer 503, nothing written. A version that
 /// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, and this route sends nothing again; a transaction Dataverse refused (<see cref="TransactionRefused"/>) is 500
-/// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>. The Dataverse client can send a transaction once more by
+/// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed, but where Dataverse does not accept a value of the right's own row (<see cref="ValueNotAcceptedCode"/>): that is 400, as the person's own write
+/// answers it, with Dataverse's code in the log; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>. The Dataverse client can send a transaction once more by
 /// itself, so every fault of it is answered by the change request first (<see cref="IpProcessingJobStore.EnsureLandedAsync"/>): when it is there, the change is saved, and when it can't be read, no
 /// answer says that nothing was changed.
 /// Any other change is the person's own conditional PATCH.</para>
@@ -693,10 +694,12 @@ internal static partial class IpKeyFieldChange
         }
         catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
         {
-            logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})",
-                entity, id, ex.GetType().Name, traceId);
-            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "A check could not be completed, so nothing was changed.", traceId);
+            var notAccepted = ValueNotAcceptedCode(ex, asApplication, entity, id);
+            logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the write was refused ({ExceptionType}, {ErrorCode}); nothing was changed (traceId={TraceId})",
+                entity, id, ex.GetType().Name, notAccepted, traceId);
+            return notAccepted is null
+                ? Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, "A check could not be completed, so nothing was changed.", traceId)
+                : CallerFailure(DataverseUserResponse.Fail(StatusCodes.Status400BadRequest, DataverseUserClientErrorCodes.BadRequest, "A value was not accepted."), traceId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
         {
@@ -854,6 +857,44 @@ internal static partial class IpKeyFieldChange
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Dataverse's codes for a value it does not accept in a column this route sends (Microsoft Learn, "Web service error codes"):
+    /// <c>PicklistValueOutOfRange</c> for a choice; <c>StringLengthTooLong</c>, <c>CrmSQLCharLengthTooLong</c> and <c>InvalidCharactersInField</c> for a number or the register.
+    /// The route sends no whole-number or decimal column.
+    /// </summary>
+    private static readonly IReadOnlySet<int> ValueNotAcceptedCodes = new HashSet<int>
+    {
+        unchecked((int)0x8004431A),
+        unchecked((int)0x80044331),
+        unchecked((int)0x80073001),
+        unchecked((int)0x80040278),
+    };
+
+    /// <summary>
+    /// Dataverse's code, as text for the log, where <paramref name="failure"/>, a refused transaction (<see cref="TransactionRefused"/>), names the request of
+    /// <paramref name="requests"/> that updates <paramref name="entity"/> <paramref name="id"/> and the code is one of <see cref="ValueNotAcceptedCodes"/>.
+    /// Else <c>null</c>: another code, or another request of the transaction.
+    /// </summary>
+    private static string? ValueNotAcceptedCode(Exception failure, IReadOnlyList<OrganizationRequest> requests, string entity, Guid id)
+    {
+        int? index = null;
+        for (var current = failure; current is not null; current = current.InnerException)
+        {
+            index ??= (current as DataverseTransactionException)?.FailedRequestIndex;
+            if (current is not FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> { Detail: { } fault })
+                continue;
+
+            index ??= (fault as Microsoft.Xrm.Sdk.ExecuteTransactionFault)?.FaultedRequestIndex;
+            return ValueNotAcceptedCodes.Contains(fault.ErrorCode)
+                   && index is { } at && at >= 0 && at < requests.Count
+                   && requests[at] is UpdateRequest { Target: { } target } && target.LogicalName == entity && target.Id == id
+                ? $"0x{fault.ErrorCode:X8}"
+                : null;
+        }
+
+        return null;
     }
 
     /// <summary>A write that got no answer (a fault or a timeout the caller did not cause), as the answer without a status the caller's client gives for

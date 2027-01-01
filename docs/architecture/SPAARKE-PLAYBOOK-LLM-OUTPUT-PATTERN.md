@@ -171,7 +171,7 @@ Worked example: `DAILY-BRIEFING-NARRATE.GenerateTldr` node.
 **A new "narrative output" consumer adds**:
 - 1 Action JPS (sprk_analysisaction row) — declarative; no code
 - 1 playbook (sprk_analysisplaybook + sprk_playbooknode rows) — declarative; no code
-- 1 destination node config (UpdateRecord / ReturnResponse / SendEmail / CreateNotification) — declarative; no code
+- 1 destination node config (UpdateRecord / ReturnResponse / CreateNotification) — declarative; no code
 
 **Zero new C# per consumer.** This is the right primitive for the Workspace UX narrative-output rollout.
 
@@ -181,7 +181,7 @@ Worked example: `DAILY-BRIEFING-NARRATE.GenerateTldr` node.
 
 | Scenario | Use this pattern? |
 |---|---|
-| LLM produces structured output from playbook runtime data → display in widget / write to Dataverse field / send via email | ✅ Yes |
+| LLM produces structured output from playbook runtime data → display in widget / write to Dataverse field / create a notification | ✅ Yes |
 | LLM produces structured output from a single Dataverse document (RAG, classification) | Consider AiAnalysis instead — it has knowledge-source + tool-handler integration (lift DEF-001 if structured input also needed) |
 | Pure C# computation (no LLM) | No LLM, no pattern. Write straight C#. |
 | One-shot LLM call from a single endpoint, no playbook composition needed | Consider direct `IOpenAiClient.GetStructuredCompletionRawAsync` call (R3 Daily Briefing's pre-R4 approach) — but verify the AI Architecture team approves; the playbook engine is the canonical surface for narrative outputs |

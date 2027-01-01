@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
+using Spaarke.Rules.Data;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
@@ -18,7 +19,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// IP rights. It reads everything fresh, stores nothing and writes nothing.
 /// </summary>
 /// <remarks>
-/// <para><b>Five sources</b>, each found as the application:</para>
+/// <para><b>Six sources</b>, each found as the application:</para>
 /// <list type="number">
 /// <item>the change requests (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>): open for <see cref="IpFactsChangedJob.OldAfter"/> or longer
 /// (<see cref="ChangeOpen"/>; with <see cref="IpPctFilingDateCorrection.SettingOffCode"/> when only the setting of the copy holds it back, which is no
@@ -30,7 +31,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <item>statements "closed by mistake" and settlements that are not trusted, and answers that differ, as <see cref="IpClosedByMistakeReader"/> says;</item>
 /// <item>rights with a creating Action of another filing type than they have (<see cref="FilingTypeAction"/>), worded by the filing type change's own decision
 /// (<see cref="IpKeyFieldChange.DecideAction"/>): an Action that is left, and one a person deleted earlier. No mark of a deleted Action is stored yet
-/// (<see cref="IpCreatingActionWriter.NoDeletedMark"/>), so the second has no entries today.</item>
+/// (<see cref="IpCreatingActionWriter.NoDeletedMark"/>), so the second has no entries today;</item>
+/// <item>rights that state "No priority claimed" and have a claimed priority link (<see cref="PriorityStatement"/>). A right that takes the answer of the right above it
+/// has no entry of its own.</item>
 /// </list>
 /// <para><b>What the caller sees.</b> Each right is then read AS THE CALLER (id and name). Only a right they can read is in the answer. An entry that is decided
 /// on, or takes something from, another right as well needs that right too: a right with another filing date is shown only to a caller who can also read the
@@ -38,12 +41,14 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// follows the caller's rights on the renewal rows of those rights (<see cref="IpRenewalReadRights.HeldAsync"/>, asked once for each right, before the answer is
 /// made): without them it is one that is not shown, as for a right they can't read. The time of a refusal comes from the change request of
 /// the changed right, and is given only to a caller who can read that one. When there is at least one entry that is not shown, the answer has one general mark
-/// (<see cref="Answer.OthersExist"/>): no number, no kind, not beside a right. The caller's read is made also when nothing was found, so its failure says nothing
+/// (<see cref="Answer.OthersExist"/>): no number, no kind, not beside a right. An entry of <see cref="PriorityStatement"/> is shown to a caller who can read its right and the
+/// other right of at least one of its links, and one that is not shown is not part of the mark. The caller's read is made also when nothing was found, so its failure says nothing
 /// about what exists; the log has ids and codes only.</para>
 /// <para><b>Said, never shown as empty.</b> A source that could not be read, or not all of it, is named by its kinds (<see cref="Answer.NotRead"/>); the entries
 /// of the others are shown. A source with more than its limit sets <see cref="Answer.NotComplete"/>. Both are the same for every caller,
 /// except that rows that could not be read for the caller's rights on them name those kinds too.</para>
-/// <para><b>Limits</b> are the constants below; every source has a fixed number of queries at most.</para>
+/// <para><b>Limits</b> are the constants below; every source has a fixed number of queries at most. <see cref="MaxEntriesPerKind"/> counts what was found, shown to the
+/// caller or not, those of <see cref="PriorityStatement"/> included; <see cref="Answer.NotComplete"/> says that there are more.</para>
 /// <para><b>Placement</b> (bff-extensions.md): the BFF, because it compares what the application reads with what the caller may read. No package, no
 /// registration, no background work.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: the follow-up's heartbeat has counts, and each reader answers for rights that a caller
@@ -81,15 +86,21 @@ internal static class IpUnfinishedList
     /// (<c>ip_filing_type.action_left</c>, <c>ip_filing_type.action_deleted_earlier</c>).</summary>
     internal const string FilingTypeAction = "FILING_TYPE_ACTION";
 
+    /// <summary>The right states that no priority is claimed, and a claimed link of it claims priority. Without a code and a time.</summary>
+    internal const string PriorityStatement = "PRIORITY_STATEMENT";
+
     /// <summary>Every kind, in the order of the answer.</summary>
     internal static readonly IReadOnlyList<string> Kinds =
-        [ChangeOpen, ChangeNotUsable, OtherFilingDate, EngineRefused, MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer, FilingTypeAction];
+        [ChangeOpen, ChangeNotUsable, OtherFilingDate, EngineRefused, MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer, FilingTypeAction, PriorityStatement];
 
     /// <summary>The right holds another date.</summary>
     internal const string OtherDateCode = "OTHER_DATE";
 
     /// <summary>The right holds no date.</summary>
     internal const string NoDateCode = "NO_DATE";
+
+    /// <summary>"No priority claimed", as the right stores it (<see cref="IpFactCodes.PriorityNotClaimed"/>).</summary>
+    internal const int NoPriorityClaimedOption = 100000001;
 
     private static readonly string[] ChangeKinds = [ChangeOpen, ChangeNotUsable, EngineRefused];
     private static readonly string[] MistakeKinds = [MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer];
@@ -108,6 +119,11 @@ internal static class IpUnfinishedList
 
     internal const int ComparedRightsPage = 5000;
 
+    /// <summary>The most claimed priority links that are looked at: this many pages of <see cref="PriorityLinksPage"/>.</summary>
+    internal const int MaxPriorityLinkPages = 5;
+
+    internal const int PriorityLinksPage = 5000;
+
     /// <summary>The most rights whose statements are read, <see cref="CorrectedCompletionActions.RightsPerRead"/> at a time.</summary>
     internal const int MaxRightsWithStatements = 200;
 
@@ -116,6 +132,9 @@ internal static class IpUnfinishedList
 
     /// <summary>The filing types are one page of reference data; more than this is not read.</summary>
     internal const int MaxFilingTypes = 5000;
+
+    /// <summary>The link types are one page of reference data too.</summary>
+    internal const int MaxLinkTypes = 5000;
 
     /// <summary>How many rights one read of the application names, and one read of the caller.</summary>
     internal const int RightsPerRead = 500;
@@ -134,7 +153,7 @@ internal static class IpUnfinishedList
     internal sealed record EntryRight(Guid Id, string? Name);
 
     /// <param name="Entries">What the caller may see, by kind, oldest first.</param>
-    /// <param name="OthersExist">There is at least one entry that needs a right the caller can't read.</param>
+    /// <param name="OthersExist">There is at least one entry, of another kind than <see cref="PriorityStatement"/>, that needs a right the caller can't read.</param>
     /// <param name="NotRead">The kinds whose source could not be read, or not all of it.</param>
     /// <param name="NotComplete">A source has more than its limit.</param>
     internal sealed record Answer(IReadOnlyList<Entry> Entries, bool OthersExist, IReadOnlyList<string> NotRead, bool NotComplete);
@@ -152,6 +171,7 @@ internal static class IpUnfinishedList
             await FromAsync([OtherFilingDate], () => OtherDatesAsync(origin, entities, types, found, ct)).ConfigureAwait(false);
         await FromAsync(MistakeKinds, () => MistakesAsync(mistakes, found, ct)).ConfigureAwait(false);
         await FromAsync([FilingTypeAction], () => ActionsAsync(entities, types, deletedMark ?? IpCreatingActionWriter.NoDeletedMark, found, ct)).ConfigureAwait(false);
+        await FromAsync([PriorityStatement], () => PriorityStatementsAsync(entities, types, found, logger, ct)).ConfigureAwait(false);
 
         IReadOnlyDictionary<Guid, string?> readable;
         try
@@ -324,6 +344,71 @@ internal static class IpUnfinishedList
             query.PageInfo.PageNumber++;
             query.PageInfo.PagingCookie = page.PagingCookie;
         }
+    }
+
+    /// <summary>
+    /// The rights that state "No priority claimed" and have a claimed link, from them, of a type that claims an earlier filing date. Only a right that answers for itself whether it
+    /// claims priority (<see cref="IpFactAssembly.PriorityClaimRight"/>): by its filing type's route its filing date is its own, or it has no filing type.
+    /// </summary>
+    private static async Task PriorityStatementsAsync(
+        IGenericEntityService entities, Lazy<Task<IReadOnlyList<FilingType>>> types, Findings found, ILogger logger, CancellationToken ct)
+    {
+        const string stating = "stating";
+        var taking = (await types.Value.ConfigureAwait(false)).Where(t => IpInternationalFilingDate.OriginOf(t.Route) != IpFilingDateOrigin.Own).Select(t => t.Id).ToHashSet();
+
+        var query = new QueryExpression(IpFactRows.LinkTable)
+        {
+            ColumnSet = new ColumnSet(IpLinks.FromRightColumn, IpLinks.ToRightColumn),
+            PageInfo = new PagingInfo { Count = PriorityLinksPage, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(IpFactRows.ClaimedColumn, ConditionOperator.Equal, true);
+        query.Criteria.AddCondition(IpLinks.LinkTypeColumn, ConditionOperator.In, await PriorityLinkTypesAsync(entities, ct).ConfigureAwait(false));
+        var from = query.AddLink(IpFamilyInvariant.RightTable, IpLinks.FromRightColumn, IpFactRows.RightIdColumn, JoinOperator.Inner);
+        from.EntityAlias = stating;
+        from.Columns = new ColumnSet(IpIdentity.FilingTypeColumn);
+        from.LinkCriteria.AddCondition(IpKeyFieldChange.PriorityClaimColumn, ConditionOperator.Equal, NoPriorityClaimedOption);
+        query.AddOrder("sprk_iprightlinkid", OrderType.Ascending);
+
+        var rights = new HashSet<Guid>();
+        while (true)
+        {
+            var page = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The links were not answered.");
+            foreach (var link in page.Entities)
+            {
+                var type = (EntityReference?)link.GetAttributeValue<AliasedValue>($"{stating}.{IpIdentity.FilingTypeColumn}")?.Value;
+                if (type is not null && taking.Contains(type.Id))
+                    continue;
+                var right = link.GetAttributeValue<EntityReference>(IpLinks.FromRightColumn)?.Id
+                    ?? throw new InvalidOperationException("The right that a link is from was not answered.");
+                rights.Add(right);
+                // Only a link that names no other right is to one outside the portfolio.
+                found.Add(PriorityStatement, right, null, null, link.GetAttributeValue<EntityReference>(IpLinks.ToRightColumn) is { } to ? [to.Id] : []);
+            }
+
+            if (!page.MoreRecords)
+                break;
+            if (query.PageInfo.PageNumber == MaxPriorityLinkPages)
+            {
+                found.NotComplete = true;
+                break;
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
+
+        logger.LogInformation("[IP-ADMIN] the unfinished follow-ups: {Count} right(s) with a statement about priority that does not agree with a link", rights.Count);
+    }
+
+    /// <summary>The ids of the link types that claim an earlier filing date (<see cref="IpFactCodes.IsPriorityClaimLinkType"/>). When one of their two codes is not there, this throws.</summary>
+    private static async Task<object[]> PriorityLinkTypesAsync(IGenericEntityService entities, CancellationToken ct)
+    {
+        var query = new QueryExpression(IpFactRows.LinkTypeTable) { ColumnSet = new ColumnSet(IpLinks.LinkTypeCodeColumn), TopCount = MaxLinkTypes };
+        var rows = (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The link types were not answered.")).Entities;
+        var claiming = rows.Where(t => IpFactCodes.IsPriorityClaimLinkType(t.GetAttributeValue<string>(IpLinks.LinkTypeCodeColumn))).ToList();
+        if (rows.Count == MaxLinkTypes || claiming.Select(t => t.GetAttributeValue<string>(IpLinks.LinkTypeCodeColumn)).Distinct(StringComparer.Ordinal).Count() != 2)
+            throw new InvalidOperationException("The link types that claim priority could not all be read.");
+        return [.. claiming.Select(t => (object)t.Id)];
     }
 
     private static async Task MistakesAsync(IpClosedByMistakeReader mistakes, Findings found, CancellationToken ct)
@@ -575,18 +660,22 @@ internal static class IpUnfinishedList
                 bases[at] = new(Earliest([bases[at].Since, since]), others);
         }
 
-        /// <summary>The entries for a caller who can see, for each kind, the rights that <paramref name="readable"/> says, and whether there are others.</summary>
+        /// <summary>The entries for a caller who can see, for each kind, the rights that <paramref name="readable"/> says, and whether there are others. Those of
+        /// <see cref="PriorityStatement"/> don't count as others.</summary>
         public (IReadOnlyList<(string Kind, Guid? RightId, string? Code, DateTime? Since)> Shown, bool Others) For(Func<string, Guid, bool> readable)
         {
             var shown = new List<(string Kind, Guid? RightId, string? Code, DateTime? Since)>();
+            var others = false;
             foreach (var ((kind, rightId, code), bases) in _entries)
             {
                 var seen = rightId is { } right && !readable(kind, right) ? [] : bases.Where(b => b.With.All(other => readable(kind, other))).ToList();
                 if (seen.Count > 0)
                     shown.Add((kind, rightId, code, Earliest(seen.Select(b => b.Since))));
+                else
+                    others |= kind != PriorityStatement;
             }
 
-            return (shown, shown.Count < _entries.Count);
+            return (shown, others);
         }
 
         /// <summary>Takes out what the entries of <paramref name="kinds"/> say with <paramref name="right"/>, as if it had not been found.</summary>
@@ -600,15 +689,15 @@ internal static class IpUnfinishedList
             }
         }
 
-        /// <summary>Takes out what is about a right that is not <paramref name="there"/>: its entries, and those that compare with it. A right that a statement or
-        /// a request names and that is not there asks nothing of a caller, except for the time that comes from it.</summary>
+        /// <summary>Takes out what is about a right that is not <paramref name="there"/>: its entries, and those that compare with it or
+        /// come from a link to it. A right that a statement or a request names and that is not there asks nothing of a caller, except for the time that comes from it.</summary>
         public void Keep(Func<Guid, bool> there)
         {
             foreach (var (key, bases) in _entries.ToList())
             {
                 if (key.RightId is { } right && !there(right))
                     bases.Clear();
-                else if (key.Kind is OtherFilingDate or EngineRefused)
+                else if (key.Kind is OtherFilingDate or EngineRefused or PriorityStatement)
                     bases.RemoveAll(b => !b.With.All(there));
                 else
                     _entries[key] = [.. bases.Select(b => b with { With = [.. b.With.Where(there)] })];

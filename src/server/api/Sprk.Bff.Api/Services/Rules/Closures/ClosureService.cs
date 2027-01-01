@@ -76,7 +76,7 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// Task 408b B1: which right the row, its source Action and the request name. Production sets <see cref="ClosureRight.Over"/>, in
-    /// <c>RulesModule.AddClosures</c> only (<c>RightSourceWiringGuardTests</c>). Never the interactive commit's seam. Without one, every close and confirm
+    /// <c>RulesModule.AddClosures</c> only (<c>RightSourceWiringGuardTests</c>). Without one, every close and confirm
     /// is <see cref="ClosureCodes.Unavailable"/>.
     /// </summary>
     internal ClosureRightSource RightSource { get; init; } = ClosureRight.None;
@@ -86,6 +86,12 @@ internal sealed partial class ClosureService
 
     /// <summary>The earliest completion date a close accepts (uac-r2 409a F2: a date the Dataverse date column and the calendar both hold).</summary>
     internal static readonly DateOnly EarliestCompletion = new(1900, 1, 1);
+
+    /// <summary>
+    /// The earliest completion date of a Task that was created at <paramref name="createdOn"/>. That time is UTC and the caller's local date of creation is at most one day before its UTC date, so the
+    /// bound is the UTC date less one day (never refuses a true local date; refuses anything earlier).
+    /// </summary>
+    internal static DateOnly EarliestCompletionOf(DateTime createdOn) => DateOnly.FromDateTime(createdOn).AddDays(-1);
 
     /// <summary>
     /// Task 405b (uac-r2 item 7): how long a close's write and the steps after it (IP's outcome, the completion Action) may take, on a token of their own. They
@@ -126,16 +132,212 @@ internal sealed partial class ClosureService
         Guid taskId, TaskCloseRequest? request, ClosureCaller caller, bool bulk, string correlationId, CancellationToken ct)
     {
         // (1) Shape. Nothing about a record is told here: the route filter has answered for the Task already.
-        if (taskId == Guid.Empty || request is null || request.RightId is not { } rightId || rightId == Guid.Empty || string.IsNullOrWhiteSpace(request.Outcome))
+        if (ShapeOf(taskId, request?.Outcome, request?.RightId, request?.CompletedDate, caller, out var asked) is { } malformed)
+            return malformed;
+        var (rightId, outcome, choice, completedOn, _) = asked;
+
+        // Task 408b-2: while no close takes a list, the answer is the same whatever is named, and nothing is read.
+        var leaveOut = TaskChoiceDoor.Asks(request!.LeaveOut) ? request.LeaveOut : null;
+        if (leaveOut is not null && !bulk && !ChoiceDoor.ClosingTakesAList)
+            return LeaveOutNotAvailable();
+
+        // (2) to (6) Everything that is read and asked before the write.
+        var judged = await JudgeAsync(taskId, asked, caller, bulk, leaveOut is not null, ct).ConfigureAwait(false);
+        if (judged.Refusal is { } refused)
+            return refused;
+        var (task, own, action, app) = (judged.Task!, judged.Own!, judged.Action, judged.App);
+        if (judged.Notice is { } noticeKind)
+            return await CloseNoticeAsync(noticeKind, own, action, rightId, outcome, completedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
+
+        var release = judged.Release!;
+        var renewalPeriod = judged.RenewalPeriod;
+
+        // Task 405b: the completion Action is keyed on the renewal period for Completed and Abandoned only: the two outcomes IP can also raise for a period, so whichever side records first holds
+        // the one key.
+        var actionPeriod = outcome is ContentCompletionOutcome.Completed or ContentCompletionOutcome.Abandoned ? renewalPeriod : null;
+
+        // (5) Already closed: the same close again re-runs the enqueue (decision 2); another outcome is a conflict.
+        if (judged.State == TaskCloseState.ClosedWithTheOutcome)
+        {
+            // Task 408b-2: what was left out was decided at the close. The answer depends on nothing else: neither on whether that close left anything out, nor on who closed the Task.
+            if (leaveOut is not null)
+                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.LeaveOutAlreadyClosed, AlreadyClosedTakesNoListText);
+
+            // uac-r2 409a pass 2 F1: the repeat records the completion under the date the close STORED, never the retry's: a retry naming another
+            // date is a conflict, a retry naming none uses the stored one. A stored close whose date cannot be read refuses (no guessed date).
+            // Task 405b: a renewal's repeat first finishes its closure record and IP's outcome, on the record's own date (a person can edit the Task's).
+            var closedOn = StoredCloseDate(task, task.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)!.Value);
+            var resumed = await ResumeRenewalAsync(own, action, app, rightId, renewalPeriod, outcome, closedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
+            if (resumed.Refusal is { } resumeRefused)
+                return resumeRefused;
+
+            ct.ThrowIfCancellationRequested();
+            using var resuming = new CancellationTokenSource(AfterWriteLimit);
+            var resumedRenewal = await FinishRenewalAsync(resumed.Close, action, app, resuming.Token).ConfigureAwait(false);
+            if (resumedRenewal.Refusal is { } resumeStopped)
+                return resumeStopped;
+
+            return await RecordCompletionAsync(taskId, action, rightId, outcome, resumedRenewal.Close?.PaidOn ?? closedOn!.Value, release.Catalog, choice,
+                    new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, period: actionPeriod,
+                    renewalAlreadyPaid: resumedRenewal.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: resumed.RowProblem is not null, resuming.Token)
+                .ConfigureAwait(false);
+        }
+
+        if (judged.State == TaskCloseState.ClosedOtherwise)
+            return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task is already closed with another outcome.");
+
+        var siblings = judged.Siblings;
+
+        // Task 405b: IP's renewal row and the closure record, before the write.
+        var renewal = await BeginRenewalAsync(own, action, app, rightId, renewalPeriod, outcome, completedOn, caller, ct).ConfigureAwait(false);
+        if (renewal.Refusal is { } renewalRefused)
+            return renewalRefused;
+
+        // Task 408b-2: a close with a list has a record and an id of its own, opened before the write. Never for a renewal Task, which was refused above.
+        StoredCloseChoice? openChoice = null;
+        if (leaveOut is not null)
+        {
+            var begun = await BeginLeaveOutAsync(own, action, rightId, outcome, completedOn, leaveOut, release.Catalog, caller, ct).ConfigureAwait(false);
+            if (begun.Refusal is { } leaveOutRefused)
+                return leaveOutRefused;
+            openChoice = begun.Opened;
+        }
+
+        // (7) One all-or-nothing write of the Task and its siblings, under the close's run id (decision 4), and with it the Task's closure record (task
+        // 405b, uac-r2 item 2). From here on the request's own token is not used: a browser that goes away must not leave a written close unfinished.
+        ct.ThrowIfCancellationRequested();
+        using var closing = new CancellationTokenSource(AfterWriteLimit);
+        var openRecord = renewal.Close?.OpenRecord;
+        var route = new EngineRunRoute(EngineRunKind.Closure, openChoice?.Choice.CloseId ?? ClosureRunId.For(taskId, choice));
+        var closes = new List<EngineEventUpdate> { Close(own, action, rightId, choice, completedOn, caller.SystemUserId) with { CloseId = openChoice?.Choice.CloseId } };
+        closes.AddRange(siblings.Select(s => Close(s, action, rightId, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
+        EngineEventWriteResult written;
+        try
+        {
+            var record = openChoice is not null ? _runs.CloseChoiceCompletion(openChoice)
+                : openRecord is not null ? _runs.ClosureCompletion(openRecord, renewal.Close!.Closure) : null;
+            written = await _writer.CloseAsync(route, closes, record, closing.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // uac-r2 (2026-12-23): the write may have gone through, so this answer never says that the Task was not closed.
+            _logger.LogError("[RULES-CLOSE] Task {TaskId}: the close's write ended without an answer ({ExceptionType}, {Code}); the same close again finds out.",
+                taskId, ex.GetType().Name, ClosureCodes.CloseUnconfirmed);
+            return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CloseUnconfirmed,
+                "We couldn't confirm that the task was closed. Try again; it won't be closed twice.");
+        }
+
+        switch (written.Outcome)
+        {
+            case EngineEventWriteOutcome.Written:
+                break;
+            case EngineEventWriteOutcome.NotFound when siblings.Count > 0:
+                // uac-r2 409a K4: a row of the group went away between the read and the write (the caller holds Write on the Task, so this is
+                // a change under the close, not an existence question): nothing was written; try again.
+                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The Task or a task of its group changed while it was closed. Try again.");
+            case EngineEventWriteOutcome.NotFound:
+                return ClosureResult.Refused(ClosureRefusal.NotFound);
+            case EngineEventWriteOutcome.Conflict:
+            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.MatchKeyChangedCode:
+                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The Task or a task of its group changed while it was closed. Try again.");
+            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.NotOpenCode:
+                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task or a task of its group was closed meanwhile. Try again.");
+            default:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close was refused ({ReasonCode}); nothing written.", taskId, written.ReasonCode);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused,
+                    written.ReasonCode == ExecutorCodes.SealRefused ? CloseNotVerifiedText : "The Task cannot be closed.", written.ReasonCode);
+        }
+
+        if (openRecord is not null && openRecord.Closure != renewal.Close!.Closure)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the open closure record of {PreviousCloser} was replaced by the close of {Closer}.",
+                taskId, openRecord.Closure.ClosedBy, renewal.Close.Closure.ClosedBy);
+        }
+
+        if (renewal.RowProblem is { } rowProblem)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed as {Outcome}; IP's renewal row of its period needs correcting ({Code}) and the period is still open.",
+                taskId, outcome, rowProblem);
+        }
+
+        // Task 405b: IP's outcome recorded, before the completion Action. The record was completed by the write above.
+        var finished = await FinishRenewalAsync(renewal.Close is { } closed ? closed with { OpenRecord = null } : null, action, app, closing.Token).ConfigureAwait(false);
+        if (finished.Refusal is { } renewalStopped)
+            return renewalStopped;
+
+        // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
+        return await RecordCompletionAsync(taskId, action, rightId, outcome, completedOn, release.Catalog, choice,
+                judged.Counts, repeated: false, correlationId, period: actionPeriod,
+                renewalAlreadyPaid: finished.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>What a close asks for, once its shape is checked.</summary>
+    private readonly record struct CloseAsk(Guid RightId, ContentCompletionOutcome Outcome, int Choice, DateOnly CompletedOn, DateOnly? Given);
+
+    /// <summary>Step (1): the refusal of a request that no Task could be closed with, or null and what it asks for. Reads nothing.</summary>
+    private static ClosureResult? ShapeOf(Guid taskId, string? outcomeName, Guid? right, DateOnly? completedDate, ClosureCaller caller, out CloseAsk asked)
+    {
+        asked = default;
+        if (taskId == Guid.Empty || right is not { } rightId || rightId == Guid.Empty || string.IsNullOrWhiteSpace(outcomeName))
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.InvalidRequest, "The request needs an outcome and the rightId of the Task.");
-        if (!TryParseOutcome(request.Outcome, out var outcome))
+        if (!TryParseOutcome(outcomeName, out var outcome))
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.InvalidOutcome, "The outcome is not a completion outcome.");
-        if (request.CompletedDate is { } given && given > caller.Today)
+        if (completedDate is { } given && given > caller.Today)
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.FutureCompletion, "A completion date cannot be in the future.");
-        if (request.CompletedDate is { } early && early < EarliestCompletion)
+        if (completedDate is { } early && early < EarliestCompletion)
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletionBeforeTask, "A completion date cannot be before the Task was created.");
-        var completedOn = request.CompletedDate ?? caller.Today;
-        var choice = CompletionOutcomeChoice.Of(outcome);
+        asked = new CloseAsk(rightId, outcome, CompletionOutcomeChoice.Of(outcome), completedDate ?? caller.Today, completedDate);
+        return null;
+    }
+
+    /// <summary>Whether a Task that passed the checks is open.</summary>
+    private enum TaskCloseState
+    {
+        Open = 0,
+
+        /// <summary>It is closed, with the outcome the request names.</summary>
+        ClosedWithTheOutcome,
+
+        /// <summary>It is closed in another way.</summary>
+        ClosedOtherwise,
+    }
+
+    /// <summary>What <see cref="JudgeAsync"/> found. With a <see cref="Refusal"/> nothing else is set.</summary>
+    private sealed record JudgedClose(ClosureResult? Refusal)
+    {
+        public Entity? Task { get; init; }
+
+        public VerifiedEngineRow? Own { get; init; }
+
+        public Guid Action { get; init; }
+
+        public Guid App { get; init; }
+
+        /// <summary>Set for a notice on a right: nothing after it was looked at.</summary>
+        public RightNoticeKind? Notice { get; init; }
+
+        public ClosureRelease? Release { get; init; }
+
+        public int? RenewalPeriod { get; init; }
+
+        public TaskCloseState State { get; init; }
+
+        /// <summary>The Tasks of its group that close with it, of an open Task.</summary>
+        public IReadOnlyList<VerifiedEngineRow> Siblings { get; init; } = [];
+
+        public SiblingCounts Counts { get; init; } = new(0, 0, 0, null);
+
+        public static implicit operator JudgedClose(ClosureResult refusal) => new(refusal);
+    }
+
+    /// <summary>
+    /// Steps (2) to (6): every read and every question of a close before its first write, for a close and for its preview (task 408b-2) alike. Writes nothing.
+    /// <paramref name="withList"/>: Tasks are left out, or the person asks what could be: that needs Write on the right too, and no notice and no renewal Task takes it.
+    /// </summary>
+    private async Task<JudgedClose> JudgeAsync(Guid taskId, CloseAsk asked, ClosureCaller caller, bool bulk, bool withList, CancellationToken ct)
+    {
+        var (rightId, outcome, choice, _, completedDate) = asked;
 
         // (2) The Task, app-only.
         var task = await ReadTaskAsync(taskId, ct).ConfigureAwait(false);
@@ -144,10 +346,8 @@ internal sealed partial class ClosureService
         if (!EngineEventColumns.IsEngineStamped(task))
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NotEngineTask, "Only a Task the rules engine created can be closed here.");
 
-        // uac-r2 409a F2: not before the Task existed. createdon is UTC; the caller's local date of creation is at most one day before its UTC date,
-        // so the bound is the UTC date less one day (never refuses a true local date; refuses anything earlier).
-        if (request.CompletedDate is { } dated && task.GetAttributeValue<DateTime?>(CreatedOnColumn) is { } createdOn
-            && dated < DateOnly.FromDateTime(createdOn).AddDays(-1))
+        // uac-r2 409a F2: not before the Task existed.
+        if (completedDate is { } dated && task.GetAttributeValue<DateTime?>(CreatedOnColumn) is { } createdOn && dated < EarliestCompletionOf(createdOn))
         {
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletionBeforeTask, "A completion date cannot be before the Task was created.");
         }
@@ -172,6 +372,9 @@ internal sealed partial class ClosureService
             return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SourceActionNotWritable,
                 "Closing this Task records its completion against the Action it was raised by, and you cannot change that Action.");
         }
+
+        if (withList && bulk)
+            return LeaveOutNotAccepted(BulkTakesNoList);
 
         // uac-r2 409a K3: the stamps are writer-only on BFF paths only (not field-secured), so before anything acts on the source Action the link
         // is re-derived from what a person cannot set natively: the Task created by this application and its intent key a CreateTask intent of that Action,
@@ -223,9 +426,19 @@ internal sealed partial class ClosureService
                     "The Task cannot be closed here: its right cannot be confirmed.");
         }
 
+        // Task 408b-2: a list changes what the right's Action brings, so the person needs Write on the right too.
+        if (withList && !await CallerMayChangeRightAsync(caller, taskId, rightId, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the caller may not change its right; a list needs that; nothing written.", taskId);
+            return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.RightNotWritable,
+                "Leaving out Tasks needs the permission to change the right this Task is about, and you cannot change it. Nothing was stored.");
+        }
+
         // Task 405d: a notice on a right, of exactly the kinds that are listed: its kind says how it is closed, never a release.
+        if (withList && NoticeKinds.KindOf(own) is not null)
+            return LeaveOutNotAccepted(BulkTakesNoList);
         if (NoticeKinds.KindOf(own) is { } noticeKind)
-            return await CloseNoticeAsync(noticeKind, own, action, rightId, outcome, completedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
+            return new JudgedClose(null) { Task = task, Own = own, Action = action, App = app, Notice = noticeKind };
 
         // (4) The release: the outcome must be one the catalog declares for the Task type; the member's close mode and class (design 8.7).
         var release = await LoadReleaseAsync(ct).ConfigureAwait(false);
@@ -285,7 +498,7 @@ internal sealed partial class ClosureService
             if (await AbandonedRefusalAsync(taskId, rightId, memberKey, outcome, app, ct).ConfigureAwait(false) is { } abandonedRefused)
                 return abandonedRefused;
 
-            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
+            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until there is a confirm dialog in production;
             // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (lone.CloseMode == ContentCloseMode.Decision)
             {
@@ -320,7 +533,7 @@ internal sealed partial class ClosureService
             }
 
             member = found;
-            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
+            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until there is a confirm dialog in production;
             // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (member.CloseMode == ContentCloseMode.Decision)
             {
@@ -337,43 +550,24 @@ internal sealed partial class ClosureService
             }
         }
 
-        // Task 405b: the renewal period this Task is for, if any. The member key is the one the intent key binds (above). The completion Action is keyed on
-        // it for Completed and Abandoned only: the two outcomes IP can also raise for a period, so whichever side records first holds the one key.
+        // Task 405b: the renewal period this Task is for, if any. The member key is the one the intent key binds (above).
         var renewalPeriod = RenewalPeriodOf(blockId, memberKey);
-        var actionPeriod = outcome is ContentCompletionOutcome.Completed or ContentCompletionOutcome.Abandoned ? renewalPeriod : null;
 
-        // (5) Already closed: the same close again re-runs the enqueue (decision 2); another outcome is a conflict.
+        // Task 408b-2: whatever the outcome.
+        if (withList && renewalPeriod is not null)
+            return LeaveOutNotAccepted("The closing of a renewal task does not take leaveOut.");
+
+        // (5) Already closed: the caller answers it.
+        var judged = new JudgedClose(null) { Task = task, Own = own, Action = action, App = app, Release = release, RenewalPeriod = renewalPeriod };
         var stored = task.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value;
         if (stored is not { } status || !EventStatusCode.IsOpenWork(status))
         {
-            if (task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value == choice
-                && stored == EngineEventWriter.ClosureStatusFor(choice))
-            {
-                // uac-r2 409a pass 2 F1: the repeat records the completion under the date the close STORED, never the retry's: a retry naming another
-                // date is a conflict, a retry naming none uses the stored one. A stored close whose date cannot be read refuses (no guessed date).
-                // Task 405b: a renewal's repeat first finishes its closure record and IP's outcome, on the record's own date (a person can edit the Task's).
-                var closedOn = StoredCloseDate(task, stored.Value);
-                var resumed = await ResumeRenewalAsync(own, action, app, rightId, renewalPeriod, outcome, closedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
-                if (resumed.Refusal is { } resumeRefused)
-                    return resumeRefused;
-
-                ct.ThrowIfCancellationRequested();
-                using var resuming = new CancellationTokenSource(AfterWriteLimit);
-                var resumedRenewal = await FinishRenewalAsync(resumed.Close, action, app, resuming.Token).ConfigureAwait(false);
-                if (resumedRenewal.Refusal is { } resumeStopped)
-                    return resumeStopped;
-
-                return await RecordCompletionAsync(taskId, action, rightId, outcome, resumedRenewal.Close?.PaidOn ?? closedOn!.Value, release.Catalog, choice,
-                        new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, period: actionPeriod,
-                        renewalAlreadyPaid: resumedRenewal.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: resumed.RowProblem is not null, resuming.Token)
-                    .ConfigureAwait(false);
-            }
-
-            return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task is already closed with another outcome.");
+            var same = task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value == choice && stored == EngineEventWriter.ClosureStatusFor(choice);
+            return judged with { State = same ? TaskCloseState.ClosedWithTheOutcome : TaskCloseState.ClosedOtherwise };
         }
 
         // Task 405b (uac-r2 ruling, 2026-12-22): the date becomes IP's paid date, so the person names it; today is never filled in for them.
-        if (renewalPeriod is not null && outcome == ContentCompletionOutcome.Completed && request.CompletedDate is null && RenewalWritesOn)
+        if (renewalPeriod is not null && outcome == ContentCompletionOutcome.Completed && completedDate is null && RenewalWritesOn)
         {
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletedDateRequired,
                 "A renewal task is closed as Completed with the date its fee was paid. Give the completion date.");
@@ -463,6 +657,13 @@ internal sealed partial class ClosureService
                     var notFound = plan.CountNotAmong(members, own, action);
                     if (notFound > 0)
                     {
+                        // Task 408b-2: a Task that a person left out when recording the Action was never created, so it is not one that stayed open.
+                        plan = await WithoutLeftOutAsync(plan, action, rightId, ct).ConfigureAwait(false);
+                        notFound = plan.CountNotAmong(members, own, action);
+                    }
+
+                    if (notFound > 0)
+                    {
                         _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its block's plan names {Count} member(s) that its block does not hold ({Code}); reported as not closed.",
                             taskId, notFound, ClosureCodes.SiblingNotFound);
                     }
@@ -489,77 +690,7 @@ internal sealed partial class ClosureService
             }
         }
 
-        // Task 405b: IP's renewal row and the closure record, before the write.
-        var renewal = await BeginRenewalAsync(own, action, app, rightId, renewalPeriod, outcome, completedOn, caller, ct).ConfigureAwait(false);
-        if (renewal.Refusal is { } renewalRefused)
-            return renewalRefused;
-
-        // (7) One all-or-nothing write of the Task and its siblings, under the close's run id (decision 4), and with it the Task's closure record (task
-        // 405b, uac-r2 item 2). From here on the request's own token is not used: a browser that goes away must not leave a written close unfinished.
-        ct.ThrowIfCancellationRequested();
-        using var closing = new CancellationTokenSource(AfterWriteLimit);
-        var openRecord = renewal.Close?.OpenRecord;
-        var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
-        var closes = new List<EngineEventUpdate> { Close(own, action, rightId, choice, completedOn, caller.SystemUserId) };
-        closes.AddRange(siblings.Select(s => Close(s, action, rightId, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
-        EngineEventWriteResult written;
-        try
-        {
-            written = await _writer.CloseAsync(
-                route, closes, openRecord is null ? null : _runs.ClosureCompletion(openRecord, renewal.Close!.Closure), closing.Token).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            // uac-r2 (2026-12-23): the write may have gone through, so this answer never says that the Task was not closed.
-            _logger.LogError("[RULES-CLOSE] Task {TaskId}: the close's write ended without an answer ({ExceptionType}, {Code}); the same close again finds out.",
-                taskId, ex.GetType().Name, ClosureCodes.CloseUnconfirmed);
-            return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CloseUnconfirmed,
-                "We couldn't confirm that the task was closed. Try again; it won't be closed twice.");
-        }
-
-        switch (written.Outcome)
-        {
-            case EngineEventWriteOutcome.Written:
-                break;
-            case EngineEventWriteOutcome.NotFound when siblings.Count > 0:
-                // uac-r2 409a K4: a row of the group went away between the read and the write (the caller holds Write on the Task, so this is
-                // a change under the close, not an existence question): nothing was written; try again.
-                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The Task or a task of its group changed while it was closed. Try again.");
-            case EngineEventWriteOutcome.NotFound:
-                return ClosureResult.Refused(ClosureRefusal.NotFound);
-            case EngineEventWriteOutcome.Conflict:
-            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.MatchKeyChangedCode:
-                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The Task or a task of its group changed while it was closed. Try again.");
-            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.NotOpenCode:
-                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task or a task of its group was closed meanwhile. Try again.");
-            default:
-                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close was refused ({ReasonCode}); nothing written.", taskId, written.ReasonCode);
-                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused,
-                    written.ReasonCode == ExecutorCodes.SealRefused ? CloseNotVerifiedText : "The Task cannot be closed.", written.ReasonCode);
-        }
-
-        if (openRecord is not null && openRecord.Closure != renewal.Close!.Closure)
-        {
-            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the open closure record of {PreviousCloser} was replaced by the close of {Closer}.",
-                taskId, openRecord.Closure.ClosedBy, renewal.Close.Closure.ClosedBy);
-        }
-
-        if (renewal.RowProblem is { } rowProblem)
-        {
-            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed as {Outcome}; IP's renewal row of its period needs correcting ({Code}) and the period is still open.",
-                taskId, outcome, rowProblem);
-        }
-
-        // Task 405b: IP's outcome recorded, before the completion Action. The record was completed by the write above.
-        var finished = await FinishRenewalAsync(renewal.Close is { } closed ? closed with { OpenRecord = null } : null, action, app, closing.Token).ConfigureAwait(false);
-        if (finished.Refusal is { } renewalStopped)
-            return renewalStopped;
-
-        // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
-        return await RecordCompletionAsync(taskId, action, rightId, outcome, completedOn, release.Catalog, choice,
-                new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, period: actionPeriod,
-                renewalAlreadyPaid: finished.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
-            .ConfigureAwait(false);
+        return judged with { Siblings = siblings, Counts = new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode) };
     }
 
     private const string CloseNotVerifiedText = "The Task's rules marking could not be verified, so it cannot be closed here. Ask an administrator to check the Task.";
@@ -596,6 +727,20 @@ internal sealed partial class ClosureService
 
         caller.RefusedActions.Add(action);
         return false;
+    }
+
+    /// <summary>Task 408b-2: the caller's Write (with Read) on the right, asked as the caller. No check, a fault and a no are all false.</summary>
+    private async Task<bool> CallerMayChangeRightAsync(ClosureCaller caller, Guid taskId, Guid rightId, CancellationToken ct)
+    {
+        try
+        {
+            return caller.CanWriteRight is { } ask && await ask(rightId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the caller's access check on its right failed ({ExceptionType}); refused.", taskId, ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>
@@ -662,7 +807,7 @@ internal sealed partial class ClosureService
                 ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
                     recorded.Code == CompletionCodes.DeletedByPerson ? CompletionCodes.DeletedByPersonDetail
                         : "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
-                : NotEnqueued(recorded.Code);
+                : NotEnqueued(recorded.Code == CompletionCodes.ChoiceUnavailable ? null : recorded.Code); // Task 408b-2: nobody is told that something was left out
         }
 
         _logger.LogInformation("[RULES-CLOSE] Task {TaskId} closed ({Outcome}); {Siblings} sibling(s) closed by block; completion {Completion}.",
@@ -766,6 +911,13 @@ internal sealed partial class ClosureService
     /// <summary>The block members a trusted run's stored plan names (CreateTask Task intents of the Task's block).</summary>
     private sealed record BlockPlan(BlockPlanState State, IReadOnlyList<CreateTaskIntent> Members)
     {
+        /// <summary>The whole plan the members are from; null when there is none.</summary>
+        public OutcomePlan? Plan { get; private init; }
+
+        /// <summary>The plan of a trusted run, with the block members among <paramref name="intents"/>.</summary>
+        public static BlockPlan Of(OutcomePlan plan, IReadOnlyList<PlanIntent> intents) =>
+            new(BlockPlanState.Verified, intents.OfType<CreateTaskIntent>().Where(i => i.EventKind == PlanEventKind.Task && i.BlockId is not null).ToList()) { Plan = plan };
+
         public static BlockPlan Unavailable { get; } = new(BlockPlanState.Unavailable, []);
 
         public static BlockPlan Untrusted { get; } = new(BlockPlanState.Untrusted, []);
@@ -807,9 +959,17 @@ internal sealed partial class ClosureService
         var (state, plan, _) = await ReadStoredPlanAsync(task, action, rightId, ct).ConfigureAwait(false);
         return plan is null
             ? (state == BlockPlanState.Untrusted ? BlockPlan.Untrusted : BlockPlan.Unavailable)
-            : new BlockPlan(BlockPlanState.Verified,
-                plan.Intents.OfType<CreateTaskIntent>().Where(i => i.EventKind == PlanEventKind.Task && i.BlockId is not null).ToList());
+            : BlockPlan.Of(plan, plan.Intents);
     }
+
+    /// <summary>
+    /// Task 408b-2: <paramref name="block"/> without the Tasks a person left out when recording <paramref name="action"/> (<see cref="TaskChoices.Apply"/>). Unchanged when
+    /// there is no choice, and when it is not trusted or cannot be read: those Tasks are then reported as not closed.
+    /// </summary>
+    private async Task<BlockPlan> WithoutLeftOutAsync(BlockPlan block, Guid action, Guid rightId, CancellationToken ct) =>
+        block.Plan is { } plan && (await _runs.ReadTaskChoiceAsync(action, rightId, ct).ConfigureAwait(false)).Found is { } found
+            ? BlockPlan.Of(plan, TaskChoices.Apply(plan, found.ToChoice(), rightId.ToString("D", System.Globalization.CultureInfo.InvariantCulture), firstRun: false).Intents)
+            : block;
 
     /// <summary>
     /// The stored plan of the run that wrote <paramref name="task"/> (see <see cref="ReadBlockPlanAsync"/> for what is believed), whole: the plan

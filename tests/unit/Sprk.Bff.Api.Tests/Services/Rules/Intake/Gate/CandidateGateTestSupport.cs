@@ -1,5 +1,8 @@
 using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
@@ -216,6 +219,21 @@ internal sealed class FakeCandidateAccess : ICandidateAccess
         return Task.FromResult<IReadOnlyDictionary<Guid, bool?>>(rightIds.ToDictionary(id => id, id => FaultedRights.Contains(id) ? null : (bool?)!Walled.Contains(id)));
     }
 
+    /// <summary>The Tasks the caller cannot read.</summary>
+    public HashSet<Guid> WalledTasks { get; } = new();
+
+    /// <summary>The Tasks whose read check is not answered.</summary>
+    public HashSet<Guid> UnansweredTasks { get; } = new();
+
+    /// <summary>The Tasks asked about.</summary>
+    public List<Guid> TaskChecks { get; } = new();
+
+    public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(IReadOnlyCollection<Guid> taskIds, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        TaskChecks.AddRange(taskIds);
+        return Task.FromResult<IReadOnlyDictionary<Guid, bool?>>(taskIds.ToDictionary(id => id, id => UnansweredTasks.Contains(id) ? null : (bool?)!WalledTasks.Contains(id)));
+    }
+
     public Task<bool> CanCallerRecordAsync(Guid rightId, ClaimsPrincipal caller, CancellationToken ct)
     {
         RecordChecks.Add(rightId);
@@ -265,6 +283,18 @@ internal sealed class FakeActionRecorder : ICandidateActionRecorder
 
     public Task<string?> RightRefusalAsync(DocketCandidate candidate, CancellationToken ct) => Task.FromResult(RightRefusal);
 
+    /// <summary>What the look at the Action and its owner answers; null: Tasks can be left out.</summary>
+    public string? ChoiceRefusal { get; set; }
+
+    /// <summary>The candidates that look was asked about.</summary>
+    public List<DocketCandidate> ChoiceLooks { get; } = new();
+
+    public Task<string?> ChoiceRefusalAsync(DocketCandidate next, Guid person, CancellationToken ct)
+    {
+        ChoiceLooks.Add(next);
+        return Task.FromResult(ChoiceRefusal);
+    }
+
     public async Task<CandidateRecordResult> RecordAsync(DocketCandidate candidate, string correlationId, CancellationToken ct)
     {
         await Task.Yield(); // let a concurrent confirm interleave
@@ -282,6 +312,14 @@ internal sealed class FakeActionRecorder : ICandidateActionRecorder
             return new CandidateRecordResult(CandidateRecordState.Recorded, action);
         }
     }
+}
+
+/// <summary>The check of the Tasks to leave out as every environment has it: off, and without a service behind it.</summary>
+internal static class ClosedDoor
+{
+    internal static TaskChoiceDoor New() =>
+        new(new ServiceCollection().BuildServiceProvider(),
+            NullLogger<TaskChoiceDoor>.Instance);
 }
 
 /// <summary>Builders for signals and candidates.</summary>

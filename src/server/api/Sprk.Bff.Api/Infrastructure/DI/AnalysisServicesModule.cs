@@ -562,10 +562,13 @@ public static class AnalysisServicesModule
             cleanupSignal: sp.GetService<Sprk.Bff.Api.Services.Ai.Chat.ISessionFilesCleanupSignal>(),
             durableFileStore: sp.GetService<Sprk.Bff.Api.Services.Ai.Sessions.SessionFileBlobStore>()));
 
-        // The prompt check of texts that are saved for later prompts. Unconditional, like the pins routes that use it.
-        services.AddScoped(sp => new Sprk.Bff.Api.Services.Ai.Memory.SavedTextCheck(
+        // The prompt check of texts that a request sends for a model, and the one of texts that are saved for later prompts.
+        // Unconditional, like the routes that use them.
+        services.AddScoped(sp => new Sprk.Bff.Api.Services.Ai.Safety.SentTextCheck(
             sp.GetRequiredService<IConfiguration>(),
-            sp.GetService<Sprk.Bff.Api.Services.Ai.Safety.IPromptShieldService>()));
+            sp.GetService<Sprk.Bff.Api.Services.Ai.Safety.IPromptShieldService>(),
+            sp.GetService<Sprk.Bff.Api.Telemetry.PromptShieldTelemetry>()));
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.Memory.SavedTextCheck>();
 
         // The prompt check of session-file text. Unconditional, like ChatSessionManager and the upload endpoint that use it.
         // The parts that depend on a feature gate are optional.
@@ -1626,7 +1629,6 @@ public static class AnalysisServicesModule
     private static void AddNodeExecutors(IServiceCollection services)
     {
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.Nodes.INodeExecutor, Sprk.Bff.Api.Services.Ai.Nodes.CreateTaskNodeExecutor>();
-        services.AddSingleton<Sprk.Bff.Api.Services.Ai.Nodes.INodeExecutor, Sprk.Bff.Api.Services.Ai.Nodes.SendEmailNodeExecutor>();
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.Nodes.INodeExecutor, Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordNodeExecutor>();
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.Nodes.INodeExecutor, Sprk.Bff.Api.Services.Ai.Nodes.DeliverOutputNodeExecutor>();
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.Nodes.INodeExecutor, Sprk.Bff.Api.Services.Ai.Nodes.DeliverToIndexNodeExecutor>();

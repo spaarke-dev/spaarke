@@ -14,6 +14,7 @@ public sealed class RenewalCheckOptionsTests
 
         Assert.Equal(RenewalCheckMode.Off, RenewalCheckOptions.ModeOf(options.Mode));
         Assert.Equal(20, options.MissingSealAlertThreshold);
+        Assert.Equal(200, options.MaxStartsPerTick);
         Assert.True(Validate(options).Succeeded);
     }
 
@@ -22,7 +23,7 @@ public sealed class RenewalCheckOptionsTests
     [InlineData("Raise", RenewalCheckMode.Raise)]
     public void AModeByItsName_IsValid(string mode, object expected)
     {
-        var options = Bind(("Mode", mode), ("DailyStartUtc", "23:45"), ("MissingSealAlertThreshold", "0"));
+        var options = Bind(("Mode", mode), ("DailyStartUtc", "23:45"), ("MissingSealAlertThreshold", "0"), ("MaxStartsPerTick", "1"));
 
         Assert.True(Validate(options).Succeeded);
         Assert.Equal((RenewalCheckMode)expected, RenewalCheckOptions.ModeOf(options.Mode));
@@ -36,6 +37,8 @@ public sealed class RenewalCheckOptionsTests
     [InlineData("DailyStartUtc", "25:00")]
     [InlineData("DailyStartUtc", "2 am")]
     [InlineData("MissingSealAlertThreshold", "-1")]
+    [InlineData("MaxStartsPerTick", "0")]
+    [InlineData("MaxStartsPerTick", "201")]
     public void AnotherValue_IsRefused_NamingTheSetting(string setting, string value)
     {
         var result = Validate(Bind(("Mode", "ReportOnly"), (setting, value)));

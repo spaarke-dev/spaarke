@@ -96,18 +96,31 @@ internal static class CandidateCaseKind
     internal const string ActionNotAsConfirmed = "actionNotAsConfirmed";
 
     /// <summary>
+    /// What a person left out with the confirmation was not used as they left it (task 408b-2). The reason is a <c>TaskChoiceNotUsed</c>; somebody checks the Tasks of the Action.
+    /// </summary>
+    internal const string ChoiceNotUsed = "choiceNotUsed";
+
+    /// <summary>
     /// An office's answer about the right could not be written for more than <c>ReviewQueueService.OfficeAnswerWaitDays</c> days (task 502). There is no candidate, and
     /// no reason. The review queue adds it; the store does not know it.
     /// </summary>
     internal const string OfficeAnswerWaiting = "officeAnswerWaiting";
+
+    /// <summary>
+    /// A close was not finished, or not as the person left it: one at which a person left out Tasks (task 408b-2), or an ordinary one (task 405as). The reason is a <c>CloseFinishCodes</c>, a <c>TaskChoiceNotUsed</c> or the recorder's
+    /// code; somebody checks the closed Task (<see cref="CandidateCase.TaskId"/>) and what followed from it. There is no candidate. The review queue adds it; the store does not know it.
+    /// </summary>
+    internal const string CloseNotFinished = "closeNotFinished";
 }
 
 /// <summary>One case for a docketing administrator: ids and codes only.</summary>
-/// <param name="CandidateId">The candidate. Null only for <see cref="CandidateCaseKind.OfficeAnswerWaiting"/>, which has none.</param>
+/// <param name="CandidateId">The candidate. Null for <see cref="CandidateCaseKind.OfficeAnswerWaiting"/> and <see cref="CandidateCaseKind.CloseNotFinished"/>, which have none.</param>
 /// <param name="Kind">A <see cref="CandidateCaseKind"/>.</param>
 /// <param name="Reason">A stable code that says more, when there is one.</param>
 /// <param name="RightId">The candidate's right, or the right the case is about.</param>
-internal sealed record CandidateCase(Guid? CandidateId, string Kind, string? Reason, Guid RightId);
+/// <param name="TaskId">The closed Task, only for <see cref="CandidateCaseKind.CloseNotFinished"/>.</param>
+internal sealed record CandidateCase(Guid? CandidateId, string Kind, string? Reason, Guid RightId,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Guid? TaskId = null);
 
 /// <summary>Every case the store knows, whoever may read them. <see cref="LeftOut"/>: there are others, or may be, that it cannot name with their right.</summary>
 internal sealed record CandidateCases(IReadOnlyList<CandidateCase> Cases, bool LeftOut);
@@ -186,6 +199,11 @@ internal interface ICandidateAccess
     Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadManyAsync(IReadOnlyCollection<Guid> rightIds, ClaimsPrincipal caller, CancellationToken ct);
 
     /// <summary>
+    /// Which of the Tasks <paramref name="taskIds"/> <paramref name="caller"/> can read, asked together (task 405as): an entry for each; null is "not answered", which is never readable.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(IReadOnlyCollection<Guid> taskIds, ClaimsPrincipal caller, CancellationToken ct);
+
+    /// <summary>
     /// Whether <paramref name="caller"/> may create an event under <paramref name="rightId"/>, by the check of the ordinary create (task 500b). Anything not known
     /// to allow is false.
     /// </summary>
@@ -243,6 +261,10 @@ internal sealed record CandidateRecordResult(CandidateRecordState State, Guid? A
 /// is a preview (its hash is stored so a difference can be shown).</para>
 /// <para><b>An Action that is gone</b> is not recorded again by itself, whoever calls: the recorder stops the confirmation (<see cref="CandidateRecordState.Stopped"/>),
 /// and only a person's next decision asks for the next one (<see cref="DocketCandidate.ActionEntry"/>).</para>
+/// <para><b>Tasks left out (task 408b-2).</b> <see cref="CandidateRecordState.Recorded"/> and <see cref="CandidateRecordState.AlreadyRecorded"/> also say that the candidate's
+/// <see cref="DocketCandidate.TaskChoice"/> is not needed any more: the choice row of the Action was read back as the application's own, with the text of every reason the candidate still
+/// had, or the choice is not used and a person is told. The caller takes that text out of the candidate on this answer. While it is not known, the answer is
+/// <see cref="CandidateRecordState.Unavailable"/>.</para>
 /// <para>The adapter lives in <c>Services/Rules/Execution</c>, as <c>CompletionActionEnqueuer</c> does, because it uses the engine create route.</para>
 /// </remarks>
 internal interface ICandidateActionRecorder
@@ -256,6 +278,13 @@ internal interface ICandidateActionRecorder
     /// that cannot be read is thrown, never "open".
     /// </summary>
     Task<string?> RightRefusalAsync(DocketCandidate candidate, CancellationToken ct);
+
+    /// <summary>
+    /// Why nothing can be left out with a confirmation by <paramref name="person"/> that would store <paramref name="next"/> (task 408b-2): <see cref="GateCodes.ChoiceTooLate"/> when
+    /// the Action is there and may have been evaluated, <see cref="GateCodes.ChoiceOwnerNotDecided"/> when the create of the Action would find no owner, or
+    /// <see cref="GateCodes.ChoiceUnavailable"/>; null when it can. Writes nothing.
+    /// </summary>
+    Task<string?> ChoiceRefusalAsync(DocketCandidate next, Guid person, CancellationToken ct);
 }
 
 /// <summary>
@@ -286,6 +315,8 @@ internal sealed class UnavailableCandidateActionRecorder : ICandidateActionRecor
         Task.FromResult(new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable));
 
     public Task<string?> RightRefusalAsync(DocketCandidate candidate, CancellationToken ct) => throw new CandidateUnavailableException("No candidate recorder is registered.");
+
+    public Task<string?> ChoiceRefusalAsync(DocketCandidate next, Guid person, CancellationToken ct) => throw new CandidateUnavailableException("No candidate recorder is registered.");
 }
 
 /// <summary>A collaborator of the gate is not available. Caught by the intake and the dispositions and turned into <see cref="GateCodes.Unavailable"/>; never escapes them.</summary>

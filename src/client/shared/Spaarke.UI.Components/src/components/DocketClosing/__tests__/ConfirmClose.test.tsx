@@ -10,6 +10,7 @@
  *  - confirming an item the server already confirmed says so and never claims a second Task;
  *  - blank assignees show the one constant caveat; the server's code is not shown;
  *  - NEGATIVE: a failed confirm shows its reason and never a created Task, and does not tell the host;
+ *  - a confirmation asks for no preview and leaves no Task out;
  *  - the request carries the item, its right and the version when one is given; the button works from the keyboard;
  *  - a held renewal item (task 405n): an updated item shows its new dates (in New York, so a shift by time zone would fail) and is sent
  *    again only on a second click, with the new version; a changed item or version starts clean; the period's Task is named when it came;
@@ -29,6 +30,15 @@ import { failed, makeService, renderWithTheme, RIGHT, TASK, TASK_B } from './doc
 const confirmButton = () => screen.getByRole('button', { name: /^Confirm/ });
 
 describe('ConfirmClose', () => {
+  it('asks for no preview and names no Task to leave out', async () => {
+    const service = makeService({});
+    renderWithTheme(<ConfirmClose service={service} itemId={TASK} rightId={RIGHT} />);
+    fireEvent.click(confirmButton());
+    await screen.findByText(/Task created:/);
+    expect(JSON.stringify(service.confirm.mock.calls)).not.toContain('leaveOut');
+    expect(service.previewClose).not.toHaveBeenCalled();
+  });
+
   it('shows the created Task and lets the host open it', async () => {
     const service = makeService({
       confirm: { ok: true, value: { taskId: TASK, confirmationState: 'Confirmed', repeated: false } },

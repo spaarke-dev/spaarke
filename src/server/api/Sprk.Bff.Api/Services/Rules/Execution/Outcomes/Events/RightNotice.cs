@@ -7,9 +7,7 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.ExternalAccess;
-using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
-using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -119,7 +117,7 @@ internal sealed record RightNoticeTasks(IReadOnlyList<RightNoticeTask> Tasks, st
 /// used (<see cref="AfterWriteLimit"/>), as in every close: a caller that stops waiting leaves no two Tasks.</para>
 /// <para><b>Release.</b> No release in force, one that cannot be read, or one without the Task type: nothing is made, and the caller asks again.</para>
 /// <para><b>People.</b> The caller's, or the engine's normal order (<see cref="EngineEventCreator.DecideAssigneesAsync"/>). Each must be one enabled person who
-/// can already read the right, by the check every notice asks (<see cref="NotificationOwnerRefusal.CheckRecipientAccessAsync"/>). An assignment gives nobody
+/// can already read the right (<see cref="RightReaderCheck"/>). An assignment gives nobody
 /// access. A check that could not be made is a retry, never an answer.</para>
 /// <para><b>Who calls it.</b> The two entries of IP's raises about a renewal period (<c>IpRenewalCorrectionIntake</c>, and <c>IpRenewalCompletionIntake</c> for the
 /// end at a lapse); each caller is pinned (ArchTest <c>RightNoticeGuardTests</c>). Logs carry ids and codes only (ADR-015).</para>
@@ -159,8 +157,7 @@ internal sealed partial class RightNotice
     private readonly IEngineEventCreator _creator;
     private readonly EngineEventWriter _writer;
     private readonly ReleaseRulesReader _releases;
-    private readonly ContactUserRepresentation _people;
-    private readonly IServiceScopeFactory _scopes;
+    private readonly RightReaderCheck _readers;
     private readonly ILogger<RightNotice> _logger;
 
     public RightNotice(
@@ -171,9 +168,8 @@ internal sealed partial class RightNotice
         _creator = creator ?? throw new ArgumentNullException(nameof(creator));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _releases = releases ?? throw new ArgumentNullException(nameof(releases));
-        _people = people ?? throw new ArgumentNullException(nameof(people));
-        _scopes = scopes ?? throw new ArgumentNullException(nameof(scopes));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _readers = new RightReaderCheck(people, scopes, _logger, Producer);
     }
 
     /// <summary>Test seam: the kinds (production: <see cref="RightNoticeKinds.Declared"/>).</summary>
@@ -455,7 +451,7 @@ internal sealed partial class RightNotice
             var candidates = request.People is { Count: > 0 } given
                 ? given
                 : [.. (await EngineEventCreator.DecideAssigneesAsync(_dataverse, request.SourceActionId, roles: null, _logger, ct).ConfigureAwait(false)).Values];
-            using var lease = new NotificationRecipientAccessLease(_scopes);
+            using var lease = _readers.Lease();
             foreach (var contact in candidates.Distinct())
             {
                 if (assignees.Count == TaskAssigneeRoles.Slots.Count)
@@ -478,25 +474,18 @@ internal sealed partial class RightNotice
     /// <summary>Whether <paramref name="contact"/> is one enabled person who can read the right. Null: it could not be checked.</summary>
     private async Task<bool?> MayReadAsync(NotificationRecipientAccessLease lease, Guid contact, Guid right, CancellationToken ct)
     {
-        var (user, outcome, fault) = await NotifyRecipients.SingleEnabledUserAsync(_people, contact, ct).ConfigureAwait(false);
-        if (user is not { } person)
+        var answer = await _readers.AskAsync(lease, contact, right, ct).ConfigureAwait(false);
+        if (answer.Outcome is { } outcome)
         {
-            var unreadable = outcome == NotifyRecipients.Outcomes.Unreadable;
             _logger.LogInformation("[RULES-NOTICE] Contact {ContactId} is not given a notice on right {RightId} ({Outcome}, {ExceptionType}).",
-                contact, right, outcome, fault?.GetType().Name ?? "none");
-            return unreadable ? null : false;
+                contact, right, outcome, answer.Fault?.GetType().Name ?? "none");
+        }
+        else if (answer.MayRead == false)
+        {
+            _logger.LogInformation("[RULES-NOTICE] Contact {ContactId} is not given a notice on right {RightId}: they cannot read the right.", contact, right);
         }
 
-        switch (await NotificationOwnerRefusal.CheckRecipientAccessAsync(lease, _logger, Producer, person, EngineEventColumns.EngineRightTable, right, ct).ConfigureAwait(false))
-        {
-            case NotificationRecipientDecision.Allowed:
-                return true;
-            case NotificationRecipientDecision.Refused:
-                _logger.LogInformation("[RULES-NOTICE] Contact {ContactId} is not given a notice on right {RightId}: they cannot read the right.", contact, right);
-                return false;
-            default:
-                return null;
-        }
+        return answer.MayRead;
     }
 
     private static Dictionary<string, object?> ColumnsOf(RightNoticeRequest request)

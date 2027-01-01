@@ -21,6 +21,7 @@ public class IpRightSourceColumnsGuardTests
     internal static readonly IReadOnlyList<string> CopiedToFiledRecords =
     [
         "sprk_closedreasonid",
+        "sprk_familyid",
         "sprk_filingdate",
         "sprk_filingtypeid",
         "sprk_keychangebyid",
@@ -28,6 +29,7 @@ public class IpRightSourceColumnsGuardTests
         "sprk_nationalphaseentrydate",
         "sprk_nextrenewaldate",
         "sprk_parentrightid",
+        "sprk_regardingipfamily",
         "sprk_renewalinstruction",
         "sprk_renewalinstructionfromperiod",
         "sprk_renewalinstructionsetby",

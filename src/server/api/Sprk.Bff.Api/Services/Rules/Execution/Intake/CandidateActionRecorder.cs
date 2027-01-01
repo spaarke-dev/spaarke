@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -64,7 +66,7 @@ internal enum CandidateRightState
 internal sealed class CandidateActionRecorder : ICandidateActionRecorder
 {
     /// <summary>What the claim of every recorded Action starts with.</summary>
-    internal const string ClaimPrefix = "cand-action:";
+    internal const string ClaimPrefix = RulesEventColumns.CandidateActionKeyPrefix;
 
     /// <summary>How long a begun create without a row may still be under way.</summary>
     internal static readonly TimeSpan BegunGrace = TimeSpan.FromMinutes(5);
@@ -83,18 +85,20 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
     private readonly RecordCreationService _records;
     private readonly IGenericEntityService _dataverse;
     private readonly ICandidateStore _store;
+    private readonly RunRecorder _runs;
     private readonly JobSubmissionService _jobs;
     private readonly IScheduledJobLease _lease;
     private readonly TimeProvider _time;
     private readonly ILogger<CandidateActionRecorder> _logger;
 
     public CandidateActionRecorder(
-        RecordCreationService records, IGenericEntityService dataverse, ICandidateStore store, JobSubmissionService jobs, IScheduledJobLease lease,
-        TimeProvider time, ILogger<CandidateActionRecorder> logger)
+        RecordCreationService records, IGenericEntityService dataverse, ICandidateStore store, RunRecorder runs, JobSubmissionService jobs,
+        IScheduledJobLease lease, TimeProvider time, ILogger<CandidateActionRecorder> logger)
     {
         _records = records ?? throw new ArgumentNullException(nameof(records));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         _lease = lease ?? throw new ArgumentNullException(nameof(lease));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -129,6 +133,9 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
             if (result is not { State: CandidateRecordState.Recorded or CandidateRecordState.AlreadyRecorded, ActionEventId: { } actionId })
                 return result;
 
+            if (!await KeepChoiceAsync(candidate, result.Stored, actionId, ct).ConfigureAwait(false))
+                return Unavailable with { Stored = result.Stored };
+
             await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionId, candidate.RightId), correlationId), ct)
                 .ConfigureAwait(false);
             _logger.LogInformation("[RULES-INTAKE] candidate {CandidateId}: Action {EventId} {State}; its evaluation is enqueued.", candidate.Id, actionId, result.State);
@@ -151,6 +158,121 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
             return null;
         return state == CandidateRightState.Closed ? GateCodes.RightClosed : GateCodes.NotFound;
     }
+
+    /// <inheritdoc />
+    public async Task<string?> ChoiceRefusalAsync(DocketCandidate next, Guid person, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        if (await HasHolderAsync(next.Id, ct).ConfigureAwait(false))
+        {
+            // The confirmation before left something out too, so its choice row comes before every evaluation: the Action waits for it, or the row is there and stands.
+            return next.TaskChoice is { NotTrusted: false } ? null : GateCodes.ChoiceTooLate;
+        }
+
+        var type = await EngineEventCreator.ResolveEventTypeAsync(_dataverse, next.Resolution.ActionTypeCode, _logger, ct).ConfigureAwait(false);
+        if (type.Code == EngineEventCreator.EventTypeReadFailedCode)
+            return GateCodes.ChoiceUnavailable;
+
+        var refusal = await _records.DecideOnlyAsync(RequestFor(next, ActionTypeIdOf(type)), PrincipalOf(person), ct).ConfigureAwait(false);
+        if (refusal is null)
+            return null;
+        _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: its Action would not be created: {Kind} {Code}; the choice was not taken.", next.Id, refusal.Kind, refusal.Code);
+        return CandidateEventCreator.NoOwner(refusal) ? GateCodes.ChoiceOwnerNotDecided : GateCodes.ChoiceUnavailable;
+    }
+
+    /// <summary>
+    /// Makes the choice row of the Action from what the person left out with the confirmation (task 408b-2). False: it is not known to be kept, and the Action is not evaluated yet; the
+    /// next call goes on. True: nothing was left out, the row is there, or the choice cannot be used and that is on the administrators' list, by ids and a code.
+    /// A stored candidate that is gone, or that the check refuses, no longer says what was decided: a choice the caller still has is then one that cannot be used.
+    /// With a reason the row is read back too, because the caller then lets go of the text. A candidate whose text is gone already is only compared with the row, never stored from.
+    /// </summary>
+    /// <param name="candidate">The candidate as the caller has it.</param>
+    /// <param name="stored">It as this call has stored it; null when it only found the Action, and then the stored one is read: only that says what was decided.</param>
+    /// <param name="actionId">The Action.</param>
+    /// <param name="ct">The cancellation token.</param>
+    private async Task<bool> KeepChoiceAsync(DocketCandidate candidate, DocketCandidate? stored, Guid actionId, CancellationToken ct)
+    {
+        var now = stored ?? await _store.FindAsync(candidate.Id, ct).ConfigureAwait(false);
+        if ((now ?? candidate).TaskChoice is not { } choice)
+            return true;
+
+        string? notUsed;
+        if (now is null || !choice.IsOf(now) || actionId != ActionIdOf(now.Id, now.ActionEntry))
+        {
+            switch (await _runs.DropTaskChoiceAsync(actionId, candidate.RightId, ct).ConfigureAwait(false))
+            {
+                case TaskChoiceDropOutcome.Unavailable:
+                    return false;
+                case TaskChoiceDropOutcome.HasRun:
+                    notUsed = TaskChoiceNotUsed.OtherChoice;
+                    break;
+                default:
+                    notUsed = TaskChoiceNotUsed.NotTrusted;
+                    break;
+            }
+        }
+        else if (choice.Tasks.Count == 0)
+        {
+            // The person left out nothing and took over a confirmation that had: its row may be there, and does not count any more.
+            var dropped = await _runs.DropTaskChoiceAsync(actionId, now.RightId, ct).ConfigureAwait(false);
+            if (dropped == TaskChoiceDropOutcome.Unavailable)
+                return false;
+            notUsed = dropped == TaskChoiceDropOutcome.HasRun ? TaskChoiceNotUsed.OtherChoice : null;
+        }
+        else
+        {
+            var type = now.Resolution.ActionTypeCode;
+            var kept = choice.Tasks.Any(task => task is { HasReason: true, Reason: null })
+                ? TaskChoiceWriteOutcome.AlreadyStored
+                : await _runs.RecordTaskChoiceOfActionAsync(actionId, now.RightId, type, choice.ChosenBy, EntriesOf(now, choice), ct).ConfigureAwait(false);
+            if (kept is TaskChoiceWriteOutcome.Stored or TaskChoiceWriteOutcome.AlreadyStored && choice.Tasks.Any(task => task.HasReason))
+            {
+                kept = await _runs.CheckStoredTaskChoiceAsync(
+                    actionId, now.RightId, type, choice.ChosenBy, [.. EntriesOf(now, choice).Zip(choice.Tasks, (entry, task) => (entry, task.HasReason))], ct).ConfigureAwait(false);
+            }
+
+            switch (kept)
+            {
+                case TaskChoiceWriteOutcome.Stored or TaskChoiceWriteOutcome.AlreadyStored:
+                    return true;
+                case TaskChoiceWriteOutcome.ExistsWithOtherContent:
+                    notUsed = TaskChoiceNotUsed.OtherChoice;
+                    break;
+                case TaskChoiceWriteOutcome.NotTrusted:
+                    notUsed = TaskChoiceNotUsed.NotTrusted;
+                    break;
+                default:
+                    _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: the choice of Action {EventId} is not kept ({Outcome}); it is not evaluated yet.", now.Id, actionId, kept);
+                    return false;
+            }
+        }
+
+        if (notUsed is null)
+            return true;
+
+        // Before the evaluation is enqueued: a fault here is thrown, and the next call comes here again.
+        _logger.LogError("[RULES-INTAKE] candidate {CandidateId}: the choice of the confirmation of Action {EventId} is not used ({Reason}); a person has to check its Tasks.", candidate.Id, actionId, notUsed);
+
+        // Without an entry that can be used: a candidate or an entry that is there and refused makes the list say that it is not complete (CandidateCases).
+        if (!await _runs.ChangeCandidateAsync(candidate.Id, entry => entry with { ChoiceNotUsed = notUsed }, ct).ConfigureAwait(false))
+            _logger.LogError("[RULES-INTAKE] candidate {CandidateId} has no register entry that can be used; the choice that is not used is not on the list.", candidate.Id);
+        return true;
+    }
+
+    private static List<TaskChoiceEntry> EntriesOf(DocketCandidate candidate, CandidateTaskChoice choice) => [.. choice.Tasks.Select(task => new TaskChoiceEntry
+    {
+        RuleKey = task.RuleKey,
+        RuleVersion = task.RuleVersion,
+        BlockId = task.BlockId,
+        MemberKey = task.MemberKey,
+        RightId = candidate.RightId.ToString("D", CultureInfo.InvariantCulture),
+        SeenDueDate = LocalDate.FromDateOnly(task.SeenDueDate),
+        Reason = task.Reason,
+    })];
+
+    private static Guid? ActionTypeIdOf(EventTypeResolution type) => type.Kind == (int)EventTypeCatalogKind.Action ? type.Id : null;
+
+    private static RecordCreationPrincipal PrincipalOf(Guid person) => RecordCreationPrincipal.ForSystem(RecordRequester.Of(systemUserId: person));
 
     /// <summary>The state of a right and its last change, read as the application now. A right whose state was not read is a fault, never open or closed.</summary>
     internal async Task<(CandidateRightState State, DateTime? ModifiedOn)> ReadRightAsync(Guid rightId, CancellationToken ct)
@@ -216,7 +338,7 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
         if (type.Code == EngineEventCreator.EventTypeReadFailedCode)
             return Unavailable;
 
-        var request = RequestFor(now, type.Kind == (int)EventTypeCatalogKind.Action ? type.Id : null);
+        var request = RequestFor(now, ActionTypeIdOf(type));
         var (right, _) = await ReadRightAsync(now.RightId, ct).ConfigureAwait(false);
         if (right == CandidateRightState.Gone)
             return await StopAsync(now, CandidateStop.RightGone, lease, ct).ConfigureAwait(false);
@@ -235,7 +357,7 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
         RecordCreationOutcome outcome;
         try
         {
-            outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(RecordRequester.Of(systemUserId: person)), CancellationToken.None).ConfigureAwait(false);
+            outcome = await _records.CreateAsync(request, PrincipalOf(person), CancellationToken.None).ConfigureAwait(false);
         }
         catch (HttpRequestException ex) when (ex.StatusCode is { } status && (int)status is >= 400 and < 500 && status != System.Net.HttpStatusCode.RequestTimeout)
         {
@@ -312,8 +434,19 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
     {
         if (now.StopReason == reason)
             return new CandidateRecordResult(CandidateRecordState.Stopped, null, reason, now);
-        return await StoreStopAsync(now, now with { FinishTries = CandidateResumer.Stop, StopReason = reason }, reason, lease, ct).ConfigureAwait(false);
+        return await StoreStopAsync(now, StoppedFor(now, reason), reason, lease, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The candidate <paramref name="now"/> with its confirmation stopped. When the right is gone its Action can never be recorded, so the text of a reason goes with this write. Any other stop is
+    /// no end: the confirmation stands until a person decides again, which replaces its choice, and the text stays till then.
+    /// </summary>
+    internal static DocketCandidate StoppedFor(DocketCandidate now, string reason) => now with
+    {
+        FinishTries = CandidateResumer.Stop,
+        StopReason = reason,
+        TaskChoice = reason == CandidateStop.RightGone ? now.TaskChoice?.WithoutReasons() : now.TaskChoice,
+    };
 
     /// <summary>
     /// The candidate <paramref name="now"/> when the confirmation of <paramref name="person"/> has ended without an Action: it waits again, with the reason and whose
@@ -325,6 +458,7 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
         DispositionedBy = null,
         DispositionedAt = null,
         KnownActionEventIds = null,
+        TaskChoice = null,
         FinishTries = 0,
         StopReason = reason,
         StoppedConfirmation = new StoppedConfirmation(person, now.DispositionedAt ?? DateTimeOffset.UnixEpoch),

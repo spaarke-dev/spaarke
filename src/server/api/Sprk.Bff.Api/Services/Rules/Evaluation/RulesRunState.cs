@@ -256,6 +256,24 @@ public sealed class RulesRunState
     /// </summary>
     public RunCandidate? Candidate { get; set; }
 
+    /// <summary>
+    /// Task 408b-2: the Tasks a person left out when recording the Action. Present only on a choice row, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.RecordTaskChoiceAsync"/>); an evaluation run never holds one.
+    /// </summary>
+    public RunTaskChoice? TaskChoice { get; set; }
+
+    /// <summary>
+    /// Task 408b-2: a close of a Task at which a person left out Tasks of the Action it records. Present only on a close record, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.OpenCloseChoiceAsync"/>); an evaluation run never holds one.
+    /// </summary>
+    public RunCloseChoice? CloseChoice { get; set; }
+
+    /// <summary>
+    /// Task 405as: how finishing the present close of one Task stands. Present only on a row <see cref="RunRecorder"/> opens for it (<see cref="RunRecorder.OpenCloseFinishAsync"/>); an evaluation
+    /// run never holds one.
+    /// </summary>
+    public RunCloseFinish? CloseFinish { get; set; }
+
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }
 

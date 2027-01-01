@@ -10,8 +10,14 @@
 
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
-    skipped, publishes nothing and exits 0. RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every column,
-    lookup, key and option. The live run needs the owner's OK in chat (project CLAUDE.md section 5); never run it from an agent session.
+    skipped, publishes nothing and exits 0.
+
+    DRY RUN BY DEFAULT. With no mode switch it makes only read calls and prints a WOULD line for every column, lookup, key, option,
+    profile and permission.
+      -Apply   writes. It needs the owner's OK in chat (project CLAUDE.md section 5); never run it from an agent session.
+      -Verify  read-only check of the Don't Monitor section (see below).
+      -DryRun  the default, named.
+    -Apply together with -DryRun or -Verify is refused (exit 2) before any call.
 
     Source-key tables, in design section 6.2 order (parents get their key first): sprk_organization, contact, sprk_matter, sprk_project,
     sprk_event, sprk_communication, sprk_document. Lookup-only table: sprk_invoice (owner decision E-4: MigrationGuard suppresses the
@@ -71,16 +77,20 @@
     Reuse: scripts/ebilling/EbillingSchema.psm1 (Web API plumbing, Add-Column, Add-Lookup, builders; one copy, every call sends
     Consistency: Strong). Components go into the existing unmanaged solution -SolutionUniqueName. Publish is entity-scoped.
 
-    Exit codes: 0 = done (created / skipped), 1 = error or a failed verification, 2 = escalation (a conflicting existing item, a missing
-    table or sprk_importbatch, no free key slot; nothing further changed), 3 = a key index FAILED (the table is named; nothing is deleted),
-    4 = a key is not Active within -KeyWaitMinutes (re-run to keep waiting; the key is never dropped).
+    Exit codes: 0 = done (created / skipped, or a dry run's plan), 1 = error or a failed verification, 2 = refused switches, or escalation
+    (a conflicting existing item, a missing table or sprk_importbatch, no free key slot; nothing further changed), 3 = a key index FAILED
+    (the table is named; nothing is deleted), 4 = a key is not Active within -KeyWaitMinutes (re-run with -Apply to keep waiting; the key
+    is never dropped).
 
 .PARAMETER DataverseUrl
     Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. Any other URL is refused (exit 2), except with
     -Verify, which writes nothing.
 
+.PARAMETER Apply
+    Write. Without it the run is a dry run. Needs the owner's OK in chat.
+
 .PARAMETER DryRun
-    Read-only preview: prints WOULD lines, writes nothing, publishes nothing.
+    The default: read-only preview that prints WOULD lines, writes nothing, publishes nothing.
 
 .PARAMETER SolutionUniqueName
     Unmanaged solution the created components are added to. Default SpaarkeMaster.
@@ -114,16 +124,16 @@
     it the profile is expected to be empty.
 
 .EXAMPLE
-    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun
-
-.EXAMPLE
-    # Live (needs the owner's OK and task 011 applied; run it twice - the second run must report nothing to do):
     pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1
 
 .EXAMPLE
+    # Writes (needs the owner's OK and task 011 applied; run it twice - the second run must report nothing to do):
+    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply
+
+.EXAMPLE
     # The Don't Monitor section: the plan, one approved table (the owner's OK first), then the check.
-    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -DryRun
-    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables sprk_budget
+    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id>
+    pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables sprk_budget -Apply
     pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -Verify
 
 .NOTES
@@ -137,6 +147,7 @@ using module ./OnboardingFieldSecurity.psm1
 [CmdletBinding()]
 param(
     [string]$DataverseUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
+    [switch]$Apply,
     [switch]$DryRun,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [ValidateRange(1, 1440)][int]$KeyWaitMinutes = 180,
@@ -151,6 +162,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Apply -and ($DryRun -or $Verify)) {
+    Write-Host 'REFUSED - nothing was read or written: -Apply and -DryRun / -Verify are exclusive.' -ForegroundColor Red
+    exit 2
+}
+# Writes only with -Apply: every write below stops at $DryRun, which is on in every other run except -Verify, which only reads.
+if (-not $Apply -and -not $Verify) { $DryRun = [switch]$true }
 $DataverseUrl = $DataverseUrl.TrimEnd('/')
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 
@@ -413,7 +430,7 @@ function Wait-LandingKeys {
                 [void]$pending.Remove($t)
             }
             elseif ($status -eq 'Failed') {
-                throw [KeyFailedException]::new("The alternate key $($k.SchemaName) on table $t FAILED to build (rows: $($script:Info[$t].Rows)); check the table's system job for duplicate non-empty values. The key and the rows were NOT touched. Resolve the cause, then drop that one key by hand and re-run.")
+                throw [KeyFailedException]::new("The alternate key $($k.SchemaName) on table $t FAILED to build (rows: $($script:Info[$t].Rows)); check the table's system job for duplicate non-empty values. The key and the rows were NOT touched. Resolve the cause, then drop that one key by hand and re-run with -Apply.")
             }
             elseif ($status -eq 'missing') {
                 throw "The key on $t is not readable after its create."
@@ -424,7 +441,7 @@ function Wait-LandingKeys {
         }
         if ($pending.Count -eq 0) { return }
         if ($polls * $KeyPollSeconds -ge $limitSeconds -or $overall.Elapsed.TotalSeconds -ge $limitSeconds) {
-            throw [KeyWaitException]::new("Not every key is Active after $KeyWaitMinutes minute(s): still building on $($pending -join ', '). The keys were not touched; re-run the script (or raise -KeyWaitMinutes) to keep waiting.")
+            throw [KeyWaitException]::new("Not every key is Active after $KeyWaitMinutes minute(s): still building on $($pending -join ', '). The keys were not touched; re-run with -Apply (or raise -KeyWaitMinutes) to keep waiting.")
         }
         $polls++
         Write-Host ("    waiting for the key index on {0} (poll {1}, {2:mm\:ss} of {3} min)..." -f ($pending -join ', '), $polls, $overall.Elapsed, $KeyWaitMinutes)
@@ -761,7 +778,7 @@ if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiv
     Write-Host ''
     Write-Host "Onboarding landing schema - the Don't Monitor section alone (tasks 012 and 041)" -ForegroundColor Cyan
     Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
-    Write-Host "Mode        : $(if ($Verify) { 'VERIFY (read calls only)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
+    Write-Host "Mode        : $(if ($Verify) { 'VERIFY (read calls only)' } elseif ($DryRun) { 'DRY-RUN (the default: read calls only; nothing is written or published)' } else { 'APPLY (writes)' })"
     Write-Host "Tables      : $(if ($script:FlagSelection.Count -gt 0) { $script:FlagSelection -join ', ' } else { 'all ten' })"
     Write-Host ''
     $exit = 0
@@ -786,8 +803,10 @@ if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiv
     catch { Write-Host ''; Write-Host "ERROR: stopped while $script:FlagStep ($(Get-SafeReason $_); $($_.Exception.GetType().Name))." -ForegroundColor Red; $exit = 1 }
     if (-not $Verify) {
         Write-Host ''
-        Write-Host "Summary: created $($script:Created.Count), skipped $($script:Skipped.Count)$(if ($DryRun) { ' (dry run: created is what a live run WOULD do)' })"
+        $counts = if ($DryRun) { "WOULD CREATE $($script:Created.Count)" } else { "created $($script:Created.Count)" }
+        Write-Host "Summary: $counts, skipped $($script:Skipped.Count)"
         if ($script:Created.Count -eq 0 -and $exit -eq 0) { Write-Host 'Nothing to create or change.' -ForegroundColor Green }
+        if ($DryRun) { Write-Host "DRY RUN: nothing was written. -Apply writes, after the owner's OK." -ForegroundColor Cyan }
     }
     exit $exit
 }
@@ -799,7 +818,7 @@ if ($IncludeDontMonitorFlag -or $Verify -or $ImportWindowOpen -or $FlagTablesGiv
 Write-Host ''
 Write-Host 'Onboarding landing schema - landing columns, sprk_importbatch lookup and source-key alternate key on 7 tables, lookup only on sprk_invoice (task 012)' -ForegroundColor Cyan
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
-Write-Host "Mode        : $(if ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
+Write-Host "Mode        : $(if ($DryRun) { 'DRY-RUN (the default: read calls only; nothing is written or published)' } else { 'APPLY (writes)' })"
 Write-Host "Key wait    : up to $KeyWaitMinutes min, polling every $KeyPollSeconds s"
 Write-Host ''
 
@@ -817,7 +836,7 @@ try {
         Write-Host "  NOTE: $Batch does not exist yet (task 011 is not applied). The dry run assumes it will; a live run refuses until it does." -ForegroundColor Yellow
         $script:Planned.Add($Batch)
     }
-    else { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: apply task 011 (scripts/dataverse/Setup-OnboardingBatchSchema.ps1) first. Nothing was changed.") }
+    else { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: apply task 011 (scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -Apply) first. Nothing was changed.") }
 
     foreach ($t in $Targets) {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=LogicalName,EntitySetName,PrimaryIdAttribute,OwnershipType" -Retries 2
@@ -869,7 +888,7 @@ try {
         if (-not $cur -or $cur.Label -ne $ExistingSourceOptions[$k]) { throw [EscalationException]::new("$EventTable.$SourceColumn value $k is '$($cur.Label)', expected '$($ExistingSourceOptions[$k])' (values 0-3 are never changed). Nothing was changed.") }
     }
     $sourceDecision = Get-OptionDecision $src.Options $SourceValue $SourceLabel "$EventTable.$SourceColumn"
-    Write-Host "  option $SourceValue '$SourceLabel': $(if ($sourceDecision -eq 'Skip') { 'present' } else { 'free (will be inserted)' })"
+    Write-Host "  option $SourceValue '$SourceLabel': $(if ($sourceDecision -eq 'Skip') { 'present' } elseif ($DryRun) { 'free (WOULD be inserted)' } else { 'free (will be inserted)' })"
     Write-Host '  no existing item conflicts' -ForegroundColor Green
 
     if ($DryRun) { Write-Host '' ; Write-Host '  (dry run: each source-key table below lists its four landing columns, the lookup and the key; sprk_invoice only the lookup)' -ForegroundColor Cyan }
@@ -987,7 +1006,9 @@ finally {
         Write-Host 'Key build report (record in projects/spaarke-data-onboarding-r1/notes/012-landing-schema.md; evidence for M-ON-5):' -ForegroundColor White
         foreach ($l in $script:KeyReport) { Write-Host "  $l" }
     }
-    Write-Host "Summary: created $($script:Created.Count), changed $($script:Changed.Count), skipped $($script:Skipped.Count)$(if ($DryRun) { ' (dry run: created / changed are what a live run WOULD do)' })" -ForegroundColor White
+    $counts = if ($DryRun) { "WOULD CREATE $($script:Created.Count), WOULD CHANGE $($script:Changed.Count)" } else { "created $($script:Created.Count), changed $($script:Changed.Count)" }
+    Write-Host "Summary: $counts, skipped $($script:Skipped.Count)" -ForegroundColor White
     if ($script:Created.Count -eq 0 -and $script:Changed.Count -eq 0 -and $exit -eq 0) { Write-Host 'Nothing to create or change.' -ForegroundColor Green }
+    if ($DryRun) { Write-Host "DRY RUN: nothing was written. -Apply writes, after the owner's OK." -ForegroundColor Cyan }
 }
 exit $exit

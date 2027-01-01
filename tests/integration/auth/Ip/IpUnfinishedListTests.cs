@@ -8,6 +8,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Data;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ip;
@@ -40,6 +41,9 @@ public sealed class IpUnfinishedListTests
     private static readonly Guid ValidationType = Guid.Parse("0b450000-0000-4000-8000-0000000000f6");
     private static readonly Guid UnitaryType = Guid.Parse("0b450000-0000-4000-8000-0000000000f7");
     private static readonly Guid EuropeanType = Guid.Parse("0b450000-0000-4000-8000-0000000000f8");
+    private static readonly Guid PriorityLink = Guid.Parse("0b450000-0000-4000-8000-0000000000e0");
+    private static readonly Guid ProvisionalLink = Guid.Parse("0b450000-0000-4000-8000-0000000000e1");
+    private static readonly Guid ContinuationLink = Guid.Parse("0b450000-0000-4000-8000-0000000000e2");
     private static readonly DateTime Now = new(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly Old = new(2026, 3, 14);
     private static readonly DateOnly New = new(2026, 4, 1);
@@ -64,6 +68,9 @@ public sealed class IpUnfinishedListTests
         Type(ValidationType, "XX-PAT-VAL", 659490006, IpBaseDateMap.FilingCode);
         Type(UnitaryType, "EP-PAT-UP", 659490005, IpBaseDateMap.NoActionSentinel);
         Type(EuropeanType, "EP-PAT-APP", 659490000, IpBaseDateMap.FilingCode);
+        _world.Add("sprk_iplinktype_ref", PriorityLink, ("sprk_code", "PRIORITY"));
+        _world.Add("sprk_iplinktype_ref", ProvisionalLink, ("sprk_code", "US_PROVISIONAL_BENEFIT"));
+        _world.Add("sprk_iplinktype_ref", ContinuationLink, ("sprk_code", "CONTINUATION"));
     }
 
     // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -121,6 +128,20 @@ public sealed class IpUnfinishedListTests
         record["modifiedonbehalfby"] = new EntityReference("systemuser", OtherPerson);
         return record;
     }
+
+    /// <summary>A right that states <paramref name="stated"/> about priority: "No priority claimed", unless the test says otherwise.</summary>
+    private Guid Stating(Guid id, Guid? type = null, Guid? parent = null, long? stated = 100000001, bool hidden = false)
+    {
+        RightAt(id, type, parent, hidden: hidden);
+        if (stated is { } value)
+            _world.Row(RightTable, id)["sprk_priorityclaim"] = new OptionSetValue((int)value);
+        return id;
+    }
+
+    /// <summary>A link from <paramref name="from"/> to <paramref name="to"/>, or to a right outside the portfolio.</summary>
+    private void Linked(int n, Guid from, Guid? to, Guid? type = null, bool claimed = true) => _world.Add("sprk_iprightlink", N(0x20000 + n),
+        ("sprk_fromrightid", new EntityReference(RightTable, from)), ("sprk_torightid", to is { } end ? new EntityReference(RightTable, end) : null),
+        ("sprk_linktypeid", new EntityReference("sprk_iplinktype_ref", type ?? PriorityLink)), ("sprk_claimed", claimed));
 
     private Task<IResult> CallAsync() => IpUnfinishedList.ReadAsync(
         _world.Entities.Object, MistakeReader(_world.Entities.Object), _caller,
@@ -370,6 +391,240 @@ public sealed class IpUnfinishedListTests
         Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, N(2), since: Now.AddHours(-2)));
     }
 
+    // ── Statements about priority ────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("PRIORITY", true)]
+    [InlineData("US_PROVISIONAL_BENEFIT", true)]
+    [InlineData("PRIORITY", false)]
+    public async Task ARightThatStatesNoPriority_IsListed_WhenAClaimedLinkOfItClaimsPriority(string linkType, bool withAFilingType)
+    {
+        IpFactCodes.PriorityClaim(IpUnfinishedList.NoPriorityClaimedOption).Should().Be(IpFactCodes.PriorityNotClaimed);
+        var right = Stating(N(1), withAFilingType ? DirectType : null);
+        Linked(1, right, RightAt(N(2), DirectType), linkType == "PRIORITY" ? PriorityLink : ProvisionalLink);
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.PriorityStatement, right));
+        IpUnfinishedList.Kinds[^1].Should().Be(IpUnfinishedList.PriorityStatement);
+    }
+
+    [Theory]
+    [InlineData("priority is claimed")]
+    [InlineData("nothing is stated")]
+    [InlineData("the link is not claimed")]
+    [InlineData("another link type")]
+    [InlineData("a link into the right")]
+    [InlineData("no link")]
+    public async Task AStatementThatNoClaimedPriorityLinkContradicts_IsNotListed(string what)
+    {
+        var other = RightAt(N(2), DirectType);
+        var right = Stating(N(1), DirectType, stated: what switch { "priority is claimed" => 100000000, "nothing is stated" => null, _ => 100000001 });
+        switch (what)
+        {
+            case "the link is not claimed": Linked(1, right, other, claimed: false); break;
+            case "another link type": Linked(1, right, other, ContinuationLink); break;
+            case "a link into the right": Linked(1, other, right); break;
+            case "no link": break;
+            default: Linked(1, right, other); break;
+        }
+
+        Exactly(await ReadAsync());
+    }
+
+    /// <summary>The list and the fact <c>priorityClaim</c> say the same of each right: whether its own statement is the one that is used.</summary>
+    [Fact]
+    public async Task OnlyARightThatAnswersForItself_IsListed_AsTheFactSays()
+    {
+        var unknownRoute = Guid.Parse("0b450000-0000-4000-8000-0000000000f9");
+        var noRoute = Guid.Parse("0b450000-0000-4000-8000-0000000000fa");
+        Type(unknownRoute, "XX-NEW", 659490099, IpBaseDateMap.FilingCode);
+        _world.Add("sprk_ipfilingtype_ref", noRoute, ("sprk_code", "XX-BARE"), ("sprk_creatingactioncode", IpBaseDateMap.FilingCode));
+        var (pct, patent) = (Stating(N(1), PctType), Stating(N(2), EuropeanType));
+        Guid[] rights =
+        [
+            pct, patent, Stating(N(3), NationalType, pct), Stating(N(4), RegionalType, pct), Stating(N(5), ValidationType, patent), Stating(N(6), UnitaryType, patent),
+            Stating(N(7), DirectType, pct), Stating(N(8)), Stating(N(9), parent: pct), Stating(N(10), unknownRoute, pct), Stating(N(11), noRoute, pct),
+            // These name no right above them.
+            Stating(N(12), NationalType), Stating(N(13), ValidationType),
+        ];
+        foreach (var (right, n) in rights.Select((r, n) => (r, n)))
+            Linked(n, right, null);
+
+        var facts = rights.ToDictionary(id => id, id => IpFactRows.RightOf(_world.Row(RightTable, id)));
+        var types = _world.IdsOf("sprk_ipfilingtype_ref").ToDictionary(id => id, id => IpFactRows.FilingTypeOf(_world.Row("sprk_ipfilingtype_ref", id)));
+        var own = rights.Where(id => IpFactAssembly.PriorityClaimRight(facts[id], facts, types) == id).ToList();
+
+        own.Should().Equal(N(1), N(2), N(7), N(8), N(9), N(10), N(11));
+        Exactly(await ReadAsync(), [.. own.Select(id => Entry(IpUnfinishedList.PriorityStatement, id))]);
+    }
+
+    /// <summary>The entry needs the right and the other end of its link. Without one of them the answer is the one for a world without the link.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AStatementAboutPriority_WhoseRightOrOtherEndTheCallerCannotRead_LeavesTheAnswerAsItIs(bool endHidden, bool rightHidden)
+    {
+        var right = Stating(N(1), DirectType, hidden: rightHidden);
+        var end = RightAt(N(2), DirectType, hidden: endHidden);
+        var without = JsonSerializer.Serialize(await ReadAsync());
+        Linked(1, right, end);
+
+        var answer = await ReadAsync();
+        Exactly(answer);
+        JsonSerializer.Serialize(answer).Should().Be(without);
+
+        // The control: a caller who can read both.
+        (_caller.Readable[right], _caller.Readable[end]) = (NameOf(right), NameOf(end));
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.PriorityStatement, right));
+    }
+
+    /// <summary>The mark is about the other kinds only, whether or not an entry about priority is shown.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheGeneralMark_IsStillSet_WhenAnotherKindHasAnEntryThatIsNotShown(bool priorityHidden)
+    {
+        var right = Stating(N(1), DirectType);
+        Linked(1, right, RightAt(N(2), DirectType, hidden: priorityHidden));
+        Change(1, RightAt(N(3), PctType, date: New, hidden: true));
+
+        var answer = await ReadAsync();
+
+        answer.OthersExist.Should().BeTrue();
+        answer.Entries.Should().Equal(priorityHidden ? [] : [Entry(IpUnfinishedList.PriorityStatement, right)]);
+
+        _world.RemoveWhere("sprk_processingjob", _ => true);
+        (await ReadAsync()).OthersExist.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ARightWithSeveralLinks_IsOneEntry_WhenTheCallerCanReadOneOfTheirEnds()
+    {
+        var right = Stating(N(1), DirectType);
+        Linked(1, right, RightAt(N(2), DirectType, hidden: true));
+        Linked(2, right, RightAt(N(3), DirectType, hidden: true), ProvisionalLink);
+        Exactly(await ReadAsync());
+
+        Linked(3, right, RightAt(N(4), DirectType));
+        Linked(4, right, RightAt(N(5), DirectType));
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.PriorityStatement, right));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALinkToARightOutsideThePortfolio_NeedsOnlyTheRightItself(bool hidden)
+    {
+        var right = Stating(N(1), DirectType, hidden: hidden);
+        Linked(1, right, null);
+
+        Exactly(await ReadAsync(), hidden ? [] : [Entry(IpUnfinishedList.PriorityStatement, right)]);
+    }
+
+    /// <summary>A named end that is not there is never "outside the portfolio", also when it can't be read which rights are gone.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALinkWhoseOtherEndWasDeleted_GivesNoEntry(bool whatIsGoneCanBeRead)
+    {
+        var right = Stating(N(1), DirectType);
+        Linked(1, right, N(2));
+        var asked = 0;
+        _world.QueryFault = query =>
+        {
+            if (query.EntityName != RightTable || !query.ColumnSet.Columns.SequenceEqual(["sprk_iprightid"]))
+                return;
+            asked++;
+            if (!whatIsGoneCanBeRead)
+                throw new TimeoutException();
+        };
+        Exactly(await ReadAsync());
+        asked.Should().Be(1);
+
+        // The control: another link of it, to a right that is there.
+        Linked(2, right, RightAt(N(3), DirectType));
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.PriorityStatement, right));
+    }
+
+    /// <summary>Without one of the two link types the list would only be shorter, so the kind is said as not read.</summary>
+    [Theory]
+    [InlineData("PRIORITY")]
+    [InlineData("US_PROVISIONAL_BENEFIT")]
+    public async Task WhenALinkTypeThatClaimsPriorityIsNotThere_TheKindIsSaidAsNotRead(string missing)
+    {
+        var right = Stating(N(1), DirectType);
+        Linked(1, right, null, missing == "PRIORITY" ? ProvisionalLink : PriorityLink);
+        _world.RemoveWhere("sprk_iplinktype_ref", t => t.GetAttributeValue<string>("sprk_code") == missing);
+
+        var answer = await ReadAsync();
+
+        answer.NotRead.Should().Equal(IpUnfinishedList.PriorityStatement);
+        (answer.Entries.Count, answer.OthersExist, answer.NotComplete).Should().Be((0, false, false));
+    }
+
+    [Theory]
+    [InlineData("sprk_iprightlink")]
+    [InlineData("sprk_iplinktype_ref")]
+    public async Task WhenTheLinksOrTheirTypesAreNotAnswered_TheKindIsSaidAsNotRead(string table)
+    {
+        Linked(1, Stating(N(1), DirectType), null);
+        _world.AnswerFault = (query, answer) => query.EntityName == table ? null : answer;
+
+        var answer = await ReadAsync();
+
+        answer.NotRead.Should().Equal(IpUnfinishedList.PriorityStatement);
+        answer.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ClaimedPriorityLinks_AreReadPageByPage_AndMoreThanTheLastPageIsSaid()
+    {
+        _world.PageSize = 2;
+        var rights = Enumerable.Range(0, 2 * IpUnfinishedList.MaxPriorityLinkPages).Select(n => Stating(N(0x100 + n), DirectType)).ToList();
+        foreach (var (right, n) in rights.Select((r, n) => (r, n)))
+            Linked(n, right, null);
+        IpUnfinishedList.Entry[] all = [.. rights.Select(r => Entry(IpUnfinishedList.PriorityStatement, r))];
+        Exactly(await ReadAsync(), all);
+
+        Linked(0x100, Stating(N(0x200), DirectType), null);
+        var answer = await ReadAsync();
+        (answer.NotComplete, answer.OthersExist, answer.NotRead.Count).Should().Be((true, false, 0));
+        answer.Entries.Should().BeEquivalentTo(all);
+    }
+
+    /// <summary>The limit of a kind counts every entry; only <c>notComplete</c> says so.</summary>
+    [Fact]
+    public async Task MoreStatementsAboutPriorityThanTheLimit_ThatTheCallerCannotSee_SetOnlyNotComplete()
+    {
+        var end = RightAt(N(1), DirectType, hidden: true);
+        for (var n = 0; n <= IpUnfinishedList.MaxEntriesPerKind; n++)
+            Linked(n, Stating(N(0x100 + n), DirectType), end);
+
+        var answer = await ReadAsync();
+
+        (answer.NotComplete, answer.OthersExist, answer.Entries.Count, answer.NotRead.Count).Should().Be((true, false, 0, 0));
+    }
+
+    /// <summary>One line with the number of rights found, whoever may see them, and no id.</summary>
+    [Fact]
+    public async Task TheLog_SaysHowManyStatementsAboutPriorityWereFound_AndNamesNone()
+    {
+        string[] Lines() => [.. _log.Entries.Select(l => l.Message).Where(m => m.Contains("statement about priority", StringComparison.Ordinal))];
+        await ReadAsync();
+        Lines().Should().ContainSingle().Which.Should().Contain(" 0 right(s)");
+        _log.Entries.Clear();
+
+        var (shown, hidden, end) = (Stating(N(1), DirectType), Stating(N(2), DirectType, hidden: true), RightAt(N(3), DirectType, hidden: true));
+        Linked(1, shown, null);
+        Linked(2, shown, end);
+        Linked(3, hidden, end);
+        await ReadAsync();
+
+        Lines().Should().ContainSingle().Which.Should().Contain(" 2 right(s)");
+        foreach (var id in new[] { shown, hidden, end })
+            _log.Entries.Should().NotContain(l => l.Message.Contains(id.ToString("D"), StringComparison.Ordinal));
+    }
+
     // ── What the caller sees ─────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>One entry of every kind for rights the caller can't read.</summary>
@@ -381,6 +636,7 @@ public sealed class IpUnfinishedListTests
         Renewal(RightAt(N(0x54), DirectType, hidden: true));
         ChangedForAPerson(Store(Record(Mistake(N(0x54)))));
         Action(RightAt(N(0x55), NationalType, hidden: true), IpBaseDateMap.FilingCode);
+        Linked(0x56, Stating(N(0x56), DirectType, hidden: true), null);
     }
 
     [Fact]
@@ -399,7 +655,7 @@ public sealed class IpUnfinishedListTests
         one.Entries.Should().Equal(Entry(IpUnfinishedList.ChangeOpen, shown, since: Now.AddHours(-2)));
         var text = JsonSerializer.Serialize(many);
         text.Should().Be(JsonSerializer.Serialize(one), "neither a number nor a kind of them is told");
-        foreach (var hidden in new[] { 0x50, 0x51, 0x52, 0x53, 0x54, 0x55 }.Select(N))
+        foreach (var hidden in new[] { 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56 }.Select(N))
             text.Should().NotContain(hidden.ToString("D")).And.NotContain(NameOf(hidden));
     }
 
@@ -655,8 +911,10 @@ public sealed class IpUnfinishedListTests
         { "sprk_processingjob", ChangeKinds },
         { "sprk_decisionrecord", MistakeKinds },
         { "sprk_event", [IpUnfinishedList.FilingTypeAction] },
-        { "sprk_ipfilingtype_ref", [IpUnfinishedList.OtherFilingDate, IpUnfinishedList.FilingTypeAction] },
+        { "sprk_ipfilingtype_ref", [IpUnfinishedList.OtherFilingDate, IpUnfinishedList.FilingTypeAction, IpUnfinishedList.PriorityStatement] },
         { "sprk_iprenewal", MistakeKinds },
+        { "sprk_iprightlink", [IpUnfinishedList.PriorityStatement] },
+        { "sprk_iplinktype_ref", [IpUnfinishedList.PriorityStatement] },
     };
 
     /// <summary>A source that can't be read is named by its kinds; what the others found is still shown.</summary>
@@ -670,7 +928,8 @@ public sealed class IpUnfinishedListTests
         Renewal(RightAt(N(3), DirectType));
         ChangedForAPerson(Store(Record(Mistake(N(3)))));
         Action(RightAt(N(4), NationalType, pct, New), IpBaseDateMap.FilingCode);
-        string[] all = [IpUnfinishedList.ChangeOpen, IpUnfinishedList.OtherFilingDate, IpUnfinishedList.MistakeNotTrusted, IpUnfinishedList.FilingTypeAction];
+        Linked(1, Stating(N(5), DirectType), null);
+        string[] all = [IpUnfinishedList.ChangeOpen, IpUnfinishedList.OtherFilingDate, IpUnfinishedList.MistakeNotTrusted, IpUnfinishedList.FilingTypeAction, IpUnfinishedList.PriorityStatement];
         (await ReadAsync()).Entries.Select(e => e.Kind).Should().Equal(all);
 
         _world.QueryFault = query =>

@@ -72,6 +72,14 @@ describe('UnfinishedPanel', () => {
     );
   });
 
+  it('a statement about priority says what is stated and that there is a link, and the part has its own name', async () => {
+    expect(UNFINISHED_KINDS[UNFINISHED_KINDS.length - 1]).toBe('PRIORITY_STATEMENT');
+    renderList({ entries: [entry({ kind: 'PRIORITY_STATEMENT', since: null })], notRead: ['PRIORITY_STATEMENT'] });
+    const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toEqual(['A widget', 'This right says that no priority is claimed, and it has a link that claims priority.', '']);
+    expect(screen.getByTestId('unfinished-not-read')).toHaveTextContent('entries can be missing: statements about priority. Refresh the list.');
+  });
+
   it('loading is neither empty nor a failure', () => {
     renderPanel(fakeApi({ getUnfinished: jest.fn(() => new Promise(() => undefined)) as never }));
     expect(screen.getByText('Loading the unfinished follow-ups…')).toBeInTheDocument();

@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Mocks;
 using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 using static Sprk.Bff.Api.Services.Ai.Handlers.RecallSessionFileHandler;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
@@ -552,6 +553,39 @@ public sealed class RecallSessionFileHandlerAllFilesTests
             l.Contains(".pdf", StringComparison.OrdinalIgnoreCase) || l.Contains(Code, StringComparison.OrdinalIgnoreCase));
     }
 
+    // ── The names in the answer ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task AllFiles_NamesEachFileInOneForm()
+    {
+        AddFiles(1);
+        _files[0] = _files[0] with { FileName = Name };
+
+        var result = await RecallAsync(AllFiles(PurposeAnswerQuestion, "text of"));
+
+        var payload = Payload(result);
+        payload.Files!.Should().ContainSingle().Which.FileName.Should().Be(Shown);
+        payload.Citations.Should().ContainSingle().Which.Section.Should().Be(Shown);
+        payload.Content.Should().Contain($"=== File: {Shown} ===");
+        ShouldNameTheFileThisWay(AsTheModelGetsIt(result));
+    }
+
+    [Theory]
+    [InlineData(ScopeRelevantSections)]
+    [InlineData(ScopeFullText)]
+    public async Task OneFile_NamesItInTheSummaryAndTheCitationsInOneForm(string scope)
+    {
+        AddFiles(1);
+        _files[0] = _files[0] with { FileName = Name };
+        _index.SourceName = Name;
+
+        var result = await RecallAsync(new { fileId = "id-0", purpose = PurposeAnswerQuestion, query = "text of", scope });
+
+        Payload(result).Citations.Should().ContainSingle().Which.Section.Should().Be(Shown);
+        result.Summary.Should().Contain($"from file '{Shown}'");
+        ShouldNameTheFileThisWay(AsTheModelGetsIt(result));
+    }
+
     // ── Harness ─────────────────────────────────────────────────────────────
 
     private static readonly AnalysisTool Tool = new() { Id = Guid.NewGuid(), Name = "recall_session_file", Type = ToolType.Custom };
@@ -637,6 +671,9 @@ public sealed class RecallSessionFileHandlerAllFilesTests
 
         public ConcurrentQueue<(string Query, RagSearchOptions Options)> Calls { get; } = new();
 
+        /// <summary>The source name every passage comes back with.</summary>
+        public string? SourceName { get; set; }
+
         public HashSet<string> FailingSearches { get; } = [];
 
         public HashSet<string> TimingOut { get; } = [];
@@ -704,6 +741,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
                     {
                         Id = $"{p.Key.FileId}_s_{p.Key.Chunk}",
                         DocumentId = p.Key.FileId,
+                        KnowledgeSourceName = SourceName,
                         Content = p.Value,
                         ChunkIndex = p.Key.Chunk,
                         Score = Unranked.Contains(p.Key.FileId) || query == "*" ? 0.02f : ScoreOf(p.Value),

@@ -49,15 +49,18 @@ public sealed class EventReaderInventoryGuardTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, (EventReading Reading, int Lines, string Rows)> Readers = new Dictionary<string, (EventReading, int, string)>(StringComparer.Ordinal)
     {
+        ["shared/Spaarke.Rules.Data/IpFactReadList.cs"] = (EventReading.NamesOnly, 1, "the tables and columns a run proves it may read"),
+        ["shared/Spaarke.Rules.Data/RulesEventColumns.cs"] = (EventReading.NamesOnly, 2, "declares the table's name and the lookups that file an event"),
+        ["shared/Spaarke.Rules.Data/RulesEventPageReader.cs"] = (EventReading.LeavesTheTypeOut, 5, "the Actions and Tasks about a page of rights, without the type; what an Action caused, which a candidate never is; and events by their ids"),
         ["api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs"] = (EventReading.NamesOnly, 3, "the child tables and their filing"),
         ["api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs"] = (EventReading.NamesOnly, 1, "a document's link to an event"),
         ["api/Sprk.Bff.Api/Api/Events/EventDueAssigneeWrite.cs"] = (EventReading.NamesOnly, 3, "the entity set of an update"),
         ["api/Sprk.Bff.Api/Api/Events/EventEndpoints.cs"] = (EventReading.NamesOnly, 2, "the table of a re-filing"),
         ["api/Sprk.Bff.Api/Api/ExternalAccess/WorkforceRoleCeilingGate.cs"] = (EventReading.NamesOnly, 10, "the table a role ceiling is asked for"),
         ["api/Sprk.Bff.Api/Api/Filters/EntityAccessFilter.cs"] = (EventReading.NamesOnly, 2, "the entity set of an access check"),
-        ["api/Sprk.Bff.Api/Api/Rules/RulesClosuresEndpoints.cs"] = (EventReading.NamesOnly, 5, "the entity set of an access check"),
+        ["api/Sprk.Bff.Api/Api/Rules/RulesClosuresEndpoints.cs"] = (EventReading.NamesOnly, 6, "the entity set of an access check"),
         ["api/Sprk.Bff.Api/Api/Rules/RulesFieldOutcomesEndpoints.cs"] = (EventReading.NamesOnly, 3, "the entity set of an access check"),
-        ["api/Sprk.Bff.Api/Api/Rules/RulesInteractiveEndpoints.cs"] = (EventReading.NamesOnly, 3, "the entity set of an access check"),
+        ["api/Sprk.Bff.Api/Api/Rules/RulesInteractiveEndpoints.cs"] = (EventReading.NamesOnly, 2, "the entity set of an access check"),
         ["api/Sprk.Bff.Api/Api/Rules/RulesProvenanceEndpoints.cs"] = (EventReading.NamesOnly, 2, "the entity set of an access check"),
         ["api/Sprk.Bff.Api/Api/Rules/RulesReminderSweepEndpoints.cs"] = (EventReading.NamesOnly, 4, "the entity set of an access check"),
         ["api/Sprk.Bff.Api/Infrastructure/Dataverse/RecordContainerResolver.cs"] = (EventReading.NamesOnly, 7, "the storage lineage of a record"),
@@ -98,6 +101,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/EngineOpenBlockReader.cs"] = (EventReading.OwnCondition, 2, "rows of a block; a candidate has no block"),
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs"] = (EventReading.OneById, 2, "the Action of a job, and the rows it is given the ids of, which count only after the engine row check"),
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/Ip/IpActionEntry.cs"] = (EventReading.OneById, 2, "the Action IP raises"),
+        ["api/Sprk.Bff.Api/Services/Rules/Evaluation/LeftOutTaskVisibility.cs"] = (EventReading.OneById, 2, "the Action of a stored choice, as the caller: only whether the caller can read it"),
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs"] = (EventReading.NamesOnly, 2, "the table of an Action"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs"] = (EventReading.EngineCheck, 3, "a right's engine rows: a candidate is not a verified row and names no member"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Core/RenewalRightGuard.cs"] = (EventReading.OneById, 1, "a Task's row version"),
@@ -114,19 +118,21 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRegisterCheck.Actions.cs"] = (EventReading.OwnCondition, 2, "the Actions of confirmed candidates, by their derived ids; a candidate has no such id"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] = (EventReading.CandidateStore, 2, "replaces its payload, state and band"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Intake/DataverseCandidateStore.cs"] = (EventReading.CandidateStore, 7, "reads candidates by type, key or id and checks each row; the look for another row at a key takes its id for the log and refuses the create"),
-        ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (EventReading.OwnCondition, 8, "rows made from an Action; a candidate names none"),
+        ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs"] = (EventReading.OwnCondition, 9, "rows made from an Action, and the completion Actions of closes by their keys; a candidate names none and has no such key"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/EngineTaskOrigin.cs"] = (EventReading.OneById, 2, "the source Action of a Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/RightNotice.cs"] = (EventReading.OwnCondition, 1, "a right's rows with the member key of a notice; a candidate has no member"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/UndoService.cs"] = (EventReading.EngineCheck, 2, "the completion Action and its rows"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/AcceptHeldChange.cs"] = (EventReading.EngineCheck, 4, "the held change and its Task, by id"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs"] = (EventReading.EngineCheck, 4, "the Task a rule changes"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalCloseInProgress.cs"] = (EventReading.EngineCheck, 2, "a right's engine rows: a candidate is not a verified row, and names no member and no source Action, so it is not taken for the period's Task"),
+        ["api/Sprk.Bff.Api/Services/Rules/Closures/ClosedTaskQuery.cs"] = (EventReading.OwnCondition, 3, "task 405as: closed rows with a rule key, which a candidate has not; the same rows again, by id"),
+        ["api/Sprk.Bff.Api/Services/Rules/Closures/TaskRowCloseSource.cs"] = (EventReading.NamesOnly, 2, "the entity set of an access check"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalTaskConfirmation.cs"] = (EventReading.EngineCheck, 2, "the renewal Task, by id"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs"] = (EventReading.LeavesTheTypeOut, 3, "a right's completion Actions that were kept, without the type; the other two ask for the members of a renewal period, and a candidate has no member"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] = (EventReading.NamesOnly, 1, "a draft's link to its Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/RenewalTaskCloseGuard.cs"] = (EventReading.OneById, 7, "the Task an update completes"),
         ["api/Sprk.Bff.Api/Services/Rules/Execution/SourceDeletedAction.cs"] = (EventReading.OneById, 1, "whether an Action exists"),
-        ["api/Sprk.Bff.Api/Services/Rules/Intake/Gate/FactResolverCandidateAccess.cs"] = (EventReading.OwnCondition, 2, "an Action by its type code, date and right, as the caller; a candidate's own type is another"),
+        ["api/Sprk.Bff.Api/Services/Rules/Intake/Gate/FactResolverCandidateAccess.cs"] = (EventReading.OwnCondition, 3, "an Action by its type code, date and right, as the caller; a candidate's own type is another; and which of the Tasks it is given the ids of the caller can read"),
         ["api/Sprk.Bff.Api/Services/Rules/Interactive/InteractiveRulesService.cs"] = (EventReading.OneById, 1, "the Action a person asks about"),
         ["api/Sprk.Bff.Api/Services/Rules/Provenance/ProvenanceService.cs"] = (EventReading.OneById, 1, "the Task a person asks about: it needs the rule's stamps"),
         ["api/Sprk.Bff.Api/Services/Rules/Provenance/ReportByVersionService.cs"] = (EventReading.OwnCondition, 2, "rows with a rule key; a candidate has none"),
@@ -136,6 +142,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Recalculation/RollbackService.cs"] = (EventReading.OwnCondition, 1, "held changes made from an Action; a candidate names none"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissNotifier.cs"] = (EventReading.NamesOnly, 1, "a notice's link to its Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissQuery.cs"] = (EventReading.OwnCondition, 3, "rows with a rule key and a due date; a candidate has neither"),
+        ["api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/Findings/RenewalFindingTasks.cs"] = (EventReading.OneById, 6, "the one Task of a right that lists its findings, by its computed id"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.cs"] = (EventReading.EngineCheck, 2, "rows with a rule key and a renewal member, which a candidate has not; the Tasks a run names, by id; Actions, whose ids alone are used; and the open rows with a rule key or a member key, neither of which a candidate has"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderNotifier.cs"] = (EventReading.NamesOnly, 1, "a notice's link to its Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderPlanner.cs"] = (EventReading.OwnCondition, 2, "rows with a rule key; a candidate has none"),
@@ -144,10 +151,12 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionExecutors.cs"] = (EventReading.NamesOnly, 12, "the subject a person acts on, by its id"),
         ["api/Sprk.Bff.Api/Services/Signals/AssignTaskNotifier.cs"] = (EventReading.NamesOnly, 2, "the table of an assigned task"),
         ["api/Sprk.Bff.Api/Services/Signals/AssignTaskRecipientGate.cs"] = (EventReading.NamesOnly, 2, "the entity set of an access check"),
+        ["api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs"] = (EventReading.NamesOnly, 1, "the table of the one record a decision is about, or that gives its record the owner, read by its id"),
         ["api/Sprk.Bff.Api/Services/Signals/PolicyVersionValidator.cs"] = (EventReading.NamesOnly, 3, "the columns a policy may name"),
         ["api/Sprk.Bff.Api/Services/Signals/PredicateCompiler.cs"] = (EventReading.LeavesTheTypeOut, 9, "a policy's own conditions choose the events, and this one is added to them"),
         ["api/Sprk.Bff.Api/Services/Signals/RuleBodyDescriber.cs"] = (EventReading.NamesOnly, 12, "the words for a rule"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalEvaluator.cs"] = (EventReading.RulePredicate, 1, "runs the policy's query"),
+        ["api/Sprk.Bff.Api/Services/Signals/SignalGuardTerms.cs"] = (EventReading.NamesOnly, 2, "the tables of two terms added to a policy's query"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs"] = (EventReading.NamesOnly, 3, "the Do lane's owners; it reads signals"),
         ["api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] = (EventReading.NamesOnly, 2, "a signal's subject"),
         ["api/Sprk.Bff.Api/Services/Workspace/PortfolioService.cs"] = (EventReading.OwnCondition, 1, "the plain task type, by matter"),
@@ -173,7 +182,7 @@ public sealed class EventReaderInventoryGuardTests
     };
 
     private static readonly Regex Names = new(
-        @"""sprk_events?""|sprk_events[(?]|/sprk_events|name=.{0,2}sprk_event\b|\bEngineEventColumns\.Table\b|\bRunRecorder\.ActionEntity\b",
+        @"""sprk_events?""|sprk_events[(?]|/sprk_events|name=.{0,2}sprk_event\b|\bEngineEventColumns\.Table\b|\bRulesEventColumns\.Table\b|\bRunRecorder\.ActionEntity\b",
         RegexOptions.CultureInvariant);
 
     /// <summary>A constant of the file itself that holds the table's name or its set's.</summary>
@@ -243,7 +252,7 @@ public sealed class EventReaderInventoryGuardTests
         var files = ServerFiles().ToDictionary(f => f.Path, f => f.Text, StringComparer.Ordinal);
         var listed = Readers.Where(r => r.Value.Reading == EventReading.LeavesTheTypeOut).Select(r => r.Key).ToList();
 
-        Assert.Equal(7, listed.Count);
+        Assert.Equal(8, listed.Count);
         string[] ways =
         [
             $"ne '{DocketCandidate.TypeCode}'", "DataverseWebApiService.NoDocketCandidates",
@@ -251,6 +260,7 @@ public sealed class EventReaderInventoryGuardTests
             "Condition(\"sprk_eventtypecode\", \"ne\", Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode)",
             "AddCondition(\"sprk_eventtypecode\", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode)",
             "AddCondition(EngineEventRegardingLock.TypeCodeColumn, ConditionOperator.NotEqual, DocketCandidate.TypeCode)",
+            "AddCondition(RulesEventColumns.TypeCode, ConditionOperator.NotEqual, RulesEventColumns.CandidateTypeCode)", // task 414c
         ];
         foreach (var path in listed)
             Assert.True(ways.Any(w => files[path].Contains(w, StringComparison.Ordinal)), path + " no longer leaves the type out");
@@ -262,6 +272,7 @@ public sealed class EventReaderInventoryGuardTests
     [InlineData("var u = $\"{root}/sprk_events({id})\";")]
     [InlineData("var f = \"<fetch><entity name='sprk_event'>\";")]
     [InlineData("var q = new QueryExpression(EngineEventColumns.Table);")]
+    [InlineData("var q = new QueryExpression(RulesEventColumns.Table);")]
     [InlineData("await entities.RetrieveAsync(RunRecorder.ActionEntity, id, columns, ct);")]
     public void ANewReader_Fires(string source) => Assert.Equal("New.cs", Assert.Single(Differences([("New.cs", source)], []).New));
 

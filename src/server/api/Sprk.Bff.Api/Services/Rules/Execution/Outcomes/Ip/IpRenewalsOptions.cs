@@ -13,6 +13,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// the completion Action it records for a period paid by another channel.</para>
 /// <para><b>Also read by</b> <c>RenewalInputsReader.Decides</c> (task 405n): while the flag is off the comparison of a renewal plan's inputs holds back no Task and
 /// asks for no retry; it is shown for review.</para>
+/// <para><b>It also turns on</b>, with a setting of its own beside it: in the daily renewal check (<c>Rules:RenewalCheck:Mode</c> Raise) the Tasks that show what it found and the start of
+/// missing evaluations (task 405o), and IP's job for changed facts (<c>IpFactsChangedJob</c>), which runs while this flag or <c>Ip:PctFilingDateCorrection:Enabled</c> is on.</para>
 /// <para><b>Not behind it:</b> the Closed-right skip and the claim-holder checks of task 405a, and task 405n's lease per right and look-up of the Tasks a
 /// period already has.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>MissSweepOptions</c> (another feature's flag) and the tenant

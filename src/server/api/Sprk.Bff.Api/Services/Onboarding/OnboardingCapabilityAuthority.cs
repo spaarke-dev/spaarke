@@ -1,4 +1,3 @@
-using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -134,11 +133,7 @@ public class OnboardingCapabilityAuthority
                 return Refused(systemUserId, capability, OnboardingCapabilityReason.TeamUnresolved);
             }
 
-            var membership = new QueryExpression("teammembership") { ColumnSet = new ColumnSet("teamid"), TopCount = 1, NoLock = true };
-            membership.Criteria.AddCondition("teamid", ConditionOperator.Equal, team.TeamId!.Value);
-            membership.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, systemUserId);
-            var rows = (await _dataverse.RetrieveMultipleAsync(membership, timeout.Token).ConfigureAwait(false))?.Entities;
-            if (rows is not { Count: > 0 })
+            if (!await ConfiguredOwnerTeam.HasMemberAsync(_dataverse, team.TeamId!.Value, systemUserId, timeout.Token).ConfigureAwait(false))
             {
                 return Refused(systemUserId, capability, OnboardingCapabilityReason.NotAMember);
             }

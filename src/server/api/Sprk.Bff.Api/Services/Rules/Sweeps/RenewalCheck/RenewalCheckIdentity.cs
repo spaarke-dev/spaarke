@@ -36,6 +36,21 @@ internal static class RenewalCheckEvents
 
     /// <summary>Warning: a tick ended before its work was done; the next one goes on from the state that is stored.</summary>
     internal static readonly EventId TickEnded = new(50578, nameof(TickEnded));
+
+    /// <summary>Warning: the Task that shows a right's findings could not be brought up to date; the next pass tries again.</summary>
+    internal static readonly EventId FindingTaskNotDone = new(50579, nameof(FindingTaskNotDone));
+
+    /// <summary>Warning: what is at the id of a right's finding Task, or at the row that names it, is not the check's own; nothing was written.</summary>
+    internal static readonly EventId FindingTaskNotOwn = new(50580, nameof(FindingTaskNotOwn));
+
+    /// <summary>Warning, at most once for a complete pass: what it found that a system alert is raised for, as counts, under the correlation id of that alert.</summary>
+    internal static readonly EventId PassAlerts = new(50581, nameof(PassAlerts));
+
+    /// <summary>Warning: an evaluation the check was to start was not started, or the starts of a tick ended before their work was done. Nothing else is changed by it.</summary>
+    internal static readonly EventId NotStarted = new(50582, nameof(NotStarted));
+
+    /// <summary>Error, only for a complete pass: the close records the check cannot use, each with the right it names, under the correlation id of the alert that is raised for them.</summary>
+    internal static readonly EventId CloseRecords = new(50583, nameof(CloseRecords));
 }
 
 internal enum RenewalIdentityState

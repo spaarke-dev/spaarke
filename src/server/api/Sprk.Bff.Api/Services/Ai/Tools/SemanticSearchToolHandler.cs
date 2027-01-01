@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Schemas;
 using Sprk.Bff.Api.Services.Ai.SemanticSearch;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Tools;
 
@@ -182,7 +183,7 @@ public sealed class SemanticSearchToolHandler : IAnalysisToolHandler
                 Results = response.Results.Select(r => new SearchResultItem
                 {
                     DocumentId = r.DocumentId,
-                    Name = r.Name,
+                    Name = ModelFileName.IfNamed(r.Name),
                     DocumentType = r.DocumentType,
                     FileType = r.FileType,
                     Score = r.CombinedScore,
@@ -469,7 +470,7 @@ public sealed class SemanticSearchToolHandler : IAnalysisToolHandler
         var results = response.Results.Select(r => new
         {
             documentId = r.DocumentId,
-            name = r.Name,
+            name = ModelFileName.IfNamed(r.Name),
             documentType = r.DocumentType,
             fileType = r.FileType,
             score = r.CombinedScore,

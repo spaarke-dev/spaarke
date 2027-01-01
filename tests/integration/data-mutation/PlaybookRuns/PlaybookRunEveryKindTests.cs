@@ -482,6 +482,75 @@ public sealed class PlaybookRunEveryKindTests
         }
     }
 
+    // ── A removed step ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A playbook that still has the removed Send Email step stops before its first step, says why, and its run is stored as Failed.</summary>
+    [Theory(DisplayName = "an active Send Email step: the run fails with its reason before any step runs, for a person and for a background job")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnActiveRemovedStep_FailsTheRunBeforeItsFirstStep(bool person)
+    {
+        NodeAndRemovedStep(stepIsActive: true);
+
+        var (runId, events) = person ? await RunAsPersonAsync(Engine(_records, systemRunsOn: true)) : await RunAsJobAsync();
+
+        var last = events.Last();
+        last.Type.Should().Be(PlaybookEventType.RunFailed);
+        last.Error.Should().Be(RemovedStepMessage);
+        last.FailureCode.Should().Be(PlaybookFailureCategories.RemovedStepCode);
+        _executor.Verify(x => x.ExecuteAsync(It.IsAny<NodeExecutionContext>(), It.IsAny<CancellationToken>()), Times.Never());
+        Option(SingleRunRow(runId), PlaybookRunRecordStore.StatusColumn).Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Failed));
+    }
+
+    [Theory(DisplayName = "a disabled Send Email step: the run leaves it out and completes")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADisabledRemovedStep_DoesNotStopTheRun(bool person)
+    {
+        NodeAndRemovedStep(stepIsActive: false);
+
+        var (_, events) = person ? await RunAsPersonAsync(Engine(_records, systemRunsOn: true)) : await RunAsJobAsync();
+
+        events.Last().Type.Should().Be(PlaybookEventType.RunCompleted);
+        _executor.Verify(x => x.ExecuteAsync(It.IsAny<NodeExecutionContext>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [Theory(DisplayName = "playbook validation: an active Send Email step is an error, a disabled one a warning")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Validation_NamesTheRemovedStep(bool stepIsActive)
+    {
+        NodeAndRemovedStep(stepIsActive);
+
+        var result = await Engine(null, systemRunsOn: false).ValidateAsync(_playbookId, CancellationToken.None);
+
+        result.IsValid.Should().Be(!stepIsActive);
+        (stepIsActive ? result.Errors : result.Warnings).Should().Contain(m => m.Contains("Send Email step, which is no longer available"));
+    }
+
+    private const string RemovedStepMessage =
+        "This playbook contains the Send Email step, which is no longer available. Remove the step to run the playbook.";
+
+    private void NodeAndRemovedStep(bool stepIsActive)
+    {
+        var first = OneNode();
+        var step = first with
+        {
+            Id = Guid.NewGuid(),
+            Name = "Send it",
+            OutputVariable = "sent",
+            ExecutionOrder = 2,
+            DependsOn = stepIsActive ? [first.Id] : [],
+            IsActive = stepIsActive,
+            SprkExecutortype = ExecutorType.SendEmail,
+        };
+        _nodeService.Setup(x => x.GetNodesAsync(_playbookId, It.IsAny<CancellationToken>())).ReturnsAsync([first, step]);
+    }
+
+    private async Task<(Guid RunId, List<PlaybookStreamEvent> Events)> RunAsJobAsync() =>
+        await DrainAsync(Engine(_records, systemRunsOn: true).ExecuteAppOnlyAsync(
+            new PlaybookRunRequest { PlaybookId = _playbookId, DocumentIds = [], StartedBy = PlaybookRunStartedBy.System }, "tenant-030", CancellationToken.None));
+
     // ── Harness ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private PlaybookOrchestrationService Engine(InMemoryDataverse? records, bool systemRunsOn, ILogger<PlaybookOrchestrationService>? logger = null) => new(

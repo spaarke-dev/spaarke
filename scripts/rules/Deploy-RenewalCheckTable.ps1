@@ -101,8 +101,8 @@ $DateShapes = @{ DateOnly = @{ Format = 'DateOnly'; Behavior = 'DateOnly' }; Dat
 # Kind: Id (text 36), Code (Max), Choice (Labels, values 100000000 upward in this order), Whole, DateOnly, DateTime.
 $Specs = @(
     @{ Group = 'key'; Kind = 'Choice'; Column = 'sprk_kind'; Schema = 'sprk_Kind'; Display = 'Row Kind'
-        Labels = @('Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert')
-        Desc = 'What the row is: what is remembered of one right and slot, one finding, one accepted due date, one finding on a single Task, the state of the pass, the count of one office, or the alert about the application identity. Written only by the BFF.' }
+        Labels = @('Slot', 'Finding', 'Accepted date', 'Task finding', 'Run state', 'Office count', 'Identity alert', 'Finding Task', 'Finding line')
+        Desc = 'What the row is: what is remembered of one right and slot, one finding, one accepted due date, one finding on a single Task, the state of the pass, the count of one office, the alert about the application identity, the Task that shows a right''s findings, or one line of that Task. Written only by the BFF.' }
     @{ Group = 'key'; Kind = 'Id'; Column = 'sprk_rightid'; Schema = 'sprk_RightId'; Display = 'Right Id'
         Desc = 'The right the row is about. Empty on the rows of the pass, and on a finding whose right is not known. Written only by the BFF.' }
     @{ Group = 'key'; Kind = 'Code'; Column = 'sprk_slot'; Schema = 'sprk_Slot'; Display = 'Slot'; Max = 100
@@ -124,11 +124,11 @@ $Specs = @(
     @{ Group = 'key'; Kind = 'Id'; Column = 'sprk_taskid'; Schema = 'sprk_TaskId'; Display = 'Task Id'
         Desc = 'The Task, Action or renewal row a finding or an accepted date is about; on a Slot row the Task last seen for it. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'Code'; Column = 'sprk_checkstate'; Schema = 'sprk_CheckState'; Display = 'Check State'; Max = 64
-        Desc = 'The code of what the last pass concluded for the slot. Written only by the BFF.' }
+        Desc = 'The code of what the last pass concluded for the slot; on a Finding Task or Finding line row its own state. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'Code'; Column = 'sprk_reasoncode'; Schema = 'sprk_ReasonCode'; Display = 'Reason Code'; Max = 100
         Desc = 'A stable code that says more about the state or the finding. A code, never text a person typed. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'DateOnly'; Column = 'sprk_duedate'; Schema = 'sprk_DueDate'; Display = 'Due Date'
-        Desc = 'The date that counts: the expected due date, or on a finding of a passed period the last day it can be paid. Written only by the BFF.' }
+        Desc = 'The date that counts: the expected due date, or on a finding of a passed period the last day it can be paid; on a Finding line row the date the line shows. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'DateOnly'; Column = 'sprk_storeddate'; Schema = 'sprk_StoredDate'; Display = 'Stored Date'
         Desc = 'The due date stored on the row or Task a finding or an accepted date is about. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'DateTime'; Column = 'sprk_firstseenon'; Schema = 'sprk_FirstSeenOn'; Display = 'First Seen On'
@@ -136,25 +136,33 @@ $Specs = @(
     @{ Group = 'result'; Kind = 'Whole'; Column = 'sprk_passesseen'; Schema = 'sprk_PassesSeen'; Display = 'Passes Seen'
         Desc = '0 when the last pass did not see the finding, 1 after the first pass that saw it, 2 once a pass that started at least an hour later saw it too. Not counted further. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'Code'; Column = 'sprk_fingerprint'; Schema = 'sprk_Fingerprint'; Display = 'Inputs Fingerprint'; Max = 32
-        Desc = 'The fingerprint of the inputs the slot was last planned from. On the run state: the recorded start of sealing that the check saw last, as a UTC time. Written only by the BFF.' }
+        Desc = 'The fingerprint of the inputs the slot was last planned from. On a Finding Task row: the hash of the text written last. On the run state: the recorded start of sealing that the check saw last, as a UTC time. Written only by the BFF.' }
     @{ Group = 'result'; Kind = 'Whole'; Column = 'sprk_fingerprintplanner'; Schema = 'sprk_FingerprintPlanner'; Display = 'Fingerprint Planner Number'
         Desc = 'The planner number the inputs fingerprint was computed with. Written only by the BFF.' }
-    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_cancelfingerprint'; Schema = 'sprk_CancelFingerprint'; Display = 'Cancel Fingerprint'; Max = 32
-        Desc = 'The inputs fingerprint at the last cancel of the period (task 405o). Written only by the BFF.' }
-    @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_cancelfingerprintplanner'; Schema = 'sprk_CancelFingerprintPlanner'; Display = 'Cancel Fingerprint Planner Number'
-        Desc = 'The planner number the fingerprint at the last cancel was computed with (task 405o). Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_attempts'; Schema = 'sprk_Attempts'; Display = 'Attempts'
-        Desc = 'How many evaluations the check started for the period (task 405o). For display: the attempts that decide are read from the runs. Written only by the BFF.' }
+        Desc = 'How often a start was made once more for the inputs in Attempts Of: a failed run sent again, or a start that left no run (task 405o). Every other attempt is read from the runs. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_attemptsof'; Schema = 'sprk_AttemptsOf'; Display = 'Attempts Of'; Max = 100
+        Desc = 'What the attempts are counted for: planner number, period and fingerprint, as they begin a check pass key, and the Action (task 405o). Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_startkind'; Schema = 'sprk_StartKind'; Display = 'Start Kind'; Max = 16
+        Desc = 'What the check decided about a start for the slot: evaluate, resend, check_pass, started, wait, show, or unread when it could not be decided (task 405o). Empty when there is nothing to start. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_startcode'; Schema = 'sprk_StartCode'; Display = 'Start Code'; Max = 100
+        Desc = 'The stable code that says why the slot waits or is shown (task 405o). Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_startrunid'; Schema = 'sprk_StartRunId'; Display = 'Start Run Id'
+        Desc = 'The id of the run that a decided start makes or takes up again (task 405o). Empty once it is started. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_lastrunid'; Schema = 'sprk_LastRunId'; Display = 'Last Run Id'
+        Desc = 'The id of the run the check started last for the slot (task 405o). Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'DateTime'; Column = 'sprk_lastattempton'; Schema = 'sprk_LastAttemptOn'; Display = 'Last Attempt On'
         Desc = 'When the check last started an evaluation (explicit DateTimeBehavior UserLocal; task 405o). Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_findingtaskid'; Schema = 'sprk_FindingTaskId'; Display = 'Finding Task Id'
-        Desc = 'The Task that shows the findings to a person (task 405m). Written only by the BFF.' }
+        Desc = 'On a Finding Task row: the Task that shows the findings of the right to a person. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_findinggeneration'; Schema = 'sprk_FindingGeneration'; Display = 'Finding Generation'
-        Desc = 'Raised only when the finding Task was deleted (task 405m). Written only by the BFF.' }
-    @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_noticesdue'; Schema = 'sprk_NoticesDue'; Display = 'Notices Due'
-        Desc = 'How many notices were due (task 405m). A number. Written only by the BFF.' }
-    @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_noticessent'; Schema = 'sprk_NoticesSent'; Display = 'Notices Sent'
-        Desc = 'How many notices were sent (task 405m). A number. Written only by the BFF.' }
+        Desc = 'On a Finding Task row: 1, and one more each time the finding Task was deleted. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_findingassignee'; Schema = 'sprk_FindingAssignee'; Display = 'Finding Assignee'
+        Desc = 'On a Finding Task row: the contact id the check assigned the Task to. An id, never a name. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_findingasked'; Schema = 'sprk_FindingAsked'; Display = 'Finding Assignee Asked'
+        Desc = 'On a Finding Task row: the contact id the last answer is about. Empty when there is no answer, and it is then asked again. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'DateOnly'; Column = 'sprk_quietuntil'; Schema = 'sprk_QuietUntil'; Display = 'Quiet Until'
+        Desc = 'On a Finding line row: the day a line that is quiet after a cancel comes back. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_ackperiod'; Schema = 'sprk_AckPeriod'; Display = 'Acknowledged Period'
         Desc = 'The period a person acknowledged (task 405p). The right is the row''s own. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_ackby'; Schema = 'sprk_AckBy'; Display = 'Acknowledged By'
@@ -177,6 +185,8 @@ $Specs = @(
         Desc = 'When the pass started (explicit DateTimeBehavior UserLocal). Run state and office counts; on a Slot row with no slot the pass that could not check the right last, on a Task finding the last pass that saw it. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'DateTime'; Column = 'sprk_passendedon'; Schema = 'sprk_PassEndedOn'; Display = 'Pass Ended On'
         Desc = 'When the pass was complete (explicit DateTimeBehavior UserLocal); empty while it is not. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'DateTime'; Column = 'sprk_firsttryon'; Schema = 'sprk_FirstTryOn'; Display = 'First Try On'
+        Desc = 'When the first try since the last complete pass started (explicit DateTimeBehavior UserLocal); a pass that starts again keeps it. Empty when the last pass is complete. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'Id'; Column = 'sprk_rightposition'; Schema = 'sprk_RightPosition'; Display = 'Right Position'
         Desc = 'The id of the last row the walk over rights has done in this pass; empty at its beginning. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'DateTime'; Column = 'sprk_rightwalkdoneon'; Schema = 'sprk_RightWalkDoneOn'; Display = 'Right Walk Done On'
@@ -221,6 +231,28 @@ $Specs = @(
         Desc = 'In this pass: how many periods due within 30 days among the Tasks whose seal is missing. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countsealnoperiod'; Schema = 'sprk_CountSealNoPeriod'; Display = 'Count Missing Seal No Period'
         Desc = 'In this pass: how many Tasks whose seal is missing and whose period is not known. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingmade'; Schema = 'sprk_CountFindingMade'; Display = 'Count Finding Tasks Made'
+        Desc = 'In this pass: how many finding Tasks were made. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingreopened'; Schema = 'sprk_CountFindingReopened'; Display = 'Count Finding Tasks Reopened'
+        Desc = 'In this pass: how many finding Tasks were opened again. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingclosed'; Schema = 'sprk_CountFindingClosed'; Display = 'Count Finding Tasks Closed'
+        Desc = 'In this pass: how many finding Tasks were closed because nothing is left. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingnotown'; Schema = 'sprk_CountFindingNotOwn'; Display = 'Count Finding Tasks Not Own'
+        Desc = 'In this pass: how many rights have a row at the finding Task''s id that is not the check''s own Task; nothing was written there. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingnoowner'; Schema = 'sprk_CountFindingNoOwner'; Display = 'Count Finding Tasks Without Owner'
+        Desc = 'In this pass: how many finding Tasks were not made because no owner was given. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingnotdone'; Schema = 'sprk_CountFindingNotDone'; Display = 'Count Finding Tasks Not Done'
+        Desc = 'In this pass: how many rights whose finding Task could not be brought up to date; the next pass tries again. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countlinesquiet'; Schema = 'sprk_CountLinesQuiet'; Display = 'Count Finding Lines Quiet'
+        Desc = 'In this pass: how many finding lines are quiet after a cancel. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countassigneenone'; Schema = 'sprk_CountAssigneeNone'; Display = 'Count Assignees None'
+        Desc = 'In this pass: how many finding Tasks have nobody they could be assigned to. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countassigneerefused'; Schema = 'sprk_CountAssigneeRefused'; Display = 'Count Assignees Refused'
+        Desc = 'In this pass: how many finding Tasks were not assigned after a definite answer about the person. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countassigneenotanswered'; Schema = 'sprk_CountAssigneeNotAnswered'; Display = 'Count Assignees Not Answered'
+        Desc = 'In this pass: for how many finding Tasks it could not be found out who they are assigned to; the next pass asks again. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingunassigned'; Schema = 'sprk_CountFindingUnassigned'; Display = 'Count Finding Tasks Unassigned'
+        Desc = 'In this pass: how many open finding Tasks are assigned to nobody. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'DateOnly'; Column = 'sprk_sealearliestdue'; Schema = 'sprk_SealEarliestDue'; Display = 'Missing Seal Earliest Due'
         Desc = 'The earliest due date among the periods whose Task has no seal. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'Choice'; Column = 'sprk_sealcheck'; Schema = 'sprk_SealCheck'; Display = 'Seal Check'

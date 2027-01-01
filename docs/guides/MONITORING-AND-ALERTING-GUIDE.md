@@ -1,6 +1,6 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-12-30 (new alert addresses must be confirmed with a code). 2026-12-29 (alert e-mails of customer environments; commands and list for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
+> **Last Updated**: 2027-01-01 (close records that the renewal check can't use). 2026-12-30 (new alert addresses must be confirmed with a code). 2026-12-29 (alert e-mails of customer environments; commands and list for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
@@ -183,7 +183,7 @@ A Model 2 environment (in the customer's own tenant) gets no alerts by default. 
 | `api-unhealthy` | 1 | App Service counts half of the instances or more as unhealthy: 10 failed health checks in a row, so later than `api-unreachable` | [Incident Response 2.1](INCIDENT-RESPONSE.md#21-bff-api-down-sev-1) |
 | `api-server-errors` | 1 | More than 20 answers with HTTP 5xx in 15 minutes | Look at the failed requests in Application Insights |
 | `messages-failed` | 2 | A queue or topic holds a dead-letter message. One alert per queue; no second e-mail for more messages in that queue until it is empty | [Incident Response 2.5](INCIDENT-RESPONSE.md#25-service-bus-errors-sev-2) |
-| `ontology-writer-failures` | 1 | Signals or decision records could not be written | Break the metric `ontology.writer.failures` down by `reason` |
+| `ontology-writer-failures` | 1 | Signals or decision records could not be written | Break the metric `ontology.writer.failures` down by `reason`. `evaluation_refused`: the Signal rules did not run; the job's result (`refusal`) and log event 50373 name what was not proven |
 | `ontology-evaluator-stalled` | 1 | No successful nightly signals job in 26 hours | `GET /api/admin/jobs/signal-reevaluation/status` |
 | `azure-service-incident` | - | Microsoft reports an incident or security advisory for a service of the subscription | Follow the link in the e-mail |
 | `azure-resource-unavailable` | - | Azure reports a resource of the environment unavailable or degraded | Resource Health of the resource in the portal |
@@ -364,6 +364,9 @@ Alerts in the code today:
 | `communications:held-email` | Information | The same job finds a held e-mail without an open row: one row per e-mail, in the view "Held e-mails" | The same job reads the queue to its end and the e-mail is no longer in it |
 | `rules:run-failed` | Warning | A run of the rules job `rules.evaluate` ended without success and is not tried again: after its last delivery, or at once when a retry cannot help. One row per reason code; "Reason Code" shows it | A person closes it |
 | `rules:run-stopped-other` | Warning | The same, for every reason code that is not on the list in `SystemAlertReason`. One row for all of them; the code is in the application log only | A person closes it |
+| `rules:renewal-check-not-finished` | Critical | The job `system-alert-sweep` finds that the daily renewal check is late. Asked only while `Rules:IpRenewals:Enabled` is `true`. Late: `Rules:RenewalCheck:Mode` is not `Raise`, or the check's record of its last run cannot be used, or no check ended in the last 26 hours and either the first try since then is older than that, or there was no try within an hour. That hour begins at the first run of the job `rules-renewal-check` after the BFF started, or at `Rules:RenewalCheck:DailyStartUtc` of that day when that run comes before it | The same job finds that a check ended in the last 26 hours, or that the renewals are off. A new try does not close it: the row stays as it is while the first try is 26 hours old or younger, or while that hour runs. When the record cannot be read, the row stays as it is and the run of the job fails |
+| `rules:renewal-check-look` | Warning | A complete renewal check in mode `Raise` found something for an administrator. No number; the log line with the correlation id has what was found. For close records: [the steps](#close-records-that-the-renewal-check-cant-use) | A person closes it. The next check opens it again while there is something |
+| `rules:renewal-findings-unassigned` | Warning | A complete renewal check in mode `Raise` ends with open tasks "Check the renewals of this IP right" that are assigned to nobody. "Affected" is their number | A complete check finds none, could check every right, and could bring the task of each right up to date. Also when the renewals are off or the mode is not `Raise` |
 
 The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
@@ -407,6 +410,42 @@ The application log has one line for every `rules.evaluate` run that ended witho
 - Correcting the cause does not close the row, because a later success of another run says nothing about the failed one.
 - Not covered: the jobs `rules.recalculate` and `rules.reminder`, which have handlers of their own, and messages that Service Bus moves to the dead-letter queue itself. `queues:failed` counts the failed messages of all of them.
 
+#### Close records that the renewal check can't use
+
+When a person closes a Task and leaves out some of the Tasks that follow from it, a close record keeps which ones: a row of `sprk_processingjob` with the job type "Rules evaluation" and the name `Rules close with list {close id}`. The check knows it by its close id or its document too, whatever its name is. The renewal check uses a close record only when it is as the application wrote it. While there is one that it can't use, it makes no starts that depend on it, and every complete check opens `rules:renewal-check-look`.
+
+The log then has lines with the correlation id of that check and event 50583 (`CloseRecords`), at most 50 records in each: `cannot use 51 close records, part 1 of 2: {record id} (right {right id}), ...`.
+
+- **`(right {id})`**: the record isn't as the application wrote it. The check starts nothing for the right that it names.
+- **`(right not readable)`**: the record can't be read. The check starts nothing for any right.
+- **`found more close records than the 5000 that one pass reads`**: the check starts nothing for any right. Do the steps below for each record that the log names, and settle closes that are on the administrators' list, as described at the end of this section, until there are fewer; then close the alert (step 8). Never delete a record that only waits for its close to be finished: the application wrote it last, and its error code is `rules.close_list.waiting`.
+
+**What to do, for one record at a time.**
+
+1. Take the correlation id from the alert. Each complete check has its own, so look for the lines of the **newest** one, and read all its parts before you close the alert.
+2. Save the whole record into the support case, before anything else is done to it. Sign in with `az login` as a **System Administrator** of the environment: only then does the copy hold the reasons that the person gave.
+
+   ```powershell
+   pwsh scripts/rules/Save-CloseRecord.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com -RecordId <record id> -OutputFolder <folder of the support case>
+   ```
+
+   Only administrators may be able to read that folder. Never put the file, or what is in it, into git or an issue. The script only reads; `-WhatIf` shows what it would save. When it warns that the row has no reasons, go on only if a System Administrator ran it; otherwise have one save the record to another folder first.
+3. Find out which account changed the record last, and why: `_modifiedby_value` and `_modifiedonbehalfby_value` in the file, with `modifiedon`. The application's own account is in `_createdby_value`. Write the record id, the account, the time and the reason into the support case.
+4. **If you can't tell, or it wasn't a mistake: stop, delete nothing, and tell security first.** The right stays as it is until they have answered.
+5. Open the Task that was closed and the Action that its close recorded. What the record says is a hint only. To find the Task without reading the record's document, take the close id: it is the end of `sprk_name`, and it is in `sprk_correlationid`. Write it with hyphens (8-4-4-4-12 characters) and look for the Event whose `sprk_runid` is that id, or whose `sprk_fieldprovenance` contains it. **If you find no such Task, step 4 applies.** Then ask the person who closed the Task what was meant, and compare it with the Tasks of the Action.
+6. Delete that one record. The person who deletes it is not the one whose account changed it.
+7. Look again the next day:
+   - The next check after the deletion can start what is missing for the right.
+   - If the close wasn't finished yet, or its Action not evaluated yet, the Action is recorded now if it isn't there, and **every** Task of it is made, also the ones that the person left out. Close each Task that nobody needs. The close is on the administrators' list, with the reason that its record is gone.
+   - If the close was finished and its Action evaluated, nothing more happens: the Action and its Tasks stay as they are.
+   - If the close wasn't finished and there is still no Action, record the Action by hand.
+8. Close the alert. The next complete check opens it again if there is still a record that it can't use.
+
+**A close record on the administrators' list** also holds the starts of its right for the same type of Action. End that in the same way, but only as long as the closing of a Task takes no list of Tasks to leave out:
+
+- Find the record in `sprk_processingjob`: job type "Rules evaluation", error code `rules.close_list.listed`. The Task on the list carries the record's close id (step 5).
+- Begin at step 2. Step 3 only confirms that the application wrote the record last: `_modifiedby_value` is the same as `_createdby_value`, and `_modifiedonbehalfby_value` is empty. Then leave out step 4 and do steps 5 to 7. If another account wrote it last, step 4 applies.
+
 #### Fired Azure alerts
 
 Where `SystemAlerts:AzureResourceGroupId` is set, `system-alert-sweep` also reads the alerts of the last 30 days on the resources of that group from Azure Monitor. A rule's name decides its code (`*` is the prefix or environment set at deployment):
@@ -443,13 +482,13 @@ A new alert rule shows as `azure:other` until it has its own entry in `AzureAler
 |---|---|---|
 | Open | The problem exists and nobody has taken it on | The BFF |
 | Acknowledged | Someone is on it. Repeats still count, but the status stays and no bell follows | An administrator |
-| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row; the two `rules:` codes are closed only this way |
+| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row; `rules:run-failed`, `rules:run-stopped-other` and `rules:renewal-check-look` are closed only this way |
 
 A closed problem that comes back opens the same row again: the counter restarts at 1, and "Handled By" and the note are cleared.
 
 ### Who Gets the Bell and the E-mail
 
-A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. The Critical codes are `communications:held`, `azure:ai-failure-rate`, `azure:circuit-breaker-open`, `azure:ontology-writer-failures`, `azure:ontology-evaluator-stalled` and `azure:notification-total-failure`. For the Azure codes this e-mail is in addition to the one Azure sends.
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. The Critical codes are `communications:held`, `rules:renewal-check-not-finished`, `azure:ai-failure-rate`, `azure:circuit-breaker-open`, `azure:ontology-writer-failures`, `azure:ontology-evaluator-stalled` and `azure:notification-total-failure`. For the Azure codes this e-mail is in addition to the one Azure sends.
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.

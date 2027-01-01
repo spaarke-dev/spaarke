@@ -40,7 +40,8 @@ internal static class DocketingStaging
 
     /// <summary>
     /// The result <paramref name="reference"/> names: null when the reference is not this run's content-addressed blob of the step, the
-    /// blob is missing, its bytes do not hash to the recorded SHA-256, or an item has an Action or office date without a right.
+    /// blob is missing, its bytes do not hash to the recorded SHA-256, or an item is not whole: an Action or office date without a right, or a
+    /// reason that several rights match without those rights.
     /// </summary>
     internal static async Task<DocketingResult?> ReadAsync(
         IntakeEngineStaging staging, Guid runId, string step, int subject, string reference, CancellationToken ct)
@@ -75,7 +76,9 @@ internal static class DocketingStaging
     }
 
     private static bool IsWhole(DocketingItem? item) =>
-        item is { RightId: not null } or { ActionTypeCode: null, OfficeDate: null };
+        item is { RightId: not null, AmongRightIds: null }
+            or { ActionTypeCode: null, OfficeDate: null, AmongRightIds: null, Reason: not null and not DocketingReasons.RightAmbiguous }
+            or { RightId: null, ActionTypeCode: null, OfficeDate: null, AmongRightIds.Count: > 1, Reason: DocketingReasons.RightAmbiguous };
 
     private static string Prefix(Guid runId, string step, int subject) =>
         $"{runId:D}/in/docketing/{IntakeSubjectKeys.Scope(step, subject)}-";

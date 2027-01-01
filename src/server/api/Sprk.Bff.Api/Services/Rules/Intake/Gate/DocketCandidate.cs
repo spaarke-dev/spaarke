@@ -44,7 +44,7 @@ internal sealed record ProposedPlan(string PlanJson, string PlanHash, string Rel
 internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnly OfficeDate)
 {
     /// <summary>What every claim key of a candidate starts with.</summary>
-    internal const string ClaimPrefix = "cand:";
+    internal const string ClaimPrefix = RulesEventColumns.CandidateKeyPrefix;
 
     /// <summary>What every claim key of <paramref name="rightId"/> starts with.</summary>
     internal static string ClaimPrefixOf(Guid rightId) => $"{ClaimPrefix}{rightId:N}:";
@@ -74,6 +74,56 @@ internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, 
 /// <param name="By">The system user who confirmed or corrected it.</param>
 /// <param name="At">When.</param>
 internal sealed record StoppedConfirmation(Guid By, DateTimeOffset At);
+
+/// <summary>A Task the person left out with the confirmation, as the plan they were shown has it (task 408b-2). It is on the candidate's right.</summary>
+/// <param name="RuleKey">The rule key of the Task.</param>
+/// <param name="RuleVersion">The rule version that planned it.</param>
+/// <param name="BlockId">The block it would belong to.</param>
+/// <param name="MemberKey">Its member key, exactly as the plan spells it.</param>
+/// <param name="SeenDueDate">The due date the person saw.</param>
+/// <param name="Reason">The text of the person's reason; null when there is none, and once it is kept elsewhere (<see cref="CandidateTaskChoice.WithoutReasons"/>).</param>
+internal sealed record CandidateLeftOutTask(
+    string RuleKey, int RuleVersion, string BlockId, string MemberKey, DateOnly SeenDueDate,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason)
+{
+    /// <summary>Whether the person gave a reason. It stays when the text does not.</summary>
+    public bool HasReason { get; init; } = Reason is not null;
+
+    // The reason is not printed, and no date in the thread's culture.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("RuleKey = ").Append(RuleKey).Append(", MemberKey = ").Append(MemberKey).Append(", HasReason = ").Append(HasReason);
+        return true;
+    }
+}
+
+/// <summary>
+/// The Tasks a person left out with ONE confirmation (task 408b-2). It is stored in the write that makes the confirmation theirs, and names that confirmation: nobody else's, and
+/// none before or after it, is taken for it. The recorder makes the choice row of the Action from it, before the Action is evaluated.
+/// </summary>
+/// <remarks>
+/// Component justification (CLAUDE.md section 11). (1) Existing: the choice row (<c>RunRecorder.TaskChoice.cs</c>) is about an Action that is there; before that only this payload knows the
+/// decision. (2) Extension: it is one more optional member of the payload. (3) Cost of doing nothing: a confirmation that is finished later has lost what was left out.
+/// </remarks>
+/// <param name="ChosenBy">The person: <see cref="DocketCandidate.DispositionedBy"/> of the confirmation.</param>
+/// <param name="ChosenAt">When: its <see cref="DocketCandidate.DispositionedAt"/>.</param>
+/// <param name="ActionEntry">The number of the Action it is about: its <see cref="DocketCandidate.ActionEntry"/>.</param>
+/// <param name="Tasks">The Tasks. Empty when the person left out none and took over a confirmation that had left out some.</param>
+/// <param name="NotTrusted">The row was read after somebody other than this application had last written it. Never taken away.</param>
+internal sealed record CandidateTaskChoice(
+    Guid ChosenBy, DateTimeOffset ChosenAt, int ActionEntry, IReadOnlyList<CandidateLeftOutTask> Tasks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NotTrusted = false)
+{
+    /// <summary>Whether it is part of the confirmation <paramref name="candidate"/> holds now, as this application stored it.</summary>
+    internal bool IsOf(DocketCandidate candidate) =>
+        !NotTrusted && ChosenBy != Guid.Empty && candidate.IsTerminal && candidate.DispositionedBy == ChosenBy && candidate.DispositionedAt == ChosenAt && candidate.ActionEntry == ActionEntry;
+
+    /// <summary>
+    /// The same choice without the text of a reason; that one was given stays (<see cref="CandidateLeftOutTask.HasReason"/>). What a candidate keeps when it ends: the text is needed only
+    /// until the choice row has it, or until nothing can be recorded any more.
+    /// </summary>
+    internal CandidateTaskChoice WithoutReasons() => this with { Tasks = [.. Tasks.Select(task => task with { Reason = null })] };
+}
 
 /// <summary>Why the finishing of a confirmation was stopped, where the gate itself has to know the reason. The others are the resumer's.</summary>
 internal static class CandidateStop
@@ -109,7 +159,7 @@ internal static class CandidateStop
 internal sealed record DocketCandidate
 {
     /// <summary>The catalog event type of a candidate row. Hard-wired (the catalog entry is created with the adapter, see the task notes).</summary>
-    internal const string TypeCode = "SYS.DOCKET_CANDIDATE";
+    internal const string TypeCode = RulesEventColumns.CandidateTypeCode;
 
     /// <summary>The longest Action type code (fits the claim key's 200 characters with the key's other parts).</summary>
     internal const int ActionCodeMaxLength = 100;
@@ -180,6 +230,10 @@ internal sealed record DocketCandidate
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<Guid>? KnownActionEventIds { get; init; }
 
+    /// <summary>What the person left out with the confirmation (task 408b-2); null for none. Part of the confirmation, as <see cref="KnownActionEventIds"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CandidateTaskChoice? TaskChoice { get; init; }
+
     /// <summary>
     /// How often finishing its confirmation was tried without a person (task 500b), counted in the payload before each try; 0 again when a person confirms.
     /// </summary>
@@ -198,6 +252,10 @@ internal sealed record DocketCandidate
     /// (<see cref="CandidateStop.AsksForNextEntry"/>). Nothing but that decision raises it.
     /// </summary>
     public int ActionEntry { get; init; } = 1;
+
+    /// <summary>The number of the Action that the next decision of a person records. At the last one nothing is raised, so the recorder stops it again.</summary>
+    [JsonIgnore]
+    public int NextActionEntry => CandidateStop.AsksForNextEntry(StopReason) && ActionEntry < MaxActionEntries ? ActionEntry + 1 : ActionEntry;
 
     /// <summary>When the create of the Action of <see cref="ActionEntry"/> began, stored before it; null when none did, or Dataverse refused it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -187,6 +187,20 @@ describe('MyAssistantDialog', () => {
     expect(screen.queryByTestId('my-assistant-erase')).not.toBeInTheDocument();
   });
 
+  it('shows the note of a saved profile and stays open until closed', async () => {
+    const user = userEvent.setup();
+    const onSubmit = jest.fn().mockResolvedValue('Saved, with a note.');
+    const { onClose } = renderDialog({ onSubmit });
+    await goNext(user);
+    await goNext(user);
+    await user.click(screen.getByTestId('my-assistant-save'));
+
+    expect(await screen.findByTestId('my-assistant-note')).toHaveTextContent('Saved, with a note.');
+    expect(screen.queryByTestId('my-assistant-error')).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('my-assistant-cancel')).toHaveTextContent('Close');
+  });
+
   it('surfaces an inline error when the save rejects (does not close)', async () => {
     const user = userEvent.setup();
     const onSubmit = jest.fn().mockRejectedValue(new Error('Dataverse 500'));

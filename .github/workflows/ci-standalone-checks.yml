@@ -711,6 +711,7 @@ jobs:
   # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
   # Also six IP module suites (spaarke-ip-module-r1, 2026-12-12): Set-IpPartySchema, IpOwnerTeamPlacement, Set-IpRenewalSchema, Set-IpWizardRunSchema, Deploy-IpMatterManagementUi and Merge-IpCreateRibbon; they read checked-in scripts, config, the ribbon fixtures, docs/data-model, IpWizardRunWriter.cs and IpRenewalRowId.cs (hence those sparse paths).
   # Also tests/scripts/Set-IpImportBatchDelete.Tests.ps1 (notes/import-batch-restrict.md): the five IP schema scripts and the solution source keep sprk_importbatchid Delete = Restrict.
+  # Also tests/scripts/Backfill-CoreAncestorStamps.Tests.ps1: the core-ancestor backfill leaves the tables out that the server stamps.
   # Two parts run at the same time (#5071): Set-IpFieldSecurity.Tests.ps1, which takes about half of the time, and the other suites.
   # Also tests/scripts/Set-IpFieldSecurity.Tests.ps1 (spaarke-ip-module-r1 DEF-40) and tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1 (#2799): two more targets of the field-security engine, over the same kind of mock.
   # --------------------------------------------------------------------------
@@ -806,6 +807,7 @@ jobs:
             'tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1'
             'tests/scripts/Merge-IpCreateRibbon.Tests.ps1'
             'tests/scripts/Set-IpImportBatchDelete.Tests.ps1'
+            'tests/scripts/Backfill-CoreAncestorStamps.Tests.ps1'
             'tests/scripts/Set-IpFieldSecurity.Tests.ps1'
             'tests/scripts/Set-InvoiceFamilyFieldSecurity.Tests.ps1'
             'tests/scripts/Deploy-ControlPlane.Tests.ps1'
@@ -859,7 +861,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Deploy-RenewalCheckTable.Tests.ps1, tests/scripts/Deploy-RulesEventSchema.Tests.ps1, tests/scripts/Deploy-RulesEventTypeSchema.Tests.ps1, tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1, tests/scripts/Deploy-RulesProcessingJobType.Tests.ps1, tests/scripts/Deploy-RulesProductContentOwnerTeam.Tests.ps1, tests/scripts/Deploy-RulesReminderTable.Tests.ps1, tests/scripts/Deploy-RulesSimulationTable.Tests.ps1, tests/scripts/Import-RulesRelease.Tests.ps1, tests/scripts/Invoke-RulesSmokeTest.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Deploy-RenewalCheckTable.Tests.ps1, tests/scripts/Deploy-RulesEventSchema.Tests.ps1, tests/scripts/Deploy-RulesEventTypeSchema.Tests.ps1, tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1, tests/scripts/Deploy-RulesProcessingJobType.Tests.ps1, tests/scripts/Deploy-RulesProductContentOwnerTeam.Tests.ps1, tests/scripts/Deploy-RulesReminderTable.Tests.ps1, tests/scripts/Deploy-RulesSimulationTable.Tests.ps1, tests/scripts/Deploy-RulesTaskChoiceReasonColumn.Tests.ps1, tests/scripts/Import-RulesRelease.Tests.ps1, tests/scripts/Invoke-RulesSmokeTest.Tests.ps1, tests/scripts/Save-CloseRecord.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # ebilling-r1: the billing form scripts, and the SpaarkeMaster source that must keep the shape they build (forms, RecordSection
@@ -886,7 +888,7 @@ jobs:
 
   # --------------------------------------------------------------------------
   # onboarding-script-tests: the Pester controls for the data onboarding scripts (spaarke-data-onboarding-r1): the batch
-  # schema, the batch field security, the landing schema, and the migration and approver roles. Each suite runs its script
+  # schema, the batch field security, the landing schema, and the migration and approver roles; and for the two scripts/dataverse/Drop-Sprk-Analysisaction scripts. Each suite runs its script
   # against a fake Dataverse (tests/scripts/fixtures) with az and Invoke-RestMethod replaced: no login, no secret, and no
   # network but the module install.
   # Pester 3.4.0, not the 5.7.1 of the other jobs: the suites use the 3.4 syntax (`Should Be`). Windows, because Pester 3.4
@@ -929,7 +931,7 @@ jobs:
             git fetch -q --depth=2 origin "$GITHUB_SHA" || base=''
           fi
           paths=(
-            'scripts/dataverse/*Onboarding*' scripts/onboarding
+            'scripts/dataverse/*Onboarding*' scripts/onboarding 'scripts/dataverse/Drop-Sprk-Analysisaction-*' tests/scripts/Drop-Sprk-Analysisaction.Tests.ps1
             scripts/ebilling/EbillingSchema.psm1 scripts/common/DataverseSolutionMembership.ps1
             'tests/scripts/*Onboarding*'
             projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md
@@ -953,7 +955,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 3.4.0
-          $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1 -PassThru
+          $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1, tests/scripts/Drop-Sprk-Analysisaction.Tests.ps1 -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
           # The step otherwise ends with the exit code of the suites' last child process, and some tests expect a child to exit 2.
           exit 0

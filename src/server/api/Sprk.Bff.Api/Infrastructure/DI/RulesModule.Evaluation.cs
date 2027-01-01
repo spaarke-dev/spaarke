@@ -46,6 +46,9 @@ public static partial class RulesModule
 
         // Task 411c R3 S3: the right's open blocks for the engine's own decisions (the evaluate job, recalculation); app-only.
         services.AddScoped<EngineOpenBlockReader>();
+
+        // Task 408b-2: beside them, the Tasks people left out when recording the right's earlier Actions; for the same two hosts.
+        services.AddScoped<EngineLeftOutTaskReader>();
         services.TryAddScoped<IPlanExecutor, NullPlanExecutor>();
         services.AddScoped<IJobHandler, EvaluateActionJobHandler>();
 

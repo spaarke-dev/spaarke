@@ -306,7 +306,7 @@ public class ChatSessionLedgerRoundTripTests
                 new(MessageId: "m-1", SessionId: sessionId, Role: ChatMessageRole.User,
                     Content: "Summarize the uploaded NDA.", TokenCount: 8, CreatedAt: t0, SequenceNumber: 0),
                 new(MessageId: "m-2", SessionId: sessionId, Role: ChatMessageRole.Assistant,
-                    Content: "Here is the summary…", TokenCount: 42, CreatedAt: t0.AddMinutes(1), SequenceNumber: 1)
+                    Content: "Here is the summary…", TokenCount: 42, CreatedAt: t0.AddMinutes(1), SequenceNumber: 1, PlainLength: 7)
             },
             AdditionalDocumentIds: new List<string> { "spe-doc-002", "spe-doc-003" },
             UploadedFiles: new List<ChatSessionFile>
@@ -456,6 +456,7 @@ public class ChatSessionLedgerRoundTripTests
             restored.Messages[i].Role.Should().Be(original.Messages[i].Role);
             restored.Messages[i].Content.Should().Be(original.Messages[i].Content);
             restored.Messages[i].Unanswered.Should().Be(original.Messages[i].Unanswered);
+            restored.Messages[i].PlainLength.Should().Be(original.Messages[i].PlainLength);
         }
 
         // Ledger: Outputs — addressable keys, order, payload fidelity

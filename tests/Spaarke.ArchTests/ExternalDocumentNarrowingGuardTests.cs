@@ -1395,7 +1395,10 @@ public class ExternalDocumentNarrowingGuardTests
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteGuardedAsync"] = "Writes sprk_processingjob only (RunEntity): the rules run record's result, status and error code (spaarke-rules-engine-r1 task 401); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteTaskChoiceAsync"] = "Writes sprk_processingjob only (RunEntity): the row of the Tasks a person left out, its result and status (spaarke-rules-engine-r1 task 408b-2); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCloseChoiceAsync"] = "Writes sprk_processingjob only (RunEntity): the record of a close with a list, its result, status and error code (spaarke-rules-engine-r1 task 408b-2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCandidateAsync"] = "Writes sprk_processingjob only (RunEntity): a docket candidate's register entry, its result, status and error code (spaarke-rules-engine-r1 task 500b); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCloseFinishAsync"] = "Writes sprk_processingjob only (RunEntity): the row with the tries of a close, its result, status and error code (spaarke-rules-engine-r1 task 405as); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
             "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateRowReplacer::ReplaceAsync"] =
@@ -1417,6 +1420,8 @@ public class ExternalDocumentNarrowingGuardTests
             "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read, and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
         ["Sprk.Bff.Api.Services.Communication.CommunicationAccountService::IncrementSendCountAsync"] =
             "Writes sprk_communicationaccount only: the daily send count sprk_sendstoday (one literal key built in the method), under the row version read (#4834); no document column.",
+        ["Sprk.Bff.Api.Services.Monitoring.DontMonitorService::AttemptAsync"] =
+            "spaarke-data-onboarding-r1 task 046: writes sprk_dontmonitor only (RecordColumnSets.MonitoringFlagColumn, one constant key built in the method), under the row version read, on a table that has the flag (SignalGuardTerms.FlagTables).",
         // admin-monitoring-list-r1 task 012: the table is a constant, and the columns come from SystemAlertState only.
         ["Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService::WriteRowAsync"] =
             "Writes sprk_systemalert only (EntityLogicalName, a constant): the alert columns SystemAlertState gives, conditional on the row version; never a document.",
@@ -1434,7 +1439,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MoveStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
         // specialist-legal-agents-contracts-r2 task 014-B: the playbook run store's one conditional writer (engine dispatch rows and the run's
         // failure end). Its callers pass only payloads the store builds from its own column constants; it never writes a document.

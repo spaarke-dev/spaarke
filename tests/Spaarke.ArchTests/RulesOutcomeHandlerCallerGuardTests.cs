@@ -61,7 +61,7 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
     /// <summary>The one method that builds (and re-stamps the claim of) an <c>OutcomeContext</c>.</summary>
     internal static readonly MemberSig ExecutorRunIntent = Sig(Executor, "RunIntentAsync", Request, Route, "Spaarke.Rules.Plans.PlanIntent",
         "Spaarke.Rules.Model.ContentGate", HandlerInterface, Proof, "System.Nullable`1<System.DateTime>", "System.Boolean",
-        "System.Collections.Generic.List`1<Sprk.Bff.Api.Services.Rules.Evaluation.RunDiagnostic>", Token);
+        "System.Collections.Generic.IReadOnlySet`1<System.String>", "System.Collections.Generic.List`1<Sprk.Bff.Api.Services.Rules.Evaluation.RunDiagnostic>", Token);
 
     /// <summary>The one caller of <see cref="ExecutorRunIntent"/>.</summary>
     internal static readonly MemberSig ExecutorExecute = Sig(Executor, "ExecuteAsync", Request, Token);

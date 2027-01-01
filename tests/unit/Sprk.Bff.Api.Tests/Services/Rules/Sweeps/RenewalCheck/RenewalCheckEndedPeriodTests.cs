@@ -506,6 +506,64 @@ public sealed class RenewalCheckEndedPeriodTests
         }
     }
 
+    [Theory(DisplayName = "408b-2 must-fire: what a person left out of a completion Action is stored beside it and is no evaluation: with nothing else the Action is listed, and it is gone once a run is there")]
+    [InlineData(Paid)]
+    [InlineData(NotPayable)]
+    public async Task WithoutRun_ATaskChoiceIsNoRun(int outcome)
+    {
+        var world = await WithAsync((1, outcome));
+        world.Stored.AddClaim(1);
+        var action = world.Stored.AddCompletion(1, TypeOf(outcome)).Id;
+        world.Stored.AddTaskChoice(action, period: 2);
+
+        (await SaidAsync(world)).Should().Equal(Of(Own.CompletionActionWithoutRun, 1));
+
+        world.Stored.AddRun(period: 2, action: action);
+        (await SaidAsync(world, 1)).Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408b-2 must-not-fire: a stored choice of Tasks beside the Actions of a renewal period gives no finding of its own")]
+    [InlineData(Paid)]
+    [InlineData(NotPayable)]
+    [InlineData(Abandoned)]
+    public async Task ATaskChoice_BesideAPeriod_SaysNothing(int outcome)
+    {
+        var world = await WithAsync((1, outcome));
+        world.Stored.AddAction();
+        world.Stored.AddRun(period: 1);
+        world.Stored.AddTaskChoice(Rights.Action, period: 1);
+        world.Stored.AddClaim(1);
+        var action = world.Stored.AddCompletion(1, TypeOf(outcome)).Id;
+        world.Stored.AddRun(period: 2, action: action);
+        world.Stored.AddTaskChoice(action, period: 2);
+
+        (await SaidAsync(world)).Should().BeEmpty();
+        (await world.Stored.RunsAsync(await world.Stored.RightAsync())).Known.Should().NotBeEmpty().And.OnlyHaveUniqueItems(r => r.ActionId);
+    }
+
+    [Fact(DisplayName = "408b-2 must-fire: beside a stored choice, a missing claim, a missing completion Action and a period that is not recorded are said as without it")]
+    public async Task ATaskChoice_HidesNoFinding()
+    {
+        foreach (var (outcome, claim, completion, code) in new (int?, bool, bool, string)[]
+                 { (Paid, false, true, Own.NoPeriodClaim), (Paid, true, false, Own.NoCompletionAction), (null, true, true, Own.PeriodNotRecorded) })
+        {
+            var world = await WithAsync((1, outcome));
+            world.Stored.AddAction();
+            world.Stored.AddRun(period: 1);
+            world.Stored.AddTaskChoice(Rights.Action, period: 1);
+            if (claim)
+                world.Stored.AddClaim(1);
+            if (completion)
+            {
+                var action = world.Stored.AddCompletion(1).Id;
+                world.Stored.AddRun(period: 2, action: action);
+                world.Stored.AddTaskChoice(action, period: 2);
+            }
+
+            (await SaidAsync(world)).Select(f => f.Code).Should().Equal([code], "outcome {0}, claim {1}, completion Action {2}", outcome, claim, completion);
+        }
+    }
+
     [Fact(DisplayName = "405l must-not-fire: a verified row that a run made from the Action proves the run, an unverified one does not; and a closed right is not asked")]
     public async Task WithoutRun_ProvedByARow()
     {
@@ -559,6 +617,21 @@ public sealed class RenewalCheckEndedPeriodTests
         world.Stored.AddRun(period: 2, pass: "again", status: RulesRunStatus.Failed, error: "x", evaluatedAt: "2026-12-02T09:00:00Z");
 
         (await SaidAsync(world)).Should().Equal(Of(Own.RenewalRunFailed, 2, "x"));
+    }
+
+    [Theory(DisplayName = "405o: a check pass that was not current leaves the earlier failed run of its Action standing; a pass that ended well settles it")]
+    [InlineData(EvaluateActionJobHandler.CheckPassNotCurrentCode, true)]
+    [InlineData(null, false)]
+    public async Task FailedRun_BeforeACheckPassThatAppliedNothing(string? code, bool isListed)
+    {
+        var world = await WithAsync((1, NotPayable));
+        world.Stored.AddClaim(1);
+        var action = world.Stored.AddCompletion(1, Rights.NotPayableAction).Id;
+        world.Stored.AddRun(action: action, status: RulesRunStatus.Failed, error: "x", planned: false);
+        world.Stored.AddRun(action: action, planned: false, pass: RenewalCheckPassKey.Of(1, 3, new string('0', 32), 1)!.ToString(), status: RulesRunStatus.CompletedWithDiagnostics,
+            execution: new RunExecution(EvaluateActionJobHandler.NothingToExecute, code), evaluatedAt: "2026-12-02T09:00:00Z");
+
+        (await SaidAsync(world)).Any(f => f.Code == Own.RenewalRunFailed && f.Reason == "x").Should().Be(isListed);
     }
 
     [Fact(DisplayName = "405l: the outcome of the period the run was for settles its failure; the outcome of the period whose completion Action started it does not")]

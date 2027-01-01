@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405as" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Finishing interrupted closes of Tasks: a second source, which reads the Tasks themselves</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>408b-2 merged. The job stays registered and disabled. It is enabled per environment with the owner's go, after the start was recorded there.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api; app-only recording on behalf of a stored close. FR-04, FR-17.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Decides whose close is finished, under which release, and what a person has to look at.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits the Closures area and the review queue.</parallel-reason>
+    <deps>408b-2</deps>
+    <tags>bff-api</tags>
+  </metadata>
+
+  <prompt>When a person closes a Task, the server records the completion Action and submits it for evaluation. Add a source to the job that finishes interrupted closes (TaskCloseFinisher). It finds, from the closed Tasks themselves, the closes whose Action is not evaluated yet, finishes them, and puts the ones it must not finish on the administrators' list.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10, Dataverse reads at volume and the rules engine. Follow the ADRs strictly.</role>
+  <goal>Every ordinary close of an engine Task since the recorded start ends in one of two ways: its completion Action has an evaluation run, or the close is on the list with a code.</goal>
+
+  <context>
+    <background>ListedCloseSource finds the closes that have a record (a close with a list of Tasks). An ordinary close has no such record; the Task's outcome, day, run id and field provenance describe it. The completion Action's id, its evaluation run's id and the id of this source's own row are computed, so a repeat and the job meet on the same rows.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/TaskRowCloseSource.cs (what is finished, left, counted or listed)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosedTaskQuery.cs (the reads of closed Tasks)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.CloseFinish.cs (the row with the tries of a close)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/TaskCloseFinisher.cs; Execution/Outcomes/Events/CompletionActionEnqueuer.cs; Store/RuleStore.cs; Intake/ReviewQueue/ReviewQueueService.cs; Intake/Gate/FactResolverCandidateAccess.cs</file>
+      <file role="modify">scripts/rules/Deploy-RulesEventSchema.ps1 (the variable of the start and its record)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ListedCloseSource.cs; src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.CloseChoice.cs; src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineSealStart.cs</file>
+    </relevant-files>
+    <dependencies>408b-2: the finisher, its job and the list.</dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="the start">Only closes since the recorded start (sprk_RulesCloseFinishStartedOn) are finished; an earlier one is counted. Without a valid start a run throws.</constraint>
+    <constraint source="the Task as it is now">The Task is verified by its seal and is still closed with this close when it is tried. Its marks agree: value, run id, day, and the moment of the close, which lies between the Task's creation and its last change (one minute either way) and the day of the close, which is one the close route takes for a Task created then and at most one day later than that moment.</constraint>
+    <constraint source="the person">Before anything is recorded, the person of the stored close holds Read and Write on the source Action, asked at that moment, and the application wrote the Task last, on nobody's behalf. No answer is tried again and is never a yes.</constraint>
+    <constraint source="the releases">The release in force at the close and the one in force now declare the same Action for the outcome. Around a change of the release (one hour) both are asked. A release that cannot be read holds up the closes that need it, and the run ends as failed.</constraint>
+    <constraint source="closes with a record">A Task that names the record of its close belongs to ListedCloseSource unless Dataverse answers that there is no such record. Then the close is finished with every Task of its Action, and is on the list afterwards.</constraint>
+    <constraint source="reads">Every read is bounded and read whole, or the run throws. A run reads at most 20 pages of 250 per pass; the lap over all closed Tasks goes on in the next run, and one that takes longer than seven days is an error in the log.</constraint>
+    <constraint source="tries">A try is counted before it is made, by a conditional write of the source's own row. Five tries, then the list.</constraint>
+    <constraint source="the list">Ids and a code only, for a person who can read the right and the Task. What is not answered is said to be missing.</constraint>
+    <constraint source="unchanged">TaskCloseFinisher's finishing, CompletionActionEnqueuer.RecordAsync and the signature of ITaskCloseSource. Renewal Tasks, notices and the engine's own closes are left alone.</constraint>
+    <constraint source="ADR-015">Logs carry ids, counts and codes only.</constraint>
+    <constraint source="component rules (bff-extensions.md, ADR-010, project CLAUDE.md)">Placement: the BFF, because this is the rules engine's Dataverse and job code. One registration in RulesModule.Closures.cs, no new package, no endpoint.</constraint>
+    <constraint source="tests (ADR-038)">Each condition has a test that fails without it. Assert outcomes, not calls.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern>.claude/patterns/api/scheduled-jobs.md</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">The start: the variable, its record and its check, used by both starts.</step>
+    <step order="2">The source's reads, its judgement and its row; then the list.</step>
+    <step order="3">Guard entries and the checks.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">The process ends after the close, or after the Action and before its submit: the next run finishes the close with one Action and one evaluation run. A repeat by the person at the same time makes no second one.</criterion>
+    <criterion testable="true">A close before the start, an open Task, an engine close, a notice, a renewal period's Task and an Action deleted by a person: nothing is recorded and nothing is listed.</criterion>
+    <criterion testable="true">Marks that do not agree, a closer that cannot be told, a Task changed since, a person without the rights, a release that declares another Action: nothing is recorded, and the close is listed with its code.</criterion>
+    <criterion testable="true">A read that faults or is not whole: the run throws, and the next run finds the close.</criterion>
+    <criterion testable="true">A listed close is shown with its Task, its right and a code to a person who can read both, and to nobody else.</criterion>
+    <criterion testable="false">Before the job is enabled outside DEV: the read of a page of closed Tasks is measured on DEV (read only; the number of rows and the duration), and it is shown that imported history does not have the origin this source reads.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>A guard would have to be loosened.</trigger>
+    <trigger>A condition cannot be met with the code as it is: report it with the file and line.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>ListedCloseSource and the records of closes with a list.</existing>
+    <extension>The finisher, its job, its schedule, the list and the start's check are reused; the source is new because an ordinary close has no record to read.</extension>
+    <cost-of-doing-nothing>After an interrupted close the next deadlines are made only when somebody closes the Task again.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">build, test, format</tool>
+    <tool name="pester">the script's tests</tool>
+  </tools>
+
+  <outputs>
+    <output>The source, its row, the codes on the list</output>
+    <output>The recorded start of finishing closes</output>
+  </outputs>
+
+  <notes>Order per environment, with the owner's go: create the variable (-Apply), record the start (-RecordCloseFinishStart), check it (-Verify), then enable the job.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

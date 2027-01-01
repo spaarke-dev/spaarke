@@ -3,7 +3,7 @@
 > **Project**: spaarke-data-onboarding-r1, task 012 (FR-13, FR-17, FR-19, FR-23; closes the ontology landing-contract defer ISS-007 / #1381 for these tables)
 > **Last Updated**: 2026-12-15 (owner decisions Q-O5: no `sprk_externalidentifier`; E-4: the lookup only on `sprk_invoice`)
 > **Status**: Current. Applied on DEV on 2026-12-25 and read back as planned by the script's verify step; all seven source keys are Active, and a second run changed nothing. No other environment has it yet.
-> **Script**: [`scripts/dataverse/Setup-OnboardingLandingSchema.ps1`](../../scripts/dataverse/Setup-OnboardingLandingSchema.ps1) (idempotent, `-DryRun`, DEV only, unmanaged solution `SpaarkeMaster`, entity-scoped publish).
+> **Script**: [`scripts/dataverse/Setup-OnboardingLandingSchema.ps1`](../../scripts/dataverse/Setup-OnboardingLandingSchema.ps1) (idempotent, a dry run unless `-Apply`, DEV only, unmanaged solution `SpaarkeMaster`, entity-scoped publish).
 > **Design**: `projects/spaarke-data-onboarding-r1/design.md` section 7.1. **Batch table**: [`sprk_importbatch.md`](sprk_importbatch.md).
 
 ## Purpose
@@ -70,7 +70,7 @@ One column on ten tables, in a section of the same script that runs **alone**: w
 - **Members** are application users, never a person and never a team. The script prints the expected ones, by application id, and never adds or removes one.
 - **Table by table.** `-FlagTables` limits an apply to the tables the owner approved. The script reads all ten and the three profiles first and stops before any write (exit 2) on a column of another type, another default or not secured, on a permission that differs from the table above or is not in it, and on an unexpected member.
 - **A stopped run is completed by the next one.** Each table is published after its column reads back and before its permissions, and again whenever one of its permissions is missing. A call that fails is reported by its step, status and error code only.
-- **`-Verify`** makes read calls only, on all ten tables and in any environment: the column, that it is shared on no single record, the permissions, the members, and the platform's own answer whether each evaluating identity (the Reader's members) can read the column. Exit 1 is a finding. Exit 3 means that a question could not be asked or was not answered; it is not a pass.
+- **`-Verify`** makes read calls only, on all ten tables and in any environment: the column, that it is shared on no single record, the permissions, the members, and the platform's own answer whether each evaluating identity (the Reader's members) can read the column. Exit 1 is a finding. Exit 3 means that a question could not be asked or was not answered; it is not a pass. It is run by an account with the System Administrator role, in every environment.
 - **Order, per environment:** the column and its profiles, the members by hand, then `-Verify` passes. Only then is a BFF build that reads the column active there, and only then is a record flagged.
 - **Generic writers.** On all ten tables the column is refused in a create's payload, in every generic update, as the application or as the person, and as a field-mapping target (`RecordColumnSets.MonitoringFlagColumn`, in each table's `TableServerOwnedColumns` and `WriterOnlyColumns` in `RecordTableRules`; tests: `MonitoringFlagWriteRefusalTests`).
 
@@ -93,7 +93,7 @@ Every landing column (the four source columns, the `sprk_importbatch` lookup and
 ## The alternate keys
 
 - Keys are created **while the tables are small** and must be **Active** before the first load; an index build on a populated table takes an undocumented, long time. The script creates every key, then polls `EntityKeyIndexStatus` until each is Active, printing each table's elapsed time and row count (evidence for M-ON-5). `-KeyWaitMinutes` (default 180) bounds the wait.
-- A key that is Pending or InProgress is **never dropped or recreated**; a re-run just keeps waiting (exit 4 when the bound is reached).
+- A key that is Pending or InProgress is **never dropped or recreated**; a re-run with `-Apply` just keeps waiting (exit 4 when the bound is reached).
 - A key reported **Failed** stops the script with exit 3 naming the table. Nothing is deleted. The usual cause is duplicate non-empty values already in the two columns.
 - Addressing a row by key: `sprk_matters(sprk_sourcesystem='legacy-ipms-acme',sprk_sourceid='9f2c...')`. The 011 loader binds lookups through this key. The 014 writer reads each chunk by this key before it writes: a new row is created (`CreateMultiple`), a row its own batch already landed is updated by id with a row-version check (`ExecuteMultiple` of `UpdateRequest`, `IfRowVersionMatches`), and a row of another batch is refused (registry contract rev. 4.1).
 
@@ -102,7 +102,7 @@ Every landing column (the four source columns, the `sprk_importbatch` lookup and
 Native rows leave both key columns empty. Dataverse covers a row with a key only when **all** the key columns hold a value; the same behaviour was checked live on `sprk_externalidentifier` (two rows with an empty key column were both accepted; see that page). The script does not rely on that statement alone: after every key is Active, its Verify step counts, per table, the rows with **both** columns empty (`$filter=sprk_sourcesystem eq null and sprk_sourceid eq null`) and reports the result:
 
 - **PROVEN**: two or more rows have the empty pair and the key reads Active. The index built over them, so they do not collide.
-- **NOT PROVABLE here**: fewer than two such rows (for example a table that is still empty); the notes record it and the check is re-run when the table holds more rows (a second run of the script repeats it).
+- **NOT PROVABLE here**: fewer than two such rows (for example a table that is still empty); the notes record it and the check is re-run when the table holds more rows (a second run with `-Apply` repeats it).
 
 The result per table is recorded in `projects/spaarke-data-onboarding-r1/notes/012-landing-schema.md` after the live run.
 

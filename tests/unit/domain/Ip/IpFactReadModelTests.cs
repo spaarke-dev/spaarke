@@ -37,7 +37,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20", filings: [("pat-us-ns", "2025-01-10")]);
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.13.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.14.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -226,10 +226,10 @@ public class IpFactReadModelTests
         doc.Select(p => p.Key).Should().BeEquivalentTo(
             "contractVersion", "asOf", "referenceRelease", "rightId", "ipType", "filingType", "office", "status", "dates", "entitySize", "markForm",
             "kindOfMark", "language", "claimsCount", "classes", "designItems", "parent", "parentChain", "designations", "links", "parties",
-            "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
+            "family", "numbers", "planning", "renewalInstruction", "renewalScope", "priorityClaim", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.13.0");
+        read.ContractVersion.Should().Be("1.14.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -850,7 +850,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.13.0");
+        read.ContractVersion.Should().Be("1.14.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");

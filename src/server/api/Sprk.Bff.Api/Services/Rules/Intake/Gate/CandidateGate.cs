@@ -84,6 +84,30 @@ internal static class GateCodes
     /// <summary>The right is closed or inactive, so no Action is recorded on it. Nothing was recorded.</summary>
     internal const string RightClosed = "rules.candidate.right_closed";
 
+    /// <summary>Tasks cannot be left out here (task 408b-2). The same answer whatever is asked. Nothing was written.</summary>
+    internal const string ChoiceNotAvailable = "rules.candidate.choice_not_available";
+
+    /// <summary>The list of Tasks to leave out is malformed or too long. Nothing was written.</summary>
+    internal const string ChoiceInvalid = "rules.candidate.choice_invalid";
+
+    /// <summary>A Task to leave out is not in the plan as it is now, cannot be left out, or has another date. One answer for all three. Nothing was written.</summary>
+    internal const string ChoiceNotAsPlanned = "rules.candidate.choice_not_as_planned";
+
+    /// <summary>A Task can only be left out with a reason. Nothing was written.</summary>
+    internal const string ChoiceReasonNeeded = "rules.candidate.choice_reason_needed";
+
+    /// <summary>A Task to leave out is named twice. Nothing was written.</summary>
+    internal const string ChoiceDuplicate = "rules.candidate.choice_duplicate";
+
+    /// <summary>The candidate's Action is recorded already, so nothing can be left out any more. Nothing was written.</summary>
+    internal const string ChoiceTooLate = "rules.candidate.choice_too_late";
+
+    /// <summary>No owner is decided for the Action, so the choice could not be kept. Nothing was written.</summary>
+    internal const string ChoiceOwnerNotDecided = "rules.candidate.choice_owner_not_decided";
+
+    /// <summary>The plan the list is checked against cannot be made now. Nothing was written. Retry.</summary>
+    internal const string ChoiceUnavailable = "rules.candidate.choice_unavailable";
+
     /// <summary>Reasons that survive a merge: a source cannot lift them by agreeing (post-checks and fact conflicts).</summary>
     internal static readonly IReadOnlySet<string> HardRed = new HashSet<string>(StringComparer.Ordinal) { PostCheckFailed, FactsConflict };
 
@@ -93,6 +117,7 @@ internal static class GateCodes
         RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
         NotFound, Dismissed, AlreadyConfirmed, EarlierCorrection, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
         NotPermitted, ActionExists, ActionIdHeld, DateOnRight, RightClosed,
+        ChoiceNotAvailable, ChoiceInvalid, ChoiceNotAsPlanned, ChoiceReasonNeeded, ChoiceDuplicate, ChoiceTooLate, ChoiceOwnerNotDecided, ChoiceUnavailable,
     ];
 }
 

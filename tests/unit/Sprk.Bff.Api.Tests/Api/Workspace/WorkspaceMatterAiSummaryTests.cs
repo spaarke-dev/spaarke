@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Api.Workspace;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 using static Sprk.Bff.Api.Api.Workspace.WorkspaceMatterEndpoints;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Api.Workspace;
 
@@ -83,6 +84,17 @@ public class WorkspaceMatterAiSummaryTests
 
         Norm(prompt).Should().Be(ExpectedMatterPrompt);
     }
+
+    [Fact]
+    public void BuildAiSummaryPrompt_Matter_NamesAreOneLineWithoutDoubleQuotes() =>
+        Norm(BuildAiSummaryPrompt(new AiSummaryRequest(Name, Name, Name), AiSummaryKind.Matter))
+            .Should().Contain($"- Matter Name: {Shown}\n- Matter Type: {Shown}\n- Practice Area: {Shown}\n");
+
+    [Fact]
+    public void BuildAiSummaryPrompt_Project_NamesAreOneLineWithoutDoubleQuotes() =>
+        Norm(BuildAiSummaryPrompt(
+                new AiSummaryRequest(string.Empty, string.Empty, Name, "project", Name, Name), AiSummaryKind.Project))
+            .Should().Contain($"- Project Name: {Shown}\n- Project Type: {Shown}\n- Practice Area: {Shown}\n");
 
     [Fact]
     public void BuildAiSummaryPrompt_Matter_IgnoresProjectFields()

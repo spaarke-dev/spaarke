@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Membership;
+using Sprk.Bff.Api.Api.Monitoring;
 using Sprk.Bff.Api.Api.Platform;
 using Sprk.Bff.Api.Api.Records;
 using Sprk.Bff.Api.Api.Notifications;
@@ -548,6 +549,10 @@ public static class EndpointMappingExtensions
 
         // spaarke-data-onboarding-r1 task 035 — POST /api/onboarding/batches/{batchId}/person-answers. Same caller and same gate.
         app.MapPersonAnswersEndpoints();
+
+        // spaarke-data-onboarding-r1 task 046 (D-ON-23): POST /api/monitoring/records/{table}/{id}/dont-monitor. The caller's own Write on the
+        // record and membership of Monitoring administrators (DontMonitorAuthorizationFilter, ADR-008).
+        app.MapDontMonitorEndpoints();
 
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per

@@ -58,8 +58,6 @@ public class ActionPlanEvaluatorTests
         result.Plan!.Source.ActionId.Should().Be(EvaluationRig.ActionId.ToString("D"));
         result.Plan.AsOf.Should().Be(new LocalDate(2026, 11, 2), "the plan is evaluated as of the trusted run's own as-of, not the clock (F3)");
         (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).RightId.Should().Be(Right);
-        (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, Right, CancellationToken.None)).Should().Be(ActionRightCheck.Matches);
-        (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, OtherRight, CancellationToken.None)).Should().Be(ActionRightCheck.Mismatch);
         rig.Writes.Should().Be(writes, "the evaluator writes nothing");
     }
 
@@ -95,7 +93,7 @@ public class ActionPlanEvaluatorTests
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightLinkMismatch);
         rig.Writes.Should().Be(writes, "no write, and recalculation never starts an evaluate run itself");
-        (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, OtherRight, CancellationToken.None)).Should().Be(ActionRightCheck.Unavailable,
+        (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).RightId.Should().BeNull(
             "the PATCHed link is never the trusted right");
     }
 
@@ -175,10 +173,10 @@ public class ActionPlanEvaluatorTests
 
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightNoRun);
-        (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, Right, CancellationToken.None)).Should().Be(ActionRightCheck.Unavailable);
+        (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).RightId.Should().BeNull();
     }
 
-    [Fact(DisplayName = "Ruling (b) (must-fire): the interactive commit's run is not the Action's evaluate run (its right came from a request)")]
+    [Fact(DisplayName = "Ruling (b) (must-fire): a run under the reserved interactive key is not the Action's evaluate run")]
     public async Task AnInteractiveRun_IsNotTheEvaluateRun()
     {
         var rig = await Rig.CreateAsync(link: Right);
@@ -301,7 +299,7 @@ public class ActionPlanEvaluatorTests
 
         (result.Code, result.RightId).Should().Be((null, (Guid?)Right));
         result.Plan.Should().NotBeNull();
-        (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, Right, CancellationToken.None)).Should().Be(ActionRightCheck.Matches);
+        (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).RightId.Should().Be(Right);
     }
 
     [Theory(DisplayName = "405ad must-fire: an engine Action whose sealed right is not its run's, whatever its link says, or that also has a link to another right, is a mismatch")]
@@ -704,11 +702,11 @@ public class ActionPlanEvaluatorTests
 
         /// <summary>
         /// Answers the run search over <paramref name="rows"/> as Dataverse would: Equal on a choice and BeginsWith (case-insensitive) on text,
-        /// at most TopCount rows. Any other condition fails the test. Only the run table: the engine open-block reads (task 411c S3) stay with
-        /// <see cref="RunRowsFake"/>'s own answer.
+        /// at most TopCount rows. Any other condition fails the test. Only the run table: the engine open-block reads (task 411c S3) and the search of the
+        /// choice rows (task 408b-2) stay with <see cref="RunRowsFake"/>'s own answers.
         /// </summary>
         internal static void SupportRunSearch(RunRowsFake rows, List<QueryExpression> queries) =>
-            rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity), It.IsAny<CancellationToken>()))
+            rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity && !RunRowsFake.IsTaskChoiceRead(q)), It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression query, CancellationToken _) =>
                 {
                     queries.Add(query);

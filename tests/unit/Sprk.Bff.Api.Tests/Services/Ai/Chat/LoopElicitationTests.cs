@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
@@ -511,6 +512,11 @@ public class LoopElicitationTests
         }
 
         public int DispatchCount { get; private set; }
+
+        public override Task<SentTextUse> CheckTextsAsync(
+            Guid bindingId, JsonElement? args, CancellationToken cancellationToken) => Task.FromResult(SentTextUse.Allowed);
+
+        public override Task<SentTextUse> CheckStoredTextsAsync(JsonElement? args, CancellationToken cancellationToken) => Task.FromResult(SentTextUse.Allowed);
 
         public override async IAsyncEnumerable<AnalysisChunk> DispatchAsync(
             SessionDispatchRequest request,

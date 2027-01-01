@@ -80,7 +80,7 @@ internal sealed partial class CandidateWorld
     /// <summary>Opens an entry as the creator does and lets <paramref name="change"/> alter what it holds.</summary>
     internal async Task RegisterAsync(Guid candidateId, Guid rightId, Func<RunCandidate, RunCandidate>? change = null, bool open = true)
     {
-        await Register.OpenCandidateAsync(candidateId, rightId, ProcessingJobType.RulesEvaluation, Configuration, default);
+        await Register.OpenCandidateAsync(candidateId, rightId, Configuration, default);
         var entry = (await Register.ReadCandidateAsync(candidateId, default))!;
         var stored = entry.Candidate with { Stored = true };
         (await Register.WriteCandidateAsync(entry, change?.Invoke(stored) ?? stored, open, default)).Should().BeTrue();
@@ -98,10 +98,10 @@ internal sealed partial class CandidateWorld
         }
     }
 
-    internal void RemoveEntry(Guid candidateId)
+    internal void RemoveEntry(Guid id, bool isRunId = false)
     {
         lock (_lock)
-            _entries.Remove(RunRecorder.CandidateRunIdFor(candidateId));
+            _entries.Remove(isRunId ? id : RunRecorder.CandidateRunIdFor(id));
     }
 
     private void SetUpRegister()

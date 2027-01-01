@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
@@ -67,6 +68,49 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
         Fixture.Actions.Invocations.Should().ContainSingle();
         Fixture.Completions.Invocations.Should().ContainSingle();
         (await ReadSessionAsync(sessionId))!.Title.Should().Be(ChatUnansweredTurnHost.ModelTitle);
+    }
+
+    [Fact]
+    public async Task AnAttachedTextThatIsNotCheckedInFull_ReachesNoModelStep_AndTheUserIsTold()
+    {
+        var sessionId = await CreateSessionAsync();
+
+        var events = await SendAsync(sessionId, "What does the file say?", new string('x', 700_000) + "THE-END");
+
+        events.Should().EndWith("done").And.Contain("suggestions");
+        Fixture.ChatCalls.Should().Be(1);
+        string.Join("\n", Fixture.LastChatInput).Should().Contain("What does the file say?").And.Contain("file.txt")
+            .And.NotContain("xxx").And.NotContain("THE-END");
+        JsonSerializer.Serialize(Fixture.Actions.Invocations.Concat(Fixture.Completions.Invocations)
+            .SelectMany(i => i.Arguments).Where(a => a is string or BoundInputs)).Should().NotContain("xxx");
+        var lead = SessionFileTextCheck.NotInFullNote("file.txt") + "\n\n";
+        var stored = (await ReadSessionAsync(sessionId))!.Messages;
+        stored.Select(m => m.Content).Should().Equal("What does the file say?", lead + "An answer.");
+        stored.Select(m => m.PlainLength).Should().Equal(0, lead.Length);
+
+        // The note's token and the history say that the note is plain words; nothing else does.
+        _lastFrames.Where(f => f.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+                && data.TryGetProperty("plainWords", out _))
+            .Should().ContainSingle().Which.GetProperty("content").GetString().Should().Be(lead);
+        using var client = SignedInClient();
+        using var history = JsonDocument.Parse(await client.GetStringAsync($"/api/ai/chat/sessions/{sessionId}/history"));
+        var messages = history.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        messages[0].TryGetProperty("plainLength", out _).Should().BeFalse();
+        messages[1].GetProperty("plainLength").GetInt32().Should().Be(lead.Length);
+        messages[1].GetProperty("content").GetString().Should().Be(lead + "An answer.");
+    }
+
+    [Fact]
+    public async Task ATypedMessageThatIsNotCheckedInFull_IsNotAnswered()
+    {
+        var sessionId = await CreateSessionAsync();
+
+        (await SendAsync(sessionId, new string('x', 700_000), "An ordinary file.")).Should().NotContain("suggestions");
+
+        Fixture.ChatCalls.Should().Be(0);
+        var stored = await ReadSessionAsync(sessionId);
+        stored!.Messages.Should().OnlyContain(m => m.Unanswered);
+        stored.Messages[^1].Content.Should().Be(PromptShieldChatMiddleware.MessageTooLongMessage);
     }
 
     [Fact]
@@ -150,20 +194,29 @@ public sealed class ChatUnansweredTurnContractTests : SharedHostTest<ChatUnanswe
             .GetSessionAsync(ChatMessageStreamingFixture.TenantId, sessionId);
     }
 
-    private async Task<List<string>> SendAsync(string sessionId, string message, string fileText)
+    private List<JsonElement> _lastFrames = [];
+
+    private HttpClient SignedInClient()
     {
-        using var client = Fixture.CreateClient();
+        var client = Fixture.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", "test-token");
         client.DefaultRequestHeaders.Add(StreamingFakeAuthHandler.CallerHeader, _caller);
+        return client;
+    }
+
+    private async Task<List<string>> SendAsync(string sessionId, string message, string fileText)
+    {
+        using var client = SignedInClient();
         using var response = await client.PostAsJsonAsync($"/api/ai/chat/sessions/{sessionId}/messages", new
         {
             message,
             attachments = new[] { new { filename = "file.txt", contentType = "text/plain", textContent = fileText } },
         });
         var body = await response.Content.ReadAsStringAsync();
-        return body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
-            .Select(frame => JsonDocument.Parse(frame["data: ".Length..]).RootElement.GetProperty("type").GetString()!)
+        _lastFrames = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+            .Select(frame => JsonDocument.Parse(frame["data: ".Length..]).RootElement.Clone())
             .ToList();
+        return _lastFrames.Select(f => f.GetProperty("type").GetString()!).ToList();
     }
 }
 
@@ -269,6 +322,7 @@ public sealed class ChatUnansweredTurnHost : ISharedHostFixture, IDisposable
                     DetectedAttackType: null,
                     BlockedDocumentIndexes: [],
                     LatencyMs: 1)
+                : PromptShieldCallPlan.Build(request).Count > PromptShieldService.MaxCalls ? PromptShieldResult.FailOpenInputNotAccepted(1)
                 : PromptShieldResult.Safe(1));
         }
     }

@@ -392,6 +392,10 @@ export * from './DocumentSubjectPicker';
 // (spaarke-rules-engine-r1 task 602, FR-19). Main barrel only: not pcf-safe.
 export * from './DocketClosing';
 
+// DocketTaskChoice - the Tasks an Action would create and which of them the person leaves out (spaarke-rules-engine-r1 task 408b-2).
+// Main barrel only: not pcf-safe.
+export * from './DocketTaskChoice';
+
 // RuleProvenancePanel - where a rules-engine Task came from (side panel), and the timeline/provenance read client
 // (spaarke-rules-engine-r1 task 601, FR-27, FR-37). Main barrel only: not pcf-safe.
 export * from './RuleProvenancePanel';

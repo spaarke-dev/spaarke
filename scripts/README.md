@@ -87,11 +87,11 @@ This registry tracks all scripts in this directory, their purpose, usage frequen
 
 ### `dataverse/Setup-OnboardingBatchSchema.ps1`
 **Purpose:** Idempotent schema for data onboarding (spaarke-data-onboarding-r1 task 011). Creates the `sprk_importbatch` table (batch kind and status, cutover date, approved mapping version and report hash, crosswalk sign-off, per-table counts, run metrics), adds job type 8 "Onboarding stage" and an `sprk_importbatch` lookup to `sprk_processingjob`, and, only with `-IncludeStoredFile`, the "Import report" purpose and a field-secured `sprk_importbatch` parent lookup on `sprk_storedfile` (owned by ebilling-r1). Reuses `scripts/ebilling/EbillingSchema.psm1`. DEV only for the create path; exit 2 on a conflicting existing value. D-ON-23 additions: the `Baselining` status (100000010, appended), the trigger policy request / policy / hash columns, the flagged / baselined / will-raise counts and the baseline-pass time, and five field-secured person lookups to `systemuser` (`sprk_createdbyperson`, `sprk_stagedby`, `sprk_releasedby`, `sprk_rolledbackby`, `sprk_triggerpolicyrequestedby`); `sprk_processingjob.sprk_createdbyperson` and `sprk_initiatedby` are verified, never created.
-**Switches:** `-DryRun` (read calls only, WOULD lines); `-VerifyOnly` (D-242: after the SpaarkeMaster export every item must already exist; read calls only, exit 1 and a list of what is missing, any `-DataverseUrl`, so a customer stamp runs it instead of the create path); `-IncludeStoredFile` (section C, ebilling-r1's table); `-IncludeDecisionRecordLookup` (section D, task 036a); `-IncludeSignalBaselinedValue` (section F, task 041: option 100000005 "Closed - before monitoring" on `sprk_signal.sprk_resolutiontype`; exit 2 if the value or the label is taken; every live run with this switch publishes `sprk_signal`); `-MigrationClientId <guid>` (refuse if the migration identity holds the BFF writer profile, or the reader profile by any route but its own business unit's default team; the rule is `dataverse/OnboardingFieldSecurity.psm1`, shared with `Setup-OnboardingBatchSecurity.ps1`); `-ReaderProfileName`, `-WriterProfileName`, `-SolutionUniqueName`.
-**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/sprk_importbatch.md`.
+**Switches:** none (dry run, the default: read calls only, WOULD lines); `-Apply` (write; the owner's OK first; refused with exit 2 together with `-DryRun` or `-VerifyOnly`); `-DryRun` (the default, named); `-VerifyOnly` (D-242: after the SpaarkeMaster export every item must already exist; read calls only, exit 1 and a list of what is missing, any `-DataverseUrl`, so a customer stamp runs it instead of the create path); `-IncludeStoredFile` (section C, ebilling-r1's table); `-IncludeDecisionRecordLookup` (section D, task 036a); `-IncludeDecisionRecordBudgetLookups` (section G, task 046: the lookups `sprk_regardingbudget` and `sprk_regardingbudgetrevision` on `sprk_decisionrecord`, and the record type row of `sprk_budgetrevision`; exit 2 on two rows or other values); `-IncludeSignalBaselinedValue` (section F, task 041: option 100000005 "Closed - before monitoring" on `sprk_signal.sprk_resolutiontype`; exit 2 if the value or the label is taken; every live run with this switch publishes `sprk_signal`); `-MigrationClientId <guid>` (refuse if the migration identity holds the BFF writer profile, or the reader profile by any route but its own business unit's default team; the rule is `dataverse/OnboardingFieldSecurity.psm1`, shared with `Setup-OnboardingBatchSecurity.ps1`); `-ReaderProfileName`, `-WriterProfileName`, `-SolutionUniqueName`.
+**Usage:** 🟡 Dry run unless `-Apply`; `-Apply` only on the owner's OK. See `docs/data-model/sprk_importbatch.md`.
 ```powershell
-pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile   # preview
-pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile           # live (owner OK); run twice, the 2nd run changes nothing
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile           # dry run (the default)
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -Apply    # writes (owner OK); run twice, the 2nd run changes nothing
 pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -IncludeStoredFile -DataverseUrl https://<env>.crm.dynamics.com   # after the SpaarkeMaster export (customer stamps)
 ```
 
@@ -105,17 +105,26 @@ pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1
 pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid>
 ```
 
+### `dataverse/Setup-MonitoringAdministratorsTeam.ps1`
+**Purpose:** Creates the owner team "Monitoring administrators" in one business unit (spaarke-data-onboarding-r1 task 043), without a role. Dataverse makes the account that runs `-Apply` a member; `-Apply` then exits 1, and the owner removes that account unless it is wanted. The script itself never adds or removes a member. Dry run by default; `-Apply` creates the team when it is missing; `-Verify` prints its id, type and member count and exits 1 when it is missing, duplicated or no owner team. Exit 2 = refused, nothing written. Set `MonitoringAdmin__TeamId` after the owner set the membership.
+**Usage:** 🟡 Dry-run only until the owner approves the environment. Outside DEV `-Apply` also needs `-Environment <host label>`. Test: `tests/scripts/Setup-MonitoringAdministratorsTeam.Tests.ps1`.
+```powershell
+pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id>           # preview
+pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id> -Apply    # live (owner OK)
+pwsh scripts/dataverse/Setup-MonitoringAdministratorsTeam.ps1 -BusinessUnitId <id> -Verify
+```
+
 ### `dataverse/Setup-OnboardingLandingSchema.ps1`
 **Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the seven R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds the lookup alone to `sprk_invoice`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
-**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply. It writes only with `-Apply`; without it (or with `-DryRun`) it makes read calls only. See `docs/data-model/onboarding-landing-contract.md`.
 ```powershell
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun   # preview
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner OK, after task 011); run twice, the 2nd run changes nothing
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply    # live (owner OK, after task 011); run twice, the 2nd run changes nothing
 ```
 **The Don't Monitor section (`-IncludeDontMonitorFlag`, task 041)** runs alone: the field-secured column `sprk_dontmonitor` on ten tables and its three field security profiles. It prints the expected members and never adds one. `-FlagTables` limits an apply to named tables; a second run completes a stopped one, the publish included. `-Verify` (read calls only, any `-DataverseUrl`) exits 1 on a finding and 3 when a question could not be asked or was not answered. In every environment the section is in place and `-Verify` passes before a BFF build that reads the column is active there, and no record is flagged before that. Test: `tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1`.
 ```powershell
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -DryRun                    # preview
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables <table>        # live (owner OK for that table)
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id>                            # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -FlagTables <table> -Apply # live (owner OK for that table)
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag -BffApplicationIds <id> -OntologyWriterApplicationId <id> -Verify                    # add -MigrationClientId <id> -ImportWindowOpen during an import window
 ```
 

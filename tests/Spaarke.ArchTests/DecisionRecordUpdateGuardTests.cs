@@ -85,6 +85,7 @@ public sealed class DecisionRecordUpdateGuardTests
         [BffRoot + "Services/Finance/RateCardImportService.cs"] = (1, "a rate card or a procedure version, by its callers' constants"),
         [BffRoot + "Services/Finance/RuleSetService.cs"] = (1, Finance),
         [BffRoot + "Services/RecordCreation/RecordCreationService.Repair.cs"] = (1, "Repair refuses the append-only table before it reads the row"),
+        [BffRoot + "Services/Monitoring/DontMonitorService.cs"] = (1, "the flag only, on a table that has it (SignalGuardTerms.FlagTables); the preflight refuses another one"),
         [BffRoot + "Services/Records/Jobs/RecordPrefillJobHandler.cs"] = (3, "a stored draft of a form (RecordDraftStore), no Dataverse row"),
         [BffRoot + "Services/Records/Jobs/RecordPrefillQueue.cs"] = (2, "a stored draft of a form (RecordDraftStore), no Dataverse row"),
         [BffRoot + "Services/Rules/Admin/DocketingSettingsStore.cs"] = (1, "a policy or a policy version, by its one caller's constants"),
@@ -93,6 +94,10 @@ public sealed class DecisionRecordUpdateGuardTests
         [BffRoot + "Services/Signals/OntologyWriterDataverseClient.cs"] = (3, "the writer's connection itself; each caller is a call of this scan"),
         ["src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs"] = (1, "a load's update of its own landed row; a table the invariant registry does not admit is refused before any I/O, and a Decision Record is never registered (RecordInvariants)"),
         [BffRoot + "Services/Rules/Evaluation/RunRecorder.Candidate.cs"] = (2, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
+        [BffRoot + "Services/Rules/Evaluation/RunRecorder.CloseChoice.cs"] = (2, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
+        [BffRoot + "Services/Rules/Evaluation/RunRecorder.CloseFinish.cs"] = (1, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
+        [BffRoot + "Services/Rules/Evaluation/RunRecorder.TaskChoice.cs"] = (1, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
+        ["src/server/shared/Spaarke.Rules.Data/WholeRead.cs"] = (4, "refuses every write"),
         ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] = (7, "the BFF's connection itself; each caller is a call of this scan"),
     };
 
@@ -150,6 +155,7 @@ public sealed class DecisionRecordUpdateGuardTests
     {
         Assert.False(InheritedAccessPermission.AppliesTo("sprk_decisionrecord"));
         Assert.DoesNotContain("sprk_decisionrecord", Sprk.Bff.Api.Services.Access.SecureChildLineage.Roots);
+        Assert.False(Sprk.Bff.Api.Services.Signals.SignalEvaluator.HasFlag("sprk_decisionrecord"));
         Assert.Contains("sprk_decisionrecord", Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.AppendOnlyTables);
         Assert.NotNull(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyTableUpdate("sprk_decisionrecord"));
         Assert.Empty(InvoiceFamilyLockedWrite.Split("sprk_decisionrecord", [new("sprk_reason", "x"), new("ownerid", "x")]).Locked);

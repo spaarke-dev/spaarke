@@ -42,7 +42,9 @@ public sealed class RenewalCheckJob : IScheduledJob
     /// <inheritdoc />
     public string Description =>
         "Compares, once a day, every right's expected renewal with its renewal rows and Tasks, and checks the seal of every open engine Task (spaarke-rules-engine-r1 task 405l). " +
-        "Records what differs in its own table and changes nothing else. Runs only when Rules:RenewalCheck:Mode is not Off.";
+        "Records what differs in its own table. In mode Raise, with Rules:IpRenewals:Enabled, it also keeps one Task for each right that lists what to check " +
+        "and starts the evaluations of renewal periods that are missing. " +
+        "Runs only when Rules:RenewalCheck:Mode is not Off.";
 
     /// <inheritdoc />
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
@@ -69,6 +71,19 @@ public sealed class RenewalCheckJob : IScheduledJob
         rightsAsked = run.RightsAsked,
         tasksAsked = run.TasksAsked,
         rightsToAskAgain = run.ToAskAgain,
+        starts = run.Started is not { } made ? null : new
+        {
+            evaluate = made.Evaluate,
+            resend = made.Resend,
+            checkPass = made.CheckPass,
+            waiting = made.Waiting,
+            running = made.Running,
+            changedSince = made.ChangedSince,
+            notReadable = made.NotReadable,
+            notKept = made.NotKept,
+            faulted = made.Faulted,
+            fault = made.Fault,
+        },
         sealStart = run.SealStartRead is null ? null : new
         {
             read = run.SealStartRead,
@@ -99,6 +114,17 @@ public sealed class RenewalCheckJob : IScheduledJob
                 sealMismatch = state.Counts.SealMismatch,
                 madeBeforeSeal = state.Counts.MadeBeforeSeal,
                 hasNoSeal = state.Counts.HasNoSeal,
+                findingTasksMade = state.Counts.FindingTasksMade,
+                findingTasksReopened = state.Counts.FindingTasksReopened,
+                findingTasksClosed = state.Counts.FindingTasksClosed,
+                findingTasksNotOwn = state.Counts.FindingTasksNotOwn,
+                findingTasksWithoutOwner = state.Counts.FindingTasksWithoutOwner,
+                findingTasksNotDone = state.Counts.FindingTasksNotDone,
+                findingLinesQuiet = state.Counts.FindingLinesQuiet,
+                findingAssigneesNone = state.Counts.FindingAssigneesNone,
+                findingAssigneesRefused = state.Counts.FindingAssigneesRefused,
+                findingAssigneesNotAnswered = state.Counts.FindingAssigneesNotAnswered,
+                findingTasksUnassigned = state.Counts.FindingTasksUnassigned,
             },
             sealsChecked = state.SealChecked,
             missingSealAlert = new

@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 /// <summary>
 /// spaarke-rules-engine-r1 task 411c R3 S4 (the task 403 hand-off): the two engine decision sites (the evaluate job, recalculation) now list the
 /// right's open blocks from <see cref="EngineOpenBlockReader"/>, and take their refusing branch when it cannot answer (uac-r2 condition 4). The
-/// interactive preview and commit, the person's path, evaluate with none (uac-r2 ruling 1, revised to (c)). An open block
+/// interactive preview, the person's path, evaluates with none (uac-r2 ruling 1, revised to (c)). An open block
 /// whose rule is not in the release makes the evaluator report a defect naming the block's rule key: that diagnostic is how these tests see that
 /// a block reached the evaluation (and that a left-out one did not).
 /// </summary>
@@ -226,7 +226,7 @@ public class OpenBlockHandOffTests
     {
         var rig = await RecalcRigAsync();
         var index = (await rig.Evaluator.LoadReleaseAsync(CancellationToken.None)).Index!;
-        var triggered = index.RulesForAction(ActionPlanEvaluatorTests.Rig.Seed(Right, ActionPlanEvaluator.TrustedPassKey).ActionTypeCode!, []);
+        var triggered = index.RulesForAction(ActionPlanEvaluatorTests.Rig.Seed(Right, ActionPlanEvaluator.TrustedPassKey).ActionTypeCode!, [], []);
         var rule = index.Content.Rules.First(r => r.Document.RuleType == RuleType.DeadlineFamily && triggered.All(t => t.Document.RuleKey != r.Document.RuleKey)).Document;
         var createdOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         Add(rig.Rows, EngineOpenBlockReaderTests.Member(Guid.NewGuid(), right: Right, ruleKey: rule.RuleKey, version: rule.Version, createdBy: RunRowsFake.AppIdentity, createdOn: createdOn));
@@ -266,7 +266,7 @@ public class OpenBlockHandOffTests
         ActionEvaluationCodes.Final.Should().Contain(result.Code!);
     }
 
-    // ── The interactive preview and commit (InteractiveRulesService): uac-r2 ruling 1 revised to (c) ──
+    // ── The interactive preview (InteractiveRulesService): uac-r2 ruling 1 revised to (c) ──
 
     private static async Task<EvaluationRig> InteractiveRigAsync()
     {
@@ -275,11 +275,8 @@ public class OpenBlockHandOffTests
         return rig;
     }
 
-    private static InteractiveRulesService Service(EvaluationRig rig, RecordingExecutor executor, bool rightKnown = true) =>
-        new(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance)
-        {
-            RightSource = rightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,
-        };
+    private static InteractiveRulesService Service(EvaluationRig rig) =>
+        new(rig.Rows.Service, rig.Facts, rig.Store.Store, rig.Time, NullLogger<InteractiveRulesService>.Instance);
 
     [Fact(DisplayName = "411c condition 3 (must-not-fire): a preview is shown to a person, so it never reads the engine's app-only open blocks")]
     public async Task Preview_NeverReadsTheEngineBlocks()
@@ -287,43 +284,10 @@ public class OpenBlockHandOffTests
         var rig = await InteractiveRigAsync();
         Add(rig.Rows, OpenMember(Guid.NewGuid()));
 
-        var preview = await Service(rig, new RecordingExecutor()).PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Right), Caller, CancellationToken.None);
+        var preview = await Service(rig).PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Right), Caller, CancellationToken.None);
 
         preview.Value.Should().NotBeNull();
         preview.Value!.Diagnostics.Should().NotContain(d => d.RuleKey == AbsentRule);
-        rig.Rows.OpenBlockReads.Should().Be(0);
-    }
-
-    [Theory(DisplayName = "411c ruling 1 (c): the commit, the person's path too, evaluates with no open blocks exactly as the preview did: no app-only read, the previewed plan applied (closes and remedies are left to the background job)")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Commit_EvaluatesWithNoOpenBlocks_AsThePreviewDid(bool readerWouldFault)
-    {
-        var rig = await InteractiveRigAsync();
-        var executor = new RecordingExecutor();
-        var service = Service(rig, executor);
-        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Right), Caller, CancellationToken.None)).Value!;
-        Add(rig.Rows, OpenMember(Guid.NewGuid()));
-        if (readerWouldFault)
-            FaultTheReader(rig.Rows);
-
-        var commit = await service.CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(Right, preview.PlanHash), Caller, "corr-411c", CancellationToken.None);
-
-        commit.Refusal.Should().BeNull("an open block the person cannot see never makes the commit differ from the preview");
-        commit.Value!.PlanHash.Should().Be(preview.PlanHash);
-        rig.Rows.OpenBlockReads.Should().Be(0);
-    }
-
-    [Fact(DisplayName = "411c: with production's right source (Unavailable) the commit is refused, and no open-block read is made")]
-    public async Task Commit_WithTheProductionRightSource_ReadsNoBlocks()
-    {
-        var rig = await InteractiveRigAsync();
-        Add(rig.Rows, OpenMember(Guid.NewGuid()));
-
-        var commit = await Service(rig, new RecordingExecutor(), rightKnown: false)
-            .CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(Right, "sha256:" + new string('0', 64)), Caller, "corr-411c", CancellationToken.None);
-
-        commit.Refusal!.ErrorCode.Should().Be(InteractiveCodes.CommitUnavailable);
         rig.Rows.OpenBlockReads.Should().Be(0);
     }
 }

@@ -37,6 +37,7 @@ import {
   buildMultiFileSummarizeInterjection,
   makeLocalAssistantMessage,
   makeFileStatusMessage,
+  escapeMarkdown,
 } from "./summarizeRouting";
 
 const READY_CONFIRMATION_DEBOUNCE_MS = 250;
@@ -45,7 +46,7 @@ const PROMOTE_RETRY_DELAY_MS = 1000;
 
 /** Tells the user which of the attached files are not in the conversation. */
 export function buildFilesNotAddedMessage(filenames: string[], noRoom: boolean): string {
-  const names = filenames.map((name) => `"${name}"`).join(", ");
+  const names = filenames.map((name) => `"${escapeMarkdown(name)}"`).join(", ");
   return noRoom
     ? `I couldn't add ${names} — this conversation already holds as many files as it can.`
     : `I couldn't add ${names} to this conversation. You can try attaching ${filenames.length === 1 ? "it" : "them"} again.`;
@@ -557,10 +558,11 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
    * strip (SprkChat remounted with zero attachments), so this mirrors `promoteOne` above minus
    * the chip-id bookkeeping, and settles the Event-path gesture via `fireForPromotedFile` — the
    * SAME synthetic-batch seam `spaarkeai-compose-r2`'s manual Browse ingest ceremony uses for a
-   * file promoted outside the attachment strip.
+   * file promoted outside the attachment strip. `sameUpload`: an earlier file of this carry-over started the upload.
+   * Resolves true when the file was handed to the Event path.
    */
   const promoteCarryOverFile = React.useCallback(
-    async (targetSessionId: string, filename: string, file: File): Promise<void> => {
+    async (targetSessionId: string, filename: string, file: File, sameUpload: boolean): Promise<boolean> => {
       const documentsUrl = `${bffBaseUrl.replace(/\/$/, "")}/api/ai/chat/sessions/${encodeURIComponent(targetSessionId)}/documents`;
       for (let attemptNumber = 1; attemptNumber <= MAX_PROMOTE_ATTEMPTS; attemptNumber++) {
         try {
@@ -582,23 +584,22 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
             }
             inject(
               makeLocalAssistantMessage(
-                `I started a new session but couldn't attach "${filename}" — you can try attaching it again here.`
+                `I started a new session but couldn't attach "${escapeMarkdown(filename)}" — you can try attaching it again here.`
               )
             );
-            return;
+            return false;
           }
           const uploadJson = (await response.json()) as { documentId?: string };
           const documentId =
             typeof uploadJson?.documentId === "string" && uploadJson.documentId.length > 0
               ? uploadJson.documentId
               : null;
-          if (shownSessionIdRef.current !== targetSessionId) return;
+          if (shownSessionIdRef.current !== targetSessionId) return false;
           inject(makeFileStatusMessage(`Started a new session with "${filename}".`, "File attached"));
-          if (documentId !== null) {
-            onSessionFileUploaded?.({ sessionFileId: documentId, fileName: filename });
-            fireForPromotedFile(documentId);
-          }
-          return;
+          if (documentId === null) return false;
+          onSessionFileUploaded?.({ sessionFileId: documentId, fileName: filename });
+          fireForPromotedFile(documentId, { sameUpload });
+          return true;
         } catch (err) {
           const errName = err instanceof Error ? err.name : "unknown";
           const errKind = err instanceof TypeError ? "network-or-cors" : errName;
@@ -617,12 +618,13 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
           }
           inject(
             makeLocalAssistantMessage(
-              `I started a new session but couldn't attach "${filename}" — you can try attaching it again here.`
+              `I started a new session but couldn't attach "${escapeMarkdown(filename)}" — you can try attaching it again here.`
             )
           );
-          return;
+          return false;
         }
       }
+      return false;
     },
     [authenticatedFetch, bffBaseUrl, inject, onSessionFileUploaded, fireForPromotedFile]
   );
@@ -645,9 +647,10 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
 
     void (async () => {
       // Sequential (never parallel) — mirrors the G-P1 manifest-race hardening in the main
-      // auto-promote effect above.
+      // auto-promote effect above. The files are one upload: the first one handed on starts it.
+      let started = false;
       for (const item of queue) {
-        await promoteCarryOverFile(targetSessionId, item.filename, item.file);
+        if (await promoteCarryOverFile(targetSessionId, item.filename, item.file, started)) started = true;
       }
     })();
   }, [chatSessionId, promoteCarryOverFile]);

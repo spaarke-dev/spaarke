@@ -214,6 +214,7 @@ public class WorkloadPlacementGuardTests
         "Spaarke.Scheduling.ScheduledJobRegistration",
         // The lease belongs to the host, never the job (task 103; ADR-036 A1 rule 1).
         "Spaarke.Scheduling.IScheduledJobLease",
+        "Spaarke.Scheduling.ScheduledJobLeaseHold",
         "Spaarke.Scheduling.ProcessLocalScheduledJobLease",
         "Sprk.Bff.Api.Infrastructure.Scheduling.RedisScheduledJobLease",
     };

@@ -58,6 +58,7 @@ jest.mock('@spaarke/ai-widgets/events', () => ({
 const registerActiveDocumentSpy = jest.fn();
 jest.mock('../context/composeActionBridge', () => ({
   useComposeActiveDocumentRegistration: () => registerActiveDocumentSpy,
+  useWithdrawComposeActiveDocument: () => () => undefined,
   // DEF-12: ComposeWorkspace now also registers a redline-accept handler; stub it as a no-op here.
   useRegisterComposeRedlineAcceptHandler: () => undefined,
   // spaarkeai-compose-r2 R3/R4: visibility + insert-suggestion handlers — inert doubles.

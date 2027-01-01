@@ -3,8 +3,9 @@ using Microsoft.Extensions.Logging;
 namespace Spaarke.Scheduling;
 
 /// <summary>
-/// A lease <see cref="ScheduledJobHost"/> holds for one run: renewed every third of its duration until disposed, then
-/// released. Spans the whole run, every retry attempt and backoff included (ADR-036 A1 rule 1).
+/// A lease held for one run, by <see cref="ScheduledJobHost"/> or by other work that must not overlap with a job: renewed
+/// every third of its duration until disposed, then released. Spans the whole run, every retry attempt and backoff
+/// included (ADR-036 A1 rule 1). A job itself never holds one (rule 7).
 /// </summary>
 /// <remarks>
 /// The hold cancels the run (<see cref="LostToken"/>, with <see cref="LostReason"/>) whenever it can no longer promise
@@ -22,7 +23,7 @@ namespace Spaarke.Scheduling;
 /// </list>
 /// A cancelled hold never releases: the lease may already belong to someone else, and it expires on its own.
 /// </remarks>
-internal sealed class ScheduledJobLeaseHold : IAsyncDisposable
+public sealed class ScheduledJobLeaseHold : IAsyncDisposable
 {
     /// <summary>Run cancelled because renewal failed for a full lease duration.</summary>
     internal const string RenewalFailedMessage =
@@ -43,7 +44,15 @@ internal sealed class ScheduledJobLeaseHold : IAsyncDisposable
     private string? _lostReason;
     private volatile bool _ranTooLong;
 
-    internal ScheduledJobLeaseHold(
+    /// <summary>Starts renewing a lease that was just granted.</summary>
+    /// <param name="lease">The store that granted it.</param>
+    /// <param name="jobId">The job whose lease it is.</param>
+    /// <param name="token">The grant's holder token.</param>
+    /// <param name="duration">The duration it was granted for, and is renewed for.</param>
+    /// <param name="maxRunDuration">How long the run may take before it is cancelled.</param>
+    /// <param name="timeProvider">The clock of the renewals.</param>
+    /// <param name="logger">Told of a lost lease and of a run that takes too long.</param>
+    public ScheduledJobLeaseHold(
         IScheduledJobLease lease,
         string jobId,
         string token,
