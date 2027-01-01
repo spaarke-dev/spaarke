@@ -659,7 +659,8 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                 if (reduced.Html is null)
                 {
                     return LogThreadOutcome(context, method, args.CommunicationId,
-                        Error(tool, "The draft could not be used as HTML. Write it as plain text, or make it shorter.",
+                        Error(tool,
+                            "The draft could not be used. Try again, or write the text yourself with the email draft tool, as plain text.",
                             ToolErrorCodes.ValidationFailed, startedAt),
                         stopwatch, resultLength: 0);
                 }
@@ -686,6 +687,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                     // The authored message region ONLY — the client composes it above the quoted
                     // thread via task 024's bodyOverride (thread-preservation invariant, FR-10).
                     draft,
+                    isHtml = thread.IsHtml,
                     emlDocumentId = thread.EmlDocumentId
                 },
                 summary: (method == MethodForward

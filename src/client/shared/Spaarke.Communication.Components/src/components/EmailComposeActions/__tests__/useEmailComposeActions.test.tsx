@@ -227,6 +227,19 @@ describe('useEmailComposeActions — FR-10 thread-preserving bodyOverride (BINDI
     ).toBeUndefined();
   });
 
+  it.each(['draft', 'view'] as const)('%s: the body has no quote, and initialQuotedThread is not passed', async mode => {
+    const dataService = makeDataService(MULTI_RECIPIENT_RECORD);
+    const { result } = renderHook(() => useEmailComposeActions(makeDeps({ dataService })));
+
+    act(() => result.current.openComposer(mode, 'comm-1'));
+    await waitFor(() => expect(result.current.composerDialog.props.initialBody).toBeDefined());
+
+    expect(result.current.composerDialog.props.initialBody).not.toContain('<blockquote>');
+    expect(
+      (result.current.composerDialog.props as unknown as { initialQuotedThread?: string }).initialQuotedThread
+    ).toBeUndefined();
+  });
+
   it('REGRESSION: openComposer WITHOUT a bodyOverride is byte-identical to the toolbar action (dual-mount parity)', async () => {
     const dataService = makeDataService(MULTI_RECIPIENT_RECORD);
 

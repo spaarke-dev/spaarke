@@ -47,8 +47,8 @@ export interface ISendEmailPageProps extends Pick<
   initialSubject?: string;
   initialBody?: string;
   /**
-   * The quoted thread that stands in `initialBody` on a reply/forward. Forwarded verbatim to the engine, which puts it back
-   * below an AI draft. See `IEmailComposerProps.initialQuotedThread`.
+   * The quoted thread that stands in `initialBody` on a reply/forward. Forwarded verbatim to the engine, which finds the
+   * quote in the body by it and keeps it below an AI draft. See `IEmailComposerProps.initialQuotedThread`.
    */
   initialQuotedThread?: string;
   /**

@@ -234,6 +234,7 @@ public sealed class EmailDraftToolHandlerPerItemToolsTests : TypedToolHandlerTes
         result.Success.Should().BeTrue(result.ErrorMessage);
         DataOf(result).GetProperty("draft").GetString()
             .Should().Be("See <a href=\"https://example.test/a\">the matter</a> (https://example.test/a).");
+        DataOf(result).GetProperty("isHtml").GetBoolean().Should().BeTrue();
         result.Summary.Should().EndWith(" Some formatting was left out of the draft.");
         request!.CurrentBody.Should().Be(HtmlSourceBody, "the source email is read as it is stored");
     }
@@ -261,6 +262,7 @@ public sealed class EmailDraftToolHandlerPerItemToolsTests : TypedToolHandlerTes
         var (result, _) = await ComposeAsync(method, draft, bodyFormat: 100000000);
 
         DataOf(result).GetProperty("draft").GetString().Should().Be(draft);
+        DataOf(result).GetProperty("isHtml").GetBoolean().Should().BeFalse("the result says that the draft is plain text");
         result.Summary.Should().NotContain("formatting");
     }
 
@@ -275,7 +277,8 @@ public sealed class EmailDraftToolHandlerPerItemToolsTests : TypedToolHandlerTes
 
             result.Success.Should().BeFalse();
             result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
-            result.ErrorMessage.Should().Match("*could not be used*plain text*shorter*").And.NotContain("words");
+            result.ErrorMessage.Should().Be(
+                "The draft could not be used. Try again, or write the text yourself with the email draft tool, as plain text.");
             result.Data.Should().BeNull();
         }
     }

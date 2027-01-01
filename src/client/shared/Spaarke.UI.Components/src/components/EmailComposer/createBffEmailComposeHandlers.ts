@@ -146,7 +146,7 @@ export function createBffEmailComposeHandlers(options: BffEmailComposeHandlersOp
       throw new Error(`AI draft failed (${resp.status})`);
     }
     const data = (await resp.json()) as Partial<IEmailAiDraftResult>;
-    return { text: data.text ?? '', isHtml: data.isHtml };
+    return { text: data.text ?? '', isHtml: data.isHtml, formattingLeftOut: data.formattingLeftOut };
   };
 
   return { onListEmailTemplates, onRenderEmailTemplate, onDraftWithAi };

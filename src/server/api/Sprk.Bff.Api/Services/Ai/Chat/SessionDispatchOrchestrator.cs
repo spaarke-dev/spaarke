@@ -405,6 +405,17 @@ public class SessionDispatchOrchestrator
                 "Only dispositions the router can route are admitted on the dispatch path.");
         }
 
+        // The router sends an email from the output of a coded Action only. Asked here too, so that no Action runs for an
+        // output that is not sent.
+        if (!DispositionRoutability.TakesOutputOf(binding.Disposition, binding.ActionKind))
+        {
+            throw new DispatchRejectedException(
+                DispatchRejectedException.DispositionUnsupported,
+                StatusCodes.Status422UnprocessableEntity,
+                $"The requested binding declares disposition '{binding.Disposition}' and targets an Action of kind " +
+                $"'{binding.ActionKind}'. Only a coded Action's output is sent as an email.");
+        }
+
         var action = await _scopeResolver
             .GetActionAsync(binding.ActionId.Value, cancellationToken)
             .ConfigureAwait(false)

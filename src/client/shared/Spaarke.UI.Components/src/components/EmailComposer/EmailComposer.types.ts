@@ -226,6 +226,8 @@ export interface IEmailAiDraftRequest {
 export interface IEmailAiDraftResult {
   text: string;
   isHtml?: boolean;
+  /** Whether some of the draft's formatting is not in {@link text}; the composer then says so. */
+  formattingLeftOut?: boolean;
 }
 
 /** Files a hosting wizard has already uploaded, offered as a pre-checked attachment source. */
@@ -366,10 +368,10 @@ export interface EmailComposerState {
   bodyFormat: EmailComposerBodyFormat;
   /**
    * The quoted previous-thread block (attribution header + original message body) for a
-   * reply/forward, WITHOUT the leading room above it. Stored so an AI draft can re-append it
-   * after generating the author's message — the previous thread must survive an AI draft and
-   * be included when the reply/forward is sent (owner UAT 2026-08-03 R5 items 1/2). Absent for
-   * new/compose/draft/view.
+   * reply/forward as the composer was opened with it, WITHOUT the leading room above it. An AI
+   * draft uses its first block to find the quote in the current body (`splitAtQuotedThread`) and
+   * keeps what stands there: the previous thread must survive an AI draft and be included when the
+   * reply/forward is sent (owner UAT 2026-08-03 R5 items 1/2). Absent for new/compose/draft/view.
    */
   quotedThread?: string;
   attachments: IAttachmentItem[];
@@ -471,8 +473,8 @@ export interface IEmailComposerProps {
    * which composes `initialBody` itself via the Layer-1 `deriveComposerFields` /
    * `buildQuotedThread`). Without this, `state.quotedThread` stays empty on that
    * path (only `deriveReplyState`/`deriveForwardState` — the `sourceRecord` path —
-   * populate it), so the in-dialog AI sparkle's re-append (`runAiDraft`, which reads
-   * `state.quotedThread`) silently DROPS an already-seeded quoted thread on the
+   * populate it), so the in-dialog AI sparkle (`runAiDraft`, which finds the quote in
+   * the body by it) silently DROPS an already-seeded quoted thread on the
    * first re-draft. Seed it here so the props-only path reaches the SAME parity as
    * the `sourceRecord` path. Ignored when `sourceRecord` is present (the derived
    * `patch.quotedThread` from `deriveReplyState`/`deriveForwardState` wins, per

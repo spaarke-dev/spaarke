@@ -25,8 +25,9 @@ namespace Sprk.Bff.Api.Api;
 /// </para>
 /// <para>
 /// The formatting of an HTML draft is limited to text (<see cref="DraftedEmailHtml"/>), links that were in
-/// <see cref="CommunicationDraftRequest.CurrentBody"/> included. A quoted email in <c>CurrentBody</c> is context for the
-/// draft only: the composer keeps its own copy and puts that below the draft.
+/// <see cref="CommunicationDraftRequest.CurrentBody"/> included, and <see cref="CommunicationDraftResponse.FormattingLeftOut"/>
+/// says whether something was left out. A quoted email in <c>CurrentBody</c> is context for the draft only: the composer
+/// puts the quote, as it stands in its editor, below the draft.
 /// </para>
 /// </remarks>
 public static class CommunicationDraftEndpoints
@@ -86,10 +87,12 @@ public static class CommunicationDraftEndpoints
             },
             ct);
 
+        var formattingLeftOut = false;
         if (request.IsHtml && !string.IsNullOrWhiteSpace(text))
         {
             var reduced = DraftedEmailHtml.ReduceWithAddresses(text);
             text = reduced.HasText ? reduced.Html : null;
+            formattingLeftOut = reduced.HasRemovals;
         }
 
         if (string.IsNullOrWhiteSpace(text))
@@ -105,6 +108,7 @@ public static class CommunicationDraftEndpoints
         {
             Text = text,
             IsHtml = request.IsHtml,
+            FormattingLeftOut = formattingLeftOut,
         });
     }
 }
@@ -136,4 +140,7 @@ public sealed record CommunicationDraftResponse
 
     /// <summary>Whether <see cref="Text"/> is HTML (echoes the request format).</summary>
     public bool IsHtml { get; init; }
+
+    /// <summary>Whether some of the draft's formatting is not in <see cref="Text"/>.</summary>
+    public bool FormattingLeftOut { get; init; }
 }

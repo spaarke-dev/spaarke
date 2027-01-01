@@ -411,12 +411,11 @@ public sealed class OutputRouter : IOutputRouter
     /// failure mode (an Action that is not coded, missing sender, missing/malformed envelope) — never a silent skip.
     /// </summary>
     /// <remarks>
-    /// Only the output of a <see cref="ActionKind.Coded"/> Action is sent: there the recipients, the subject and the HTML
-    /// are written by code, and text from a model or a user is encoded in it.
+    /// Only the output of a coded Action is sent (<see cref="DispositionRoutability.TakesOutputOf"/>).
     /// </remarks>
     private async Task DeliverEmailAsync(SessionOutput entry, Binding binding, CancellationToken cancellationToken)
     {
-        if (binding.ActionKind != ActionKind.Coded)
+        if (!DispositionRoutability.TakesOutputOf(binding.Disposition, binding.ActionKind))
         {
             throw new InvalidOperationException(
                 $"OutputRouter: output '{entry.Key}' declares the email disposition but its Action is of kind " +

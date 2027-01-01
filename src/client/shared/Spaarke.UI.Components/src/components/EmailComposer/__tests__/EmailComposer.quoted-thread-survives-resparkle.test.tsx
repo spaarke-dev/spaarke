@@ -22,7 +22,12 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { EmailComposer } from '../EmailComposer';
 import { SendEmailPage } from '../wrappers/SendEmailPage';
-import type { IEmailComposerProps, IEmailComposerHandle, IEmailAiDraftResult } from '../EmailComposer.types';
+import type {
+  IEmailComposerProps,
+  IEmailComposerHandle,
+  IEmailAiDraftRequest,
+  IEmailAiDraftResult,
+} from '../EmailComposer.types';
 
 const noopFetch = jest.fn();
 
@@ -88,8 +93,12 @@ describe('D-5 — quoted thread survives an in-dialog re-sparkle after a card-se
     });
   });
 
-  it('SendEmailPage hands initialQuotedThread to the engine: the AI gets the whole body, and the thread stands below its draft', async () => {
-    const onDraftWithAi = jest.fn().mockResolvedValue(RESPARKLE_RESULT);
+  it('SendEmailPage hands initialQuotedThread to the engine: the AI gets the text above the thread, and the thread stands once below its draft', async () => {
+    // The AI double returns its input: a thread that goes out with it would stand in the body twice.
+    const onDraftWithAi = jest.fn(async (req: IEmailAiDraftRequest): Promise<IEmailAiDraftResult> => ({
+      text: `<p>Drafted.</p>${req.currentBody}`,
+      isHtml: req.isHtml,
+    }));
     renderWithProviders(
       <SendEmailPage
         mode="reply"
@@ -104,11 +113,10 @@ describe('D-5 — quoted thread survives an in-dialog re-sparkle after a card-se
     await openQuickResponses();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Make it concise' }));
 
-    expect(await screen.findByText('Actually, let me get back to you tomorrow.')).toBeInTheDocument();
+    expect(await screen.findByText('Drafted.')).toBeInTheDocument();
+    expect(screen.getAllByText('Thanks — I will review and revert by Friday.')).toHaveLength(1);
     expect(screen.getAllByText('Original thread body — keep me.')).toHaveLength(1);
-    expect(onDraftWithAi).toHaveBeenCalledWith(
-      expect.objectContaining({ currentBody: expect.stringContaining('Original thread body — keep me.') })
-    );
+    expect(onDraftWithAi.mock.calls[0][0].currentBody).not.toContain('Original thread body');
   });
 
   it('REGRESSION GUARD: without initialQuotedThread (the pre-fix shape), the re-sparkle DROPS the quoted thread', async () => {

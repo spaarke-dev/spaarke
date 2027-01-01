@@ -115,6 +115,7 @@ declare module '@spaarke/ui-components/send-email-pane' {
   export interface IEmailAiDraftResult {
     text: string;
     isHtml?: boolean;
+    formattingLeftOut?: boolean;
   }
 
   /** `createBffEmailComposeHandlers.ts` — `BffEmailComposeHandlers`. */

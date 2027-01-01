@@ -176,6 +176,16 @@ describe('createBffEmailComposeHandlers — render and draft', () => {
     expect(draft).toEqual({ text: 'Shorter.', isHtml: false });
   });
 
+  it('draft passes on that some formatting was left out', async () => {
+    const { handlers } = setup(jsonResponse(200, { text: '<p>x</p>', isHtml: true, formattingLeftOut: true }));
+
+    await expect(handlers.onDraftWithAi({ intent: 'concise', currentBody: '', isHtml: true })).resolves.toEqual({
+      text: '<p>x</p>',
+      isHtml: true,
+      formattingLeftOut: true,
+    });
+  });
+
   it('draft rejects on a non-2xx (503: AI unavailable)', async () => {
     const { handlers } = setup(jsonResponse(503, {}));
 

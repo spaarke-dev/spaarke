@@ -70,6 +70,17 @@ public class CommunicationDraftEndpointTests
         var ok = result.Should().BeOfType<Ok<CommunicationDraftResponse>>().Subject;
         ok.Value!.Text.Should().Be("See <a href=\"https://example.test/a\">the matter</a> (https://example.test/a).");
         ok.Value.IsHtml.Should().BeTrue();
+        ok.Value.FormattingLeftOut.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("<p class=\"editor-paragraph\">Dear <b>all</b>, see <a href=\"https://example.test/a\">the matter</a></p>", true)]
+    [InlineData("<img src=x> in a plain text", false)]
+    public async Task Draft_WithItsFormattingKept_SaysThatNothingWasLeftOut(string drafted, bool isHtml)
+    {
+        var result = await DraftAsync(drafted, isHtml);
+
+        result.Should().BeOfType<Ok<CommunicationDraftResponse>>().Which.Value!.FormattingLeftOut.Should().BeFalse();
     }
 
     [Fact]

@@ -203,9 +203,8 @@ export function initialState(props: IEmailComposerProps): EmailComposerState {
     body: props.initialBody ?? '',
     bodyFormat: props.initialBodyFormat ?? 'HTML',
     // D-5 fix (task 025): seeds `quotedThread` on the PROPS-ONLY path (no
-    // `sourceRecord`) so the in-dialog AI sparkle's re-append (`runAiDraft`,
-    // `EmailComposer.tsx` ~:824) preserves an already-seeded quoted thread instead
-    // of dropping it. Overwritten below by `patch.quotedThread` when `sourceRecord`
+    // `sourceRecord`), so an AI draft (`runAiDraft`, `EmailComposer.tsx`) finds the
+    // quote in the body and keeps it. Overwritten below by `patch.quotedThread` when `sourceRecord`
     // IS present (deriveReplyState/deriveForwardState win — unchanged behavior).
     quotedThread: props.initialQuotedThread,
     attachments: [...wizardAttachments(props), ...initialAttachmentsFor(props)],
@@ -267,8 +266,8 @@ function quoteLead(source: ISourceCommunicationRecord): string {
  * The quoted-thread block for a reply/forward — a header (attribution line) followed by the
  * ORIGINAL message body. Reply uses an Outlook-style "On {date}, {from} wrote:" attribution;
  * forward uses the "---------- Forwarded message ----------" header. Returned WITHOUT the
- * leading room so it can be stored on state (`quotedThread`) and re-appended verbatim after an
- * AI draft (owner UAT 2026-08-03 R5 items 1/2 — the previous message thread must survive an AI
+ * leading room so it can be stored on state (`quotedThread`), which is how an AI draft finds the quote
+ * in the body and keeps it (owner UAT 2026-08-03 R5 items 1/2 — the previous message thread must survive an AI
  * draft AND be included when the reply/forward is sent).
  */
 function quotedThreadBlock(source: ISourceCommunicationRecord, kind: 'reply' | 'forward'): string {
@@ -309,7 +308,7 @@ export function deriveViewState(source: ISourceCommunicationRecord): Partial<Ema
 
 export function deriveReplyState(source: ISourceCommunicationRecord): Partial<EmailComposerState> {
   // Owner UAT 2026-08-03 R5 item 1: reply now quotes the previous thread (it was empty
-  // before). The quoted block is also stored on `quotedThread` so an AI draft re-appends it.
+  // before). The quoted block is also stored on `quotedThread` so an AI draft keeps it.
   const quoted = quotedThreadBlock(source, 'reply');
   return {
     to: toRecipients([source.from]),
@@ -486,6 +485,9 @@ export interface IValidateOptions {
   maxRecipients?: number;
 }
 
+/** An empty body: at send, and when an AI rewrite is asked for with no text above the quoted email. */
+export const BODY_REQUIRED_MESSAGE = 'Message body is required.';
+
 export function validateState(state: EmailComposerState, options: IValidateOptions): IValidationResult {
   const errors: {
     field: 'to' | 'subject' | 'body' | 'attachments' | 'from';
@@ -503,7 +505,7 @@ export function validateState(state: EmailComposerState, options: IValidateOptio
         errors.push({ field: 'subject', code: 'SUBJECT_REQUIRED', message: 'Subject is required.' });
       }
       if (!options.allowEmptyBody && !state.body.trim()) {
-        errors.push({ field: 'body', code: 'BODY_REQUIRED', message: 'Message body is required.' });
+        errors.push({ field: 'body', code: 'BODY_REQUIRED', message: BODY_REQUIRED_MESSAGE });
       }
     }
 
