@@ -399,6 +399,97 @@ public sealed class EmailDraftToolHandlerTests : TypedToolHandlerTestFixture
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
+    // HTML bodies: the formatting is limited to text (DraftedEmailHtml)
+    // ═════════════════════════════════════════════════════════════════════════════
+
+    private async Task<(ToolResult Result, string? PostedBody)> DraftAsync(string body, string? format)
+    {
+        SetupCommunicationMetadata();
+        string? posted = null;
+        _dataverse
+            .Setup(d => d.PostAsync(It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
+            .Callback<string, string, bool, CancellationToken>((_, json, _, _) => posted = ParseJson(json).GetProperty("sprk_body").GetString())
+            .ReturnsAsync(DataverseUserResponse.Ok(201, ParseJson(
+                $$"""{ "sprk_communicationid": "{{Guid.NewGuid()}}" }""")));
+
+        var args = JsonSerializer.Serialize(new { subject = "s", body, to = new[] { "a@example.test" }, body_format = format });
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: args), BuildDraftTool(), CancellationToken.None);
+        return (result, posted);
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_HtmlBodyWithMoreThanText_WritesTheReducedBodyAndSaysSo()
+    {
+        var (result, posted) = await DraftAsync(
+            "<div onclick=\"x\">See <a href=\"https://example.test/a\">the matter</a>.<img src=\"https://example.test/b.png\"></div>", "html");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        posted.Should().Be("See <a href=\"https://example.test/a\">the matter</a> (https://example.test/a).");
+        result.Summary.Should().EndWith(" Some formatting was left out of the draft.");
+        ((string)result.Metadata![ToolResultMetadataKeys.UserSummary]!).Should().EndWith("No email was sent. Some formatting was left out of the draft.");
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_HtmlBodyOfTextOnly_IsWrittenAsItIsAndNothingIsSaidAboutIt()
+    {
+        const string body = "<p>Dear <b>all</b>,</p><p>https://example.test/a</p>";
+
+        var (result, posted) = await DraftAsync(body, "html");
+
+        posted.Should().Be(body);
+        result.Summary.Should().NotContain("formatting");
+        ((string)result.Metadata![ToolResultMetadataKeys.UserSummary]!).Should().NotContain("formatting");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("text")]
+    public async Task ExecuteChatAsync_PlainTextBody_IsWrittenAsItIs(string? format)
+    {
+        const string body = "if a <b and c> d: <img src=x>\n\n  http://example.test";
+
+        var (result, posted) = await DraftAsync(body, format);
+
+        posted.Should().Be(body);
+        result.Summary.Should().NotContain("formatting");
+    }
+
+    public static TheoryData<string, string> UnusableHtmlBodies => new()
+    {
+        { new string('x', 200_000), "*could not be used*plain text*shorter*" },
+        { string.Concat(Enumerable.Repeat("<b>", 20_000)) + "words", "*could not be used*plain text*shorter*" },
+        { "<p><img src=\"https://example.test/a.png\"></p>", "A non-empty 'body' string is required." },
+        { "<!-- words --><p> </p>", "A non-empty 'body' string is required." },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnusableHtmlBodies))]
+    public async Task ExecuteChatAsync_HtmlBodyThatCannotBeUsed_WritesNothing(string body, string expectedError)
+    {
+        var (result, posted) = await DraftAsync(body, "html");
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        result.ErrorMessage.Should().Match(expectedError).And.NotContain("words").And.NotContain("example");
+        posted.Should().BeNull();
+        _dataverse.VerifyNoOtherCalls();
+
+        var args = JsonSerializer.Serialize(new { subject = "s", body, to = new[] { "a@example.test" }, body_format = "html" });
+        CreateHandler().ValidateChat(BuildChatInvocationContext(toolArgumentsJson: args), BuildDraftTool())
+            .IsValid.Should().BeFalse("the call is refused before it is put to the user");
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_HtmlBodyReduced_LogsNothingOfIt()
+    {
+        await DraftAsync("<div>Dear reader<a href=\"https://example.test/a?subject=x\">words</a></div>", "html");
+        await DraftAsync(new string('x', 200_000) + "words", "html");
+
+        AssertTelemetryRespectsAdr015("Dear reader", "example.test", "words", "<div>", "a@example.test");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════
     // ADR-015 / NFR-07 telemetry discipline
     // ═════════════════════════════════════════════════════════════════════════════
 
