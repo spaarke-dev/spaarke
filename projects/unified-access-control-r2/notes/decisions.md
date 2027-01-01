@@ -4362,3 +4362,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1, look on dev build 128 for PRs 5135 and 5136 accepted; two follow-ups answered (private notes).
 - 2027-01-01: consolidation-r1: a small change to how answers are shown comes at its full SHA; every build for an environment outside dev, ACME included, must contain it (private notes).
 - 2027-01-01: PR 5173 (onboarding 046): AGREE at 2887b9f638fbe94ef763b07498884e36e1305921 by reading; merges after the owner's answer on the two columns. Every environment needs both columns of sprk_decisionrecord before a build that contains it.
+- 2027-01-01: rules 414c c3a: guard lines agreed, two questions answered (private notes); the AGREE comes at the full SHA.
