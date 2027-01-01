@@ -24,7 +24,8 @@ internal sealed class DocketingMatchStep
 {
     private readonly DocketingReading _reading;
     private readonly IntakeEngineStaging _staging;
-    private readonly UsableRights _usable;
+    private readonly DocketingAccess _access;
+    private readonly CandidatesAreStored _candidatesAreStored;
     private readonly SecureSetupIsKnown _setupIsKnown;
     private readonly ILogger<DocketingMatchStep> _logger;
 
@@ -39,14 +40,16 @@ internal sealed class DocketingMatchStep
         OfficeReleaseLoad load,
         IOptions<OfficeNoticeOptions> options,
         IntakeEngineStaging staging,
-        UsableRights usable,
+        DocketingAccess access,
+        CandidatesAreStored candidatesAreStored,
         SecureSetupIsKnown setupIsKnown,
         ILogger<DocketingMatchStep> logger,
         OfficeNoticePatterns? patterns = null)
     {
         _reading = new DocketingReading(content, matcher, entities, maps, load, options, patterns ?? OfficeNoticePatterns.Default);
         _staging = staging ?? throw new ArgumentNullException(nameof(staging));
-        _usable = usable ?? throw new ArgumentNullException(nameof(usable));
+        _access = access ?? throw new ArgumentNullException(nameof(access));
+        _candidatesAreStored = candidatesAreStored ?? throw new ArgumentNullException(nameof(candidatesAreStored));
         _setupIsKnown = setupIsKnown ?? throw new ArgumentNullException(nameof(setupIsKnown));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -60,7 +63,14 @@ internal sealed class DocketingMatchStep
             return IntakeHarnessStepOutcome.Held(IntakeEngineCodes.NotConfigured);
         }
 
-        if (request.Content.FirstOrDefault()?.DocumentId is not { } documentId || documentId == Guid.Empty)
+        if (!_candidatesAreStored())
+        {
+            _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, DocketingReasons.CandidatesOff);
+            return IntakeHarnessStepOutcome.Held(DocketingReasons.CandidatesOff);
+        }
+
+        // One document a call: a second one would be left out without a word.
+        if (request.Content is not [{ DocumentId: { } documentId }] || documentId == Guid.Empty)
         {
             _logger.LogWarning("Intake run {RunId}: docketing match held ({Code})", request.RunId, IntakeRunCodes.ContentInvalid);
             return IntakeHarnessStepOutcome.Held(IntakeRunCodes.ContentInvalid);
@@ -73,8 +83,9 @@ internal sealed class DocketingMatchStep
             return IntakeHarnessStepOutcome.Held(DocketingReasons.SecureSetupUnknown);
         }
 
+        var usable = await _access.OfDocumentAsync(documentId, ct).ConfigureAwait(false);
         var filedOn = await _reading.FiledOnAsync(documentId, ct).ConfigureAwait(false);
-        var items = await ItemsAsync(request.RunId, documentId, filedOn, ct).ConfigureAwait(false);
+        var items = await ItemsAsync(request.RunId, documentId, filedOn, usable, ct).ConfigureAwait(false);
         var blob = await DocketingStaging.WriteAsync(
             _staging, request.RunId, DocketingStaging.MatchStep, request.Subject,
             new DocketingResult(DocketingResult.CurrentVersion, documentId, filedOn, items), ct).ConfigureAwait(false);
@@ -90,7 +101,8 @@ internal sealed class DocketingMatchStep
         return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = DocketingStaging.MatchKind, Reference = blob });
     }
 
-    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(Guid runId, Guid documentId, DateOnly? filedOn, CancellationToken ct)
+    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(
+        Guid runId, Guid documentId, DateOnly? filedOn, UsableRights usableOfDocument, CancellationToken ct)
     {
         var text = await _reading.TextAsync(documentId, ct).ConfigureAwait(false);
         if (text is null)
@@ -104,7 +116,7 @@ internal sealed class DocketingMatchStep
         {
             try
             {
-                return await ReadAsync(text, filed, resolver, ct).ConfigureAwait(false);
+                return await ReadAsync(text, filed, resolver, usableOfDocument, ct).ConfigureAwait(false);
             }
             catch (RegexMatchTimeoutException ex)
             {
@@ -118,39 +130,37 @@ internal sealed class DocketingMatchStep
         return [NotReadWhole(1)];
     }
 
-    private async Task<IReadOnlyList<DocketingItem>> ReadAsync(string text, DateOnly filedOn, SignalMapResolver resolver, CancellationToken ct)
+    private async Task<IReadOnlyList<DocketingItem>> ReadAsync(
+        string text, DateOnly filedOn, SignalMapResolver resolver, UsableRights usableOfDocument, CancellationToken ct)
     {
         var scan = await _reading.ScanAsync(text, ct).ConfigureAwait(false);
-        var numbers = new List<DocketingNumber>();
+        var held = new List<(DocketingNumber Number, DocketingHolders Holders)>();
         foreach (var number in scan.Mentions.Numbers)
         {
-            var rights = await _reading.RightsOfAsync(number, ct).ConfigureAwait(false);
-            numbers.Add(number with { Rights = rights ?? [] });
+            held.Add((number, await _reading.RightsOfAsync(number, ct).ConfigureAwait(false)));
         }
 
         var references = new List<DocketingReference>();
         foreach (var reference in scan.Mentions.References)
         {
-            var rights = await _reading.RightsOfAsync(reference, _usable, ct).ConfigureAwait(false);
-            references.Add(reference with { Rights = rights ?? [] });
+            var rights = await _reading.RightsOfAsync(reference, usableOfDocument, ct).ConfigureAwait(false);
+            references.Add(reference with { Rights = rights });
         }
 
         // A holder that is not usable is left out, as if it did not hold the number.
-        var matched = numbers.SelectMany(n => n.Rights).Distinct().ToList();
-        if (matched.Count > 0)
-        {
-            var usable = await _usable(matched, ct).ConfigureAwait(false);
-            numbers = numbers.Select(n => n with { Rights = [.. n.Rights.Where(usable.Contains)] }).ToList();
-        }
+        var matched = held.SelectMany(h => h.Holders.RightIds).Distinct().ToList();
+        var usable = matched.Count > 0 ? await usableOfDocument(matched, ct).ConfigureAwait(false) : new HashSet<Guid>();
+        var numbers = held.Select(h => h.Number with { Rights = h.Holders.Among(usable) }).ToList();
 
         var mentions = new DocketingMentions(numbers, references);
         var items = new List<DocketingItem>();
-        foreach (var found in DocketingItemFinder.Find(mentions))
+        var all = DocketingItemFinder.Find(mentions);
+        foreach (var found in all.Take(DocketingResult.MaxItems))
         {
             var number = items.Count + 1;
             if (found.RightId is not { } rightId)
             {
-                items.Add(new DocketingItem { Number = number, Reason = found.Reason });
+                items.Add(new DocketingItem { Number = number, Reason = found.Reason, AmongRightIds = found.Among });
                 continue;
             }
 
@@ -172,7 +182,7 @@ internal sealed class DocketingMatchStep
             });
         }
 
-        if (!scan.ReadWhole)
+        if (!scan.ReadWhole || all.Count > DocketingResult.MaxItems)
         {
             items.Add(NotReadWhole(items.Count + 1));
         }
@@ -185,6 +195,19 @@ internal sealed class DocketingMatchStep
 
 /// <summary>The scanned text of a document and what it names.</summary>
 internal sealed record DocketingScan(string Text, DocketingMentions Mentions, bool ReadWhole);
+
+/// <summary>The rights holding a number or a reference.</summary>
+/// <param name="RightIds">Those that were read.</param>
+/// <param name="IsCut">There are more than are read.</param>
+internal sealed record DocketingHolders(IReadOnlyList<Guid> RightIds, bool IsCut)
+{
+    /// <summary>Those that are <paramref name="usable"/>. One alone among more than are read is not taken: another usable one can be among the rest.</summary>
+    internal IReadOnlyList<Guid> Among(IReadOnlySet<Guid> usable)
+    {
+        var named = RightIds.Where(usable.Contains).ToList();
+        return IsCut && named.Count == 1 ? [] : named;
+    }
+}
 
 /// <summary>What placing needs to know of a right.</summary>
 internal sealed record DocketingRight(string? Office, ContentIpType? IpType);
@@ -275,24 +298,25 @@ internal sealed class DocketingReading
             ReadWhole: reports == 0 && scan.Length == text.Length && !mentions.IsCut);
     }
 
-    /// <summary>The active rights that carried the reference before they were renumbered; null when there are more such rows than are read.</summary>
-    private async Task<IReadOnlyList<Guid>?> OfEarlierReferenceAsync(string key, CancellationToken ct)
+    /// <summary>The active rights that carried the reference before they were renumbered.</summary>
+    private async Task<DocketingHolders> OfEarlierReferenceAsync(string key, CancellationToken ct)
     {
         var query = new QueryExpression(RightTable) { ColumnSet = new ColumnSet(AliasColumn), TopCount = MaxAliases + 1 };
         query.Criteria.AddCondition(AliasColumn, ConditionOperator.NotNull);
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
 
         var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
-        return rows.Count > MaxAliases
-            ? null
-            : [.. rows.Where(row => (row.GetAttributeValue<string>(AliasColumn) ?? string.Empty).Split(';').Any(a => IpNumberPattern.Normalize(a) == key))
-                .Select(row => row.Id)];
+        return new DocketingHolders(
+            [.. rows.Where(row => (row.GetAttributeValue<string>(AliasColumn) ?? string.Empty).Split(';').Any(a => IpNumberPattern.Normalize(a) == key))
+                .Select(row => row.Id)],
+            IsCut: rows.Count > MaxAliases);
     }
 
-    /// <summary>The active rights holding the number; null when there are more than the matcher returns.</summary>
-    internal async Task<IReadOnlyList<Guid>?> RightsOfAsync(DocketingNumber number, CancellationToken ct)
+    /// <summary>The active rights holding the number.</summary>
+    internal async Task<DocketingHolders> RightsOfAsync(DocketingNumber number, CancellationToken ct)
     {
         var rights = new List<Guid>();
+        var isCut = false;
         foreach (var candidate in number.Candidates)
         {
             var more = false;
@@ -304,54 +328,42 @@ internal sealed class DocketingReading
                 throw new InvalidOperationException("The office list could not be read.");
             }
 
-            if (more)
-            {
-                return null;
-            }
-
+            isCut |= more;
             rights.AddRange(match.RightIds);
         }
 
-        return rights.Distinct().ToList();
+        return new DocketingHolders([.. rights.Distinct()], isCut);
     }
 
     /// <summary>
-    /// The active rights holding our reference number, now or before a renumbering; null when there are more than are read. A holder that
-    /// <paramref name="usable"/> does not name is left out. The next way to read the reference is tried when no holder is left.
+    /// The active rights holding our reference number, now or before a renumbering. A holder that <paramref name="usable"/> does not name is left
+    /// out. The next way to read the reference is tried when no holder is left, unless there are more holders than are read.
     /// </summary>
-    internal async Task<IReadOnlyList<Guid>?> RightsOfAsync(
+    internal async Task<IReadOnlyList<Guid>> RightsOfAsync(
         DocketingReference reference, UsableRights usable, CancellationToken ct)
     {
-        async Task<IReadOnlyList<Guid>?> UsableOfAsync(IReadOnlyList<Guid>? held)
-        {
-            if (held is not { Count: > 0 })
-            {
-                return held;
-            }
-
-            var named = await usable(held, ct).ConfigureAwait(false);
-            return [.. held.Where(named.Contains)];
-        }
-
         foreach (var key in new[] { reference.Key, reference.ShortKey }.OfType<string>())
         {
-            var held = await UsableOfAsync(await RightsOfReferenceAsync(key, ct).ConfigureAwait(false)).ConfigureAwait(false);
-            if (held is not { Count: 0 })
+            foreach (var read in new[] { RightsOfReferenceAsync, OfEarlierReferenceAsync })
             {
-                return held;
-            }
+                var holders = await read(key, ct).ConfigureAwait(false);
+                if (holders.RightIds.Count == 0 && !holders.IsCut)
+                {
+                    continue;
+                }
 
-            var earlier = await UsableOfAsync(await OfEarlierReferenceAsync(key, ct).ConfigureAwait(false)).ConfigureAwait(false);
-            if (earlier is not { Count: 0 })
-            {
-                return earlier;
+                var named = holders.Among(await usable(holders.RightIds, ct).ConfigureAwait(false));
+                if (named.Count > 0 || holders.IsCut)
+                {
+                    return named;
+                }
             }
         }
 
         return [];
     }
 
-    private async Task<IReadOnlyList<Guid>?> RightsOfReferenceAsync(string key, CancellationToken ct)
+    private async Task<DocketingHolders> RightsOfReferenceAsync(string key, CancellationToken ct)
     {
         var query = new QueryExpression(RightTable)
         {
@@ -361,7 +373,7 @@ internal sealed class DocketingReading
         query.Criteria.AddCondition(IpNumbering.NormColumn, ConditionOperator.Equal, key);
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-        return rows.Entities.Count > IpRightNumberMatcher.MaxCandidates ? null : rows.Entities.Select(e => e.Id).Distinct().ToList();
+        return new DocketingHolders([.. rows.Entities.Select(e => e.Id).Distinct()], IsCut: rows.Entities.Count > IpRightNumberMatcher.MaxCandidates);
     }
 
     /// <summary>The office and type of a right.</summary>
