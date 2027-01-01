@@ -177,6 +177,10 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Closures.ClosureService.BlockPlan.CountNotAmong"] = "narrows only: adds to what a group close reports as not closed",
         [Rules + "Recalculation.RecalculationService.IsTypedEngineRow"] = "narrows only: adds to what recalculation counts as not selected",
         [Rules + "Recalculation.RecalculationService.NamedMemberOf"] = "narrows only: leaves the member of a refused row out of the plan's new Tasks",
+        [Rules + "Closures.ClosedTaskQuery.Page"] = "a query's filter; TaskRowCloseSource.MarksOf verifies every row before its close is finished",
+        [Rules + "Closures.TaskRowCloseSource.EvaluatedAsync"] = "builds the keys to look for: the type code a row names is looked up in the releases; the Action found under a key is verified, and it alone answers",
+        [Rules + "Closures.TaskRowCloseSource.ShownRightOf"] = "display only: under which right a close whose row is not verified is listed, and only when the engine's right and the shown one agree",
+        [Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.RecordedAsync"] = "a query's filter; EngineEventCreator.HolderOf verifies every row it answers",
         [Rules + "Closures.ClosureService.ReadBlockAsync"] = "a query's filter; the close verifies every row it answers",
         [Rules + "Evaluation.EngineOpenBlockReader.ReadRowsAsync"] = "a query's filter; Classify verifies every row it answers",
         [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.ReadPeriodRowsAsync"] = "a query's filter; Verified checks every row it answers",
@@ -367,6 +371,7 @@ public sealed class EngineRowSealGuardTests
         ],
         [ReadLists[1]] =
         [
+            Rules + "Closures.ClosedTaskQuery..cctor", // task 405as: a closed Task, verified before its close is finished
             Rules + "Closures.ClosureRight..cctor",
             Rules + "Closures.ClosureService..cctor",
             Rules + "Evaluation.EngineOpenBlockReader..cctor",

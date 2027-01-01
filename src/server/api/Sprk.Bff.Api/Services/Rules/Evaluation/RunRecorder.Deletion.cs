@@ -185,6 +185,32 @@ public partial class RunRecorder
     }
 
     /// <summary>
+    /// Task 405as: <see cref="ReadDeletedOutcomeAsync"/> for several outcomes in one call, read together: an answer for every one of them, judged as there. A fault, and an answer that is not whole, are
+    /// thrown, so "not found" is Dataverse's own answer here too.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<ActionDeletionOutcome, ActionDeletedAnswer>> ReadDeletedOutcomesAsync(
+        IGenericEntityService entities, IReadOnlyCollection<ActionDeletionOutcome> outcomes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(outcomes);
+        var answers = new Dictionary<ActionDeletionOutcome, ActionDeletedAnswer>();
+        if (outcomes.Count == 0)
+            return answers;
+
+        var idOf = outcomes.Distinct().ToDictionary(outcome => outcome, DeletedOutcomeMarkIdOf);
+        var rows = (await RowsByIdAsync(entities, MarkColumns, idOf.Values, ct).ConfigureAwait(false)).ToDictionary(row => row.Id);
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        foreach (var (outcome, id) in idOf)
+        {
+            answers[outcome] = app == Guid.Empty ? new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: DeletionMarkReasons.NoIdentity)
+                : rows.TryGetValue(id, out var row) ? AnswerOf(row, id, app, $"{DeletedOutcomeNamePrefix}{id:N}", mark => mark.Outcome == outcome, MarkOfWhat.Outcome)
+                : new ActionDeletedAnswer(ActionDeletedState.NotFound);
+        }
+
+        return answers;
+    }
+
+    /// <summary>
     /// The create of a mark, owned by <paramref name="ownerTeam"/>, the Secure Record owner team. Not sent here: it belongs in the transaction that deletes the Action.
     /// </summary>
     /// <param name="mark">What it says.</param>
@@ -272,25 +298,31 @@ public partial class RunRecorder
                 return new ActionDeletedAnswer(ActionDeletedState.NotFound);
             }
 
-            var reason = row is null || row.Id != markId ? DeletionMarkReasons.NoRow
-                : IntegrityOf(row, app) != RunIntegrity.Intact ? DeletionMarkReasons.NotIntact
-                : row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != (int)ProcessingJobType.RulesEvaluation
-                  || row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value != (int)ProcessingJobStatus.Completed
-                  || !string.Equals(row.GetAttributeValue<string>(NameColumn), name, StringComparison.Ordinal)
-                  || !string.Equals(row.GetAttributeValue<string>(IdempotencyColumn), KeyFor(markId), StringComparison.Ordinal) ? DeletionMarkReasons.NotAMark
-                : null;
-            if (reason is not null)
-                return new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: reason);
-            if (MarkOf(row!.GetAttributeValue<string>(ResultColumn), of) is not { } mark)
-                return new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: DeletionMarkReasons.Changed);
-            return isAsked(mark)
-                ? new ActionDeletedAnswer(ActionDeletedState.Found, mark)
-                : new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: DeletionMarkReasons.AnotherSubject);
+            return AnswerOf(row, markId, app, name, isAsked, of);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: ex.GetType().Name);
         }
+    }
+
+    /// <summary>What the row read by the id of a mark says: this application's own, unchanged mark of what was asked, or that it cannot be told.</summary>
+    private static ActionDeletedAnswer AnswerOf(Entity? row, Guid markId, Guid app, string name, Func<ActionDeletionMark, bool> isAsked, string of)
+    {
+        var reason = row is null || row.Id != markId ? DeletionMarkReasons.NoRow
+            : IntegrityOf(row, app) != RunIntegrity.Intact ? DeletionMarkReasons.NotIntact
+            : row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != (int)ProcessingJobType.RulesEvaluation
+              || row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value != (int)ProcessingJobStatus.Completed
+              || !string.Equals(row.GetAttributeValue<string>(NameColumn), name, StringComparison.Ordinal)
+              || !string.Equals(row.GetAttributeValue<string>(IdempotencyColumn), KeyFor(markId), StringComparison.Ordinal) ? DeletionMarkReasons.NotAMark
+            : null;
+        if (reason is not null)
+            return new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: reason);
+        if (MarkOf(row!.GetAttributeValue<string>(ResultColumn), of) is not { } mark)
+            return new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: DeletionMarkReasons.Changed);
+        return isAsked(mark)
+            ? new ActionDeletedAnswer(ActionDeletedState.Found, mark)
+            : new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: DeletionMarkReasons.AnotherSubject);
     }
 
     /// <summary>

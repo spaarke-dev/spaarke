@@ -155,8 +155,8 @@ internal sealed partial class ClosureService
             "A renewal task cannot be closed as Abandoned here; record the decision not to renew instead.");
     }
 
-    /// <summary>The renewal period a lone due or grace Task is for; null for a block member and every other Task.</summary>
-    private static int? RenewalPeriodOf(string? blockId, string? memberKey) => blockId is null ? RenewalTaskMember.DueOrGracePeriodOf(memberKey) : null;
+    /// <summary>The renewal period a lone due or grace Task is for; null for a block member and every other Task. Asked by every path that closes a Task or finishes a close.</summary>
+    internal static int? RenewalPeriodOf(string? blockId, string? memberKey) => blockId is null ? RenewalTaskMember.DueOrGracePeriodOf(memberKey) : null;
 
     /// <summary>
     /// Steps 2 and 3 of a first close of an open Task, before anything is written to it. A close as anything but Completed tells IP nothing and opens no

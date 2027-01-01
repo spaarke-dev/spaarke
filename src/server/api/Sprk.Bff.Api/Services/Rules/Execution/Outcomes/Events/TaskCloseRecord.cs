@@ -50,6 +50,9 @@ internal sealed record TaskCloseRecord(Guid TaskId, ContentCompletionOutcome Out
         return entry.CloseId is not null && closeId is null || closeId is { } id && !IsRun(task, id) ? null : new TaskCloseRecord(task.Id, outcome, closedOn, person, closeId);
     }
 
+    /// <summary>The status a close with <paramref name="outcome"/> leaves a Task in.</summary>
+    internal static int StatusOf(ContentCompletionOutcome outcome) => EngineEventWriter.ClosureStatusFor(CompletionOutcomeChoice.Of(outcome));
+
     /// <summary>Whether <paramref name="task"/> was last written in the run <paramref name="id"/>.</summary>
     internal static bool IsRun(Entity task, Guid id) =>
         string.Equals(task.GetAttributeValue<string>(EngineEventColumns.RunId), id.ToString("D", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);

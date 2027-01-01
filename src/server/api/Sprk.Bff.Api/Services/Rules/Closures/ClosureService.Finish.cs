@@ -68,6 +68,29 @@ internal static class CloseFinishCodes
 
     /// <summary>It was tried <see cref="TaskCloseFinisher.MaxTries"/> times.</summary>
     internal const string TriesSpent = "tries_spent";
+
+    // ── Task 405as: a close that is found by its Task (TaskRowCloseSource) ──
+
+    /// <summary>Its completion Action has its evaluation run: nothing is left to do.</summary>
+    internal const string Finished = "finished";
+
+    /// <summary>The Task's marks do not say who closed it, with which outcome or on which day.</summary>
+    internal const string CloserUnknown = "closer_unknown";
+
+    /// <summary>The release in force at the close and the one in force now do not declare the same Action.</summary>
+    internal const string ReleaseChanged = "release_changed";
+
+    /// <summary>The person who closed the Task does not hold Read and Write on its source Action now.</summary>
+    internal const string CloserMayNot = "closer_may_not";
+
+    /// <summary>Somebody else changed the Task after the close.</summary>
+    internal const string ChangedSince = "changed_since";
+
+    /// <summary>The completion Action is there without an evaluation run, and was not resumed.</summary>
+    internal const string NotEvaluated = "not_evaluated";
+
+    /// <summary>The Task names the record of its close and there is none. The close was finished without it, with every Task of the Action.</summary>
+    internal const string CloseRecordGone = "close_record_gone";
 }
 
 internal sealed partial class ClosureService

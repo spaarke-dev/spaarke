@@ -6,7 +6,8 @@
     sprk_engineseal and the start of sealing, which -RecordSealStart records once per environment, and the field security of the five
     changing values, a part of its own that runs only with -SecureChangingValues. Task 500b makes sprk_candidatepayload a field-secured
     column and adds the field-secured sprk_candidatefinished; -SecureCandidatePayload secures the two where they exist without it. Task
-    408b-2 makes sprk_candidatepayload a column that is not audited; the same switch turns its auditing off where it exists.
+    408b-2 makes sprk_candidatepayload a column that is not audited; the same switch turns its auditing off where it exists. Task 405as
+    adds the start of finishing closes, which -RecordCloseFinishStart records once per environment.
 
 .DESCRIPTION
     WRITTEN ONLY IN TASK 300; NEVER RUN BY IT. The live apply is task 700, with the owner's go. Task 500b-1 added one column,
@@ -136,7 +137,12 @@
     rollback, a redeploy or a later sealing build does not change it. Nothing else writes it. One start, recorded once: a start is VALID
     only when there is one definition and one value row, the row has the fixed id this script gives it, was not modified since it was
     created and has no overriddencreatedon, the value is a UTC instant in the form yyyy-MM-ddTHH:mm:ssZ, it is not later than Dataverse's own time, and it is at most
-    one minute from the time the row was created. -Verify and -RecordSealStart use the same rule (Get-SealStartGaps).
+    one minute from the time the row was created. -Verify and -RecordSealStart use the same rule (Get-StartGaps).
+
+    Start of finishing closes (task 405as): the environment variable sprk_RulesCloseFinishStartedOn holds the UTC instant from which the job
+    rules-task-close-finish finishes ordinary closes in this environment; a Task closed earlier is only counted. Its definition, its value and
+    the rule for a valid start are the same as above, with a value row of its own. -Apply creates the definition, -RecordCloseFinishStart
+    writes the value, once. Without a valid start the job finishes none of them and its run fails.
 
     sprk_source gains ONE option: Engine = 5. Value 4 belongs to spaarke-data-onboarding-r1 (Migration): this script never inserts,
     relabels or reuses it, and leaves it alone whether or not it exists yet. Engine = 5 present under another label, or the label
@@ -149,7 +155,7 @@
     CONFLICTS (exit 2, nothing further changed): a same-name column of another type, a choice with other options, a lookup to
     another table, an alternate key named sprk_event_intentkey on other columns, the sprk_source conflicts above, a SECURED column
     that is not secured, a writer profile, member, permission or share that is not as "Field security" says, or a sprk_RulesSealStartedOn
-    definition of another type or with a default value. With -SecureChangingValues: what that part refuses, as above.
+    or sprk_RulesCloseFinishStartedOn definition of another type or with a default value. With -SecureChangingValues: what that part refuses, as above.
 
     Publish is entity-scoped (PublishXml for sprk_event only, never the tenant-wide publish). Every -Apply run publishes, also when
     nothing was created, so a first run whose publish did not finish is healed by a re-run.
@@ -169,16 +175,16 @@
     list as Deploy-RulesPolicyStoreSchema.ps1). Pass the environment's own ids anywhere else.
 
 .PARAMETER Apply
-    Write: create the columns, the key, the option and the environment variable definition, then publish sprk_event.
+    Write: create the columns, the key, the option and the two environment variable definitions, then publish sprk_event.
 
 .PARAMETER SecureChangingValues
     Used with -PlanOnly, -WhatIf or -Apply: do only the field security of the five changing values (see above), and list what names them.
-    Used with -Verify: part 3 must be applied, so "not applied" fails. Not a mode of its own, and refused with -RecordSealStart.
+    Used with -Verify: part 3 must be applied, so "not applied" fails. Not a mode of its own, and refused with -RecordSealStart and -RecordCloseFinishStart.
 
 .PARAMETER SecureCandidatePayload
     Used with -PlanOnly, -WhatIf or -Apply: do only the field security of the existing sprk_candidatepayload and sprk_candidatefinished (see
     above), and turn the auditing of sprk_candidatepayload off ("Not audited" above). Not a mode of its own, and refused with -Verify,
-    -RecordSealStart and -SecureChangingValues.
+    -RecordSealStart, -RecordCloseFinishStart and -SecureChangingValues.
 
 .PARAMETER RecordSealStart
     Write: record the start of sealing, once. Runs the column checks of -Verify first and is refused until they pass. Run it after the
@@ -186,12 +192,17 @@
     reports the stored time and changes nothing. It reports success only for a valid start (see "Start of sealing"); otherwise it names
     what is wrong and exits 1, and never replaces or deletes a value. Cannot be combined with another mode.
 
+.PARAMETER RecordCloseFinishStart
+    Write: record the start of finishing closes, once, by the rules of -RecordSealStart. Run it before the job rules-task-close-finish is
+    enabled in the environment. Cannot be combined with another mode.
+
 .PARAMETER Verify
-    Read-only check with a pass / fail exit code; names every gap. Three parts, each reported on its own: 1 the column checks (columns,
-    key, option, field security, auditing), 2 the start of sealing, 3 the field security of the five changing values. Part 2 is judged only when
+    Read-only check with a pass / fail exit code; names every gap. Four parts, each reported on its own: 1 the column checks (columns,
+    key, option, field security, auditing), 2 the start of sealing, 3 the field security of the five changing values, 4 the start of finishing closes. Part 2 is judged only when
     sprk_engineseal exists. Before the start is recorded, part 2 is the only part that may fail. Part 3 says which columns are applied and
     which are not. While none is, it reads NOT APPLIED and does not change the exit code, unless -SecureChangingValues is given; applied in
-    part, or not as required, fails. Run it as a System Administrator of the environment: the answer counts only for
+    part, or not as required, fails. Part 4 reads NOT RECORDED while there is no start, which does not change the exit code; a start that is
+    not valid fails. Run it as a System Administrator of the environment: the answer counts only for
     such an account. The script says so in its output and does not check the account. Cannot be combined with another mode.
 
 .PARAMETER PlanOnly
@@ -204,6 +215,7 @@
     pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Apply
     pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify
     pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart
+    pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordCloseFinishStart
 
 .EXAMPLE
     pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -PlanOnly -SecureChangingValues
@@ -239,18 +251,34 @@ param(
     [switch]$Verify,
     [switch]$PlanOnly,
     [switch]$RecordSealStart,
+    [switch]$RecordCloseFinishStart,
     [switch]$SecureChangingValues,
     [switch]$SecureCandidatePayload
 )
 
+# The start of sealing (task 405h): one environment variable (String), and the fixed id of the one value row this script may create. A
+# second create with the same id is refused by the platform, so two runs at once still record one time.
+$SealStart = @{
+    Variable = 'sprk_RulesSealStartedOn'; ValueId = '405b5ea1-0000-4000-8000-000000000001'; Mode = '-RecordSealStart'; Start = 'start of sealing'; Started = 'sealing started'
+    Display = 'Rules Seal Started On'
+    Desc = 'UTC instant (ISO 8601) at which the rules engine started to seal its events in this environment. Recorded once by Deploy-RulesEventSchema.ps1 -RecordSealStart; never set or changed by hand.'
+}
+# The start of finishing closes (task 405as): the same rule, another variable and another value row.
+$CloseFinishStart = @{
+    Variable = 'sprk_RulesCloseFinishStartedOn'; ValueId = '405a5c10-0000-4000-8000-000000000001'; Mode = '-RecordCloseFinishStart'; Start = 'start of finishing closes'; Started = 'finishing closes started'
+    Display = 'Rules Close Finish Started On'
+    Desc = 'UTC instant (ISO 8601) from which the rules engine finishes the closes of its Tasks in this environment. Recorded once by Deploy-RulesEventSchema.ps1 -RecordCloseFinishStart; never set or changed by hand.'
+}
+
 $ErrorActionPreference = 'Stop'
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = [bool]$WhatIfPreference
-$modes = @(@($DryRun, [bool]$Apply, [bool]$Verify, [bool]$PlanOnly, [bool]$RecordSealStart) | Where-Object { $_ })
-if ($modes.Count -eq 0) { throw 'Choose a mode: -PlanOnly (list, no connection), -WhatIf (read-only dry run), -Apply (write), -Verify (check) or -RecordSealStart (record the start of sealing, once).' }
-if ($modes.Count -gt 1) { throw '-PlanOnly, -WhatIf, -Apply, -Verify and -RecordSealStart are separate modes: choose one.' }
-if ($SecureChangingValues -and $RecordSealStart) { throw '-SecureChangingValues is used with -PlanOnly, -WhatIf, -Apply or -Verify, never with -RecordSealStart.' }
-if ($SecureCandidatePayload -and ($Verify -or $RecordSealStart -or $SecureChangingValues)) { throw '-SecureCandidatePayload is used with -PlanOnly, -WhatIf or -Apply only, and never with -SecureChangingValues.' }
+$modes = @(@($DryRun, [bool]$Apply, [bool]$Verify, [bool]$PlanOnly, [bool]$RecordSealStart, [bool]$RecordCloseFinishStart) | Where-Object { $_ })
+if ($modes.Count -eq 0) { throw 'Choose a mode: -PlanOnly (list, no connection), -WhatIf (read-only dry run), -Apply (write), -Verify (check), -RecordSealStart (record the start of sealing, once) or -RecordCloseFinishStart (record the start of finishing closes, once).' }
+if ($modes.Count -gt 1) { throw '-PlanOnly, -WhatIf, -Apply, -Verify, -RecordSealStart and -RecordCloseFinishStart are separate modes: choose one.' }
+$RecordedStart = if ($RecordSealStart) { $SealStart } elseif ($RecordCloseFinishStart) { $CloseFinishStart }
+if ($SecureChangingValues -and $RecordedStart) { throw "-SecureChangingValues is used with -PlanOnly, -WhatIf, -Apply or -Verify, never with $($RecordedStart.Mode)." }
+if ($SecureCandidatePayload -and ($Verify -or $RecordedStart -or $SecureChangingValues)) { throw '-SecureCandidatePayload is used with -PlanOnly, -WhatIf or -Apply only, and never with -SecureChangingValues.' }
 # `pwsh -File` passes a comma list as ONE string: split it.
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
 if ($BffApplicationIds.Count -eq 0) { throw '-BffApplicationIds is empty: it names the only members the writer profile may have.' }
@@ -273,13 +301,9 @@ $SealColumn = 'sprk_engineseal'
 $PayloadColumn = 'sprk_candidatepayload'
 $FinishedColumn = 'sprk_candidatefinished'
 $CandidateValueFilter = @{ $PayloadColumn = "$PayloadColumn ne null"; $FinishedColumn = "$FinishedColumn eq true" }
-# The start of sealing (task 405h): one environment variable (String), and the fixed id of the one value row this script may create. A
-# second create with the same id is refused by the platform, so two runs at once still record one time.
-$SealStartVariable = 'sprk_RulesSealStartedOn'
-$SealStartValueId = '405b5ea1-0000-4000-8000-000000000001'
 $EnvironmentVariableString = 100000000
-$SealStartTolerance = [timespan]::FromMinutes(1)
-# What -Verify and -RecordSealStart say about their own answer. No role check: a role can also be held through a team, and an account's
+$StartTolerance = [timespan]::FromMinutes(1)
+# What -Verify, -RecordSealStart and -RecordCloseFinishStart say about their own answer. No role check: a role can also be held through a team, and an account's
 # own read of its roles is no proof of what else it may read.
 $CallerStatement = 'The answer below counts only when the signed-in account is a System Administrator of this environment. This script does not check the account.'
 
@@ -413,7 +437,8 @@ function Write-Plan {
     }
     Write-Host ("  {0,2}. alternate key {1} on ({2}) - the executor's atomic claim" -f ($n + 1), $IntentKeySchema, $IntentColumn)
     Write-Host ("  {0,2}. option {1}.{2}: add {3} = {4}; value {5} (onboarding's Migration) is never defined or reused here" -f ($n + 2), $Table, $SourceColumn, $EngineValue, $EngineLabel, $OnboardingValue)
-    Write-Host ("  {0,2}. environment variable definition {1} (text, no default value); -Apply never writes its value" -f ($n + 3), $SealStartVariable)
+    Write-Host ("  {0,2}. environment variable definition {1} (text, no default value); -Apply never writes its value" -f ($n + 3), $SealStart.Variable)
+    Write-Host ("  {0,2}. environment variable definition {1} (text, no default value); -Apply never writes its value" -f ($n + 4), $CloseFinishStart.Variable)
     Write-Host ("  Field security on {0}: '{1}' read=4 create=4 update=4, no other profile. Its only members: the BFF application user(s) {2}" -f (($SecuredSpecs | ForEach-Object { $_.Column }) -join ', '), $WriterProfileName, ($BffApplicationIds -join ', '))
     Write-Host "  Publish: PublishXml for $Table only, on every -Apply run."
     Write-Host "  A part of its own, not in this plan: field security of $ChangingNames (add -SecureChangingValues)"
@@ -894,7 +919,7 @@ function Get-ChangingValuesState {
     return @{ State = $(if (-not $anySecured) { 'not applied' } elseif ($gaps.Count -eq 0) { 'applied' } else { 'gaps' }); Applied = $applied; Missing = $missing; Gaps = $gaps }
 }
 
-# -- Start of sealing (task 405h) ---------------------------------------------------------------------------------------------
+# -- The recorded starts: of sealing (task 405h) and of finishing closes (task 405as) ------------------------------------------
 
 # One request, sent once (a POST when there is a body). Its answer is needed as it was sent: the Date header (Dataverse's own time, RFC
 # 9110: UTC, whole seconds) and the body's text. Invoke-Dv gives neither (no headers, and its JSON reader turns a text that looks like an
@@ -912,14 +937,14 @@ function Invoke-DvOnce([string]$Path, $Body = $null) {
     return @{ Now = $now; Content = "$($response.Content)" }
 }
 
-function Get-SealStartDefinitions {
-    return , @((Invoke-Dv "environmentvariabledefinitions?`$select=environmentvariabledefinitionid,schemaname,type,defaultvalue&`$filter=schemaname eq '$SealStartVariable'").value)
+function Get-StartDefinitions($Start) {
+    return , @((Invoke-Dv "environmentvariabledefinitions?`$select=environmentvariabledefinitionid,schemaname,type,defaultvalue&`$filter=schemaname eq '$($Start.Variable)'").value)
 }
 
 # What the environment holds: the definition rows and, when there is exactly one, its value rows (every column as text, '' when it has no
 # value) with Dataverse's own time at that read. Read only; a failed read throws.
-function Get-SealStartState {
-    $startState = @{ Definitions = (Get-SealStartDefinitions); Values = @(); Now = $null }
+function Get-StartState($Start) {
+    $startState = @{ Definitions = (Get-StartDefinitions $Start); Values = @(); Now = $null }
     if ($startState.Definitions.Count -eq 1) {
         $answer = Invoke-DvOnce "environmentvariablevalues?`$select=environmentvariablevalueid,value,createdon,modifiedon,overriddencreatedon&`$filter=_environmentvariabledefinitionid_value eq $($startState.Definitions[0].environmentvariabledefinitionid)"
         $startState.Now = $answer.Now
@@ -940,60 +965,60 @@ function ConvertTo-Instant([string]$Text) {
 }
 
 # Pure. What is wrong with an existing definition, or $null (also when there is none).
-function Get-SealStartDefinitionGap($StartState) {
-    if ($StartState.Definitions.Count -gt 1) { return "$($StartState.Definitions.Count) environment variable definitions are named $SealStartVariable, expected 1" }
+function Get-StartDefinitionGap($Start, $StartState) {
+    if ($StartState.Definitions.Count -gt 1) { return "$($StartState.Definitions.Count) environment variable definitions are named $($Start.Variable), expected 1" }
     if ($StartState.Definitions.Count -eq 0) { return $null }
-    if ([int]$StartState.Definitions[0].type -ne $EnvironmentVariableString) { return "environment variable $SealStartVariable has type $($StartState.Definitions[0].type), expected $EnvironmentVariableString (text)" }
-    if (-not [string]::IsNullOrEmpty("$($StartState.Definitions[0].defaultvalue)")) { return "environment variable $SealStartVariable has a default value; it must have none" }
+    if ([int]$StartState.Definitions[0].type -ne $EnvironmentVariableString) { return "environment variable $($Start.Variable) has type $($StartState.Definitions[0].type), expected $EnvironmentVariableString (text)" }
+    if (-not [string]::IsNullOrEmpty("$($StartState.Definitions[0].defaultvalue)")) { return "environment variable $($Start.Variable) has a default value; it must have none" }
     return $null
 }
 
-# Pure. THE rule for a valid start of sealing, for -Verify and for -RecordSealStart: every way the state differs from one start, recorded
+# Pure. THE rule for a valid start, for -Verify and for the switch that records it: every way the state differs from one start, recorded
 # once; empty when the start is valid.
-function Get-SealStartGaps($StartState) {
+function Get-StartGaps($Start, $StartState) {
     $gaps = [System.Collections.Generic.List[string]]::new()
-    $definitionGap = Get-SealStartDefinitionGap $StartState
+    $definitionGap = Get-StartDefinitionGap $Start $StartState
     if ($definitionGap) { $gaps.Add($definitionGap); return , $gaps }
-    if ($StartState.Values.Count -eq 0) { $gaps.Add("the start of sealing is not recorded ($SealStartVariable has no value$(if ($StartState.Definitions.Count -eq 0) { ' and no definition' }))"); return , $gaps }
-    if ($StartState.Values.Count -gt 1) { $gaps.Add("$SealStartVariable has $($StartState.Values.Count) values, expected 1"); return , $gaps }
+    if ($StartState.Values.Count -eq 0) { $gaps.Add("the $($Start.Start) is not recorded ($($Start.Variable) has no value$(if ($StartState.Definitions.Count -eq 0) { ' and no definition' }))"); return , $gaps }
+    if ($StartState.Values.Count -gt 1) { $gaps.Add("$($Start.Variable) has $($StartState.Values.Count) values, expected 1"); return , $gaps }
     $row = $StartState.Values[0]
-    $start = ConvertTo-Instant $row.value
+    $instant = ConvertTo-Instant $row.value
     $created = ConvertTo-Instant $row.createdon
     $modified = ConvertTo-Instant $row.modifiedon
-    if ($row.environmentvariablevalueid -ne $SealStartValueId) { $gaps.Add("the value row of $SealStartVariable does not have the id -RecordSealStart gives it") }
-    if ($null -eq $created) { $gaps.Add("the value row of $SealStartVariable has no readable createdon") }
-    if ($null -eq $modified) { $gaps.Add("the value row of $SealStartVariable has no readable modifiedon") }
-    if (-not $row.ContainsKey('overriddencreatedon')) { $gaps.Add("the overriddencreatedon of the value row of $SealStartVariable could not be read") }
-    elseif ($row.overriddencreatedon) { $gaps.Add("the value row of $SealStartVariable has an overriddencreatedon, expected none") }
-    if ($null -ne $created -and $null -ne $modified -and $modified -ne $created) { $gaps.Add("the value row of $SealStartVariable was modified after it was created") }
-    if ($null -eq $start) { $gaps.Add("the value of $SealStartVariable is not a valid UTC instant (yyyy-MM-ddTHH:mm:ssZ)"); return , $gaps }
-    if ($start -gt $StartState.Now) { $gaps.Add("the value of $SealStartVariable is in the future, compared with Dataverse's own time") }
-    if ($null -ne $created -and ($start - $created).Duration() -gt $SealStartTolerance) { $gaps.Add("the value of $SealStartVariable is more than one minute from the time its row was created") }
+    if ($row.environmentvariablevalueid -ne $Start.ValueId) { $gaps.Add("the value row of $($Start.Variable) does not have the id $($Start.Mode) gives it") }
+    if ($null -eq $created) { $gaps.Add("the value row of $($Start.Variable) has no readable createdon") }
+    if ($null -eq $modified) { $gaps.Add("the value row of $($Start.Variable) has no readable modifiedon") }
+    if (-not $row.ContainsKey('overriddencreatedon')) { $gaps.Add("the overriddencreatedon of the value row of $($Start.Variable) could not be read") }
+    elseif ($row.overriddencreatedon) { $gaps.Add("the value row of $($Start.Variable) has an overriddencreatedon, expected none") }
+    if ($null -ne $created -and $null -ne $modified -and $modified -ne $created) { $gaps.Add("the value row of $($Start.Variable) was modified after it was created") }
+    if ($null -eq $instant) { $gaps.Add("the value of $($Start.Variable) is not a valid UTC instant (yyyy-MM-ddTHH:mm:ssZ)"); return , $gaps }
+    if ($instant -gt $StartState.Now) { $gaps.Add("the value of $($Start.Variable) is in the future, compared with Dataverse's own time") }
+    if ($null -ne $created -and ($instant - $created).Duration() -gt $StartTolerance) { $gaps.Add("the value of $($Start.Variable) is more than one minute from the time its row was created") }
     return , $gaps
 }
 
-function Add-SealStartDefinition {
-    if ((Get-SealStartDefinitions).Count -gt 0) { $script:Skipped.Add($SealStartVariable); Write-Host "  skipped  $SealStartVariable (exists)" -ForegroundColor Yellow; return }
-    if ($DryRun) { $script:Created.Add($SealStartVariable); Write-Host "  WOULD CREATE environment variable definition $SealStartVariable (text, no default value)" -ForegroundColor Cyan; return }
+function Add-StartDefinition($Start) {
+    if ((Get-StartDefinitions $Start).Count -gt 0) { $script:Skipped.Add($Start.Variable); Write-Host "  skipped  $($Start.Variable) (exists)" -ForegroundColor Yellow; return }
+    if ($DryRun) { $script:Created.Add($Start.Variable); Write-Host "  WOULD CREATE environment variable definition $($Start.Variable) (text, no default value)" -ForegroundColor Cyan; return }
     Invoke-Dv -Path 'environmentvariabledefinitions' -Method POST -ExtraHeaders $State.SolutionHeader -Body @{
-        schemaname = $SealStartVariable; displayname = 'Rules Seal Started On'; type = $EnvironmentVariableString
-        description = 'UTC instant (ISO 8601) at which the rules engine started to seal its events in this environment. Recorded once by Deploy-RulesEventSchema.ps1 -RecordSealStart; never set or changed by hand.'
+        schemaname = $Start.Variable; displayname = $Start.Display; type = $EnvironmentVariableString
+        description = $Start.Desc
     } | Out-Null
-    $script:Created.Add($SealStartVariable); Write-Host "  CREATED  environment variable definition $SealStartVariable (text, no default value)" -ForegroundColor Green
+    $script:Created.Add($Start.Variable); Write-Host "  CREATED  environment variable definition $($Start.Variable) (text, no default value)" -ForegroundColor Green
 }
 
-# Records the start of sealing when the environment has none. Reports success only for a valid start (Get-SealStartGaps); otherwise throws
+# Records the start when the environment has none. Reports success only for a valid start (Get-StartGaps); otherwise throws
 # with every gap. Never replaces or deletes a value.
-function Set-SealStart {
-    $before = Get-SealStartState
-    if ($before.Definitions.Count -eq 0) { throw "there is no environment variable definition $SealStartVariable. Run -Apply first, which creates it" }
+function Set-Start($Start) {
+    $before = Get-StartState $Start
+    if ($before.Definitions.Count -eq 0) { throw "there is no environment variable definition $($Start.Variable). Run -Apply first, which creates it" }
     $wrote = $false
-    if ($before.Values.Count -eq 0 -and -not (Get-SealStartDefinitionGap $before)) {
+    if ($before.Values.Count -eq 0 -and -not (Get-StartDefinitionGap $Start $before)) {
         $now = (Invoke-DvOnce 'WhoAmI').Now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture)
         try {
             # No solution header: the value belongs to the environment and is never part of a solution.
             Invoke-DvOnce 'environmentvariablevalues' @{
-                environmentvariablevalueid = $SealStartValueId; value = $now
+                environmentvariablevalueid = $Start.ValueId; value = $now
                 'EnvironmentVariableDefinitionId@odata.bind' = "/environmentvariabledefinitions($($before.Definitions[0].environmentvariabledefinitionid))"
             } | Out-Null
             $wrote = $true
@@ -1002,11 +1027,11 @@ function Set-SealStart {
             if (-not ((Test-DuplicateRefusal $_.Exception.Message -Loose) -or $_.Exception.Message -match '0x80040237')) { throw }
         }
     }
-    $after = Get-SealStartState
-    $startGaps = Get-SealStartGaps $after
-    if ($startGaps.Count -gt 0) { throw "there is no valid start of sealing:`n    - $($startGaps -join "`n    - ")`n    $(if (-not $wrote) { 'Nothing was written. ' })This script never replaces or deletes a value. Owner decision needed" }
-    if ($wrote) { Write-Host "RECORDED: sealing started on $($after.Values[0].value) in this environment (value row created on $($after.Values[0].createdon))." -ForegroundColor Green }
-    else { Write-Host "ALREADY RECORDED: sealing started on $($after.Values[0].value) in this environment. Nothing was changed." -ForegroundColor Green }
+    $after = Get-StartState $Start
+    $startGaps = Get-StartGaps $Start $after
+    if ($startGaps.Count -gt 0) { throw "there is no valid $($Start.Start):`n    - $($startGaps -join "`n    - ")`n    $(if (-not $wrote) { 'Nothing was written. ' })This script never replaces or deletes a value. Owner decision needed" }
+    if ($wrote) { Write-Host "RECORDED: $($Start.Started) on $($after.Values[0].value) in this environment (value row created on $($after.Values[0].createdon))." -ForegroundColor Green }
+    else { Write-Host "ALREADY RECORDED: $($Start.Started) on $($after.Values[0].value) in this environment. Nothing was changed." -ForegroundColor Green }
 }
 
 # Every way the field security of one existing column differs from what it must be. Read only. Auditing belongs to a column this script
@@ -1023,7 +1048,7 @@ function Get-SecurityGaps($Spec, $Attribute, [string]$WriterId) {
 }
 
 # Every way the environment differs from the plan; empty when it matches. Read only. These are the COLUMN CHECKS of -Verify, on which
-# -RecordSealStart depends: the start of sealing is never one of them.
+# -RecordSealStart and -RecordCloseFinishStart depend: a start is never one of them.
 function Get-SchemaGaps {
     $gaps = [System.Collections.Generic.List[string]]::new()
     foreach ($s in $Specs) {
@@ -1089,8 +1114,8 @@ if ($PlanOnly) {
     exit 0
 }
 
-if ($Verify -or $RecordSealStart) {
-    Write-Host ("Environment: {0}   Mode: {1}" -f $EnvironmentUrl, $(if ($Verify) { 'VERIFY (read only)' } else { 'RECORD THE START OF SEALING' }))
+if ($Verify -or $RecordedStart) {
+    Write-Host ("Environment: {0}   Mode: {1}" -f $EnvironmentUrl, $(if ($Verify) { 'VERIFY (read only)' } else { "RECORD THE $($RecordedStart.Start.ToUpperInvariant())" }))
     Write-Host $CallerStatement -ForegroundColor Yellow
     Write-Host ""
 
@@ -1112,9 +1137,9 @@ if ($Verify -or $RecordSealStart) {
         $columnsPass = $false
     }
 
-    if ($RecordSealStart) {
-        if (-not $columnsPass) { Write-Host "REFUSED: the start of sealing is recorded only when the column checks pass. Nothing was written." -ForegroundColor Red; exit 1 }
-        try { Set-SealStart } catch { Write-Host "ERROR: $($_.Exception.Message)." -ForegroundColor Red; exit 1 }
+    if ($RecordedStart) {
+        if (-not $columnsPass) { Write-Host "REFUSED: the $($RecordedStart.Start) is recorded only when the column checks pass. Nothing was written." -ForegroundColor Red; exit 1 }
+        try { Set-Start $RecordedStart } catch { Write-Host "ERROR: $($_.Exception.Message)." -ForegroundColor Red; exit 1 }
         exit 0
     }
 
@@ -1124,10 +1149,10 @@ if ($Verify -or $RecordSealStart) {
         $sealExists = [bool](Get-Attr $Table $SealColumn)
         if (-not $sealExists) { Write-Host "Part 2, start of sealing: NOT JUDGED. $Table.$SealColumn does not exist." -ForegroundColor Yellow }
         else {
-            $start = Get-SealStartState
-            $startGaps = Get-SealStartGaps $start
+            $sealState = Get-StartState $SealStart
+            $startGaps = Get-StartGaps $SealStart $sealState
             foreach ($g in $startGaps) { Write-Host "Part 2, start of sealing: FAIL. $g" -ForegroundColor Red }
-            if ($startGaps.Count -eq 0) { $startPass = $true; Write-Host "Part 2, start of sealing: PASS. Recorded: $($start.Values[0].value), as the signed-in account reads it." -ForegroundColor Green }
+            if ($startGaps.Count -eq 0) { $startPass = $true; Write-Host "Part 2, start of sealing: PASS. Recorded: $($sealState.Values[0].value), as the signed-in account reads it." -ForegroundColor Green }
         }
     } catch {
         Write-Host "Part 2, start of sealing: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red
@@ -1153,7 +1178,22 @@ if ($Verify -or $RecordSealStart) {
     } catch {
         Write-Host "Part 3, field security of the five changing values: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red
     }
-    if ($columnsPass -and $startPass -and $changingPass) { exit 0 }
+
+    # Part 4: the start of finishing closes. Not recorded is not a failure: nothing is finished in an environment without it.
+    $finishPass = $false
+    try {
+        $finishState = Get-StartState $CloseFinishStart
+        $finishGaps = Get-StartGaps $CloseFinishStart $finishState
+        if ($finishGaps.Count -eq 0) { $finishPass = $true; Write-Host "Part 4, start of finishing closes: PASS. Recorded: $($finishState.Values[0].value), as the signed-in account reads it." -ForegroundColor Green }
+        elseif ($finishState.Values.Count -eq 0 -and -not (Get-StartDefinitionGap $CloseFinishStart $finishState)) {
+            $finishPass = $true
+            Write-Host "Part 4, start of finishing closes: NOT RECORDED. $($finishGaps[0]). The job rules-task-close-finish stays disabled until it is: $($CloseFinishStart.Mode)." -ForegroundColor Yellow
+        }
+        else { foreach ($g in $finishGaps) { Write-Host "Part 4, start of finishing closes: FAIL. $g" -ForegroundColor Red } }
+    } catch {
+        Write-Host "Part 4, start of finishing closes: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red
+    }
+    if ($columnsPass -and $startPass -and $changingPass -and $finishPass) { exit 0 }
     exit 1
 }
 
@@ -1192,8 +1232,10 @@ try {
     else {
         Assert-ExistingChoicesMatch
         Assert-FieldSecurityReady
-        $startDefinitionGap = Get-SealStartDefinitionGap @{ Definitions = (Get-SealStartDefinitions) }
-        if ($startDefinitionGap) { throw [EscalationException]::new("$startDefinitionGap. Owner decision needed.") }
+        foreach ($start in $SealStart, $CloseFinishStart) {
+            $startDefinitionGap = Get-StartDefinitionGap $start @{ Definitions = (Get-StartDefinitions $start) }
+            if ($startDefinitionGap) { throw [EscalationException]::new("$startDefinitionGap. Owner decision needed.") }
+        }
 
         foreach ($group in 'provenance', 'block', 'outcome', 'intent', 'intake', 'seal') {
             $step++
@@ -1213,9 +1255,11 @@ try {
         Write-Host "$step. $Table.$SourceColumn option $EngineValue = $EngineLabel (value $OnboardingValue is onboarding's: not touched)" -ForegroundColor Cyan
         Add-SourceEngineOption
 
-        $step++
-        Write-Host "$step. Environment variable definition $SealStartVariable (its value is written only by -RecordSealStart)" -ForegroundColor Cyan
-        Add-SealStartDefinition
+        foreach ($start in $SealStart, $CloseFinishStart) {
+            $step++
+            Write-Host "$step. Environment variable definition $($start.Variable) (its value is written only by $($start.Mode))" -ForegroundColor Cyan
+            Add-StartDefinition $start
+        }
     }
 
     $step++

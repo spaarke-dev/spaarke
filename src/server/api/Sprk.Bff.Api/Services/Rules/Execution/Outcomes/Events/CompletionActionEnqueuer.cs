@@ -1118,6 +1118,40 @@ internal sealed class CompletionActionEnqueuer
         }
     }
 
+    /// <summary>
+    /// Task 405as: the holder of each of <paramref name="intentKeys"/> that has one, as <see cref="IEngineEventCreator.FindClaimAsync"/> answers it for one key. A fault, and an answer that is not
+    /// whole, are thrown.
+    /// </summary>
+    internal async Task<IReadOnlyDictionary<string, EngineClaimHolder>> RecordedAsync(IReadOnlyCollection<string> intentKeys, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(intentKeys);
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (app == Guid.Empty)
+            throw new InvalidOperationException("The application's own identity is not known.");
+
+        var holders = new Dictionary<string, EngineClaimHolder>(StringComparer.OrdinalIgnoreCase);
+        foreach (var keys in intentKeys.Distinct(StringComparer.OrdinalIgnoreCase).Chunk(KeysPerRead))
+        {
+            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(RecordedColumns), TopCount = keys.Length + 1 };
+            query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.In, [.. keys]);
+            var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
+                       ?? throw new InvalidOperationException("The read of completion Actions answered no result.");
+            foreach (var row in rows)
+            {
+                // A key has one row at most, so more rows than keys, or another key, is no answer to this question.
+                if (Text(row, EngineEventColumns.IntentKey) is not { } key || !keys.Contains(key, StringComparer.OrdinalIgnoreCase) || !holders.TryAdd(key, EngineEventCreator.HolderOf(row, app)))
+                    throw new InvalidOperationException("The read of completion Actions answered other rows than it asked for.");
+            }
+        }
+
+        return holders;
+    }
+
+    /// <summary>The most keys <see cref="RecordedAsync"/> asks for at once.</summary>
+    private const int KeysPerRead = 250;
+
+    private static readonly string[] RecordedColumns = EngineRowSeal.With(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState, RunRecorder.ModifiedByColumn, RunRecorder.ModifiedOnBehalfByColumn);
+
     /// <summary>The record of a close with a list, and why it is not used (a <see cref="TaskChoiceNotUsed"/>); null: it is.</summary>
     private sealed record CloseWithList(StoredCloseChoice Record, string? NotUsed);
 
