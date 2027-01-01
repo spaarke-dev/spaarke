@@ -32,7 +32,7 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// uac-r2's binding of 2026-12-10 in <c>notes/task-062-notes.md</c>): decides, at a run's START, whether a server-recorded principal may be
 /// named as the run's <c>sprk_onbehalfofuser</c>, and with which read scope. It writes nothing and assigns nothing: the producer that
 /// builds the run record (063g's recorder, 064's scheduler) copies <see cref="RunOnBehalfOfDecision.UserId"/> and
-/// <see cref="RunOnBehalfOfDecision.Scope"/> onto it. No producer calls it yet.
+/// <see cref="RunOnBehalfOfDecision.Scope"/> onto it.
 /// </summary>
 /// <remarks>
 /// <para><b>Source.</b> The caller passes a principal its own code path recorded (an intake row's server-stamped <c>sprk_initiatedby</c>, a

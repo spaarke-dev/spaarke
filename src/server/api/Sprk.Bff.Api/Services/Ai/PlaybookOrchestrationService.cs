@@ -738,15 +738,20 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // A Running run with no update past the limit was lost (a restart, a failed final write): it reads Failed, timed out. The row
             // is not rewritten, and no background worker looks for such runs (ADR-052).
             // FR-14 (task 030): the limit follows the run's trigger source, so a legitimate long run no person started is not reported lost.
-            var timedOut = stored?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRuns.StoredRunStaleness.LimitFor(stored.TriggerSource));
-            if (timedOut is not null)
+            // The store owns the rule: for a run no person started it also asks the run's durable row, bounded there.
+            if (stored is null)
+            {
+                return null;
+            }
+
+            var reported = await _runRecordStore.AsReportedAsync(stored, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            if (reported.State != stored.State && reported.ErrorCode == PlaybookRunReasonCodes.TimedOut)
             {
                 _logger.LogDebug(
                     "Stored playbook run read as timed out - Outcome: {Outcome}, RunId: {RunId}", StaleRunOutcome, runId);
-                return timedOut;
             }
 
-            return stored;
+            return reported;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

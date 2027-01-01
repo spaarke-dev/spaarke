@@ -115,7 +115,8 @@ internal static class PlaybookRunResultsReader
     {
         var pending = run.Phase == PlaybookRunPhase.Running;
         var consoleLink = runs.RunConsoleLink(http, null);
-        var binding = http.RequestServices?.GetService<IConsumerRoutingService>() is { } routing
+        // An intake run has no Binding (an empty id): nothing was saved onto its record, so there is nothing to look up.
+        var binding = bindingId != Guid.Empty && http.RequestServices?.GetService<IConsumerRoutingService>() is { } routing
             ? await routing.GetBindingByIdAsync(bindingId, cancellationToken).ConfigureAwait(false)
             : null;
         if (binding is not { Disposition: BindingDisposition.WorkProduct })

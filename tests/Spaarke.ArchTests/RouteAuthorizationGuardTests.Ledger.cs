@@ -3459,23 +3459,24 @@ public partial class RouteAuthorizationGuardTests
             new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
             "The in-memory run when the caller started it (PlaybookOrchestrationService.cs:683, token oid equals StartedByOid), else the durable sprk_playbookrun row (app-only) at Status scope "
             + "(PlaybookOrchestrationService.cs:486, ReadOwnedStoredRunAsync :717 with the request's principal), returned only when "
-            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants this caller: the starter (token oid equals "
+            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1854) grants this caller: the starter (token oid equals "
             + "sprk_triggeredby's), or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a caller passing the SystemAdmin policy, "
             + "or, for a run no person started (sprk_triggersource not Person "
-            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :1861) or its "
-            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :1879) passes, one check per read, "
+            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :2054) or its "
+            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :2067) passes (an intake run: on its "
+            + "sprk_servicerequest only, never a document, SubjectOf), one check per read, "
             + "bounded, a fault refusing; that reader's status leaves out the free-text errorMessage. Anyone else, and an unknown id, get "
             + "the same 404 (PlaybookRunEndpoints.cs:252)."),
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/stream", "StreamRunStatus", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
             "Reads through GetRunStatusAsync (PlaybookRunEndpoints.cs:287), as GET .../runs/{runId}: the in-memory run when the caller started it, "
-            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) at Status scope (the starter, "
+            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1854) at Status scope (the starter, "
             + "or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, a subject reader of a no-starter run). A caller it "
             + "refuses, and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:290); a running run streams metrics only."),
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/detail", "GetRunDetail", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunDetailAsync" },
             "The in-memory run when the caller started it (PlaybookOrchestrationService.cs:683), else the durable row at Full scope (PlaybookOrchestrationService.cs:576), returned only "
-            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants the starter, or the sprk_onbehalfofuser "
+            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1854) grants the starter, or the sprk_onbehalfofuser "
             + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), or a SystemAdmin; a "
             + "document or record reader of a run no person started gets the status route, never the detail. A caller it refuses, "
             + "and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:477)."),
@@ -3522,9 +3523,10 @@ public partial class RouteAuthorizationGuardTests
             // seam is the store read that always applies it (both overloads; the three-argument one reads at Full scope).
             ["GetOwnedRunAsync"] = ("Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs",
                 "The run row's one read decision (FR-15): PlaybookRunRecordStore.GetOwnedRunAsync returns the app-only row only when "
-                + "DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants the request's principal: its starter, or the sprk_onbehalfofuser "
+                + "DecideReadAsync (PlaybookRunRecordStore.cs:1854) grants the request's principal: its starter, or the sprk_onbehalfofuser "
                 + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, or, at Status scope for a run no person "
-                + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService) "
+                + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService; an intake "
+                + "run: its service request only) "
                 + "passes; otherwise null, the unknown-run answer."),
         };
 

@@ -1052,14 +1052,17 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     private async Task<StoredCodedRun?> ReadStoredCodedRunAsync(
         HttpContext http, Guid runId, PlaybookRunReadScope scope, CancellationToken cancellationToken)
     {
-        var coded = http.RequestServices?.GetService<PlaybookRunRecordStore>() is { } store
-            ? await store.GetOwnedCodedRunAsync(runId, http.User, scope, cancellationToken).ConfigureAwait(false)
-            : null;
+        if (http.RequestServices?.GetService<PlaybookRunRecordStore>() is not { } store
+            || await store.GetOwnedCodedRunAsync(runId, http.User, scope, cancellationToken).ConfigureAwait(false) is not { } coded)
+        {
+            return null;
+        }
+
         // FR-14 (task 030): the staleness limit follows the run's trigger source (a caller's Binding run: Person, 60 minutes).
-        return coded?.AsTimedOutIfStale(_time.GetUtcNow(), StoredRunStaleness.LimitFor(coded.TriggerSource)) ?? coded;
+        return await store.AsReportedAsync(coded, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Task 032c: a stored coded Binding run as a view: one step (its coded Action), no playbook.</summary>
+    /// <summary>Task 032c: a stored coded run (a Binding run, an intake run) as a view: one step, no playbook.</summary>
     private static PlaybookRunView ViewOf(StoredCodedRun coded) =>
         new(
             coded.RunId,
