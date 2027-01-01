@@ -1579,6 +1579,20 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_familyid is field-secured and granted, but the platform says that an application user does not read it\. This run did not secure it and leaves it secured'
             $w.Secured['sprk_ipright.sprk_regardingipfamily'] | Should -BeFalse
         }
+        It 'the platform is asked about each of two other application users, not only the first (must fire)' {
+            $second = '00000000-0000-4000-8000-000000000029'
+            $w = Reset-World 'IpRightFamily' 'Before'; Add-Application $w @{ InReaderTeam = $true }
+            $w.People.Add(@{ Id = $second; Unit = 'unit-one'; Read = $true; App = $script:OtherAppId; InReaderTeam = $true }); $w.Masked = @{ $second = 'sprk_ipright.sprk_familyid' }
+            $r = Invoke-Apply 'IpRightFamily'
+            $r.Output | Should -Match 'OK\s+\(p12\) sprk_ipright\.sprk_familyid: each of the 2 other application user\(s\)'
+            $r.Error | Should -Match 'sprk_ipright\.sprk_familyid was secured and granted, but the platform says that an application user does not read it'
+            foreach ($p in $script:FamilyPairs) { $w.Secured[$p] | Should -BeFalse }
+            Assert-NoId $r
+        }
+        It '(p12) an application user on the second page of the users is asked about, too (must fire)' {
+            $w = Reset-World 'IpRightFamily' 'Before'; Add-Application $w; $w.Paged = '^systemusers\?.*isdisabled eq false'
+            foreach ($p in $script:FamilyPairs) { Assert-Refused (Invoke-Apply 'IpRightFamily') "FAIL\s+\(p12\) $([regex]::Escape($p)): it is not proved that every other application user with Read on sprk_ipright reads it once it is secured \(0 of 1\)" }
+        }
         It 'the filing type and the parent ask no other application user before the first write (must not fire)' {
             $w = Reset-World 'IpRightTypeAndParent' 'Before'; Add-Application $w
             $r = Invoke-Apply 'IpRightTypeAndParent'

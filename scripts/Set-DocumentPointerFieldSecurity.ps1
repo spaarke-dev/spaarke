@@ -434,7 +434,7 @@ $Targets = @{
     IpRightFamily = @{
         Pairs = @(Get-IpPair 'IpRightFamily'); What = 'the right''s family and its stamp of that family'; ReadersOf = 'sprk_ipright'
         ReadBeforeApply = $true; EveryApplicationReads = $true; CountOtherFamily = $true
-        Confirm = @{ Switch = 'BffWritesFamilyAsApp'; Build = 'that takes the family on a create, checks a later change as the person, reads and writes the family and its stamp as the application, and refuses both on every generic update and field mapping (e81be54b7c or later)' }
+        Confirm = @{ Switch = 'BffWritesFamilyAsApp'; Build = 'that takes the family on a create, checks a later change as the person, reads and writes the family and its stamp as the application, and refuses both on every generic update and field mapping (the build with PR #5170, or later)' }
     }
     IpRightLastChangedBy = @{
         Pairs = @(Get-IpPair 'IpRightLastChangedBy'); What = 'the person who last changed the right'; NeedsOntologyWriter = $true

@@ -39,8 +39,8 @@
                             IpRightBaseDates; on DEV it may follow later.
       IpRightFamily         the family of sprk_ipright and its stamp of that family. Needs -BffWritesFamilyAsApp: the build that takes the
                             family on a create, checks a later change as the person, reads and writes both as the application, and refuses
-                            both on every generic update and field mapping (build with e81be54b7c). -Apply and -Verify need
-                            -OntologyWriterApplicationId.
+                            both on every generic update and field mapping (the build with PR #5170, or later). -Apply and -Verify need
+                            -OntologyWriterApplicationId. Set after IpRightTypeAndParent.
       IpRightLastChangedBy  sprk_ipright.sprk_keychangebyid. Needs -BffWritesKeyChangePersonAsApp (build with ff27cade44) and
                             -OntologyWriterApplicationId.
 

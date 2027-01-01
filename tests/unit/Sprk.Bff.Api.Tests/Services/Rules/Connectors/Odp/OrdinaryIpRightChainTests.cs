@@ -208,7 +208,7 @@ public sealed class OrdinaryIpRightChainTests
     [MemberData(nameof(RowsAndParents))]
     public async Task For_the_same_rows_it_says_what_the_write_check_of_a_restricted_record_says(int? own, string? column, int? parentLevel)
     {
-        var right = Filed(Row(RightTable, 0)); // the write check does not ask whether a right names a family, so each right here does
+        var right = Filed(Row(RightTable, 0)); // each right here names its family
         SetLevel(right, own);
         if (column is not null)
         {
