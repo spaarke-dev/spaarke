@@ -107,7 +107,7 @@ internal static class PlaybookRunResultsReader
     internal static async Task<PlaybookRunResults?> ReadRecordSubjectAsync(
         HttpContext http,
         PlaybookRunView run,
-        Guid bindingId,
+        Guid? bindingId,
         string hostEntity,
         Guid recordId,
         IPlaybookRunAi runs,
@@ -115,8 +115,9 @@ internal static class PlaybookRunResultsReader
     {
         var pending = run.Phase == PlaybookRunPhase.Running;
         var consoleLink = runs.RunConsoleLink(http, null);
-        var binding = http.RequestServices?.GetService<IConsumerRoutingService>() is { } routing
-            ? await routing.GetBindingByIdAsync(bindingId, cancellationToken).ConfigureAwait(false)
+        // An intake run has no Binding (null): nothing was saved onto its record, so there is nothing to look up.
+        var binding = bindingId is { } id && http.RequestServices?.GetService<IConsumerRoutingService>() is { } routing
+            ? await routing.GetBindingByIdAsync(id, cancellationToken).ConfigureAwait(false)
             : null;
         if (binding is not { Disposition: BindingDisposition.WorkProduct })
         {

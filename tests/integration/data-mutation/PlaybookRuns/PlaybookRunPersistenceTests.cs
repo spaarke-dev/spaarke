@@ -730,6 +730,9 @@ public sealed class PlaybookRunPersistenceTests
 
         public List<string> QueriedEntities { get; } = new();
 
+        /// <summary>Answers a query in place of the rows (a fault, or a call that never completes); null, or a null answer, uses the rows.</summary>
+        public Func<QueryExpression, Task<EntityCollection>?>? OnQuery { get; set; }
+
         public void Seed(Entity row) => _rows[(row.LogicalName, row.Id)] = row;
 
         public Entity Row(string entity, Guid id) => _rows[(entity, id)];
@@ -789,6 +792,11 @@ public sealed class PlaybookRunPersistenceTests
             lock (_gate)
             {
                 QueriedEntities.Add(query.EntityName);
+                if (OnQuery?.Invoke(query) is { } scripted)
+                {
+                    return scripted;
+                }
+
                 if (FailReads)
                 {
                     throw new InvalidOperationException("Dataverse unavailable (test).");

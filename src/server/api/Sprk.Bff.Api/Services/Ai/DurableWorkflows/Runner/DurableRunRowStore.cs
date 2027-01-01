@@ -467,7 +467,12 @@ public class DurableRunRowStore<TState>
     /// version read, only while it is still held with <paramref name="code"/>, unclaimed and awaiting nothing. Anything else (a re-drive
     /// claimed it, a result was recorded, another hold) leaves the hold standing.
     /// </summary>
-    public virtual async Task<DurableRunFailHeldOutcome> FailHeldRunAsync(Guid runId, string code, CancellationToken ct)
+    /// <param name="runId">The run.</param>
+    /// <param name="code">The hold's code.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <param name="endedAt">The completed time to write, for a caller that also passes it on; now when null.</param>
+    public virtual async Task<DurableRunFailHeldOutcome> FailHeldRunAsync(
+        Guid runId, string code, CancellationToken ct, DateTimeOffset? endedAt = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         for (var attempt = 1; ; attempt++)
@@ -483,7 +488,7 @@ public class DurableRunRowStore<TState>
             var terminal = new Dictionary<string, object>
             {
                 [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Failed),
-                [RunCompleted] = _time.GetUtcNow().UtcDateTime,
+                [RunCompleted] = (endedAt ?? _time.GetUtcNow()).UtcDateTime,
                 [RunState] = _codec.Serialize(held.State, held.RunId),
             };
             try

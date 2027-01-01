@@ -30,7 +30,7 @@ public partial class RouteAuthorizationGuardTests
             + "a missing or garbled key reading as status; on a Person run that person is the starter; never cancel), admins (SystemAdmin), "
             + "and document, "
             + "matter, project, work assignment and invoice readers of "
-            + "no-starter runs (status only; consolidation task 031: "
+            + "no-starter runs, and service request readers of intake runs (status only; consolidation tasks 031 and 063g: "
             + "PlaybookRunRecordStore.DecideReadAsync, one access check as the caller). Any other caller's run and an unknown id are one "
             + "not-found. Bare [Authorize]."),
         // --- end task 030 ---
