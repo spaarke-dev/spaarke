@@ -886,7 +886,7 @@ jobs:
 
   # --------------------------------------------------------------------------
   # onboarding-script-tests: the Pester controls for the data onboarding scripts (spaarke-data-onboarding-r1): the batch
-  # schema, the batch field security, the landing schema, and the migration and approver roles. Each suite runs its script
+  # schema, the batch field security, the landing schema, and the migration and approver roles; and for the two scripts/dataverse/Drop-Sprk-Analysisaction scripts. Each suite runs its script
   # against a fake Dataverse (tests/scripts/fixtures) with az and Invoke-RestMethod replaced: no login, no secret, and no
   # network but the module install.
   # Pester 3.4.0, not the 5.7.1 of the other jobs: the suites use the 3.4 syntax (`Should Be`). Windows, because Pester 3.4
@@ -929,7 +929,7 @@ jobs:
             git fetch -q --depth=2 origin "$GITHUB_SHA" || base=''
           fi
           paths=(
-            'scripts/dataverse/*Onboarding*' scripts/onboarding
+            'scripts/dataverse/*Onboarding*' scripts/onboarding 'scripts/dataverse/Drop-Sprk-Analysisaction-*' tests/scripts/Drop-Sprk-Analysisaction.Tests.ps1
             scripts/ebilling/EbillingSchema.psm1 scripts/common/DataverseSolutionMembership.ps1
             'tests/scripts/*Onboarding*'
             projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md
@@ -953,7 +953,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 3.4.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 3.4.0
-          $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1 -PassThru
+          $r = Invoke-Pester -Script tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1, tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1, tests/scripts/Setup-OnboardingLandingSchema.Tests.ps1, tests/scripts/OnboardingMigrationRole.Tests.ps1, tests/scripts/OnboardingApproverRole.Tests.ps1, tests/scripts/Drop-Sprk-Analysisaction.Tests.ps1 -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
           # The step otherwise ends with the exit code of the suites' last child process, and some tests expect a child to exit 2.
           exit 0

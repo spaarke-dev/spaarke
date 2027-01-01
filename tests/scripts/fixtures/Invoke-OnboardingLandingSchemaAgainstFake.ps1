@@ -53,6 +53,7 @@ param(
     [Parameter(Mandatory)][string]$ScriptPath,
     [ValidateSet('Fresh', 'Complete', 'BatchAbsent', 'OptionTaken', 'LabelElsewhere', 'WrongBehavior', 'WrongLength', 'KeyFailedAfterCreate', 'KeyAlreadyFailed', 'KeyStuck', 'FullKeyTable', 'NameTaken', 'CreatedWithWrongBehavior', 'InvoiceLookupReadsBackWrong')][string]$Scenario = 'Fresh',
     [int]$Runs = 1,
+    [switch]$Apply,
     [switch]$DryRun,
     [int]$KeyWaitMinutes = 180,
     [string]$ScriptArgs = '',
@@ -400,12 +401,15 @@ $global:GrantRefused = $false
 $global:Events = [System.Collections.Generic.List[string]]::new()
 $extra = if ($ScriptArgs) { $ScriptArgs | ConvertFrom-Json -AsHashtable } else { @{} }
 if (-not $extra.ContainsKey('DataverseUrl')) { $extra.DataverseUrl = 'https://spaarkedev1.crm.dynamics.com' }
+# A mode switch is passed only when it was asked for, so a run without one is the script's own default.
+if ($Apply) { $extra.Apply = $true }
+if ($DryRun) { $extra.DryRun = $true }
 $after = 0
 for ($i = 1; $i -le $Runs; $i++) {
     "=== RUN $i ==="
     $global:Run = $i
     $before = $global:FakeWrites.Count
-    & $ScriptPath -DryRun:$DryRun -KeyWaitMinutes $KeyWaitMinutes @extra
+    & $ScriptPath -KeyWaitMinutes $KeyWaitMinutes @extra
     "RUNNER-EXIT-${i}: $LASTEXITCODE"
     "RUNNER-NONGET-${i}: $($global:FakeWrites.Count - $before)"
 }
