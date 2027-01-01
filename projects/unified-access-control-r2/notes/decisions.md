@@ -4341,3 +4341,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: IP DEF-79: own code for the "try again" answer agreed; IP's PR first, then rules row 181.
 - 2027-01-01: PR 5169 (rules) read in full: AGREE at e4059d979066713069b9cf40aaf2dcd4964c82c6 once its checks are green. Landed SHA due. The paging of the closes with a list is done with it.
 - 2027-01-01: 063g (consolidation-r1) is built; two questions answered (private notes). Full SHA to me before the merge.
+- 2027-01-01: PR 5169: AGREE moved to 4d2dda6bf3888e0b1c259453fdeaea9f41ba5df9 (test data only since e4059d9790), same terms.
