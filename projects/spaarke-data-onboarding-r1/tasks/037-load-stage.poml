@@ -104,6 +104,8 @@
     <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: first slice, a later pass without the policy. It only updates: a row that is not there is refused with its own code and nothing is sent. On the four tables that take the Don't Monitor stamp, a create needs a policy or an explicit statement of the caller that none applies; leaving it out is a refusal. Tests: a stamped row refused in pass one is not created by pass two; pass one again creates it with the stamp.</constraint>
     <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: a row listed as `dont-monitor-stored-state-differs` keeps its chunk open. Define who settles it and how, shape to uac-r2 before code; never by sending the row again without the policy. Same for 062.</constraint>
     <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: the ledger adapter stores and returns `DontMonitorStamped`. An entry without it is not read as 0 when the policy can stamp.</constraint>
+    <constraint source="uac-r2 2027-01-01">Scope: the codes of the trigger policy. At the start of each load run and of each resume, `TriggerPolicyCodeColumns.CheckColumnsAsync` and `CheckCodesAsync` run against the approved policy, before the first request is sent. A finding sends nothing and ends with a code of its own that a person sees. Once per run, not per request.</constraint>
+    <constraint source="uac-r2 2027-01-01">Scope: validation. A row that names an inactive reference row whose text differs from a code of the policy only in letter case is listed as a warning with a count.</constraint>
   </constraints>
 
   <knowledge>

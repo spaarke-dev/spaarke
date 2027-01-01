@@ -76,6 +76,7 @@
     <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: the Don't Monitor Decision Record of the batch. The person who releases is checked to hold the role that the entry states, or the entry gets a role that is true. It is written after the load is complete, from the last result of every table.</constraint>
     <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: rows listed as `dont-monitor-stored-state-differs` are settled as defined with uac-r2 (task 037) before release.</constraint>
     <constraint source="ontology-r1 2027-01-01 (task 044)">Scope: the Don't Monitor Decision Record of a batch (`onboarding.batch.dontmonitor`). Its key is batch plus policy hash, and other counts under that key are refused. Write it only when the counts can no longer change for that batch and policy, or give a second load a key of its own. Settle which, with a test; when the status rules already ensure the first, say so in `notes/044-writer-dont-monitor.md`.</constraint>
+    <constraint source="uac-r2 2027-01-01">Scope: a reference text that changed during the load. The batch cannot be released, and the rows whose Don't Monitor stamp would be decided otherwise now are listed by id.</constraint>
   </constraints>
 
   <knowledge>
