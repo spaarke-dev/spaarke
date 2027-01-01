@@ -18,9 +18,8 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// (2) <i>Extension</i> — this REUSES <see cref="ManagedIdentityCredentialFactory.Create"/>
 /// for the credential cascade (UAMI clientId pinning, AzureCliCredential local dev); only the
 /// cache layer is new.
-/// (3) <i>Cost-of-doing-nothing</i> — without a cache, every Prompt Shield scan would call
-/// <c>DefaultAzureCredential.GetTokenAsync</c> inside its time limit
-/// (<see cref="PromptShieldService.DefaultTimeoutMs"/>), which leaves less of it for the answer.
+/// (3) <i>Cost-of-doing-nothing</i> — the token is fetched inside the time limit of a Prompt Shield scan, so a fetch per
+/// scan would leave less of that limit for the answer.
 /// </para>
 /// <para>
 /// Refresh semantics: the cached token is reused until 5 minutes before expiry. Acquisition

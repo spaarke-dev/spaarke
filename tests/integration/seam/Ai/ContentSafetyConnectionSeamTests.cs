@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Telemetry;
@@ -44,29 +46,69 @@ public sealed class ContentSafetyConnectionSeamTests
 
         (await ScanAsync(provider)).FailedOpen.Should().BeFalse();
         await server.ClosedAsync();
-        var second = await ScanAsync(provider);
+        (await ScanAsync(provider)).FailedOpen.Should().BeFalse();
 
-        second.FailedOpen.Should().BeFalse();
-        second.LatencyMs.Should().BeLessThan(PromptShieldService.DefaultTimeoutMs);
         server.RequestsPerConnection.Should().Equal(1, 1);
     }
 
-    [Fact]
-    public async Task ARequestThatTheServerHasRead_IsNotSentAgain()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task ARequestThatTheServerHasRead_IsNotSentAgain_AndIsCountedUnderItsOwnCode(int answers, bool breaksOff)
     {
-        await using var server = new Server { Answers = 1 };
+        await using var server = new Server { Answers = answers, BreaksOff = breaksOff };
         using var provider = Provider(server);
+        using var listener = Outcomes(out var tenant, out var outcomes);
 
-        (await ScanAsync(provider)).FailedOpen.Should().BeFalse();
-        (await ScanAsync(provider)).FailedOpen.Should().BeTrue();
+        using (AiMeteringContext.Begin(tenant, null, "test"))
+        {
+            for (var i = 0; i < answers; i++)
+            {
+                (await ScanAsync(provider)).FailedOpen.Should().BeFalse();
+            }
 
-        server.RequestsPerConnection.Should().Equal(2);
+            (await ScanAsync(provider)).FailedOpen.Should().BeTrue();
+        }
+
+        server.RequestsPerConnection.Should().Equal(answers + 1);
+        outcomes.Should().Equal(Enumerable.Repeat("completed", answers).Append("failed_open_connection"));
     }
 
     private static async Task<PromptShieldResult> ScanAsync(IServiceProvider provider)
     {
         await using var scope = provider.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<IPromptShieldService>().ScanAsync(new PromptShieldRequest("hello"));
+        return await scope.ServiceProvider.GetRequiredService<IPromptShieldService>()
+            .ScanAsync(new PromptShieldRequest("hello")).WaitAsync(TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>The outcomes that are counted for a tenant of the test's own.</summary>
+    private static MeterListener Outcomes(out string tenant, out ConcurrentQueue<string?> outcomes)
+    {
+        var own = Guid.NewGuid().ToString();
+        var counted = new ConcurrentQueue<string?>();
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Name == "ai.safety.shield_evaluations")
+                {
+                    l.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            var all = tags.ToArray().ToDictionary(t => t.Key, t => t.Value as string);
+            if (all.GetValueOrDefault("tenant.id") == own)
+            {
+                counted.Enqueue(all["outcome"]);
+            }
+        });
+        listener.Start();
+        (tenant, outcomes) = (own, counted);
+        return listener;
     }
 
     private static ServiceProvider Provider(Server server)
@@ -80,12 +122,19 @@ public sealed class ContentSafetyConnectionSeamTests
         services.AddLogging();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton<AiTelemetry>();
+
+        // The clock stands still and the connect has no limit, so a slow machine cannot end a check.
+        services.AddSingleton<TimeProvider>(new FakeTimeProvider());
         services.AddAiSafetyModule(configuration, new TestingEnvironment());
 
         // The module's own handler, which here also trusts the server's certificate.
         services.AddHttpClient(PromptShieldService.HttpClientName).ConfigurePrimaryHttpMessageHandler((handler, _) =>
-            ((SocketsHttpHandler)handler).SslOptions.RemoteCertificateValidationCallback =
-                (_, certificate, _, _) => certificate?.GetCertHashString() == server.CertificateHash);
+        {
+            var sockets = (SocketsHttpHandler)handler;
+            sockets.ConnectTimeout = Timeout.InfiniteTimeSpan;
+            sockets.SslOptions.RemoteCertificateValidationCallback =
+                (_, certificate, _, _) => certificate?.GetCertHashString() == server.CertificateHash;
+        });
         return services.BuildServiceProvider();
     }
 
@@ -118,6 +167,9 @@ public sealed class ContentSafetyConnectionSeamTests
 
         /// <summary>The server reads every request, and closes the connection instead of answering once it has given this many answers.</summary>
         public int Answers { get; init; } = int.MaxValue;
+
+        /// <summary>The server resets the connection (TCP RST) instead of closing it in order.</summary>
+        public bool BreaksOff { get; init; }
 
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public string CertificateHash => _certificate.GetCertHashString();
@@ -175,6 +227,11 @@ public sealed class ContentSafetyConnectionSeamTests
                         requests[0]++;
                         if (Interlocked.Increment(ref _requests) > Answers)
                         {
+                            if (BreaksOff)
+                            {
+                                client.LingerState = new LingerOption(true, 0);
+                            }
+
                             return;
                         }
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -18,7 +19,9 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 ///   - Timeout               → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - Text not accepted     → log warning, return
 ///     <see cref="PromptShieldResult.FailOpenInputNotAccepted"/>
-///   - Network error         → log warning, return <see cref="PromptShieldResult.FailOpen"/>
+///   - Connection ended while the request was on its way → log warning, return <see cref="PromptShieldResult.FailOpen"/> —
+///     a distinct outcome (<c>failed_open_connection</c>); the request is not sent again
+///   - Other network error   → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - Auth failure (HTTP 401/403, or no token) → log ERROR, return
 ///     <see cref="PromptShieldResult.FailOpenAuthRefused"/> — a distinct outcome
 ///     (<c>failed_open_auth</c>), because it is not transient (task 230b)
@@ -43,8 +46,8 @@ public sealed class PromptShieldService : IPromptShieldService
     internal const string ApiVersion = "2024-09-01";
 
     /// <summary>
-    /// Configuration key for the time limit of a check that is one call, in milliseconds. A value below
-    /// <see cref="DefaultTimeoutMs"/> has no effect (<see cref="ReportIgnoredSetting"/>).
+    /// Configuration key for the time limit of a check that is one call, in milliseconds. Only a whole number from
+    /// <see cref="DefaultTimeoutMs"/> to <see cref="LongScanTimeout"/> is used (<see cref="ReportIgnoredSetting"/>).
     /// </summary>
     public const string TimeoutMsConfigKey = "AiSafety:PromptShield:TimeoutMs";
 
@@ -64,7 +67,7 @@ public sealed class PromptShieldService : IPromptShieldService
 
     internal const int MaxCallsAtOnce = 8;
 
-    /// <summary>Time limit of a check that is one call: <see cref="DefaultTimeoutMs"/>, or a longer configured one.</summary>
+    /// <summary>Time limit of a check that is one call (<see cref="SingleCheckLimit"/>).</summary>
     private readonly TimeSpan _callTimeout;
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
@@ -89,24 +92,34 @@ public sealed class PromptShieldService : IPromptShieldService
         _logger = logger;
 
         _time = timeProvider ?? TimeProvider.System;
-
-        var configured = configuration?.GetValue<int?>(TimeoutMsConfigKey) ?? DefaultTimeoutMs;
-        _callTimeout = TimeSpan.FromMilliseconds(Math.Max(configured, DefaultTimeoutMs));
+        _callTimeout = SingleCheckLimit(configuration);
     }
 
+    /// <summary>The time limit of a check that is one call: the configured one when it can be used, else <see cref="DefaultTimeoutMs"/>.</summary>
+    internal static TimeSpan SingleCheckLimit(IConfiguration? configuration) =>
+        TimeSpan.FromMilliseconds(UsableTimeoutMs(configuration?[TimeoutMsConfigKey]) ?? DefaultTimeoutMs);
+
     /// <summary>
-    /// One Warning when <see cref="TimeoutMsConfigKey"/> is set below <see cref="DefaultTimeoutMs"/> and so has no effect. Names the
-    /// key only, never its value. Called once by <c>StartupValidationService</c>.
+    /// One Warning when <see cref="TimeoutMsConfigKey"/> has a value that is not used. Names the key only, never its value.
+    /// Called once by <c>StartupValidationService</c>.
     /// </summary>
     internal static void ReportIgnoredSetting(IConfiguration configuration, ILogger logger)
     {
-        if (configuration.GetValue<int?>(TimeoutMsConfigKey) < DefaultTimeoutMs)
+        var value = configuration[TimeoutMsConfigKey];
+        if (!string.IsNullOrEmpty(value) && UsableTimeoutMs(value) is null)
         {
             logger.LogWarning(
-                "The setting {Key} is below the time limit of a single check and has no effect. Remove the setting from this environment.",
+                "The value of the setting {Key} cannot be used, so the built-in time limit of a single check applies. " +
+                "Correct the setting or remove it.",
                 TimeoutMsConfigKey);
         }
     }
+
+    private static int? UsableTimeoutMs(string? value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms)
+        && ms >= DefaultTimeoutMs && ms <= LongScanTimeout.TotalMilliseconds
+            ? ms
+            : null;
 
     /// <inheritdoc/>
     public async Task<PromptShieldResult> ScanAsync(PromptShieldRequest request, CancellationToken ct = default)
@@ -167,13 +180,20 @@ public sealed class PromptShieldService : IPromptShieldService
 
     /// <summary>
     /// At least one part has no answer. The scan is recorded once, under its gravest cause: refused identity, then the text itself,
-    /// then the time limit, then any other failure. The caller decides what happens: the chat uses a text that was not accepted in
-    /// full only as far as a scan of its own accepts it, and goes on after the other causes.
+    /// then the time limit, then a connection that ended, then any other failure. Under every cause, a scan that reached its time
+    /// limit is recorded with the limit and not with the time that it took. The caller decides what happens: the chat uses a text
+    /// that was not accepted in full only as far as a scan of its own accepts it, and goes on after the other causes.
     /// </summary>
     private PromptShieldResult NotCheckedInFull(
         CallAnswer[] answers, int parts, TimeSpan limit, int docCount, long chars, double latencyMs)
     {
         var answered = answers.Count(a => a.State == CallState.Answered);
+
+        // At the limit the time says nothing about the service's answers.
+        var overLimit = answers.Any(a => a.State == CallState.TimedOut);
+        var time = overLimit
+            ? FormattableString.Invariant($"limitMs={limit.TotalMilliseconds:F0}")
+            : FormattableString.Invariant($"latencyMs={latencyMs:F1}");
 
         if (answers.FirstOrDefault(a => a.State == CallState.AuthRefused) is { } auth)
         {
@@ -181,8 +201,8 @@ public sealed class PromptShieldService : IPromptShieldService
             _logger.LogError(auth.Exception,
                 "PromptShield AUTH FAILURE: Content Safety refused the BFF identity or gave no token (HTTP {StatusCode}). Failing open — " +
                 "every request proceeds to the LLM unshielded until the credential is fixed and the identity holds " +
-                "Cognitive Services User on the Content Safety account. docCount={DocCount}",
-                auth.StatusCode, docCount);
+                "Cognitive Services User on the Content Safety account. docCount={DocCount}, {Time}",
+                auth.StatusCode, docCount, time);
             return Record("auth", AiTelemetry.ShieldOutcomeFailedOpenAuth, PromptShieldResult.FailOpenAuthRefused(latencyMs));
         }
 
@@ -191,14 +211,13 @@ public sealed class PromptShieldService : IPromptShieldService
         {
             _logger.LogWarning(
                 "PromptShield scan not complete: the text was not accepted in full (HTTP {StatusCode}, code={ErrorCode}). " +
-                "The caller decides what is used. parts={Parts}, answered={Answered}, maxParts={MaxParts}, chars={Chars}, docCount={DocCount}, latencyMs={LatencyMs:F1}",
-                refused?.StatusCode, refused?.ErrorCode ?? "-", parts, answered, MaxCalls, chars, docCount, latencyMs);
+                "The caller decides what is used. parts={Parts}, answered={Answered}, maxParts={MaxParts}, chars={Chars}, docCount={DocCount}, {Time}",
+                refused?.StatusCode, refused?.ErrorCode ?? "-", parts, answered, MaxCalls, chars, docCount, time);
             return Record("input", AiTelemetry.ShieldOutcomeFailedOpenInput, PromptShieldResult.FailOpenInputNotAccepted(latencyMs));
         }
 
-        if (answers.Any(a => a.State == CallState.TimedOut))
+        if (overLimit)
         {
-            // The time says nothing about the service's answer, so only the limit is recorded.
             _logger.LogWarning(
                 "PromptShield scan over the limit: no answer in full within limitMs={LimitMs:F0}. Failing open — request will proceed to LLM. " +
                 "parts={Parts}, answered={Answered}, chars={Chars}, docCount={DocCount}",
@@ -206,6 +225,16 @@ public sealed class PromptShieldService : IPromptShieldService
             _telemetry.RecordOverLimit(limit);
             _aiTelemetry.RecordShieldEvaluation(AiTelemetry.ShieldOutcomeFailedOpenTimeout);
             return PromptShieldResult.FailOpen(latencyMs);
+        }
+
+        if (answers.FirstOrDefault(a => a.State == CallState.ConnectionEnded) is { } ended)
+        {
+            _logger.LogWarning(ended.Exception,
+                "PromptShield scan without an answer in full: the connection ended while a request was on its way. " +
+                "Failing open — request will proceed to LLM. " +
+                "parts={Parts}, answered={Answered}, chars={Chars}, docCount={DocCount}, {Time}",
+                parts, answered, chars, docCount, time);
+            return Record("connection", AiTelemetry.ShieldOutcomeFailedOpenConnection, PromptShieldResult.FailOpen(latencyMs));
         }
 
         var failed = answers.First(a => a.State == CallState.Failed);
@@ -217,7 +246,15 @@ public sealed class PromptShieldService : IPromptShieldService
 
         PromptShieldResult Record(string cause, string outcome, PromptShieldResult result)
         {
-            _telemetry.RecordFailOpen(cause, latencyMs);
+            if (overLimit)
+            {
+                _telemetry.RecordOverLimit(limit);
+            }
+            else
+            {
+                _telemetry.RecordFailOpen(cause, latencyMs);
+            }
+
             _aiTelemetry.RecordShieldEvaluation(outcome);
             return result;
         }
@@ -227,7 +264,7 @@ public sealed class PromptShieldService : IPromptShieldService
     // Private: API calls
     // =========================================================================
 
-    private enum CallState { TimedOut, Answered, InputRefused, AuthRefused, Failed }
+    private enum CallState { TimedOut, Answered, InputRefused, AuthRefused, ConnectionEnded, Failed }
 
     private sealed record CallAnswer(CallState State)
     {
@@ -268,6 +305,12 @@ public sealed class PromptShieldService : IPromptShieldService
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
             // The answers say which calls were made; the caller decides between a hit, the time limit and its own cancellation.
+        }
+
+        // A connect may take as long as a single check (AiSafetyModule), so a single check that ends there is at its own limit.
+        if (answers is [{ Exception: OperationCanceledException { InnerException: TimeoutException } }])
+        {
+            answers[0] = CallAnswer.TimedOut;
         }
 
         return answers;
@@ -321,9 +364,17 @@ public sealed class PromptShieldService : IPromptShieldService
         }
         catch (Exception ex)
         {
-            return new CallAnswer(CallState.Failed) { Exception = ex };
+            return new CallAnswer(IsEndOfConnection(ex) ? CallState.ConnectionEnded : CallState.Failed) { Exception = ex };
         }
     }
+
+    /// <summary>
+    /// The connection was there and ended before the whole answer had arrived: closed in order (<c>ResponseEnded</c>) or broken off
+    /// (a plain <see cref="IOException"/>). A connection that was never made has an error of its own.
+    /// </summary>
+    private static bool IsEndOfConnection(Exception exception) => exception
+        is HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded }
+        or HttpRequestException { HttpRequestError: HttpRequestError.Unknown, InnerException: IOException and not HttpIOException };
 
     /// <summary>An answer counts only when it has a verdict for everything that the call sent.</summary>
     private static CallAnswer ReadAnswer(string json, PromptShieldCallPlan.Call call)

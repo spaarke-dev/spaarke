@@ -47,11 +47,19 @@ public class StartupValidationRetiredSettingTests
     }
 
     [Theory]
+    [InlineData("abc", true)]
+    [InlineData(" ", true)]
+    [InlineData("1e3", true)]
+    [InlineData("99999999999", true)]
+    [InlineData("10001", true)]
     [InlineData("1999", true)]
     [InlineData("0", true)]
+    [InlineData("-1", true)]
     [InlineData("2000", false)]
+    [InlineData("10000", false)]
+    [InlineData("", false)]
     [InlineData(null, false)]
-    public async Task Startup_ReportsAPromptCheckTimeLimitWithoutEffect_Once_ByNameOnly(string? configuredMs, bool reported)
+    public async Task Startup_ReportsAPromptCheckTimeLimitThatIsNotUsed_Once_ByNameOnly(string? configuredMs, bool reported)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = configuredMs })
@@ -64,7 +72,7 @@ public class StartupValidationRetiredSettingTests
         await sut.StartAsync(CancellationToken.None);
 
         logger.Messages.Where(m => m.Level == LogLevel.Warning).Select(m => m.Text).Should().Equal(reported
-            ? ["The setting AiSafety:PromptShield:TimeoutMs is below the time limit of a single check and has no effect. Remove the setting from this environment."]
+            ? ["The value of the setting AiSafety:PromptShield:TimeoutMs cannot be used, so the built-in time limit of a single check applies. Correct the setting or remove it."]
             : Array.Empty<string>());
     }
 

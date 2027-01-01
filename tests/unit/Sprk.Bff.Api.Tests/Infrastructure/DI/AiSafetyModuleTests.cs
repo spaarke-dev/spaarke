@@ -122,17 +122,35 @@ public class AiSafetyModuleTests
         using var provider = Provider();
 
         var lifetime = provider.GetRequiredService<IOptionsMonitor<HttpClientFactoryOptions>>().Get(PromptShieldService.HttpClientName).HandlerLifetime;
+        var sockets = Sockets(provider);
+
+        lifetime.Should().Be(Timeout.InfiniteTimeSpan);
+        sockets.PooledConnectionIdleTimeout.Should().Be(TimeSpan.FromSeconds(100));
+        sockets.PooledConnectionLifetime.Should().Be(TimeSpan.FromMinutes(5), "a handler that stays follows a change of address only on a new connection");
+        sockets.UseCookies.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null, 2_000)]
+    [InlineData("3000", 3_000)]
+    [InlineData("500", 2_000)]
+    [InlineData("abc", 2_000)]
+    public void AConnectOfTheNamedClient_HasTheLimitOfASingleCheck(string? promptCheckMs, int limitMs)
+    {
+        using var provider = Provider(promptCheckMs);
+
+        Sockets(provider).ConnectTimeout.Should().Be(TimeSpan.FromMilliseconds(limitMs));
+    }
+
+    private static SocketsHttpHandler Sockets(IServiceProvider provider)
+    {
         var handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(PromptShieldService.HttpClientName);
         while (handler is DelegatingHandler outer)
         {
             handler = outer.InnerHandler!;
         }
 
-        lifetime.Should().Be(Timeout.InfiniteTimeSpan);
-        var sockets = handler.Should().BeOfType<SocketsHttpHandler>().Which;
-        sockets.PooledConnectionIdleTimeout.Should().Be(TimeSpan.FromSeconds(100));
-        sockets.PooledConnectionLifetime.Should().Be(TimeSpan.FromMinutes(5), "a handler that stays follows a change of address only on a new connection");
-        sockets.UseCookies.Should().BeFalse();
+        return handler.Should().BeOfType<SocketsHttpHandler>().Which;
     }
 
     private static ServiceProvider Provider(string? promptCheckMs = null)

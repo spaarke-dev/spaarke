@@ -94,11 +94,13 @@ public static class AiSafetyModule
         })
         // One handler for the life of the process, so that its idle connections are kept; the connections themselves are
         // renewed, so that a change of the service's address is followed. Cookies would otherwise stay as long as the handler.
-        // A connection that the service has closed while idle is not used again: SocketsHttpHandler opens a new one.
+        // A connection is not used again once its close has arrived: SocketsHttpHandler opens a new one. A connect has the
+        // limit of a single check, so that one without an answer does not hold up the checks after it.
         .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
         {
             PooledConnectionIdleTimeout = ContentSafetyIdleConnectionTimeout,
             PooledConnectionLifetime = ContentSafetyConnectionLifetime,
+            ConnectTimeout = PromptShieldService.SingleCheckLimit(configuration),
             UseCookies = false,
         })
         .SetHandlerLifetime(Timeout.InfiniteTimeSpan)

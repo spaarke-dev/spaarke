@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Telemetry;
 ///
 /// Labels on latency histogram:
 ///   - <c>outcome</c>: <c>blocked</c> | <c>safe</c> | <c>fail_open</c>
-///   - <c>fail_open_cause</c>: <c>error</c> | <c>auth</c> (task 230b) | <c>input</c> | <c>-</c> (when not fail-open).
+///   - <c>fail_open_cause</c>: <c>error</c> | <c>connection</c> | <c>auth</c> (task 230b) | <c>input</c> | <c>-</c> (when not fail-open).
 ///     A fail-open scan records ONE sample, outcome <c>fail_open</c> — never also <c>safe</c>. A scan over its limit records none.
 ///
 /// Labels on over-limit counter:
@@ -96,7 +96,7 @@ public sealed class PromptShieldTelemetry : IDisposable
     /// <summary>
     /// Records a fail-open outcome (service unavailable — request allowed through with warning).
     /// </summary>
-    /// <param name="cause"><c>error</c>, <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text was not accepted)</param>
+    /// <param name="cause"><c>error</c>, <c>connection</c> (it ended while the request was on its way), <c>auth</c> (Content Safety refused the identity — task 230b), or <c>input</c> (the text was not accepted)</param>
     /// <param name="latencyMs">Elapsed time before the failure was detected.</param>
     public void RecordFailOpen(string cause, double latencyMs)
     {
@@ -105,7 +105,11 @@ public sealed class PromptShieldTelemetry : IDisposable
             new KeyValuePair<string, object?>("fail_open_cause", cause));
     }
 
-    /// <summary>Records a scan that had no answer in full at its time limit: the limit, not the time as if it were an answer's.</summary>
+    /// <summary>
+    /// Records a scan that had no answer in full at its time limit: the limit, not the time as if it were an answer's. The counter
+    /// says only that the limit was reached. Such a scan can have a graver cause, so the counter can overlap with the outcomes
+    /// <c>failed_open_input</c> and <c>failed_open_auth</c> of <c>ai.safety.shield_evaluations</c>.
+    /// </summary>
     public void RecordOverLimit(TimeSpan limit) =>
         _overLimitTotal.Add(1, new KeyValuePair<string, object?>("limit_ms", (long)limit.TotalMilliseconds));
 
