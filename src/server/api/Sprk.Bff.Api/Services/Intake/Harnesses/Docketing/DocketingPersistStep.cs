@@ -1,6 +1,7 @@
 using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
+using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 
 namespace Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
 
@@ -10,15 +11,13 @@ namespace Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
 /// </summary>
 /// <remarks>
 /// <para><b>Repeatable.</b> Every question is asked before the first candidate is submitted, and the source of a candidate is the document. A call
-/// after a crash or a fault changes nothing that is filed and gives the same answer.</para>
+/// after a crash or a fault changes nothing that is filed. It gives the same answer, unless a person decided in between on a candidate that
+/// another source had filed: then that item is reported as already decided too.</para>
 /// <para><b>Faults.</b> Whatever cannot be told or stored throws: the run tries again and is then held.</para>
 /// <para>Logs and exceptions carry ids, codes and counts only (ADR-015).</para>
 /// </remarks>
 internal sealed class DocketingPersistStep
 {
-    /// <summary>The kind of a filed candidate's id, followed by its number.</summary>
-    internal const string CandidateKind = "docket-candidate-";
-
     private readonly IntakeEngineStaging _staging;
     private readonly DocketingAccess _access;
     private readonly CandidateIntake _candidates;
@@ -32,9 +31,6 @@ internal sealed class DocketingPersistStep
         _candidates = candidates ?? throw new ArgumentNullException(nameof(candidates));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
-
-    /// <summary>Where a candidate read from the document says it comes from.</summary>
-    internal static string SourceOf(Guid documentId) => $"document:{documentId:D}";
 
     public async Task<IntakeHarnessPersistResult> RunAsync(
         IntakeHarnessRequest request, IReadOnlyDictionary<string, IntakeHarnessResultReference> completedSteps, CancellationToken ct)
@@ -79,7 +75,7 @@ internal sealed class DocketingPersistStep
             ApprovalRequired = false,
             NothingToReturn = unplaced.Count == 0,
             UnplacedItems = unplaced,
-            ResultIdsByKind = filed.Select((id, i) => (Kind: $"{CandidateKind}{i + 1}", Id: id)).ToDictionary(f => f.Kind, f => f.Id, StringComparer.OrdinalIgnoreCase),
+            ResultIdsByKind = filed.Select((id, i) => (Kind: $"{IntakeTriageEvidence.CandidateKindPrefix}{i + 1}", Id: id)).ToDictionary(f => f.Kind, f => f.Id, StringComparer.OrdinalIgnoreCase),
         };
     }
 
@@ -117,7 +113,7 @@ internal sealed class DocketingPersistStep
         IReadOnlyList<string> failed = officeDate > filedOn.AddDays(1) ? [OfficeNoticeProcessor.DateAfterReceiptCheck] : [];
         return new CandidateSignal
         {
-            Source = new CandidateSource(CandidateChannel.Request, SourceOf(found.DocumentId), filedOn),
+            Source = new CandidateSource(CandidateChannel.Request, CandidateSourcePart.Document(found.DocumentId).ToRef(), filedOn),
             RightId = right,
             RightMatch = RightMatch.Weak,
             Resolution = new CandidateResolution(code, method),

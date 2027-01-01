@@ -123,7 +123,11 @@ internal sealed class DocketingWorld
             new Mock<ITextExtractor>().Object,
             NullLogger<IntakeContentTextReader>.Instance);
         _content.Setup(c => c.ReadTextAsync(DocumentId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => ReadFault is null ? Text : throw ReadFault);
+            .ReturnsAsync(() =>
+            {
+                Reads.Add("text");
+                return ReadFault is null ? Text : throw ReadFault;
+            });
 
         _matcher = new IpRightNumberMatcher(entities, NullLogger<IpRightNumberMatcher>.Instance);
         _staging = new IntakeEngineStaging(Blobs, Container, NullLogger<IntakeEngineStaging>.Instance);
@@ -167,6 +171,9 @@ internal sealed class DocketingWorld
     public int TimeOuts { get; set; }
 
     public List<QueryExpression> Queries { get; } = [];
+
+    /// <summary>The rows and texts that were read, by table or "text".</summary>
+    public List<string> Reads { get; } = [];
 
     public InMemoryBlobGateway Blobs { get; } = new();
 
@@ -321,6 +328,7 @@ internal sealed class DocketingWorld
 
     private Entity Row(string table, Guid id)
     {
+        Reads.Add(table);
         Fault(table);
         var row = new Entity(table, id);
         switch (table)

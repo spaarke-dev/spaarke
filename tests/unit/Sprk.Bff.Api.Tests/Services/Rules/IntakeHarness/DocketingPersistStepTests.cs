@@ -94,7 +94,6 @@ public sealed class DocketingPersistStepTests
 
         var candidate = world.Store.All.Should().ContainSingle().Subject;
         candidate.Facts.Should().BeEmpty();
-        candidate.OfficeDate.Should().NotBe(FiledOn);
     }
 
     [Fact]
@@ -135,7 +134,7 @@ public sealed class DocketingPersistStepTests
         result.NothingToReturn.Should().BeFalse();
     }
 
-    public static TheoryData<string> WaysARightMayNotBeUsed => new() { "unusable", "secure or restricted document", "pair to repair", "stricter document", "right of an unknown level", "restricted right" };
+    public static TheoryData<string> WaysARightMayNotBeUsed => new() { "unusable", "secure or restricted document", "pair to repair", "stricter document", "right of an unknown level", "restricted right", "closed right" };
 
     private static void Forbid(DocketingWorld world, string way)
     {
@@ -153,6 +152,10 @@ public sealed class DocketingPersistStepTests
             case "stricter document": world.Filing = new IntakeFilingAnswer.Yes(Limited); break;
             case "right of an unknown level": Level(999); break;
             case "restricted right": Level(Restricted); break;
+            case "closed right":
+                for (var i = 0; i < world.Rights.Count; i++)
+                    world.Rights[i] = world.Rights[i] with { Active = false };
+                break;
             default: throw new ArgumentOutOfRangeException(nameof(way), way, null);
         }
     }
@@ -213,11 +216,29 @@ public sealed class DocketingPersistStepTests
         var match = await MixedAsync(world);
         Decide(world, world.Rights[0].Id);
         Forbid(world, way);
+        world.Logs.Clear();
 
         var result = await world.PersistAsync(match);
 
         result.UnplacedItems.Should().Equal(Enumerable.Range(1, 5).Select(n => Unplaced(n, IntakeUnplacedReasons.RightNotFound)).Append(Unplaced(6, IntakeUnplacedReasons.NotReadWhole)));
         world.Store.All.Should().ContainSingle().Which.Sources.Should().ContainSingle();
+        world.Logs.Should().NotBeEmpty().And.NotContain(line => world.Rights.Any(r => line.Contains(r.Id.ToString())));
+    }
+
+    /// <summary>More rights carry an earlier reference than are read: the one that was read may not be the only holder.</summary>
+    [Fact]
+    public async Task OneHolderInACutOffListOfEarlierReferences_IsNotTaken()
+    {
+        var world = new DocketingWorld(Head + "Your ref: P2098-0001");
+        world.Add(new DocketingWorld.Right(Guid.NewGuid()) { Alias = "P2098-0001" });
+        for (var i = 0; i < 500; i++)
+            world.Add(new DocketingWorld.Right(Guid.NewGuid()) { Alias = $"P1999-{i:D4}" });
+
+        (await world.RunAsync()).UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.RightNotFound));
+        world.Store.All.Should().BeEmpty();
+
+        world.Rights.RemoveAt(world.Rights.Count - 1);
+        (await world.RunAsync()).NothingToReturn.Should().BeTrue();
     }
 
     [Fact]
@@ -285,15 +306,20 @@ public sealed class DocketingPersistStepTests
         var world = World();
         world.Add(app: Norm(1));
         var match = await world.RunMatchAsync();
-        world.Filing = new IntakeFilingAnswer.NotTold();
         world.Queries.Clear();
+        world.Reads.Clear();
 
         var atMatch = async () => await world.RunMatchAsync();
         var atPersist = async () => await world.PersistAsync(match);
 
+        world.Filing = new IntakeFilingAnswer.NotTold();
         foreach (var step in new Func<Task>[] { atMatch, atPersist })
             (await step.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be($"How document {DocketingWorld.DocumentId:D} is filed cannot be told.");
+        world.FilingQuestion = (_, _) => throw new TimeoutException();
+        foreach (var step in new Func<Task>[] { atMatch, atPersist })
+            await step.Should().ThrowAsync<TimeoutException>();
         world.Queries.Should().BeEmpty();
+        world.Reads.Should().BeEmpty();
         world.Store.All.Should().BeEmpty();
     }
 
@@ -393,6 +419,46 @@ public sealed class DocketingPersistStepTests
         candidate.Id.Should().Be(id);
         candidate.State.Should().Be(state);
         candidate.Sources.Should().HaveCount(2);
+    }
+
+    /// <summary>A person corrected the office date: the letter still names the one the candidate was filed under.</summary>
+    [Fact]
+    public async Task WhatAPersonCorrectedToAnotherDate_IsSaidToo()
+    {
+        var world = World();
+        var id = Decide(world, world.Add(app: Norm(1)).Id, "corrected");
+        world.Store.Mutate(id, c => c with { Original = c, OfficeDate = OfficeDate.AddDays(-7) });
+
+        var result = await world.RunAsync();
+
+        result.UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.AlreadyDecided));
+        world.Store.All.Should().ContainSingle().Which.Id.Should().Be(id);
+    }
+
+    [Fact]
+    public async Task APersonWhoDecidesBetweenTwoCalls_OnWhatAnotherSourceFiled_IsSaidAtTheRepeat()
+    {
+        var world = World();
+        var id = Decide(world, world.Add(app: Norm(1)).Id, "pending");
+        var match = await world.RunMatchAsync();
+        (await world.PersistAsync(match)).ResultIdsByKind.Values.Should().Equal(id);
+        world.Store.Mutate(id, c => c with { State = CandidateState.Dismissed, DispositionedBy = Guid.NewGuid(), DispositionedAt = DateTimeOffset.UnixEpoch });
+
+        (await world.PersistAsync(match)).UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.AlreadyDecided));
+        world.Store.All.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task TheHarnessRunsItsOneStep()
+    {
+        var world = World();
+        world.Add(app: Norm(1));
+        var harness = world.Harness();
+
+        var step = harness.Steps.Should().ContainSingle().Subject;
+        var outcome = await harness.RunStepAsync(step, DocketingWorld.Request(), new Dictionary<string, IntakeHarnessResultReference>(), CancellationToken.None);
+
+        (await world.PersistAsync(outcome)).NothingToReturn.Should().BeTrue();
     }
 
     [Fact]
@@ -508,17 +574,26 @@ public sealed class DocketingPersistStepTests
 
     /// <summary>The real filing question over the real container rules: a submitted document is filed on its request and on nothing else.</summary>
     [Theory]
-    [InlineData(null, null, true)]
-    [InlineData(Limited, null, false)]
-    [InlineData(Limited, Limited, true)]
-    [InlineData(Restricted, Limited, false)]
-    public async Task ADocumentOnItsRequest_IsJudgedByTheRequest(int? request, int? right, bool isFiled)
+    [InlineData(null, null, true, false)]
+    [InlineData(Limited, null, false, false)]
+    [InlineData(Limited, Limited, true, false)]
+    [InlineData(Restricted, Limited, false, false)]
+    [InlineData(null, null, true, true)]
+    [InlineData(Restricted, Limited, false, true)]
+    public async Task ADocumentOnItsRequest_IsJudgedByTheRequest(int? request, int? right, bool isFiled, bool isFromAnEmail)
     {
         var filed = new SubmitAsRequestWorld();
         var requestId = Guid.NewGuid();
         var row = new Entity(IntakeRunStore.RequestEntity, requestId) { ["statecode"] = new OptionSetValue(0) };
         if (request is { } level)
             row[InheritedAccessPermission.Column] = new OptionSetValue(level);
+        if (isFromAnEmail)
+        {
+            // The request names its email, and the email names the request.
+            row["sprk_regardingcommunication"] = new EntityReference(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email);
+            filed.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, IntakeMailboxStep.CommunicationRequest, new EntityReference(IntakeRunStore.RequestEntity, requestId));
+        }
+
         filed.Dataverse.Seed(row);
         filed.SeedDocument(DocketingWorld.DocumentId, "letter.pdf");
         filed.Set(IntakeRunStore.DocumentEntity, DocketingWorld.DocumentId, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, requestId));

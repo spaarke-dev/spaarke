@@ -55,8 +55,20 @@ public sealed class DocketingMatchStepTests
         var right = Guid.NewGuid();
         var date = new DateOnly(2026, 12, 1);
 
-        (await world.StoreAndReadAsync(new DocketingItem { Number = 1, ActionTypeCode = Ctnf })).Should().BeNull();
-        (await world.StoreAndReadAsync(new DocketingItem { Number = 1, OfficeDate = date })).Should().BeNull();
+        var notFound = new DocketingItem { Number = 1, Reason = DocketingReasons.RightNotFound };
+        var ambiguous = new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous };
+        foreach (var broken in new[]
+        {
+            notFound with { Reason = null },
+            notFound with { ActionTypeCode = Ctnf },
+            notFound with { OfficeDate = date },
+            notFound with { AmongRightIds = [right, Guid.NewGuid()] },
+            ambiguous,
+            ambiguous with { AmongRightIds = [right] },
+            new DocketingItem { Number = 1, RightId = right, AmongRightIds = [right, Guid.NewGuid()] },
+        })
+            (await world.StoreAndReadAsync(broken)).Should().BeNull();
+        (await world.StoreAndReadAsync(ambiguous with { AmongRightIds = [right, Guid.NewGuid()] })).Should().NotBeNull();
         (await world.StoreAndReadAsync(new DocketingItem { Number = 1, RightId = right }, null!)).Should().BeNull();
         (await world.StoreAndReadAsync(
             new DocketingItem { Number = 1, RightId = right, ActionTypeCode = Ctnf, OfficeDate = date },

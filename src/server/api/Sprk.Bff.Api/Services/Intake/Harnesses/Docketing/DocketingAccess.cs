@@ -54,7 +54,8 @@ internal sealed class DocketingAccess
         }
     }
 
-    /// <summary>The right's own stored level counts, not one it takes from a record above it: that is the level its readers have.</summary>
+    /// <summary>The right's own stored level counts, not one it takes from a record above it: that is the level its readers have. A right that was
+    /// deactivated after the match step is not found either.</summary>
     private async Task<IReadOnlySet<Guid>> UsableAsync(int documentLevel, IReadOnlyCollection<Guid> rightIds, CancellationToken ct)
     {
         if (rightIds.Count == 0)
@@ -71,6 +72,7 @@ internal sealed class DocketingAccess
 
         var query = new QueryExpression(RightTable) { ColumnSet = new ColumnSet(InheritedAccessPermission.Column), TopCount = asked.Count };
         query.Criteria.AddCondition(RightTable + "id", ConditionOperator.In, [.. asked.Cast<object>()]);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
         return rows.Where(row => IsAsStrict(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value, documentLevel))
             .Select(row => row.Id).Where(asked.Contains).ToHashSet();
