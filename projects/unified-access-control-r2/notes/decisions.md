@@ -4315,3 +4315,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1 task 063g, run record of an intake run: shape agreed with conditions (private notes). Full SHA with two passes to come.
 - 2027-01-01: task 063g: revised shape agreed. Task 511 registration: test list settled (private notes).
 - 2027-01-01: PR 5161 landed c24c126505, tree equal to the agreed head 54465b8031. Not registered.
+- 2027-01-01: PR 5157 landed ef02b79bfc, tree equal to the agreed head d51c67e050.
