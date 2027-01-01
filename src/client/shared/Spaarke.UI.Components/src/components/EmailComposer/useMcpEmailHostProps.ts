@@ -8,7 +8,8 @@
  *  - `caller` and `pickDocument` are read through refs, so a new transport object or an inline picker never rebuilds
  *    the key, and a late-arriving matter `name` rebuilds only the "Related to" label;
  *  - a Send that returned a `communicationId` spends the key: the next Send gets a new one. A failed Send keeps it,
- *    so pressing Send again after a timeout is the same request, not a second email.
+ *    so pressing Send again after a timeout is the same request, not a second email. The one exception is a refusal that gave back
+ *    another body (`keyAfterFailure`).
  *
  * Left out on purpose (v1): `onSearchRecipients`, `onLookupRecipients`, `onAddRelationship`, template, AI draft and
  * local-upload handlers. The engine hides each control whose handler is undefined.
@@ -16,12 +17,14 @@
 import * as React from 'react';
 import {
   createMcpEmailComposeHandlers,
+  keyAfterFailure,
   newIdempotencyKey,
   type McpDocumentListOutcome,
   type McpEmailComposeHandlers,
   type McpEmailRegardingMatter,
   type McpEmailSentOutcome,
   type McpMatterDocument,
+  type McpSendKey,
 } from './createMcpEmailComposeHandlers';
 import type { McpToolCaller } from './mcpToolCaller';
 
@@ -43,9 +46,8 @@ export interface UseMcpEmailHostPropsOptions {
   onSendOutcome?: (outcome: McpEmailSentOutcome) => void;
 }
 
-interface SessionKey {
+interface SessionKey extends McpSendKey {
   regardingId: string;
-  key: string;
 }
 
 export function useMcpEmailHostProps({
@@ -70,7 +72,7 @@ export function useMcpEmailHostProps({
 
   const sessionRef = React.useRef<SessionKey | null>(null);
   if (!sessionRef.current || sessionRef.current.regardingId !== regarding.id) {
-    sessionRef.current = { regardingId: regarding.id, key: newIdempotencyKey() };
+    sessionRef.current = { regardingId: regarding.id, key: newIdempotencyKey(), mayBeSent: false };
   }
 
   return React.useMemo(() => {
@@ -84,8 +86,13 @@ export function useMcpEmailHostProps({
         outcomeRef.current?.(outcome);
         // Only the session this handler set belongs to: a Send resolving after the matter changed must not rotate the new one.
         if (sessionRef.current?.regardingId === regardingId) {
-          sessionRef.current = { regardingId, key: newIdempotencyKey() };
+          sessionRef.current = { regardingId, key: newIdempotencyKey(), mayBeSent: false };
         }
+      },
+      onSendFailure: err => {
+        const session = sessionRef.current;
+        if (session?.regardingId === regardingId)
+          sessionRef.current = { regardingId, ...keyAfterFailure(session, err) };
       },
     });
   }, [stableCaller, regarding.id, regarding.name, hasPicker]);

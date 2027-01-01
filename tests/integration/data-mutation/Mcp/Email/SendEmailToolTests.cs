@@ -33,7 +33,7 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Mcp.Email;
 
-public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthorizationHost>
+public sealed partial class SendEmailToolTests : IClassFixture<CommunicationRecordAuthorizationHost>
 {
     private static readonly Guid Matter = Guid.Parse("04004004-0400-4400-8400-0000000000e1");
     private static readonly Guid MatterDocument = Guid.Parse("04004004-0400-4400-8400-0000000000e2");

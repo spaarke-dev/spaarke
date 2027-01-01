@@ -24,6 +24,10 @@
  *    a tool failure into a `SendCommunicationError` carrying the tool's own status, `reasonCode` and `correlationId`
  *    (`structuredContent` of McpToolResults.cs), so the engine's failure path (`describeSendFailure`) shows it.
  *    Nothing retries automatically: a retry is the user pressing Send again, with the same key.
+ *  - Body review: the tool limits the formatting to text. When it left something out, or a link's words are not its address, it
+ *    sends nothing and answers with `structuredContent.review`, which becomes an `EmailBodyReviewError`: the engine puts the reduced
+ *    body into the editor and shows the links. The next Send says which links were shown (`acknowledgedLinks`); the server checks that
+ *    against its own list, so a link that was never shown is refused again.
  *  - Backstop: a request that still carries something the tool cannot send (Bcc, Internal Only, the user's own
  *    mailbox, or a "Related to" that no longer includes the matter) is refused before any tool call, with a
  *    message. It is never dropped silently.
@@ -33,7 +37,8 @@ import {
   type CommunicationSendMode,
   type ICommunicationAssociation,
 } from '../../services/communicationApi';
-import { SEND_FAILURE_NETWORK_CODE } from './describeSendFailure';
+import { SEND_FAILURE_NETWORK_CODE, SEND_FAILURE_UNCONFIRMED_CODE, mayHaveBeenSent } from './describeSendFailure';
+import { EmailBodyReviewError, type IEmailReviewLink } from './emailBodyReview';
 import {
   MCP_TOOL_LIST_DOCUMENTS,
   MCP_TOOL_SEND_EMAIL,
@@ -104,9 +109,14 @@ export interface CreateMcpEmailComposeHandlersOptions {
    * Idempotency key of this compose session. A string seeds the key this handler set generates and rotates itself;
    * a function is read at every Send (the caller owns the key's lifetime, see `useMcpEmailHostProps`). Omitted =
    * generated. Every Send, including a retry after a failure, carries the current key; a Send that returned a
-   * `communicationId` ends the session's key, so the next deliberate Send gets a new one.
+   * `communicationId` ends the session's key, so the next deliberate Send gets a new one (and see {@link keyAfterFailure}).
    */
   idempotencyKey?: string | (() => string);
+  /**
+   * Called after a Send that did not return a `communicationId`, so a caller that owns the key can apply
+   * {@link keyAfterFailure}.
+   */
+  onSendFailure?: (err: SendCommunicationError) => void;
   /** Called after a Send that returned a `communicationId` (the session's key is spent). */
   onSent?: (communicationId: string, outcome: McpEmailSentOutcome) => void;
 }
@@ -141,6 +151,24 @@ export function newIdempotencyKey(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (c?.randomUUID) return c.randomUUID();
   return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** The idempotency key of a compose session, and whether an attempt under it may have gone out. */
+export interface McpSendKey {
+  key: string;
+  mayBeSent: boolean;
+}
+
+/**
+ * The key for the next Send after a failed one. A failed Send keeps its key, so pressing Send again is the same request. The one
+ * exception is a refusal that gave back another body: that is a new email, so it gets a new key, unless an earlier attempt under this key
+ * may have gone out (then the server must still be able to recognise it).
+ */
+export function keyAfterFailure(current: McpSendKey, err: SendCommunicationError): McpSendKey {
+  if (mayHaveBeenSent(err)) return { ...current, mayBeSent: true };
+  return err instanceof EmailBodyReviewError && err.reducedBody !== undefined && !current.mayBeSent
+    ? { key: newIdempotencyKey(), mayBeSent: false }
+    : current;
 }
 
 function textOf(result: McpToolCallResult): string | undefined {
@@ -193,11 +221,27 @@ function toolError(result: McpToolCallResult): SendCommunicationError {
     );
   }
   const status = typeof structured['status'] === 'number' ? structured['status'] : DEFAULT_TOOL_ERROR_STATUS;
-  return new SendCommunicationError(
+  const refusal = new SendCommunicationError(
     status,
     result.reasonCode ?? stringOrUndefined(structured['reasonCode']) ?? 'MCP_TOOL_ERROR',
     stringOrUndefined(structured['message']) ?? text ?? 'The email service refused the send.',
     stringOrUndefined(structured['correlationId'])
+  );
+  const review = structured['review'];
+  return isRecord(review)
+    ? new EmailBodyReviewError(refusal, {
+        reducedBody: typeof review['reducedBody'] === 'string' ? review['reducedBody'] : undefined,
+        links: readLinks(review['links']),
+      })
+    : refusal;
+}
+
+function readLinks(value: unknown): IEmailReviewLink[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(link =>
+    isRecord(link) && typeof link['text'] === 'string' && typeof link['target'] === 'string'
+      ? [{ text: link['text'], target: link['target'] }]
+      : []
   );
 }
 
@@ -270,8 +314,18 @@ function assertRequestIsSendable(body: Record<string, unknown>, matterId: string
 
 export function createMcpEmailComposeHandlers(options: CreateMcpEmailComposeHandlersOptions): McpEmailComposeHandlers {
   const { caller, regarding, pickDocument } = options;
-  let ownKey = typeof options.idempotencyKey === 'string' ? options.idempotencyKey : newIdempotencyKey();
-  const currentKey = typeof options.idempotencyKey === 'function' ? options.idempotencyKey : () => ownKey;
+  let own: McpSendKey = {
+    key: typeof options.idempotencyKey === 'string' ? options.idempotencyKey : newIdempotencyKey(),
+    mayBeSent: false,
+  };
+  const currentKey = typeof options.idempotencyKey === 'function' ? options.idempotencyKey : () => own.key;
+  const failed = (err: SendCommunicationError): SendCommunicationError => {
+    own = keyAfterFailure(own, err);
+    options.onSendFailure?.(err);
+    return err;
+  };
+  // The links the engine's dialog has shown the person, as the server listed them.
+  let shownLinks: readonly IEmailReviewLink[] = [];
 
   const onLookupRecord = pickDocument
     ? async (entityType: string): Promise<IPickedRecord | null> => {
@@ -317,25 +371,34 @@ export function createMcpEmailComposeHandlers(options: CreateMcpEmailComposeHand
         regardingId: regarding.id,
         attachmentDocumentIds: body['attachmentDocumentIds'] ?? [],
         idempotencyKey: currentKey(),
+        ...(shownLinks.length > 0 ? { acknowledgedLinks: shownLinks } : {}),
       });
     } catch (err) {
       // No result at all: the email may or may not have gone out. NETWORK keeps the retry (same key) safe.
-      throw new SendCommunicationError(
-        0,
-        SEND_FAILURE_NETWORK_CODE,
-        err instanceof Error && err.message ? err.message : 'Network request failed'
+      throw failed(
+        new SendCommunicationError(
+          0,
+          SEND_FAILURE_NETWORK_CODE,
+          err instanceof Error && err.message ? err.message : 'Network request failed'
+        )
       );
     }
-    if (result.isError) throw toolError(result);
+    if (result.isError) {
+      const refusal = failed(toolError(result));
+      if (refusal instanceof EmailBodyReviewError) shownLinks = refusal.links;
+      throw refusal;
+    }
     const communicationId = result.structuredContent?.['communicationId'];
     if (typeof communicationId === 'string' && communicationId) {
       // The key is spent: a replay of it would return this send, so the next deliberate send needs a new one.
-      if (typeof options.idempotencyKey !== 'function') ownKey = newIdempotencyKey();
+      own = { key: newIdempotencyKey(), mayBeSent: false };
+      shownLinks = [];
       options.onSent?.(communicationId, { filingIncomplete: result.structuredContent?.['filingIncomplete'] === true });
       return jsonOk({ communicationId });
     }
     // No id on a success result is reported by sendCommunication as "sent, unconfirmed" (the user is not told to resend).
     // The key is kept: a retry replays this send.
+    failed(new SendCommunicationError(0, SEND_FAILURE_UNCONFIRMED_CODE, 'The send returned no communicationId.'));
     return jsonOk({});
   };
 

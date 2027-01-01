@@ -769,7 +769,7 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
     };
 
     private static SendEmailTool.SendInput Input(Guid[] attachments) => new(
-        ["recipient@outside.com"], ["copy@outside.com"], "Re: the hearing date", "<p>Please see attached.</p>", BodyFormat.HTML, Matter, attachments, "key-040");
+        ["recipient@outside.com"], ["copy@outside.com"], "Re: the hearing date", "<p>Please see attached.</p>", BodyFormat.HTML, Matter, attachments, "key-040", []);
 
     private static object RestBody(Guid[]? attachments = null, Guid? association = null) => new
     {

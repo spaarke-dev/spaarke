@@ -17,6 +17,7 @@
  */
 import { SEND_OUTCOME_UNKNOWN, SendCommunicationError } from '../../services/communicationApi';
 import { isApiError, isAuthFailure, problemOf } from '../../utils/thrownFetchError';
+import { describeBodyRefusal, type IEmailReviewLink } from './emailBodyReview';
 
 /** What the failure dialog shows. */
 export interface ISendFailureDescription {
@@ -26,6 +27,8 @@ export interface ISendFailureDescription {
   message: string;
   /** Correlation id for support (rendered as "Reference: …"). Absent when the server sent none. */
   reference?: string;
+  /** Links to show with the message, each with the address it goes to. */
+  links?: readonly IEmailReviewLink[];
 }
 
 /** Code for a send that never reached the server (offline, DNS, CORS, blocked request). */
@@ -202,6 +205,8 @@ export function describeSendFailure(err: unknown): ISendFailureDescription {
   const e = toSendCommunicationError(err);
   const detail = meaningfulDetail(e.detail);
   const reference = e.correlationId && e.correlationId.trim() ? e.correlationId.trim() : undefined;
+  const bodyRefusal = describeBodyRefusal(e);
+  if (bodyRefusal) return reference ? { ...bodyRefusal, reference } : bodyRefusal;
   let title = 'Email not sent';
   let message: string;
 

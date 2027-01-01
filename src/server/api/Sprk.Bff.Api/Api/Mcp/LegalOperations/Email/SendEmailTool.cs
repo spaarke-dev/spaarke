@@ -30,7 +30,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 // COMPONENT JUSTIFICATION (CLAUDE.md section 11).
 //   Existing: POST /api/communications/send (its filters' checks, now one shared method) and CommunicationService.SendAsync; McpIdempotency
 //     (the retry key every MCP write uses, atomic since #3231, fail-closed for this tool, D-040-1); IDocumentDataverseService.GetDocumentAsync
-//     (the same-matter check's source: the document's own DocumentEntity.MatterId, decision D7, #3206).
+//     (the same-matter check's source: the document's own DocumentEntity.MatterId, decision D7, #3206); DraftedEmailHtml.Reduce (the one
+//     helper that limits a drafted email's formatting to text).
 //   Extension: all are reused unchanged; this tool adds only the closed argument check, the same-matter check over that read (task 011 D4:
 //     the picker is not the control that keeps an attachment inside the matter) and the retry entry's shape.
 //   Cost of doing nothing: the Copilot email widget cannot send (FR-12), and a retry after a timeout would send the email twice.
@@ -43,7 +44,9 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> 1. A signed-in caller (else <c>UserContextRequired</c>; no app-only fallback). 2. The closed argument set: a missing
-/// or invalid regarding matter, or any other wrong argument, is a 400 before anything is read. 2b. A retry of a FINISHED attempt by this
+/// or invalid regarding matter, or any other wrong argument, is a 400 before anything is read. 2a. The body (<see cref="TryLimitBody"/>): an
+/// HTML body is limited to text formatting (<see cref="DraftedEmailHtml.Reduce(string)"/>) and every step after it, the fingerprint
+/// included, has the helper's output, never the body as it came in. 2b. A retry of a FINISHED attempt by this
 /// caller (a signed-in user: never an app token or a principal with no oid) with this key and payload (a send, or an outcome-unknown attempt) replays its result here, before steps 3 and 4
 /// (<see cref="McpIdempotency.TryReplayFinishedAsync{TEntry}"/>, #3534): a fault in the authorization, or access lost since the send,
 /// must not hide that the email already went. No entry, a pending one, another payload or a read fault go on to step 3 unchanged. 3.
@@ -60,6 +63,11 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// (<see cref="McpIdempotency"/>, fail CLOSED: a cache fault sends nothing, 503), then <see cref="CommunicationService.SendAsync"/> with
 /// the matter association, <c>ArchiveToSpe</c> on, the shared mailbox, the attachment ids and the request's correlation id: the shape the
 /// Console send uses (040 Step 1).</para>
+/// <para><b>The body (step 2a).</b> A body something was left out of, one that is too long or cannot be read, and one with a link whose words
+/// are not its address and that the person has not been shown yet are each refused with a 400 and their own reason code; nothing is sent and
+/// nothing is kept under the key. What the person must look at (the reduced body, the links) is in <c>structuredContent.review</c>
+/// (<see cref="ReviewNeeded"/>): the result of an app-only tool goes to the widget that called it, never to the model, and the text content
+/// stays one fixed sentence. The widget puts the reduced body into its editor; only the person sends again.</para>
 /// <para><b>Retry key (D-040-2).</b> Bound to a fingerprint of the payload (recipients sorted, subject, a hash of the body, format,
 /// matter, attachments sorted). A PENDING entry is stored before the send (<see cref="RetryEntry.PendingOf"/>; McpIdempotency "Pending
 /// entry"), and replaced by: a send (its communication id); an OUTCOME-UNKNOWN attempt (the email may have gone out: a failure whose
@@ -72,8 +80,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 /// stops during the Graph call is an outcome-unknown attempt (the email sender reports <c>Unknown</c>: Graph may already have accepted
 /// it); one it stops before the send is not sent. The retry key's in-flight lock lasts <see cref="SendLockDuration"/>, longer than that
 /// limit plus the steps after the send, so while the first send is still running a retry is refused in progress (409).</para>
-/// <para><b>Logs (NFR-05).</b> Tool name, latency, recipient count, attachment count, outcome or reasonCode and correlation id; never
-/// an address, the subject, the body, the key or the token.</para>
+/// <para><b>Logs (NFR-05).</b> Tool name, latency, recipient count, attachment count, outcome or reasonCode, how many of each kind were left
+/// out of a body, and correlation id; never an address, a link, the subject, the body, the key or the token.</para>
 /// </remarks>
 [McpArea(McpEndpoints.LegalOperationsArea)]
 [Authorize]
@@ -90,6 +98,9 @@ internal sealed class SendEmailTool : McpToolDefinition
     internal const string RegardingIdArgument = "regardingId";
     internal const string AttachmentDocumentIdsArgument = "attachmentDocumentIds";
     internal const string IdempotencyKeyArgument = McpToolAuthorization.IdempotencyKeyArgument;
+    internal const string AcknowledgedLinksArgument = "acknowledgedLinks";
+    private const string LinkTextProperty = "text";
+    private const string LinkTargetProperty = "target";
 
     /// <summary>The one regarding record type v1 sends for (owner 2026-11-25: regarding a matter, required).</summary>
     internal const string MatterEntityType = ListDocumentsTool.MatterEntityType;
@@ -141,6 +152,47 @@ internal sealed class SendEmailTool : McpToolDefinition
         $"The email was not sent. Try again with the same {IdempotencyKeyArgument}.",
         NotSentStatus);
 
+    /// <summary>
+    /// The longest body sent, in characters, in both formats: the length of the <c>sprk_communication.sprk_body</c> column. It is measured
+    /// on the body as it is stored. The tracking footer needs no room: <see cref="CommunicationService"/> adds it to the sent copy only and
+    /// stores the body without it.
+    /// </summary>
+    internal const int MaxBodyLength = DraftedEmailHtml.MaxHtmlLength;
+
+    /// <summary>The <c>reasonCode</c> of a body something was left out of; the reduced body is in <c>review</c>.</summary>
+    internal const string BodyReducedReasonCode = "mcp.email_body_reduced";
+
+    /// <summary>The <c>reasonCode</c> of a body with links the person has not been shown; the links are in <c>review</c>.</summary>
+    internal const string LinksNotAcknowledgedReasonCode = "mcp.email_links_not_acknowledged";
+
+    /// <summary>The <c>reasonCode</c> of an HTML body past a limit of <see cref="DraftedEmailHtml"/>.</summary>
+    internal const string BodyTooLargeReasonCode = "mcp.email_body_too_large";
+
+    /// <summary>The <c>reasonCode</c> of an HTML body <see cref="DraftedEmailHtml"/> cannot read.</summary>
+    internal const string BodyUnreadableReasonCode = "mcp.email_body_unreadable";
+
+    /// <summary>The <c>reasonCode</c> of a plain-text body longer than <see cref="MaxBodyLength"/>.</summary>
+    internal const string BodyTooLongReasonCode = "mcp.email_body_too_long";
+
+    internal static McpToolError BodyReduced { get; } = new(
+        BodyReducedReasonCode,
+        "The email was not sent: a drafted email's formatting is limited to text, and some of it was left out. Check the email and send it again.",
+        StatusCodes.Status400BadRequest);
+
+    internal static McpToolError LinksNotAcknowledged { get; } = new(
+        LinksNotAcknowledgedReasonCode,
+        $"The email was not sent: it has links whose words are not their address. Show them to the person and send again with them in {AcknowledgedLinksArgument}.",
+        StatusCodes.Status400BadRequest);
+
+    internal static McpToolError BodyTooLarge { get; } = new(
+        BodyTooLargeReasonCode, "The email was not sent: its body is too long or too complex. Shorten it and send again.", StatusCodes.Status400BadRequest);
+
+    internal static McpToolError BodyUnreadable { get; } = new(
+        BodyUnreadableReasonCode, "The email was not sent: its HTML body could not be read. Send it as plain text.", StatusCodes.Status400BadRequest);
+
+    internal static McpToolError BodyTooLong { get; } = new(
+        BodyTooLongReasonCode, "The email was not sent: its body is too long. Shorten it and send again.", StatusCodes.Status400BadRequest);
+
     /// <summary>The fixed text of a send (ADR-015: never the body, the subject or an address).</summary>
     internal const string SentText = "Email sent.";
 
@@ -155,7 +207,7 @@ internal sealed class SendEmailTool : McpToolDefinition
     private static readonly string[] Arguments =
     [
         ToArgument, CcArgument, SubjectArgument, BodyArgument, BodyFormatArgument, RegardingEntityTypeArgument, RegardingIdArgument,
-        AttachmentDocumentIdsArgument, IdempotencyKeyArgument,
+        AttachmentDocumentIdsArgument, IdempotencyKeyArgument, AcknowledgedLinksArgument,
     ];
 
     internal static McpToolError AttachmentNotInMatter { get; } = new(
@@ -216,6 +268,22 @@ internal sealed class SendEmailTool : McpToolDefinition
                 ["type"] = "string",
                 ["maxLength"] = IdempotencyKeyMaxLength,
                 ["description"] = "A value made once per compose (for example a GUID) and sent again unchanged on a retry.",
+            },
+            [AcknowledgedLinksArgument] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        [LinkTextProperty] = new JsonObject { ["type"] = "string" },
+                        [LinkTargetProperty] = new JsonObject { ["type"] = "string" },
+                    },
+                    ["required"] = new JsonArray(LinkTextProperty, LinkTargetProperty),
+                    ["additionalProperties"] = false,
+                },
+                ["description"] = "Optional: the links the person was shown after an earlier refusal, as that refusal listed them.",
             },
         },
         ["required"] = new JsonArray(
@@ -314,6 +382,12 @@ internal sealed class SendEmailTool : McpToolDefinition
         CancellationToken cancellationToken,
         TimeProvider time)
     {
+        // 2a. The body first: from here on `input` has the body that is hashed, authorized, sent and stored.
+        if (!TryLimitBody(input, http, logger, out input, out var bodyRefusal))
+        {
+            return bodyRefusal!;
+        }
+
         // 2b. A retry of a send this caller already finished with this key and payload replays its result BEFORE the checks below (#3534):
         //     the email has gone (or may have), so a transient fault in the authorization, or access lost since, must not answer 503/403
         //     instead of "already sent". Only a finished entry with the same fingerprint; anything else (none, pending, another payload, a
@@ -387,6 +461,68 @@ internal sealed class SendEmailTool : McpToolDefinition
             logger, cancellationToken, failClosed: true, lockDuration: SendLockDuration,
             pendingEntry: () => RetryEntry.PendingOf(fingerprint));
     }
+
+    /// <summary>
+    /// Step 2a. An HTML body is replaced with <see cref="DraftedEmailHtml.Reduce(string)"/>'s output, also when nothing was left out; one
+    /// that shows no text becomes the empty body the service judges, as over REST. False with the refusal when the body may not go out as it
+    /// is. A plain-text body is only measured.
+    /// </summary>
+    private static bool TryLimitBody(SendInput input, HttpContext http, ILogger logger, out SendInput limited, out CallToolResult? refusal)
+    {
+        limited = input;
+        refusal = null;
+        if (input.BodyFormat == BodyFormat.PlainText)
+        {
+            refusal = input.Body.Length > MaxBodyLength ? DocumentToolSupport.Failure(BodyTooLong, http) : null;
+            return refusal is null;
+        }
+
+        var reduced = DraftedEmailHtml.Reduce(input.Body);
+        if (reduced.Html is null)
+        {
+            refusal = DocumentToolSupport.Failure(reduced.Outcome == DraftedEmailHtmlOutcome.TooLarge ? BodyTooLarge : BodyUnreadable, http);
+            return false;
+        }
+
+        if (reduced.HasRemovals)
+        {
+            logger.LogInformation(
+                "MCP tool {ToolName}: {ReasonCode}, left out {RemovedCounts}. CorrelationId={CorrelationId}",
+                ToolName, BodyReducedReasonCode, string.Join(", ", reduced.Removed.OrderBy(part => part.Key).Select(part => $"{part.Key}={part.Value}")),
+                http.TraceIdentifier);
+            refusal = ReviewNeeded(BodyReduced, reduced.Html, reduced.DifferingLinks, http);
+            return false;
+        }
+
+        // The links are this call's own; the argument only says which of them the person has been shown.
+        if (reduced.HasText && reduced.DifferingLinks.Except(input.AcknowledgedLinks).Any())
+        {
+            refusal = ReviewNeeded(LinksNotAcknowledged, null, reduced.DifferingLinks, http);
+            return false;
+        }
+
+        limited = input with { Body = reduced.HasText ? reduced.Html : string.Empty };
+        return true;
+    }
+
+    /// <summary>
+    /// An error with <c>review</c> in its <c>structuredContent</c>, for the widget to show. The model never reads it: the tool is app-only,
+    /// so its result goes to the widget alone.
+    /// </summary>
+    private static CallToolResult ReviewNeeded(McpToolError error, string? reducedBody, IReadOnlyList<DraftedEmailLink> links, HttpContext http)
+    {
+        var result = DocumentToolSupport.Failure(error, http);
+        var body = JsonObject.Create(result.StructuredContent!.Value)!;
+        body["review"] = JsonSerializer.SerializeToNode(new BodyReview(reducedBody, links), DecisionToolCall.Json);
+        result.StructuredContent = JsonSerializer.SerializeToElement(body);
+        return result;
+    }
+
+    /// <summary>
+    /// What the person must look at before sending again: the body as it can be sent (absent when it is the one that came in) and every link
+    /// in it whose words are not its address.
+    /// </summary>
+    internal sealed record BodyReview(string? ReducedBody, IReadOnlyList<DraftedEmailLink> Links);
 
     /// <summary>
     /// What a failed send keeps under its key (D-040-2), from what is KNOWN about whether the email went out:
@@ -573,9 +709,13 @@ internal sealed class SendEmailTool : McpToolDefinition
         BodyFormat BodyFormat,
         Guid MatterId,
         Guid[] AttachmentIds,
-        string IdempotencyKey);
+        string IdempotencyKey,
+        DraftedEmailLink[] AcknowledgedLinks);
 
-    /// <summary>The inputs a retry must repeat: recipients sorted, subject, a hash of the body, format, matter and attachments sorted.</summary>
+    /// <summary>
+    /// The inputs a retry must repeat: recipients sorted, subject, a hash of the body, format, matter and attachments sorted. The acknowledged
+    /// links are not one: they say what the person was shown, not what is sent.
+    /// </summary>
     internal static string FingerprintOf(SendInput input) =>
         McpIdempotency.FingerprintOf(
             JsonSerializer.Serialize(Sorted(input.To)),
@@ -595,7 +735,8 @@ internal sealed class SendEmailTool : McpToolDefinition
     /// The closed argument set (the tool contract): <c>to</c> an array of strings; <c>cc</c> an optional array of strings; <c>subject</c>
     /// and <c>body</c> strings (their content is the service's to judge, as over REST); <c>bodyFormat</c> optional <c>HTML</c> or
     /// <c>PlainText</c>; <c>regardingEntityType</c> <c>sprk_matter</c> and <c>regardingId</c> a GUID (required: a send without a matter is
-    /// refused here, before anything is read); <c>attachmentDocumentIds</c> an optional array of GUIDs; <c>idempotencyKey</c> required.
+    /// refused here, before anything is read); <c>attachmentDocumentIds</c> an optional array of GUIDs; <c>idempotencyKey</c> required;
+    /// <c>acknowledgedLinks</c> an optional array of <c>{ text, target }</c>.
     /// Any other argument is refused with the fix, never ignored.
     /// </summary>
     internal static bool TryReadArguments(
@@ -605,7 +746,7 @@ internal sealed class SendEmailTool : McpToolDefinition
         error = null;
         var fix = $"{ToolName} takes {ToArgument} (a list of addresses), {SubjectArgument}, {BodyArgument}, {RegardingEntityTypeArgument} "
                   + $"('{MatterEntityType}'), {RegardingIdArgument} and {IdempotencyKeyArgument}, and optionally {CcArgument}, "
-                  + $"{BodyFormatArgument} ('HTML' or 'PlainText') and {AttachmentDocumentIdsArgument}. Send the call again with just those.";
+                  + $"{BodyFormatArgument} ('HTML' or 'PlainText'), {AttachmentDocumentIdsArgument} and {AcknowledgedLinksArgument}. Send the call again with just those.";
         if (arguments is null || arguments.Keys.Any(k => !Arguments.Contains(k, StringComparer.Ordinal)))
         {
             error = DocumentToolSupport.InvalidArgument(fix, http);
@@ -634,7 +775,8 @@ internal sealed class SendEmailTool : McpToolDefinition
             || !TryReadRawString(arguments, SubjectArgument, out var subject)
             || !TryReadRawString(arguments, BodyArgument, out var body)
             || !TryReadString(arguments, IdempotencyKeyArgument, out var key)
-            || !TryReadStrings(arguments, AttachmentDocumentIdsArgument, required: false, out var attachmentTexts))
+            || !TryReadStrings(arguments, AttachmentDocumentIdsArgument, required: false, out var attachmentTexts)
+            || !TryReadLinks(arguments, AcknowledgedLinksArgument, out var acknowledgedLinks))
         {
             error = DocumentToolSupport.InvalidArgument(fix, http);
             return false;
@@ -678,7 +820,7 @@ internal sealed class SendEmailTool : McpToolDefinition
             attachmentIds.Add(id);
         }
 
-        input = new SendInput(to, cc, subject, body, bodyFormat, matterId, attachmentIds.Distinct().ToArray(), key);
+        input = new SendInput(to, cc, subject, body, bodyFormat, matterId, attachmentIds.Distinct().ToArray(), key, acknowledgedLinks);
         return true;
     }
 
@@ -734,6 +876,38 @@ internal sealed class SendEmailTool : McpToolDefinition
         }
 
         values = read.ToArray();
+        return true;
+    }
+
+    /// <summary>An optional array of <c>{ text, target }</c> objects, both strings as sent; absent or JSON null is empty.</summary>
+    private static bool TryReadLinks(IDictionary<string, JsonElement> arguments, string name, out DraftedEmailLink[] links)
+    {
+        links = [];
+        if (!arguments.TryGetValue(name, out var element) || element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return true;
+        }
+
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        var read = new List<DraftedEmailLink>();
+        foreach (var item in element.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || item.EnumerateObject().Count() != 2
+                || !item.TryGetProperty(LinkTextProperty, out var text) || text.ValueKind != JsonValueKind.String
+                || !item.TryGetProperty(LinkTargetProperty, out var target) || target.ValueKind != JsonValueKind.String)
+            {
+                return false;
+            }
+
+            read.Add(new DraftedEmailLink(text.GetString()!, target.GetString()!));
+        }
+
+        links = read.ToArray();
         return true;
     }
 }
