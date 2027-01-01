@@ -1,5 +1,8 @@
 /**
- * needsReviewCount.ts - the ONE count source for "emails awaiting a match confirmation".
+ * needsReviewCount.ts - the ONE count source for "emails that need review".
+ *
+ * An email needs review when its match is not confirmed, or when a task found in it waits for a person's yes (its match may
+ * be confirmed then, and it may be one we sent). Both are in the configuration's FetchXML, nowhere else.
  *
  * The reconciliation tab ("Needs Review") is `ReconciliationGrid` over the `sprk_gridconfiguration`
  * record NEEDS_REVIEW_CONFIG_ID. This module reads that SAME record, takes its `source.fetchXml`, and

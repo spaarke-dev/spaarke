@@ -9,7 +9,8 @@
  * `parentContext`, `dataverseClient`) already ship on `<DataGrid />`; this task adds
  * NO changes to `Spaarke.UI.Components`.
  *
- * Renders unreconciled `sprk_communication` (type = Email) rows via the
+ * Renders the `sprk_communication` (type = Email) rows that need review (match not confirmed, or a task found in the email
+ * waits for a person, which reads `sprk_emailreviewlog` as the user) via the
  * "Needs-review" `sprk_gridconfiguration` (`needs-review.gridconfiguration.json`,
  * seeded via Web API at deploy time — task 059). Columns: Subject (the grid's
  * primary/clickable column — see the framework-constraint note below), Preview
@@ -100,7 +101,7 @@ export const EMAIL_REVIEW_COMPLETED_CONFIG_ID = '00000000-0000-4000-8000-0000000
  * The reconciliation view-switcher list (UAT Fix #5). Passed by the host to
  * `ReconciliationWorkspace`'s `views` prop → rendered in the shared
  * `DataGridViewSelector`; selecting a view swaps the grid's `configId`.
- * "Needs Review" is the default (unresolved/suggested/ambiguous email);
+ * "Needs Review" is the default (unresolved/suggested/ambiguous email, and email with a waiting task);
  * "Email Review All" drops the status filter; "Email Review Completed" shows
  * only Resolved. Order is preserved in the menu.
  */
