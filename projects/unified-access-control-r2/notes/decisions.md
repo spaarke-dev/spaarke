@@ -4291,3 +4291,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: 405o S2a (rules): the finding is fixed at 3ccdbc496a (local); AGREE follows at the SHA on master.
 - 2027-01-01: onboarding 046 (route for the monitoring flag): design agreed with conditions (private notes); two passes, full SHA to uac-r2.
 - 2027-01-01: onboarding 046: point E settled on our side (core derived in the writer); waits for ontology-r1.
+- 2027-01-01: onboarding 046: design agreed by uac-r2 and ontology-r1. Live step on dev later (two lookups on sprk_decisionrecord, one record type row): -WhatIf to uac-r2, then the owner is asked here.
