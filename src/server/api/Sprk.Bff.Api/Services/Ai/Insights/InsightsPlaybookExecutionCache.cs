@@ -262,7 +262,7 @@ public class InsightsPlaybookExecutionCache : IInsightsPlaybookExecutionCache
             return runResult;
         }
 
-        // Empty path: engine produced neither artifact nor decline (malformed playbook).
+        // Empty path: engine produced neither artifact nor decline (failed run or malformed playbook).
         // Don't cache; orchestrator logs Warning and surfaces a scaffold decline so the
         // facade contract's "exactly one of artifact/decline" invariant holds for Zone B.
         if (runResult.IsEmpty)
@@ -367,9 +367,16 @@ public class InsightsPlaybookExecutionCache : IInsightsPlaybookExecutionCache
     {
         InsightArtifact? artifact = null;
         DeclineResponse? decline = null;
+        string? failureMessage = null;
 
         await foreach (var ev in engineInvocation(cancellationToken).WithCancellation(cancellationToken))
         {
+            if (ev.Type == PlaybookEventType.RunFailed)
+            {
+                failureMessage = string.IsNullOrWhiteSpace(ev.Error) ? PlaybookStreamEvent.RunFailedMessage : ev.Error;
+                continue;
+            }
+
             if (ev.Type != PlaybookEventType.NodeCompleted)
                 continue;
 
@@ -406,7 +413,11 @@ public class InsightsPlaybookExecutionCache : IInsightsPlaybookExecutionCache
 
         // Construct the result. The "both populated" defensive case is preserved exactly
         // as-is so the orchestrator can apply its "sufficient path wins" policy explicitly.
-        return new InsightsEngineRunResult(artifact, decline);
+        // A run that failed after its answer was complete keeps that answer.
+        return new InsightsEngineRunResult(artifact, decline)
+        {
+            FailureMessage = artifact is null && decline is null ? failureMessage : null,
+        };
     }
 
     /// <summary>
