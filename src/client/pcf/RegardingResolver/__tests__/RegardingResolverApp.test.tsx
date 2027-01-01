@@ -2652,6 +2652,150 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
       }
     });
 
+    describe('#5080 — the late steps write only to the form they started on', () => {
+      const MATTER_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+      const PARENT_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+      const SAVED_ID = '{11111111-1111-1111-1111-111111111111}';
+
+      /** A form whose attributes keep what is set on them; `writes` lists every setValue. */
+      const makeForm = (hostId: string, values: Record<string, unknown>) => {
+        const writes: Array<[string, unknown]> = [];
+        const store: Record<string, unknown> = {
+          sprk_regardingmatter: null,
+          sprk_regardingrecordid: null,
+          sprk_regardingrecordname: null,
+          sprk_regardingrecordurl: null,
+          sprk_regardingrecordtype: null,
+          sprk_regardingrecordnumber: null,
+          ...values,
+        };
+        const entity = { id: hostId, getId: () => entity.id };
+        const page = {
+          getAttribute: (name: string) =>
+            name in store
+              ? {
+                  getValue: () => store[name],
+                  setValue: (v: unknown) => {
+                    store[name] = v;
+                    writes.push([name, v]);
+                  },
+                }
+              : null,
+          data: { entity },
+          ui: { getFormType: () => (entity.id ? 2 : 1) },
+        };
+        return { page, writes, store, entity };
+      };
+      const matter = (id: string) => [{ id: `{${id.toUpperCase()}}`, name: 'MAT', entityType: 'sprk_matter' }];
+
+      /** Opens a new record under matter A and holds the chosen late read until `release` is called. */
+      const openNewRecord = async (hold: 'type' | 'stamps') => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const w = window as any;
+        const form = makeForm('', { sprk_regardingmatter: matter(MATTER_A) });
+        w.Xrm = { WebApi: xrmWebApiStub(), Page: form.page };
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (hold === 'type') {
+          mockResolveRecordType.mockImplementationOnce(() => gate.then(() => ({ id: 'rt-guid', name: 'Matter' })));
+        } else {
+          mockDeriveCoreAncestorStamps.mockImplementationOnce(() =>
+            gate.then(() => ({
+              status: 'core-target',
+              stamps: [
+                {
+                  entityType: 'sprk_matter',
+                  entitySet: 'sprk_matters',
+                  lookupAttribute: 'sprk_regardingmatter',
+                  recordId: MATTER_A,
+                },
+              ],
+            }))
+          );
+        }
+        mockResolveRecordNumberFieldName.mockResolvedValue('sprk_matternumber');
+        const { context } = buildContext();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (context as any).webAPI.retrieveMultipleRecords = jest
+          .fn()
+          .mockResolvedValue({ entities: [{ sprk_matternumber: 'MAT-001' }] });
+        const onRecordTypeChanged = jest.fn();
+        renderWithProvider(
+          <RegardingResolverApp
+            context={context as unknown as Parameters<typeof RegardingResolverApp>[0]['context']}
+            readOnly={false}
+            onRecordTypeChanged={onRecordTypeChanged}
+            version="1.6.15"
+          />
+        );
+        const held = hold === 'type' ? mockResolveRecordType : mockDeriveCoreAncestorStamps;
+        await waitFor(() => expect(held).toHaveBeenCalled());
+        const finish = () =>
+          act(async () => {
+            release();
+            await new Promise(resolve => setTimeout(resolve, 50));
+          });
+        return { w, form, onRecordTypeChanged, finish };
+      };
+
+      beforeEach(() => {
+        mockDeriveCoreAncestorStamps.mockClear();
+      });
+
+      test.each([
+        ['type', 'another parent', { sprk_regardingmatter: matter(PARENT_B), sprk_regardingrecordid: PARENT_B }],
+        ['stamps', 'another parent', { sprk_regardingmatter: matter(PARENT_B), sprk_regardingrecordid: PARENT_B }],
+        ['stamps', 'no parent', {}],
+        [
+          'stamps',
+          'the same matter, filed under another record',
+          { sprk_regardingmatter: matter(MATTER_A), sprk_regardingrecordid: PARENT_B },
+        ],
+        ['stamps', 'the same matter and no related-record id', { sprk_regardingmatter: matter(MATTER_A) }],
+      ] as Array<['type' | 'stamps', string, Record<string, unknown>]>)(
+        'held at %s: a saved record with %s is open by then, and nothing is written on it',
+        async (hold, _what, values) => {
+          const { w, onRecordTypeChanged, finish } = await openNewRecord(hold);
+          const saved = makeForm(SAVED_ID, values);
+          w.Xrm.Page = saved.page;
+          onRecordTypeChanged.mockClear();
+          delete w.__sprk_regarding_pending__;
+
+          await finish();
+
+          expect(saved.writes).toEqual([]);
+          expect(onRecordTypeChanged).not.toHaveBeenCalled();
+          expect(w.__sprk_regarding_pending__).toBeUndefined();
+        }
+      );
+
+      test('a new record saved quickly still gets its type and number, and leaves nothing for the next new record', async () => {
+        const { w, form, finish } = await openNewRecord('type');
+        form.entity.id = SAVED_ID;
+        delete w.__sprk_regarding_pending__; // the pre-save script takes it at the save
+
+        await finish();
+
+        expect(form.store.sprk_regardingrecordtype).toEqual([expect.objectContaining({ id: 'rt-guid' })]);
+        expect(form.store.sprk_regardingrecordnumber).toBe('MAT-001');
+        expect(w.__sprk_regarding_pending__).toBeUndefined();
+      });
+
+      test('a new record that stays open gets its type and number, and the pre-save step gets them too', async () => {
+        const { w, form, finish } = await openNewRecord('type');
+
+        await finish();
+
+        expect(form.store.sprk_regardingrecordtype).toEqual([expect.objectContaining({ id: 'rt-guid' })]);
+        expect(form.store.sprk_regardingrecordnumber).toBe('MAT-001');
+        expect(w.__sprk_regarding_pending__).toEqual(
+          expect.objectContaining({ recordId: MATTER_A, recordNumber: 'MAT-001' })
+        );
+      });
+    });
+
     test('no pre-populated lookup → no auto-detect fires → picker starts empty', async () => {
       // No lookup pre-populated (all attrs return null from getValue). Auto-detect
       // must silently no-op — no setValue calls, no seam populated, no

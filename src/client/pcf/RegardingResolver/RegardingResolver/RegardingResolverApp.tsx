@@ -318,7 +318,7 @@ import type { ISecureFlagReader } from './handlers/bffWrites';
 // in index.ts and the manifest attributes on every release (SRFR-033).
 // ---------------------------------------------------------------------------
 
-const BUILD_DATE = '2026-10-05';
+const BUILD_DATE = '2027-01-01';
 
 /**
  * spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the warning shown when the BFF saved a re-file with some of the
@@ -744,6 +744,33 @@ function detectPrePopulatedParent(
 }
 
 /**
+ * v1.6.15 (#5080) — Whether the form that is open NOW is still the one the auto-detect started on.
+ *
+ * `Xrm.Page` is the form on screen, so after an await it can be another record's form. The late steps
+ * write only while that form still holds the detected parent, in the lookup and in `sprk_regardingrecordid`
+ * (which the first step filled). A record id alone is no reason to stop: a new record saved quickly still
+ * gets its record type and number.
+ */
+function isDetectedFormStillOpen(detected: { recordId: string; lookupAttribute: string }): boolean {
+  const xrm = getXrm('page') as unknown as HostXrm | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const page = xrm?.Page as any;
+  try {
+    const same = (id: unknown): boolean =>
+      typeof id === 'string' && cleanGuid(id).toLowerCase() === detected.recordId.toLowerCase();
+
+    if (!same(page?.getAttribute?.(detected.lookupAttribute)?.getValue?.()?.[0]?.id)) return false;
+
+    const recordIdAttr = page.getAttribute('sprk_regardingrecordid');
+    if (!recordIdAttr) return true;
+    const stored = recordIdAttr.getValue?.();
+    return stored ? same(stored) : !getHostRecordId();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * v1.4.0 (SRFR-045) — Xrm.Page setValue helpers for CREATE-mode auto-detect.
  *
  * When a child form is in CREATE mode (no host record id yet), the write
@@ -1074,6 +1101,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // resolution latency.
         try {
           const recordType = await resolveRecordType(writeCtx.webApi, detected.entityType);
+          // #5080 — another form is open by now: nothing of this one is written there.
+          if (!isDetectedFormStillOpen(detected)) return;
           if (recordType) {
             console.log('[RegardingResolver auto-detect] Phase 2a', {
               field: 'sprk_regardingrecordtype',
@@ -1215,6 +1244,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           return;
         }
 
+        // #5080 — the same check as after Phase 2a: the reads above took time as well.
+        if (!isDetectedFormStillOpen(detected)) return;
+
         console.log('[RegardingResolver auto-detect] Phase 2 async catch-up complete', {
           resolvedDisplayName: resolvedDisplayName ?? '(none — kept baseline)',
           resolvedRecordNumber: resolvedRecordNumber ?? '(none — kept null)',
@@ -1271,6 +1303,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           });
           setFormTextValue('sprk_regardingrecordnumber', resolvedRecordNumber);
         }
+
+        // The bridge is for a record's first save only. Once the record is saved, nothing is left for it to carry.
+        if (getHostRecordId()) return;
 
         // Refresh the presave bridge with the polished values (in case
         // the user is still on the form). Idempotent — safe to overwrite.
