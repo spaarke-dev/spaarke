@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 /// <summary>
 /// spaarke-rules-engine-r1 task 405l: checks one page of rights. It reads what is remembered and what is there (<see cref="RenewalCheckReader"/>), compares the two for every slot
 /// (<see cref="RenewalComparison"/>) and records what it found (<see cref="RenewalCheckStore"/>). It starts nothing and writes only <c>sprk_renewalcheck</c>. When the tick
-/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right.
+/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right; when it brings <see cref="RenewalStartActions"/>, the answer says what each slot would start.
 /// </summary>
 /// <remarks>
 /// <para><b>Which slots.</b> The slots that are expected today; the slots the check has a row for and that are not expected any more, asked as "nothing is due", so that what was
@@ -143,6 +143,13 @@ internal sealed class RenewalCheckService
                         tick, ct).ConfigureAwait(false));
                 }
 
+                if (tick.StartActions is { } starts)
+                {
+                    // After the record too: a read that faults is the code of a decision, and changes neither the record nor the answer about the right.
+                    var decisions = await starts.DecideAsync(right, records, runs, completions, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
+                    recorded = recorded with { Slots = [.. recorded.Slots.Select(s => s with { Start = decisions[s.Slot ?? string.Empty] })] };
+                }
+
                 return recorded;
             }
 
@@ -259,19 +266,15 @@ internal sealed class RenewalCheckService
             IReadOnlyList<RenewalCheckTask> OfSlot(string name) => [.. Tasks.Where(t => t.Row.Slot == name)];
         }
 
-        /// <summary>What today's answers say about the right as a whole, which is then the answer for every slot; null when they are each about a slot.</summary>
-        private ExpectedRenewalResult? OfTheWhole => _today.FirstOrDefault(e =>
-            e.Slot is null || e.Code is ExpectedRenewalCodes.ScopeOff or ExpectedRenewalCodes.ScopeNotKnown or ExpectedRenewalCodes.ReinstatementNotTrusted);
-
         /// <summary>A slot the rules expect nothing of: today's answer about the right as a whole, else "nothing is due".</summary>
         private RenewalCheckSlot NotExpected(string? name) => new(
             new RenewalSlotPlan(
                 new ExpectedRenewalResult
                 {
                     Slot = name,
-                    Status = OfTheWhole?.Status ?? ExpectedRenewalStatus.NothingDue,
-                    Code = OfTheWhole?.Code ?? RenewalServiceReasons.SlotNotExpected,
-                    MissingFacts = OfTheWhole?.MissingFacts ?? [],
+                    Status = right.OfTheWhole?.Status ?? ExpectedRenewalStatus.NothingDue,
+                    Code = right.OfTheWhole?.Code ?? RenewalServiceReasons.SlotNotExpected,
+                    MissingFacts = right.OfTheWhole?.MissingFacts ?? [],
                 },
                 Fingerprint: null),
             NoAttempts);
@@ -321,7 +324,7 @@ internal sealed class RenewalCheckService
         private HashSet<string> OfTheRight()
         {
             var codes = new HashSet<string>(StringComparer.Ordinal) { RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.HistoryUnreadable };
-            if (OfTheWhole is not null || right.Rows.Any(r => r is { Trusted: true, Outcome: null }))
+            if (right.OfTheWhole is not null || right.Rows.Any(r => r is { Trusted: true, Outcome: null }))
                 codes.Add(RenewalCheckCodes.CouldNotPlan);
             return codes;
         }

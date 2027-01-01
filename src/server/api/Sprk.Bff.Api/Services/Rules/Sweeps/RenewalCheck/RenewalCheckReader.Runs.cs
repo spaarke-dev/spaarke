@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Rules.Bundles;
@@ -34,7 +35,7 @@ internal sealed partial class RenewalCheckReader
         try
         {
             var slots = SlotsOf(release);
-            var states = await TrustedRunsAsync(right, release, ct).ConfigureAwait(false);
+            var (states, ofActions, actionRows) = await TrustedRunsAsync(right, release, ct).ConfigureAwait(false);
             var evidence = new List<RenewalRunEvidence>();
             var known = new List<RenewalKnownRun>();
             var named = new Dictionary<Guid, RenewalPlannedTask>();
@@ -67,6 +68,8 @@ internal sealed partial class RenewalCheckReader
             {
                 Runs = evidence,
                 Known = known,
+                OfActions = ofActions,
+                ActionRows = actionRows,
                 Tasks = await TasksByIdAsync(right, named, seal, slots, ct).ConfigureAwait(false),
                 RightOfUnverified = rightOf,
                 PlannedAs = named,
@@ -83,14 +86,17 @@ internal sealed partial class RenewalCheckReader
 
     /// <summary>
     /// The trusted evaluation runs that the right's Actions and Tasks lead to, each once, in the order they were evaluated. One a Task records may be another right's. A
-    /// closure, a confirmation, a docket candidate and what a person left out have run rows of their own, which plan nothing. <c>IsAnswered</c>: the run is of one of the Actions that lead to what the
-    /// comparison is told, and not only of a completion Action with a failed run.
+    /// closure, a confirmation, a docket candidate and what a person left out have run rows of their own, which plan nothing. <c>IsAnswered</c>: the run is of one of the Actions that lead
+    /// to what the comparison is told, and not only of a completion Action with a failed run. Beside them, for each Action that was asked, how many run rows it has and whether one of them is
+    /// not to be trusted; and the rows of the right's Actions.
     /// </summary>
-    private async Task<IReadOnlyList<(StoredRun Run, RulesRunState State, bool IsAnswered)>> TrustedRunsAsync(RenewalCheckRight right, CompiledRuleIndex release, CancellationToken ct)
+    private async Task<(IReadOnlyList<(StoredRun Run, RulesRunState State, bool IsAnswered)> Runs, IReadOnlyDictionary<Guid, RenewalActionRuns> OfActions, IReadOnlyList<Entity> ActionRows)>
+        TrustedRunsAsync(RenewalCheckRight right, CompiledRuleIndex release, CancellationToken ct)
     {
         var found = new Dictionary<Guid, StoredRun>();
-        var actions = right.Tasks.Select(t => t.SourceActionId).OfType<Guid>()
-            .Concat((await ReadEventsAsync(ActionsOf(right.RightId, release), ct).ConfigureAwait(false)).Select(a => a.Id)).ToHashSet();
+        var ofActions = new Dictionary<Guid, RenewalActionRuns>();
+        var rows = await ReadEventsAsync(ActionsOf(right.RightId, release), ct).ConfigureAwait(false);
+        var actions = right.Tasks.Select(t => t.SourceActionId).OfType<Guid>().Concat(rows.Select(a => a.Id)).ToHashSet();
         foreach (var action in actions)
             await AddRunsOfAsync(action).ConfigureAwait(false);
 
@@ -111,12 +117,14 @@ internal sealed partial class RenewalCheckReader
         foreach (var action in right.ActionsWithFailedRun.Where(a => !actions.Contains(a)).Order())
             await AddRunsOfAsync(action).ConfigureAwait(false);
 
-        return [.. found.Where(r => IsEvaluation(r.Key, r.Value)).Select(r => (r.Value, r.Value.State!, answered.Contains(r.Key)))
-            .OrderBy(r => r.Item2.EvaluatedAt, StringComparer.Ordinal).ThenBy(r => r.Item2.RunId)];
+        return ([.. found.Where(r => IsEvaluation(r.Key, r.Value)).Select(r => (r.Value, r.Value.State!, answered.Contains(r.Key)))
+            .OrderBy(r => r.Item2.EvaluatedAt, StringComparer.Ordinal).ThenBy(r => r.Item2.RunId)], ofActions, rows);
 
         async Task AddRunsOfAsync(Guid action)
         {
-            foreach (var run in await RunsOfAsync(action, ct).ConfigureAwait(false))
+            var runs = await RunsOfAsync(action, ct).ConfigureAwait(false);
+            ofActions[action] = new RenewalActionRuns(runs.Count, runs.Any(r => !IsOwn(r)));
+            foreach (var run in runs)
                 found[run.RowId] = run.Run;
         }
     }
@@ -131,6 +139,11 @@ internal sealed partial class RenewalCheckReader
     private static bool IsEvaluation(Guid rowId, StoredRun run) =>
         run.State is { Confirmation: null, Closure: null, Candidate: null, TaskChoice: null, CloseChoice: null } state && state.RunId == rowId
         && RunRecorder.IsTrustedRunOf(run, state.ActionEventId, state.RightId, state.PassKey);
+
+    /// <summary>The row is this application's own and not marked: an evaluation at the id of its own pass, or a closure, a confirmation or a docket candidate.</summary>
+    private static bool IsOwn(FoundRun row) =>
+        IsEvaluation(row.RowId, row.Run)
+        || (row.Run is { IsIntact: true, IsMarkedTampered: false, State: { } state } && (state.Confirmation is not null || state.Closure is not null || state.Candidate is not null));
 
     /// <summary>The Actions about the right, by either link, of a type that a renewal rule of <paramref name="release"/> answers. A filter only: an Action found here leads to its runs and
     /// proves nothing.</summary>
@@ -182,7 +195,7 @@ internal sealed partial class RenewalCheckReader
         var periods = new Dictionary<(string Slot, int Period), RenewalRunPeriod>();
         foreach (var key in recorded.Select(p => (p.Slot, p.Period)).Concat(parts.Select(p => (Slot: p.Slot!, p.Period))).Distinct())
         {
-            string? notApplied = null;
+            string? notApplied = null, notRaised = null, refused = null;
             var created = new HashSet<string>(StringComparer.Ordinal);
             // The period's row first: when it was refused, nothing else of the period was tried.
             foreach (var part in parts.Where(p => p.Slot == key.Slot && p.Period == key.Period).OrderBy(p => p.Intent is RaiseRenewalIntent ? 0 : 1))
@@ -193,13 +206,23 @@ internal sealed partial class RenewalCheckReader
                     if (outcome.State == nameof(IntentState.Applied))
                         created.Add(member);
                     else if (outcome.State is not (nameof(IntentState.AlreadyApplied) or nameof(IntentState.NotChosen)))
+                    {
                         notApplied ??= outcome.Code ?? outcome.State;
+                        if (outcome.State is not (nameof(IntentState.AwaitingConfirmation) or nameof(IntentState.Drafted) or nameof(IntentState.ReviewItem)))
+                            refused ??= outcome.Code ?? outcome.State;
+                    }
+                    else if (part.Intent is RaiseRenewalIntent && outcome is { State: nameof(IntentState.NotChosen), Code: not ExecutorCodes.NotInThisPass })
+                        notRaised ??= outcome.Code;
                     if (IsThere(outcome) && outcome.EventId is { } task && part.Intent is CreateTaskIntent)
                         named[task] = new RenewalPlannedTask(key.Slot, key.Period, member, part.Intent.Rule.RuleKey);
                 }
             }
 
-            periods[key] = new RenewalRunPeriod(inProgress ? null : refusal ?? notApplied, created);
+            periods[key] = new RenewalRunPeriod(inProgress ? null : refusal ?? notApplied, created)
+            {
+                NotRaised = inProgress ? null : notRaised,
+                Refused = inProgress ? null : refusal ?? refused,
+            };
         }
 
         // A plan that is known and has no renewal says nothing about one, whatever became of the run.
@@ -228,14 +251,22 @@ internal sealed partial class RenewalCheckReader
         }
     }
 
-    /// <summary>The run as the look for failed runs takes it. A period of a run that failed or is in progress is not applied.</summary>
+    /// <summary>
+    /// The run as the look for failed runs takes it. A period of a run that failed or is in progress is not applied, and neither is one of a check pass that was not current: it applied
+    /// nothing, so an earlier run of the Action still stands as it ended.
+    /// </summary>
     private static RenewalKnownRun KnownOf(RulesRunState state, OutcomePlan? plan, RenewalRunEvidence of)
     {
         var failed = state.Status == RulesRunStatus.Failed ? state.ErrorCode ?? state.Execution?.Code ?? nameof(RulesRunStatus.Failed) : null;
         var applied = failed is null && state.Status != RulesRunStatus.InProgress
-            && state.Execution is not { State: EvaluateActionJobHandler.SkippedExecution or nameof(PlanExecutionState.NotExecuted) };
+            && state.Execution is not { State: EvaluateActionJobHandler.SkippedExecution or nameof(PlanExecutionState.NotExecuted) }
+            && state.Execution is not { State: EvaluateActionJobHandler.NothingToExecute, Code: EvaluateActionJobHandler.CheckPassNotCurrentCode };
         return new RenewalKnownRun(state.ActionEventId, of.StartedAt, of.LastWrittenAt, failed, applied, plan is not null || of.Periods.Count > 0,
-            of.Periods.ToDictionary(p => p.Key, p => applied && p.Value.RefusalCode is null));
+            of.Periods.ToDictionary(p => p.Key, p => applied && p.Value.RefusalCode is null))
+        {
+            State = state,
+            Evidence = of,
+        };
     }
 
     /// <summary>The Tasks of <paramref name="named"/> that are not among the right's own, read by their id. One that is gone is not in the answer.</summary>

@@ -1,7 +1,10 @@
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 
@@ -68,11 +71,30 @@ internal static class RenewalAttemptRules
         [ExecutorCodes.RenewalLeaseUnavailable] = RenewalNextAttempt.OnceADay,
         [ExecutorCodes.RenewalInputsUnavailable] = RenewalNextAttempt.OnceADay,
         [ExecutorCodes.PeriodTasksUnread] = RenewalNextAttempt.OnceADay,
+        [ExecutorCodes.TaskChoiceUnavailable] = RenewalNextAttempt.OnceADay,
         [ExecutorCodes.ClaimFault] = RenewalNextAttempt.OnceADay,
         [EvaluateActionJobHandler.FamilyUnreadableCode] = RenewalNextAttempt.OnceADay,
         [PlanExecutor.OfficeZoneCalendarsUnavailableCode] = RenewalNextAttempt.OnceADay,
         [RaiseRenewalHandler.Codes.RowUnavailable] = RenewalNextAttempt.OnceADay,
         [RaiseRenewalHandler.Codes.MistakeUnavailable] = RenewalNextAttempt.OnceADay,
+
+        // A fault the evaluation job tries again itself, and ends the run Failed with on its last delivery.
+        [EvaluateActionJobHandler.RunFaultCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.FactsFaultCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.SettingsUnavailableCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.SubjectStateUnavailableCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.BaseDateUnavailableCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.CandidateUnavailableCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.ReleaseNoneCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.ReleasePendingCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.ReleaseUnavailableCode] = RenewalNextAttempt.OnceADay,
+        [ReleaseImportErrors.UnknownMarker] = RenewalNextAttempt.OnceADay,
+        [TaskMissedRegardingCodes.Unavailable] = RenewalNextAttempt.OnceADay,
+        [CompletionRegardingCodes.Unavailable] = RenewalNextAttempt.OnceADay,
+        [EngineOpenBlockCodes.Unavailable] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.ExecutorFaultCode] = RenewalNextAttempt.OnceADay,
+        [EvaluateActionJobHandler.ExecutorFailedCode] = RenewalNextAttempt.OnceADay,
+        [EngineEventCreator.EventTypeReadFailedCode] = RenewalNextAttempt.OnceADay,
 
         [IpRenewalPeriodRules.RightClosedCode] = RenewalNextAttempt.WhenTheRightIsOpen,
         [EvaluateActionJobHandler.SubjectInactiveCode] = RenewalNextAttempt.WhenTheRightIsOpen,

@@ -1,5 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
@@ -77,7 +78,7 @@ internal sealed partial class RenewalCheckReader
     private static RenewalCompletionAction? CompletionOf(VerifiedEngineRow row, Guid rightId) =>
         row is { TypeCode: { } type, IntentKey: { } key, MemberKey: null }
         && CorrectedCompletionActions.PeriodOf(new RecordedAction(row.EventId, rightId, type, key, null, null, null)) is { } period
-            ? new RenewalCompletionAction(row.EventId, period, type, key, row.Stamp)
+            ? new RenewalCompletionAction(row.EventId, period, type, key, row.Stamp, row.Row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value)
             : null;
 
     /// <summary>The verified claims among <paramref name="rows"/>, by period; of several of one period the latest.</summary>
