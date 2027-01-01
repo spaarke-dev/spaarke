@@ -381,15 +381,28 @@ public class MessageColumnsGuardTests
         AssertSame("The compiled callers of the request's constructor", requests.Select(r => r.Member), compiled);
 
         // The reasons hold: the closed table lists do not name the table, and the general create tool asks.
-        Assert.DoesNotContain(RecordColumnSets.MessageTable,
-            Enum.GetValues<Sprk.Bff.Api.Models.Office.QuickCreateEntityType>()
-                .Select(Sprk.Bff.Api.Models.Office.QuickCreateFieldRequirements.GetLogicalName));
+        var quickCreateTables = Enum.GetValues<Sprk.Bff.Api.Models.Office.QuickCreateEntityType>().Select(QuickCreateTable).ToList();
+        Assert.Contains("sprk_matter", quickCreateTables);
+        Assert.DoesNotContain(RecordColumnSets.MessageTable, quickCreateTables);
         Assert.DoesNotContain(RecordColumnSets.MessageTable, Sprk.Bff.Api.Api.ChildRecordEndpoints.CreateTables);
         Assert.DoesNotContain(Sprk.Bff.Api.Services.Records.RecordFieldSets.All, s => s.Table == RecordColumnSets.MessageTable);
         var refusers = IlCallScan.MethodReferences(BffTypes.Value)
             .Where(r => r.Target.DeclaringType == typeof(RecordTableRules) && r.Target.Name == nameof(RecordTableRules.RefuseMessageCreate))
             .Select(r => CoreRecordPairUpdateCheckGuardTests.SourceMember(r.Caller, r.CallerMethod)).ToHashSet();
         Assert.Superset(new HashSet<string> { "ValidateChat", "ExecuteChatAsync" }, refusers);
+    }
+
+    /// <summary>The table a quick create of <paramref name="type"/> writes, or null for a type that has none: its create is refused.</summary>
+    private static string? QuickCreateTable(Sprk.Bff.Api.Models.Office.QuickCreateEntityType type)
+    {
+        try
+        {
+            return Sprk.Bff.Api.Models.Office.QuickCreateFieldRequirements.GetLogicalName(type);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
     }
 
     [Fact(DisplayName = "Message creates control: a request naming the table, by a literal or a constant, is found; another table is not")]
