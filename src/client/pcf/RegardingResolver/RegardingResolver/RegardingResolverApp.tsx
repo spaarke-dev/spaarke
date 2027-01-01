@@ -856,8 +856,9 @@ function stagePickOnNewForm(pending: IPendingRegarding): void {
 
 /**
  * v1.6.16 (#5193) — The choice already made on this new form, when the form redraws the control. `null` when there is
- * none, or when the form does not confirm it: `sprk_regardingrecordid` must hold its record, and so must its lookup
- * where the form has that column. A fresh form holds neither, so another form's choice is never taken over.
+ * none, or when the form does not confirm it: `sprk_regardingrecordid` must hold its record. Only this control fills
+ * that column on a new form, so a fresh form never takes over another form's choice. The lookup alone is not enough
+ * (a fresh form under the same parent holds it too) and is not asked for (it can be changed by hand after a pick).
  */
 function readOwnPendingChoice(hostEntity: string): IRegardingSelection | null {
   const pending = (window as unknown as { __sprk_regarding_pending__?: Partial<IPendingRegarding> })
@@ -867,11 +868,10 @@ function readOwnPendingChoice(hostEntity: string): IRegardingSelection | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const page = xrm?.Page as any;
   try {
-    const wanted = cleanGuid(pending.recordId).toLowerCase();
-    const same = (id: unknown): boolean => typeof id === 'string' && cleanGuid(id).toLowerCase() === wanted;
-    if (!same(page?.getAttribute?.('sprk_regardingrecordid')?.getValue?.())) return null;
-    const lookup = pending.lookupAttribute ? page.getAttribute(pending.lookupAttribute) : null;
-    if (lookup && !same(lookup.getValue?.()?.[0]?.id)) return null;
+    const held = page?.getAttribute?.('sprk_regardingrecordid')?.getValue?.();
+    if (typeof held !== 'string' || cleanGuid(held).toLowerCase() !== cleanGuid(pending.recordId).toLowerCase()) {
+      return null;
+    }
     return { entityType: pending.entityType, recordId: pending.recordId, recordName: pending.recordName ?? '' };
   } catch {
     return null;

@@ -2882,6 +2882,29 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
           expect(second.store.sprk_regardingrecordtype).toEqual([expect.objectContaining({ id: 'rt-guid' })]);
         });
 
+        test.each([
+          ['changed by hand to another one', false, PARENT_B],
+          ['emptied by hand', false, null],
+          ['changed by hand, and the control redrawn', true, PARENT_B],
+        ])('a picked lookup %s: the pick is saved as a whole', async (_what, redraw, byHand) => {
+          const form = makeForm('', { sprk_regardingproject: null });
+          const { view } = await pickOn(form.page);
+          const picked = { ...form.store };
+          form.store.sprk_regardingmatter = byHand ? matter(byHand) : null;
+          if (redraw) {
+            view.unmount();
+            openControl();
+            await settle();
+          }
+
+          save(form.page);
+
+          expect(form.store.sprk_regardingmatter).toEqual([expect.objectContaining({ id: PICKED })]);
+          expect(form.store.sprk_regardingrecordid).toBe(PICKED);
+          expect(form.store.sprk_regardingrecordname).toBe(picked.sprk_regardingrecordname);
+          expect(JSON.stringify(form.store).toLowerCase()).not.toContain(PARENT_B);
+        });
+
         /** Picks on a blank new form and holds the pick's reads until `release`. */
         const pickAndHold = async (page: unknown) => {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any

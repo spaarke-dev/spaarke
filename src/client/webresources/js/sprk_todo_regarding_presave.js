@@ -117,8 +117,9 @@
  * # Version
  *
  * v1.5.0 — the payload is taken only when the form being saved confirms it: the
- *          lookup it names holds its record on THIS form or, where the form has
- *          no such column, sprk_regardingrecordid does. Otherwise nothing is
+ *          lookup it names or sprk_regardingrecordid holds its record on THIS
+ *          form. The choice then wins as a whole, also over a lookup changed by
+ *          hand afterwards, so a row never mixes two records. Otherwise nothing is
  *          staged and it is logged. Needs RegardingResolver 1.6.16, which puts a
  *          pick on the form at once (2027-01-01, #5193)
  * v1.4.0 — every lookup this script stages or clears gets setSubmitMode("always"),
@@ -370,17 +371,18 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
 
     /**
-     * v1.5.0 (#5193) — whether the form being saved holds the payload's record: in the
-     * lookup the payload names or, where the form has no such column, in
-     * sprk_regardingrecordid. Neither column on the form means it cannot be told: false.
+     * v1.5.0 (#5193) — whether the form being saved holds the payload's record, in the
+     * lookup the payload names or in sprk_regardingrecordid. Either one shows that the
+     * choice was made on this form; a lookup changed by hand afterwards does not undo it.
+     * Neither column on the form means it cannot be told: false.
      */
     function isConfirmedByForm(formContext, pending) {
         try {
             var lookupName = pending.lookupAttribute || deriveLookupAttribute(pending.entityType);
             var lookup = lookupName ? formContext.getAttribute(lookupName) : null;
-            if (lookup) {
-                var value = lookup.getValue();
-                return Boolean(value && value[0]) && sameId(value[0].id, pending.recordId);
+            var value = lookup ? lookup.getValue() : null;
+            if (value && value[0] && sameId(value[0].id, pending.recordId)) {
+                return true;
             }
             var recordId = formContext.getAttribute("sprk_regardingrecordid");
             return Boolean(recordId) && sameId(recordId.getValue(), pending.recordId);

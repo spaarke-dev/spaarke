@@ -679,7 +679,11 @@ describe('sprk_todo_regarding_presave v1.5.0 — the form confirms the payload',
   test.each([
     ['a blank new form', FULL_FORM, {}],
     ['a new form under another record', FULL_FORM, { sprk_regardingmatter: lookupOf(PROJECT) }],
-    ['a form whose lookup is empty, whatever its record id says', FULL_FORM, { sprk_regardingrecordid: MATTER }],
+    [
+      'a new form under another record, with that record id',
+      FULL_FORM,
+      { sprk_regardingmatter: lookupOf(PROJECT), sprk_regardingrecordid: PROJECT },
+    ],
     ['a form without the lookup, with an empty record id', withoutMatter, {}],
     ['a form without the lookup, with another record id', withoutMatter, { sprk_regardingrecordid: PROJECT }],
     ['a form with neither column', ['sprk_regardingrecordname'], {}],
@@ -697,6 +701,12 @@ describe('sprk_todo_regarding_presave v1.5.0 — the form confirms the payload',
   test.each([
     ['the lookup holds it (braces and capitals aside)', FULL_FORM, { sprk_regardingmatter: lookupOf(`{${MATTER}}`) }],
     ['the form has no such lookup, and the record id holds it', withoutMatter, { sprk_regardingrecordid: MATTER }],
+    ['the lookup was emptied by hand after the pick', FULL_FORM, { sprk_regardingrecordid: MATTER }],
+    [
+      'the lookup was changed by hand after the pick',
+      FULL_FORM,
+      { sprk_regardingmatter: lookupOf(PROJECT), sprk_regardingrecordid: MATTER },
+    ],
   ] as Array<[string, string[], Record<string, unknown>]>)('staged when %s', (_what, fields, holds) => {
     const { formContext, calls } = makeFormContext(fields, 1, 'spy', holds);
     (window as any)[PENDING_GLOBAL] = payload();
@@ -706,4 +716,19 @@ describe('sprk_todo_regarding_presave v1.5.0 — the form confirms the payload',
     expect(lastValueFor(calls, 'sprk_regardingrecordnumber')).toBe('MAT-1');
     expect((window as any)[PENDING_GLOBAL]).toBeUndefined();
   });
+
+  test.each(['before', 'after'])(
+    'a new form under another record, saved %s its own record id is filled, takes nothing',
+    when => {
+      const { formContext, calls } = makeFormContext(FULL_FORM, 1, 'spy', {
+        sprk_regardingproject: [{ id: PROJECT, name: 'B', entityType: 'sprk_project' }],
+        sprk_regardingrecordid: when === 'after' ? PROJECT : null,
+      });
+      (window as any)[PENDING_GLOBAL] = payload();
+
+      presave.onSave(execCtx(formContext));
+
+      expect(calls).toHaveLength(0);
+    }
+  );
 });
