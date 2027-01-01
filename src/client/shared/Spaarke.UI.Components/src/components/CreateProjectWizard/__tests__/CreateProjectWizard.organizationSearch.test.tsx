@@ -4,7 +4,7 @@
  * sprk_organization has no `sprk_name`; its name column is `sprk_organizationname`. Both Create Project searches queried
  * `sprk_name`, so Dataverse refused every search and "Assigned Outside Counsel" found nothing:
  *   - the Assign Work follow-on step (the wizard config's `searchOrganizations`);
- *   - the Enter Info step's outside counsel (`ProjectService.searchOrganizations`).
+ *   - `ProjectService.searchOrganizations`.
  * Pinned here: both select, filter and order on `sprk_organizationname` and return its value as the item name, and
  * neither ever names `sprk_name` (must-fire: the previous query fails both).
  */
@@ -70,7 +70,7 @@ describe('Create Project — organization search uses sprk_organizationname (F-R
     expect(items).toEqual([{ id: ORG_ID, name: 'Jones & Smith PC' }]);
   });
 
-  it('ProjectService.searchOrganizations (Enter Info outside counsel) queries sprk_organizationname and returns the name', async () => {
+  it('ProjectService.searchOrganizations queries sprk_organizationname and returns the name', async () => {
     const { service, retrieveMultiple } = organizationDataService();
 
     const items = await new ProjectService(service).searchOrganizations('Jones');

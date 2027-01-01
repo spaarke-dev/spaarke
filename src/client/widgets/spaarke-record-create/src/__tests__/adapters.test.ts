@@ -249,39 +249,28 @@ describe('navPropFetch', () => {
     return ((await response.json()) as { value: Array<Record<string, string>> }).value;
   };
 
-  it('answers the project discovery with every lookup the project wizard binds, found by referenced entity', async () => {
+  it('answers the project discovery with exactly the lookups the project wizard binds', async () => {
     const value = await discover('sprk_project');
-    expect(value).toEqual(
-      expect.arrayContaining([
-        {
-          ReferencingAttribute: 'sprk_projecttype_ref',
-          ReferencingEntityNavigationPropertyName: 'sprk_ProjectType_Ref',
-          ReferencedEntity: 'sprk_projecttype_ref',
-        },
-        {
-          ReferencingAttribute: 'sprk_practicearea',
-          ReferencingEntityNavigationPropertyName: 'sprk_PracticeArea',
-          ReferencedEntity: 'sprk_practicearea_ref',
-        },
-      ])
-    );
-    // Attorney and paralegal share the contact table: two entries, told apart by the column hint.
-    expect(value.filter(v => v.ReferencedEntity === 'contact').map(v => v.ReferencingAttribute)).toEqual([
-      'sprk_assignedattorney1',
-      'sprk_assignedparalegal1',
+    expect(value).toEqual([
+      {
+        ReferencingAttribute: 'sprk_projecttype_ref',
+        ReferencingEntityNavigationPropertyName: 'sprk_ProjectType_Ref',
+        ReferencedEntity: 'sprk_projecttype_ref',
+      },
+      {
+        ReferencingAttribute: 'sprk_practicearea',
+        ReferencingEntityNavigationPropertyName: 'sprk_PracticeArea',
+        ReferencedEntity: 'sprk_practicearea_ref',
+      },
     ]);
-    expect(value.filter(v => v.ReferencedEntity === 'sprk_organization')).toHaveLength(1);
   });
 
-  it('answers the matter discovery by column, with the matter type and practice area', async () => {
+  it('answers the matter discovery with exactly the matter type and practice area', async () => {
     const value = await discover('sprk_matter');
     const byColumn = Object.fromEntries(value.map(v => [v.ReferencingAttribute, v.ReferencingEntityNavigationPropertyName]));
-    expect(byColumn).toMatchObject({
+    expect(byColumn).toEqual({
       sprk_mattertype: 'sprk_MatterType',
       sprk_practicearea: 'sprk_PracticeArea',
-      sprk_assignedattorney1: 'sprk_AssignedAttorney1',
-      sprk_assignedparalegal1: 'sprk_AssignedParalegal1',
-      sprk_assignedlawfirm1: 'sprk_AssignedLawFirm1',
     });
   });
 
