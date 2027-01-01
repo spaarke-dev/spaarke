@@ -516,6 +516,31 @@ public sealed class TimelineProjectionTests
         Assert.Empty(projection.Items);
     }
 
+    [Theory(DisplayName = "405am: a German entry from a PCT application that claims no priority says that no renewal rule was found, at its entry and after a recorded year; with priority claimed it does not")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NoRenewalRule_IsSaidOfAGermanEntryWithoutPriority(bool afterARecordedYear)
+    {
+        var entered = new EvaluationAction { ActionId = "entry", TypeCode = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", BaseDate = new LocalDate(2022, 10, 12) };
+        var paid = new EvaluationAction { ActionId = "paid", TypeCode = "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", BaseDate = new LocalDate(2023, 2, 1) };
+        var facts = PatentRight("DE", "XX-PAT-NP").With("asset.dates.grant", FactValue.Null).With("asset.status.lifecycle", "PENDING").With(StageFact, "FILED")
+            .With("asset.dates.nationalPhaseEntry", RenewalFixtures.Day("2022-10-12"))
+            .Without("asset.parent").With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", RenewalFixtures.Day("2020-03-15"));
+        if (afterARecordedYear)
+            facts = facts.Recorded(3, 3);
+        TimelineProjection With(string claim) => OfRight(facts.With("asset.priorityClaim.code", claim), null, afterARecordedYear ? [entered, paid] : [entered]);
+
+        var none = With("NONE");
+        var said = Assert.Single(none.Diagnostics, d => d.Kind == ProjectionDiagnosticKind.NoRenewalRule);
+        Assert.Equal(
+            "No renewal rule was found for this right (DE, XX-PAT-NP), so no renewal dates are projected. Please check with the office whether a renewal fee is due.", said.Message);
+        Assert.DoesNotContain(none.Items, item => item.Kind == ProjectedItemKind.RenewalPeriod);
+
+        var claimed = With("CLAIMED");
+        Assert.DoesNotContain(claimed.Diagnostics, d => d.Kind == ProjectionDiagnosticKind.NoRenewalRule);
+        Assert.Contains(claimed.Items, item => item.Kind == ProjectedItemKind.RenewalPeriod);
+    }
+
     [Fact(DisplayName = "405am: nothing is said of a missing rule where a rule applies, where nothing can be known, or where no fee is owed")]
     public void NoRenewalRule_IsNotSaid()
     {
