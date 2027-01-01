@@ -1,5 +1,5 @@
 /**
- * `sprk_todo_regarding_presave.js` (v1.4.0) — CREATE-mode staging bridge tests.
+ * `sprk_todo_regarding_presave.js` (v1.5.0) — CREATE-mode staging bridge tests.
  *
  * This web resource is the ONLY thing that gets the FR-26 core-ancestor stamp
  * onto a brand-new child record's INSERT. If it silently skips a stamp the row
@@ -44,11 +44,23 @@ interface SetCall {
 type SubmitModeBehaviour = 'spy' | 'absent' | 'throws';
 
 interface FakeAttribute {
+  getValue: () => unknown;
   setValue: (v: unknown) => void;
   setSubmitMode?: (mode: string) => void;
 }
 
-function makeFormContext(fieldsOnForm: string[], formType = 1, submitMode: SubmitModeBehaviour = 'spy') {
+/**
+ * What the form holds before the save. 'own' — the record of the pending payload, as the control leaves it there after
+ * a pick or an auto-detect; otherwise the values given (v1.5.0, #5193).
+ */
+type FormHolds = 'own' | Record<string, unknown>;
+
+function makeFormContext(
+  fieldsOnForm: string[],
+  formType = 1,
+  submitMode: SubmitModeBehaviour = 'spy',
+  holds: FormHolds = 'own'
+) {
   const calls: SetCall[] = [];
   // setSubmitMode calls share `seq` with setValue, so "after its setValue" is observable.
   const submits: SetCall[] = [];
@@ -56,6 +68,12 @@ function makeFormContext(fieldsOnForm: string[], formType = 1, submitMode: Submi
   const attrs = new Map<string, FakeAttribute>();
   for (const f of fieldsOnForm) {
     const attr: FakeAttribute = {
+      getValue: () => {
+        if (holds !== 'own') return holds[f] ?? null;
+        const pending = (window as any)[PENDING_GLOBAL];
+        if (f === 'sprk_regardingrecordid') return pending?.recordId ?? null;
+        return f === pending?.lookupAttribute ? [{ id: `{${String(pending.recordId).toUpperCase()}}` }] : null;
+      },
       setValue: (v: unknown) => {
         calls.push({ seq: seq++, field: f, value: v });
       },
@@ -115,8 +133,8 @@ describe('sprk_todo_regarding_presave (FR-26 CREATE-mode staging)', () => {
     delete (window as any)[PENDING_GLOBAL];
   });
 
-  test('version is 1.4.0 (the ancestor-staging contract + submit mode for locked controls)', () => {
-    expect(presave.VERSION).toBe('1.4.0');
+  test('version is 1.5.0 (the payload is taken only when the form confirms it)', () => {
+    expect(presave.VERSION).toBe('1.5.0');
   });
 
   // -------------------------------------------------------------------------
@@ -623,4 +641,94 @@ describe('sprk_todo_regarding_presave v1.4.0 — submit mode for locked controls
     expect(presave._internals.setLookupIfPresent(single, 'sprk_regardingmatter', MATTER, '', 'sprk_matter')).toBe(true);
     expect(presave._internals.clearLookupIfPresent(single, 'sprk_regardingmatter')).toBe(true);
   });
+});
+
+// ---------------------------------------------------------------------------
+// v1.5.0 (#5193) — a new record takes only the related record chosen on its own form.
+// ---------------------------------------------------------------------------
+
+describe('sprk_todo_regarding_presave v1.5.0 — the form confirms the payload', () => {
+  const payload = (over: Record<string, unknown> = {}) => ({
+    hostEntity: 'sprk_todo',
+    entityType: 'sprk_matter',
+    lookupAttribute: 'sprk_regardingmatter',
+    recordId: MATTER,
+    recordName: 'Smith v. Jones',
+    recordUrl: 'https://x/',
+    recordNumber: 'MAT-1',
+    ancestorStamps: [],
+    clearLookups: [],
+    ...over,
+  });
+  let warnSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete (window as any)[PENDING_GLOBAL];
+  });
+
+  const lookupOf = (id: string) => [{ id, name: '', entityType: 'sprk_matter' }];
+  const withoutMatter = FULL_FORM.filter(f => f !== 'sprk_regardingmatter');
+
+  test.each([
+    ['a blank new form', FULL_FORM, {}],
+    ['a new form under another record', FULL_FORM, { sprk_regardingmatter: lookupOf(PROJECT) }],
+    [
+      'a new form under another record, with that record id',
+      FULL_FORM,
+      { sprk_regardingmatter: lookupOf(PROJECT), sprk_regardingrecordid: PROJECT },
+    ],
+    ['a form without the lookup, with an empty record id', withoutMatter, {}],
+    ['a form without the lookup, with another record id', withoutMatter, { sprk_regardingrecordid: PROJECT }],
+    ['a form with neither column', ['sprk_regardingrecordname'], {}],
+  ] as Array<[string, string[], Record<string, unknown>]>)('%s stages nothing and says so', (_what, fields, holds) => {
+    const { formContext, calls, submits } = makeFormContext(fields, 1, 'spy', holds);
+    (window as any)[PENDING_GLOBAL] = payload();
+
+    presave.onSave(execCtx(formContext));
+
+    expect(calls).toHaveLength(0);
+    expect(submits).toHaveLength(0);
+    expect(warnSpy.mock.calls.some(c => String(c[0]).includes('nothing staged'))).toBe(true);
+  });
+
+  test.each([
+    ['the lookup holds it (braces and capitals aside)', FULL_FORM, { sprk_regardingmatter: lookupOf(`{${MATTER}}`) }],
+    ['the form has no such lookup, and the record id holds it', withoutMatter, { sprk_regardingrecordid: MATTER }],
+    ['the lookup was emptied by hand after the pick', FULL_FORM, { sprk_regardingrecordid: MATTER }],
+    [
+      'the lookup was changed by hand after the pick',
+      FULL_FORM,
+      { sprk_regardingmatter: lookupOf(PROJECT), sprk_regardingrecordid: MATTER },
+    ],
+  ] as Array<[string, string[], Record<string, unknown>]>)('staged when %s', (_what, fields, holds) => {
+    const { formContext, calls } = makeFormContext(fields, 1, 'spy', holds);
+    (window as any)[PENDING_GLOBAL] = payload();
+
+    presave.onSave(execCtx(formContext));
+
+    expect(lastValueFor(calls, 'sprk_regardingrecordnumber')).toBe('MAT-1');
+    expect((window as any)[PENDING_GLOBAL]).toBeUndefined();
+  });
+
+  test.each(['before', 'after'])(
+    'a new form under another record, saved %s its own record id is filled, takes nothing',
+    when => {
+      const { formContext, calls } = makeFormContext(FULL_FORM, 1, 'spy', {
+        sprk_regardingproject: [{ id: PROJECT, name: 'B', entityType: 'sprk_project' }],
+        sprk_regardingrecordid: when === 'after' ? PROJECT : null,
+      });
+      (window as any)[PENDING_GLOBAL] = payload();
+
+      presave.onSave(execCtx(formContext));
+
+      expect(calls).toHaveLength(0);
+    }
+  );
 });
