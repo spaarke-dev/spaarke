@@ -112,6 +112,9 @@ internal sealed record IpRenewalStandingAnswer
 /// (<see cref="IpRenewalDecisionKey.NextDecidedOn"/>), which the closure entry requires the record to carry. No stage moves in 064g-1: the
 /// Will-lapse move and its restore land together in 064g-2 (with 064f), so neither exists without the other. The caller's Write on the RIGHT
 /// for a move away from Abandon is checked once, by rules task 410's route; W5 keeps no principal.</para>
+/// <para><b>A payment under way</b> (<see cref="IpRenewalDecisionRules.IsPaymentUnderWay"/>). A Hold and an Abandon of the closure entry are Refused
+/// <c>ip_renewal.payment_under_way</c>; a Pay names the person and leaves the pipeline as it is. A period that is not open any more is <c>decision_closed</c>
+/// first. An empty pipeline counts as under way and is logged (<see cref="IpRenewalDecisionRules.PaymentStepMissingCode"/>).</para>
 /// <para><b>A payment on a lapsed period</b> (rules-engine task 405d): the outcome entry, and only it, takes a Paid outcome on an open row whose pipeline is
 /// Lapsed when the right's latest reinstatement is trusted, the period is at or below its skip limit (<see cref="IpReinstatementReader"/>, W3's own reader)
 /// and the right is not closed as lapsed now. All of it is read under the lease. A reinstatement that is not trusted is Refused
@@ -701,6 +704,12 @@ internal sealed partial class IpRenewalDecisionWriter
                             },
                         };
                     }
+                }
+
+                if (verdict.PaymentStepMissing)
+                {
+                    _logger.LogWarning("[IP-RENEWAL-DECISION] {Code} | RightId: {RightId} | RenewalId: {RenewalId}",
+                        IpRenewalDecisionRules.PaymentStepMissingCode, rightId, input.RenewalId);
                 }
 
                 // Standing entry, nothing to write: how the period stands on the row as judged. Read before any result is logged.

@@ -285,6 +285,26 @@ internal static class IpRenewalDecisionKey
         { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
     };
 
+    /// <summary>What a record's facts say of a payment under way whose row names no step.</summary>
+    internal const string PaymentStepNotStated = "NOT_STATED";
+
+    /// <summary>The name of a row's <c>sprk_pipeline</c> as the step of a payment under way (<see cref="IpRenewalDecisionRules.PaymentStepOf"/>):
+    /// <see cref="PaymentStepNotStated"/> for none, and <c>OPT{value}</c> for a value this helper does not name.</summary>
+    internal static string PaymentStepText(long? pipeline) => pipeline switch
+    {
+        null => PaymentStepNotStated,
+        IpRenewalDecisionRules.PipelineUnprocessed => "UNPROCESSED",
+        IpRenewalDecisionRules.PipelineReminderSent => "REMINDER_SENT",
+        IpRenewalDecisionRules.PipelineInstructedToPay => "INSTRUCTED_TO_PAY",
+        IpRenewalDecisionRules.PipelineInstructedToAbandon => "INSTRUCTED_TO_ABANDON",
+        IpRenewalDecisionRules.PipelinePaidAwaitingReceipt => "PAID_AWAITING_RECEIPT",
+        IpRenewalDecisionRules.PipelineReceiptReceived => "RECEIPT_RECEIVED",
+        IpRenewalDecisionRules.PipelineClosed => "CLOSED",
+        IpRenewalDecisionRules.PipelineAbandoned => "ABANDONED",
+        IpRenewalDecisionRules.PipelineLapsed => "LAPSED",
+        { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
+    };
+
     /// <summary>Whether <paramref name="priorDecisionFact"/> is a name <see cref="PriorText"/> writes.</summary>
     internal static bool IsPriorText(string? priorDecisionFact) => TransitionOfFacts(priorDecisionFact, null) is not null;
 

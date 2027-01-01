@@ -147,6 +147,9 @@ internal sealed record IpRenewalDecisionVerdict(
     /// close it (<see cref="IpRenewalDecisionRules.LapseDateNoZoneCode"/>; the writer logs and counts it).</summary>
     public bool LapseDateNoZone { get; init; }
 
+    /// <summary>The period has a payment under way and its pipeline is empty (<see cref="IpRenewalDecisionRules.PaymentStepMissingCode"/>; the writer logs it).</summary>
+    public bool PaymentStepMissing { get; init; }
+
     internal static IpRenewalDecisionVerdict Refuse(string code) => new(IpRenewalDecisionVerdictKind.Refuse, code, Empty);
 
     internal static IpRenewalDecisionVerdict Already() =>
@@ -169,7 +172,7 @@ internal sealed record IpRenewalDecisionVerdict(
 /// <para><b>Columns written</b> (task-064-notes.md §2; option values by label order, Set-IpRenewalSchema.ps1):</para>
 /// <list type="bullet">
 /// <item>PAY: decision Pay, actor User, decided by and on, the reason (or cleared), On hold cleared (any other outcome untouched), pipeline
-/// Instructed to pay.</item>
+/// Instructed to pay; while a payment is under way (<see cref="IsPaymentUnderWay"/>) the pipeline is untouched. Then neither ABANDON nor HOLD is written.</item>
 /// <item>ABANDON: decision Abandon, actor User, decided by and on, the reason (required), outcome Abandoned, pipeline Abandoned; the right moves
 /// to Will lapse (owner 2026-12-19; a seam until 064f seeds the stage).</item>
 /// <item>HOLD: decision Hold, actor User, decided by and on, the reason (or cleared), outcome On hold; pipeline untouched.</item>
@@ -224,8 +227,13 @@ internal static class IpRenewalDecisionRules
 
     // sprk_pipeline: Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed,
     // Abandoned, Lapsed.
+    internal const long PipelineUnprocessed = 100000000;
+    internal const long PipelineReminderSent = 100000001;
     internal const long PipelineInstructedToPay = 100000002;
+    internal const long PipelineInstructedToAbandon = 100000003;
     internal const long PipelinePaidAwaitingReceipt = 100000004;
+    internal const long PipelineReceiptReceived = 100000005;
+    internal const long PipelineClosed = 100000006;
     internal const long PipelineAbandoned = 100000007;
     internal const long PipelineLapsed = 100000008;
 
@@ -326,6 +334,12 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>Final (a person's entries): the person does not hold Write on the renewal row now. Nothing was written.</summary>
     internal const string WriteNotHeldCode = "ip_renewal.write_not_held";
+
+    /// <summary>Final: a payment of the period is under way (<see cref="IsPaymentUnderWay"/>), so neither a Hold nor an Abandon is stored.</summary>
+    internal const string PaymentUnderWayCode = "ip_renewal.payment_under_way";
+
+    /// <summary>Not an error, for the log: the period has a payment under way and its pipeline is empty.</summary>
+    internal const string PaymentStepMissingCode = "ip_renewal.payment_step_missing";
 
     /// <summary>Final: the engine does not confirm the due-date Task the outcome entry names.</summary>
     internal const string TaskUnconfirmedCode = "ip_renewal.task_unconfirmed";
@@ -661,8 +675,25 @@ internal static class IpRenewalDecisionRules
         hasLaterPeriod || LapseDatePassed(row, nowUtc) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
 
     /// <summary>
+    /// Whether a payment of the period is under way, by the row as read (its decision, outcome and pipeline): the decision is Pay and its pipeline is no longer
+    /// Instructed to pay, or its outcome is no longer open. THE one predicate, for W5, for a preview and for a caller that asks before it closes a Task; W5's own
+    /// judgement of the current row decides. An empty pipeline counts. A closed outcome counts as well, so a caller asks first whether the period is open, or asks
+    /// <see cref="PaymentStepOf"/>. Pure.
+    /// </summary>
+    internal static bool IsPaymentUnderWay(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Decision == DecisionPay && (row.Pipeline != PipelineInstructedToPay || !IpFactCodes.IsOpenOutcome(row.Outcome));
+    }
+
+    /// <summary>The step of the payment under way (<see cref="IsPaymentUnderWay"/>) of a period that is still open, as a record's facts name it
+    /// (<see cref="IpRenewalDecisionKey.PaymentStepText"/>); null when there is none, and for a period that is not open.</summary>
+    internal static string? PaymentStepOf(IpRenewalDecisionRow row) =>
+        IsPaymentUnderWay(row) && IpFactCodes.IsOpenOutcome(row.Outcome) && !IsDecisionClosed(row) ? IpRenewalDecisionKey.PaymentStepText(row.Pipeline) : null;
+
+    /// <summary>
     /// The verdict for a row that <see cref="HoldsEndedStandingDecision"/>, withdrawn at <paramref name="now"/> (<see cref="IpRenewalDecisionKey.NextDecidedOn"/>):
-    /// a Pay is withdrawn while its pipeline is still Instructed to pay, because any later step means that somebody acted on it; an Abandon unless it
+    /// a Pay is withdrawn unless its payment is under way (<see cref="IsPaymentUnderWay"/>); an Abandon unless it
     /// <paramref name="abandonStays"/> (<see cref="AbandonStays"/>). What stays is not written. Every cleared column is named, so
     /// <see cref="AfterWrite"/> sees the row as it will be.
     /// </summary>
@@ -670,7 +701,7 @@ internal static class IpRenewalDecisionRules
     {
         ArgumentNullException.ThrowIfNull(row);
         var isAbandon = row.Decision == DecisionAbandon;
-        if (isAbandon ? abandonStays : row.Pipeline != PipelineInstructedToPay || !IpFactCodes.IsOpenOutcome(row.Outcome))
+        if (isAbandon ? abandonStays : IsPaymentUnderWay(row))
         {
             return new IpRenewalDecisionVerdict(
                 IpRenewalDecisionVerdictKind.NothingToDecide, isAbandon ? StandingAbandonKeptCode : StandingPayKeptCode, new Dictionary<string, object?>());
@@ -1059,6 +1090,11 @@ internal static class IpRenewalDecisionRules
         // so unique), and the row names them. Never "already written" to a person whose decision the row does not hold.
         if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by)
             return IpRenewalDecisionVerdict.Already();
+        // A payment under way: a Hold and an Abandon are refused, and a Pay leaves the pipeline as it is.
+        var paymentStep = PaymentStepOf(row);
+        var stepMissing = paymentStep == IpRenewalDecisionKey.PaymentStepNotStated;
+        if (paymentStep is not null && option != DecisionPay)
+            return IpRenewalDecisionVerdict.Refuse(PaymentUnderWayCode) with { PaymentStepMissing = stepMissing };
         // A move away from Abandon: only before the period's lapse date (uac-r2). Rules task 410's route checks Write on the right (one check).
         var leavesAbandon = option != DecisionAbandon && IsAbandoned(row);
         var noZone = leavesAbandon && (row.GraceEnd ?? row.DueDate) is not null && !IpOfficeLocalDate.HasZone(row.OfficeZoneId);
@@ -1079,7 +1115,8 @@ internal static class IpRenewalDecisionRules
                 // On hold, or Abandoned when leaving Abandon (D-21a): cleared, so the period is open again.
                 if (row.Outcome is IpFactCodes.OutcomeOnHold or IpFactCodes.OutcomeAbandoned)
                     columns[OutcomeColumn] = null;
-                columns[PipelineColumn] = new OptionSetValue((int)PipelineInstructedToPay);
+                if (paymentStep is null)
+                    columns[PipelineColumn] = new OptionSetValue((int)PipelineInstructedToPay);
                 break;
             case IpRenewalDecisionKey.Abandon:
                 columns[OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
@@ -1098,6 +1135,7 @@ internal static class IpRenewalDecisionRules
         return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: decision == IpRenewalDecisionKey.Abandon)
         {
             LapseDateNoZone = noZone,
+            PaymentStepMissing = stepMissing,
         };
     }
 
