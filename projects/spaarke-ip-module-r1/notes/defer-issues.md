@@ -29,6 +29,7 @@
 | DEF-71 | After a conflict on a sent write the stored record decides the answer: stage change, filing type administration. Done, PR #5100 | IP module | #4980 |
 | DEF-73 | A reinstatement found stored runs the steps after its commit. **Before the reinstatement route is switched on anywhere** | IP module | #5101 |
 | DEF-74 | Key-fields: an unknown option sent with a parent, filing type or family change is 400, as when it is sent alone | IP module | #5112 |
+| DEF-75 | The cascade of the ancestor stamps skips and names a child table that is not installed. **Before a BFF with these tables runs in an environment that lacks one** | IP module, uac-r2 reviews | #5150 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -960,3 +961,7 @@ Both ways in: the check before the write (a repeated request) and the one after 
 ## DEF-74 (#5112): an unknown option in the application transaction
 
 Required: a value Dataverse does not accept is 400 on both ways of the key-fields change, with nothing changed; a fault that is not about the value stays 500. Existing behaviour, found with the priority claim column.
+
+## DEF-75 (#5150): the cascade and a child table that is not installed
+
+Required: one rule in `CoreAncestorRestamper.CascadeAsync`: a child table that is not installed is skipped and named, not a failure, for every caller; the reconciliation job then no longer adds it to `holdTables`. Own small PR or with the next change there; one Opus review; landed SHA to uac-r2. Until then the solution release comes before the BFF in an environment that lacks one of these tables.
