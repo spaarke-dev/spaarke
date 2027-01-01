@@ -4392,3 +4392,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5190 (RegardingResolver 1.6.15, opening a saved record changes nothing, #5080): AGREE at 2aaedd831c499c7137a76c65f1403ef98daef646 by reading. SpaarkeMaster 1.6.0.1 needs the control at 1.6.15.
 - 2027-01-01: PR 5190: AGREE at the new head e87dc04b189bf7861dea59a3267da71c9fb397b1 by reading. Issue #5193 is fixed before SpaarkeMaster 1.6.0.1; full SHA to uac-r2.
 - 2027-01-01: PR 5173 (onboarding 046) LANDED as 4b8b0e898eff88d0997ff03e6eec4c795f6638c1 (tree equals the agreed head merged in). No Don't Monitor flag before its marked test on dev with build 129.
+- 2027-01-01: PR 5195 (#5193, control 1.6.16 with pre-save script 1.5.0, always imported together): AGREE at 17c8fe347c3749d95e48f30e0dd1f9eda9fc702a by reading; after PR 5190. SpaarkeMaster 1.6.0.1 needs both.
