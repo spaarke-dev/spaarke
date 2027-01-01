@@ -49,6 +49,25 @@ public class IntakeHarnessBindingContractTests
         result.Harness.Should().BeSameAs(nda);
     }
 
+    /// <summary>spaarke-rules-engine-r1 task 511: committed as disabled, so seeding an environment does not switch docketing on.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CommittedDocketingRow_RoutesToTheDocketingHarness_OnlyOnceEnabled(bool isEnabled)
+    {
+        var docketing = new KeyedHarness("docketing");
+        var rows = LoadIntakeHarnessRows();
+        var row = rows.Single(r => r.GetAttributeValue<string>("sprk_consumercode") == "docketing");
+        row.GetAttributeValue<bool>("sprk_enabled").Should().BeFalse("enabling it needs the owner's go");
+        row["sprk_enabled"] = isEnabled;
+
+        // Dataverse answers the routing's own query with enabled rows only.
+        var result = await CreateRegistry([.. rows.Where(r => r.GetAttributeValue<bool>("sprk_enabled"))], new KeyedHarness("nda"), docketing)
+            .ResolveAsync("docketing", documentType: null);
+
+        result.Harness.Should().BeSameAs(isEnabled ? docketing : null);
+    }
+
     [Fact]
     public async Task CommittedRows_RouteAnUncataloguedRequestType_ToNoHarness()
     {
@@ -60,12 +79,14 @@ public class IntakeHarnessBindingContractTests
         result.Outcome.Should().Be(IntakeHarnessResolutionOutcome.NoBinding);
     }
 
-    [Fact]
-    public void CommittedNdaRow_IsNotProjectableOrDispatchableByTheAssistant()
+    [Theory]
+    [InlineData("nda")]
+    [InlineData("docketing")]
+    public void CommittedRow_IsNotProjectableOrDispatchableByTheAssistant(string harness)
     {
         var row = LoadMirrorRows().Single(r =>
             r.GetProperty("consumerType").GetString() == ConsumerTypes.IntakeHarness
-            && r.GetProperty("consumerCode").GetString() == "nda");
+            && r.GetProperty("consumerCode").GetString() == harness);
 
         foreach (var column in new[] { "toolDescription", "surfaces", "chipTransitions", "onEventBindings" })
         {

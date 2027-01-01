@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -100,6 +101,32 @@ public sealed class DocketingRegistrationTests
         var world = new DocketingWorld("Document Code: CTNF\nMail Date: December 1, 2026\nUS Application No. 99/000,001") { RightCheck = Check(rights).OrdinaryAsync };
         world.Add(app: "99000001", id: Right);
         return world;
+    }
+
+    [Fact]
+    public void TheRequestType_IsTheHarness_AndHasNoClassifier()
+    {
+        IntakeRunJobHandler.RequestTypeTokens[100000004].Should().Be(DocketingIntakeHarness.HarnessKey);
+        IntakeSubjectClassifier.SubDomainOf(DocketingIntakeHarness.HarnessKey).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("letter.PDF", true)]
+    [InlineData("letter.docx", true)]
+    [InlineData("letter.doc", true)]
+    [InlineData("letter.txt", true)]
+    [InlineData("letter.html", true)]
+    [InlineData("report.eml", true)]
+    [InlineData("report.msg", true)]
+    [InlineData("logo.png", false)]
+    [InlineData("figures.xlsx", false)]
+    [InlineData("letter", false)]
+    [InlineData(null, false)]
+    public void ALetter_IsAFileTheTextReaderReads(string? file, bool isReviewable)
+    {
+        IntakeSubjectClassifier.IsReviewableFileName(DocketingIntakeHarness.HarnessKey, file).Should().Be(isReviewable);
+        if (isReviewable)
+            new DocumentIntelligenceOptions().IsFileTypeSupported(Path.GetExtension(file!)).Should().BeTrue();
     }
 
     [Theory]

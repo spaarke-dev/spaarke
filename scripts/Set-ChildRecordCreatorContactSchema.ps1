@@ -23,7 +23,8 @@
                      relationship to contact, which supports merge - 81/81 in dev, 2026-10-11), and RemoveLink for Delete (and for
                      Archive, when the environment's Web API exposes that cascade).
                      sprk_servicerequest.sprk_requesttype: local choice, 100000000 NDA Assessment, 100000001 Invention
-                     Submission, 100000002 Policy Question, 100000003 Trademark Search.
+                     Submission, 100000002 Policy Question, 100000003 Trademark Search, 100000004 Docketing
+                     (spaarke-rules-engine-r1 task 511; added with the same option on sprk_communicationaccount.sprk_intakedefaultrequesttype).
                      sprk_servicerequest.sprk_intakedata: memo, MaxLength 1,048,576, format Text.
                      Each create is get-before-create. Existing and identical = OK, no write. Existing and different =
                      reported FAIL (drift) and NOTHING about that column is changed (not secured, not granted).
@@ -148,7 +149,7 @@ $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
 $IntakeMaxLength = 1048576
 $IntakeFormat = 'Text'
 # A plain hashtable on purpose: an [ordered] dictionary indexed by an int is positional, not by key.
-$RequestTypeOptions = @{ 100000000 = 'NDA Assessment'; 100000001 = 'Invention Submission'; 100000002 = 'Policy Question'; 100000003 = 'Trademark Search' }
+$RequestTypeOptions = @{ 100000000 = 'NDA Assessment'; 100000001 = 'Invention Submission'; 100000002 = 'Policy Question'; 100000003 = 'Trademark Search'; 100000004 = 'Docketing' }
 # Merge = Cascade: Dataverse forces it on relationships to contact (merge-capable); a NoCascade request is stored as Cascade.
 $ExpectedCascadeBase = [ordered]@{ Assign = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade'; Reparent = 'NoCascade'; Merge = 'Cascade'; Delete = 'RemoveLink' }
 function RelationshipSchemaName([string]$Table) { "sprk_contact_$($Table)_createdbycontact" }

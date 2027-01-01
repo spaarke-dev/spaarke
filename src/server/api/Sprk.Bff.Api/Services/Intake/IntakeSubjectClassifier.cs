@@ -226,6 +226,7 @@ public class IntakeSubjectClassifier
         new Dictionary<string, Func<string?, bool>>(StringComparer.Ordinal)
         {
             ["nda"] = Harnesses.Nda.NdaIntakeHarness.IsReviewableFileName,
+            [Harnesses.Docketing.DocketingIntakeHarness.HarnessKey] = Harnesses.Docketing.DocketingIntakeHarness.IsReviewableFileName,
         };
 
     /// <summary>

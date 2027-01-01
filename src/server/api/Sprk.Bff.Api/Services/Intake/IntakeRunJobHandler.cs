@@ -61,6 +61,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         [100000001] = "invention-submission",
         [100000002] = "policy-question",
         [100000003] = "trademark-search",
+        [100000004] = Harnesses.Docketing.DocketingIntakeHarness.HarnessKey,
     };
 
     private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
