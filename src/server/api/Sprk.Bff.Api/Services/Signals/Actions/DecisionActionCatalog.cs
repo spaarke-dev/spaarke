@@ -858,7 +858,7 @@ public static class DecisionActionCatalog
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true) };
 
     /// <summary>The two monitoring decisions, a closed set of their own, recorded by <c>DecisionRecordWriter.WriteDontMonitorDecisionAsync</c> only:
-    /// no Signals plan and no other entry accepts them. Their codes never overlap another set (checked at static initialisation).</summary>
+    /// no Signals plan and no other entry accepts them. Their codes never overlap the Signals, billing, Procedure or onboarding sets (checked at static initialisation).</summary>
     private static readonly DecisionActionDefinition[] MonitoringDefinitions = SeparateMonitoring(Mutualize(
     [
         Monitoring(SetDontMonitorCode, "Turn monitoring off", "Leaves the record out of every monitoring rule"),
