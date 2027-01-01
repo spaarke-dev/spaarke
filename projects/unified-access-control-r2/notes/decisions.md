@@ -4338,3 +4338,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: IP: a renewal decision needs the right's family: own small PR, full SHA to me; live before `Rules:IpRenewals:Enabled` in any environment.
 - 2027-01-01: IP DEF-79: shape agreed with conditions (private notes), full SHA due.
 - 2027-01-01: rules row 181 answered (private notes): condition before `Rules:IpRenewals:Enabled` in any environment, full SHA to me.
+- 2027-01-01: IP DEF-79: own code for the "try again" answer agreed; IP's PR first, then rules row 181.
