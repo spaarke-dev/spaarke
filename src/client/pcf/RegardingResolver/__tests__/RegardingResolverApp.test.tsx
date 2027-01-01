@@ -16,7 +16,7 @@
  */
 
 import * as React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FluentProvider, tokens, webLightTheme } from '@fluentui/react-components';
 import { regardingRowStyles } from '@spaarke/ui-components/dist/theme/regardingRowStyles';
 
@@ -2597,6 +2597,56 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
         expect(seam).toBeDefined();
         expect(seam.entityType).toBe('sprk_project');
         expect(seam.lookupAttribute).toBe('sprk_regardingproject');
+      } finally {
+        restore();
+      }
+    });
+
+    // #5080 — opening a record's form changes nothing on the record. The auto-detect is for a new row only.
+    test.each([
+      ['its related-record fields are filled', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'],
+      ['its related-record fields are empty', null],
+    ])('#5080 — a saved record opened with a filled lookup writes nothing when %s', async (_when, storedRecordId) => {
+      mockRefileThroughBff.mockClear();
+      const { attrCalls, restore } = buildCreateModeXrmWithPrePopulated({
+        sprk_regardingmatter: {
+          id: '{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}',
+          name: 'Smith v. Jones',
+          entityType: 'sprk_matter',
+        },
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      const save = jest.fn().mockResolvedValue(undefined);
+      w.Xrm.Page.data = { entity: { getId: () => '{11111111-1111-1111-1111-111111111111}', save } };
+      w.Xrm.Page.ui = { getFormType: () => 2 };
+      const getAttribute = w.Xrm.Page.getAttribute;
+      w.Xrm.Page.getAttribute = jest.fn((name: string) =>
+        name === 'sprk_regardingrecordid' ? { getValue: () => storedRecordId, setValue: jest.fn() } : getAttribute(name)
+      );
+      delete w.__sprk_regarding_pending__;
+      const onRecordTypeChanged = jest.fn();
+
+      try {
+        const { context, updateRecordMock } = buildContext();
+        renderWithProvider(
+          <RegardingResolverApp
+            context={context as unknown as Parameters<typeof RegardingResolverApp>[0]['context']}
+            readOnly={false}
+            onRecordTypeChanged={onRecordTypeChanged}
+            version="1.6.15"
+          />
+        );
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        expect(mockRefileThroughBff).not.toHaveBeenCalled();
+        expect(updateRecordMock).not.toHaveBeenCalled();
+        expect(save).not.toHaveBeenCalled();
+        expect(attrCalls).toEqual({});
+        expect(onRecordTypeChanged).not.toHaveBeenCalled();
+        expect(w.__sprk_regarding_pending__).toBeUndefined();
       } finally {
         restore();
       }
