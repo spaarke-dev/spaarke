@@ -229,6 +229,7 @@ public class EngineRightStampGuardTests
     private static readonly string[] NamingFiles =
     [
         "Services/Rules/Closures/ClosureRightSource.cs", // task 408b B1: reads the closed row's own stamp and its Action's (K3), never writes
+        "Services/Rules/Closures/TaskRowCloseSource.cs", // task 405as: under which right a close is listed whose row is not verified, when this column and the shown one agree; never writes it
         "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
         "Services/Rules/Execution/ClaimOnlyRow.cs",
@@ -490,6 +491,7 @@ public class EngineRightStampGuardTests
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields.AcceptHeldChangeService), // task 405n: a held change and its Task must name the same right
         typeof(Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalStartActions), // task 405o: an Action may be run for a right only when it is sealed to it; it reads, and writes nothing
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateRow), // task 500b: a docket candidate's row and its payload must name the same right
+        typeof(Sprk.Bff.Api.Services.Rules.Closures.TaskRowCloseSource), // task 405as: the verified Task's own right, which its source Action and the new Action must have too, and under which a close is listed; writes no event
     ];
 
     /// <summary>

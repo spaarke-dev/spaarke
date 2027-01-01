@@ -219,6 +219,34 @@ public sealed class RuleStore
     }
 
     /// <summary>
+    /// Task 405as: the releases that were in force at any moment since <paramref name="since"/>, the last applied first: each one applied after it, and back to the one in force at it. A withdrawn
+    /// release is among them, because nothing says when it was withdrawn; then the release before it is too. A fault, and an answer that is not whole, are thrown.
+    /// </summary>
+    internal async Task<IReadOnlyList<ReleaseRow>> ReadReleasesInForceSinceAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        var query = NewReleaseQuery(MaxReleasesInForce + 1);
+        query.Criteria.AddCondition(ReleaseManifestRow.AppliedOnColumn, ConditionOperator.NotNull);
+        query.AddOrder(ReleaseManifestRow.AppliedOnColumn, OrderType.Descending);
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
+                   ?? throw new InvalidOperationException("The read of the applied rules releases answered no result.");
+
+        var releases = new List<ReleaseRow>();
+        foreach (var row in rows)
+        {
+            if (!IsReleaseRow(row) || ReleaseRow.From(row) is not { AppliedOn: { } appliedOn } release)
+                throw new InvalidOperationException("The read of the applied rules releases answered a row that is none.");
+            releases.Add(release);
+            if (release.IsPublished && DateTime.SpecifyKind(appliedOn, DateTimeKind.Utc) <= since.UtcDateTime)
+                return releases;
+        }
+
+        return rows.Count <= MaxReleasesInForce ? releases : throw new InvalidOperationException("More rules releases were applied than are read.");
+    }
+
+    /// <summary>The most releases <see cref="ReadReleasesInForceSinceAsync"/> answers.</summary>
+    private const int MaxReleasesInForce = 200;
+
+    /// <summary>
     /// Loads the applied release as a compiled index for (<paramref name="tenant"/>, the release, <paramref name="settingsVersion"/>):
     /// built once and reused until the release, its content or the settings version changes. A release whose files are not readable
     /// yet answers <see cref="RuleStoreLoadState.Pending"/> and nothing is cached.

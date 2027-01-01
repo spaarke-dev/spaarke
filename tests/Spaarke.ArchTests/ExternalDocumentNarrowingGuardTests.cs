@@ -1398,6 +1398,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteTaskChoiceAsync"] = "Writes sprk_processingjob only (RunEntity): the row of the Tasks a person left out, its result and status (spaarke-rules-engine-r1 task 408b-2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCloseChoiceAsync"] = "Writes sprk_processingjob only (RunEntity): the record of a close with a list, its result, status and error code (spaarke-rules-engine-r1 task 408b-2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCandidateAsync"] = "Writes sprk_processingjob only (RunEntity): a docket candidate's register entry, its result, status and error code (spaarke-rules-engine-r1 task 500b); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCloseFinishAsync"] = "Writes sprk_processingjob only (RunEntity): the row with the tries of a close, its result, status and error code (spaarke-rules-engine-r1 task 405as); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
             "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateRowReplacer::ReplaceAsync"] =

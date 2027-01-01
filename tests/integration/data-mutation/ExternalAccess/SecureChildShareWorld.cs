@@ -709,11 +709,12 @@ internal sealed class SecureChildShareWorld
         entities
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression query, CancellationToken _) => Task.FromResult(current().Answer(query)));
+        entities.WithUnsecuredFilingColumns();
         // fm task 056: the columns of sprk_communication (the private-message reference columns are read where they exist).
         entities
             .Setup(e => e.GetColumnMetadataAsync("sprk_communication", It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(
-                current().CommunicationColumnMetadata?.Invoke() ?? new Dictionary<string, ColumnMetadata>()));
+                UnsecuredFilingColumns.With(current().CommunicationColumnMetadata?.Invoke())));
         // 194b: a single-row read (the record-type catalog row a Signal's or Decision Record's core pair names).
         entities
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))

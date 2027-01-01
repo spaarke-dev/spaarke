@@ -763,6 +763,12 @@ const CLOSE_MAY_MISS_TASKS: readonly string[] = [
   'not_ordinary',
   'nothing_to_record',
   'tries_spent',
+  'finished',
+  'closer_unknown',
+  'release_changed',
+  'closer_may_not',
+  'changed_since',
+  'not_evaluated',
 ];
 
 /** The same of a close. */
@@ -770,6 +776,7 @@ const CLOSE_CASE_TEXT: Readonly<Record<string, string>> = {
   ...Object.fromEntries(CLOSE_MAY_MISS_TASKS.map(reason => [reason, MAY_BE_MISSING_TEXT])),
   not_trusted: ALL_CREATED_TEXT,
   closed_again: ALL_CREATED_TEXT,
+  close_record_gone: ALL_CREATED_TEXT,
 };
 
 /** The kinds about Tasks left out: the words of their known reasons, and those of a reason this screen does not know. */
