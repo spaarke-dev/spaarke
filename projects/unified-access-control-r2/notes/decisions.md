@@ -4427,3 +4427,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5203 (active tab) landed 4f220a3de2 at the agreed head.
 - 2027-01-01: PR 5204 (drafted email formatting) landed c8a130321c at the agreed head. Time limit of a single chat check: AGREE at e3432ab8a8e2a48b9d25501f9703fefa5ef1827a, lands after the writes PR or in the same build. Onboarding 041 live check: one watched job run agreed.
 - 2027-01-01: writes PR of the consolidation session read at 1be1a4cc10: not agreed yet, one fix, one guard and one question sent (private). The check time limit waits for it.
+- 2027-01-01: onboarding 041 live check on dev (build 129) accepted; counts read back, test records gone. Open: the look at the nightly run, and the test of 046 with the team step.
