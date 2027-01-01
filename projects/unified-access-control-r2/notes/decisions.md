@@ -4297,3 +4297,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5149 (IP, #4969 and #5112) AGREE at 96181a176d74d75b9519812522da394ebf1dba2f, by reading, nothing run. Follow-up by IP: the same rule for a table that is not installed in CascadeAsync itself, before a BFF runs in an environment that lacks a stamped table.
 - 2027-01-01: saved matter summary: further conditions sent to mcp-r2 after its first review pass (private notes).
 - 2027-01-01 02:20Z: PR 5145 AGREE holds at 747b3ffa8da7a9daeaf91f369ed4e540a1321ef1 (merge of master checked, same tree); table sprk_renewalcheck proven absent on dev. rules-engine-r1 may merge.
+- 2027-01-01: PR 5145 LANDED 01d7b51afbdbea96345110b17336db0e683b9f6d, tree equal to the agreed head.
