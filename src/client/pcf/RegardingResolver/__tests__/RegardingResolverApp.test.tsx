@@ -2669,7 +2669,7 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
           sprk_regardingrecordnumber: null,
           ...values,
         };
-        const entity = { id: hostId, getId: () => entity.id };
+        const entity = { id: hostId, getId: () => entity.id, getEntityName: () => 'sprk_todo' };
         const page = {
           getAttribute: (name: string) =>
             name in store
@@ -2776,7 +2776,10 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const presave = require('../../../webresources/js/sprk_todo_regarding_presave.js');
         const PICKED = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; // what the picker mock selects: a matter
-        const save = (page: unknown) => presave.onSave({ getFormContext: () => page });
+        const save = (page: unknown, success = true) => {
+          presave.onSave({ getFormContext: () => page });
+          presave.onPostSave({ getEventArgs: () => ({ getIsSaveSuccess: () => success }) });
+        };
         const openControl = () => {
           const { context } = buildContext();
           return renderWithProvider(
@@ -2842,7 +2845,10 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
           expect(form.store.sprk_regardingrecordid).toBe(PICKED);
         });
 
-        test('a redraw keeps a choice whose stamp sits in another lookup', async () => {
+        test.each([
+          ['a redraw', false],
+          ['a save that did not go through and a redraw', true],
+        ])('%s: a choice whose stamp sits in another lookup is kept', async (_what, failedSave) => {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const w = window as any;
           const form = makeForm('', {
@@ -2861,6 +2867,8 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
             clearLookups: [],
           };
 
+          if (failedSave) save(form.page, false);
+          form.writes.length = 0; // the script completes the empty name, which is not the point here
           openControl();
           await settle();
 
