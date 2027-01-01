@@ -4317,3 +4317,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5161 landed c24c126505, tree equal to the agreed head 54465b8031. Not registered.
 - 2027-01-01: PR 5157 landed ef02b79bfc, tree equal to the agreed head d51c67e050.
 - 2027-01-01: task 511 registration: two additions agreed; one condition before docketing is switched on, asked of intake-pipeline-r1 (private notes).
+- 2027-01-01: intake-pipeline-r1 takes the change in the shared level walk; shape agreed (private notes). Own PR 5162 adds the missing document-links check to the customer deployment guide.
