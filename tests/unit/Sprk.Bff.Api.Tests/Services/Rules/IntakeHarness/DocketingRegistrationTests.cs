@@ -262,7 +262,7 @@ public sealed class DocketingRegistrationTests
 
     private static Mock<IGenericEntityService> Environment(bool hasSecureTeam)
     {
-        var entities = new Mock<IGenericEntityService>();
+        var entities = new Mock<IGenericEntityService>().WithUnsecuredFilingColumns();
         entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id));
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
