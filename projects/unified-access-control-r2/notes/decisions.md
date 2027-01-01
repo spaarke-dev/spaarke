@@ -4352,3 +4352,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5170 (IP): AGREE at 978d76d216a5ea9e57bcdd2b0f2cb3773450f1ec by reading, with its complete online run. Once the family lock is set on dev, the oldest build to go back to is the first one with PR 5170 (private notes).
 - 2027-01-01: PR 5171 landed as agreed: 922bdfbf89 (tree checked). The dry run of the table script comes to uac-r2 after the next part.
 - 2027-01-01: rules 414 c3a (reader of Actions and open Tasks): three questions answered, guard lines agreed with conditions (private notes); full SHA to come.
+- 2027-01-01: rules 405o S2c: five design questions answered (private notes); each slice comes at its full SHA, the mode stays off.
