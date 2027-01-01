@@ -140,10 +140,14 @@ internal sealed partial class RenewalCheckReader
         run.State is { Confirmation: null, Closure: null, Candidate: null, TaskChoice: null, CloseChoice: null } state && state.RunId == rowId
         && RunRecorder.IsTrustedRunOf(run, state.ActionEventId, state.RightId, state.PassKey);
 
-    /// <summary>The row is this application's own and not marked: an evaluation at the id of its own pass, or a closure, a confirmation or a docket candidate.</summary>
+    /// <summary>
+    /// The row is this application's own and not marked: an evaluation at the id of its own pass, a closure, a confirmation, a docket candidate, or a stored choice of the Tasks a person
+    /// left out that the recorder accepts (<see cref="RunRecorder.TrustedTaskChoiceOf"/>). A close-choice row names no source Action, so no read by an Action gives one.
+    /// </summary>
     private static bool IsOwn(FoundRun row) =>
         IsEvaluation(row.RowId, row.Run)
-        || (row.Run is { IsIntact: true, IsMarkedTampered: false, State: { } state } && (state.Confirmation is not null || state.Closure is not null || state.Candidate is not null));
+        || (row.Run is { IsIntact: true, IsMarkedTampered: false, State: { } state }
+            && (state.Confirmation is not null || state.Closure is not null || state.Candidate is not null || RunRecorder.TrustedTaskChoiceOf(row.RowId, state) is not null));
 
     /// <summary>The Actions about the right, by either link, of a type that a renewal rule of <paramref name="release"/> answers. A filter only: an Action found here leads to its runs and
     /// proves nothing.</summary>

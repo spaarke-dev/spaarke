@@ -14,6 +14,7 @@ using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -427,6 +428,17 @@ internal sealed class RenewalCheckReaderWorld
             ["sprk_payload"] = $"{{\"actionEventId\":\"{action:D}\"}}",
             ["modifiedon"] = new DateTime(2026, 12, 1, 9, 5, 0, DateTimeKind.Utc),
         });
+    }
+
+    /// <summary>The choice row of <paramref name="action"/> as the real writer stores it: the fee's due Task of one period is left out.</summary>
+    internal async Task<Entity> AddWrittenTaskChoiceAsync(Guid action, int period = 2)
+    {
+        var written = new RunRowsFake();
+        var writer = new RunRecorder(written.Service, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
+        var outcome = await writer.RecordTaskChoiceAsync(
+            action, RightA, PaidAction, Person, [TaskChoiceRowTests.Entry(action, RightA, CycleMemberKeys.Of(period) + "/due", ruleKey: FeeRule)],
+            RecordOwnerResolution.Owned(RecordOwnershipResolverDouble.DefaultTeamId), CancellationToken.None);
+        return outcome == TaskChoiceWriteOutcome.Stored ? Put(written.Runs.Single()) : throw new InvalidOperationException(outcome.ToString());
     }
 
     private static OutcomePlan PlanOf(Guid action, int period)

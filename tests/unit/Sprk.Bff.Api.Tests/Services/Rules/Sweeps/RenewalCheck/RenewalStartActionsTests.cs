@@ -779,6 +779,190 @@ public class RenewalStartActionsTests
         (await OfOffice(FactValue.OfText("ZZ"), ExpectedRenewalStatus.NothingDue)).Should().Be(new RenewalStartDecision(Kind.Show, RenewalItemCodes.NotNeeded));
     }
 
+    // ── A stored choice of Tasks beside the runs ──
+
+    [Theory(DisplayName = "405o: a stored choice of the Tasks a person left out is this application's own: beside it the decision is the one without it")]
+    [InlineData(true, Kind.CheckPass)]
+    [InlineData(false, Kind.Evaluate)]
+    internal async Task ATaskChoiceBesideAnAction(bool withRun, RenewalStartKind expected)
+    {
+        var world = await PaidAsync();
+        var action = world.Stored.AddCompletion(1).Id;
+        if (withRun)
+            world.Stored.AddRun(period: 2, action: action, intents: ("row", "Refused", IpRenewalPeriodRules.BusyCode, null));
+        var without = await DecisionAsync(world);
+        without!.Kind.Should().Be(expected);
+
+        await world.Stored.AddWrittenTaskChoiceAsync(action);
+
+        (await DecisionAsync(world)).Should().Be(without);
+        var runs = await world.Stored.RunsAsync(await world.Stored.RightAsync());
+        runs.OfActions[action].Should().Be(new RenewalActionRuns(withRun ? 2 : 1, HasUntrusted: false), "the choice row is among the rows that were read");
+        runs.Known.Should().HaveCount(withRun ? 1 : 0, "a choice is no evaluation");
+    }
+
+    [Theory(DisplayName = "405o: a stored choice that somebody else changed, that is marked or that is at another id is not this application's own, and a person is shown")]
+    [InlineData("changed by a person")]
+    [InlineData("marked")]
+    [InlineData("another id")]
+    public async Task ATaskChoiceThatIsNotTrusted(string what)
+    {
+        var world = await PaidAsync();
+        var action = world.Stored.AddCompletion(1).Id;
+        world.Stored.AddRun(period: 2, action: action, intents: ("row", "Refused", IpRenewalPeriodRules.BusyCode, null));
+        var row = await world.Stored.AddWrittenTaskChoiceAsync(action);
+        switch (what)
+        {
+            case "changed by a person":
+                row["modifiedby"] = new EntityReference("systemuser", Rights.Person);
+                break;
+            case "marked":
+                var state = RulesRunState.TryParse(row.GetAttributeValue<string>(RunRecorder.ResultColumn))!;
+                (state.Status, state.ErrorCode) = (RulesRunStatus.Failed, RunRecorder.TamperedCode);
+                row[RunRecorder.ResultColumn] = state.Serialize();
+                break;
+            case "another id":
+                world.Stored.Table(RunRecorder.RunEntity).Remove(row.Id);
+                row.Id = Guid.NewGuid();
+                world.Stored.Table(RunRecorder.RunEntity)[row.Id] = row;
+                break;
+        }
+
+        (await DecisionAsync(world)).Should().Be(new RenewalStartDecision(Kind.Show, RunRecorder.TamperedCode));
+    }
+
+    // ── An item of a slot that is not expected ──
+
+    private static readonly RenewalStartDecision ItemNotNeeded = new(Kind.Show, RenewalItemCodes.NotNeeded);
+
+    /// <summary>The pending item of a period: the row of a due Task that has no type yet.</summary>
+    private static Entity AddHeldItem(World world, int period, string? rule = null, Guid? id = null) => world.Stored.AddTask($"period:{period}/due", change: r =>
+    {
+        r.Attributes.Remove(EngineEventRegardingLock.TypeCodeColumn);
+        r[EngineEventColumns.RuleKey] = rule ?? Rights.FeeRule;
+        r.Id = id ?? r.Id;
+    });
+
+    private static async Task<World> DecidingAsync()
+    {
+        var world = await World.CreateAsync();
+        world.Decides = true;
+        return world;
+    }
+
+    [Theory(DisplayName = "405o: an item of a slot that is no longer expected is shown as not needed on the first check; its slot is asked once, with a row that says nothing is due")]
+    [InlineData("asset.office.st3Code", "ZZ", ExpectedRenewalCodes.NoRule)]
+    [InlineData("asset.ipType", "TRADEMARK", RenewalServiceReasons.SlotNotExpected)]
+    public async Task AHeldItemOnTheFirstCheck(string fact, string value, string reason)
+    {
+        var world = await DecidingAsync();
+        AddHeldItem(world, 1);
+        AddHeldItem(world, 2);
+        world.Stored.Facts[Rights.RightA][fact] = FactValue.OfText(value);
+
+        foreach (var day in new[] { 0, 1 })
+        {
+            var right = await world.RightAsync(TimeSpan.FromDays(day));
+
+            right.Slots.Where(s => s.Slot == world.Slot).Should().ContainSingle().Which.Should().Match<RenewalSlotResult>(s =>
+                s.State == RenewalCheckCodes.NothingDue && s.Reason == reason && s.Period == null && !s.ToStart && s.Start == ItemNotNeeded);
+            right.Findings.Should().BeEmpty();
+        }
+
+        (await world.RowsAsync()).Slot(World.Key(world.Slot)).Should().Match<RenewalSlotRow>(r =>
+            r.State == RenewalCheckCodes.NothingDue && r.Reason == reason && r.ExpectedPeriod == null && r.DueDate == null && r.LastTaskId == null && r.Fingerprint == null);
+    }
+
+    [Fact(DisplayName = "405o: the slots that only items are held for are asked after today's and the remembered ones, in ordinal order")]
+    public async Task TheSlotsOfHeldItems_AreInOrder()
+    {
+        const string Reissue = "US-PAT-MAINT-FEE-REISSUE";
+        var world = await DecidingAsync();
+        AddHeldItem(world, 1, Reissue, Guid.Parse("405a0000-0000-4000-8000-000000000001"));
+        AddHeldItem(world, 2, id: Guid.Parse("405a0000-0000-4000-8000-000000000002"));
+        world.Stored.Facts[Rights.RightA]["asset.office.st3Code"] = FactValue.OfText("ZZ");
+
+        var right = await world.RightAsync();
+
+        right.Slots.Select(s => s.Slot).Should().Equal(world.Slot, world.Stored.SlotOf(Reissue), null);
+        right.Slots.Take(2).Should().OnlyContain(s => s.Start == ItemNotNeeded);
+    }
+
+    [Fact(DisplayName = "405o: an item of a slot that is remembered and no longer expected gives one record of the slot")]
+    public async Task AHeldItemOfARememberedSlot()
+    {
+        var world = await DecidingAsync();
+        AddHeldItem(world, 1);
+        (await world.RightAsync()).Code.Should().BeNull();
+        (await world.RowsAsync()).Slot(World.Key(world.Slot)).Should().NotBeNull("the slot is to be a remembered one on the next check");
+        world.Stored.Facts[Rights.RightA]["asset.office.st3Code"] = FactValue.OfText("ZZ");
+
+        var right = await world.RightAsync(TimeSpan.FromDays(1));
+
+        right.Slots.Where(s => s.Slot == world.Slot).Should().ContainSingle().Which.Start.Should().Be(ItemNotNeeded);
+    }
+
+    [Fact(DisplayName = "405o: an item of a slot that is expected gives no further record of it")]
+    public async Task AHeldItemOfAnExpectedSlot()
+    {
+        var without = (await (await DecidingAsync()).RightAsync()).Slots.Select(s => s.Slot).ToList();
+        var world = await DecidingAsync();
+        AddHeldItem(world, 1);
+
+        var right = await world.RightAsync();
+
+        right.Slots.Select(s => s.Slot).Should().Equal(without).And.Contain(world.Slot).And.OnlyHaveUniqueItems();
+    }
+
+    [Fact(DisplayName = "405o: for a right that could not be planned a held item changes no decision, finding or count")]
+    public async Task AHeldItemOfARightThatCouldNotBePlanned()
+    {
+        async Task<RenewalPageResult> OfAsync(bool held)
+        {
+            var world = await DecidingAsync();
+            if (held)
+                AddHeldItem(world, 1);
+            world.Stored.Facts[Rights.RightA]["asset.office.st3Code"] = FactValue.Null;
+            return await world.PassAsync();
+        }
+
+        var without = await OfAsync(held: false);
+        var with = await OfAsync(held: true);
+
+        with.Rights.Single().Slots.Should().OnlyContain(s => s.Start == RenewalStartDecision.None);
+        with.Counts.Should().Be(without.Counts);
+        with.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))
+            .Should().Equal(without.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))).And.NotBeEmpty();
+    }
+
+    [Theory(DisplayName = "405o: a Task in the slot of a held item is compared in that slot: the findings and counts are those without the item, and the slot has its own row")]
+    [InlineData("asset.office.st3Code", "ZZ")]
+    [InlineData("asset.ipType", "TRADEMARK")]
+    public async Task AHeldItemBesideATask(string fact, string value)
+    {
+        async Task<(RenewalPageResult Page, RenewalCheckRows Rows, string Slot)> OfAsync(bool held)
+        {
+            var world = await DecidingAsync();
+            world.Stored.AddTask("period:1/grace", change: r => r.Id = Guid.Parse("405a0000-0000-4000-8000-000000000003"));
+            if (held)
+                AddHeldItem(world, 1);
+            world.Stored.Facts[Rights.RightA][fact] = FactValue.OfText(value);
+            var page = await world.PassAsync();
+            return (page, await world.RowsAsync(), world.Slot);
+        }
+
+        var without = await OfAsync(held: false);
+        var with = await OfAsync(held: true);
+
+        with.Page.Counts.Should().Be(without.Page.Counts);
+        with.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))
+            .Should().Equal(without.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))).And.NotBeEmpty();
+        without.Rows.Slot(World.Key(without.Slot)).Should().BeNull();
+        with.Rows.Slot(World.Key(with.Slot)).Should().NotBeNull();
+        (with.Rows.Slot(World.Key(null)) is not null).Should().Be(value == "ZZ", "with no answer about the right as a whole, no Task is left for a record of it");
+        without.Rows.Slot(World.Key(null)).Should().NotBeNull();
+    }
+
     // ── What the stored runs say ──
 
     [Theory(DisplayName = "405o: why a raise was left alone reaches the decision and changes nothing of what the comparison is told; a part of another period, or a Task, says nothing")]

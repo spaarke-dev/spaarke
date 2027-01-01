@@ -18,7 +18,8 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 /// </summary>
 /// <remarks>
 /// <para><b>Which slots.</b> The slots that are expected today; the slots the check has a row for and that are not expected any more, asked as "nothing is due", so that what was
-/// remembered of them is said until it is settled and is then gone; and the right as a whole, with no slot, when none is expected, when a Task is in none of these slots, or
+/// remembered of them is said until it is settled and is then gone; the slots that are not expected, have no row and have a held item, asked the same way, so that the item is said
+/// on the first check; and the right as a whole, with no slot, when none is expected, when a Task is in none of these slots, or
 /// when there is a row for it. Each Task is compared once.</para>
 /// <para><b>The runs</b> are read once, for a right with any result but agreement or "nothing due", for one with a Task that is not verified and for one with an Action whose run
 /// failed; the comparison is then asked again with them, and only its second answer is recorded.</para>
@@ -244,13 +245,16 @@ internal sealed class RenewalCheckService
             _ => RenewalCheckCodes.TaskHasNoSeal,
         };
 
-        /// <summary>The slots to ask, each with its Tasks: today's, the ones the check has a row for, and the right as a whole.</summary>
+        /// <summary>The slots to ask, each with its Tasks: today's, the ones the check has a row for, those a held item is of, and the right as a whole.</summary>
         private IEnumerable<(RenewalCheckSlot Slot, IReadOnlyList<RenewalCheckTask> Tasks)> Asked()
         {
             var today = right.Slots.Where(s => s.Plan.Expected.Slot is not null)
                 .OrderBy(s => s.Plan.Expected.DueDate ?? LocalDate.MaxIsoValue).ThenBy(s => s.Plan.Expected.Slot, StringComparer.Ordinal).ToList();
             var kept = stored.SlotsOf(right.RightId);
             var before = kept.OfType<string>().Where(name => today.All(s => s.Plan.Expected.Slot != name)).ToList();
+            // After them, the slots that are known from a held item only: an item is then said on the first check, before its slot has a row.
+            before.AddRange(right.HeldItems.Select(h => h.Slot).Distinct(StringComparer.Ordinal)
+                .Where(name => today.All(s => s.Plan.Expected.Slot != name) && !before.Contains(name)).Order(StringComparer.Ordinal).ToList());
             var claimed = today.Select(s => s.Plan.Expected.Slot!).Concat(before).ToHashSet(StringComparer.Ordinal);
             var rest = Tasks.Where(t => !claimed.Contains(t.Row.Slot)).ToList();
 
