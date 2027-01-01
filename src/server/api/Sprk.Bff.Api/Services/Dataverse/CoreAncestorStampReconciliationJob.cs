@@ -245,8 +245,6 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
 
             if (writesEnabled)
             {
-                // The cascade below a repaired row leaves out the report-only tables and those the scan found not installed.
-                var holdTables = new HashSet<string>(reportOnlyTables.Concat(counts.NotInstalledTables), StringComparer.OrdinalIgnoreCase);
                 foreach (var row in stale)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -256,7 +254,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                         continue;
                     }
 
-                    await RepairAsync(idempotency, row, counts, holdTables, context, cancellationToken).ConfigureAwait(false);
+                    await RepairAsync(idempotency, row, counts, reportOnlyTables, context, cancellationToken).ConfigureAwait(false);
                 }
 
                 if (counts.ReportedOnly > 0)
@@ -588,7 +586,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
     }
 
     private async Task RepairAsync(
-        IIdempotencyService idempotency, StaleRow row, RunCounts counts, IReadOnlySet<string> holdTables,
+        IIdempotencyService idempotency, StaleRow row, RunCounts counts, IReadOnlySet<string> reportOnlyTables,
         JobRunContext context, CancellationToken ct)
     {
         // The CLAIM is keyed by the row and the value it plans, so no two runs write the same repair at once. The completion
@@ -635,7 +633,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                 return;
             }
 
-            var report = await _restamper.RestampChildAsync(row.Entity, row.Id, ct, holdTables: holdTables)
+            var report = await _restamper.RestampChildAsync(row.Entity, row.Id, ct, holdTables: reportOnlyTables)
                 .ConfigureAwait(false);
 
             if (report.ChangedRecords.Contains((row.Entity, row.Id)))
