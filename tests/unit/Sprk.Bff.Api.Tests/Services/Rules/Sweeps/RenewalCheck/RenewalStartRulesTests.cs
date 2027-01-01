@@ -197,6 +197,109 @@ public class RenewalStartRulesTests
         (decision.Kind, decision.Code, decision.IsShown).Should().Be((kind, code, isShown));
     }
 
+    // ── The right's family ──
+
+    /// <summary>The codes of a run that ended because the right's family was not known.</summary>
+    public static TheoryData<string> FamilyCodes => new(IpRenewalPeriodRules.FamilyUnknownCode, EvaluateActionJobHandler.FamilyUnreadableCode);
+
+    [Theory(DisplayName = "405o: a renewal decision needs the right's family: while it is not known a period that lacks something waits, and nothing is read for it")]
+    [InlineData(RenewalCheckCodes.Start)]
+    [InlineData(RenewalCheckCodes.TaskMissing)]
+    public void AFamilyThatIsNotKnown(string found)
+    {
+        var slot = Found(found) with { FamilyIsUnknown = true };
+
+        Is(RenewalStartRules.WithoutReads(slot)!, Kind.Wait, RenewalStartCodes.FamilyUnknown);
+        Is(Decide(Reads(), slot), Kind.Wait, RenewalStartCodes.FamilyUnknown);
+        Is(Decide(Reads(Failed(IpRenewalPeriodRules.FamilyUnknownCode, Today)) with { Resent = 9 }, slot), Kind.Wait, RenewalStartCodes.FamilyUnknown);
+        RenewalStartRules.WithoutReads(Found(RenewalCheckCodes.Equal) with { FamilyIsUnknown = true }).Should().Be(RenewalStartDecision.None);
+    }
+
+    [Theory(DisplayName = "405o: a run that ended for the right's family is taken up again under its own key once the family is known, however often it was refused, and that is not counted")]
+    [MemberData(nameof(FamilyCodes))]
+    public void ARunThatEndedForTheFamily(string code)
+    {
+        foreach (var resent in new[] { 0, 3, 50 })
+        {
+            Decide(Reads(Failed(code, Today)) with { Resent = resent })
+                .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = "evaluate", IsNotCounted = true });
+        }
+
+        // A check pass too, also number nine, and also when it planned nothing: it is evaluated from the beginning.
+        foreach (var recorded in new[] { Today, null })
+        {
+            Decide(Reads(Failed(code, recorded, Pass(9))) with { Attempts = [new RenewalAttemptRun(9, IsTrusted: true, IsNotReal: true)], Resent = 50 })
+                .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(9), IsNotCounted = true });
+        }
+    }
+
+    [Theory(DisplayName = "405o: a run that ended for the right's family and is not of today's inputs is followed by a check pass, however many of them were refused for it")]
+    [MemberData(nameof(FamilyCodes))]
+    public void AnEarlierRunThatEndedForTheFamily(string code)
+    {
+        IsCheckPass(Decide(Reads(Failed(code, null))), 1);
+        IsCheckPass(Decide(Reads(Failed(code, Before, Pass(4, Before)))), 1);
+        IsCheckPass(Decide(Reads(Failed(code, Before)) with { Attempts = Attempts(true, true, true, true) }), 5);
+    }
+
+    [Theory(DisplayName = "405o: for one right a run that ended for the family today is the only one of the day, also for its other periods; on the next day one is started")]
+    [InlineData(1, RenewalStartCodes.TriedToday, RenewalStartCodes.TriedToday)]
+    [InlineData(48, null, RenewalStartCodes.EarlierPeriodFirst)]
+    public void OnceADayForOneRight(int hoursAgo, string? first, string second)
+    {
+        var start = new RenewalStartDecision(Kind.CheckPass) { ActionId = Action, PassKey = Pass(1) };
+        (RenewalStartSlot, RenewalStartDecision)[] slots = [(Found(), start), (Found(period: Period + 1) with { Slot = "another" }, start)];
+
+        var decided = RenewalStartRules.OfRight(slots, [Run(RulesRunStatus.Failed, IpRenewalPeriodRules.FamilyUnknownCode, Today, Pass(1), hoursAgo: hoursAgo)], Now);
+
+        (decided[Slot].Code, decided["another"].Code).Should().Be((first, second));
+        RenewalStartRules.OfRight(slots, [Run(RulesRunStatus.Failed, IpRenewalPeriodRules.BusyCode, Today, Pass(1), hoursAgo: 1)], Now)[Slot].Should().Be(start, "the test's premise");
+    }
+
+    /// <summary>A period with its row, which has other dates or covers others than today's plan, and with a Task that is not made.</summary>
+    private static RenewalStartSlot WithItsRow(string code) =>
+        Found(RenewalCheckCodes.TaskMissing) with { Results = [new RenewalCheckResult(code) { Period = Period, Member = RenewalMembers.Row }, new RenewalCheckResult(RenewalCheckCodes.TaskMissing) { Period = Period }] };
+
+    public static TheoryData<string, string> RowsAndFamilyCodes => new()
+    {
+        { RenewalCheckCodes.OtherDueDate, IpRenewalPeriodRules.FamilyUnknownCode },
+        { RenewalCheckCodes.OtherDueDate, EvaluateActionJobHandler.FamilyUnreadableCode },
+        { RenewalCheckCodes.OtherPeriodsCovered, IpRenewalPeriodRules.FamilyUnknownCode },
+        { RenewalCheckCodes.OtherPeriodsCovered, EvaluateActionJobHandler.FamilyUnreadableCode },
+    };
+
+    [Theory(DisplayName = "405o: a check pass that ended for the right's family is taken up again also beside an open row with another due date or other covered periods, once a day")]
+    [MemberData(nameof(RowsAndFamilyCodes))]
+    public void APassThatEndedForTheFamily_BesideARowThatDiffers(string row, string code)
+    {
+        var slot = WithItsRow(row);
+        foreach (var recorded in new[] { Today, null })
+        {
+            var reads = Reads(Failed(code, recorded, Pass(2))) with { Attempts = Attempts(true, true) };
+            var again = new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(2), IsNotCounted = true };
+            Decide(reads, slot).Should().Be(again);
+            Decide(reads with { Attempts = Attempts(false, true) }, slot).Should().Be(again, "an earlier real attempt changes nothing of it");
+            Is(Decide(Reads(Run(RulesRunStatus.Failed, code, recorded, Pass(2), hoursAgo: 1)) with { Attempts = Attempts(true, true) }, slot), Kind.Wait, RenewalStartCodes.TriedToday);
+        }
+    }
+
+    [Theory(DisplayName = "405o: beside an open row with another due date or other covered periods a check pass with today's inputs that ended in any other way is shown")]
+    [MemberData(nameof(RowsAndFamilyCodes))]
+    public void APassThatEndedOtherwise_BesideARowThatDiffers(string row, string code)
+    {
+        var slot = WithItsRow(row);
+        RenewalKnownRun[] others =
+        [
+            Failed(IpRenewalPeriodRules.BusyCode, Today, Pass(2)), Failed(EvaluateActionJobHandler.RunFaultCode, null, Pass(2)), Run(code: IpRenewalPeriodRules.BusyCode, recorded: Today, pass: Pass(2)),
+            Run(recorded: Today, pass: Pass(2)),
+        ];
+        foreach (var other in others)
+        {
+            Is(Decide(Reads(other) with { Attempts = Attempts(true, false) }, slot), Kind.Show, row);
+            Is(Decide(Reads(Failed(code, Today, Pass(1)), other) with { Attempts = Attempts(true, false) }, slot), Kind.Show, row);
+        }
+    }
+
     // ── The refusal codes ──
 
     public static TheoryData<string> Codes => new(RenewalAttemptRules.ByCode.Keys.Append("a.code.nobody.knows"));
@@ -522,7 +625,7 @@ public class RenewalStartRulesTests
         var retried = Failed(IpRenewalPeriodRules.BusyCode, Before);
         Is(Decide(Reads(retried) with { OfAction = new RenewalActionRuns(2, HasUntrusted: true) }), Kind.Show, RunRecorder.TamperedCode);
         Is(Decide(Reads() with { OfAction = new RenewalActionRuns(1, HasUntrusted: true) }), Kind.Show, RunRecorder.TamperedCode);
-        Is(Decide(Reads(retried) with { Attempts = [new RenewalAttemptRun(1, IsTrusted: false, AppliedNothing: false)] }), Kind.Show, RunRecorder.TamperedCode);
+        Is(Decide(Reads(retried) with { Attempts = [new RenewalAttemptRun(1, IsTrusted: false, IsNotReal: false)] }), Kind.Show, RunRecorder.TamperedCode);
         Is(Decide(Reads(Run(plansNothing: true, lostPlan: true))), Kind.Show, EvaluateActionJobHandler.PlanLostCode);
         IsCheckPass(Decide(Reads(retried)), 1);
     }
