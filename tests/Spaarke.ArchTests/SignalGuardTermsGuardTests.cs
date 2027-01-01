@@ -54,6 +54,26 @@ public class SignalGuardTermsGuardTests
         Assert.Equal(UsesTheTerms.Order(StringComparer.Ordinal), FilesNaming(Terms, files));
     }
 
+    [Fact(DisplayName = "Onboarding 043: no source of the external SPA and no external grid configuration names the Don't Monitor flag")]
+    public void NothingOfTheExternalSpaNamesTheFlag()
+    {
+        // The server side (the external projection, its allow-list, the invoice services) is part of the scan above. A comment counts here.
+        var files = Directory.EnumerateFiles(Path.Combine(SourceScan.RepoRoot, "src", "client", "external-spa", "src"), "*", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(SourceScan.RepoRoot, "config"), "external-*.json"))
+            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Text: File.ReadAllText(f)))
+            .ToArray();
+
+        Assert.Contains(files, f => f.Path == "src/client/external-spa/src/components/record/sections/InvoicesSection.tsx");
+        Assert.Contains(files, f => f.Path == "config/external-record-invoices.gridconfiguration.json");
+        Assert.Empty(files.Where(f => Flag.IsMatch(f.Text)).Select(f => f.Path));
+    }
+
+    [Theory(DisplayName = "Onboarding 043: must fire on the flag in a column list or a grid configuration; must not fire on another column")]
+    [InlineData("const INVOICE_COLUMNS = ['sprk_invoiceid', 'sprk_dontmonitor'];", true)]
+    [InlineData("{ \"fetchXml\": \"<attribute name='sprk_DontMonitor'/>\" }", true)]
+    [InlineData("const INVOICE_COLUMNS = ['sprk_invoiceid', 'sprk_invoicedate'];", false)]
+    public void TheExternalScanFires(string text, bool fires) => Assert.Equal(fires, Flag.IsMatch(text));
+
     [Theory(DisplayName = "Onboarding 041: must fire on each way to name the flag")]
     [InlineData("var c = RecordColumnSets.MonitoringFlagColumn;")]
     [InlineData("foreach (var c in RecordColumnSets.MonitoringFlagOnly) { }")]
