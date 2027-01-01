@@ -4347,3 +4347,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: 063g (run record for intake runs): AGREE at f84dd3ae9b76c786962bc0d730d250f0c1f247d6, by reading. Recording stays off until its own step per environment. Landed SHA due.
 - 2027-01-01: 063h: five build questions answered (private notes). Full SHA to come.
 - 2027-01-01: PR 5169 landed as agreed: 8b3aec102e (tree checked).
+- 2027-01-01: PR 5170 (IP): three points answered (private notes); verdict at the final SHA.
