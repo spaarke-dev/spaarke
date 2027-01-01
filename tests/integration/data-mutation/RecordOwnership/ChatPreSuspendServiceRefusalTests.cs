@@ -106,7 +106,7 @@ public sealed class ChatPreSuspendServiceRefusalTests : TypedToolHandlerTestFixt
 
     [Theory]
     [InlineData("sprk_userpreferences", "sprk_matternumber")] // a per-user table: the run-as-user path never reaches the service
-    [InlineData("sprk_communication", "ownerid")] // unfiled, it keeps its creator: the run-as-user path
+    [InlineData("sprk_communicationthread", "ownerid")] // unfiled, it keeps its creator: the run-as-user path
     [InlineData("phonecall", "sprk_matternumber")] // outside the registry: ownership is metadata, unknown to a pure validation
     public void ValidateChat_ATableThatMayTakeTheRunAsUserPath_IsNotPreRefusedByThisCheck_MustNotFire(string table, string column)
     {
@@ -199,10 +199,6 @@ public sealed class ChatPreSuspendServiceRefusalTests : TypedToolHandlerTestFixt
 
     public static TheoryData<string, string> TheBffOwnedCommunicationColumns => new()
     {
-        { "sprk_communication", "sprk_communicationthread" },
-        { "sprk_communication", "sprk_communicationthread@odata.bind" },
-        { "sprk_communication", "sprk_sentby" },
-        { "sprk_communication", "sprk_directrecipient" },
         { "sprk_communicationthread", "sprk_threadtype" },
         { "sprk_communicationthread", "sprk_isdefaultthread" },
     };
@@ -211,7 +207,7 @@ public sealed class ChatPreSuspendServiceRefusalTests : TypedToolHandlerTestFixt
     [MemberData(nameof(TheBffOwnedCommunicationColumns))]
     public void ValidateChat_ABffOwnedCommunicationColumn_IsRefusedBeforeTheConfirmation_054b(string table, string column)
     {
-        // An unfiled communication or a thread keeps its creator (the run-as-user path), which the service-rule pre-check
+        // An unfiled thread keeps its creator (the run-as-user path), which the service-rule pre-check
         // exits on; the BFF-owned refusal is asked before that exit, so the gate never suspends (no confirm dialog).
         var args = Args(table, (column, JsonSerializer.SerializeToElement("x")));
 
@@ -224,8 +220,32 @@ public sealed class ChatPreSuspendServiceRefusalTests : TypedToolHandlerTestFixt
         _appCreates.Should().BeEmpty();
     }
 
+    /// <summary>A create of a communication is refused altogether, before the confirmation and at the write, whatever column it names.</summary>
     [Theory]
-    [InlineData("sprk_communication", "sprk_subject")]
+    [InlineData("sprk_communicationthread")]
+    [InlineData("sprk_communicationthread@odata.bind")]
+    [InlineData("sprk_sentby")]
+    [InlineData("sprk_directrecipient")]
+    [InlineData("ownerid")]
+    [InlineData("sprk_subject")]
+    [InlineData("sprk_name")]
+    public async Task ACommunicationCreate_IsRefusedBeforeTheConfirmation_AndAtTheWrite_WhateverItNames(string column)
+    {
+        var args = Args("sprk_communication", (column, JsonSerializer.SerializeToElement("x")));
+
+        var validation = Handler().ValidateChat(Context(args), Tool());
+        var afterConfirm = await Handler().ExecuteChatAsync(Context(args), Tool(), CancellationToken.None);
+
+        validation.IsValid.Should().BeFalse();
+        validation.Errors.Should().ContainSingle().Which.Should()
+            .Contain(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.MessageServicesOnlyReasonCode).And.Contain("email.draft");
+        afterConfirm.Success.Should().BeFalse();
+        afterConfirm.ErrorMessage.Should().Be(validation.Errors[0]);
+        _reads.Should().BeEmpty("the refusal is decided on the table alone");
+        _appCreates.Should().BeEmpty();
+    }
+
+    [Theory]
     [InlineData("sprk_communicationthread", "sprk_name")]
     [InlineData("sprk_matter", "sprk_communicationthread")] // the same name on another table is not a BFF-owned column
     public void ValidateChat_AProposalWithoutTheFiveColumns_StillPassesToItsConfirmation_054b_MustNotFire(string table, string column)

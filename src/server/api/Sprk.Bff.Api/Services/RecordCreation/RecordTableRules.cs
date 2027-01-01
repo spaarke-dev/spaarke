@@ -922,6 +922,60 @@ internal static partial class RecordTableRules
                 $"{named} of a {rule.Table} is changed only by Spaarke itself and can't be changed by this write");
     }
 
+    /// <summary>
+    /// The reason code when a general record write names a message column (<see cref="RefuseMessageColumns"/>) or would create a
+    /// message (<see cref="RefuseMessageCreate"/>). Nothing is written.
+    /// </summary>
+    internal const string MessageServicesOnlyReasonCode = "record_write.message_services_only";
+
+    /// <summary>
+    /// The ONE check of <see cref="RecordColumnSets.MessageColumns"/>: a general record write that names a message column of
+    /// <see cref="RecordColumnSets.MessageTable"/> is refused whole, or <c>null</c> when it names none. Every general writer asks it
+    /// before anything is read or written: the record updates of the chat and MCP tools (<c>RecordUpdateService</c>), the
+    /// Update Record node and the action seam (<c>UpdateRecordActionCore</c>), a playbook's output mapping
+    /// (<c>DataverseUpdateHandler</c>), the work-product persister, the child-record update and the re-file, the field-mapping push
+    /// and Repair's mapping. Create-time mapping asks it per rule and leaves the column alone. Pure: it reads nothing, so it answers
+    /// the same for any record, whatever its state, and for any identity. The table is matched trimmed and in any case; a key in any
+    /// form a writer sends (any case, <c>col@odata.bind</c>, <c>_col_value</c>) is matched by its column.
+    /// </summary>
+    /// <remarks>
+    /// Not asked by <see cref="RecordCreationService"/> for the request it is given, nor by rule selection: the draft writers create
+    /// their message through that service, and a rule for this table stays valid because the send applies it
+    /// (<c>SendTimeFieldMapping</c>). <b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c>.
+    /// </remarks>
+    /// <param name="table">The table the write names.</param>
+    /// <param name="keys">The payload's keys, in any form a writer sends.</param>
+    internal static RecordOwnerResolution? RefuseMessageColumns(string? table, IEnumerable<string> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        if (!IsMessageTable(table))
+            return null;
+
+        var named = keys.Select(k => Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k).Trim())
+            .FirstOrDefault(RecordColumnSets.MessageColumns.Contains);
+        return named is null
+            ? null
+            : RecordOwnerResolution.Refused(MessageServicesOnlyReasonCode,
+                $"{named} of a {RecordColumnSets.MessageTable} is written only by Spaarke's message services and can't be changed by " +
+                "this write; to draft an email, use email.draft");
+    }
+
+    /// <summary>
+    /// The create-side counterpart of <see cref="RefuseMessageColumns"/>: a general create of
+    /// <see cref="RecordColumnSets.MessageTable"/> is refused altogether, whatever it names, or <c>null</c> for any other table. Asked
+    /// by the general create tool (<c>DataverseCreateRecordHandler</c>), before the confirmation and at the write. Table only, matched
+    /// trimmed and in any case.
+    /// </summary>
+    /// <param name="table">The table the create names.</param>
+    internal static RecordOwnerResolution? RefuseMessageCreate(string? table) =>
+        IsMessageTable(table)
+            ? RecordOwnerResolution.Refused(MessageServicesOnlyReasonCode,
+                $"a {RecordColumnSets.MessageTable} is created only by Spaarke's message services; to draft an email, use email.draft")
+            : null;
+
+    private static bool IsMessageTable(string? table) =>
+        string.Equals(table?.Trim(), RecordColumnSets.MessageTable, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The reason code when a generic BFF delete path is asked to remove a row of a table only its writer changes
     /// (<see cref="RefuseWriterOnlyTableDelete"/>). Nothing is removed.</summary>
     internal const string RemovedOnlyByItsWriterReasonCode = "record_delete.changed_only_by_its_writer";

@@ -132,7 +132,7 @@ public sealed class DataverseUpdateRecordHandlerTests : TypedToolHandlerTestFixt
 
     [Theory]
     [InlineData("account", "name")]
-    [InlineData("sprk_communication", "sprk_subject")]
+    [InlineData("sprk_communication", "sprk_name")]
     [InlineData("sprk_communicationthread", "sprk_name")]
     [InlineData("sprk_matter", "sprk_communicationthread")] // the same name on another table is not a BFF-owned column
     public void ValidateChat_AnOrdinaryUpdate_StillPassesToItsConfirmation_054b_MustNotFire(string table, string column)

@@ -2583,6 +2583,11 @@ internal static class OwnedChildWrite
         if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns(table, item.Columns) is { } writerOnlyColumn)
             return new RefileOutcome { Invalid = $"{writerOnlyColumn.Reason} ({writerOnlyColumn.RefusalCode})" };
 
+        // And a message column of a communication, written only by the services that own message rows: on the item's shape alone,
+        // before any read or write. Nothing written.
+        if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns(table, item.Columns) is { } messageColumn)
+            return new RefileOutcome { Invalid = $"{messageColumn.Reason} ({messageColumn.RefusalCode})" };
+
         // Task 035, uac-r2 review F1: the server's own marks join the write only now, after every refusal that reads the columns the
         // CALLER named. Everything below reads lookups, the ownership parents, the regarding pair and a communication's columns; a
         // mark is only ever a column of an IP table (IpFieldOwnership.IsServerMark), so none of those reads can meet one.

@@ -41,6 +41,27 @@ public class RecordColumnSetsTests
             "modifiedby", "modifiedon", "modifiedonbehalfby",
             "overriddencreatedon", "importsequencenumber");
 
+    [Fact(DisplayName = "MessageColumns holds exactly the message columns of a communication")]
+    public void MessageColumns_Snapshot()
+    {
+        AssertFrozenAndExactly(RecordColumnSets.MessageColumns,
+            "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc",
+            "sprk_subject", "sprk_body", "sprk_bodyformat",
+            "sprk_sentat", "sprk_receiveddate", "overriddencreatedon",
+            "sprk_direction", "sprk_communicationtype",
+            "sprk_graphmessageid", "sprk_internetmessageid", "sprk_inreplyto",
+            "sprk_acsmessageid", "sprk_acsthreadid", "sprk_correlationid",
+            "sprk_hasattachments", "sprk_attachmentcount",
+            "sprk_deliveredmailboxes", "sprk_savedbyusers",
+            "sprk_errormessage", "sprk_retrycount",
+            "sprk_isprivate", "sprk_isinternalonly",
+            "statuscode", "statecode");
+        RecordColumnSets.MessageTable.Should().Be("sprk_communication");
+        RecordColumnSets.MessageColumns.Should()
+            .NotContain(RecordColumnSets.BffOwnedCommunicationColumns[RecordColumnSets.MessageTable], "that set has its own refusal")
+            .And.Contain(RecordColumnSets.CommunicationAccessColumns);
+    }
+
     [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a; uac-r2 owns): NeverDerivedColumns holds exactly the platform columns and every engine stamp")]
     public void NeverDerivedColumns_Snapshot() =>
         AssertFrozenAndExactly(RecordColumnSets.NeverDerivedColumns,
