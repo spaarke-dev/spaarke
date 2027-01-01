@@ -16,8 +16,8 @@ namespace Sprk.Bff.Api.Tests.Services.Signals;
 /// "already recorded" lookup end in one create and one AlreadyRecorded: Dataverse refuses the second create (DuplicateRecord), and the writer
 /// re-runs the lookup and applies its rules. The harness is the writer's own (task 149): the lookup's conditions are evaluated against what it
 /// holds, and its create refuses a taken primary id with the typed DuplicateRecord fault, as Dataverse does. Every id here comes from
-/// <see cref="DecisionRecordWriter.DecisionRecordIdOf"/>, never recomputed, so a change of derivation changes no test. Known limit: derivable
-/// record id, see uac-r2 thread.
+/// <see cref="DecisionRecordWriter.DecisionRecordIdOf"/>, never recomputed, so a change of derivation changes no test.
+/// A record id is derived from the key alone.
 /// </summary>
 public sealed partial class DecisionRecordWriterTests
 {
@@ -108,16 +108,18 @@ public sealed partial class DecisionRecordWriterTests
     };
 
     [Fact]
-    public void DerivedId_TheDefaultSwitch_IsExactlyConditionClearedProcedureAndTheThreeOnboardingEntries()
+    public void DerivedId_TheDefaultSwitch_IsExactlyConditionClearedProcedureAndTheFourOnboardingEntries()
     {
         // EB-D-251 (owner option B): the gate and billing entries keep random record ids and stay off this set. This pins the production default
         // to exactly these entries, so another entry cannot be switched on without changing this test and the owner decision it cites.
         // spaarke-data-onboarding-r1 task 036c adds the import batch approval (notes/036-split-and-rulings.md, uac-r2 2026-12-08: "the D-17/D-139 pattern").
         // The same project, task 034, adds the confirmed import match (notes/034-validation-design.md, slice 10): the same pattern, one key per person.
         // Task 046 adds the Don't Monitor decision (notes/046-dont-monitor-route.md): one key per record and request id.
-        // Known limit: derivable record id, see uac-r2 thread.
+        // Task 044 adds what an import batch created with Don't Monitor (notes/044-writer-dont-monitor.md): one key per batch and trigger policy.
+        // An entry of this set derives its record id from its key alone.
         DecisionRecordWriter.DerivedRecordIdEntriesByDefault.Should().BeEquivalentTo(
-            new[] { KeyedEntry.ConditionCleared, KeyedEntry.RecordProcedure, KeyedEntry.ImportBatch, KeyedEntry.MatchConfirmation, KeyedEntry.DontMonitor });
+            new[] { KeyedEntry.ConditionCleared, KeyedEntry.RecordProcedure, KeyedEntry.ImportBatch, KeyedEntry.MatchConfirmation, KeyedEntry.DontMonitor,
+                KeyedEntry.ImportBatchDontMonitor });
         DecisionRecordWriter.DerivedRecordIdEntriesByDefault.Should().NotContain(KeyedEntry.Gate).And.NotContain(KeyedEntry.Billing);
         new Harness().Writer.DerivedRecordIdEntries.Should().BeSameAs(DecisionRecordWriter.DerivedRecordIdEntriesByDefault);
     }

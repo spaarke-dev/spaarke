@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
@@ -81,6 +82,15 @@ public class DontMonitorFlagColumnGuardTests
         Assert.Equal(10, tables.Length);
         Assert.Equal(tables, TablesOfTheScript("MonitoringFlagTables"));
         Assert.Empty(tables.SelectMany(t => Problems(t, EntityOf(t))));
+    }
+
+    [Fact(DisplayName = "Onboarding 044: the tables whose rows a load may stamp are the setup script's, and each carries the column")]
+    public void TheStampTablesOfTheCode_AreTheScripts()
+    {
+        var tables = LandingColumns.MonitoringStampTables.Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(TablesOfTheScript("MonitoringStampTables"), tables);
+        Assert.Empty(tables.Except(TablesFromCode()));
     }
 
     /// <summary>The tables whose Entity.xml declares the column.</summary>

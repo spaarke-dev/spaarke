@@ -73,6 +73,8 @@
     <constraint source="uac-r2 review of PR #4695, 2026-12-25">RecordSyncJob's watermark stands still on a batch whose status cannot be read or whose release has no person: release queues the resync of its rows.</constraint>
     <constraint source="uac-r2 2026-12-29 (notes/034-validation-design.md, slice 9)">Scope: any write to a loaded row. It sends `WriteRequestParameters.SuppressFlows`, and its type is a line of `LoadWriters.All` and is seen by `LoadWriterCensusTests` in the same change.</constraint>
     <constraint source="uac-r2 2026-12-31 (042 slice 3)">Scope: starting the rollback and its role. The rollback brings its own start rule and its own entries in `StageStartCallerGuardTests`, to uac-r2 first. When this task makes the rollback role, its root role id joins the name in `RollbackRole`, in the same change.</constraint>
+    <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: the Don't Monitor Decision Record of the batch. The person who releases is checked to hold the role that the entry states, or the entry gets a role that is true. It is written after the load is complete, from the last result of every table.</constraint>
+    <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: rows listed as `dont-monitor-stored-state-differs` are settled as defined with uac-r2 (task 037) before release.</constraint>
   </constraints>
 
   <knowledge>

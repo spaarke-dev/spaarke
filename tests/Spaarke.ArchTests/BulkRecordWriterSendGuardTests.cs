@@ -15,7 +15,9 @@ namespace Spaarke.ArchTests;
 /// <c>RegistryClearedChunk</c>; (2) a <c>RegistryClearedChunk</c> is constructed exactly once, in the member that calls the
 /// registry's <c>EvaluateAsync(</c>, after that call; (3) every <c>Entity</c> construction (<c>new Entity(…)</c> with one or two
 /// arguments, <c>new Entity { … }</c>, a target-typed <c>Entity t = new(…)</c> or a target-typed return from a member returning
-/// <c>Entity</c>) sits in <c>BuildCreateTarget</c> (the owner seam) or <c>BuildUpdateTarget</c> (never sets the owner); (4) the
+/// <c>Entity</c>) sits in <c>BuildCreateTarget</c> (the owner seam) or <c>BuildUpdateTarget</c> (never sets the owner); (3b) the Don't
+/// Monitor column is named in <c>CreateTargetOf</c> alone, which only a create sends, and in <c>DontMonitorStamp.cs</c> only in
+/// <c>Names</c> and <c>IsHeldBy</c>, which set nothing (data-onboarding task 044); (4) the
 /// real file holds at least three sends, so a renamed client cannot empty the scan. Members are found with or without an access
 /// modifier (uac-r2 review round 1).</para>
 /// <para>Since uac-r2 review round 1 the token is also a COMPILER rule: its constructor is private and its one static factory,
@@ -65,6 +67,143 @@ public class BulkRecordWriterSendGuardTests
 
         Assert.Matches(AdmissionCall, "if (_registry.GetTableAdmission(table) == x)");                         // must fire
         Assert.DoesNotMatch(AdmissionCall, "public RecordTableAdmission GetTableAdmission(string table)");     // must not fire
+    }
+
+    [Fact(DisplayName = "Onboarding 044: the writer names the Don't Monitor column only in CreateTargetOf, and only its create sends call that")]
+    public void OnlyACreateCarriesTheStamp()
+    {
+        var files = SourceScan.ServerSourceFiles().ToDictionary(f => SourceScan.Relative(f).Replace('\\', '/'), StringComparer.Ordinal);
+        string Code(string file) => SourceScan.CodeText(File.ReadAllLines(files["src/server/shared/Spaarke.Dataverse/Bulk/" + file]));
+
+        Assert.Empty(StampProblems(Code(WriterFile)));
+        Assert.Empty(StampHelperProblems(Code("DontMonitorStamp.cs")));
+    }
+
+    [Fact(DisplayName = "Onboarding 044: stamp rule controls — the stamp in a create passes; in an update, an upsert or a shared helper it fires")]
+    public void StampControls()
+    {
+        Assert.Empty(StampProblems(WellFormed));                                                              // must not fire
+
+        // Must fire: the Update builder sets the column, by constant or by name.
+        const string UpdateTarget = "        var target = new Entity(row.Table, row.Id) { RowVersion = row.Version };\n";
+        foreach (var set in new[]
+                 {
+                     "target[RecordColumnSets.MonitoringFlagColumn] = true;", "target[\"sprk_dontmonitor\"] = true;",
+                     "target.Attributes.Add(\"Sprk_DontMonitor\", true);", "target[RecordColumnSets.MonitoringFlagOnly.First()] = true;",
+                 })
+        {
+            Assert.Contains(StampProblems(WellFormed.Replace(UpdateTarget, UpdateTarget + "        " + set + "\n")), p => p.Contains("BuildUpdateTarget"));
+        }
+
+        // Must fire: the owner seam sets it. What the registry judges is built there.
+        Assert.Contains(StampProblems(WellFormed.Replace(
+                "        var target = new Entity(row.Table);\n", "        var target = new Entity(row.Table) { [RecordColumnSets.MonitoringFlagColumn] = true };\n")),
+            p => p.Contains("BuildCreateTarget"));
+
+        // Must fire: an upsert target, and a helper that any send could call.
+        Assert.Contains(StampProblems(WellFormed.Replace(
+                "        await _entities.CreateMultipleAsync(rows, ct);",
+                "        rows[0][RecordColumnSets.MonitoringFlagColumn] = true;\n        await _entities.UpsertMultipleAsync(rows, ct);")),
+            p => p.Contains("in SendAsync"));
+        Assert.Contains(StampProblems(WellFormed.Replace(
+                "    private static Entity? BuildCreateTarget(Row row)",
+                "    private static void Stamp(Entity target) => target[RecordColumnSets.MonitoringFlagColumn] = true;\n    private static Entity? BuildCreateTarget(Row row)")),
+            p => p.Contains("in Stamp"));
+
+        // Must fire: an update sends the stamped target, and a writer that no longer sets the column.
+        Assert.Contains(StampProblems(WellFormed.Replace("new UpdateRequest { Target = r }", "new UpdateRequest { Target = CreateTargetOf(run, r) }")),
+            p => p.Contains("CreateTargetOf") && p.Contains("UpdateRequest"));
+        Assert.Contains(StampProblems(WellFormed.Replace("RecordColumnSets.MonitoringFlagColumn", "RecordColumnSets.Other")), p => p.Contains("nothing sets"));
+
+        // Must fire: a field that stands right after CreateTargetOf and gives the column another name.
+        Assert.Contains(StampProblems(WellFormed.Replace(
+                "    private static Entity BuildUpdateTarget(Row row)",
+                "    private const string Flag = RecordColumnSets.MonitoringFlagColumn;\n    private static Entity BuildUpdateTarget(Row row)")),
+            p => p.Contains("in <no member>"));
+
+        // The helper file: a set fires, a read does not.
+        Assert.Matches(StampSet, "target[RecordColumnSets.MonitoringFlagColumn] = true;");
+        Assert.Matches(StampSet, "target.Attributes.Add(RecordColumnSets.MonitoringFlagColumn, true);");
+        Assert.DoesNotMatch(StampSet, "stored.Attributes.TryGetValue(RecordColumnSets.MonitoringFlagColumn, out var flag)");
+        Assert.DoesNotMatch(StampSet, "stored[RecordColumnSets.MonitoringFlagColumn] == x");
+
+        Assert.Empty(StampHelperProblems(WellFormedHelper));                                                   // must not fire
+        const string Anchor = "    internal static bool IsHeldBy(";
+        foreach (var (member, where) in new[]
+                 {
+                     ("    private const string Flag = RecordColumnSets.MonitoringFlagColumn;\n    internal static void Stamp(Entity target) => target[Flag] = true;\n", "<no member>"),
+                     ("    private const string Flag = \"sprk_dontmonitor\";\n    internal static void Stamp(Entity target) => target[Flag] = true;\n", "<no member>"),
+                     ("    private static readonly string Flag = RecordColumnSets.MonitoringFlagOnly.First();\n", "<no member>"),
+                     ("    internal static string Column() => RecordColumnSets.MonitoringFlagColumn;\n", "Column"),
+                     ("    internal static void Stamp(Entity target) { var flag = RecordColumnSets.MonitoringFlagColumn; target[flag] = true; }\n", "Stamp"),
+                 })
+        {
+            Assert.Contains(StampHelperProblems(WellFormedHelper.Replace(Anchor, member + Anchor)), p => p.Contains("in " + where));
+            Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("    /*last*/\n", member)), p => p.Contains("in " + where)); // after the last member too
+        }
+
+        Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("        flag is true;", "        (target[RecordColumnSets.MonitoringFlagColumn] = true) is true;")),
+            p => p.Contains("is set"));
+        Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("IsHeldBy", "Holds")), p => p.Contains("in Holds"));
+    }
+
+    private const string WellFormedHelper =
+        "public static class Helper\n"
+        + "{\n"
+        + "    public static bool Names(string column) =>\n"
+        + "        string.Equals(Normalize(column).Trim(), RecordColumnSets.MonitoringFlagColumn, StringComparison.Ordinal);\n"
+        + "    internal static bool IsHeldBy(Entity stored, StoredColumns read) =>\n"
+        + "        read.Includes(RecordColumnSets.MonitoringFlagColumn)\n"
+        + "        && stored.Attributes.TryGetValue(RecordColumnSets.MonitoringFlagColumn, out var flag) &&\n"
+        + "        flag is true;\n"
+        + "    /*last*/\n"
+        + "}\n";
+
+    /// <summary>What is wrong with the writer's helper file: the column outside the two members that read it, or set in one of them.</summary>
+    private static List<string> StampHelperProblems(string code)
+    {
+        var members = Members(code);
+        string MemberAt(int index) => members.LastOrDefault(m => m.Start <= index && index < EndOfBody(code, m))?.Name ?? "<no member>";
+        return StampName.Matches(code).Where(m => MemberAt(m.Index) is not ("Names" or "IsHeldBy"))
+            .Select(m => $"the Don't Monitor column in {MemberAt(m.Index)} (line {SourceScan.LineOf(code, m.Index)}); only Names and IsHeldBy may name it")
+            .Concat(StampSet.Matches(code).Select(m => $"the Don't Monitor column is set (line {SourceScan.LineOf(code, m.Index)})"))
+            .ToList();
+    }
+
+    private const string FlagName = @"(?:\bMonitoringFlag(?:Column|Only)\b|sprk_dontmonitor)";
+
+    private static readonly Regex StampName = new(FlagName, RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>The column as an index that is assigned, or as an argument of a member that sets one.</summary>
+    private static readonly Regex StampSet = new(
+        FlagName + @"[^\];]*\]\s*=(?!=)|\b(?:Add|TryAdd|SetAttributeValue|KeyValuePair(?:<[^>]*>)?)\s*\([^;)]*" + FlagName,
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex CreateTargetCall = new(@"\bCreateTargetOf\s*\(\s*(?!RunContext\b)", RegexOptions.Compiled);
+
+    /// <summary>The two shapes that send what <c>CreateTargetOf</c> built: the whole of a CreateMultiple, and a CreateRequest.</summary>
+    private static readonly Regex CreateTargetSent = new(
+        @"(?:\bCreateMultipleAsync\s*\([^;=]*=>\s*|\bCreateRequest\s*\{\s*Target\s*=\s*)$", RegexOptions.Compiled);
+
+    private static List<string> StampProblems(string code)
+    {
+        var members = Members(code);
+        string MemberAt(int index) => members.LastOrDefault(m => m.Start <= index && index < EndOfBody(code, m))?.Name ?? "<no member>";
+        var named = StampName.Matches(code);
+        var problems = named.Where(m => MemberAt(m.Index) != "CreateTargetOf")
+            .Select(m => $"the Don't Monitor column in {MemberAt(m.Index)} (line {SourceScan.LineOf(code, m.Index)}); only CreateTargetOf sets it, and nothing else names it")
+            .ToList();
+        if (named.Count == problems.Count)
+            problems.Add("nothing sets the Don't Monitor column in CreateTargetOf; the rule would check nothing");
+
+        foreach (Match call in CreateTargetCall.Matches(code))
+        {
+            var before = code[code.LastIndexOfAny([';', '{', '}'], code.LastIndexOfAny([';', '{', '}'], call.Index - 1) - 1)..call.Index];
+            if (!CreateTargetSent.IsMatch(before))
+                problems.Add($"a CreateTargetOf call in {MemberAt(call.Index)} (line {SourceScan.LineOf(code, call.Index)}) that is no target of a create, such as one of an UpdateRequest");
+        }
+
+        return problems;
     }
 
     private static readonly Regex AdmissionCall = new(@"\.\s*GetTableAdmission\s*\(", RegexOptions.Compiled);
@@ -213,6 +352,12 @@ public class BulkRecordWriterSendGuardTests
         + "        var target = new Entity(row.Table);\n"
         + "        return target;\n"
         + "    }\n"
+        + "    private static Entity CreateTargetOf(RunContext run, Row row)\n"
+        + "    {\n"
+        + "        var target = BuildCreateTarget(row)!;\n"
+        + "        if (row.Stamp) target[RecordColumnSets.MonitoringFlagColumn] = true;\n"
+        + "        return target;\n"
+        + "    }\n"
         + "    private static Entity BuildUpdateTarget(Row row)\n"
         + "    {\n"
         + "        var target = new Entity(row.Table, row.Id) { RowVersion = row.Version };\n"
@@ -356,6 +501,24 @@ public class BulkRecordWriterSendGuardTests
         }
 
         return problems;
+    }
+
+    /// <summary>Where the member's own body ends. Its span goes on to the next method, so a field between two methods stands in it too.</summary>
+    private static int EndOfBody(string code, MemberSpan member)
+    {
+        var start = member.Start + member.Header.Length + member.Parameters.Length;
+        var open = code.IndexOfAny(['{', ';', '='], start);
+        if (open < 0 || open >= member.End || code[open] == ';') return Math.Min(open < 0 ? member.End : open, member.End);
+
+        var depth = 0;
+        for (var i = open; i < member.End; i++)
+        {
+            if (code[i] == '{') depth++;
+            else if (code[i] == '}' && --depth == 0 && code[open] == '{') return i + 1;
+            else if (code[i] == ';' && depth == 0) return i;
+        }
+
+        return member.End;
     }
 
     private static List<MemberSpan> Members(string code)
