@@ -216,6 +216,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
      * @param {object} executionContext - Form execution context
      */
     ns.onSave = function (executionContext) {
+        applied = null;
         try {
             var formContext = executionContext.getFormContext();
             if (!formContext) {
@@ -244,9 +245,10 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
             }
 
             // 2. Lookups of an earlier choice. Never one that step 3 or 4 sets.
-            var stamps = (Array.isArray(pending.ancestorStamps) ? pending.ancestorStamps : []).filter(function (stamp) {
-                return stamp && stamp.lookupAttribute && stamp.recordId && stamp.lookupAttribute !== chosenLookup;
+            var allStamps = (Array.isArray(pending.ancestorStamps) ? pending.ancestorStamps : []).filter(function (stamp) {
+                return stamp && stamp.lookupAttribute && stamp.recordId;
             });
+            var stamps = allStamps.filter(function (stamp) { return stamp.lookupAttribute !== chosenLookup; });
             (Array.isArray(pending.clearLookups) ? pending.clearLookups : []).forEach(function (column) {
                 var isSet = column === chosenLookup || stamps.some(function (stamp) { return stamp.lookupAttribute === column; });
                 if (typeof column === "string" && column && !isSet) {
@@ -255,14 +257,18 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
             });
 
             // 3. The chosen sprk_regarding<entity> lookup.
-            setLookupIfPresent(
+            var chosenHeld = setLookupIfPresent(
                 formContext, chosenLookup, pending.recordId, pending.recordName || "", pending.entityType, changed
             );
 
             // 4. FR-26 — the core-ancestor stamps. This is the access edge: a stamp whose column is
             //    not on this form is an ERROR, not a warn. There is NO post-create update fallback.
-            stamps.forEach(function (stamp) {
-                if (!setLookupIfPresent(formContext, stamp.lookupAttribute, stamp.recordId, "", stamp.entityType, changed)) {
+            //    A core record chosen directly is its own stamp, set in step 3 with its name.
+            allStamps.forEach(function (stamp) {
+                var held = stamp.lookupAttribute === chosenLookup
+                    ? chosenHeld
+                    : setLookupIfPresent(formContext, stamp.lookupAttribute, stamp.recordId, "", stamp.entityType, changed);
+                if (!held) {
                     console.error(
                         "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] FR-26: could not stage core-ancestor stamp \"" +
                             stamp.lookupAttribute + "\" (" + stamp.entityType + " " + stamp.recordId + ") — the column " +
@@ -304,7 +310,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
             }
             var done = applied;
             applied = null;
-            if (done.holder[PENDING_GLOBAL] === done.pending) {
+            if (done.holder[PENDING_GLOBAL] === done.pending && isOfThisForm(executionContext.getFormContext(), done.pending)) {
                 delete done.holder[PENDING_GLOBAL];
             }
         } catch (err) {

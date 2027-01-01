@@ -138,7 +138,11 @@ function save(form: ReturnType<typeof makeForm>, payload: unknown, success: bool
   page[PENDING] = payload;
   const script = loadIn(inner);
   script.onSave({ getFormContext: () => form.formContext });
-  if (success !== null) script.onPostSave({ getEventArgs: () => ({ getIsSaveSuccess: () => success }) });
+  if (success !== null)
+    script.onPostSave({
+      getFormContext: () => form.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => success }),
+    });
   return { page, script };
 }
 
@@ -202,14 +206,21 @@ describe('the form is completed, and nothing more', () => {
     expect(form.setSubmitMode).not.toHaveBeenCalled();
   });
 
-  test('FR-26: a stamp whose column is not on the form is an error naming it, and the rest is still completed', () => {
-    const store = { ...emailOnForm(), sprk_regardingrecordname: null };
-    delete (store as any).sprk_regardingmatter;
-    const form = makeForm(store);
-    save(form, emailPick());
-    expect(String(errorSpy().mock.calls[0][0])).toMatch(/FR-26.*sprk_regardingmatter/);
-    expect(form.store.sprk_regardingrecordname).toBe('Re: discovery');
-  });
+  test.each([
+    ['a stamp', emailPick, emailOnForm],
+    ['a core record chosen directly', matterPick, matterOnForm],
+  ])(
+    'FR-26: %s whose column is not on the form is an error naming it; the rest is completed',
+    (_what, pick, onForm) => {
+      const store = { ...onForm(), sprk_regardingrecordname: null };
+      delete (store as any).sprk_regardingmatter;
+      const form = makeForm(store);
+      save(form, pick());
+      expect(errorSpy()).toHaveBeenCalledTimes(1);
+      expect(String(errorSpy().mock.calls[0][0])).toMatch(/FR-26.*sprk_regardingmatter/);
+      expect(form.store.sprk_regardingrecordname).toBe(pick().recordName);
+    }
+  );
 
   test('a clear for a column that is not on the form is a warning, not an error', () => {
     const form = makeForm(matterOnForm());
@@ -286,7 +297,10 @@ describe('only the choice made on the form being saved (#5193, #5200)', () => {
     const script = loadIn(inner);
     const saved = (form: typeof first) => {
       script.onSave({ getFormContext: () => form.formContext });
-      script.onPostSave({ getEventArgs: () => ({ getIsSaveSuccess: () => true }) });
+      script.onPostSave({
+        getFormContext: () => form.formContext,
+        getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+      });
     };
 
     saved(first);
@@ -322,16 +336,42 @@ describe('the payload is removed after a successful save (#5200)', () => {
     form.store.sprk_regardingrecordname = null;
     script.onSave({ getFormContext: () => form.formContext });
     expect(form.store).toEqual(matterOnForm());
-    script.onPostSave({ getEventArgs: () => ({ getIsSaveSuccess: () => true }) });
+    script.onPostSave({
+      getFormContext: () => form.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+    });
     expect(PENDING in page).toBe(false);
   });
 
   test('a payload that came after the save started is not removed', () => {
-    const { page, script } = save(makeForm(matterOnForm()), matterPick());
+    const form = makeForm(matterOnForm());
+    const { page, script } = save(form, matterPick());
     const newer = emailPick();
     page[PENDING] = newer;
-    script.onPostSave({ getEventArgs: () => ({ getIsSaveSuccess: () => true }) });
+    script.onPostSave({
+      getFormContext: () => form.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+    });
     expect(page[PENDING]).toBe(newer);
+  });
+
+  test.each([2, 1])('a save that was stopped, then a save of another form (type %i): the payload stays', formType => {
+    const { page, script } = save(makeForm(matterOnForm()), matterPick()); // stopped: no PostSave
+    const other = makeForm(emailOnForm(), { formType });
+    const args = { getFormContext: () => other.formContext, getEventArgs: () => ({ getIsSaveSuccess: () => true }) };
+    script.onSave(args);
+    script.onPostSave(args);
+    expect(page[PENDING]).toBeDefined();
+  });
+
+  test("another form's PostSave between a form's save and its end removes nothing", () => {
+    const { page, script } = save(makeForm(matterOnForm()), matterPick());
+    const other = makeForm(emailOnForm());
+    script.onPostSave({
+      getFormContext: () => other.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+    });
+    expect(page[PENDING]).toBeDefined();
   });
 
   test('onLoad registers both handlers once, and works where the form has no PostSave event', () => {

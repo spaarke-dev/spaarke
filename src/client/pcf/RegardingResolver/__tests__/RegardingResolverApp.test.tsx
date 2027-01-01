@@ -2778,7 +2778,7 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
         const PICKED = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; // what the picker mock selects: a matter
         const save = (page: unknown, success = true) => {
           presave.onSave({ getFormContext: () => page });
-          presave.onPostSave({ getEventArgs: () => ({ getIsSaveSuccess: () => success }) });
+          presave.onPostSave({ getFormContext: () => page, getEventArgs: () => ({ getIsSaveSuccess: () => success }) });
         };
         const openControl = () => {
           const { context } = buildContext();
@@ -2846,9 +2846,10 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
         });
 
         test.each([
-          ['a redraw', false],
-          ['a save that did not go through and a redraw', true],
-        ])('%s: a choice whose stamp sits in another lookup is kept', async (_what, failedSave) => {
+          ['a redraw', false, false],
+          ['a save that did not go through and a redraw', true, false],
+          ['a pick on another open form and a redraw', false, true],
+        ])('%s: a choice whose stamp sits in another lookup is kept', async (_what, failedSave, otherPick) => {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const w = window as any;
           const form = makeForm('', {
@@ -2868,12 +2869,15 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
           };
 
           if (failedSave) save(form.page, false);
+          if (otherPick) Object.assign(w.__sprk_regarding_pending__, { recordId: PARENT_B, entityType: 'sprk_matter' });
+          mockResolveRecordType.mockClear();
           form.writes.length = 0; // the script completes the empty name, which is not the point here
           openControl();
           await settle();
 
           expect(form.writes).toEqual([]);
-          expect(w.__sprk_regarding_pending__.entityType).toBe('sprk_communication');
+          expect(mockResolveRecordType).not.toHaveBeenCalled(); // not detected anew
+          expect(w.__sprk_regarding_pending__.entityType).toBe(otherPick ? 'sprk_matter' : 'sprk_communication');
         });
 
         test('a second new record under the same parent is detected in full, not taken from the closed one', async () => {

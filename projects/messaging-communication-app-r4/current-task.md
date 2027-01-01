@@ -9,11 +9,11 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | PR 5201 (branch work/messaging-communication-app-r4-d47, in the main worktree) for #5200 / D47: RegardingResolver 1.6.17 and pre-save script 1.5.1. Live on dev: 1.6.16 with 1.5.0, which stays (coordinator and uac-r2). Dev write slot handed back |
-| **Next action** | Scoped re-check of the script, then the exact head to uac-r2 (reads it whole), merge when green, dev request to the release coordinator with a slot for form checks. Then D39, D45, D47 to done |
+| **Next action** | uac-r2 reads PR 5201 at the exact head (asked), then merge when green, dev request to the release coordinator with a slot for form checks (control first, then script). Then D39, D45, D47 to done |
 
 ## #5200 in short
 - Control 1.6.17: getOutputs reports only the record type. Script 1.5.1: finds the payload in its own window or one above, takes it only for its own table and record id, writes only what differs, forces no column, removes the payload after a successful save (PostSave).
-- Order of release: any order works; either version alone behaves as today or better.
+- Order of release: control first or both together. The new script with the old control can keep the name and number of an earlier record, as today.
 - The release condition for packages and imports outside dev is 1.6.17 with 1.5.1 (coordinator, provisioning-r1).
 
 ## Checks on dev after the release of 1.6.17 with 1.5.1
