@@ -39,6 +39,9 @@ internal sealed class IpFamilyUnreadException : Exception
         : base("The right's family cannot be read now.", cause)
     {
     }
+
+    /// <summary>The read was answered and there is no such row. False: it faulted.</summary>
+    internal bool RowNotFound => InnerException is null;
 }
 
 /// <summary>How a read ended.</summary>

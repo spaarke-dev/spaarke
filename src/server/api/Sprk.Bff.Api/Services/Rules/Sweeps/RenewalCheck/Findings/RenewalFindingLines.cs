@@ -23,7 +23,8 @@ internal sealed record RenewalFindingLine(int? Period, string? Member, LocalDate
 /// <remarks>
 /// <para><b>The date</b> depends on the right, the period and the member only: the date of the verified Task there; else the one the rule gives that very period
 /// (<see cref="ExpectedRenewal.OfPeriod"/>), whatever is recorded about it; else the one a trusted run planned for it; else the one the line has shown so far. A date of the renewal
-/// row, or of the finding, is never used, also not to say that something is due soon.</para>
+/// row, or of the finding, is never used, also not to say that something is due soon. Only the finding that the right's family is not known, which names no period, is ready by its own
+/// date, the due date of the first period that waits; its line shows none.</para>
 /// <para><b>A line that is on the Task</b> stays there as long as any finding about its period and member is stored, ready to be shown or not: one kind of finding may follow
 /// another.</para>
 /// <para><b>A Task whose seal is not verified</b> gives its period and member only as a trusted run planned it, and never its date. One that was changed gives the same line whether
@@ -64,7 +65,7 @@ internal static class RenewalFindingLines
         RenewalFindingLine? LineOf(IGrouping<(int? Period, string? Member), RenewalFindingRow> about)
         {
             var date = about.Key is { Period: { } period, Member: { } member } ? DateOf(period, member) : null;
-            var ready = about.Where(row => row.IsReadyToShow(today, date) && row.IsShownByItself(today, alertOpen, date)).ToList();
+            var ready = about.Where(row => row.IsReadyToShow(today, row.Code == RenewalOwnCodes.RightFamilyUnknown ? row.DueDate : date) && row.IsShownByItself(today, alertOpen, date)).ToList();
             return ready.Count == 0 && !before.ContainsKey(about.Key) ? null : new RenewalFindingLine(about.Key.Period, about.Key.Member, date)
             {
                 SealCode = about.Key.Period is null ? null : SealCodes.FirstOrDefault(code => ready.Exists(row => SealOf(row) == code)),
