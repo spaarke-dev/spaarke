@@ -74,7 +74,7 @@ public sealed class Issue5147_MailboxNotEnabledForSendingTests
                 break;
             case "the accounts cannot be read":
                 Account(Mailbox, sendEnabled: false);
-                _accountsUnreadable = _ => true; // #4167: the send goes ahead, with a warning in the log
+                _accountsUnreadable = _ => true; // known limit: the send goes ahead, with a warning in the log
                 break;
             case "the accounts set to Yes cannot be read":
                 Account(Mailbox, sendEnabled: false, state: 1);
