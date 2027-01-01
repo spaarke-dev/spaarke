@@ -4324,3 +4324,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5160 (ip-module-r1, issue 5150) landed 1d57543b58, equal to the agreed head eabfeac553 merged.
 - 2027-01-01: ip-module-r1: shape of a new kind on the administrators' list agreed with conditions (private notes).
 - 2027-01-01: PR 5164 (intake-pipeline-r1, shared level walk): AGREE at e50fc1f987cb12e4276f5d7aac136935575bbcd6; one check on dev before the build with it is deployed (private notes).
+- 2027-01-01: PR 5164: the check on dev is done; the build with it may go to dev.
