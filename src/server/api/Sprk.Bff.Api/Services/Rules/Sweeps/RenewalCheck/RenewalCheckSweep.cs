@@ -31,6 +31,9 @@ internal sealed record RenewalCheckRun(string Code)
     /// <summary>The rights that could not be checked and that the next tick asks again.</summary>
     public int ToAskAgain { get; init; }
 
+    /// <summary>What was decided for the slots of the rights asked, by kind (task 405o); null when the tick decides nothing.</summary>
+    public IReadOnlyDictionary<RenewalStartKind, int>? Starts { get; init; }
+
     /// <summary>Whether the start of sealing was read; null when the tick did not get to it.</summary>
     public bool? SealStartRead { get; init; }
 
@@ -116,6 +119,7 @@ internal sealed class RenewalCheckSweep
     private readonly RenewalCheckReader _reader;
     private readonly RenewalCheckService _service;
     private readonly RenewalFindingTasks _findingTasks;
+    private readonly RenewalStartActions _startActions;
     private readonly OfficeReleaseLoad _load;
     private readonly SystemAlertService _alerts;
     private readonly RenewalCheckOptions _options;
@@ -124,7 +128,7 @@ internal sealed class RenewalCheckSweep
 
     public RenewalCheckSweep(
         IGenericEntityService dataverse, RenewalCheckIdentity identity, RenewalCheckStore store, RenewalCheckReader reader, RenewalCheckService service,
-        RenewalFindingTasks findingTasks, OfficeReleaseLoad load, SystemAlertService alerts, IOptions<RenewalCheckOptions> options, TimeProvider clock,
+        RenewalFindingTasks findingTasks, RenewalStartActions startActions, OfficeReleaseLoad load, SystemAlertService alerts, IOptions<RenewalCheckOptions> options, TimeProvider clock,
         ILogger<RenewalCheckSweep> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -133,6 +137,7 @@ internal sealed class RenewalCheckSweep
         _reader = reader ?? throw new ArgumentNullException(nameof(reader));
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _findingTasks = findingTasks ?? throw new ArgumentNullException(nameof(findingTasks));
+        _startActions = startActions ?? throw new ArgumentNullException(nameof(startActions));
         _load = load ?? throw new ArgumentNullException(nameof(load));
         _alerts = alerts ?? throw new ArgumentNullException(nameof(alerts));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
@@ -170,13 +175,17 @@ internal sealed class RenewalCheckSweep
         }
 
         _logger.LogInformation(
-            "[RENEWAL-CHECK] Tick {Code}: {Rights} rights and {Tasks} Tasks asked, {ToAskAgain} rights to ask again, pass started {PassStartedOn}, ended {PassEndedOn}: correlation {CorrelationId}.",
-            run.Code, run.RightsAsked, run.TasksAsked, run.ToAskAgain, run.State?.PassStartedOn, run.State?.PassEndedOn, correlationId);
+            "[RENEWAL-CHECK] Tick {Code}: {Rights} rights and {Tasks} Tasks asked, {ToAskAgain} rights to ask again, slots by decision: {Starts}, pass started {PassStartedOn}, ended {PassEndedOn}: correlation {CorrelationId}.",
+            run.Code, run.RightsAsked, run.TasksAsked, run.ToAskAgain, TextOf(run.Starts), run.State?.PassStartedOn, run.State?.PassEndedOn, correlationId);
         return run;
     }
 
     /// <summary>The id of a pass, for its alerts and its log line: made from its start, which no other pass has.</summary>
     internal static string PassIdOf(DateTimeOffset passStartedOn) => $"renewal-check-{Column.InstantCode(passStartedOn)}";
+
+    /// <summary>The counts by kind of decision, in one order; "not decided" when the tick decides nothing.</summary>
+    private static string TextOf(IReadOnlyDictionary<RenewalStartKind, int>? starts) =>
+        starts is null ? "not decided" : string.Join(", ", Enum.GetValues<RenewalStartKind>().Select(k => $"{k}={starts.GetValueOrDefault(k)}"));
 
     /// <summary>One tick's work. <see cref="_state"/> is what the pass has so far; <see cref="_stored"/> is what is kept of it.</summary>
     private sealed class Tick(RenewalCheckSweep sweep, RenewalIdentityAnswer identity, FactCaller caller, RenewalCheckMode mode, DateTimeOffset started, CancellationToken ct)
@@ -185,15 +194,16 @@ internal sealed class RenewalCheckSweep
         private RenewalPassStateRead _stored = new(null, new RenewalCheckRows([]));
         private RenewalPassState _state = null!;
         private RenewalTaskSealCheck? _seal;
-        private RenewalCheckTick _tick = null!;
+        private RenewalCheckTick? _tick;
         private bool _sealStartChanged;
         private readonly HashSet<(RenewalCheckKey Right, int? Period)> _dueSoon = [];
+        private readonly Dictionary<RenewalStartKind, int> _starts = [];
         private int _rightsAsked;
         private int _tasksAsked;
         private int _toAskAgain;
 
         /// <summary>What a page is run with: the same for all of them, but for the alert, which may open during the pass.</summary>
-        private RenewalCheckTick Page => _tick with { MissingSealAlertOpen = _state.MissingSealAlertRaised };
+        private RenewalCheckTick Page => _tick! with { MissingSealAlertOpen = _state.MissingSealAlertRaised };
 
         private DateTimeOffset Now => sweep._clock.GetUtcNow();
 
@@ -205,6 +215,7 @@ internal sealed class RenewalCheckSweep
             RightsAsked = _rightsAsked,
             TasksAsked = _tasksAsked,
             ToAskAgain = _toAskAgain,
+            Starts = _tick?.StartActions is null ? null : _starts,
             SealStartRead = _seal?.StartIsKnown,
             SealStart = _seal?.StartedOn,
             SealStartChanged = _sealStartChanged,
@@ -221,9 +232,11 @@ internal sealed class RenewalCheckSweep
 
             _seal = await RenewalTaskSealCheck.ForTickAsync(sweep._dataverse, identity, sweep._logger, ct).ConfigureAwait(false);
             await TakeUpAsync(release.Key.ReleaseId).ConfigureAwait(false);
+            var raises = mode == RenewalCheckMode.Raise && sweep._findingTasks.IsOn;
             _tick = new RenewalCheckTick(release, identity, _seal, caller, _state.PassStartedOn)
             {
-                FindingTasks = mode == RenewalCheckMode.Raise && sweep._findingTasks.IsOn ? sweep._findingTasks : null,
+                FindingTasks = raises ? sweep._findingTasks : null,
+                StartActions = raises ? sweep._startActions : null,
             };
             if (!await SaveAsync().ConfigureAwait(false))
                 return RenewalTickCodes.StateConflict;
@@ -385,6 +398,8 @@ internal sealed class RenewalCheckSweep
 
         private void Take(RenewalPageResult page, RenewalPassCounts counts)
         {
+            foreach (var decided in page.Rights.SelectMany(r => r.Slots).Select(s => s.Start).OfType<RenewalStartDecision>())
+                _starts[decided.Kind] = _starts.GetValueOrDefault(decided.Kind) + 1;
             var offices = new Dictionary<string, int>(_state.NoRuleByOffice, StringComparer.Ordinal);
             foreach (var (office, count) in page.NoRuleByOffice)
                 offices[office] = offices.GetValueOrDefault(office) + count;

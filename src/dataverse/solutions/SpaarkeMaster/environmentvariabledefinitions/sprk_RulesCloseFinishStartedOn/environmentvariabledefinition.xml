@@ -1,0 +1,13 @@
+<environmentvariabledefinition schemaname="sprk_RulesCloseFinishStartedOn">
+  <description default="UTC instant (ISO 8601) from which the rules engine finishes the closes of its Tasks in this environment. Recorded once by Deploy-RulesEventSchema.ps1 -RecordCloseFinishStart; never set or changed by hand.">
+    <label description="UTC instant (ISO 8601) from which the rules engine finishes the closes of its Tasks in this environment. Recorded once by Deploy-RulesEventSchema.ps1 -RecordCloseFinishStart; never set or changed by hand." languagecode="1033" />
+  </description>
+  <displayname default="Rules Close Finish Started On">
+    <label description="Rules Close Finish Started On" languagecode="1033" />
+  </displayname>
+  <introducedversion>1.4.0.1</introducedversion>
+  <iscustomizable>1</iscustomizable>
+  <isrequired>0</isrequired>
+  <secretstore>0</secretstore>
+  <type>100000000</type>
+</environmentvariabledefinition>

@@ -36,6 +36,7 @@ public static partial class RulesModule
 
         // Task 408b-2: finishes a close whose completion Action is not submitted yet. One finisher, a source per kind of record; the schedule is registered DISABLED (ADR-018, ADR-036).
         services.TryAddEnumerable(ServiceDescriptor.Scoped<ITaskCloseSource, ListedCloseSource>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITaskCloseSource, TaskRowCloseSource>()); // task 405as: the closes without a record, by their Tasks
         services.AddScoped<TaskCloseFinisher>();
         services.AddScheduledJob<TaskCloseFinishJob>(TaskCloseFinishJob.DefaultCronSchedule, enabled: false);
     }

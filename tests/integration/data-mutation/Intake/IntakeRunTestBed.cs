@@ -529,6 +529,7 @@ internal sealed class InMemoryDataverse
 
     public InMemoryDataverse()
     {
+        Mock.WithUnsecuredFilingColumns();
         Mock.Setup(s => s.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(async (string table, Guid id, string[] columns, CancellationToken _) =>
             {

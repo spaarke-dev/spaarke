@@ -64,6 +64,29 @@ public class CoreAncestorRestampJobHandlerTests
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
     }
 
+    [Fact(DisplayName = "#5150 job: a child table that is not installed is no failed attempt; the row below is re-stamped")]
+    public async Task ChildTableThatIsNotInstalled_IsNoFailedAttempt()
+    {
+        var staleEvent = Guid.Parse("15600000-0000-0000-0000-000000000e12");
+        var todo = Guid.Parse("15600000-0000-0000-0000-000000000114");
+        var communication = Guid.Parse("15600000-0000-0000-0000-000000000c12");
+        var world = new StampWorld()
+            .Row("sprk_communication", communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", staleEvent,
+                [("sprk_regardingcommunication", "sprk_communication", communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: communication.ToString())
+            .Row("sprk_todo", todo,
+                [("sprk_regardingevent", "sprk_event", staleEvent), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: staleEvent.ToString())
+            .NotInstalled("sprk_memo");
+        var handler = new CoreAncestorRestampJobHandler(world.Restamper, NullLogger<CoreAncestorRestampJobHandler>.Instance);
+
+        (await handler.ProcessAsync(Job(new CoreAncestorRestampPayload("sprk_event", staleEvent)), CancellationToken.None))
+            .Status.Should().Be(JobStatus.Completed);
+
+        world.Lookup("sprk_todo", todo, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
     [Fact(DisplayName = "Row version job: three version conflicts are a failed attempt, which the queue retries")]
     public async Task ThreeVersionConflicts_AreRetried()
     {

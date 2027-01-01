@@ -1,8 +1,10 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 
@@ -16,6 +18,13 @@ public sealed class FiledAccessLevelTests
     private readonly Dictionary<(string Table, Guid Id), Entity> _rows = [];
     private bool _down;
     private string? _tableDown;
+
+    /// <summary>The columns that are field-secured, and those of them that a profile of the application grants Read on.</summary>
+    private readonly HashSet<(string Table, string Column)> _secured = [], _granted = [];
+    private readonly HashSet<string> _withoutLevel = [];
+    private bool _administrator, _metadataEmpty;
+    private readonly List<string> _log = [];
+    private Mock<IGenericEntityService>? _connection;
 
     private const string RecordType = "sprk_recordtype_ref", User = "systemuser";
 
@@ -33,25 +42,53 @@ public sealed class FiledAccessLevelTests
     private Task<FiledAccessLevel.Answer> Read(
         (string Table, Guid Id) self, bool throughRequests = false, IReadOnlyDictionary<Guid, int>? documentLevels = null)
     {
-        var dataverse = new Mock<IGenericEntityService>();
+        var dataverse = _connection ?? new Mock<IGenericEntityService>();
+        dataverse.Setup(d => d.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, CancellationToken _) => _metadataEmpty
+                ? new Dictionary<string, ColumnMetadata>()
+                : UnsecuredFilingColumns.With(_secured.Where(c => c.Table == table)
+                    .ToDictionary(c => c.Column, c => new ColumnMetadata(c.Column, "Lookup", true, true, null))));
         dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => _down || _tableDown == query.EntityName
                 ? throw new TimeoutException("down")
-                : new EntityCollection([.. query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>()
+                : RightsOf(query) ?? new EntityCollection([.. query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>()
                     .Select(id => _rows.GetValueOrDefault((query.EntityName, id))).OfType<Entity>().Select(row => Selected(row, query.ColumnSet))]));
         CoreAncestorResolver.EntityColumnProbe columns = (table, _) => Task.FromResult<IReadOnlySet<string>>(
             _rows.Values.Where(r => r.LogicalName == table).SelectMany(r => r.Attributes.Keys)
-                .Append(InheritedAccessPermission.Column).ToHashSet(StringComparer.OrdinalIgnoreCase));
+                .Concat(_withoutLevel.Contains(table) ? [] : [InheritedAccessPermission.Column]).ToHashSet(StringComparer.OrdinalIgnoreCase));
         return throughRequests
-            ? FiledAccessLevel.ReadThroughRequestsAsync(dataverse.Object, columns, self, CancellationToken.None, documentLevels)
-            : FiledAccessLevel.ReadAsync(dataverse.Object, columns, self, CancellationToken.None);
+            ? FiledAccessLevel.ReadThroughRequestsAsync(dataverse.Object, columns, self, new ListLogger(_log), CancellationToken.None, documentLevels)
+            : FiledAccessLevel.ReadAsync(dataverse.Object, columns, self, new ListLogger(_log), CancellationToken.None);
     }
 
-    /// <summary>Only the columns that were asked for come back, as from Dataverse.</summary>
-    private static Entity Selected(Entity row, ColumnSet asked)
+    /// <summary>What the platform answers about the application's own rights; null for a query of anything else.</summary>
+    private EntityCollection? RightsOf(QueryExpression query) => query.EntityName switch
+    {
+        "systemuser" when query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.EqualUserId) =>
+            new EntityCollection([new Entity("systemuser", Application)]),
+        "role" => new EntityCollection(_administrator ? [new Entity("role", Guid.NewGuid())] : []),
+        "fieldpermission" => new EntityCollection(query.LinkEntities.Any(link => link.LinkToEntityName == "teamprofiles") ? [] :
+            [.. _granted.Select(c => new Entity("fieldpermission") { ["entityname"] = c.Table, ["attributelogicalname"] = c.Column })]),
+        _ => null,
+    };
+
+    private static readonly Guid Application = Guid.NewGuid();
+
+    private sealed class ListLogger(List<string> lines) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Add(formatter(state, exception));
+    }
+
+    private bool IsHidden(string table, string column) => _secured.Contains((table, column)) && !_administrator && !_granted.Contains((table, column));
+
+    /// <summary>Only the columns that were asked for come back, as from Dataverse; one the application may not read does not.</summary>
+    private Entity Selected(Entity row, ColumnSet asked)
     {
         var answer = new Entity(row.LogicalName, row.Id);
-        foreach (var column in row.Attributes.Where(column => asked.Columns.Contains(column.Key)))
+        foreach (var column in row.Attributes.Where(column => asked.Columns.Contains(column.Key) && !IsHidden(row.LogicalName, column.Key)))
             answer[column.Key] = column.Value;
         return answer;
     }
@@ -459,5 +496,132 @@ public sealed class FiledAccessLevelTests
         _down = true;
         var read = () => Read(Row(Document));
         await read.Should().ThrowAsync<TimeoutException>();
+    }
+
+    private static readonly FiledAccessLevel.Answer NotProven = new FiledAccessLevel.Answer.NotTold(FiledAccessLevel.ColumnsNotProven);
+
+    [Theory(DisplayName = "A secured column that the application is not proven to read gives no level, on the row or above it; the log names table and column")]
+    [InlineData(Document, InheritedAccessPermission.Column)]
+    [InlineData(Matter, InheritedAccessPermission.Column)]
+    [InlineData(Document, "sprk_parentdocument")]
+    [InlineData(Document, "sprk_relatedcommunication")]
+    [InlineData(Document, "sprk_relatedservicerequest")]
+    [InlineData(Email, "sprk_regardingrecordid")]
+    public async Task ASecuredColumnWithoutAProof(string table, string column)
+    {
+        var matter = Row(Matter, InheritedAccessPermission.Restricted);
+        var email = Row(Email, null, PairOf(Guid.Empty), ("sprk_regardingmatter", Row(Matter)));
+        var row = Row(Document, null, ("sprk_parentdocument", Row(Document, null, ("sprk_matter", Row(Matter)))), ("sprk_relatedcommunication", email));
+        if (column == InheritedAccessPermission.Column)
+            row = table == Document ? Row(Document, InheritedAccessPermission.Restricted) : Row(Document, null, ("sprk_matter", matter));
+        else if (column == "sprk_relatedservicerequest")
+            row = Row(Document, null, (column, Row(Request, InheritedAccessPermission.Restricted)));
+        _secured.Add((table, column));
+
+        foreach (var throughRequests in new[] { false, true })
+            (await Read(row, throughRequests)).Should().Be(NotProven);
+
+        _log.Should().Contain(line => line.Contains(table) && line.Contains(column));
+        _log.Should().NotContain(line => line.Contains(row.Id.ToString()));
+    }
+
+    [Theory(DisplayName = "An empty column is Standard when it is not secured, or secured and proven by a profile or the administrator role")]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public async Task AnEmptyColumnThatIsKnownToBeEmpty(bool secured, bool granted, bool administrator)
+    {
+        string[] columns = [InheritedAccessPermission.Column, "sprk_parentdocument", "sprk_relatedcommunication"];
+        if (secured)
+            _secured.UnionWith(columns.Select(column => (Document, column)));
+        if (granted)
+            _granted.UnionWith(columns.Select(column => (Document, column)));
+        _administrator = administrator;
+
+        var answer = await Told(Row(Document, null, ("sprk_parentdocument", Row(Document))));
+
+        answer.Level.Should().Be(InheritedAccessPermission.Standard);
+        answer.IsComplete.Should().BeTrue();
+        answer.Above.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "A grant on the same column of another table proves nothing")]
+    public async Task AGrantOnAnotherTable()
+    {
+        _secured.Add((Document, InheritedAccessPermission.Column));
+        _granted.Add((Matter, InheritedAccessPermission.Column));
+
+        (await Read(Row(Document))).Should().Be(NotProven);
+    }
+
+    [Fact(DisplayName = "A Restricted level that was read stays the answer: before a table without a proof, and on it")]
+    public async Task ARestrictedLevelThatWasRead()
+    {
+        _secured.Add((Matter, InheritedAccessPermission.Column));
+        (await Read(Row(Document, InheritedAccessPermission.Restricted, ("sprk_matter", Row(Matter))))).Should().BeOfType<FiledAccessLevel.Answer.Restricted>();
+
+        _secured.Add((Document, "sprk_parentdocument"));
+        (await Read(Row(Document, InheritedAccessPermission.Restricted))).Should().BeOfType<FiledAccessLevel.Answer.Restricted>();
+    }
+
+    [Fact(DisplayName = "Columns whose security the metadata does not tell have to be proven")]
+    public async Task SecurityThatIsNotTold()
+    {
+        _metadataEmpty = true;
+        (await Read(Row(Document))).Should().Be(NotProven);
+
+        _administrator = true;
+        (await Told(Row(Document))).Level.Should().Be(InheritedAccessPermission.Standard);
+    }
+
+    [Theory(DisplayName = "A fault of the proof's own reads is thrown, as another read fault")]
+    [InlineData("fieldpermission")]
+    [InlineData("role")]
+    [InlineData("systemuser")]
+    public async Task AFaultOfTheProof(string tableDown)
+    {
+        _secured.Add((Document, InheritedAccessPermission.Column));
+        _tableDown = tableDown;
+        var row = Row(Document);
+
+        var read = () => Read(row);
+
+        await read.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact(DisplayName = "A table without an Access Permission counts as Standard, and needs no proof for it")]
+    public async Task ATableWithoutTheColumn()
+    {
+        _withoutLevel.Add(Event);
+        _secured.Add((Event, InheritedAccessPermission.Column));
+
+        (await Told(Row(Event))).Level.Should().Be(InheritedAccessPermission.Standard);
+    }
+
+    [Fact(DisplayName = "Proven is kept for the lifetime of a proof and for its columns only; not proven is asked again at once")]
+    public async Task HowLongAnAnswerHolds()
+    {
+        _connection = new Mock<IGenericEntityService>();
+        _secured.Add((Document, InheritedAccessPermission.Column));
+        var row = Row(Document);
+        (await Read(row)).Should().Be(NotProven);
+        _administrator = true;
+        (await Read(row)).Should().BeOfType<FiledAccessLevel.Answer.Told>();
+
+        _administrator = false;
+        _secured.Add((Document, "sprk_parentdocument"));
+        var clock = new Clock();
+        Task<bool> Ask(params string[] columns) =>
+            SecuredColumnReads.AreProvenAsync(_connection.Object, Document, columns, new ListLogger(_log), CancellationToken.None, clock);
+        (await Ask(InheritedAccessPermission.Column)).Should().BeTrue();
+        (await Ask(InheritedAccessPermission.Column, "sprk_parentdocument")).Should().BeFalse();
+        clock.Now += SecuredColumnReadProof.ProofLifetime + TimeSpan.FromMinutes(1);
+        (await Ask(InheritedAccessPermission.Column)).Should().BeFalse();
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

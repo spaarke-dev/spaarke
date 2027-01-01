@@ -40,7 +40,7 @@ internal sealed class TaskCloseFinishJob : IScheduledJob
 
     /// <inheritdoc />
     public string Description =>
-        "Finishes a close whose completion Action is not submitted yet (spaarke-rules-engine-r1 task 408b-2). It closes nothing itself, " +
+        "Finishes a close whose completion Action is not submitted yet (spaarke-rules-engine-r1 tasks 408b-2 and 405as). It closes nothing itself, " +
         $"tries at most {TaskCloseFinisher.MaxTries} times per close and logs an error for one an administrator has to look at.";
 
     /// <inheritdoc />

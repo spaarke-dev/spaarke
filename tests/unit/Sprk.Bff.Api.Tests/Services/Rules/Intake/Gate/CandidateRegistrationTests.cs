@@ -75,6 +75,9 @@ public sealed class CandidateRegistrationTests
         services.AddSingleton((ContactUserRepresentation)RuntimeHelpers.GetUninitializedObject(typeof(ContactUserRepresentation)));
         services.AddSingleton((OutboxService)RuntimeHelpers.GetUninitializedObject(typeof(OutboxService)));
         services.AddSingleton((SignalRDeliveryService)RuntimeHelpers.GetUninitializedObject(typeof(SignalRDeliveryService)));
+        services.AddSingleton<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe>(new TestInfrastructure.CallerRecordAccessProbeDouble()); // the external access module's
+        services.AddSingleton(new Mock<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>().Object);
+        services.AddSingleton((Sprk.Bff.Api.Services.Finance.Files.StoredFileService)RuntimeHelpers.GetUninitializedObject(typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileService))); // the finance module's
 
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
@@ -92,10 +95,10 @@ public sealed class CandidateRegistrationTests
         schedule.Enabled.Should().BeFalse();
         schedule.CronSchedule.Should().Be(CandidateResumeJob.DefaultCronSchedule);
 
-        // Task 408b-2: the finisher of closes is there in both states of the flag, with its one source and a schedule of its own, switched off.
+        // Task 408b-2: the finisher of closes is there in both states of the flag, with its two sources and a schedule of its own, switched off.
         services.Should().ContainSingle(d => d.ServiceType == typeof(Sprk.Bff.Api.Services.Rules.Closures.TaskCloseFinisher));
-        scope.ServiceProvider.GetServices<Sprk.Bff.Api.Services.Rules.Closures.ITaskCloseSource>().Should().ContainSingle()
-            .Which.Should().BeOfType<Sprk.Bff.Api.Services.Rules.Closures.ListedCloseSource>();
+        scope.ServiceProvider.GetServices<Sprk.Bff.Api.Services.Rules.Closures.ITaskCloseSource>().Select(s => s.GetType()).Should().Equal(
+            typeof(Sprk.Bff.Api.Services.Rules.Closures.ListedCloseSource), typeof(Sprk.Bff.Api.Services.Rules.Closures.TaskRowCloseSource));
         var finish = provider.GetServices<ScheduledJobRegistration>().Should().ContainSingle(r => r.Job is Sprk.Bff.Api.Services.Rules.Closures.TaskCloseFinishJob).Subject;
         (finish.Enabled, finish.CronSchedule).Should().Be((false, "12,27,42,57 * * * *"));
         scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Rules.Evaluation.TaskChoiceDoor>().Should().Match<Sprk.Bff.Api.Services.Rules.Evaluation.TaskChoiceDoor>(d => !d.ClosingTakesAList && !d.IsOpen);
