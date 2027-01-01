@@ -206,10 +206,12 @@ public class DecisionRecordContextImmutabilityTests
     /// <see cref="EveryPublicWriteResultMemberIsAListedEntryPoint"/>. ebilling-r1 task 084h-1 adds <c>WriteRecordProcedureDecisionAsync</c> (the per-record
     /// Procedure entry, design 084h section 3.2), with the same forwarding public overload as the billing entry. spaarke-data-onboarding-r1
     /// task 036c adds <c>WriteImportBatchDecisionAsync</c> (the import batch approval, keyed, derived record id),
-    /// and task 034 <c>WriteMatchConfirmationAsync</c> (a person confirms a match of an import, keyed, derived record id).</remarks>
+    /// and task 034 <c>WriteMatchConfirmationAsync</c> (a person confirms a match of an import, keyed, derived record id), and task 044
+    /// <c>WriteImportBatchDontMonitorDecisionAsync</c> (what a batch created with Don't Monitor, keyed, derived record id).</remarks>
     private static readonly string[] CreateEntryPoints =
         ["WriteAsync", "WriteGateDecisionAsync", "WriteConditionClearedAsync", "WriteBillingDecisionAsync", "WriteRecordProcedureDecisionAsync",
-         "WriteImportBatchDecisionAsync", "WriteMatchConfirmationAsync", "WriteDontMonitorDecisionAsync"];
+         "WriteImportBatchDecisionAsync", "WriteMatchConfirmationAsync", "WriteDontMonitorDecisionAsync",
+         "WriteImportBatchDontMonitorDecisionAsync"];
 
     private const string SharedCreate = "CreateAsync";
 
@@ -264,6 +266,10 @@ public class DecisionRecordContextImmutabilityTests
         var dontMonitorReaching = matchReaching.Replace("WriteMatchConfirmationAsync", "WriteDontMonitorDecisionAsync");
         var dontMonitorNotReaching = matchNotReaching.Replace("WriteMatchConfirmationAsync", "WriteDontMonitorDecisionAsync");
 
+        // spaarke-data-onboarding-r1 task 044: WriteImportBatchDontMonitorDecisionAsync, the same shape.
+        var batchCountReaching = matchReaching.Replace("WriteMatchConfirmationAsync", "WriteImportBatchDontMonitorDecisionAsync");
+        var batchCountNotReaching = matchNotReaching.Replace("WriteMatchConfirmationAsync", "WriteImportBatchDontMonitorDecisionAsync");
+
         // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the IP close's ONE CreateRequest, inside CommitIpCloseAsync; task 064: the
         // reinstatement's ONE, inside CommitIpReinstateAsync.
         const string reinstateCommit = "    internal async Task CommitIpReinstateAsync(IpReinstateDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)\n"
@@ -273,7 +279,7 @@ public class DecisionRecordContextImmutabilityTests
 
         string Writer(string gateBody, string extra = "", string clearedBody = "        return await CreateAsync(review, plan, null, ct);", string billing = billingReaching,
             string procedure = procedureReaching, string importBatch = importBatchReaching, string match = matchReaching, string commit = ipCommit, string reinstate = reinstateCommit,
-            string? dontMonitor = null) => SourceScan.CodeText(new[]
+            string? dontMonitor = null, string? batchCount = null) => SourceScan.CodeText(new[]
         {
             "public sealed class DecisionRecordWriter",
             "{",
@@ -300,6 +306,8 @@ public class DecisionRecordContextImmutabilityTests
             match,
             "",
             dontMonitor ?? dontMonitorReaching,
+            "",
+            batchCount ?? batchCountReaching,
             "",
             commit,
             "",
@@ -360,6 +368,11 @@ public class DecisionRecordContextImmutabilityTests
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", dontMonitor: dontMonitorNotReaching)));
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
             dontMonitor: dontMonitorReaching.Replace("WriteDontMonitorDecisionAsync", "WriteDontMonitorAsync"))));
+
+        // Must fire (044): the entry of a batch's Don't Monitor count never reaches the shared create, or is renamed away.
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", batchCount: batchCountNotReaching)));
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+            batchCount: batchCountReaching.Replace("WriteImportBatchDontMonitorDecisionAsync", "WriteBatchCountAsync"))));
 
         // Must fire (uac-r2 review item 1): a second CreateRequest (another member builds its own transaction create), the IP close's create
         // moved out of CommitIpCloseAsync, or none at all.

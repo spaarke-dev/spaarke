@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse.Bulk;
 
@@ -29,7 +30,8 @@ public enum BulkWriteMode
 /// <param name="Attributes">Mapped column values as SDK values (<c>string</c>, numbers, <c>bool</c>, <c>DateTime</c>,
 /// <c>Guid</c>, <c>EntityReference</c>, <c>OptionSetValue</c>, <c>OptionSetValueCollection</c>, <c>Money</c>, <c>byte[]</c>, or
 /// null). Values for <see cref="LandingColumns.WriterOwned"/> columns are ignored and replaced, except that naming
-/// <see cref="LandingColumns.Source"/>, blank or not, refuses the row (<see cref="BulkWriteCodes.OriginColumnRefused"/>). A value
+/// <see cref="LandingColumns.Source"/>, blank or not, refuses the row (<see cref="BulkWriteCodes.OriginColumnRefused"/>), and so does
+/// naming the Don't Monitor column (<see cref="BulkWriteCodes.DontMonitorWriterOwned"/>). A value
 /// that is not supplied under FR-02 (null, or a blank string) is OMITTED from the payload, never sent as a clear. Every column here is the source's. One
 /// that names <c>ownerid</c> in any form, blank or not, refuses the row, on a Create and an Update alike (contract row 1): the owner
 /// is <see cref="Owner"/>.</param>
@@ -85,6 +87,15 @@ public sealed record BulkWriteRequest
 
     /// <summary>The approved mapping version, when there is one.</summary>
     public string? MappingVersion { get; init; }
+
+    /// <summary>
+    /// The batch's approved trigger policy (spaarke-data-onboarding-r1 task 044), or null: then no row is stamped. With it, a row that
+    /// the policy stamps (<see cref="ImportTriggerPolicy.DecideDontMonitorStamp"/>) is created with the Don't Monitor flag. Such a row is
+    /// only ever created: when its record is already there, nothing of the row is sent. So only the call that creates the rows gives
+    /// the policy; a later pass over the same rows leaves it out. That it is the approved policy is the caller's check; its hash is part
+    /// of every chunk's hash and is stated in <see cref="BulkWriteResult.TriggerPolicyHash"/>.
+    /// </summary>
+    public ImportTriggerPolicy? TriggerPolicy { get; init; }
 
     /// <summary>The caller's correlation id, written to the writer's log lines (NFR-09).</summary>
     public string? CorrelationId { get; init; }

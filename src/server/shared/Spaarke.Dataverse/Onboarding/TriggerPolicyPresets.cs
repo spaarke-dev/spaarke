@@ -24,7 +24,8 @@ public static class TriggerPolicyPresets
 
     /// <summary>
     /// "Initial import": per table, from the catalog's <see cref="TriggerPolicyPresetDefaults"/>, rows with an inactive status are
-    /// stamped Don't Monitor (rule <see cref="InactiveStatusRule"/>); rows with an active status dated on or after
+    /// stamped Don't Monitor (rule <see cref="InactiveStatusRule"/>) on the tables whose rows take the stamp
+    /// (<see cref="Bulk.LandingColumns.MonitoringStampTables"/>); rows with an active status dated on or after
     /// <paramref name="recordCutoff"/> on the record date column are live (rule <see cref="ActiveFromCutoffRule"/>); every other
     /// row is baselined; open future Do-lane items stay live. The live rule needs both active codes and a record date column: a table
     /// with no defaults, or with only one of the two, gets no live rule, so its rows are baselined (history never floods worklists,
@@ -53,7 +54,7 @@ public static class TriggerPolicyPresets
                         new TriggerPolicyPredicate(TriggerPolicyPredicateKind.DateOnOrAfter, dateColumn, [], recordCutoff),
                     ])]
                 : [];
-            TriggerPolicyRule[] dontMonitorWhen = defaults.InactiveStatusCodes.Count == 0
+            TriggerPolicyRule[] dontMonitorWhen = defaults.InactiveStatusCodes.Count == 0 || !Bulk.LandingColumns.MonitoringStampTables.Contains(table)
                 ? []
                 : [new TriggerPolicyRule(InactiveStatusRule,
                     [new TriggerPolicyPredicate(TriggerPolicyPredicateKind.StatusIn, null, [.. defaults.InactiveStatusCodes], null)])];

@@ -108,6 +108,10 @@ public static class TriggerPolicyValidator
     /// <summary>A row fact keyed by a column the catalog does not hold for the table.</summary>
     public const string UnknownFactCode = "trigger-policy-unknown-fact";
 
+    /// <summary>A <c>dontMonitorWhen</c> rule on a table whose rows never take the stamp (<see cref="Bulk.LandingColumns.MonitoringStampTables"/>).
+    /// Reported only by <see cref="Validate"/>, before a policy is stored; the bulk writer refuses a request with such a policy itself.</summary>
+    public const string UnknownFlagTableCode = "trigger-policy-unknown-flag-table";
+
     /// <summary>The stored policy does not hash to the approved hash (<see cref="ImportTriggerPolicy.ParseApproved"/>).</summary>
     public const string HashMismatchCode = "trigger-policy-hash-mismatch";
 
@@ -127,7 +131,8 @@ public static class TriggerPolicyValidator
     /// <summary>
     /// Validates <paramref name="json"/> against <paramref name="catalog"/>: the document is parsed strictly, its <c>columns</c>
     /// section must agree with the catalog (every table and column known by its exact name, same kind), and every predicate must
-    /// name a column of the right kind. Every error is returned together.
+    /// name a column of the right kind. A Don't Monitor rule needs a table whose rows take the stamp
+    /// (<see cref="UnknownFlagTableCode"/>). Every error is returned together.
     /// </summary>
     public static TriggerPolicyValidationResult Validate(string json, ITriggerPolicyColumnCatalog catalog)
     {
@@ -371,6 +376,10 @@ public static class TriggerPolicyValidator
             var names = new HashSet<string>(StringComparer.Ordinal);
             var live = ReadRules(table, properties, "liveWhen", names);
             var dontMonitor = ReadRules(table, properties, "dontMonitorWhen", names);
+            if (catalog is not null && dontMonitor.Length > 0 && !Bulk.LandingColumns.MonitoringStampTables.Contains(table))
+            {
+                Add(UnknownFlagTableCode, table, null, "dontMonitorWhen", $"Rows of table '{table}' are never loaded with Don't Monitor, so it takes no dontMonitorWhen rule.");
+            }
 
             var openFutureDoLaneLive = true;
             if (properties.TryGetValue("openFutureDoLaneLive", out var flag))

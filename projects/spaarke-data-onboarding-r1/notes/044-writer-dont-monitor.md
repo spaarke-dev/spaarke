@@ -1,0 +1,75 @@
+# Task 044: the Don't Monitor stamp of the bulk writer
+
+The rules as the code enforces them. Scripts and the field security profile are not part of this change.
+
+## The stamp
+
+1. `BulkWriteRequest.TriggerPolicy` is optional. Without it no row is stamped.
+2. A row is stamped when the policy's `dontMonitorWhen` holds for its mapped columns. It is then created with `sprk_dontmonitor = true`.
+3. The tables are `sprk_matter`, `sprk_project`, `sprk_communication` and `sprk_event`. The list is `LandingColumns.MonitoringStampTables`; a guard compares it with `$MonitoringStampTables` of `scripts/dataverse/Setup-OnboardingLandingSchema.ps1`.
+4. Only `BulkRecordWriter.CreateTargetOf` sets the column. It builds the target of every create, every resend and every split. The send guard checks this, and that only a create sends what it builds.
+5. A stamped row goes out by `CreateMultiple` or `CreateRequest`. Both fail when the record exists. The writer sends no upsert.
+6. The registry judges the row without the stamp. Its rule for the column is unchanged: it refuses the column on every create and update it judges.
+7. Facts: a choice is its number, a lookup its id, a text is trimmed, a date is the day of the value that is written.
+
+## A record that is already there
+
+| The record | Result | Sent |
+|---|---|---|
+| This batch's, with the stamp and the row's own etag | Created, counted | nothing |
+| This batch's, with the stamp, written from other source values | `dont-monitor-stored-state-differs`, counted | nothing |
+| This batch's, without the stamp, or the column cannot be read | `dont-monitor-stored-state-differs`, not counted | nothing |
+| Another batch's | the existing code for it | nothing |
+
+Only the call that creates the rows gives the policy. A later pass over the same rows leaves it out and updates them as before.
+
+## Refusals
+
+| Code | When | What is refused |
+|---|---|---|
+| `dont-monitor-writer-owned` | the row's columns, or a derived value, name the column: any letter case, any value, any table | the row |
+| `dont-monitor-table-refused` | the policy has a Don't Monitor rule for the request's table, which is not one of the four | the whole request, before any I/O |
+| `dont-monitor-fact-unreadable` | a policy column holds a value of a type the policy cannot be asked about | the whole request, before any I/O |
+| `trigger-policy-unknown-fact` | a policy column is named in another letter case or form | the whole request, before any I/O |
+| `dont-monitor-field-security-refused` | field security refuses the create of a stamped row | the row; it is never sent without the stamp |
+| `trigger-policy-unknown-flag-table` | a custom policy has a Don't Monitor rule for another table | the batch's validation |
+
+A mapping that names the column is refused at validation, in any letter case: as a copied column, a field, a parent, a code list's target or a rule's argument. A table descriptor cannot list it. The "initial-import" preset gives a Don't Monitor rule to the four tables only.
+
+## The count
+
+- `BulkWriteRowResult.IsDontMonitorStamped` is true only after Dataverse confirmed the create, or after the record was read back with the stamp.
+- The ledger entry of a chunk keeps its stamped count (`BulkWriteLedgerEntry.DontMonitorStamped`), because a resumed run does not read the records of a recorded chunk again.
+- `BulkWriteResult.DontMonitorStampedCount` is the count for all rows of the request: the ledger's part plus this call's rows. Take the last result of a request; never add up the results of several runs of it.
+- The staging adapter of the ledger has to store the new field.
+- The policy's hash is part of every chunk's hash. A chunk recorded under another policy is refused with the existing `ledger-input-mismatch`.
+- `BulkWriteResult.TriggerPolicyHash` states the policy that was used. The caller checks that it is the approved one (`ImportTriggerPolicy.ParseApproved`, task 037).
+
+## The Decision Record
+
+`DecisionRecordWriter.WriteImportBatchDontMonitorDecisionAsync`, code `onboarding.batch.dontmonitor`. Filed under the batch and owned as its approval is. One record per batch and policy hash: a repeat, by whomever, finds the first one; other counts under the same key are refused. Facts: batch id, policy hash, count per table, total. A total of 0 is refused. Release (062) is its caller.
+
+## Component justification (CLAUDE.md section 11)
+
+| New | Existing | Extension | Without it |
+|---|---|---|---|
+| `DontMonitorStamp` (static helper) | `ImportTriggerPolicy`, `ServerOwnedColumnRule` | both are used; neither knows the SDK values of a row, and in the writer the guard could not tell a read of the column from a write | no row is stamped |
+| Decision Record entry and code | the approval and match entries | both have other facts and another key; the shared create, owner, filing and lookup are reused | the set of an import has no record |
+
+## Proofs
+
+Each change below was made alone, the tests were run, and the code was put back.
+
+| Change | Fails |
+|---|---|
+| The stamp is set in `BuildUpdateTarget` | the send guard (`the Don't Monitor column in BuildUpdateTarget`), and 23 writer tests, `AnUpdate_NeverCarriesTheStamp` among them |
+| `CreateTargetOf` does not stamp (the code before this task) | 16 writer tests |
+| An existing record of a stamped row is updated as before | 7 writer tests |
+| A lost answer is not checked for the stamp | 3 writer tests |
+| The field security refusal keeps the general code | 2 writer tests |
+| A caller may supply the column | 9 writer tests |
+| A policy for another table is not refused | 3 writer tests |
+| The policy is not part of the chunk's hash | 1 writer test |
+| The ledger's stamped count is not read | 1 writer test |
+| The validator accepts a rule for another table | 1 policy test |
+| A total of 0 is accepted | 2 Decision Record tests |

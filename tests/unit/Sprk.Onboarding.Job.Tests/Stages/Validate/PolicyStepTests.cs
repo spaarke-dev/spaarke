@@ -66,6 +66,17 @@ public class PolicyStepTests
         unknown.Content["errors"]!.AsArray().Should().NotBeEmpty().And.OnlyContain(error => error!["column"]!.GetValue<string>() == "sprk_nosuchdate");
     }
 
+    [Fact]
+    public void ACustomDocumentThatStampsATableWithoutTheStamp_IsReportedWithItsCode()
+    {
+        var outcome = Step.Decide(
+            """{"preset":"custom","document":{"schemaVersion":1,"default":"baseline","columns":{"sprk_document":{}},"tables":{"sprk_document":{"dontMonitorWhen":[{"name":"all","when":[]}]}}}}""");
+
+        outcome.Policy.Should().BeNull();
+        outcome.Content["errors"]!.AsArray().Should().ContainSingle().Which!["code"]!.GetValue<string>()
+            .Should().Be(TriggerPolicyValidator.UnknownFlagTableCode);
+    }
+
     [Theory]
     [InlineData(1L, "2026-01-01T00:00:00+00:00", false, "Live")]
     [InlineData(1L, "2026-01-01T00:00:00+14:00", false, "Live")] // the day the source shows
