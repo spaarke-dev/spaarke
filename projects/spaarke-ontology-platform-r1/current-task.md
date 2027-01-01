@@ -111,7 +111,8 @@
     each code re-checked at the pass; BFF before job. (3) Past-due Do item with a LIVE subject RAISES (D-ON-22 (1)); only a not-live subject's is baselined and listed;
     Delta baselines nothing. (4) Pass takes the nightly's lease; 045 runs one catch-up when a nightly was skipped, also after a failed or stopped pass, with retry and log.
     (3) must be in C2; 1, 2, 4 before task 045, and until then the pass refuses a policy with a code on a lookup column.
-- **Data onboarding** (verify): their PRs 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
+- **Onboarding 045 design answered 2027-01-01** (shared notes: `onboarding-045-design-2027-01-01.md`, our answer `ontology-onboarding-045-answer-2027-01-01.md`). Check in PRs 045a/045b: counts only from one Completed call from the start, M worded for all records; one key per page (a redelivered long call must not start a second chain); catch-up by `TriggerNowAsync` only when the job is enabled and the skip was `lease-held-elsewhere`, nightly time from the definition; batch read again during a policy's writes; `codeColumns` refused by metadata in both directions, docket build too; 062: a policy published after the count has no baseline.
+- **Data onboarding** (verify): their PRs 045a, 045b and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
 ## Open for the owner
