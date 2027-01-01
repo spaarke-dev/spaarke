@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Services.Communication.Models;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -151,4 +152,29 @@ public static class CitationVerifier
 
     private static string Normalize(string value) =>
         Regex.Replace(value, @"\s+", " ").Trim().ToLowerInvariant();
+}
+
+/// <summary>
+/// The two kinds of task proposal enrichment stores in <c>sprk_emailreviewlog</c>, told apart by the prefix of <c>sprk_targetfield</c>. One
+/// definition for the writer, the queue feed and the create-task apply: a kind only one of them knows could be stored and never confirmed.
+/// </summary>
+internal static class EmailTaskProposal
+{
+    /// <summary>A task found in the email (Job C).</summary>
+    public const string FromEmailPrefix = "__create_task__:";
+
+    /// <summary>A task found in one attachment (FR-13).</summary>
+    public const string FromAttachmentPrefix = "__attach_action__:";
+
+    /// <summary>
+    /// Whether everything the model was given came from the email itself. Stored with each proposal as <c>fromEmailAlone</c>, in code: the source
+    /// the model names for its quote is not evidence.
+    /// </summary>
+    public static bool IsFromEmailAlone(NormalizedMessage message) => string.IsNullOrWhiteSpace(message.AttachmentText);
+
+    public static bool IsFromAttachment(string? targetField) =>
+        targetField?.StartsWith(FromAttachmentPrefix, StringComparison.Ordinal) == true;
+
+    public static bool IsTask(string? targetField) =>
+        IsFromAttachment(targetField) || targetField?.StartsWith(FromEmailPrefix, StringComparison.Ordinal) == true;
 }

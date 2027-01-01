@@ -96,6 +96,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
     public List<(string DriveId, string ItemId)> Downloads { get; } = new();
 
+    /// <summary>The bytes every download returns; <see cref="Reset"/> puts back the start of a PDF.</summary>
+    public byte[] DownloadContent { get; set; } = PdfStart;
+
+    private static readonly byte[] PdfStart = { 0x25, 0x50, 0x44, 0x46 };
+
     /// <summary>
     /// bff-performance-r1 task 021 (owner decision #d021): the job queue, a recording double that accepts every submit, as
     /// production's queue does. An interactive email queues its post-send work (<c>CommunicationPostSend</c>); without this double the
@@ -197,6 +202,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             .ReturnsAsync((AccessRights?)AccessRights.Read);
         TenantCache.Clear();
         Downloads.Clear();
+        DownloadContent = PdfStart;
         SubmittedJobs.Clear();
         World = new AppOnlyDocumentWorld();
     }
@@ -425,7 +431,8 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
                 sp.GetRequiredService<DriveItemOperations>(),
                 sp.GetRequiredService<UploadSessionManager>(),
                 sp.GetRequiredService<UserOperations>(),
-                Downloads));
+                Downloads,
+                () => DownloadContent));
 
             // The FR-26 core-ancestor stamp probes live metadata; the in-memory resolver derives only what CoreRecords says (nothing).
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>();
@@ -858,21 +865,24 @@ internal sealed class KnownJoinReaders(IDirectThreadAccessService inner) : IDire
 internal sealed class StubSpeFileStore : SpeFileStore
 {
     private readonly List<(string DriveId, string ItemId)> _downloads;
+    private readonly Func<byte[]> _content;
 
     public StubSpeFileStore(
         ContainerOperations containerOps,
         DriveItemOperations driveItemOps,
         UploadSessionManager uploadManager,
         UserOperations userOps,
-        List<(string DriveId, string ItemId)> downloads)
+        List<(string DriveId, string ItemId)> downloads,
+        Func<byte[]> content)
         : base(containerOps, driveItemOps, uploadManager, userOps)
     {
         _downloads = downloads;
+        _content = content;
     }
 
     public override Task<Stream?> DownloadFileAsync(string driveId, string itemId, CancellationToken ct = default)
     {
         _downloads.Add((driveId, itemId));
-        return Task.FromResult<Stream?>(new MemoryStream(new byte[] { 0x25, 0x50, 0x44, 0x46 }));
+        return Task.FromResult<Stream?>(new MemoryStream(_content()));
     }
 }
