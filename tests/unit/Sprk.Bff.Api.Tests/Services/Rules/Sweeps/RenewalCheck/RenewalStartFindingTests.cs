@@ -38,7 +38,7 @@ public sealed class RenewalStartFindingTests
 
     /// <summary>The codes of what passes by itself, so that nobody is told.</summary>
     private static readonly string[] PassesByItself =
-        [Start.RunInProgress, Start.PassInProgress, Start.TriedToday, Start.EarlierPeriodFirst, Start.TaskChoiceWaiting];
+        [Start.RunInProgress, Start.PassInProgress, Start.TriedToday, Start.EarlierPeriodFirst, Start.TaskChoiceWaiting, Start.FamilyUnknown];
 
     [Fact(DisplayName = "405o: of each code of a decision it is known here whether a person is told of it, or it passes by itself")]
     public void EachCodeIsOneOfTheTwo()

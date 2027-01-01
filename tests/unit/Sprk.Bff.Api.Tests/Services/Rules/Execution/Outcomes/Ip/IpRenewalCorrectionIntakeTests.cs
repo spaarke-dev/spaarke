@@ -70,7 +70,11 @@ public sealed class IpRenewalCorrectionIntakeTests
         _world.Dataverse.Setup(d => d.RetrieveAsync("sprk_ipright", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] _, CancellationToken _) => _rightFault is { } fault
                 ? Task.FromException<Entity>(fault)
-                : Task.FromResult(new Entity(table, id) { [IpStatus.LifecycleColumn] = new OptionSetValue(_rightClosed ? (int)IpStatus.ClosedLifecycle : 659490002) }));
+                : Task.FromResult(new Entity(table, id)
+                {
+                    [IpStatus.LifecycleColumn] = new OptionSetValue(_rightClosed ? (int)IpStatus.ClosedLifecycle : 659490002),
+                    ["sprk_familyid"] = new EntityReference("sprk_ipfamily", MissWorld.Family),
+                }));
     }
 
     // ── Stated (rules 9 and 10) ──

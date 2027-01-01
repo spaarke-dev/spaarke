@@ -554,7 +554,8 @@ internal sealed class RenewalCheckSweep
 
         /// <summary>
         /// The system alerts about the pass, which is complete and kept. Only when it raises findings; a call to the alerts never throws.
-        /// <para>"Look" is raised once, whatever and however much there is to look at, and never closed here: a person does that. "Unassigned" has the number of open finding Tasks
+        /// <para>"Look" is raised once, whatever and however much there is to look at, and never closed here: a person does that. A finding Task that no owner was given for is a case of it
+        /// (<see cref="RenewalCheckEvents.FindingTaskNotDone"/> names the right and the code of the answer); the next pass asks for an owner again. "Unassigned" has the number of open finding Tasks
         /// that nobody is assigned to. It is closed at none, but only by a pass that checked every right and whose counts of finding Tasks not done, not its own and without an owner are 0, as such a Task may be one of them.</para>
         /// </summary>
         private async Task AlertAsync()
@@ -565,16 +566,17 @@ internal sealed class RenewalCheckSweep
             var counts = _state.Counts;
             var seals = IsOverTheThreshold(counts);
             var closes = _closeRecords ?? throw new InvalidOperationException("The close records were not looked at before the end of the pass.");
-            var look = seals || counts.RowsReplaced > 0 || closes.IsNeeded;
+            var look = seals || counts.RowsReplaced > 0 || closes.IsNeeded || counts.FindingTasksWithoutOwner > 0;
             var pass = PassIdOf(_state.PassStartedOn);
             if (look || counts.FindingTasksUnassigned > 0)
             {
                 sweep._logger.LogWarning(RenewalCheckEvents.PassAlerts,
                     "[RENEWAL-CHECK] The complete pass {PassId} needs a look: {Look}. Tasks with no seal over the threshold: {SealCase} ({MadeBeforeSeal} made before the seal, {HasNoSeal} without one). "
                     + "Rows replaced: {ReplacedCase} ({RowsReplaced}). "
-                    + "Close records not used: {CloseCase} ({NotTrusted} not trusted, {NotRead} not readable, more than are read: {More}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
+                    + "Close records not used: {CloseCase} ({NotTrusted} not trusted, {NotRead} not readable, more than are read: {More}). "
+                    + "Finding Tasks not made, without an owner: {OwnerCase} ({WithoutOwner}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
                     pass, look, seals, counts.MadeBeforeSeal, counts.HasNoSeal, counts.RowsReplaced > 0, counts.RowsReplaced,
-                    closes.IsNeeded, closes.NotTrusted.Count, closes.NotRead.Count, closes.More, counts.FindingTasksUnassigned,
+                    closes.IsNeeded, closes.NotTrusted.Count, closes.NotRead.Count, closes.More, counts.FindingTasksWithoutOwner > 0, counts.FindingTasksWithoutOwner, counts.FindingTasksUnassigned,
                     counts.FindingAssigneesNone, counts.FindingAssigneesRefused, counts.FindingAssigneesNotAnswered);
             }
 
