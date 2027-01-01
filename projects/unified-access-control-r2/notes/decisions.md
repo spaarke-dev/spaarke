@@ -4394,3 +4394,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5173 (onboarding 046) LANDED as 4b8b0e898eff88d0997ff03e6eec4c795f6638c1 (tree equals the agreed head merged in). No Don't Monitor flag before its marked test on dev with build 129.
 - 2027-01-01: PR 5195 (#5193, control 1.6.16 with pre-save script 1.5.0, always imported together): AGREE at 17c8fe347c3749d95e48f30e0dd1f9eda9fc702a by reading; after PR 5190. SpaarkeMaster 1.6.0.1 needs both.
 - 2027-01-01: PR 5187 (mine) LANDED as ccae17668a783a1ed995deaa127adde624ad4bbb (tree equals the reviewed head merged in). Dev look after build 129; live prompt row is its own step.
+- 2027-01-01: PR 5185 (063g) LANDED as c0306185502cf8c355492295660c24f859335203 (tree equals the agreed head merged in). Recording stays off until its own step per environment.
