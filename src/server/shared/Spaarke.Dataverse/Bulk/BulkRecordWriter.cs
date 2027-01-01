@@ -24,11 +24,13 @@ namespace Spaarke.Dataverse.Bulk;
 /// any I/O.</item>
 /// <item>Per row: validate the source id (<see cref="SourceKey"/>); among rows with the same landing key keep the LAST in input
 /// order (the earlier ones are Skipped <see cref="BulkWriteCodes.DuplicateKey"/>); reject a row that names an ownership column
-/// (<see cref="BulkWriteCodes.OwnershipColumnRefused"/>) or the origin column <c>sprk_source</c>
-/// (<see cref="BulkWriteCodes.OriginColumnRefused"/>); drop caller values for the other writer-owned columns and every value that
-/// is not supplied under FR-02 (null or blank: omitted, never sent as a clear); compute <c>sprk_sourceetag</c>.</item>
+/// (<see cref="BulkWriteCodes.OwnershipColumnRefused"/>), the origin column <c>sprk_source</c>
+/// (<see cref="BulkWriteCodes.OriginColumnRefused"/>) or the Don't Monitor column
+/// (<see cref="BulkWriteCodes.DontMonitorWriterOwned"/>); drop caller values for the other writer-owned columns and every value that
+/// is not supplied under FR-02 (null or blank: omitted, never sent as a clear); compute <c>sprk_sourceetag</c>; ask the request's
+/// trigger policy, when it has one, whether the row is created with the Don't Monitor stamp.</item>
 /// <item>Sort by key and cut into chunks of <see cref="BulkWriterOptions.ChunkSize"/>. A chunk's id is its index; its hash covers
-/// the source system and each row's key, etag and mapped creator, so the same input always gives the same chunks.</item>
+/// the source system, the trigger policy's hash and each row's key, etag and mapped creator, so the same input always gives the same chunks.</item>
 /// <item>Read the ledger. A recorded chunk whose hash differs from the recomputed one refuses the call
 /// (<see cref="BulkWriteCodes.LedgerInputMismatch"/>); a matching one is not resent (its rows are Skipped
 /// <see cref="BulkWriteCodes.LedgerCompleted"/>). When nothing is left, the call returns without sending anything.</item>
@@ -65,8 +67,14 @@ namespace Spaarke.Dataverse.Bulk;
 /// duplicate-key fault: an earlier attempt may have created the row) is resolved by a keyed read: a stored row carrying this
 /// batch's <c>sprk_importbatch</c> and the row's source key is reported Created; another batch's is rejected; an absent one is
 /// created once more.</para>
+/// <para><b>The Don't Monitor stamp (task 044).</b> Only <see cref="CreateTargetOf"/> sets the column, so it goes out with a create, a
+/// message that fails when the record exists, and on every resend of one. It is this writer's alone: contract row 1 refuses the column on
+/// every row it judges, so the registry judges the row without it. When a stamped row's record is already there, nothing of the row is
+/// sent: a record of this batch that carries the stamp is reported Created, anything else is listed
+/// (<see cref="StampedRowAlreadyThere"/>). A row counts as stamped only when Dataverse confirmed the create or the record was read back.</para>
 /// <para><b>ADR-002.</b> The writer sends no bypass parameter, skips no invariant, and has no option to do either. It never
-/// branches on a table name (FR-11).</para>
+/// branches on a table name (FR-11), except to refuse a policy that stamps a table outside
+/// <see cref="LandingColumns.MonitoringStampTables"/>.</para>
 /// <para><b>Logs</b> carry ids, counts, codes, durations, the DOP cap and throttle facts only: never a column value, a source
 /// id, a registry reason or a Dataverse fault text (NFR-07, NFR-09).</para>
 /// </remarks>
@@ -94,6 +102,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary><c>ConcurrencyVersionMismatch</c> (0x80060882): the stored row's version differs from the one sent.</summary>
     internal const int ConcurrencyVersionMismatchErrorCode = -2147088254;
+
+    /// <summary>The faults of a write that sets a field-secured column without the permission for it, as Microsoft's list of Dataverse error
+    /// codes names them: <c>AttributePrivilegeCreateIsMissing</c>, <c>AttributePermissionUpdateIsMissingDuringShare</c>,
+    /// <c>AttributePermissionUpdateIsMissingDuringUpdate</c> and <c>AttributePermissionIsMissing</c>.</summary>
+    internal static readonly IReadOnlySet<int> SecuredColumnWriteErrorCodes = new[]
+    {
+        unchecked((int)0x8004F502), unchecked((int)0x8004F503), unchecked((int)0x8004F507), unchecked((int)0x80048D37),
+    }.ToFrozenSet();
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordInvariantRegistry _registry;
@@ -152,6 +168,16 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             throw new BulkWriteRefusedException(sourceSystemCode, "The request's source system is not a valid landing-key value.");
         }
 
+        if (request.TriggerPolicy is { } policy && DontMonitorStamp.AsksForAnotherTable(policy, DontMonitorStamp.TableOf(policy, table)))
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} (correlation {CorrelationId})",
+                table, request.BatchId, BulkWriteCodes.DontMonitorTableRefused, request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.DontMonitorTableRefused,
+                $"The trigger policy has a Don't Monitor rule for table '{table}', whose rows never take the stamp; nothing was sent.");
+        }
+
         var started = _time.GetTimestamp();
         var run = new RunContext(request, options, new DegreeOfParallelismGate(options.MaxDegreeOfParallelism, options.DopRefreshInterval, _time));
 
@@ -198,12 +224,13 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         var metrics = result.Metrics;
         _logger.LogInformation(
             "[BULK-WRITER] Done {Table} batch {BatchId} (resumed {Resumed}): {CreatedCount} created, {UpdatedCount} updated, " +
-            "{RejectedCount} rejected, {FailedCount} failed, {SkippedCount} skipped; {Requests} requests, {FailedRequests} failed requests, " +
+            "{RejectedCount} rejected, {FailedCount} failed, {SkippedCount} skipped, {StampedCount} stamped Don't Monitor; " +
+            "{Requests} requests, {FailedRequests} failed requests, " +
             "{ExecuteMultipleRequests} ExecuteMultiple, fallback {FellBack}, {ThrottleCount} throttled, retry-after {RetryAfterMs} ms, " +
             "DOP hint {InitialDopHint} cap {FinalDopCap}, {ChunksRecorded} chunks recorded, {ChunksIncomplete} incomplete in {ElapsedMs} ms " +
             "(correlation {CorrelationId})",
             table, request.BatchId, run.Resumed, result.CreatedCount, result.UpdatedCount, result.RejectedCount, result.FailedCount,
-            result.SkippedCount, metrics.Requests, metrics.FailedRequests, metrics.ExecuteMultipleRequests,
+            result.SkippedCount, result.DontMonitorStampedCount, metrics.Requests, metrics.FailedRequests, metrics.ExecuteMultipleRequests,
             metrics.FellBackToExecuteMultiple, metrics.ThrottleCount, (long)metrics.RetryAfterTotal.TotalMilliseconds,
             metrics.InitialDopHint, metrics.FinalDopCap, metrics.ChunksRecorded, metrics.ChunksIncomplete,
             (long)metrics.Elapsed.TotalMilliseconds, request.CorrelationId);
@@ -314,6 +341,16 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 continue;
             }
 
+            if (DontMonitorStamp.NamedIn(row.Attributes.Keys) is { } stampColumn)
+            {
+                run.Outcomes[index] = new BulkWriteRowResult(
+                    index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.DontMonitorWriterOwned, Column: stampColumn)
+                {
+                    IsLasting = true,
+                };
+                continue;
+            }
+
             var attributes = new Dictionary<string, object?>(StringComparer.Ordinal);
             var sourceNamesOwner = false;
             foreach (var (name, value) in row.Attributes)
@@ -342,6 +379,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             {
                 SourceNamesOwner = sourceNamesOwner,
                 MappedCreatorId = row.MappedCreatorId,
+                StampDontMonitor = run.Request.TriggerPolicy is { } policy
+                    && DontMonitorStamp.IsDecidedFor(policy, DontMonitorStamp.TableOf(policy, run.Request.Table), attributes),
             });
         }
 
@@ -353,7 +392,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             var chunkRows = prepared.GetRange(start, Math.Min(run.Options.ChunkSize, prepared.Count - start));
             var index = chunks.Count;
-            chunks.Add(new ChunkPlan(index, ChunkIdOf(index), ComputeChunkHash(run.Request.SourceSystem, chunkRows), chunkRows));
+            chunks.Add(new ChunkPlan(index, ChunkIdOf(index), ComputeChunkHash(run.Request.SourceSystem, run.Request.TriggerPolicy?.Hash, chunkRows), chunkRows));
         }
 
         return chunks;
@@ -373,15 +412,20 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     internal static string ChunkIdOf(int index) => "c" + index.ToString("D6", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Pure: SHA-256 (hex) over the source system and each row's key and etag, in order. What decides a row's outcome and is not in
-    /// its etag is added to that row's etag here: its mapped creator, and that its source names the owner. A row with neither adds
+    /// Pure: SHA-256 (hex) over the source system, the trigger policy's hash when there is one, and each row's key and etag, in order.
+    /// What decides a row's outcome and is not in its etag is added to that row's etag here: its mapped creator, and that its source names the owner. A row with neither adds
     /// nothing. So a refusal the ledger recorded is never replayed for a row whose creator was mapped, or whose owner column was
     /// taken out, since.
     /// </summary>
-    internal static string ComputeChunkHash(string sourceSystem, IReadOnlyList<PreparedRow> rows)
+    internal static string ComputeChunkHash(string sourceSystem, string? policyHash, IReadOnlyList<PreparedRow> rows)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         AppendField(hash, sourceSystem);
+        if (policyHash is not null)
+        {
+            AppendField(hash, "policy:" + policyHash);
+        }
+
         foreach (var row in rows)
         {
             AppendField(hash, row.SourceId);
@@ -504,6 +548,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             var chunk = byId[entry.ChunkId];
             chunk.CompleteInLedger = true;
+            run.StampedInLedger += entry.DontMonitorStamped;
 
             // Rows the recording run did not write are reported again by name: that run may have been stopped before its result
             // reached the caller (FR-14). Every other row of the chunk is written and needs nothing.
@@ -748,6 +793,12 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
+        if (row.StampDontMonitor)
+        {
+            run.Outcomes[row.Index] = StampedRowAlreadyThere(run, row, existing, afterCreate: false);
+            return;
+        }
+
         row.Stored = new StoredRow(existing.Id, rowVersion, existing);
     }
 
@@ -784,6 +835,28 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             Reason = "The stored record does not hold the origin a load writes, so the load leaves it as it is.",
         };
+    }
+
+    /// <summary>
+    /// The outcome of a stamped row whose record this batch created earlier (task 044): nothing of the row is sent, whatever the
+    /// record holds. With the stamp and the row's own etag the record is the earlier create's, so the row is Created. Otherwise it is
+    /// listed <see cref="BulkWriteCodes.DontMonitorStoredStateDiffers"/>, not lasting; a record that carries the stamp still counts. The row is
+    /// Rejected when it was never sent and Failed when this call sent the create (<paramref name="afterCreate"/>).
+    /// </summary>
+    private static BulkWriteRowResult StampedRowAlreadyThere(RunContext run, PreparedRow row, Entity stored, bool afterCreate)
+    {
+        var stamped = DontMonitorStamp.IsHeldBy(stored, run.Read);
+        return stamped && string.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceEtag), row.Etag, StringComparison.Ordinal)
+            ? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: stored.Id) { IsDontMonitorStamped = true }
+            : Rejected(row, BulkWriteCodes.DontMonitorStoredStateDiffers, column: null) with
+            {
+                Status = afterCreate ? BulkWriteRowStatus.Failed : BulkWriteRowStatus.Rejected,
+                Id = stored.Id,
+                IsDontMonitorStamped = stamped,
+                Reason = stamped
+                    ? "The record of this batch was written from other source values, so the load leaves it as it is."
+                    : "The record of this batch is not known to carry the Don't Monitor stamp, so the load leaves it as it is.",
+            };
     }
 
     /// <summary>
@@ -903,10 +976,23 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         return copy;
     }
 
-    /// <summary>The Create target of a row the seam already accepted (rows are classified before any send).</summary>
-    private static Entity CreateTargetOf(RunContext run, PreparedRow row) =>
-        BuildCreateTarget(run, row, out _)
-        ?? throw new InvalidOperationException($"Row {row.Index} reached a create without an owner; nothing was sent.");
+    /// <summary>
+    /// The Create target of a row the seam already accepted (rows are classified before any send), with the Don't Monitor stamp where the
+    /// trigger policy decided it. The only place that sets that column (send guard, <c>BulkRecordWriterSendGuardTests</c>): every create,
+    /// every resend and every split builds its target here, so a stamped row is never sent without the stamp, and no update
+    /// carries it.
+    /// </summary>
+    private static Entity CreateTargetOf(RunContext run, PreparedRow row)
+    {
+        var target = BuildCreateTarget(run, row, out _)
+            ?? throw new InvalidOperationException($"Row {row.Index} reached a create without an owner; nothing was sent.");
+        if (row.StampDontMonitor)
+        {
+            target[RecordColumnSets.MonitoringFlagColumn] = true;
+        }
+
+        return target;
+    }
 
     /// <summary>Reads the chunk by key and classifies every row of it (<see cref="Classify"/>).</summary>
     private async Task ReadAndClassifyAsync(RunContext run, ChunkPlan chunk, CancellationToken ct)
@@ -1025,7 +1111,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// (on Update) the stored row supplies (contract §2.1, §2.3). A derived value for a supplied column, a writer-owned column or
     /// <c>ownerid</c> refuses the row instead of overwriting; one for an <see cref="OwnershipColumns"/> member refuses it
     /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>, and one for the origin column
-    /// <see cref="BulkWriteCodes.OriginColumnRefused"/>. The one value that may replace a stored one is a
+    /// <see cref="BulkWriteCodes.OriginColumnRefused"/>, and one for the Don't Monitor column
+    /// <see cref="BulkWriteCodes.DontMonitorWriterOwned"/>. The one value that may replace a stored one is a
     /// <see cref="RaisedAccessPermission"/> on an Update's own column (contract row 7): it is kept as it is, and only
     /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row.
     /// </summary>
@@ -1060,6 +1147,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.OriginColumnRefused, Column: originColumn,
                 Reason: "The invariant registry proposed a value for the origin column, which only the writer sets.");
+            return;
+        }
+
+        if (DontMonitorStamp.NamedIn(decision.DerivedValues.Keys) is { } stampColumn)
+        {
+            run.Outcomes[row.Index] = new BulkWriteRowResult(
+                row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.DontMonitorWriterOwned, Column: stampColumn,
+                Reason: "The invariant registry proposed a value for the Don't Monitor column, which only the writer sets.");
             return;
         }
 
@@ -1192,7 +1287,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             // caller cancelled meanwhile; otherwise the next run would resend it (NFR-05).
             await _ledger.RecordAsync(
                 new BulkWriteLedgerEntry(
-                    run.Request.BatchId, run.Request.Table, chunk.Id, chunk.Hash, chunk.Rows.Count, created, updated, unwritten),
+                    run.Request.BatchId, run.Request.Table, chunk.Id, chunk.Hash, chunk.Rows.Count, created, updated, unwritten)
+                {
+                    DontMonitorStamped = outcomes.Count(o => o.IsDontMonitorStamped),
+                },
                 CancellationToken.None).ConfigureAwait(false);
             run.Metrics.ChunkRecorded();
         }
@@ -1372,7 +1470,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>
     /// Resolves Create rows whose outcome is unknown by a keyed read (review F2): a stored row carrying THIS batch's
     /// <c>sprk_importbatch</c> and the row's key is reported Created (an earlier attempt wrote it), unless its origin is refused
-    /// (<see cref="OriginRefusal"/>) or was not read (outcome unknown: the create may have landed); another batch's (or none's) is
+    /// (<see cref="OriginRefusal"/>) or was not read (outcome unknown: the create may have landed), and a stamped row also unless its record
+    /// is as the create left it (<see cref="StampedRowAlreadyThere"/>); another batch's (or none's) is
     /// rejected <see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>; two stored rows leave the row undecided. Returns the rows no
     /// stored row holds: those were not applied and may be created. A failed read leaves every row unconfirmed (Failed,
     /// outcome unknown) for the next run.
@@ -1401,6 +1500,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 : !IsThisBatchRow(run, row, matches[0])
                     ? Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch)
                     : OriginRefusalAfterCreate(run, row, matches[0])
+                      ?? (row.StampDontMonitor ? StampedRowAlreadyThere(run, row, matches[0], afterCreate: true) : null)
                       ?? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: matches[0].Id);
         }
 
@@ -1524,13 +1624,18 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             var outcome = matched ? result.Rows[i] : null;
             run.Outcomes[row.Index] = outcome?.Kind switch
             {
-                BulkRowOutcomeKind.Created => new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: outcome.Id),
+                BulkRowOutcomeKind.Created => new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: outcome.Id)
+                {
+                    IsDontMonitorStamped = row.StampDontMonitor,
+                },
                 BulkRowOutcomeKind.Updated => new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Updated, Id: outcome.Id),
                 _ => new BulkWriteRowResult(
                     row.Index,
                     row.SourceId,
                     BulkWriteRowStatus.Failed,
-                    Code: outcome?.FaultCode ?? BulkFaultCodes.OutcomeUnknown,
+                    Code: row.StampDontMonitor && outcome is { ErrorCode: { } errorCode } && SecuredColumnWriteErrorCodes.Contains(errorCode)
+                        ? BulkWriteCodes.DontMonitorFieldSecurityRefused
+                        : outcome?.FaultCode ?? BulkFaultCodes.OutcomeUnknown,
                     Reason: outcome?.Message,
                     ErrorCode: outcome?.ErrorCode),
             };
@@ -1549,6 +1654,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             Rows = rows,
             Metrics = run.Metrics.Snapshot(run, chunks, elapsed),
+            TriggerPolicyHash = run.Request.TriggerPolicy?.Hash,
+            DontMonitorStampedInLedger = run.StampedInLedger,
         };
     }
 
@@ -1563,6 +1670,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         /// <summary>The caller's <see cref="BulkWriteRow.MappedCreatorId"/>.</summary>
         public Guid? MappedCreatorId { get; init; }
+
+        /// <summary>True when the trigger policy stamps the row on its create. Such a row never becomes an Update: see
+        /// <see cref="StampedRowAlreadyThere"/>.</summary>
+        public bool StampDontMonitor { get; init; }
 
         /// <summary>Set by the keyed read: the stored row this row updates; null for a Create.</summary>
         public StoredRow? Stored { get; set; }
@@ -1688,6 +1799,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         public bool Resumed { get; set; }
         public bool LedgerHadEntries { get; set; }
+
+        /// <summary>The stamped records of the chunks the ledger holds complete.</summary>
+        public int StampedInLedger { get; set; }
         public ExceptionDispatchInfo? FirstFailure => Volatile.Read(ref _firstFailure);
 
         /// <summary>Keeps the first real failure of the run (a sibling's cancellation is not one).</summary>

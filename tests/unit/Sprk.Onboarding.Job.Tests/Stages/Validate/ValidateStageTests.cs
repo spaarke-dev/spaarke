@@ -87,6 +87,45 @@ public class ValidateStageTests
             .And.NotContain(line => line.Contains("99123", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("UserLocal", 1)]
+    [InlineData("TimeZoneIndependent", 2)]
+    public async Task Validate_CountsALiveRow_ByTheDayTheLoadWrites(string behaviour, int live)
+    {
+        var definition = Definition.Replace("{ const: UTC }", "{ const: Asia/Tokyo }", StringComparison.Ordinal);
+        const string cases = """
+            CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE
+            1,PAT,Zebra-Title,2026-01-01,10,OPEN
+            2,PAT,Walrus-Title,2026-02-01,10,OPEN
+            """;
+        using var sample = await MappedAsync(cases, definition: definition);
+        sample.Schema.Column(Matters, Opened(behaviour));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var table = sample.Report()!.Value.Json["tables"]![Matters]!;
+        (table["live"]!.GetValue<int>(), table["baselined"]!.GetValue<int>()).Should().Be((live, 2 - live));
+    }
+
+    /// <summary>The column changes after the schema check has passed its rows.</summary>
+    [Fact]
+    public async Task Validate_ADateThatCanNoLongerBeTold_BlocksAndGivesNoCount()
+    {
+        using var sample = await MappedAsync();
+        sample.StandIns["invariants"] = new StandInCheck("invariants") { OnCheck = () => sample.Schema.Column(Matters, Opened(null)) };
+
+        (await sample.ValidateAsync()).Should().Be(Blocked);
+
+        var report = sample.Report()!.Value.Json;
+        report["blockingChecks"]!.AsArray().Select(check => check!.GetValue<string>()).Should().Equal("triggerPolicy");
+        report["sections"]!["triggerPolicy"]!["undecided"]!.ToJsonString().Should().Be("""{"sprk_matter":3}""");
+        var table = report["tables"]![Matters]!;
+        new[] { "live", "baselined", "dontMonitor" }.Should().OnlyContain(count => table[count] == null);
+    }
+
+    private static ColumnMetadata Opened(string? behaviour) =>
+        new("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: behaviour);
+
     [Fact]
     public async Task Validate_TheReport_IsTheOneTheApprovalIsTestedWith()
     {

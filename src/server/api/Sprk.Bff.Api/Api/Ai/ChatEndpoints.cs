@@ -820,9 +820,8 @@ public static class ChatEndpoints
                 // ONE resolver). Null (the default) is a no-op.
                 modelTierOverride: request.ModelTierOverride,
                 // spaarkeai-assistant-enhancements-r2 FR-A3: the client focus-stamp's tab id. When
-                // present, BuildWorkspaceStateBlock labels the matching tab "(active)" in preference
-                // to the UpdatedAt-most-recent heuristic. Null = no focus-stamp → UpdatedAt fallback
-                // (backward compatible). Only the tab id is forwarded — the compact state is NOT
+                // present, BuildWorkspaceStateBlock labels the matching tab "(active)". Null = no
+                // focus-stamp → no tab is labeled. Only the tab id is forwarded — the compact state is NOT
                 // trusted as prompt content (ADR-015: server-derived visible state is authoritative).
                 activeContextTabId: request.ActiveContext?.TabId,
                 // R3 task 011 (FR-03 re-point): the live open tabs from StoredSession.Tabs — the
@@ -3997,11 +3996,8 @@ public record ChatSessionCreatedResponse(string SessionId, DateTimeOffset Create
 /// <c>SprkChat</c> change). Server-side, <see cref="ChatActiveContext.TabId"/> is the ONLY
 /// load-bearing field: it is forwarded to
 /// <see cref="Sprk.Bff.Api.Services.Ai.Chat.SprkChatAgentFactory.CreateAgentAsync"/> so
-/// <c>BuildWorkspaceStateBlock</c> labels the matching tab "(active)" in preference to the
-/// legacy <c>UpdatedAt</c>-most-recent heuristic (FR-A3). The active tab then contributes its
-/// COMPACT content shape while background tabs stay metadata-only (FR-A4, ADR-015 Path A
-/// exception). Default <c>null</c> = no focus-stamp → the <c>UpdatedAt</c> fallback is used
-/// unchanged (backward compatible). ADR-015 note: the server does NOT trust the client-supplied
+/// <c>BuildWorkspaceStateBlock</c> labels the matching tab "(active)" (FR-A3). Default
+/// <c>null</c> = no focus-stamp → no tab is labeled. ADR-015 note: the server does NOT trust the client-supplied
 /// <see cref="ChatActiveContext.CompactState"/> as prompt content — the agent-visible content is
 /// derived server-side from persisted tab state, so this field cannot widen visibility beyond the
 /// bounded compact shape.
@@ -4058,8 +4054,7 @@ public record ChatActiveItem(
 ///
 /// <para>
 /// Server-side contract: <see cref="TabId"/> matches <c>WorkspaceTab.id</c> and is used ONLY to
-/// prefer the explicit focus-stamp over the <c>UpdatedAt</c>-most-recent heuristic when labeling
-/// the "(active)" tab (FR-A3). The remaining fields are carried for wire-fidelity with the client
+/// label the "(active)" tab (FR-A3). The remaining fields are carried for wire-fidelity with the client
 /// stamp; <see cref="CompactState"/> is deliberately NOT injected into the agent prompt — the
 /// agent-visible content is derived server-side from persisted tab state (ADR-015: the server is
 /// the authority on what content is visible, never client-supplied bytes). This keeps the field

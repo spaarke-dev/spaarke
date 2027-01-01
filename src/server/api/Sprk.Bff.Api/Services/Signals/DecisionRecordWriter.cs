@@ -416,6 +416,40 @@ public sealed record ImportBatchDecisionRecordRequest(
     Guid? FallbackTeamBy = null);
 
 /// <summary>
+/// spaarke-data-onboarding-r1 task 044: the ONE idempotency key of the Decision Record that states how many records an import batch created
+/// with Don't Monitor: the batch and its trigger policy's hash, and nothing else, so whoever repeats it finds the first record. Its prefix
+/// (<c>onboarding-dontmonitor-dr-</c>) differs from every other key's.
+/// </summary>
+public static class ImportBatchDontMonitorDecisionKey
+{
+    /// <summary>The key as the log carries it: <c>onboarding-dontmonitor-dr-{batchId}-{policyHash}</c> (the hash in lower case).</summary>
+    public static string Of(Guid batchId, string triggerPolicyHash)
+    {
+        ArgumentNullException.ThrowIfNull(triggerPolicyHash);
+        return $"onboarding-dontmonitor-dr-{batchId:D}-{triggerPolicyHash.ToLowerInvariant()}";
+    }
+
+    /// <summary>The key as a <see cref="Guid"/>, the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid batchId, string triggerPolicyHash) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(batchId, triggerPolicyHash))).AsSpan(0, 16));
+}
+
+/// <summary>spaarke-data-onboarding-r1 task 044: what an import batch created with Don't Monitor, for
+/// <see cref="DecisionRecordWriter.WriteImportBatchDontMonitorDecisionAsync"/>. Counts only: no record id and no value.</summary>
+/// <param name="BatchId">The batch, under which the record is filed.</param>
+/// <param name="ConfirmedByUserId">The person who releases the batch, resolved by the BFF from the authenticated caller.</param>
+/// <param name="TriggerPolicyHash">The hash of the policy the rows were sent under
+/// (<see cref="Spaarke.Dataverse.Bulk.BulkWriteResult.TriggerPolicyHash"/>).</param>
+/// <param name="FlaggedByTable">The confirmed count of each table (<see cref="Spaarke.Dataverse.Bulk.BulkWriteResult.DontMonitorStampedCount"/>).</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+public sealed record ImportBatchDontMonitorRecordRequest(
+    Guid BatchId,
+    Guid ConfirmedByUserId,
+    string TriggerPolicyHash,
+    IReadOnlyDictionary<string, int> FlaggedByTable,
+    DateTimeOffset? DecidedOn = null);
+
+/// <summary>
 /// spaarke-data-onboarding-r1 task 034: the ONE idempotency key of a confirmed import match's Decision Record: the batch, the pair, the hash of
 /// what was confirmed, and who confirmed it. Its prefix (<c>onboarding-match-dr-</c>) differs from every other key's.
 /// </summary>
@@ -1134,6 +1168,7 @@ public sealed class DecisionRecordWriter
         ImportBatch,
         MatchConfirmation,
         DontMonitor,
+        ImportBatchDontMonitor,
     }
 
     /// <summary>
@@ -1152,6 +1187,8 @@ public sealed class DecisionRecordWriter
         KeyedEntry.MatchConfirmation,
         // spaarke-data-onboarding-r1 task 046: a Don't Monitor decision is one record per (record, request id).
         KeyedEntry.DontMonitor,
+        // spaarke-data-onboarding-r1 task 044: what a batch created with Don't Monitor is one record per (batch, trigger policy hash).
+        KeyedEntry.ImportBatchDontMonitor,
     }.ToFrozenSet();
 
     /// <summary>Task 084h-5: the entry points this writer creates with a derived record id; <see cref="DerivedRecordIdEntriesByDefault"/> in
@@ -1163,8 +1200,7 @@ public sealed class DecisionRecordWriter
     /// code, so one key is one record whatever the code). The first 16 bytes of the SHA-256 of the key under its own prefix, the scheme every
     /// key in this file uses (<see cref="GateDecisionKey.IdOf"/>); never the raw key. Every keyed entry point gets its id here and nowhere
     /// else, so a change of derivation is a change to this one function. Nothing finds a record by this id (the <c>sprk_steps</c> lookup
-    /// stays first and a refused create re-runs it), so a changed derivation leaves existing rows found as before. Known limit: derivable
-    /// record id, see uac-r2 thread.
+    /// stays first and a refused create re-runs it), so a changed derivation leaves existing rows found as before.
     /// </summary>
     internal static Guid DecisionRecordIdOf(Guid key) => DecisionRecordRow.DecisionRecordIdOf(key);
 
@@ -3025,8 +3061,129 @@ public sealed class DecisionRecordWriter
             ImportBatchLookupCodes,
             static code => DecisionActionCatalog.TryGetOnboarding(code, out _),
             DecisionRecordRefusalReason.ImportBatchLookupFailed,
-            "Whether the onboarding decision's Decision Record (batch approval or match confirmation) already exists could not be checked, so nothing was written.",
+            "Whether the onboarding decision's Decision Record (batch approval, match confirmation or Don't Monitor count) already exists could not be checked, so nothing was written.",
             ct);
+
+    // ── spaarke-data-onboarding-r1 task 044: what a batch created with Don't Monitor ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Writes the ONE Decision Record that states how many records an import batch created with Don't Monitor, filed under the batch and owned
+    /// as its approval is, keyed by <see cref="ImportBatchDontMonitorDecisionKey"/> with a derived record id: a repeat, by whomever, finds the
+    /// first record and writes nothing, and one with other counts is refused. An additive entry point beside
+    /// <see cref="WriteImportBatchDecisionAsync"/>, over the same content, filing, owner and create.
+    /// </summary>
+    /// <remarks>Class Judgement, outcome Authorized, code <c>onboarding.batch.dontmonitor</c>. The facts hold the batch, the policy's hash, the
+    /// count of each table and the total: no record id and no value. Without a flagged record there is no decision: a total of 0 is refused.</remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation), as for the approval.</exception>
+    public async Task<DecisionRecordWriteResult> WriteImportBatchDontMonitorDecisionAsync(
+        ImportBatchDontMonitorRecordRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        try
+        {
+            var (plan, facts) = ValidateImportBatchDontMonitor(request);
+            var subject = new DecisionRecordRef(ImportBatchSubjectEntity, request.BatchId);
+            var key = ImportBatchDontMonitorDecisionKey.IdOf(request.BatchId, request.TriggerPolicyHash);
+            var (existing, hash) = await RecordedAsync().ConfigureAwait(false);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing);
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        ImportBatchDontMonitorReview(request, plan, facts, key) with { ReviewHash = hash },
+                        plan with { RecordId = RecordIdFor(KeyedEntry.ImportBatchDontMonitor, key) }, resolvedOwner: null, ct).ConfigureAwait(false);
+                return written with { ConfirmedByUserId = request.ConfirmedByUserId };
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                var (found, _) = await RecordedAsync().ConfigureAwait(false);
+                if (found.Id == Guid.Empty)
+                {
+                    throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.ImportBatchLookupFailed, taken);
+                }
+
+                await FinishIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                return AlreadyRecorded(found);
+            }
+
+            // The content is the facts: the person is not part of it, so a repeat by another person is the same decision.
+            async Task<((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) Existing, string Hash)> RecordedAsync() => AlreadyRecordedOrRefuse(
+                await FindImportBatchRecordsAsync(subject, key, ct).ConfigureAwait(false),
+                DecisionActionCatalog.ImportBatchDontMonitorCode,
+                () => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(facts)))),
+                "This batch's Don't Monitor key is already recorded with another onboarding decision; nothing was written.",
+                "This batch's Don't Monitor count is already recorded with other counts; nothing was written.",
+                "This batch's Don't Monitor count is already recorded, but the recorded content cannot be read; nothing was written.");
+
+            DecisionRecordWriteResult AlreadyRecorded((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) record) =>
+                new(record.Id, plan.Class, []) { AlreadyRecorded = true, ConfirmedByUserId = record.ConfirmedBy };
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.BatchId, ex);
+            throw;
+        }
+    }
+
+    private static DecisionRecordRequest ImportBatchDontMonitorReview(
+        ImportBatchDontMonitorRecordRequest r, Plan plan, IReadOnlyDictionary<string, object?> facts, Guid key) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: null,
+        ItemSubject: new DecisionRecordRef(ImportBatchSubjectEntity, r.BatchId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: facts,
+        DeciderRole: ImportBatchDeciderRole,
+        Because: null,
+        Reason: null);
+
+    private static (Plan Plan, IReadOnlyDictionary<string, object?> Facts) ValidateImportBatchDontMonitor(ImportBatchDontMonitorRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!DecisionActionCatalog.TryGetOnboarding(DecisionActionCatalog.ImportBatchDontMonitorCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The batch's Don't Monitor count is not an onboarding action in the catalog, so the record class cannot be derived.");
+        }
+
+        if (r.BatchId == Guid.Empty) throw Invalid("BatchId is required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: the release of a batch is always a person's.");
+        if (string.IsNullOrWhiteSpace(r.TriggerPolicyHash) || r.TriggerPolicyHash.Length > 128)
+            throw Invalid("TriggerPolicyHash is required (at most 128 characters).");
+        if (r.FlaggedByTable is null || r.FlaggedByTable.Any(t => t.Value < 0 || !Spaarke.Dataverse.Bulk.LandingColumns.MonitoringStampTables.Contains(t.Key)))
+            throw Invalid("FlaggedByTable holds a count of 0 or more for each table whose rows a load may create with Don't Monitor, and no other table.");
+
+        if (r.FlaggedByTable.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != r.FlaggedByTable.Count)
+            throw Invalid("FlaggedByTable names a table twice, in letters that differ in case only.");
+
+        var total = r.FlaggedByTable.Sum(t => (long)t.Value);
+        if (total <= 0) throw Invalid("The batch created no record with Don't Monitor, so there is no decision to record.");
+
+        var facts = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["batchId"] = r.BatchId,
+            ["triggerPolicyHash"] = r.TriggerPolicyHash.ToLowerInvariant(),
+            ["flaggedByTable"] = new SortedDictionary<string, int>(
+                r.FlaggedByTable.Where(t => t.Value > 0).ToDictionary(t => t.Key.ToLowerInvariant(), t => t.Value), StringComparer.Ordinal),
+            ["flaggedTotal"] = total,
+        };
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["triggerPolicyHash"] = facts["triggerPolicyHash"], ["flaggedTotal"] = total };
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)>
+        {
+            (new DecisionRecordStep(definition.Code, Taken: true, values, "Loaded with monitoring off", null), definition),
+        };
+        return (new Plan(RecordedDecisionClass.Judgement, AuthorizedOutcome, steps, steps, Name: "Don't Monitor: import batch"), facts);
+    }
 
     // ── spaarke-data-onboarding-r1 task 034, slice 10: a person confirms a match ────────────────────────────────────────────────────
 

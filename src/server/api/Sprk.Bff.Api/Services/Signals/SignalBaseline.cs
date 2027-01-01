@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
@@ -423,45 +422,10 @@ public sealed class SignalBaseline
             return rows;
         }
 
-        private RowFacts FactsOf(string table, Entity row, IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns)
-        {
-            string? status = null;
-            var codes = new Dictionary<string, string?>(StringComparer.Ordinal);
-            var dates = new Dictionary<string, DateOnly?>(StringComparer.Ordinal);
-            foreach (var (column, kind) in columns)
-            {
-                var value = row.GetAttributeValue<object>(column);
-                switch (kind)
-                {
-                    case TriggerPolicyColumnKind.Status:
-                        status = TextOf(value, table, column);
-                        break;
-                    case TriggerPolicyColumnKind.Date:
-                        dates[column] = value switch
-                        {
-                            null => null,
-                            DateTime date => DateOnly.FromDateTime(date),
-                            _ => throw NotReadable(table, column),
-                        };
-                        break;
-                    default:
-                        codes[column] = TextOf(value, table, column);
-                        break;
-                }
-            }
-
-            // A flagged row is no subject and no witness of the run, so none is judged here.
-            return RowFacts.Create(table, policy.Columns, status, codes, dates, dontMonitor: false);
-        }
-
-        /// <summary>The value as the import compares it: a choice as its option number, a text trimmed, a blank as none.</summary>
-        private static string? TextOf(object? value, string table, string column) => value switch
-        {
-            null => null,
-            OptionSetValue option => option.Value.ToString(CultureInfo.InvariantCulture),
-            string text => text.Trim() is { Length: > 0 } code ? code : null,
-            _ => throw NotReadable(table, column),
-        };
+        /// <summary>The facts of a stored row, made as the import makes them. A flagged row is no subject and no witness of the run, so none is
+        /// judged here.</summary>
+        private RowFacts FactsOf(string table, Entity row, IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns) =>
+            RowFacts.FromValues(table, policy.Columns, columns, row.GetAttributeValue<object?>, column => NotReadable(table, column));
 
         private static InvalidOperationException NotReadable(string table, string column) =>
             new($"{table}.{column} holds a value of a type the trigger policy cannot be asked about.");

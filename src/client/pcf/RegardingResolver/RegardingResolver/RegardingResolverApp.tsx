@@ -822,6 +822,72 @@ function setFormTextValue(fieldName: string, value: string | null): boolean {
   }
 }
 
+/** What the control hands to the pre-save script for a new record's first save (the two writers below add more keys). */
+interface IPendingRegarding {
+  hostEntity: string;
+  entityType: string;
+  lookupAttribute?: string;
+  recordId: string;
+  recordName: string;
+  recordUrl: string;
+  recordNumber: string | null;
+  ancestorStamps: ICoreAncestorStamp[];
+  clearLookups: string[];
+}
+
+/**
+ * v1.6.16 (#5193) — Puts a pick on the NEW form at once, in the pre-save script's order: clears, fields, lookup, stamps.
+ * The form then holds its own choice, which is how the pre-save script and a redrawn control know it is this form's.
+ */
+function stagePickOnNewForm(pending: IPendingRegarding): void {
+  for (const column of pending.clearLookups) setFormTextValue(column, null);
+  setFormTextValue('sprk_regardingrecordid', pending.recordId);
+  setFormTextValue('sprk_regardingrecordname', pending.recordName);
+  setFormTextValue('sprk_regardingrecordurl', pending.recordUrl);
+  setFormTextValue('sprk_regardingrecordnumber', pending.recordNumber);
+  if (pending.lookupAttribute) {
+    setFormLookupValue(pending.lookupAttribute, pending.entityType, pending.recordId, pending.recordName);
+  }
+  for (const stamp of pending.ancestorStamps) {
+    if (stamp.lookupAttribute === pending.lookupAttribute) continue;
+    setFormLookupValue(stamp.lookupAttribute, stamp.entityType, stamp.recordId, '');
+  }
+}
+
+/**
+ * v1.6.16 (#5193) — The choice already made on this new form, when the form redraws the control: `null` when
+ * `sprk_regardingrecordid` is empty. Only this control fills that column on a new form, so a fresh form never takes
+ * over another form's choice. The lookup alone is not enough (a fresh form under the same parent holds it too).
+ * v1.6.17 (#5200): the record id alone says that a choice was made here. `selection` comes from the pending value, or,
+ * when another open form replaced that, from the lookup that holds the record; `null` when neither names it.
+ */
+function readOwnChoice(
+  hostEntity: string,
+  catalog: readonly ITodoRegardingTargetCatalogEntry[]
+): { selection: IRegardingSelection | null } | null {
+  const pending = (window as unknown as { __sprk_regarding_pending__?: Partial<IPendingRegarding> })
+    .__sprk_regarding_pending__;
+  const xrm = getXrm('page') as unknown as HostXrm | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const page = xrm?.Page as any;
+  try {
+    const held = page?.getAttribute?.('sprk_regardingrecordid')?.getValue?.();
+    if (typeof held !== 'string' || !held) return null;
+    const isHeld = (id: unknown): boolean =>
+      cleanGuid(String(id ?? '')).toLowerCase() === cleanGuid(held).toLowerCase();
+    if (pending?.entityType && pending.hostEntity === hostEntity && isHeld(pending.recordId)) {
+      return { selection: { entityType: pending.entityType, recordId: held, recordName: pending.recordName ?? '' } };
+    }
+    const entry = catalog.find(e => isHeld(page.getAttribute(e.lookupAttribute)?.getValue?.()?.[0]?.id));
+    const name = page.getAttribute('sprk_regardingrecordname')?.getValue?.();
+    return {
+      selection: entry ? { entityType: entry.entityType, recordId: held, recordName: String(name ?? '') } : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Adapt the internal `TODO_REGARDING_CATALOG` shape (used by the write path
  * per ADR-024) to the shared `RecordTypeCatalogEntry` shape consumed by
@@ -932,6 +998,15 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
   // for a future non-modal picker.
   const pickerSelectGenerationRef = React.useRef<number>(0);
 
+  // v1.6.16 (#5193) — false once the form has closed this control: a pick still waiting for its reads stops there.
+  const mountedRef = React.useRef<boolean>(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   // ---------------- Write context ----------------
   const writeCtx = React.useMemo<IResolverWriteContext>(
     () => ({
@@ -975,6 +1050,14 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
     }
     if (getHostRecordId()) {
       autoDetectFiredRef.current = true;
+      return;
+    }
+
+    // #5193 — the form redrew the control: the choice made on it stands, and is not detected anew from its lookups.
+    const ownChoice = readOwnChoice(hostEntity, catalog);
+    if (ownChoice) {
+      autoDetectFiredRef.current = true;
+      if (ownChoice.selection) setSelectedTarget(ownChoice.selection);
       return;
     }
 
@@ -1431,6 +1514,11 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         recordName,
       };
 
+      // #5193 — the record the pick is for. `Xrm.Page` is the form on screen, so after an await it can be another one.
+      // Read now, not from `writeCtx`: that still says "new" after a first save without a redraw.
+      const pickedFor = getHostRecordId();
+      const isSameRecord = (): boolean => mountedRef.current && getHostRecordId() === pickedFor;
+
       setError(null);
       setWarning(null);
       setIsWriting(true);
@@ -1438,7 +1526,15 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // Delegate to the shared write path — nav-prop discovery + 15-field
         // clear-and-set + applyResolverFields for the SET group. This is the
         // ONLY write logic (FR-A4-01 / ADR-024).
-        const result = await applyRegardingSelection(writeCtx, selection);
+        const result = await applyRegardingSelection({ ...writeCtx, hostRecordId: pickedFor }, selection);
+        if (!isSameRecord()) {
+          // A saved record is already filed by now; a new one has nothing written. Either way the form on screen is
+          // not the one the pick was for, unless the new record was just saved on it: then say so.
+          if (mountedRef.current && !pickedFor) {
+            setError('The record was saved before the related record was set. Select the related record again.');
+          }
+          return;
+        }
         if (!result.success) {
           setError(result.error ?? 'Failed to apply regarding fields.');
           return;
@@ -1460,18 +1556,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // onto the form. Backward compat: presave < v1.2.0 ignores the extra
         // key (its TEXT_FIELDS array explicitly enumerates the 3 legacy
         // fields; unrecognized keys are simply not consumed).
-        if (!writeCtx.hostRecordId) {
-          // 045c: the auto-detect path stages the detected parent's number straight onto the form attribute, and only
-          // when it has one. A pick of a target with no number must clear what is staged, or the previous parent's
-          // number is saved beside the new parent.
-          if (typeof result.recordNumber !== 'string' || result.recordNumber.length === 0) {
-            setFormTextValue('sprk_regardingrecordnumber', null);
-          }
-          (
-            window as unknown as {
-              __sprk_regarding_pending__?: Record<string, unknown>;
-            }
-          ).__sprk_regarding_pending__ = {
+        if (!pickedFor) {
+          const pending = {
             hostEntity: writeCtx.hostEntity,
             entityType: selection.entityType,
             entitySet: result.catalogEntry?.entitySet,
@@ -1485,7 +1571,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
             // number), producing "Regarding Name = number" on CREATE.
             recordName: result.displayName ?? selection.recordName,
             recordUrl: buildRecordUrl(selection.entityType, selection.recordId),
-            recordNumber: result.recordNumber ?? null,
+            // 045c: a target with no number clears the previous parent's number, on the form too.
+            recordNumber: result.recordNumber || null,
             // v1.5.0 (FR-26 / task 051) — the ancestor stamp IS the access edge
             // for this child, so it MUST ride the same INSERT as the regarding
             // fields. Never a follow-up update: a crash between create and stamp
@@ -1498,6 +1585,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
             ancestorStamps: result.ancestorStamps ?? [],
             clearLookups: result.clearLookups ?? [],
           };
+          (window as unknown as { __sprk_regarding_pending__?: IPendingRegarding }).__sprk_regarding_pending__ =
+            pending;
+          stagePickOnNewForm(pending);
         }
 
         // Notify the PCF class so the bound `sprk_regardingrecordtype` lookup
@@ -1510,7 +1600,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           // invocation has superseded this one while the await was in
           // flight. Skip the notify call and return without further side
           // effects (see 2026-06-25 code review, R4-112).
-          if (pickerSelectGenerationRef.current !== myGeneration) {
+          if (pickerSelectGenerationRef.current !== myGeneration || !isSameRecord()) {
             return;
           }
           if (recordType) {
@@ -1524,7 +1614,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           }
         } catch (rtErr) {
           // S1 — same stale-generation guard applied to the failure branch.
-          if (pickerSelectGenerationRef.current !== myGeneration) {
+          if (pickerSelectGenerationRef.current !== myGeneration || !isSameRecord()) {
             return;
           }
           // N1 — console.error (not console.warn) for symmetry with the
@@ -1540,13 +1630,14 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // is deliberately skipped inside autoRefreshForm (presave bridge owns
         // that path). Manual refresh button from SRFR-034 remains as escape
         // hatch. Errors are swallowed inside autoRefreshForm (warn only).
+        if (!isSameRecord()) return;
         const formType = getFormType();
         void autoRefreshForm(formType);
       } catch (err) {
         console.error('[RegardingResolver] handlePickerSelect error:', err);
         setError(err instanceof Error ? err.message : 'Selection failed.');
       } finally {
-        setIsWriting(false);
+        if (mountedRef.current) setIsWriting(false);
       }
     },
     [readOnly, hostEntity, writeCtx, onRecordTypeChanged]

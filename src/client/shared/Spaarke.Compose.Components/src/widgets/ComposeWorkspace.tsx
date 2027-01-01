@@ -2113,6 +2113,9 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         return;
       }
 
+      // Taken when the save starts, so that it reports to the host's handler of that moment.
+      const announceSaveCompleted = notifyComposeSaveCompletedRef.current;
+
       // FR-02 (task 030): trimmed user-entered name from the save-name modal, if any.
       const nameOverride = opts?.displayNameOverride?.trim() || undefined;
 
@@ -2692,7 +2695,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           // + "Open preview" chat message. No-op (null delegate) on a standalone mount. The transient
           // in-editor banner's preview link is dropped (below) now that the persistent affordance lives
           // in chat; the banner's success signal is unaffected.
-          notifyComposeSaveCompletedRef.current?.({
+          announceSaveCompleted?.({
             documentRecordId: savedDocumentId,
             fileName: savedFileName,
           });

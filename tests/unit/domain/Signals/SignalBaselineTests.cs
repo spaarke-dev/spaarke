@@ -957,6 +957,22 @@ public partial class SignalReevaluationJobTests
         (result.Baselined, result.WillRaise).Should().Be(live ? (0, 1) : (1, 0));
     }
 
+    /// <summary>A lookup is compared by its id, as the import compares it. A rule that tests a column the metadata calls a lookup is still
+    /// refused before any row is read (the next test).</summary>
+    [Theory]
+    [InlineData("0c000000-0000-0000-0000-00000000000a", true)]
+    [InlineData("0c000000-0000-0000-0000-00000000000b", false)]
+    public async Task Baseline_ACodeThatIsALookup_IsComparedByItsId(string id, bool live)
+    {
+        var (h, batch, policy) = WithTypedMatter(
+            """{"liveWhen":[{"name":"type","when":[{"code":"sprk_mattertype","in":["0c000000-0000-0000-0000-00000000000a"]}]}]}""", "String");
+        SubjectOf(h, MatterId)["sprk_mattertype"] = new EntityReference("sprk_mattertype_ref", Guid.Parse(id));
+
+        var result = await BatchPassAsync(h, policy, batch);
+
+        (result.Outcome, result.Baselined, result.WillRaise).Should().Be((SignalBaselineOutcome.Completed, live ? 0 : 1, live ? 1 : 0));
+    }
+
     [Theory]
     [InlineData(LiveTypes, "Lookup")]
     [InlineData(LiveTypes, "Customer")]
@@ -991,11 +1007,13 @@ public partial class SignalReevaluationJobTests
     [Theory]
     [InlineData("subject not returned")]
     [InlineData("another type of value")]
+    [InlineData("a lookup without an id")]
     public async Task Baseline_AFactThatCannotBeDetermined_FailsThePolicy(string what)
     {
         var (h, batch, policy) = WithTypedMatter(LiveTypes, "String");
         if (what == "subject not returned") h.Sysadmin.FactsWithheld.Add(MatterId);
-        if (what == "another type of value") SubjectOf(h, MatterId)["sprk_mattertype"] = 7;
+        if (what == "another type of value") SubjectOf(h, MatterId)["sprk_mattertype"] = new Money(7m);
+        if (what == "a lookup without an id") SubjectOf(h, MatterId)["sprk_mattertype"] = new EntityReference("sprk_mattertype_ref");
 
         var result = await BatchPassAsync(h, policy, batch);
 

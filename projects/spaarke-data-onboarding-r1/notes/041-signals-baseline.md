@@ -95,7 +95,7 @@ Agreed with the rules owner; needed before 045 runs a batch whose policy tests s
 - Each policy is read when its turn comes. A version published between two calls of one pass is used from then on; the policies done before it are not evaluated again.
 - More than 100,000 hits or Signals for one policy: the read stops there and the policy fails.
 - **Reads per hit.** The core record and the owner are derived for every hit, live or not, and again for each Signal written: a few reads each. The record type of a core table is read once per evaluation, no longer per hit; the write still reads it.
-- A date is compared by its stored UTC day; the import compares the day the source shows. A row on the cutoff day can differ.
+- A date is compared by the day of its stored value, which is the UTC day in a user-local column. Validation and the bulk writer compare the same day (task 044).
 - A column the BFF cannot read counts as empty.
 - A rule with one clause held by an old live row and another held only by the cleared record counts as live.
 - A subject the rule cannot judge for want of an input is neither baselined nor counted. It can raise when the input arrives.

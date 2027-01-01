@@ -785,13 +785,17 @@ public static class DecisionActionCatalog
 
     // ── spaarke-data-onboarding-r1 task 036c (FR-03): the onboarding batch decisions ─────────────────────────────────────────
 
+    /// <summary>The code of the one decision that states how many records an import batch created with monitoring off.</summary>
+    public const string ImportBatchDontMonitorCode = "onboarding.batch.dontmonitor";
+
     /// <summary>The gate of a batch approval: a person approves the load of an import batch into the record of truth; reversible only by a
     /// rollback (task 062), so recorded as a record-of-truth change.</summary>
     private static readonly DecisionGateFactors OnboardingBatchGate = new(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true);
 
     /// <summary>
-    /// spaarke-data-onboarding-r1 tasks 036c and 034: the onboarding batch decisions, a closed set of their own, recorded by
-    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c> and <c>WriteMatchConfirmationAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
+    /// spaarke-data-onboarding-r1 tasks 036c, 034 and 044: the onboarding batch decisions, a closed set of their own, recorded by
+    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c>, <c>WriteMatchConfirmationAsync</c> and
+    /// <c>WriteImportBatchDontMonitorDecisionAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
     /// <see cref="RecordProcedureActions"/>: no Signals plan, billing or Procedure entry accepts them. The approval's code is the one the
     /// batch store requires of an approval's Decision Record (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode"/>).
     /// </summary>
@@ -806,6 +810,12 @@ public static class DecisionActionCatalog
         new(Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, "Confirm import match", PlanLane: null, IsNextStep: false, WorkType: null,
             [],
             ["Confirms that two named sides of an import batch are the same, for one map run and as they were shown"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = OnboardingBatchGate },
+        new(ImportBatchDontMonitorCode, "Load rows with monitoring off", PlanLane: null, IsNextStep: false, WorkType: null,
+            [],
+            ["Leaves the rows that the import batch's trigger policy names out of every monitoring rule"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = OnboardingBatchGate },
@@ -858,7 +868,7 @@ public static class DecisionActionCatalog
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true) };
 
     /// <summary>The two monitoring decisions, a closed set of their own, recorded by <c>DecisionRecordWriter.WriteDontMonitorDecisionAsync</c> only:
-    /// no Signals plan and no other entry accepts them. Their codes never overlap another set (checked at static initialisation).</summary>
+    /// no Signals plan and no other entry accepts them. Their codes never overlap the Signals, billing, Procedure or onboarding sets (checked at static initialisation).</summary>
     private static readonly DecisionActionDefinition[] MonitoringDefinitions = SeparateMonitoring(Mutualize(
     [
         Monitoring(SetDontMonitorCode, "Turn monitoring off", "Leaves the record out of every monitoring rule"),
