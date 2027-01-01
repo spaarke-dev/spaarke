@@ -4,7 +4,7 @@
     <title>Bulk writer's Create-only Don't Monitor stamp, flagged count and one Decision Record per batch</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>after 014 round 2 merges, 021, 040, 012 (Don't Monitor section) and 036a; uac-r2 gate before merge</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies the shared bulk writer and its send-guard ArchTest, adds a Decision Record entry and a field-security grant: a stamp on the wrong row silences monitoring.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -123,7 +123,8 @@
     <criterion testable="true">ontology-r1 2026-12-08 (10 tables): the writer stamps only on Create targets whose table is one of the 10 flag tables (task 041's guard list, read from code). Negative: a policy that would flag a `sprk_memo` or `sprk_billingevent` row stamps nothing, and validation (034) reports it as an unknown flag table.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the Create-only guard (a stamp on Update silences monitoring on live records). `sprk_billingevent` (ebilling-r1) and `sprk_memo` (ontology-r1 correction, 10 tables) are not flag tables.</notes>
+  <notes>Merged 2027-01-01: PR 5199, 90423c6799. rework: fix-round-1 task 044
+    Deviations and proofs in `notes/044-writer-dont-monitor.md`. Seeding proof requested for the Create-only guard (a stamp on Update silences monitoring on live records). `sprk_billingevent` (ebilling-r1) and `sprk_memo` (ontology-r1 correction, 10 tables) are not flag tables.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

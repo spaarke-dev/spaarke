@@ -343,4 +343,5 @@ Entries for the new surface, each with its reason; no guard's rule changed and n
 
 - 2027-01-01: the two lookups and the record type row of `sprk_budgetrevision` are there, confirmed by the owner. `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` with all sections exits 0; a fresh export equals `Entity.xml` and the two relationships, except `IntroducedVersion`, which is the version of the exported solution.
 - 2027-01-01 17:01:56Z: the role line (`security-roles.md` of the ontology project, section 21).
-- PR #5173 merged as 4b8b0e898e. Open: the worklist configuration row, the live check, the measured time of one record's pass, the Monitoring administrators team with its setting; each with the owner's go.
+- 2027-01-01 21:24Z: the worklist configuration row, `-Verify -RequireRow` in sync.
+- PR #5173 merged as 4b8b0e898e. Open: the live check, the measured time of one record's pass, the Monitoring administrators team with its setting; each with the owner's go.

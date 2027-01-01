@@ -7,14 +7,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`, from master 4b8b0e898e. Merged: 041 and the 012 amendment, 043 (#5144), 046 (#5173, 4b8b0e898e). |
-| **Active** | 044: PR #5199 at c081c12f21, built, one Opus review, its points fixed. 046 stays in progress until its live check. |
-| **Next action** | 1. #5199: complete run in `C:\code_files\onboarding-run044` (scratchpad `run-044.ps1`, logs `t044c`), results as a PR comment and to uac-r2; merge only with uac-r2's AGREE at the exact head, Router log UNIT_TESTS: pass and three ArchTests parts (standing go of the owner for project PRs); landed SHA to uac-r2; remove the copy; POML 044 and TASK-INDEX to done. 2. Build 129 with #5173 is live on dev, watch closed. Owner's yes is OPEN for `Apply-WorklistGridConfiguration.ps1` (one UPDATE, then `-Verify -RequireRow`) and the live check of 041 (two marked test To Dos past due, one flagged, one run of `signal-reevaluation`; unflag, complete both, count 0 on ten tables). Then ask the Release coordinator for a time (uac-r2, IP and mcp-r2 are first) and tell uac-r2 before a flag is set; no flag on across 02:20Z to 02:45Z. Times of one trigger, one on-demand run and one record pass to ontology-r1. 3. Monitoring administrators team with its setting, own go. 4. Then 045 (ontology-r1's and uac-r2's conditions first; codes on reference lookups). |
+| **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`, from master 90423c6799. Merged: 041 and the 012 amendment, 043 (#5144), 046 (#5173, 4b8b0e898e), 044 (#5199, 90423c6799). |
+| **Active** | The live check of 041 on dev. 046 stays in progress until its own live check. |
+| **Next action** | 1. Owner said yes 2027-01-01 to the worklist row (DONE 21:24Z, in sync) and the live check of 041: two marked test To Dos past due, one flagged, one trigger of `signal-reevaluation`, only the unflagged one may raise; then unflag, complete both, count 0 on ten tables. Time from the Release coordinator: 2027-01-02, 00:15Z to 01:30Z, only after its go. Before the flag: uac-r2's answer on how it may be set, and `Setup-OnboardingLandingSchema.ps1 -Verify`. Result to uac-r2, the coordinator and ontology-r1 (with the time of the run). 2. Monitoring administrators team with its setting, own go; then the live check of 046 and the time of one record's pass. 3. Then 045 (ontology-r1's and uac-r2's conditions first; codes on reference lookups). |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
-| **Uncommitted** | This file, on purpose until #5199 is merged (a commit restarts CI). |
+| **Uncommitted** | Nothing. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
-| **Open owner questions** | 1. The worklist configuration row and the live check of 041. Later: the Monitoring administrators team per environment, asked together with its setting; each `-RecordTypeRowOnly -Apply` at a customer; before the first load: the import identity's extra Read, its field security profile (with the two IP dates, task 070), and CREATE only on the communication's access record. |
+| **Open owner questions** | None now. Later: the Monitoring administrators team per environment, asked together with its setting; each `-RecordTypeRowOnly -Apply` at a customer; before the first load: the import identity's extra Read, its field security profile (with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
 ## For later tasks
 
@@ -25,7 +25,7 @@
 
 ## State
 
-- **Last complete run, at 00d6ddd168 (046):** ArchTests 5803, BFF 102193 (6 load time-outs, pass alone), job 2652 (84 skipped, no Azurite), Spe 431, BFF integration 429, control plane 5666. **DEV:** build 128 (5dd8bd0ff8); 129 with #5173 is the Release coordinator's. Tell it before the first match confirmation on DEV.
+- **Last complete run, at c081c12f21 (044):** ArchTests 5818 (one missing inventory entry, fixed in 85dda5852e), BFF 102877, job 2678 (84 skipped, no Azurite), Spe 431, BFF integration 429, control plane 5666. **DEV:** build 129 (e59661bb02) with #5173. Tell the Release coordinator before the first match confirmation on DEV.
 - **Migration role on DEV:** the plan has one privilege more than the role (dry run 2026-12-29). The step needs the owner's yes through uac-r2, asked when needed, with a fresh dry run and the hash of `config/onboarding-migration-role.json`.
 - **For 037 (uac-r2, 2026-12-30):** both environment checks again just before the first write, refused on anything but "passed"; the limits of the automations' fingerprint go back to uac-r2 with the slice that does the first write; each later pass (037, 061, 062) is a line in `LoadWriters` with a proof of its sends.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.
