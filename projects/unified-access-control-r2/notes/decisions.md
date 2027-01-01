@@ -4283,3 +4283,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: playbooks started from Copilot: only those without a step that changes or sends something; mcp-r2 asks the owner, own small PR to uac-r2. A playbook with a Send Email step comes to uac-r2 before it is active anywhere.
 - 2027-01-01: mcp-r2 changes what the saved matter summary is made from (private notes); full SHA to uac-r2 after two review passes; before a customer's users get the summary.
 - 2027-01-01: PR 5146 (#5139, intake): AGREE at 937c8c78312efd8d53f4c1cc0555b1feb630444b, by reading. A request closed or deactivated during the run gets no stage change and no email. Landed SHA to come.
+- 2027-01-01: mcp-r2: the saved matter summary is made from the matter's own records, shape agreed (private notes); server first, then the two record header controls. Matter health text: owner of the playbook asked.
