@@ -287,35 +287,54 @@ internal sealed partial class IpRenewalByHand
     }
 
     /// <summary><see cref="InstructionSaysDoNotRenew"/> when that is what the instruction says for the period and the caller may read every record that says it, with
-    /// its instruction columns. Else null, also when that could not be asked; nothing is logged about it.</summary>
+    /// its instruction columns. Else null, also when that could not be asked; nothing is logged about it. Every question is asked each time, whatever the instruction
+    /// is and whatever the other answers are, and only then is the instruction judged.</summary>
     private async Task<string?> InstructionNoticeAsync(Caller caller, IpRenewalLook look, CancellationToken ct)
     {
         try
         {
-            if (await _decisions.SaysDoNotRenewAsync(look, caller.RightId, ct).ConfigureAwait(false) is not { } records)
-                return null;
-            foreach (var (table, id) in records)
+            var instruction = await _decisions.InstructionLookAsync(look, caller.RightId, ct).ConfigureAwait(false);
+
+            // The caller's Read on the right itself is confirmed (CallerOfAsync).
+            HashSet<(string Table, Guid Id)> readable = [(IpRenewalPeriodWriter.RightTable, caller.RightId)];
+            foreach (var record in instruction.Above)
             {
-                // The caller's Read on the right itself is confirmed (CallerOfAsync).
-                if (id == caller.RightId)
-                    continue;
-                var rights = await _callerAccess.GetPrincipalRightsAppOnlyOrUnknownAsync(
-                    caller.Person, table == IpRenewalPeriodWriter.RightTable ? RightSet : FamilySet, id, ct).ConfigureAwait(false);
-                if (rights?.HasFlag(AccessRights.Read) != true)
-                    return null;
+                if (await IsYesAsync(async () => (await _callerAccess.GetPrincipalRightsAppOnlyOrUnknownAsync(
+                        caller.Person, record.Table == IpRenewalPeriodWriter.RightTable ? RightSet : FamilySet, record.Id, ct).ConfigureAwait(false))
+                        ?.HasFlag(AccessRights.Read) == true, ct).ConfigureAwait(false))
+                {
+                    readable.Add(record);
+                }
             }
 
-            foreach (var table in records.Select(r => r.Table).Distinct(StringComparer.Ordinal))
+            HashSet<string> columns = [];
+            foreach (var table in new[] { IpRenewalPeriodWriter.RightTable, IpFamilyInvariant.FamilyTable })
             {
-                if (!await IpRenewalReadRights.MayReadColumnsAsync(_entities, caller.Person, table, IpRenewalDecisionWriter.InstructionColumns, ct).ConfigureAwait(false))
-                    return null;
+                if (await IsYesAsync(() => IpRenewalReadRights.MayReadColumnsAsync(
+                        _entities, caller.Person, table, IpRenewalDecisionWriter.InstructionColumns, ct), ct).ConfigureAwait(false))
+                {
+                    columns.Add(table);
+                }
             }
 
-            return InstructionSaysDoNotRenew;
+            return instruction.DoNotRenewBy?.All(r => readable.Contains(r) && columns.Contains(r.Table)) == true ? InstructionSaysDoNotRenew : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return null;
+        }
+    }
+
+    /// <summary>The answer of <paramref name="question"/>. No answer is no.</summary>
+    private static async Task<bool> IsYesAsync(Func<Task<bool>> question, CancellationToken ct)
+    {
+        try
+        {
+            return await question().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return false;
         }
     }
 }

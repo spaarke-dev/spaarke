@@ -43,6 +43,9 @@ internal sealed class RenewalRowRights
     /// <summary>Who was asked about, in order: the table's privilege or the row.</summary>
     public List<(Guid Person, string What)> Asked { get; } = [];
 
+    /// <summary>What was asked about the records above the right, in order: the record, or the table whose columns.</summary>
+    public List<string> AskedAbove { get; } = [];
+
     private int _rowAnswers;
 
     public Task<bool?> HoldsAsync(Guid person, string privilege)
@@ -55,6 +58,8 @@ internal sealed class RenewalRowRights
     {
         lock (Asked)
         {
+            if (entitySet != RowSet)
+                AskedAbove.Add($"{person:D} {entitySet} {id:D}");
             if (Above.TryGetValue((entitySet, id), out var above))
                 return Task.FromResult(above);
             if (entitySet != RowSet)
@@ -76,10 +81,14 @@ internal sealed class RenewalRowRights
         foreach (var table in new[] { IpRenewalPeriodWriter.RightTable, "sprk_ipfamily" })
         {
             entities.Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>()))
-                .Returns(() => FaultAbove == table
-                    ? Task.FromException<IReadOnlyDictionary<string, ColumnMetadata>>(new TimeoutException("scripted"))
-                    : Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(IpRenewalDecisionWriter.InstructionColumns
-                        .ToDictionary(c => c, c => new ColumnMetadata(c, null, null, SecuredAbove.Contains((table, c)), null))));
+                .Returns(() =>
+                {
+                    AskedAbove.Add($"columns {table}");
+                    return FaultAbove == table
+                        ? Task.FromException<IReadOnlyDictionary<string, ColumnMetadata>>(new TimeoutException("scripted"))
+                        : Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(IpRenewalDecisionWriter.InstructionColumns
+                            .ToDictionary(c => c, c => new ColumnMetadata(c, null, null, SecuredAbove.Contains((table, c)), null)));
+                });
         }
 
         entities.Setup(e => e.GetColumnMetadataAsync(IpRenewalPeriodWriter.Table, It.IsAny<CancellationToken>()))

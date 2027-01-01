@@ -794,6 +794,59 @@ public sealed partial class IpRenewalDecisionWriterTests
         NamesNoLevel(shown);
     }
 
+    /// <summary>What the preview asks and reads is the same with "do not renew" at each place, with another instruction there and with none, also when a question is
+    /// answered with no or not at all.</summary>
+    [Theory]
+    [InlineData("right", "yes")]
+    [InlineData("right", "no")]
+    [InlineData("right", "no answer")]
+    [InlineData("parent", "yes")]
+    [InlineData("parent", "no")]
+    [InlineData("parent", "no answer")]
+    [InlineData("family", "yes")]
+    [InlineData("family", "no")]
+    [InlineData("family", "no answer")]
+    [InlineData("family behind a parent", "yes")]
+    [InlineData("family behind a parent", "no")]
+    [InlineData("family behind a parent", "no answer")]
+    public async Task WhatThePreviewAsks_IsTheSameForEveryInstruction(string where, string answered)
+    {
+        SaysDoNotRenew(where);
+        var hasParent = where is "parent" or "family behind a parent";
+        var rights = _caller.OnRenewals;
+        rights.Above[("sprk_iprights", Parent)] = rights.Above[("sprk_ipfamilies", Family)] =
+            answered switch { "yes" => AccessRights.Read, "no" => AccessRights.None, _ => null };
+        rights.FaultAbove = answered == "no answer" ? "sprk_ipright" : null;
+        if (answered == "no")
+            rights.SecuredAbove.Add(("sprk_ipright", IpRenewalDecisionWriter.InstructionColumn));
+        var holder = where switch { "right" => _rights[Right], "parent" => _rights[Parent], _ => FamilyRow() };
+
+        async Task<(List<string> Above, List<string> Steps, string? Notice)> Asked()
+        {
+            rights.AskedAbove.Clear();
+            _steps.Clear();
+            var notice = (await DecisionShown()).InstructionNotice;
+            return (rights.AskedAbove.ToList(), _steps.ToList(), notice);
+        }
+
+        var with = await Asked();
+        Instruct(holder, PayAuto);
+        var another = await Asked();
+        Instruct(holder, null);
+        var none = await Asked();
+
+        string[] expected =
+        [
+            .. hasParent ? new[] { $"{Ann:D} sprk_iprights {Parent:D}" } : [], $"{Ann:D} sprk_ipfamilies {Family:D}", "columns sprk_ipright", "columns sprk_ipfamily",
+        ];
+        with.Above.Should().Equal(expected);
+        another.Above.Should().Equal(expected);
+        none.Above.Should().Equal(expected);
+        another.Steps.Should().Equal(with.Steps);
+        none.Steps.Should().Equal(with.Steps);
+        (with.Notice, another.Notice, none.Notice).Should().Be((answered == "yes" ? NoticeText : null, null, null));
+    }
+
     [Theory]
     [InlineData("pay")]
     [InlineData("ask")]
