@@ -4326,3 +4326,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5164 (intake-pipeline-r1, shared level walk): AGREE at e50fc1f987cb12e4276f5d7aac136935575bbcd6; one check on dev before the build with it is deployed (private notes).
 - 2027-01-01: PR 5164: the check on dev is done; the build with it may go to dev.
 - 2027-01-01: PR 5165 (rules 405as) read in full at 3ff285396e: two small fixes sent, AGREE after the fix diff.
+- 2027-01-01: PR 5165: added commit dc2ae465d2 read, no finding; the two small fixes are still to come. The same paging for closes with a list: own small change before the closing door takes a list.
