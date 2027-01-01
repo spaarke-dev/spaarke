@@ -364,6 +364,9 @@ Alerts in the code today:
 | `communications:held-email` | Information | The same job finds a held e-mail without an open row: one row per e-mail, in the view "Held e-mails" | The same job reads the queue to its end and the e-mail is no longer in it |
 | `rules:run-failed` | Warning | A run of the rules job `rules.evaluate` ended without success and is not tried again: after its last delivery, or at once when a retry cannot help. One row per reason code; "Reason Code" shows it | A person closes it |
 | `rules:run-stopped-other` | Warning | The same, for every reason code that is not on the list in `SystemAlertReason`. One row for all of them; the code is in the application log only | A person closes it |
+| `rules:renewal-check-not-finished` | Critical | The job `system-alert-sweep` finds that the daily renewal check is late. Asked only while `Rules:IpRenewals:Enabled` is `true`. Late: `Rules:RenewalCheck:Mode` is not `Raise`, or the check's record of its last run cannot be used, or no check ended in the last 26 hours and either the first try since then is older than that, or there was no try within an hour. That hour begins at the first run of the job `rules-renewal-check` after the BFF started, or at `Rules:RenewalCheck:DailyStartUtc` of that day when that run comes before it | The same job finds that a check ended in the last 26 hours, or that the renewals are off. A new try does not close it: the row stays as it is while the first try is 26 hours old or younger, or while that hour runs. When the record cannot be read, the row stays as it is and the run of the job fails |
+| `rules:renewal-check-look` | Warning | A complete renewal check in mode `Raise` found something for an administrator. No number; the log line with the correlation id has what was found | A person closes it. The next check opens it again while there is something |
+| `rules:renewal-findings-unassigned` | Warning | A complete renewal check in mode `Raise` ends with open tasks "Check the renewals of this IP right" that are assigned to nobody. "Affected" is their number | A complete check finds none, could check every right, and could bring the task of each right up to date. Also when the renewals are off or the mode is not `Raise` |
 
 The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
@@ -443,13 +446,13 @@ A new alert rule shows as `azure:other` until it has its own entry in `AzureAler
 |---|---|---|
 | Open | The problem exists and nobody has taken it on | The BFF |
 | Acknowledged | Someone is on it. Repeats still count, but the status stays and no bell follows | An administrator |
-| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row; the two `rules:` codes are closed only this way |
+| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row; `rules:run-failed`, `rules:run-stopped-other` and `rules:renewal-check-look` are closed only this way |
 
 A closed problem that comes back opens the same row again: the counter restarts at 1, and "Handled By" and the note are cleared.
 
 ### Who Gets the Bell and the E-mail
 
-A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. The Critical codes are `communications:held`, `azure:ai-failure-rate`, `azure:circuit-breaker-open`, `azure:ontology-writer-failures`, `azure:ontology-evaluator-stalled` and `azure:notification-total-failure`. For the Azure codes this e-mail is in addition to the one Azure sends.
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. The Critical codes are `communications:held`, `rules:renewal-check-not-finished`, `azure:ai-failure-rate`, `azure:circuit-breaker-open`, `azure:ontology-writer-failures`, `azure:ontology-evaluator-stalled` and `azure:notification-total-failure`. For the Azure codes this e-mail is in addition to the one Azure sends.
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.

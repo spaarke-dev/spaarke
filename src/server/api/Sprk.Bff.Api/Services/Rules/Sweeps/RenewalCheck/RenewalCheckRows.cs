@@ -317,6 +317,9 @@ internal sealed record RenewalPassCounts
 
     public int FindingAssigneesNotAnswered { get; init; }
 
+    /// <summary>The open finding Tasks that are assigned to nobody after this pass, whoever or whatever left them so. The three counts above say why the check itself named nobody.</summary>
+    public int FindingTasksUnassigned { get; init; }
+
     /// <summary>The engine Tasks whose seal is missing, both kinds together.</summary>
     internal int MissingSeals => MadeBeforeSeal + HasNoSeal;
 
@@ -348,6 +351,7 @@ internal sealed record RenewalPassCounts
         FindingAssigneesNone = FindingAssigneesNone + more.FindingAssigneesNone,
         FindingAssigneesRefused = FindingAssigneesRefused + more.FindingAssigneesRefused,
         FindingAssigneesNotAnswered = FindingAssigneesNotAnswered + more.FindingAssigneesNotAnswered,
+        FindingTasksUnassigned = FindingTasksUnassigned + more.FindingTasksUnassigned,
     };
 }
 
@@ -358,6 +362,9 @@ internal sealed record RenewalPassState
 
     /// <summary>Null while the pass is not complete.</summary>
     public DateTimeOffset? PassEndedOn { get; init; }
+
+    /// <summary>When the first try since the last complete pass started: a pass that starts again keeps it. Null when the pass is complete.</summary>
+    public DateTimeOffset? FirstTryOn { get; init; }
 
     /// <summary>The walk over the rights, by right id.</summary>
     public RenewalWalk Rights { get; init; }
@@ -394,6 +401,12 @@ internal sealed record RenewalPassState
     /// <summary>Rights no rule covers, by office code.</summary>
     public IReadOnlyDictionary<string, int> NoRuleByOffice { get; init; } = new Dictionary<string, int>();
 }
+
+/// <summary>When the check last ran to its end and began to try again, as far as the run-state row says so (task 405m).</summary>
+/// <param name="IsTrusted">False: there is a row, and it is not one this application wrote. The times are then empty.</param>
+/// <param name="LastCompletedOn">When the last complete pass ended. Null when there is none, and while a pass is open: a first try is always later than the pass before it.</param>
+/// <param name="FirstTryOn">When the first try since then started. Null when there was none.</param>
+internal readonly record struct RenewalPassTimes(bool IsTrusted, DateTimeOffset? LastCompletedOn, DateTimeOffset? FirstTryOn);
 
 /// <summary>A row as it was read, with who wrote it. Only an <see cref="RunIntegrity.Intact"/> row at its own id is ever used.</summary>
 internal sealed record StoredCheckRow(Entity Row, RunIntegrity Integrity)

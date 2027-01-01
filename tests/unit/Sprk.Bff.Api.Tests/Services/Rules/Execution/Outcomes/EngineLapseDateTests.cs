@@ -42,6 +42,8 @@ public sealed class EngineLapseDateTests
     private const string PaidFact = "asset.renewal.lastPaidPeriod";
     private const string OpenFact = "asset.renewal.openPeriodNumber";
     private const string FilingFact = "asset.dates.filing";
+    private const string PctFilingFact = "asset.parent.dates.filing";
+    private const string ClaimFact = "asset.priorityClaim.code";
     private const string FilingTypeFact = "asset.filingType.code";
     private const string LimitFact = "asset.renewal.reinstatement.skippedThroughPeriod";
 
@@ -395,6 +397,7 @@ public sealed class EngineLapseDateTests
         ["a rule for another range of dates"] = new(NotKnown.PeriodNotPlanned, _ => { }, FeeRuleWith(cycle => cycle["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2020-01-01" })),
 
         ["a period a European divisional can pay later than its series says"] = new(NotKnown.PeriodPayableLater, rig => Divisional(rig, 4), Drafts.Value, period: 4),
+        ["year 3 of a European entry from a PCT application that claims no priority"] = new(NotKnown.PeriodPayableLater, rig => PctEntry(rig, 3), Drafts.Value, period: 3),
 
         ["no row"] = new(NotKnown.RowNotUsable, rig => rig.World.Renewals.Clear()),
         ["the row of another period"] = new(NotKnown.RowNotUsable, rig => rig.Row(2), renewal: IdOf(2)),
@@ -526,17 +529,31 @@ public sealed class EngineLapseDateTests
     [InlineData("2022-02-28", "2022-08-28")] // a Sunday
     public async Task TheComparedDay_IsTheOneOfTheRulesTask(string filed, string expected)
     {
-        const string Rule = "EP-PAT-ANNUITY-DIV-PASSED";
-        var folder = Path.Combine(Path.GetDirectoryName(RulesReleaseFiles.ReleasesFolder)!, "drafts", "authored", "rules", "EP", "PAT-ANNUITY");
-        var files = FilesOf("drafts").Where(f => f.Kind != "rule").Append(new ReleaseFile("rule", File.ReadAllText(Path.Combine(folder, Rule + ".json"))));
-        var rig = Divisional(await Rig.WithAsync(RulesReleaseFiles.Of(files)), 4, filed: filed);
-        var load = await rig.Store.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None);
-        var content = load.Index!.Content;
+        var rig = Divisional(await WithOneRuleAsync("EP-PAT-ANNUITY-DIV-PASSED"), 4, filed: filed);
         var day = LocalDatePattern.Iso.Parse(filed).Value;
 
+        var last = await LateDayAsync(rig, "ASSET.FILING.RECORDED", day);
+
+        last.Should().Be(LocalDatePattern.Iso.Parse(expected).Value);
+        RenewalInputsReader.PassedFeesEnd(day).Should().Be(last);
+    }
+
+    /// <summary>A release of one rule of the European yearly fees as drafted, beside the newest release's catalogs, calendars and parameters.</summary>
+    private static async Task<Rig> WithOneRuleAsync(string key)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(RulesReleaseFiles.ReleasesFolder)!, "drafts", "authored", "rules", "EP", "PAT-ANNUITY");
+        var files = FilesOf("drafts").Where(f => f.Kind != "rule").Append(new ReleaseFile("rule", File.ReadAllText(Path.Combine(folder, key + ".json"))));
+        return await Rig.WithAsync(RulesReleaseFiles.Of(files));
+    }
+
+    /// <summary>The day of the last of the two Tasks the release gives the right for an Action on <paramref name="day"/>.</summary>
+    private static async Task<LocalDate> LateDayAsync(Rig rig, string action, LocalDate day)
+    {
+        var load = await rig.Store.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None);
+        var content = load.Index!.Content;
         var tasks = Evaluator.Evaluate(new EvaluationContext
         {
-            Action = new EvaluationAction { ActionId = "test", TypeCode = "ASSET.FILING.RECORDED", BaseDate = day },
+            Action = new EvaluationAction { ActionId = "test", TypeCode = action, BaseDate = day },
             Facts = EngineFacts.Create(rig.Facts),
             Rules = content.Rules,
             Calendars = content.Calendars,
@@ -547,9 +564,92 @@ public sealed class EngineLapseDateTests
             CalendarKnownAt = Instant.FromDateTimeOffset(rig.Store.Time.GetUtcNow()),
         }).Intents.OfType<CreateTaskIntent>().ToList();
 
-        var last = tasks.Single(t => t.MemberKey == "late").DueDate;
+        return tasks.Single(t => t.MemberKey == "late").DueDate!.Value;
+    }
+
+    // ── Year 3 of a European entry from a PCT application that claims no priority (task 405am, slice S6) ──
+
+    /// <summary>The right becomes a pending European entry from a PCT application, with <paramref name="period"/> as its one row.</summary>
+    private static Rig PctEntry(Rig rig, int period, string claim = "NONE", string filed = "2018-09-20", string entered = "2020-12-01")
+    {
+        rig.World.Renewals.Clear();
+        rig.Row(period);
+        rig.States(null, null, period);
+        rig.Facts["asset.office.st3Code"] = FactValue.OfText("EP");
+        rig.Facts[FilingTypeFact] = FactValue.OfText("EP-PAT-EPCT");
+        rig.Facts["asset.status.lifecycle"] = FactValue.OfText("PENDING");
+        rig.Facts["asset.status.stageCode"] = FactValue.OfText("EXAMINATION");
+        rig.Facts["asset.dates.grant"] = FactValue.Null;
+        rig.Facts["asset.parent.filingTypeCode"] = FactValue.OfText("WO-PAT-PCT");
+        rig.Facts[PctFilingFact] = Day(filed);
+        rig.Facts[FilingFact] = Day(filed);
+        rig.Facts["asset.dates.nationalPhaseEntry"] = Day(entered);
+        rig.Facts[ClaimFact] = FactValue.OfText(claim);
+        return rig;
+    }
+
+    [Theory(DisplayName = "405am S6: year 3 of a European entry from a PCT application that claims no priority has no last day while the series ends before the 31 months and six months after them; with priority claimed, and for year 4, the day of the series stays")]
+    [InlineData(3, "NONE", "2018-09-20", "2020-12-01", "rules.lapse_date.period_payable_later")] // the series ends 2021-03-31; payable until 2021-10-20
+    [InlineData(3, "NONE", "2018-09-20", "2020-05-01", "rules.lapse_date.period_payable_later")] // whatever day the entry was: whether it was with early processing is no fact
+    [InlineData(3, "CLAIMED", "2018-09-20", "2020-12-01", "2021-03-31")]
+    [InlineData(4, "NONE", "2018-09-20", "2020-12-01", "2022-03-31")]
+    [InlineData(4, "NONE", "2018-07-31", "2021-02-28", "2022-01-31")]
+    [InlineData(4, "CLAIMED", "2018-09-20", "2020-12-01", "2022-03-31")]
+    public async Task YearThreeOfAnEntryWithoutPriority_HasNoLastDay(int period, string claim, string filed, string entered, string expected)
+    {
+        var rig = PctEntry(await Rig.WithAsync(Drafts.Value), period, claim, filed, entered);
+
+        DayOrCode(await rig.AskAsync(period)).Should().Be(expected);
+        rig.Asked.Should().ContainSingle("the filing date and the claim are of the read the period is planned from");
+    }
+
+    [Fact(DisplayName = "405am S6 must-not-fire: the same facts under another filing type keep the day of the series")]
+    public async Task AnotherFilingTypeWithoutPriority_KeepsItsDay()
+    {
+        var rig = PctEntry(await Rig.WithAsync(PctSeriesForBoth()), 3);
+        DayOrCode(await rig.AskAsync(3)).Should().Be(NotKnown.PeriodPayableLater.Code, "the test's premise");
+
+        rig.Facts[FilingTypeFact] = FactValue.OfText("EP-PAT-APP");
+        DayOrCode(await rig.AskAsync(3)).Should().Be("2021-03-31");
+    }
+
+    [Theory(DisplayName = "405am S6: with no priority claimed and no filing date of the PCT application to read there is no last day, also where the series counts from another date")]
+    [InlineData("NONE", false, "rules.lapse_date.facts_incomplete")]
+    [InlineData("NONE", true, "rules.lapse_date.facts_incomplete")]
+    [InlineData("CLAIMED", false, "2021-03-31")]
+    [InlineData("CLAIMED", true, "2021-03-31")]
+    public async Task WithoutAPctFilingDate_AnEntryWithoutPriorityHasNoLastDay(string claim, bool stated, string expected)
+    {
+        var rig = PctEntry(await Rig.WithAsync(PctSeriesForBoth(countsFrom: FilingFact)), 3, claim);
+        rig.Facts.Remove(PctFilingFact);
+        if (stated)
+            rig.Facts[PctFilingFact] = FactValue.Null;
+
+        DayOrCode(await rig.AskAsync(3)).Should().Be(expected);
+    }
+
+    /// <summary>The yearly series of a European entry from the PCT alone, made to cover a direct application too, or to count from another date.</summary>
+    private static (byte[] Bundle, byte[] Manifest) PctSeriesForBoth(string countsFrom = PctFilingFact) => RulesReleaseFiles.Of(
+        FilesOf("drafts").Where(f => f.Kind != "rule" || f.Json.Contains("\"EP-PAT-ANNUITY-PENDING-PCT", StringComparison.Ordinal))
+            .Select(f => f.Kind != "rule" ? f : f with
+            {
+                Json = f.Json.Replace("[\"EP-PAT-EPCT\"]", "[\"EP-PAT-EPCT\", \"EP-PAT-APP\"]", StringComparison.Ordinal)
+                    .Replace($"\"{PctFilingFact}\"", $"\"{countsFrom}\"", StringComparison.Ordinal),
+            }));
+
+    [Theory(DisplayName = "405am S6: the day year 3 is compared with is the day of the last Task of its own rule, for an entry on the last day of the 31 months")]
+    [InlineData("2018-09-20", "2021-04-20", "2021-10-20")]
+    [InlineData("2018-07-31", "2021-02-28", "2021-08-28")]
+    [InlineData("2021-07-31", "2024-02-29", "2024-08-29")]
+    [InlineData("2018-07-28", "2021-02-28", "2021-08-28")]
+    public async Task TheComparedDayOfYearThree_IsTheOneOfTheRulesTask(string filed, string entered, string expected)
+    {
+        var rig = PctEntry(await WithOneRuleAsync("EP-PAT-ANNUITY-PCT-YEAR3"), 3, filed: filed, entered: entered);
+
+        var last = await LateDayAsync(rig, "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", LocalDatePattern.Iso.Parse(entered).Value);
+
         last.Should().Be(LocalDatePattern.Iso.Parse(expected).Value);
-        RenewalInputsReader.PassedFeesEnd(day).Should().Be(last!.Value);
+        RenewalInputsReader.PctYearThreeEnd(LocalDatePattern.Iso.Parse(filed).Value).Should().Be(last);
     }
 
     // ── Faults (T7), writes (T8), the switch ──

@@ -21,6 +21,7 @@
         "asset.dates.filing": "2020-03-15",
         "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
+        "asset.priorityClaim.code": "CLAIMED",
         "asset.renewal": null
       },
       "expect": {
@@ -64,6 +65,7 @@
         "asset.dates.filing": "2020-03-15",
         "asset.dates.nationalPhaseEntry": "2022-05-10",
         "asset.dates.earliestPriority": "2019-10-15",
+        "asset.priorityClaim.code": "CLAIMED",
         "asset.renewal": null
       },
       "expect": {
@@ -92,8 +94,8 @@
       }
     },
     {
-      "key": "neg-no-priority",
-      "title": "No priority claim: not planned, because year 3 could be passed over",
+      "key": "neg-not-stated",
+      "title": "Whether priority is claimed is not known: said, nothing planned",
       "source": "Rule 159(1)(g) EPC",
       "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2022-10-12" },
       "asOf": "2022-10-12",
@@ -107,9 +109,10 @@
         "asset.dates.filing": "2020-03-15",
         "asset.dates.nationalPhaseEntry": "2022-10-12",
         "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": null,
         "asset.renewal": null
       },
-      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.dates.earliestPriority"] }
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.priorityClaim.code"] }
     },
     {
       "key": "missing-international-date",
@@ -126,9 +129,142 @@
         "asset.dates.filing": "2020-03-15",
         "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
+        "asset.priorityClaim.code": "CLAIMED",
         "asset.renewal": null
       },
       "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.parent.dates.filing"] }
+    },
+    {
+      "key": "claimed-with-no-priority-date",
+      "title": "Priority claimed and no priority date recorded: the same year and dates",
+      "source": "Rule 51(1), (2) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-10-12" },
+      "asOf": "2021-10-12",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "CLAIMED",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2022-03-31",
+            "due": "2022-03-31",
+            "finalDue": "2022-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2022-03-31",
+            "graceEnd": "2022-09-30",
+            "windowOpen": "2021-12-31",
+            "nextRenewal": "2022-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "no-priority",
+      "title": "No priority claimed, entry in month 31, after the late period of year 3: the series starts with year 4",
+      "source": "Rule 51(1), (2) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2021-04-20" },
+      "asOf": "2021-04-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-20",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2021-09-30",
+            "due": "2021-09-30",
+            "finalDue": "2022-03-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2021-09-30",
+            "graceEnd": "2022-03-31",
+            "windowOpen": "2021-06-30",
+            "nextRenewal": "2021-09-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "no-priority-early-entry",
+      "title": "No priority claimed, entry inside the late period of year 3: year 3 with its normal days",
+      "source": "Rule 51(1), (2) EPC; Guidelines A-X 5.2.4",
+      "action": { "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED", "baseDate": "2020-12-01" },
+      "asOf": "2020-12-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-EPCT",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2020-12-01",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2020-09-30",
+            "due": "2020-09-30",
+            "finalDue": "2021-03-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2020-09-30",
+            "graceEnd": "2021-03-31",
+            "windowOpen": "2020-06-30",
+            "nextRenewal": "2020-09-30"
+          }
+        ]
+      }
     }
   ]
 }

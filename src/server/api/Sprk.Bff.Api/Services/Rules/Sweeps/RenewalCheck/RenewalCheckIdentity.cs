@@ -42,6 +42,9 @@ internal static class RenewalCheckEvents
 
     /// <summary>Warning: what is at the id of a right's finding Task, or at the row that names it, is not the check's own; nothing was written.</summary>
     internal static readonly EventId FindingTaskNotOwn = new(50580, nameof(FindingTaskNotOwn));
+
+    /// <summary>Warning, at most once for a complete pass: what it found that a system alert is raised for, as counts, under the correlation id of that alert.</summary>
+    internal static readonly EventId PassAlerts = new(50581, nameof(PassAlerts));
 }
 
 internal enum RenewalIdentityState
