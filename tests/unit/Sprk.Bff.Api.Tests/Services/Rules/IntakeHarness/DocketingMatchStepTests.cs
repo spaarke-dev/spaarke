@@ -212,12 +212,12 @@ public sealed class DocketingMatchStepTests
     public async Task ANumberTwoRightsHold_IsAmbiguousAndNamesNeither()
     {
         var world = new DocketingWorld(Head + "US Application No. 99/000,001");
-        world.Add(app: Norm(1));
-        world.Add(app: Norm(1));
+        Guid[] rights = [world.Add(app: Norm(1)).Id, world.Add(app: Norm(1)).Id];
 
         var items = await world.MatchAsync();
 
-        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous });
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous, AmongRightIds = [.. rights.Order()] });
     }
 
     [Fact]
@@ -250,12 +250,12 @@ public sealed class DocketingMatchStepTests
     public async Task AReferenceAndANumberNamingDifferentRights_AreAmbiguous()
     {
         var world = new DocketingWorld(Head + "Your ref: P2099-0002\nUS Application No. 99/000,001");
-        world.Add(app: Norm(1), reference: "P2099-0001");
-        world.Add(reference: "P2099-0002");
+        Guid[] rights = [world.Add(app: Norm(1), reference: "P2099-0001").Id, world.Add(reference: "P2099-0002").Id];
 
         var items = await world.MatchAsync();
 
-        items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous });
+        items.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new DocketingItem { Number = 1, Reason = DocketingReasons.RightAmbiguous, AmongRightIds = [.. rights.Order()] });
     }
 
     [Theory]

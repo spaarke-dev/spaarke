@@ -45,7 +45,10 @@ internal sealed record DocketingReference(string Key, IReadOnlyList<int> Places)
 internal sealed record DocketingMentions(IReadOnlyList<DocketingNumber> Numbers, IReadOnlyList<DocketingReference> References, bool IsCut = false);
 
 /// <summary>One item before its Action and date: a right, or a reason why there is none.</summary>
-internal sealed record DocketingFound(string? Reason, Guid? RightId = null);
+/// <param name="Reason">Why there is none; null when there is one.</param>
+/// <param name="RightId">The right.</param>
+/// <param name="Among">The rights it can be, when there are several.</param>
+internal sealed record DocketingFound(string? Reason, Guid? RightId = null, IReadOnlyList<Guid>? Among = null);
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 511: from the text and what its numbers and references matched to the items (one per IP right, in the order
@@ -368,7 +371,8 @@ internal static class DocketingItemFinder
                     Add(number.Rights[0].ToString("D"), number.Places[0], new DocketingFound(null, number.Rights[0]));
                     break;
                 case > 1:
-                    Add("ambiguous:" + string.Join(',', number.Rights.Order()), number.Places[0], new DocketingFound(DocketingReasons.RightAmbiguous));
+                    Add("ambiguous:" + string.Join(',', number.Rights.Order()), number.Places[0],
+                        new DocketingFound(DocketingReasons.RightAmbiguous, Among: [.. number.Rights.Order()]));
                     break;
                 default:
                     if (number.IsLabelled)
@@ -388,7 +392,8 @@ internal static class DocketingItemFinder
                     Add(reference.Rights[0].ToString("D"), reference.Places[0], new DocketingFound(null, reference.Rights[0]));
                     break;
                 case > 1:
-                    Add("ambiguous:" + string.Join(',', reference.Rights.Order()), reference.Places[0], new DocketingFound(DocketingReasons.RightAmbiguous));
+                    Add("ambiguous:" + string.Join(',', reference.Rights.Order()), reference.Places[0],
+                        new DocketingFound(DocketingReasons.RightAmbiguous, Among: [.. reference.Rights.Order()]));
                     break;
                 default:
                     Add("reference:" + reference.Key, reference.Places[0], new DocketingFound(DocketingReasons.RightNotFound));
@@ -413,7 +418,7 @@ internal static class DocketingItemFinder
                     items.Remove(key);
                 }
 
-                items["conflict"] = (at, new DocketingFound(DocketingReasons.RightAmbiguous));
+                items["conflict"] = (at, new DocketingFound(DocketingReasons.RightAmbiguous, Among: [.. others.Append(byNumber[0]).Order()]));
             }
         }
 
