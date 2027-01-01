@@ -108,12 +108,6 @@ describe('the client writers call the sync route after their create (criterion 1
     practiceAreaId: '',
     practiceAreaName: '',
     matterName: 'Wizard Matter',
-    assignedAttorneyId: 'att-guid-1',
-    assignedAttorneyName: 'Avery Attorney',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     summary: '',
   };
 
@@ -129,17 +123,9 @@ describe('the client writers call the sync route after their create (criterion 1
 
     const result = await new MatterService(dataService(), fetchMock, BFF).createMatter(matterForm, [], {});
 
-    expect(result.status).not.toBe('error');
+    expect(result.status).toBe('success');
     expect(fetchMock.mock.calls.some(([url]) => url === MATTER_ROUTE)).toBe(true);
     expect(syncCalls(fetchMock)).toEqual([]);
-  });
-
-  it('Create Matter: with an Assigned attorney, the create still succeeds and no access-sync warning is logged', async () => {
-    const fetchMock = matterFetch();
-
-    const result = await new MatterService(dataService(), fetchMock, BFF).createMatter(matterForm, [], {});
-
-    expect(result.status).toBe('success');
     expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining('[AssignedAccessSync]'), expect.anything());
   });
 
@@ -149,12 +135,6 @@ describe('the client writers call the sync route after their create (criterion 1
     practiceAreaId: '',
     practiceAreaName: '',
     projectName: 'Wizard Project',
-    assignedAttorneyId: '',
-    assignedAttorneyName: '',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     description: '',
     isSecure: false,
   };
@@ -173,7 +153,6 @@ describe('the client writers call the sync route after their create (criterion 1
 
       const result = await new ProjectService(dataService(), fetchMock, BFF).createProject({
         ...projectForm,
-        assignedAttorneyId: 'att-guid-1',
         isSecure,
       });
 

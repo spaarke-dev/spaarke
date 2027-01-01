@@ -229,25 +229,17 @@ const rel = (attribute: string, navigationProperty: string, referencedEntity: st
 /**
  * The ManyToOne relationships of every lookup column the two wizards can bind, per table (logical names lowercase, as Dataverse returns
  * them; navigation properties are the schema names). Source: `src/dataverse/solutions/SpaarkeMaster/Other/Relationships/*.xml`.
- * `matterService.ts` binds mattertype, practicearea, assignedattorney1, assignedparalegal1, assignedlawfirm1; `projectService.ts` binds
- * projecttype_ref, practicearea and the same three people/firm columns (found by referenced entity and a `attorney` / `paralegal` hint).
- * Only the columns the wizards bind are listed, so a lookup by referenced entity is never ambiguous (a project has two contact columns
- * for each of attorney and paralegal in Dataverse, but the hint picks the right one from the two listed here).
+ * `matterService.ts` binds mattertype and practicearea; `projectService.ts` binds projecttype_ref and practicearea. Only the columns the
+ * wizards bind are listed, so a lookup by referenced entity is never ambiguous.
  */
 export const NAV_PROPS: Readonly<Record<string, ReadonlyArray<StaticRelationship>>> = {
   sprk_matter: [
     rel('sprk_mattertype', 'sprk_MatterType', 'sprk_mattertype_ref'),
     rel('sprk_practicearea', 'sprk_PracticeArea', 'sprk_practicearea_ref'),
-    rel('sprk_assignedattorney1', 'sprk_AssignedAttorney1', 'contact'),
-    rel('sprk_assignedparalegal1', 'sprk_AssignedParalegal1', 'contact'),
-    rel('sprk_assignedlawfirm1', 'sprk_AssignedLawFirm1', 'sprk_organization'),
   ],
   sprk_project: [
     rel('sprk_projecttype_ref', 'sprk_ProjectType_Ref', 'sprk_projecttype_ref'),
     rel('sprk_practicearea', 'sprk_PracticeArea', 'sprk_practicearea_ref'),
-    rel('sprk_assignedattorney1', 'sprk_AssignedAttorney1', 'contact'),
-    rel('sprk_assignedparalegal1', 'sprk_AssignedParalegal1', 'contact'),
-    rel('sprk_assignedlawfirm1', 'sprk_AssignedLawFirm1', 'sprk_organization'),
   ],
 };
 
