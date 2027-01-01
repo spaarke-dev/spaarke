@@ -4304,3 +4304,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: build 127 watch closed: first nightly Signal evaluation passed 02:30Z (8 policies, 0 refused; reported by the release coordinator).
 - 2027-01-01: PR 5155 LANDED c9332d7bae15860d504540f7c568ddb617388db9, content equal to the agreed head on its master.
 - 2027-01-01: PR 5156 (unused playbook step removed) AGREE at 9e15d3170c882a11a0f1cc372ead36bf7561ab63; merges only after the owner's yes, asked here.
+- 2027-01-01: PR 5157 (405o S2a) AGREE at 868f1690f8b5596f3ad23981dd472adb158d3c23.
