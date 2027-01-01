@@ -97,6 +97,12 @@ public class DurableRunRecorder
     }
 
     /// <summary>
+    /// Whether runs that started for <paramref name="source"/> are recorded (<see cref="PlaybookRunRecordStore.Records"/>). A host asks it
+    /// before it reads anything that only the record needs.
+    /// </summary>
+    public virtual bool Records(PlaybookRunTriggerSource source) => _records.Records(source);
+
+    /// <summary>
     /// Creates the run's record as Running. A run that has a record keeps it as it is, whatever it says: a repeated start, or one that lands
     /// after the end, changes nothing. Never throws.
     /// </summary>
