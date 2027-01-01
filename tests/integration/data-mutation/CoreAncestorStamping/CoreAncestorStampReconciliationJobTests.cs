@@ -170,6 +170,23 @@ public class CoreAncestorStampReconciliationJobTests
         world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
     }
 
+    [Fact(DisplayName = "#4969: an untyped pair is looked up in the tables the environment has; a source table that is not installed holds no row, so the orphaned copy is cleared and the run is ok")]
+    public async Task OrphanedCopy_WhereAnotherSourceTableIsNotInstalled_IsCleared_AndTheRunIsOk()
+    {
+        var world = new StampWorld()
+            .RecordType(MatterTypeRef, "sprk_matter")
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterA)])
+            .Row("sprk_todo", Todo, [("sprk_regardingmatter", "sprk_matter", MatterA)], pairId: Communication.ToString())
+            .NotInstalled("sprk_ipright");
+
+        var run = await Job(world).ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeTrue(run.ErrorMessage);
+        Counts(run).GetProperty("status").GetString().Should().Be(CoreAncestorStampReconciliationJob.StatusOk);
+        Counts(run).GetProperty("unverified").GetInt32().Should().Be(0);
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().BeNull();
+    }
+
     [Fact(DisplayName = "#4969: the cascade below a repaired row leaves out a table that is not installed; the repair and the other tables do not fail")]
     public async Task CascadeBelowARepairedRow_LeavesOutATableThatIsNotInstalled()
     {
@@ -195,7 +212,7 @@ public class CoreAncestorStampReconciliationJobTests
         world.Lookup("sprk_todo", TodoUnderEvent, "sprk_regardingmatter").Should().Be(MatterB);
     }
 
-    [Theory(DisplayName = "#4969: a column read that fails for any other reason is still a FAILED run, and no table is taken for not installed")]
+    [Theory(DisplayName = "#4969: a column read that fails for any other reason is a FAILED run, and no table is taken for not installed")]
     [InlineData("a missing record")]
     [InlineData("a timeout")]
     [InlineData("another table, whose name begins with this one")]

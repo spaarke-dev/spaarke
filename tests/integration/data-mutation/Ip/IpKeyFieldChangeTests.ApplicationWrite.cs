@@ -456,13 +456,14 @@ public partial class IpKeyFieldChangeTests
     private static int? TheRightsRow(IReadOnlyList<OrganizationRequest> requests) =>
         IndexOf(requests, r => r is UpdateRequest u && u.Target.Id == RightId);
 
-    /// <summary>The answer the person's own write gives for the same value: 400 with Dataverse's code. The log names the code and never the value.</summary>
+    /// <summary>The answer the person's own write gives for a value Dataverse does not accept, its code included. The log names Dataverse's code and never the value.</summary>
     [Theory]
     [InlineData("parent", "sprk_entitysize", 0x8004431Au)]
     [InlineData("type", "sprk_entitysize", 0x8004431Au)]
     [InlineData("parent", "sprk_register", 0x80044331u)]
     [InlineData("parent", "sprk_register", 0x80073001u)]
-    public async Task ApplicationWrite_AValueOfTheRightThatIsNotAccepted_Is400_WithDataversesCode(string with, string column, uint code)
+    [InlineData("parent", "sprk_register", 0x80040278u)]
+    public async Task ApplicationWrite_AValueOfTheRightThatIsNotAccepted_Is400_AsThePersonsOwnWrite(string with, string column, uint code)
     {
         PhaseWorld(onPhase: with == "parent", PctOne, "2023-06-01");
         const string tooLong = "REGISTER-VALUE-THAT-DATAVERSE-FINDS-TOO-LONG";
@@ -471,7 +472,7 @@ public partial class IpKeyFieldChangeTests
 
         var result = await Move(Body(with == "parent" ? Parent(PctTwo) : Type(PhaseType), (column, value)), AnyParentMove());
 
-        Problem(result, StatusCodes.Status400BadRequest, $"0x{code:X8}").ProblemDetails.Detail
+        Problem(result, StatusCodes.Status400BadRequest, DataverseUserClientErrorCodes.BadRequest).ProblemDetails.Detail
             .Should().Be("Dataverse refused the change as written, so nothing was changed.");
         sent.Should().ContainSingle().Which.OfType<UpdateRequest>().Single(u => u.Target.Id == RightId).Target.Attributes.Keys.Should().Contain(column);
         NothingSaved();
@@ -481,11 +482,11 @@ public partial class IpKeyFieldChangeTests
 
     /// <summary>A family is changed on its own, so no option goes with it: the same refusal of the right's row, inside the reparent.</summary>
     [Fact]
-    public async Task ApplicationWrite_OfAnotherFamily_WhoseRightsRowIsNotAccepted_Is400_WithDataversesCode()
+    public async Task ApplicationWrite_OfAnotherFamily_WhoseRightsRowIsNotAccepted_Is400()
     {
         var sent = RefuseTheWrite(PicklistValueOutOfRange, TheRightsRow);
 
-        Problem(await Move(Body(("sprk_familyid", OtherFamily.ToString("D"))), AnyParentMove()), StatusCodes.Status400BadRequest, "0x8004431A");
+        Problem(await Move(Body(("sprk_familyid", OtherFamily.ToString("D"))), AnyParentMove()), StatusCodes.Status400BadRequest, DataverseUserClientErrorCodes.BadRequest);
 
         sent.Should().ContainSingle();
         NothingSaved();
