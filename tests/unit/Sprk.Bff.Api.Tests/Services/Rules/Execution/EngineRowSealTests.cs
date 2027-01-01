@@ -457,12 +457,25 @@ public sealed class EngineRowSealTests
         logger.Entries.Should().ContainSingle().Which.Text.Should().Contain(EngineSealStart.UnreadableCode).And.NotContain(EngineSealStart.NotRecordedCode);
     }
 
+    [Fact(DisplayName = "405as: the same check reads another start: its own variable, and only the value row with its own id")]
+    public async Task TheCheck_ReadsTheVariableAndTheRowItIsGiven()
+    {
+        var store = new StartStore { Variable = "sprk_AnotherStart", Values = [StartStore.Value(OtherRowId)] };
+
+        (await EngineSealStart.JudgeAsync(store.Service(), "sprk_AnotherStart", OtherRowId, CancellationToken.None)).Should().Be((new DateTimeOffset(Started), (string?)null));
+
+        store.Values = [StartStore.Value(EngineSealStart.ValueRowId)];
+        (await EngineSealStart.JudgeAsync(store.Service(), "sprk_AnotherStart", OtherRowId, CancellationToken.None)).Should().Be(((DateTimeOffset?)null, "value_row_id"));
+    }
+
     private static Task<EngineSealStart> StartAsync(StartStore store, ILogger? logger = null) =>
         EngineSealStart.ReadAsync(store.Service(), logger ?? new RecordingLogger(), CancellationToken.None);
 
     /// <summary>The environment variable's rows, valid until a test changes them.</summary>
     private sealed class StartStore
     {
+        internal string Variable { get; init; } = "sprk_RulesSealStartedOn";
+
         internal List<Entity> Definitions { get; set; } = [Definition()];
 
         internal List<Entity> Values { get; set; } = [Value(Guid.Parse("405b5ea1-0000-4000-8000-000000000001"))];
@@ -487,7 +500,7 @@ public sealed class EngineRowSealTests
                     throw new TimeoutException();
                 if (query.EntityName == "environmentvariabledefinition")
                 {
-                    query.Criteria.Conditions.Should().ContainSingle().Which.Values.Should().Equal("sprk_RulesSealStartedOn");
+                    query.Criteria.Conditions.Should().ContainSingle().Which.Values.Should().Equal(Variable);
                     return Task.FromResult(new EntityCollection(Definitions));
                 }
 

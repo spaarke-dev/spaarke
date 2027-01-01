@@ -12,5 +12,9 @@ internal sealed class FakeCloseRecords(IGenericEntityService? entities = null) :
 {
     public Func<CloseChoicePage> Page { get; set; } = () => new CloseChoicePage([], LeftOut: false);
 
+    public Func<CloseFinishPage> Ordinary { get; set; } = () => new CloseFinishPage([], new HashSet<Guid>(), LeftOut: false);
+
     internal override Task<CloseChoicePage> CloseChoiceCasesAsync(CancellationToken ct) => Task.FromResult(Page());
+
+    internal override Task<CloseFinishPage> CloseFinishCasesAsync(CancellationToken ct) => Task.FromResult(Ordinary());
 }

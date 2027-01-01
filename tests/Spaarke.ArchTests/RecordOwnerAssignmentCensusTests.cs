@@ -329,8 +329,9 @@ public partial class RecordOwnerAssignmentCensusTests
             + "parent, filing type or filing date, a late move of a creating Action). Without exactly one team nothing is written.",
             WaiverKind.Permanent),
         new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
-            "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
-            + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
+            "spaarke-rules-engine-r1 tasks 500b and 405as: OpenSecureTeamRowAsync, for the register entry of a docket candidate and for the tries of finishing "
+            + "a close (job type RulesEvaluation, deterministic ids): a row of the application's own store, created before what it is about. An entry holds ids, "
+            + "codes and states only and names no person. The tries hold ids, a code, the number of tries and one value of the close, and name no person. "
             + "Its shape: RunRowLines.",
             WaiverKind.Permanent),
         new CensusEntry("RunRecorder.TaskChoice.cs", "sprk_processingjob", 1, Disposition.Seam,
@@ -893,8 +894,8 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-ip-module-r1: the second change request of a parent change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
         new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
-        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
-            "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenSecureTeamRowAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 tasks 500b and 405as: the register entry of a docket candidate and the tries of finishing a close; the Secure Record owner team, asked in the method; none or several creates nothing."),
         new OwnerWriteEntry("RunRecorder.TaskChoice.cs", "CreateTaskChoiceRowAsync", 1, OwnerWriteKind.Seam,
             "spaarke-rules-engine-r1 task 408b-2: the owner the Action itself gets, resolved by the caller; throws without a team."),
         new OwnerWriteEntry("RunRecorder.CloseChoice.cs", "OpenCloseChoiceAsync", 1, OwnerWriteKind.Routed,
@@ -5001,7 +5002,7 @@ public partial class RecordOwnerAssignmentCensusTests
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
         ["RunRecorder.CloseChoice.cs"] = "record of a close with a list (task 408b-2): the engine's own row; the person who closed is in its document and in the Task's provenance",
-        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain",
+        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain. The tries of finishing a close (task 405as): written by a job; ids, a code, the number of tries and one value of the close, no person. Who closed is in the Task's provenance",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",

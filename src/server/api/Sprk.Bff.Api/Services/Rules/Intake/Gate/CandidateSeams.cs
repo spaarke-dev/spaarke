@@ -107,7 +107,7 @@ internal static class CandidateCaseKind
     internal const string OfficeAnswerWaiting = "officeAnswerWaiting";
 
     /// <summary>
-    /// A close at which a person left out Tasks was not finished, or not as the person left it (task 408b-2). The reason is a <c>CloseFinishCodes</c>, a <c>TaskChoiceNotUsed</c> or the recorder's
+    /// A close was not finished, or not as the person left it: one at which a person left out Tasks (task 408b-2), or an ordinary one (task 405as). The reason is a <c>CloseFinishCodes</c>, a <c>TaskChoiceNotUsed</c> or the recorder's
     /// code; somebody checks the closed Task (<see cref="CandidateCase.TaskId"/>) and what followed from it. There is no candidate. The review queue adds it; the store does not know it.
     /// </summary>
     internal const string CloseNotFinished = "closeNotFinished";
@@ -197,6 +197,11 @@ internal interface ICandidateAccess
     /// never readable.
     /// </summary>
     Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadManyAsync(IReadOnlyCollection<Guid> rightIds, ClaimsPrincipal caller, CancellationToken ct);
+
+    /// <summary>
+    /// Which of the Tasks <paramref name="taskIds"/> <paramref name="caller"/> can read, asked together (task 405as): an entry for each; null is "not answered", which is never readable.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(IReadOnlyCollection<Guid> taskIds, ClaimsPrincipal caller, CancellationToken ct);
 
     /// <summary>
     /// Whether <paramref name="caller"/> may create an event under <paramref name="rightId"/>, by the check of the ordinary create (task 500b). Anything not known

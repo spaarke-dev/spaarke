@@ -88,6 +88,12 @@ internal sealed partial class ClosureService
     internal static readonly DateOnly EarliestCompletion = new(1900, 1, 1);
 
     /// <summary>
+    /// The earliest completion date of a Task that was created at <paramref name="createdOn"/>. That time is UTC and the caller's local date of creation is at most one day before its UTC date, so the
+    /// bound is the UTC date less one day (never refuses a true local date; refuses anything earlier).
+    /// </summary>
+    internal static DateOnly EarliestCompletionOf(DateTime createdOn) => DateOnly.FromDateTime(createdOn).AddDays(-1);
+
+    /// <summary>
     /// Task 405b (uac-r2 item 7): how long a close's write and the steps after it (IP's outcome, the completion Action) may take, on a token of their own. They
     /// do not stop when the request is cancelled; a step this limit stops is answered as not done, and the same close again resumes there.
     /// </summary>
@@ -340,10 +346,8 @@ internal sealed partial class ClosureService
         if (!EngineEventColumns.IsEngineStamped(task))
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NotEngineTask, "Only a Task the rules engine created can be closed here.");
 
-        // uac-r2 409a F2: not before the Task existed. createdon is UTC; the caller's local date of creation is at most one day before its UTC date,
-        // so the bound is the UTC date less one day (never refuses a true local date; refuses anything earlier).
-        if (completedDate is { } dated && task.GetAttributeValue<DateTime?>(CreatedOnColumn) is { } createdOn
-            && dated < DateOnly.FromDateTime(createdOn).AddDays(-1))
+        // uac-r2 409a F2: not before the Task existed.
+        if (completedDate is { } dated && task.GetAttributeValue<DateTime?>(CreatedOnColumn) is { } createdOn && dated < EarliestCompletionOf(createdOn))
         {
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletionBeforeTask, "A completion date cannot be before the Task was created.");
         }

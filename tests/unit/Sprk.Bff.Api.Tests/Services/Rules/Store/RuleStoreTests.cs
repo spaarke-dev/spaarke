@@ -133,6 +133,48 @@ public sealed class RuleStoreTests
         applied.Release!.ReleaseId.Should().Be("docketing/us/b");
     }
 
+    [Theory(DisplayName = "405as must-fire: the releases in force since a moment: the later ones and the one in force at it, and past a withdrawn one also the one before it")]
+    [InlineData(5, "e,d")]
+    [InlineData(4, "e,d")]
+    [InlineData(3, "e,d,c,b")]
+    [InlineData(1, "e,d,c,b,a")]
+    [InlineData(-1, "e,d,c,b,a")]
+    public async Task ReleasesInForceSince(int day, string expected)
+    {
+        var rig = new RulesStoreRig();
+        var t = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        rig.RuleSets.Add(RulesStoreRig.ReleaseRow("a", HashOf("a"), t));
+        rig.RuleSets.Add(RulesStoreRig.ReleaseRow("b", HashOf("b"), t.AddDays(2)));
+        rig.RuleSets.Add(RulesStoreRig.ReleaseRow("c", HashOf("c"), t.AddDays(3), status: 2, state: 1));
+        rig.RuleSets.Add(RulesStoreRig.ReleaseRow("d", HashOf("d"), t.AddDays(4)));
+        rig.RuleSets.Add(RulesStoreRig.ReleaseRow("e", HashOf("e"), t.AddDays(9)));
+        rig.RuleSets.Add(RulesStoreRig.ReleaseRow("never", HashOf("n"), appliedOn: null));
+
+        var releases = await rig.Store.ReadReleasesInForceSinceAsync(t.AddDays(day), CancellationToken.None);
+
+        releases.Select(r => r.ReleaseId).Should().Equal(expected.Split(','));
+    }
+
+    [Theory(DisplayName = "405as must-fire: an answer about the releases in force that is not whole, or holds another row, is thrown")]
+    [InlineData("nothing")]
+    [InlineData("another domain's row")]
+    [InlineData("a row without its moment")]
+    [InlineData("more than are read")]
+    public async Task ReleasesInForceSince_AnswerThatIsNotWhole(string answer)
+    {
+        var rig = new RulesStoreRig();
+        var t = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        rig.RuleSets.Mock.Setup(m => m.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(answer switch
+        {
+            "nothing" => null!,
+            "another domain's row" => new EntityCollection([RulesStoreRig.ReleaseRow("x", HashOf("x"), t, domain: RuleDomains.PolicyDomainBilling)]),
+            "a row without its moment" => new EntityCollection([RulesStoreRig.ReleaseRow("x", HashOf("x"), appliedOn: null)]),
+            _ => new EntityCollection([.. Enumerable.Range(1, 201).Select(i => RulesStoreRig.ReleaseRow($"r{i}", HashOf("x"), t.AddDays(i)))]),
+        });
+
+        await FluentActions.Awaiting(() => rig.Store.ReadReleasesInForceSinceAsync(t, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>();
+    }
+
     [Fact(DisplayName = "Isolation (302): a Billing, an Ontology, an empty-domain and a Firm-scope row never become the applied release, even when newer")]
     public async Task OtherDomainsAndScopes_AreNeverTheRelease()
     {

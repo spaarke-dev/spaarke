@@ -268,6 +268,12 @@ public sealed class RulesRunState
     /// </summary>
     public RunCloseChoice? CloseChoice { get; set; }
 
+    /// <summary>
+    /// Task 405as: how finishing the present close of one Task stands. Present only on a row <see cref="RunRecorder"/> opens for it (<see cref="RunRecorder.OpenCloseFinishAsync"/>); an evaluation
+    /// run never holds one.
+    /// </summary>
+    public RunCloseFinish? CloseFinish { get; set; }
+
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }
 
