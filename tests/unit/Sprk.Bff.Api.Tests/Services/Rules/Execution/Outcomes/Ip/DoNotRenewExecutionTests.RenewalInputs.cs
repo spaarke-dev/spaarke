@@ -714,6 +714,7 @@ public sealed partial class DoNotRenewExecutionTests
     [InlineData(0, 1, true)]
     [InlineData(-1, 1, true)]
     [InlineData(-1, -1, false)] // the text before this one
+    [InlineData(RenewalInputsFingerprint.InstructionSourcePlanner - 1 - RenewalInputsFingerprint.PlannerNumber, 1, false)] // the last planner no renewal is raised from any more
     [InlineData(-RenewalInputsFingerprint.PlannerNumber, -RenewalInputsFingerprint.TextFormat, false)] // a run that recorded no number reads as 0
     public async Task ABegunRun_InAnotherText_WritesNothingOfThePeriod(int plannerOffset, int textOffset, bool factsChangedToo)
     {
@@ -733,8 +734,8 @@ public sealed partial class DoNotRenewExecutionTests
         state.PlanHash.Should().Be(hash);
         state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
         KindsOf(path).Should().BeEquivalentTo([RunDiagnostics.RenewalPeriodReviewKind, .. PlannedBy(plannerOffset)]);
-        // Task 405ap: that no renewal is raised from an earlier planner's plan comes before every other answer about it.
-        var code = plannerOffset < 0 ? ExecutorCodes.RenewalPlannerTooOld : ExecutorCodes.RenewalInputsNotComparable;
+        // Task 405ap: that no renewal is raised from the plan of a planner before InstructionSourcePlanner comes before every other answer about it.
+        var code = RenewalInputsFingerprint.PlannerNumber + plannerOffset < RenewalInputsFingerprint.InstructionSourcePlanner ? ExecutorCodes.RenewalPlannerTooOld : ExecutorCodes.RenewalInputsNotComparable;
         PeriodCodes(path).Should().Equal(code, code);
         (_world.Renewals, OtherTasks()).Should().Be((0, 1));
         Members().Should().BeEmpty();

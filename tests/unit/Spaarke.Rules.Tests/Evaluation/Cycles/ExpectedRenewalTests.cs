@@ -241,7 +241,7 @@ public sealed class ExpectedRenewalTests
 
         // A German national phase, from its entry: counted from the PCT filing date, never the entry.
         var entered = OfDrafts(
-            Annuity("DE", "XX-PAT-NP", "FILED").With("asset.dates.filing", Day("2024-09-20")).With("asset.dates.nationalPhaseEntry", Day("2024-09-20")).With("asset.dates.earliestPriority", Day("2022-03-20"))
+            Annuity("DE", "XX-PAT-NP", "FILED").With("asset.dates.filing", Day("2024-09-20")).With("asset.dates.nationalPhaseEntry", Day("2024-09-20")).With("asset.priorityClaim.code", "CLAIMED")
                 .Without("asset.parent").With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day("2023-03-15")),
             "DE-PAT-ANNUITY", "2024-10-01");
         Assert.Equal((ExpectedRenewalStatus.Planned, "DE-PAT-ANNUITY-PCT", 3, Date("2023-03-15"), Date("2025-03-31")), (entered.Status, entered.RuleKey, entered.Period, entered.BaseDate, entered.DueDate));
@@ -257,7 +257,7 @@ public sealed class ExpectedRenewalTests
     {
         const string asOf = "2025-01-10";
         var (application, entry) = (Annuity("DE", "XX-PAT-APP", "FILED"), Annuity("DE", "XX-PAT-NP", "FILED")
-            .Without("asset.parent").With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day("2023-03-15")).With("asset.dates.earliestPriority", Day("2022-03-20")));
+            .Without("asset.parent").With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day("2023-03-15")).With("asset.priorityClaim.code", "CLAIMED"));
         foreach (var (facts, fact) in new[] { (application, "asset.dates.filing"), (entry, "asset.dates.nationalPhaseEntry") })
         {
             foreach (var lifecycle in new[] { "PENDING", "IN_FORCE" })

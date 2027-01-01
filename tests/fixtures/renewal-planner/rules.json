@@ -584,5 +584,102 @@
         "locator": "Patents Rules 2007, rule 37"
       }
     ]
+  },
+  {
+    "schemaVersion": "1.0",
+    "domain": "Docketing",
+    "ruleKey": "ENTRY-FROM-THE-PCT",
+    "version": 1,
+    "title": "Renewal planner fixture: ENTRY-FROM-THE-PCT",
+    "description": "Fixed input of RenewalPlannerPairTests. Not content: see the README beside this file.",
+    "ruleType": "CycleSchedule",
+    "assurance": "authored-draft",
+    "effective": {
+      "from": "2020-01-01"
+    },
+    "governingDate": {
+      "kind": "cycleDate"
+    },
+    "scope": {
+      "offices": [
+        "EP"
+      ],
+      "ipTypes": [
+        "PATENT"
+      ]
+    },
+    "match": {
+      "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+      "tests": [
+        {
+          "attr": "asset.filingType.code",
+          "test": "in",
+          "values": [
+            "EP-PAT-EPCT"
+          ]
+        },
+        {
+          "attr": "asset.parent.filingTypeCode",
+          "test": "in",
+          "values": [
+            "WO-PAT-PCT"
+          ]
+        },
+        {
+          "attr": "asset.priorityClaim.code",
+          "test": "in",
+          "values": [
+            "CLAIMED",
+            "NONE"
+          ]
+        }
+      ]
+    },
+    "hitPolicy": "Unique",
+    "slot": "ENTRY-FROM-THE-PCT",
+    "cycle": {
+      "periodKind": "ANNUITY",
+      "granularity": "right",
+      "base": {
+        "kind": "assetDate",
+        "fact": "asset.parent.dates.filing"
+      },
+      "firstTermNumber": 3,
+      "firstPeriod": "P2Y",
+      "period": "P1Y",
+      "until": {
+        "kind": "count",
+        "count": 18
+      },
+      "grace": {
+        "period": "P6M",
+        "asTier": false
+      },
+      "endOfMonth": true,
+      "roll": {
+        "mode": "forward",
+        "calendar": "USPTO"
+      },
+      "startStageCodes": [
+        "APPROVED_TO_FILE",
+        "FILED",
+        "PUBLISHED",
+        "SEARCH",
+        "EXAMINATION",
+        "ALLOWED",
+        "GRANT_FEE_DUE"
+      ],
+      "dueTaskType": "PAT.MAINT.FEE",
+      "class": "Mandatory",
+      "gate": "Auto",
+      "closeMode": "confirm"
+    },
+    "sources": [
+      {
+        "authorityCode": "EPC-R51",
+        "part": "offset",
+        "locator": "Rule 51(1) EPC"
+      }
+    ]
   }
 ]
