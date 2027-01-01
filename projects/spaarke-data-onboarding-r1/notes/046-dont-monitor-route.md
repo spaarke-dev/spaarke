@@ -90,7 +90,7 @@ In the BFF (`bff-extensions.md`): the record's rights are asked with the caller'
 
 | Code | Status | When |
 |---|---|---|
-| (none) | 200 | Done, or done before. `changed` says whether this call changed the flag |
+| (none) | 200 | Done, or done before. `changed` says whether this call changed the flag; null when that cannot be told |
 | `MONITORING_RECORD_NOT_FOUND` | 404 | No such record, no Read, a table without the flag: one answer |
 | `MONITORING_RECORD_WRITE_REQUIRED`, `MONITORING_ADMIN_REQUIRED` | 403 | Read but no Write; no member |
 | `MONITORING_INVALID_REQUEST` | 400 | The body |
@@ -99,9 +99,9 @@ In the BFF (`bff-extensions.md`): the record's rights are asked with the caller'
 | `MONITORING_CONFIRMATION_REQUIRED` | 409 | With `confirm` (`willRaise`, `refused`, `passedOver`, `passedOverOthers`) and `pastDue` |
 | `MONITORING_REQUEST_ID_USED` | 409 | The `requestId` is recorded with another value, reason or person |
 | `MONITORING_RECORD_CHANGED` | 409 | The row version changed twice |
-| `MONITORING_DECISION_REFUSED` | 409 | No Decision Record can be filed about the record, which must be filed first; asked before the pass and the flag |
+| `MONITORING_DECISION_REFUSED` | 409 | No Decision Record can be filed about the record; asked before the pass and the flag. The detail says to file the record first only when it is filed under nothing |
 | `MONITORING_UNAVAILABLE` | 503 | A question or the flag write was not answered |
-| `MONITORING_DECISION_NOT_RECORDED` | 503 | The flag was changed, its record was not written; the same request writes it |
+| `MONITORING_DECISION_NOT_RECORDED` | 503 | The flag was changed, its record was not written; a repeat writes a record of the value the flag has (Limits) |
 
 The last five are not in the task file. They keep ends apart that need different actions of the caller.
 
@@ -123,10 +123,15 @@ A screen that offers this shows who can read the reason next to the field, befor
 - Every new request id writes a Decision Record, also when the flag has the value already. That record has `flagChanged: false`, the outcome
   Unchanged and the text "the flag already had this value when this request ran". A clear that finds the flag off runs no pass; its record has
   `baselineRan: false` and no numbers.
+- When the write of the flag meets another row version, the request is decided once more. The counts of its last completed pass stay, so its
+  record never has `baselineRan: false`. When the flag then has the value, nobody can tell who set it: the record has `flagChanged: "unknown"`,
+  the outcome Unknown and the text "the flag has this value; whether this request or somebody else set it is not known", and the answer has
+  `changed: null`. Otherwise `flagChanged` and `changed` are booleans.
 - A request id whose record was never written counts as unused: repeating it is decided anew and leaves a record. So a screen keeps a request
   id only for one open form and its retries.
 - After the flag write the Decision Record is tried twice under one derived record id, within the 30 seconds of the flag write. Then it is
   `MONITORING_DECISION_NOT_RECORDED`, whatever the fault, with the error event 50389 (table, record id, request id, value, fault).
+- A flag write that is not answered is `MONITORING_UNAVAILABLE`, with the error event 50388 and the same properties.
 
 ### The number of baselined conditions
 
@@ -166,7 +171,8 @@ flagged record that has lost its filing can be cleared after it is filed again.
 - `monitoring.flag.*` is not shown in the Decided tab.
 - A record whose pass needs more than 90 seconds in one go does not complete by itself: the pass has no cursor, and a repeat starts at the first policy and skips only what is written. Measure one record on DEV before the live step.
 - A record that gets no owner for a Decision Record is refused before the flag.
-- A flag write whose answer is lost is `MONITORING_UNAVAILABLE`. The repeat finds the value and writes the record with the sentence that the flag had it already.
+- **The repeat records the value, not the change.** After `MONITORING_DECISION_NOT_RECORDED`, and after a flag write that landed without an answer (`MONITORING_UNAVAILABLE`), the same request finds the flag with the value and writes a Decision Record that the flag had it already. The change itself has no Decision Record; the error event 50389 or 50388 has its request id.
+- A communication that is connected to a record only through its thread counts as filed under nothing here.
 - No build with these lines runs in an environment before the two columns exist there; the way back takes the build first. Deleting a budget or a revision removes the link of its records only.
 - The two lookups and the `BDRV` row are on DEV since 2027-01-01. The owner decides whether they stay; nothing here relies on them.
 
@@ -187,7 +193,7 @@ Each rule was broken once, the named test failed, and the file was restored.
 | A try waits for a Dataverse that does not answer | `ACreateThatNeverAnswers_IsGivenUp_AndBothTriesEndWithinTheWriteLimit` |
 | Only the writer's refusal counts as a failed try | the same test |
 | A record that was not written is answered as done | `AnyFaultAfterTheFlagWrite_IsNotRecorded_AndNeverUnavailable`, `ARequestWhoseDecisionWasNeverWritten_IsDecidedAnew_AfterAnotherOne` |
-| The error line has no code of its own | `ADecisionThatCannotBeWritten_Is503_AndTheSameRequestWritesIt` |
+| The error line has no code of its own | `ADecisionThatCannotBeWritten_Is503_AndARepeatRecordsTheValueThatTheFlagHas` |
 | A failed flag write is not logged when the caller has gone | `AFlagWriteThatIsNotAnswered_IsUnavailable_AndLoggedOnce_AlsoWhenTheCallerHasGone` |
 | A flag that has the value writes no record | `AFlagThatHasTheValue_IsNotWritten_AndEachRequestIdHasItsOwnDecision` |
 | `flagChanged` is always true; `baselineRan` is true without a pass | `DontMonitor_AFlagThatHadTheValue_IsNotSaidToBeThisPersonsChange` |
@@ -214,6 +220,14 @@ Each rule was broken once, the named test failed, and the file was restored.
 | A revision's own matter may differ from its budget's | the same test, `sprk_budgetrevision` |
 | The stamps of a revision are computed for its budget | `DontMonitor_ABudgetWithAMatterAndAProject_IsFiledUnderBoth_WithoutOneCore` |
 | No stamp source for the budget | the two 046 theories of `CoreAncestorStampReconciliationJobTests`, `OntologyStampedChildRestampTests` |
+| The second attempt starts without the counts of the first one's pass | `AConflictWithTheOwnWriteThatHadLanded_IsNotSaidToBeAnybodysChange` (clear), `AFlagThatSomebodyElseClearedBeforeAWriteThatConflicts_KeepsTheNumbersOfTheLastPass` |
+| The counts of the first pass stay when a second one ran | the same, `inTheSecondPass` |
+| The second attempt does not know that the flag write conflicted | the two tests above and `ARecordOfTheSameRequestId_FoundAfterAConflict_IsNotSaidToBeUnchanged` |
+| The answer says `changed: false` after a conflict | the same three |
+| The error line of an unanswered flag write has no event id; it has no request id | `AFlagWriteThatIsNotAnswered_IsUnavailable_AndLoggedOnce_AlsoWhenTheCallerHasGone` |
+| A record filed under nothing gets the neutral text | `ARecordFiledUnderNothing_Is409_BeforeTheFlagAndThePass` |
+| Every refusal says to file the record first | `ARecordWithoutAnOwnerForItsDecision_Is409_BeforeTheFlagAndThePass` |
+| A budget that names nothing does not count as filed under nothing; a revision with a matter of its own does | `DontMonitor_ABudgetOrRevisionWithoutACoreOfItsOwn_IsRefused` |
 | No lineage row for the two lookups | `TheDecisionRecordRow_HoldsTheSubjectLookups_AndTheTypedCores_ButNoServiceRequest` |
 
 ### Guard lists
@@ -238,6 +252,7 @@ Entries for the new surface, each with its reason; no rule was widened and no ba
 - After the first review: Monitoring, Signals, Decision Records, firm findings and invoice review: 8723 passed, 7 skipped (live), 0 failed.
   The client of the invoice review: 788 passed. ArchTests, 31 affected classes: 629 passed, 1 failed (the number of the new error event was
   taken); with another number, that class and four others: 83 passed.
+- After the second review: `DontMonitor` and `DecisionRecordWriter`: 945 passed, 0 failed. No ArchTests were run.
 
 ### Open
 

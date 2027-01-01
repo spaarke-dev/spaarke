@@ -138,7 +138,7 @@ public sealed partial class DecisionRecordWriterTests
     {
         var h = DmHarness();
 
-        await WriteAsync(h, DontMonitor(value: value) with { HadTheValue = true });
+        await WriteAsync(h, DontMonitor(value: value) with { FlagChanged = false });
 
         var facts = DmFacts(h.Row);
         facts.GetProperty("note").GetString().Should().Be("the flag already had this value when this request ran");
@@ -219,6 +219,7 @@ public sealed partial class DecisionRecordWriterTests
         var refused = await RefusedAsync(() => h.Writer.PreflightDontMonitorDecisionAsync(DontMonitor(table)));
 
         refused.Reason.Should().Be(DecisionRecordRefusalReason.SubjectUnfileable);
+        refused.IsFiledUnderNothing.Should().Be(shape == "the budget has nothing", "only then does filing the record help");
         h.Created.Should().BeEmpty();
     }
 
@@ -322,7 +323,7 @@ public sealed partial class DecisionRecordWriterTests
         var written = await WriteAsync(h, DontMonitor(value: false) with { Pass = new DontMonitorPassCounts(1, 0, 5, 0) });
 
         (await h.Writer.FindDontMonitorDecisionAsync(DontMonitor(value: false))).Should().Be(written.RecordId);
-        var concurrent = await WriteAsync(h, DontMonitor(value: false) with { HadTheValue = true });
+        var concurrent = await WriteAsync(h, DontMonitor(value: false) with { FlagChanged = false });
 
         concurrent.AlreadyRecorded.Should().BeTrue();
         concurrent.RecordId.Should().Be(written.RecordId);

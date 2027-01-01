@@ -127,7 +127,7 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
         await world.ApplyAsync(true);
         world.SetFlag(false);
 
-        (await world.ApplyAsync(true)).Should().Match<DontMonitorResult>(r => r.Status == DontMonitorStatus.Ok && !r.Response!.Changed);
+        (await world.ApplyAsync(true)).Should().Match<DontMonitorResult>(r => r.Status == DontMonitorStatus.Ok && r.Response!.Changed == false);
 
         world.Flag.Should().BeFalse();
         world.Writer.Created.Should().ContainSingle();
@@ -429,6 +429,77 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
         facts.TryGetProperty("baselineRan", out _).Should().BeFalse();
     }
 
+    private static void NobodyCanTell(DontMonitorWorld world, string outcome)
+    {
+        var facts = Facts(world.Writer.Created.Should().ContainSingle().Which);
+        facts.GetProperty("flagChanged").GetString().Should().Be("unknown");
+        facts.GetProperty("note").GetString().Should().Contain("not known");
+        facts.GetRawText().Should().NotContain("already").And.NotContain("baselineRan");
+        world.Writer.Row.GetAttributeValue<string>("sprk_steps").Should().Contain("Unknown").And.NotContain("Unchanged");
+        world.Writer.Row.GetAttributeValue<string>("sprk_name").Should().Contain(outcome);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AConflictWithTheOwnWriteThatHadLanded_IsNotSaidToBeAnybodysChange(bool value)
+    {
+        var world = new DontMonitorWorld(flagged: !value) { Pass = Answers(Completed(baselined: 2)) };
+        world.BeforeFlagWrite = () => world.SetFlag(value);
+
+        var (status, _, body) = await PostAsync(world, Body(value));
+
+        status.Should().Be(HttpStatusCode.OK);
+        body.GetProperty("changed").ValueKind.Should().Be(JsonValueKind.Null);
+        NobodyCanTell(world, value ? "Monitoring is off, by whom is not known" : "Monitoring is on, by whom is not known");
+        world.Steps.Count(s => s == "pass").Should().Be(value ? 0 : 1);
+        if (!value) Facts(world.Writer.Row).GetProperty("standAsBaselinedWhenCleared").GetInt32().Should().Be(2, "the pass of the first attempt ran");
+
+        (await PostAsync(world, Body(value))).Body.GetProperty("changed").GetBoolean().Should().BeFalse("the repeat finds the record and writes nothing");
+    }
+
+    [Theory]
+    [InlineData(false)] // after the first pass, before its write
+    [InlineData(true)] // during the second pass
+    public async Task AFlagThatSomebodyElseClearedBeforeAWriteThatConflicts_KeepsTheNumbersOfTheLastPass(bool inTheSecondPass)
+    {
+        var world = new DontMonitorWorld(flagged: true);
+        var passes = 0;
+        world.Pass = _ =>
+        {
+            if (++passes == 2) world.SetFlag(false);
+            return Task.FromResult(Completed(baselined: passes * 2));
+        };
+        world.Rights = _ =>
+        {
+            if (passes == 1) world.SetFlag(inTheSecondPass);
+            return AccessRights.Read | AccessRights.Write;
+        };
+
+        (await world.ApplyAsync(false)).Should().Match<DontMonitorResult>(r => r.Status == DontMonitorStatus.Ok && r.Response!.Changed == null);
+
+        world.FlagWrites.Should().BeEmpty();
+        passes.Should().Be(inTheSecondPass ? 2 : 1);
+        NobodyCanTell(world, "Monitoring is on, by whom is not known");
+        Facts(world.Writer.Row).GetProperty("standAsBaselinedWhenCleared").GetInt32().Should().Be(passes * 2);
+    }
+
+    [Fact]
+    public async Task ARecordOfTheSameRequestId_FoundAfterAConflict_IsNotSaidToBeUnchanged()
+    {
+        var world = new DontMonitorWorld(flagged: false);
+        world.BeforeFlagWrite = () =>
+        {
+            world.BeforeFlagWrite = null;
+            world.ApplyAsync(true).GetAwaiter().GetResult().Response!.Changed.Should().BeTrue();
+        };
+
+        (await world.ApplyAsync(true)).Should().Match<DontMonitorResult>(r => r.Status == DontMonitorStatus.Ok && r.Response!.Changed == null);
+
+        world.FlagWrites.Should().ContainSingle();
+        world.Writer.Created.Should().ContainSingle();
+    }
+
     // ── The Decision Record ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -438,9 +509,10 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
     {
         var world = new DontMonitorWorld(flagged: !value, RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUnresolved, "no unit"));
 
-        var (status, code, _) = await PostAsync(world, Body(value));
+        var (status, code, body) = await PostAsync(world, Body(value));
 
         (status, code).Should().Be((HttpStatusCode.Conflict, "MONITORING_DECISION_REFUSED"));
+        body.GetProperty("detail").GetString().Should().Be("No Decision Record can be filed about this record, so nothing was changed.");
         world.Steps.Should().NotContain("pass");
         NothingIsWritten(world, flag: !value);
     }
@@ -588,19 +660,22 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
 
         (await world.ApplyAsync(true, ct: caller.Token)).Status.Should().Be(DontMonitorStatus.Unavailable);
 
-        world.ServiceLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Which.Message.Should()
-            .ContainAll("True", "sprk_matter", DontMonitorWorld.Record.ToString(), "TimeoutException").And.NotContain("Jane");
+        var error = world.ServiceLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Which;
+        error.EventId.Should().Be(DecisionRecordEvents.DontMonitorNotAnswered);
+        error.Message.Should().ContainAll("True", "sprk_matter", DontMonitorWorld.Record.ToString(), RequestId.ToString(), "TimeoutException")
+            .And.NotContainAny(Reason, DontMonitorWorld.Caller.ToString(), "Jane");
         NothingIsWritten(world, flag: false);
     }
 
     [Fact]
-    public async Task ADecisionThatCannotBeWritten_Is503_AndTheSameRequestWritesIt()
+    public async Task ADecisionThatCannotBeWritten_Is503_AndARepeatRecordsTheValueThatTheFlagHas()
     {
         var world = new DontMonitorWorld(flagged: false) { DecisionFault = new TimeoutException("Jane Example") };
 
-        var (status, code, _) = await PostAsync(world, Body(true));
+        var (status, code, body) = await PostAsync(world, Body(true));
 
         (status, code).Should().Be((HttpStatusCode.ServiceUnavailable, "MONITORING_DECISION_NOT_RECORDED"));
+        body.GetProperty("detail").GetString().Should().Contain("not of this change");
         world.Flag.Should().BeTrue();
         world.Writer.Created.Should().BeEmpty();
         world.ServiceLog.Entries.Should().ContainSingle(e => e.EventId == DecisionRecordEvents.DontMonitorNotRecorded).Which.Message.Should()
@@ -609,7 +684,7 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
 
         world.DecisionFault = null;
         (await world.ApplyAsync(true)).Status.Should().Be(DontMonitorStatus.Ok);
-        world.Writer.Created.Should().ContainSingle();
+        Facts(world.Writer.Created.Should().ContainSingle().Which).GetProperty("flagChanged").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

@@ -2173,9 +2173,9 @@ by itself.
 **What the membership allows (task 046).** The owner of the environment sets who is a member. A member may set and clear Don't Monitor with
 `POST /api/monitoring/records/{table}/{id}/dont-monitor`, on records that they may write themselves; the team gives no right on a record. Every
 call gives a reason of 10 to 500 characters and writes one Decision Record about the record, with the person and the reason. Everyone who may
-read that Decision Record can read the reason, and for an invoice everyone who may open its review, so it must not state what those people
-may not know. For a budget or a budget revision, they are the same people as for a Decision Record about its matter or project. A screen that
-offers this must show who can read the reason next to the field, before typing.
+read that Decision Record can read the reason, and for an invoice everyone who may open its review. Write nothing in it that is not meant for
+them. For a budget or a budget revision, they are the same people as for a Decision Record about its matter or project. A screen that offers
+this must show who can read the reason next to the field, before typing.
 
 A record must be filed first, for example under its matter: a communication that is filed under nothing is refused, and so is a To Do, an event
 or a service request that is filed under nothing and owned by a person. A flagged record that has lost its filing can be cleared after it is

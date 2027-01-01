@@ -477,8 +477,9 @@ public sealed record DontMonitorDecisionRecordRequest(
     /// <summary>What the pass before a clear counted; null when no pass ran.</summary>
     public DontMonitorPassCounts? Pass { get; init; }
 
-    /// <summary>True when the flag had the value before this request: the record then says so, and not that this person changed it.</summary>
-    public bool HadTheValue { get; init; }
+    /// <summary>True when this request changed the flag, false when the flag had the value before, null when nobody can tell who set it. The record
+    /// says which of the three it is.</summary>
+    public bool? FlagChanged { get; init; } = true;
 }
 
 /// <summary>The counts of a baseline pass in the facts of a clear. <paramref name="StandsBaselined"/> is what stands as baselined when the flag was
@@ -911,6 +912,10 @@ public static class DecisionRecordEvents
     /// <summary>Error (spaarke-data-onboarding-r1 task 046): Don't Monitor was changed and its Decision Record was not written. Table, record id,
     /// request id, value and the refusal reason only, never the person or their reason.</summary>
     public static readonly EventId DontMonitorNotRecorded = new(50389, nameof(DontMonitorNotRecorded));
+
+    /// <summary>Error (spaarke-data-onboarding-r1 task 046): a write of Don't Monitor was not answered, so whether the flag changed is not known. Table,
+    /// record id, request id, value and the type of the fault only, never the person or their reason.</summary>
+    public static readonly EventId DontMonitorNotAnswered = new(50388, nameof(DontMonitorNotAnswered));
 }
 
 /// <summary>Thrown when the writer refuses a review. NOTHING was written. The commit route reports it and writes no record.</summary>
@@ -926,6 +931,9 @@ public sealed class DecisionRecordRefusedException : Exception
     /// <c>AlreadyRecordedOrRefuse</c>). Typed so a caller never reads <see cref="Exception.Message"/> to tell it from the other
     /// <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> refusals.</summary>
     public bool IsOtherContent { get; }
+
+    /// <summary>True only for a Don't Monitor decision about a record that is filed under nothing: once the record is filed, it is taken.</summary>
+    public bool IsFiledUnderNothing { get; init; }
 
     public DecisionRecordRefusedException(
         string reason, string message, string? ownerRefusalCode = null, Exception? innerException = null, bool isOtherContent = false)
@@ -3196,6 +3204,10 @@ public sealed class DecisionRecordWriter
     internal const string DontMonitorHadTheValue =
         "the flag already had this value when this request ran";
 
+    /// <summary>What a record says when nobody can tell who set the flag.</summary>
+    internal const string DontMonitorChangeNotKnown =
+        "the flag has this value; whether this request or somebody else set it is not known";
+
     private static readonly object[] DontMonitorLookupCodes =
         [.. DecisionActionCatalog.MonitoringActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
 
@@ -3241,7 +3253,15 @@ public sealed class DecisionRecordWriter
         {
             var plan = ValidateDontMonitor(request);
             _ = Content(DontMonitorReview(request, plan, core: null), plan);
-            await RequireFiledAsync(request.Subject, ct).ConfigureAwait(false);
+            try
+            {
+                await RequireFiledAsync(request.Subject, ct).ConfigureAwait(false);
+            }
+            catch (DecisionRecordRefusedException ex) when (ex.Reason == DecisionRecordRefusalReason.SubjectUnfileable)
+            {
+                throw new DecisionRecordRefusedException(ex.Reason, ex.Message, innerException: ex) { IsFiledUnderNothing = true };
+            }
+
             var (core, derived) = await DontMonitorCoreAsync(request.Subject, ct).ConfigureAwait(false);
             var (_, owner) = await FiledAndOwnedAsync(DontMonitorReview(request, plan, core), handed: null, ct, derived).ConfigureAwait(false);
             return new DontMonitorFiling(core, owner);
@@ -3342,8 +3362,11 @@ public sealed class DecisionRecordWriter
             return await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
         }
 
-        static DecisionRecordRefusedException Unfileable(string why) =>
-            new(DecisionRecordRefusalReason.SubjectUnfileable, $"The decision's subject cannot be filed: {why}; nothing was written.");
+        static DecisionRecordRefusedException Unfileable(string why, bool underNothing = false) =>
+            new(DecisionRecordRefusalReason.SubjectUnfileable, $"The decision's subject cannot be filed: {why}; nothing was written.")
+            {
+                IsFiledUnderNothing = underNothing,
+            };
 
         var (budget, ownMatter) = subject.Entity == BudgetTable
             ? (subject, null)
@@ -3354,7 +3377,7 @@ public sealed class DecisionRecordWriter
         var (core, derived) = await ResolveBillingCoreAsync(budget, ct).ConfigureAwait(false);
         if (derived is not { Stamps.Count: > 0 })
         {
-            throw Unfileable("the budget names no matter and no project");
+            throw Unfileable("the budget names no matter and no project", underNothing: ownMatter is null);
         }
 
         if (ownMatter is { } own && !derived.Stamps.Any(s => s.EntityType == "sprk_matter" && s.RecordId == own))
@@ -3405,11 +3428,11 @@ public sealed class DecisionRecordWriter
             ["recordId"] = r.Subject.Id,
             ["dontMonitor"] = r.DontMonitor,
             ["person"] = r.ConfirmedByUserId,
-            ["flagChanged"] = !r.HadTheValue,
+            ["flagChanged"] = r.FlagChanged is { } changed ? changed : "unknown",
         };
-        if (r.HadTheValue)
+        if (r.FlagChanged != true)
         {
-            facts["note"] = DontMonitorHadTheValue;
+            facts["note"] = r.FlagChanged == false ? DontMonitorHadTheValue : DontMonitorChangeNotKnown;
         }
 
         if (r.Pass is { } pass)
@@ -3458,11 +3481,13 @@ public sealed class DecisionRecordWriter
         if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: the decision is always a person's.");
         if (string.IsNullOrWhiteSpace(r.Reason) || r.Reason.Length > ReasonMaxLength) throw Invalid("Reason is required and must fit sprk_reason.");
 
-        var (outcome, name) = (r.HadTheValue, r.DontMonitor) switch
+        var (outcome, name) = (r.FlagChanged, r.DontMonitor) switch
         {
-            (true, true) => ("Unchanged", "Monitoring was already off"),
-            (true, false) => ("Unchanged", "Monitoring was already on"),
-            (false, true) => ("Set", "Monitoring turned off"),
+            (null, true) => ("Unknown", "Monitoring is off, by whom is not known"),
+            (null, false) => ("Unknown", "Monitoring is on, by whom is not known"),
+            (false, true) => ("Unchanged", "Monitoring was already off"),
+            (false, false) => ("Unchanged", "Monitoring was already on"),
+            (true, true) => ("Set", "Monitoring turned off"),
             _ => ("Cleared", "Monitoring turned on"),
         };
         var step = new DecisionRecordStep(definition.Code, Taken: true, new Dictionary<string, object?> { ["dontMonitor"] = r.DontMonitor }, outcome);

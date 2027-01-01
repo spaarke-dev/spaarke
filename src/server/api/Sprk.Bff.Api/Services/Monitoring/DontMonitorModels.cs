@@ -23,11 +23,11 @@ public sealed record DontMonitorConfirmation(int WillRaise, int Refused, IReadOn
 
 /// <summary>The 200 of the Don't Monitor route.</summary>
 /// <param name="DontMonitor">The value the request decided.</param>
-/// <param name="Changed">Whether this call changed the flag.</param>
+/// <param name="Changed">Whether this call changed the flag; null when that cannot be told.</param>
 /// <param name="DecisionRecordId">The Decision Record that holds the decision.</param>
 /// <param name="Baselined">For a clear: how many Signals stand as baselined when the flag was cleared; earlier ones count too.</param>
 /// <param name="PastDue">For a clear: how many of them are items past their due date, for a person to check.</param>
-public sealed record DontMonitorResponse(bool DontMonitor, bool Changed, Guid DecisionRecordId, int? Baselined = null, int? PastDue = null);
+public sealed record DontMonitorResponse(bool DontMonitor, bool? Changed, Guid DecisionRecordId, int? Baselined = null, int? PastDue = null);
 
 /// <summary>How a Don't Monitor request ended.</summary>
 public enum DontMonitorStatus
@@ -40,6 +40,9 @@ public enum DontMonitorStatus
     AdminRequired,
     RequestIdUsed,
     DecisionRefused,
+
+    /// <summary>No Decision Record can be filed about the record, because the record is filed under nothing.</summary>
+    RecordUnfiled,
     BaselineBusy,
     BaselineFailed,
     ConfirmationRequired,

@@ -17,6 +17,9 @@ namespace Sprk.Bff.Api.Services.Monitoring;
 /// <para><b>Order.</b> The Decision Record of the request id first: a repeat writes nothing, whatever the flag is now. Then everything that can
 /// refuse the Decision Record. When the flag has the value already, only a Decision Record is written. Otherwise the request id is looked for once
 /// more, the flag is written, and the Decision Record last.</para>
+/// <para><b>A second attempt</b> follows a row version that changed (<see cref="Progress"/>). It goes on with what this request did before: the counts
+/// of its last pass stay in the Decision Record, and nobody can tell who set a flag that has the value after this request tried to write it;
+/// the record and the answer say that.</para>
 /// <para><b>A clear</b> baselines the record first, while the flag is on (<see cref="SignalBaseline.BaselineRecordAsync"/>); only Completed goes
 /// on. What the pass could not take as the starting point is confirmed by the person, and compared here with this call's own pass. Then the
 /// person's rights are asked again.</para>
@@ -67,17 +70,19 @@ public sealed class DontMonitorService
 
         async Task<DontMonitorResult> DecideAsync()
         {
+            var progress = new Progress();
             using var limit = new CancellationTokenSource(PassLimit, _clock);
             try
             {
                 // A record that changed between the read and the write is read and decided again, once.
-                return await AttemptAsync(request, confirm, callerToken, limit.Token, ct).ConfigureAwait(false)
-                    ?? await AttemptAsync(request, confirm, callerToken, limit.Token, ct).ConfigureAwait(false)
+                return await AttemptAsync(request, confirm, callerToken, progress, limit.Token, ct).ConfigureAwait(false)
+                    ?? await AttemptAsync(request, confirm, callerToken, progress, limit.Token, ct).ConfigureAwait(false)
                     ?? new DontMonitorResult(DontMonitorStatus.RecordChanged);
             }
             catch (DecisionRecordRefusedException ex)
             {
                 return new DontMonitorResult(ex.IsOtherContent ? DontMonitorStatus.RequestIdUsed
+                    : ex.IsFiledUnderNothing ? DontMonitorStatus.RecordUnfiled
                     : IsForGood(ex.Reason) ? DontMonitorStatus.DecisionRefused
                     : DontMonitorStatus.Unavailable);
             }
@@ -89,19 +94,34 @@ public sealed class DontMonitorService
         }
     }
 
-    /// <summary>One whole decision; null when the record changed meanwhile and nothing was written.</summary>
-    private async Task<DontMonitorResult?> AttemptAsync(
-        DontMonitorDecisionRecordRequest request, DontMonitorConfirmation? confirm, string? callerToken, CancellationToken passLimit, CancellationToken ct)
+    /// <summary>What a request has done so far; its second attempt starts from it.</summary>
+    private sealed class Progress
     {
+        /// <summary>The counts of its last completed pass.</summary>
+        public DontMonitorPassCounts? Pass { get; set; }
+
+        /// <summary>A flag write met another row version. That version can be somebody else's or the one of this request's own write.</summary>
+        public bool FlagWriteConflicted { get; set; }
+
+        /// <summary>What a flag that has the value is for this request: not its change (false), or not known (null).</summary>
+        public bool? ChangedWhenFound => FlagWriteConflicted ? null : false;
+    }
+
+    /// <summary>One whole decision; null when the flag write met another row version.</summary>
+    private async Task<DontMonitorResult?> AttemptAsync(
+        DontMonitorDecisionRecordRequest request, DontMonitorConfirmation? confirm, string? callerToken, Progress progress,
+        CancellationToken passLimit, CancellationToken ct)
+    {
+        request = request with { Pass = progress.Pass };
         if (await _decisions.FindDontMonitorDecisionAsync(request, ct).ConfigureAwait(false) is { } recorded)
-            return Done(request, changed: false, recorded);
+            return Done(request, progress.ChangedWhenFound, recorded);
 
         if (await ReadAsync(request.Subject, ct).ConfigureAwait(false) is not { } record)
             return new DontMonitorResult(DontMonitorStatus.RecordNotFound);
 
         var filing = await _decisions.PreflightDontMonitorDecisionAsync(request, ct).ConfigureAwait(false);
         if (record.Flag == request.DontMonitor)
-            return await RecordUnchangedAsync(request, filing, ct).ConfigureAwait(false);
+            return await RecordFoundAsync(request, filing, progress, ct).ConfigureAwait(false);
 
         SignalBaselineResult? pass = null;
         if (!request.DontMonitor)
@@ -118,7 +138,8 @@ public sealed class DontMonitorService
             if (shown.IsNeeded && confirm?.Says(shown) != true)
                 return new DontMonitorResult(DontMonitorStatus.ConfirmationRequired, Confirm: shown, PastDue: pass.PastDue.Count);
 
-            request = request with { Pass = new DontMonitorPassCounts(pass.WillRaise, pass.Refused, pass.StandsBaselined, pass.PassedOver.Count) };
+            progress.Pass = new DontMonitorPassCounts(pass.WillRaise, pass.Refused, pass.StandsBaselined, pass.PassedOver.Count);
+            request = request with { Pass = progress.Pass };
             if (await ReadAsync(request.Subject, ct).ConfigureAwait(false) is not { } after)
                 return new DontMonitorResult(DontMonitorStatus.RecordNotFound);
 
@@ -128,11 +149,11 @@ public sealed class DontMonitorService
             if (again.Status != DontMonitorStatus.Ok || again.SystemUserId != request.ConfirmedByUserId)
                 return new DontMonitorResult(again.Status == DontMonitorStatus.Ok ? DontMonitorStatus.Unavailable : again.Status);
             if (!record.Flag)
-                return await RecordUnchangedAsync(request, filing, ct).ConfigureAwait(false);
+                return await RecordFoundAsync(request, filing, progress, ct).ConfigureAwait(false);
         }
 
         if (await _decisions.FindDontMonitorDecisionAsync(request, ct).ConfigureAwait(false) is { } meanwhile)
-            return Done(request, changed: false, meanwhile);
+            return Done(request, progress.ChangedWhenFound, meanwhile);
 
         ct.ThrowIfCancellationRequested();
         using var limit = new CancellationTokenSource(WriteLimit, _clock);
@@ -144,13 +165,14 @@ public sealed class DontMonitorService
         }
         catch (DBConcurrencyException)
         {
+            progress.FlagWriteConflicted = true;
             return null;
         }
         catch (Exception ex)
         {
-            _logger.LogError(
-                "The write of Don't Monitor={DontMonitor} on {Table} {RecordId} was not answered ({Fault})",
-                request.DontMonitor, request.Subject.Entity, request.Subject.Id, ex.GetType().Name);
+            _logger.LogError(DecisionRecordEvents.DontMonitorNotAnswered,
+                "The write of Don't Monitor={DontMonitor} on {Table} {RecordId} by request {RequestId} was not answered ({Fault})",
+                request.DontMonitor, request.Subject.Entity, request.Subject.Id, request.RequestId, ex.GetType().Name);
             return new DontMonitorResult(DontMonitorStatus.Unavailable);
         }
 
@@ -159,11 +181,13 @@ public sealed class DontMonitorService
             : new DontMonitorResult(DontMonitorStatus.DecisionNotRecorded);
     }
 
-    /// <summary>The flag has the value already: only the Decision Record is written, and it says so.</summary>
-    private async Task<DontMonitorResult> RecordUnchangedAsync(DontMonitorDecisionRecordRequest request, DontMonitorFiling filing, CancellationToken ct)
+    /// <summary>The flag was found with the value: only the Decision Record is written, and it says so.</summary>
+    private async Task<DontMonitorResult> RecordFoundAsync(
+        DontMonitorDecisionRecordRequest request, DontMonitorFiling filing, Progress progress, CancellationToken ct)
     {
-        var written = await _decisions.WriteDontMonitorDecisionAsync(request with { HadTheValue = true }, filing, ct).ConfigureAwait(false);
-        return Done(request, changed: false, written.RecordId);
+        var changed = progress.ChangedWhenFound;
+        var written = await _decisions.WriteDontMonitorDecisionAsync(request with { FlagChanged = changed }, filing, ct).ConfigureAwait(false);
+        return Done(request, changed, written.RecordId);
     }
 
     /// <summary>
@@ -231,6 +255,6 @@ public sealed class DontMonitorService
         or DecisionRecordRefusalReason.CoreUnsupported or DecisionRecordRefusalReason.ReviewInvalid
         or DecisionRecordRefusalReason.RecordClassUnderivable;
 
-    private static DontMonitorResult Done(DontMonitorDecisionRecordRequest request, bool changed, Guid recordId, SignalBaselineResult? pass = null) =>
+    private static DontMonitorResult Done(DontMonitorDecisionRecordRequest request, bool? changed, Guid recordId, SignalBaselineResult? pass = null) =>
         new(DontMonitorStatus.Ok, new DontMonitorResponse(request.DontMonitor, changed, recordId, pass?.StandsBaselined, pass?.PastDue.Count));
 }
