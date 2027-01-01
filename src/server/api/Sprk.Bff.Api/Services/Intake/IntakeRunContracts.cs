@@ -991,6 +991,9 @@ public sealed record IntakeRequestSnapshot
     /// <summary>The request is closed, returned or inactive: an email does not reopen it (task 040).</summary>
     public bool IsEnded { get; init; }
 
+    /// <summary>The request's row is inactive.</summary>
+    public bool IsInactive { get; init; }
+
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }
 }

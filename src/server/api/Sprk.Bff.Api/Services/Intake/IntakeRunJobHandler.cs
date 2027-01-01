@@ -951,12 +951,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
             return await CompleteAsync(d, IntakeRunStage.Record, ct, EmailUnconfirmed).ConfigureAwait(false);
         }
 
-        return await _store.EmailNothingToReturnAsync(d.RequestId, d.RunId, ct).ConfigureAwait(false) switch
+        var (outcome, failure) = await _store.EmailNothingToReturnAsync(d.RequestId, d.RunId, ct).ConfigureAwait(false);
+        return outcome switch
         {
             IntakeStatusEmailOutcome.FailedBeforeSend => throw new IntakeStatusEmailNotSentException(d.RunId),
             IntakeStatusEmailOutcome.AlreadySent => await CompleteAsync(d, IntakeRunStage.Record, ct, EmailUnconfirmed).ConfigureAwait(false),
             IntakeStatusEmailOutcome.Sent => await CompleteAsync(d, IntakeRunStage.Record, ct, EmailSent).ConfigureAwait(false),
-            _ => await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false),
+            _ => await CompleteAsync(d, IntakeRunStage.Record, ct, s => EmailFailed(s, failure)).ConfigureAwait(false),
         };
     }
 
@@ -964,6 +965,15 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
     /// <summary>An earlier try's failure is settled by the email that went out.</summary>
     private static void EmailSent(IntakeRunState state) => state.StatusEmailFailures?.Remove(ReturnedEmailFailure);
+
+    /// <summary>The failure of this try, stored with the run's last write; null when nothing was to be sent, and an earlier failure stays.</summary>
+    private static void EmailFailed(IntakeRunState state, string? code)
+    {
+        if (code is not null)
+        {
+            (state.StatusEmailFailures ??= new Dictionary<string, string>(StringComparer.Ordinal))[ReturnedEmailFailure] = code;
+        }
+    }
 
     /// <summary>A failure that says more (the send itself failed) is kept.</summary>
     private static void EmailUnconfirmed(IntakeRunState state)

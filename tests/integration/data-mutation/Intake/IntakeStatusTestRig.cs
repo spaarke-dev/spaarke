@@ -43,9 +43,12 @@ internal sealed class IntakeStatusTestRig
     public AtomicMarkerStore Markers { get; } = new();
     public IntakeStatusNotifier Notifier { get; }
 
+    /// <summary>The approved senders, read at every send.</summary>
+    public CommunicationOptions Communication { get; }
+
     public IntakeStatusTestRig(InMemoryDataverse dataverse, TestOptionsMonitor options)
     {
-        var communicationOptions = new CommunicationOptions
+        var communicationOptions = Communication = new CommunicationOptions
         {
             ApprovedSenders = [new ApprovedSenderConfig { Email = Mailbox, DisplayName = "Legal", IsDefault = true }],
             DefaultMailbox = Mailbox,

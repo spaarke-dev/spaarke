@@ -304,9 +304,9 @@ AppTraces
 The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
 
 **A run held at Record** (`intake.retries_exhausted` with `intake.status_email_unavailable`): its report was placed and the request shows Returned;
-only the requester's email is missing. Re-drive the run to send it. When the request was closed, changed or given a newer run since, the re-drive
-completes the run without an email. A completed run that lists `intake.status_email_unconfirmed` for the stage Returned: the email may not have gone
-out and is not sent again. Look in the mailbox's Sent Items and, when it is not there, write to the requester yourself.
+only the requester's email is missing. Re-drive the run to send it. When the request was closed, deactivated, changed or given a newer run since, the re-drive
+completes the run without an email. A completed run with nothing to return that lists any `intake.status_email_…` code for the stage Returned: the
+email may not have gone out and is not sent again. Look in the mailbox's Sent Items and, when it is not there, write to the requester yourself.
 
 If the administrators get **"Inbound email filed without its intake request"**, the email is filed but its request could not be completed.
 Fix the cause (usually the mailbox's business unit or its container) and send the message again (`POST /api/admin/communications/held/{sequenceNumber}/send-again`, see

@@ -135,17 +135,19 @@ public class IntakeNothingToReturnEmailTests
 
     /// <summary>MUTATION: writing Returned on every try sets it again over the first two; leaving out the current run emails the third.</summary>
     [Theory]
-    [InlineData(IntakeRequestStages.Closed, false)]
-    [InlineData(IntakeRequestStages.InReview, false)]
-    [InlineData(IntakeRequestStages.InReview, true)]
-    [InlineData(IntakeRequestStages.Returned, true)]
-    public async Task ARequestThatMovedOnSince_IsLeftAsItIs_WithoutAnEmail_AndTheRunCompletes(int stage, bool newerRun)
+    [InlineData(IntakeRequestStages.Closed, false, false)]
+    [InlineData(IntakeRequestStages.InReview, false, false)]
+    [InlineData(IntakeRequestStages.InReview, true, false)]
+    [InlineData(IntakeRequestStages.Returned, true, false)]
+    [InlineData(IntakeRequestStages.Returned, false, true)]
+    public async Task ARequestThatMovedOnSince_IsLeftAsItIs_WithoutAnEmail_AndTheRunCompletes(int stage, bool newerRun, bool inactive)
     {
         var (bed, runId) = await ArrangeAsync();
         bed.Status.Markers.Unavailable = true;
         await DeliverAsync(bed, runId, LastDelivery);
         bed.Status.Markers.Unavailable = false;
         ChangeRequest(bed, IntakeRunStore.RequestIntakeStage, new OptionSetValue(stage));
+        ChangeRequest(bed, "statecode", new OptionSetValue(inactive ? 1 : 0));
         if (newerRun)
         {
             var newer = await bed.CreateRunAsync("a-newer-pass");
@@ -238,12 +240,14 @@ public class IntakeNothingToReturnEmailTests
 
     /// <summary>A failure another try cannot repair, or that may have sent: the run completes at once, and a later try keeps what was recorded.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AFailureThatMayNotBeTriedAgain_CompletesTheRun(bool sendFails)
+    [InlineData("send", IntakeStatusNotifier.Codes.SendFailed)]
+    [InlineData("recipient", IntakeStatusNotifier.Codes.NoRecipient)]
+    [InlineData("mailbox", IntakeStatusNotifier.Codes.Unavailable)]
+    [InlineData("unexpected", IntakeRunCodes.StatusEmailUnconfirmed)]
+    public async Task AFailureThatMayNotBeTriedAgain_CompletesTheRun(string cause, string code)
     {
         var (bed, runId) = await ArrangeAsync();
-        if (sendFails)
+        if (cause == "send")
         {
             bed.Status.Channel.Fault = () => new InvalidOperationException("graph is down");
             var faults = 0;
@@ -254,16 +258,42 @@ public class IntakeNothingToReturnEmailTests
             (await DeliverAsync(bed, runId)).Should().Be(JobStatus.Failed);
             bed.Status.Channel.Fault = null;
         }
-        else
+        else if (cause == "recipient")
         {
             ChangeRequest(bed, IntakeStatusNotifier.RequestRequestedBy, null);
+        }
+        else if (cause == "mailbox")
+        {
+            (bed.Status.Communication.ApprovedSenders, bed.Status.Communication.DefaultMailbox) = ([], null);
+        }
+        else
+        {
+            ChangeRequest(bed, IntakeStatusNotifier.RequestCorrelation, 7); // a value of the wrong type: a throw outside the notifier's own handling
         }
 
         (await DeliverAsync(bed, runId, 2)).Should().Be(JobStatus.Completed);
 
         ShouldBeCompleted(bed, runId);
         SentTo(bed).Should().BeEmpty();
-        Failure(bed, runId).Should().Be(sendFails ? IntakeStatusNotifier.Codes.SendFailed : IntakeStatusNotifier.Codes.NoRecipient);
+        Failure(bed, runId).Should().Be(code);
+    }
+
+    /// <summary>MUTATION: completing without the code loses it, because the separate write that records it failed.</summary>
+    [Fact]
+    public async Task AFailedSend_IsStoredWithTheLastWrite_WhenItsOwnRecordFails()
+    {
+        var (bed, runId) = await ArrangeAsync();
+        bed.Status.Channel.Fault = () => new InvalidOperationException("graph is down");
+        var faults = 0;
+        bed.Dataverse.RunWriteHook = (state, fields) =>
+            state.StatusEmailFailures is { Count: > 0 } && !fields.ContainsKey(IntakeRunStore.RunStatus) && faults++ == 0
+                ? new TimeoutException("Test: the failure's own write timed out.")
+                : null;
+
+        (await DeliverAsync(bed, runId)).Should().Be(JobStatus.Completed);
+
+        faults.Should().Be(1);
+        Failure(bed, runId).Should().Be(IntakeStatusNotifier.Codes.SendFailed);
     }
 
     /// <summary>Every other run records the failure and completes, as before. MUTATION: asking the outcome for every run fails this delivery.</summary>
