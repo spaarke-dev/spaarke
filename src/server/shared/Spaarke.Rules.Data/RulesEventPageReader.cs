@@ -90,7 +90,7 @@ internal sealed class RulesEventPageReader
         foreach (var group in asked.Keys.Where(judge.IsCleared).ToList().Chunk(WholeRead.IdsPerQuery))
             await AskAsync(caused, In(RulesEventColumns.SourceAction, group), ct).ConfigureAwait(false);
         await judge.AddAsync(caused.Values, ct).ConfigureAwait(false);
-        foreach (var id in caused.Keys)
+        foreach (var (id, _) in caused)
             asked.TryAdd(id, judge.Find(id)); // as it was judged: an event read before may have changed since
 
         // The source Actions themselves, those that no query above asks for too: a Task is nothing without its Action.
@@ -250,7 +250,7 @@ internal sealed class RulesEventPageReader
         {
             RulesEventColumns.Table => true,
             IpRightParents.RightTable => filing.Column == RulesEventColumns.RegardingRight,
-            IpNumbering.FamilyTable => rights.Count > 0 && rights.All(right => families[right] == named),
+            IpNumbering.FamilyTable => rights.Count > 0 && rights.All(right => families.TryGetValue(right, out var family) && family == named),
             _ => false,
         };
 

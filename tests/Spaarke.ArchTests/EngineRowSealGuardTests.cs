@@ -142,6 +142,7 @@ public sealed class EngineRowSealGuardTests
         [LibraryEventTypes + "PageReader.ReadAsync"] = "a query's filter; RulesEventRow.StandingOf says of every row that its seal is not checked",
         [LibraryEventTypes + "PageReader.Where"] = "a query's filter; RulesEventRow.StandingOf says of every row that its seal is not checked",
         [LibraryEventTypes + "PageReader.KindOf"] = "compares the row's type code with its type's own; two that differ are not checked",
+        [LibraryEventTypes + "PageReader.MayStand"] = "leaves out only: a row with a link to a right in any other column",
         [LibraryEventTypes + "PageReader.SourceOf"] = "leaves out only: a row whose source Action may not be read",
         [LibraryEventTypes + "PageReader.Judge.RightsOf"] = "leaves out only: a row that names a right outside the page",
         [LibraryEventTypes + "PageReader.Judge.EventsAbove"] = "leaves out only: a row with an event above it that may not be read",

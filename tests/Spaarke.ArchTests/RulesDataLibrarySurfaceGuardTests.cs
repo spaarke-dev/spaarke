@@ -339,6 +339,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["RulesEventPageReader.AskAsync(filter)"] = "private; conditions that the reader makes itself",
         ["RulesEventPageReader.IdOf(column)"] = "which column of a row that was read names a record; private",
         ["RulesEventPageReader.In(column)"] = "which column holds one of the ids; private",
+        ["RulesEventPageReader.MayStand(filing)"] = "one entry of the shared filing lists, compared with a row that was read; no read",
         ["RulesEventPageReader.RowsAsync(columns)"] = "private; the two lists of RulesEventColumns",
         ["RulesEventPageReader.RowsAsync(filter)"] = "private; conditions that the reader makes itself",
         ["RulesEventPageReader.Where(column)"] = "which of the two links names a right of the page; private",
