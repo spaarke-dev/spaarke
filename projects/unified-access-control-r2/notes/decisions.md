@@ -4385,3 +4385,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PRs of consolidation-r1, AGREE by reading, details in the private notes: 5180 at 47b393ea0851e81e7b91583d52b95e313e0623fd, 5182 at 1822248bab7fdd61c4a2ddb7dc92b71a279ef5ef, 5183 at d811382bdda0d668dd7125444fa595f9eb467bc5; each merges on green checks.
 - 2027-01-01: PR 5179 (414c follow-up) LANDED as e808e1b42a293034b81b48fde50d10348dfc8196; the tree equals the agreed head 70cb64a2d7 merged into master.
 - 2027-01-01: PR 5173 (onboarding 046): AGREE carried to 00d6ddd16864721cb8cea41de88f73752e27e168 (clean master merge). The one added role line on dev: dry run read and agreed; the owner is asked in the onboarding session.
+- 2027-01-01: PR 5186 (answers show the address of a picture as text) LANDED as 6ca4012de3fb0e40e845efb7293cea58c2f47bb5. Own PR 5187 (a task found in an email is created only after a person confirms it) opened.
