@@ -4294,3 +4294,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: onboarding 046: design agreed by uac-r2 and ontology-r1. Live step on dev later (two lookups on sprk_decisionrecord, one record type row): -WhatIf to uac-r2, then the owner is asked here.
 - 2027-01-01: PR 5148 (messaging, #5147) AGREE at 6258a47e5de5af655a21e8bff61803e48f21dc40: a mailbox that is not enabled for sending sends nothing. By reading, nothing run. Unused playbook email step: shape awaited, owner asked here before its merge.
 - 2027-01-01: messaging: shape for removing the unused playbook email step agreed; merge after the owner answer here.
+- 2027-01-01: PR 5149 (IP, #4969 and #5112) AGREE at 96181a176d74d75b9519812522da394ebf1dba2f, by reading, nothing run. Follow-up by IP: the same rule for a table that is not installed in CascadeAsync itself, before a BFF runs in an environment that lacks a stamped table.
