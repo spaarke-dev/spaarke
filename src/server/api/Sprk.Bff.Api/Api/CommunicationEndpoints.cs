@@ -1329,10 +1329,13 @@ public static class CommunicationEndpoints
         Guid reviewLogId,
         [FromBody] ApplyCreateTaskRequest? request,
         ICommunicationCreateTaskApplyService applyService,
+        CommunicationAttachmentTextService attachmentText,
         HttpContext context,
         CancellationToken ct)
     {
-        var result = await applyService.ApplyAsync(reviewLogId, request, context.User, ct);
+        var result = await applyService.ApplyAsync(
+            reviewLogId, request, context.User,
+            (communicationId, token) => attachmentText.GetAttachmentTextAsync(communicationId, context.User, context, token), ct);
         return TypedResults.Ok(result);
     }
 

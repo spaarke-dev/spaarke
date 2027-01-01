@@ -119,6 +119,24 @@ public class ComposeSummaryPageGeneratorVintageTests
         lines.Should().Contain(l => l.StartsWith("TL;DR: 2 flagged section(s) — 0 Critical, 1 High, 1 Medium, 0 Low."));
     }
 
+    [Theory]
+    [InlineData("High", false)]
+    [InlineData("Critical", false)]
+    [InlineData("Low", true)]
+    public void Recommendation_AtLowOverallRisk_SaysSafeToProceed_OnlyWithoutAHighFinding(string riskLevel, bool safe)
+    {
+        // Text addressed to a reviewer is a High finding that does not raise the overall risk.
+        var blocks = ComposeSummaryPageGenerator.Build(new NdaReviewSummaryPageInput("Low", new[]
+        {
+            new NdaReviewFlaggedSectionInput(SectionRef: "Section 4", RiskLevel: riskLevel, Assessment: "An attorney should look at this text."),
+        }));
+
+        var text = string.Join("\n", blocks.Select(b => string.Concat(b.Runs.Select(r => r.Text))));
+
+        text.Contains("safe to proceed").Should().Be(safe);
+        text.Contains("An attorney should look at the Critical/High finding(s) above before signature.").Should().Be(!safe);
+    }
+
     /// <summary>
     /// The deliberate asymmetry with the revision report, pinned so it is not "fixed" into symmetry:
     /// an empty findings list still produces a page, because a clean NDA is itself a finding. Returning

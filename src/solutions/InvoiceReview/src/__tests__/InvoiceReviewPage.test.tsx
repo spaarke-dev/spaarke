@@ -309,7 +309,7 @@ describe('InvoiceReviewPage: layout and states', () => {
 describe('InvoiceReviewPage: decisions (task 100)', () => {
   it('decides the first line to decide with the suggested Reduce, shows the server totals and moves to the next line', async () => {
     const after = review([line(1), flagged(2, { status: 'Reduced', statusLabel: 'Reduced', approvedAmount: 1012.5 }), line(3, { status: 'Pending' }), flagged(4), line(5, { status: 'Accepted' })], {
-      totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: -112.5, invoiceAdjustments: 0, approved: 4887.5 },
+      totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 112.5, invoiceAdjustments: 0, approved: 4887.5 },
     });
     const api = mockApi([normal(), after]);
     renderPage(api);
@@ -334,6 +334,13 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     expect(screen.getByTestId('total-line-adj')).toHaveTextContent('−112.50');
     expect(await screen.findByTestId(`pane-line-${lineId(4)}`)).toBeInTheDocument();
     expect(screen.getByTestId('notice')).toHaveTextContent('Line 2 reduced to 1,012.50');
+  });
+
+  it('shows an invoice adjustment as a minus in the header and in the line list (#5119)', async () => {
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: null });
+    renderPage(mockApi(review([line(1), adj], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: 250, approved: 4750 } })));
+    expect(await screen.findByTestId('total-invoice-adj')).toHaveTextContent('−250.00');
+    expect(screen.getByTestId(`line-row-${lineId(90)}`)).toHaveTextContent('−250.00');
   });
 
   it('shows the server refusal of a Reduce without a reason and changes nothing', async () => {

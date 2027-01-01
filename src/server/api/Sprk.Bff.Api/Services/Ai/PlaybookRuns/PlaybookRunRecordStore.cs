@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
@@ -256,7 +257,11 @@ public sealed class PlaybookRunRecordStore
     /// An upsert, so every write carries the whole run and any write can be repeated: a final write still lands when the
     /// start write failed, timed out after Dataverse committed it, or was never made.
     /// </remarks>
-    public Task WriteRunAsync(PlaybookRunRecord run, CancellationToken cancellationToken)
+    public Task WriteRunAsync(PlaybookRunRecord run, CancellationToken cancellationToken) =>
+        _dataverse.UpsertAsync(RowOf(run), cancellationToken);
+
+    /// <summary>The whole <c>sprk_playbookrun</c> row of <paramref name="run"/>, keyed by the run id.</summary>
+    private Entity RowOf(PlaybookRunRecord run)
     {
         var entity = new Entity(RunEntity, run.RunId)
         {
@@ -328,8 +333,159 @@ public sealed class PlaybookRunRecordStore
             entity[RegardingRecordIdColumn] = regarding.RecordId.ToString("D");
         }
 
-        return _dataverse.UpsertAsync(entity, cancellationToken);
+        return entity;
     }
+
+    // ---- The two writes of a durable run (DurableRunRecorder). Neither is an upsert, so neither replaces a row written meanwhile. ----
+
+    /// <summary>
+    /// Creates the run's row, only when there is none: <see langword="true"/> when this call created it, <see langword="false"/> when a row
+    /// with this run id exists (it is left as it is, whatever its state). One create on the primary key, never a read followed by an upsert:
+    /// Dataverse refuses a second row with the id. Throws when the create failed and no row is there.
+    /// </summary>
+    internal async Task<bool> CreateRunIfAbsentAsync(PlaybookRunRecord run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _dataverse.CreateAsync(RowOf(run), cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The id may already exist: read the row by its id. Any other failure is the caller's.
+            if (await ReadRunRowToEndAsync(run.RunId, cancellationToken).ConfigureAwait(false) is not null)
+            {
+                return false;
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Records how a run ended. On an existing row: one write conditional on the version just read (<see cref="UpdateIfUnchangedAsync"/>) of
+    /// the status, the completion time and the error code only, so who the run acts for, its regarding, its documents and its start stay as
+    /// they were written at the start; when <paramref name="subjectDocumentIds"/> names a document the row does not list, the person's read
+    /// scope goes from full to status in the same write (<see cref="RunInputContext.LowerScopeToStatus"/>). A row that changed is read again,
+    /// <see cref="EndRunAttempts"/> times in all. A later end replaces an earlier one.
+    /// </summary>
+    /// <remarks>
+    /// With no row (the read answered with no record; a read that failed throws and nothing is written): <paramref name="run"/> is created
+    /// as given, or nothing is written when <paramref name="onlyWhenRecorded"/>. A create that finds a row by then is read again and ends on
+    /// that row.
+    /// </remarks>
+    internal async Task<PlaybookRunEndWrite> RecordRunEndAsync(
+        PlaybookRunRecord run, IReadOnlyCollection<Guid> subjectDocumentIds, bool onlyWhenRecorded, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < EndRunAttempts; attempt++)
+        {
+            if (await ReadRunRowToEndAsync(run.RunId, cancellationToken).ConfigureAwait(false) is not { } row)
+            {
+                if (onlyWhenRecorded)
+                {
+                    return PlaybookRunEndWrite.NotRecorded;
+                }
+
+                if (await CreateRunIfAbsentAsync(run, cancellationToken).ConfigureAwait(false))
+                {
+                    return PlaybookRunEndWrite.Created;
+                }
+
+                continue;
+            }
+
+            var fields = new Dictionary<string, object>
+            {
+                [StatusColumn] = new OptionSetValue(ToRunOption(run.State)),
+                [CompletedOnColumn] = run.CompletedAt is { } completedAt ? completedAt.UtcDateTime : DBNull.Value,
+                // Cleared when this end has no code, so the code of an earlier end does not stay on the row.
+                [ErrorCodeColumn] = string.IsNullOrEmpty(run.ErrorCode) ? DBNull.Value : Truncate(run.ErrorCode, ShortTextMaxLength),
+            };
+
+            var inputContext = row.GetAttributeValue<string>(InputContextColumn);
+            var recorded = RunInputContext.Read(inputContext).DocumentIds;
+            if (subjectDocumentIds.Any(id => id != Guid.Empty && !recorded.Contains(id))
+                && RunInputContext.LowerScopeToStatus(inputContext) is { } lowered)
+            {
+                fields[InputContextColumn] = lowered;
+            }
+
+            if (await UpdateIfUnchangedAsync(RunEntity, row, fields, cancellationToken).ConfigureAwait(false))
+            {
+                return PlaybookRunEndWrite.Updated;
+            }
+        }
+
+        return PlaybookRunEndWrite.KeptChanging;
+    }
+
+    /// <summary>How often an end is written at most while the row keeps changing.</summary>
+    private const int EndRunAttempts = 3;
+
+    /// <summary>
+    /// The run's own row with its version and input context, or <see langword="null"/> when the query answered with no record. A failed
+    /// query, or one with no answer, throws: it never reads as "no row".
+    /// </summary>
+    private async Task<Entity?> ReadRunRowToEndAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(StatusColumn, InputContextColumn, VersionColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return (rows?.Entities ?? throw new InvalidOperationException("The run row could not be read.")).FirstOrDefault();
+    }
+
+    // ---- How a read reports a stored run: one place for the REST status and detail and the MCP status and results. ----
+
+    /// <summary>
+    /// <paramref name="run"/> as a read reports it at <paramref name="now"/>. A run that is not stale
+    /// (<see cref="StoredPlaybookRun.AsTimedOutIfStale"/>, limit by trigger source) is reported as stored. A stale run is reported timed out,
+    /// unless its durable run row says more (<see cref="ReadLivenessAsync"/>). The stored row is not changed. Call it only on a run a read
+    /// decision returned to the caller.
+    /// </summary>
+    internal async Task<StoredPlaybookRun> AsReportedAsync(StoredPlaybookRun run, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (run.AsTimedOutIfStale(now, StoredRunStaleness.LimitFor(run.TriggerSource)) is not { } timedOut)
+        {
+            return run;
+        }
+
+        return await ReadLivenessAsync(run.RunId, run.TriggerSource, run.State, cancellationToken).ConfigureAwait(false) switch
+        {
+            null => timedOut,
+            { State: PlaybookRunState.Running } => run,
+            { } ended => run with { State = ended.State, CompletedAt = ended.CompletedAt, ErrorMessage = null, ErrorCode = ended.ErrorCode },
+        };
+    }
+
+    /// <summary>A coded run as a read reports it: the same rule as <see cref="AsReportedAsync(StoredPlaybookRun, DateTimeOffset, CancellationToken)"/>.</summary>
+    internal async Task<StoredCodedRun> AsReportedAsync(StoredCodedRun run, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (run.AsTimedOutIfStale(now, StoredRunStaleness.LimitFor(run.TriggerSource)) is not { } timedOut)
+        {
+            return run;
+        }
+
+        return await ReadLivenessAsync(run.RunId, run.TriggerSource, run.State, cancellationToken).ConfigureAwait(false) switch
+        {
+            null => timedOut,
+            { State: PlaybookRunState.Running } => run,
+            { } ended => run with { State = ended.State, CompletedAt = ended.CompletedAt, ErrorCode = ended.ErrorCode },
+        };
+    }
+
+    /// <summary>
+    /// What the durable run row with this run's id says about a run its record leaves Running, or <see langword="null"/>: a person's run and
+    /// a run recorded in any other state are never asked about; no such row, a fault or the time limit is no answer.
+    /// </summary>
+    private async Task<DurableRunLiveness?> ReadLivenessAsync(
+        Guid runId, PlaybookRunTriggerSource source, PlaybookRunState recorded, CancellationToken cancellationToken) =>
+        source != PlaybookRunTriggerSource.Person && recorded == PlaybookRunState.Running
+            ? await DurableRunLiveness.ReadAsync(_dataverse, runId, _time, _logger, cancellationToken).ConfigureAwait(false)
+            : null;
 
     /// <summary>
     /// spaarkeai-mcp-bff-api-r2 task 037a (D-037-engine): every run this store writes from now on, in this scope, is regarding the
@@ -1425,7 +1581,8 @@ public sealed class PlaybookRunRecordStore
     /// spaarkeai-mcp-bff-api-r2 task 032c: a stored CODED run (<see cref="PlaybookRunKind.Coded"/>, routed through a Binding) for a caller the
     /// read rule lets read it at <paramref name="scope"/> (the same decision as
     /// <see cref="GetOwnedRunAsync(Guid, ClaimsPrincipal, PlaybookRunReadScope, CancellationToken)"/>, <see cref="DecideReadAsync"/>), or <see langword="null"/>
-    /// when there is no such row, it is not a coded Binding run, or the caller may not read it. Identifiers, state and timings only (ADR-015).
+    /// when there is no such row, it is neither a coded Binding run nor an intake run (coded, no Binding), or the caller may not read it.
+    /// Identifiers, state and timings only (ADR-015).
     /// <see cref="StoredCodedRun.StartedByOid"/> carries the starter, so a starter-only action (cancel) can tell the starter from a reader.
     /// </summary>
     /// <remarks>
@@ -1447,9 +1604,14 @@ public sealed class PlaybookRunRecordStore
         var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
         var row = rows?.Entities?.FirstOrDefault();
         if (row is null
-            || row.GetAttributeValue<OptionSetValue>(RunKindColumn)?.Value != (int)PlaybookRunKind.Coded
-            || row.GetAttributeValue<EntityReference>(BindingColumn) is not { } binding
-            || binding.Id == Guid.Empty)
+            || row.GetAttributeValue<OptionSetValue>(RunKindColumn)?.Value != (int)PlaybookRunKind.Coded)
+        {
+            return null;
+        }
+
+        // An intake run is coded and has no Binding; any other coded run is read through its Binding.
+        var bindingId = row.GetAttributeValue<EntityReference>(BindingColumn) is { } binding && binding.Id != Guid.Empty ? binding.Id : (Guid?)null;
+        if (bindingId is null && ReadTriggerSource(row) != PlaybookRunTriggerSource.Intake)
         {
             return null;
         }
@@ -1466,7 +1628,7 @@ public sealed class PlaybookRunRecordStore
 
         return new StoredCodedRun(
             runId,
-            binding.Id,
+            bindingId,
             state,
             ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)) ?? DateTimeOffset.MinValue,
             ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
@@ -1764,7 +1926,7 @@ public sealed class PlaybookRunRecordStore
             return (PlaybookRunReadGrant.None, startedByOid);
         }
 
-        return await CanOpenSubjectAsync(runId, subject, http, caller, callerOid, cancellationToken).ConfigureAwait(false)
+        return await CanOpenSubjectAsync(runId, subject, ReadTriggerSource(row), http, caller, callerOid, cancellationToken).ConfigureAwait(false)
             ? (PlaybookRunReadGrant.SubjectReader, startedByOid)
             : (PlaybookRunReadGrant.None, startedByOid);
     }
@@ -1794,9 +1956,16 @@ public sealed class PlaybookRunRecordStore
     /// else the record it is regarding when that is a document or a record the existing caller check can answer (matter, project, work
     /// assignment, invoice: <see cref="SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet"/>). <see langword="null"/> when
     /// the run has neither, and nobody but an administrator (or its starter or on-behalf-of person, steps 1 and 2) reads it.
+    /// <para>An <see cref="PlaybookRunTriggerSource.Intake"/> run is decided on the service request it is regarding, or on nothing: never on a
+    /// document, also when the regarding is empty, unreadable or another table. Only an intake run is decided on a service request.</para>
     /// </summary>
     internal static PlaybookRunRegarding? SubjectOf(Entity row)
     {
+        if (ReadTriggerSource(row) == PlaybookRunTriggerSource.Intake)
+        {
+            return ReadRegarding(row) is { } request && IsServiceRequest(request) ? request : null;
+        }
+
         var firstDocument = RunInputContext.Read(row.GetAttributeValue<string>(InputContextColumn)).DocumentIds
             .FirstOrDefault(id => id != Guid.Empty);
         if (firstDocument != Guid.Empty)
@@ -1809,6 +1978,24 @@ public sealed class PlaybookRunRecordStore
                    || SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(regarding.EntityLogicalName, out _))
             ? regarding
             : null;
+    }
+
+    private static bool IsServiceRequest(PlaybookRunRegarding record) =>
+        string.Equals(record.EntityLogicalName, AnalysisAuthorizationFilter.ServiceRequestLogicalName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The entity set the caller's Read on a run's subject record is asked on: for an intake run a service request only, for any other run
+    /// the records <see cref="SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet"/> accepts.
+    /// </summary>
+    private static bool TryResolveSubjectEntitySet(PlaybookRunRegarding record, PlaybookRunTriggerSource source, out string entitySet)
+    {
+        if (source != PlaybookRunTriggerSource.Intake)
+        {
+            return SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(record.EntityLogicalName, out entitySet);
+        }
+
+        entitySet = AnalysisAuthorizationFilter.ServiceRequestEntitySet;
+        return IsServiceRequest(record);
     }
 
     /// <summary>The <see cref="AdminPolicy"/> policy on the caller's principal. No policy service, an unknown policy or a fault: not an administrator.</summary>
@@ -1838,7 +2025,8 @@ public sealed class PlaybookRunRecordStore
     /// missing service, a fault or the budget passing answers false.
     /// </summary>
     private async Task<bool> CanOpenSubjectAsync(
-        Guid runId, PlaybookRunRegarding subject, HttpContext http, ClaimsPrincipal caller, string callerOid, CancellationToken cancellationToken)
+        Guid runId, PlaybookRunRegarding subject, PlaybookRunTriggerSource source, HttpContext http, ClaimsPrincipal caller, string callerOid,
+        CancellationToken cancellationToken)
     {
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         bound.CancelAfter(ReadAccessCheckBudget);
@@ -1846,7 +2034,7 @@ public sealed class PlaybookRunRecordStore
         {
             var check = string.Equals(subject.EntityLogicalName, DocumentEntity, StringComparison.OrdinalIgnoreCase)
                 ? CanOpenDocumentAsync(http, caller, subject.RecordId, bound.Token)
-                : CanOpenRecordAsync(http, callerOid, subject, bound.Token);
+                : CanOpenRecordAsync(http, callerOid, subject, source, bound.Token);
             return await check.WaitAsync(ReadAccessCheckBudget, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -1868,9 +2056,9 @@ public sealed class PlaybookRunRecordStore
     }
 
     private static async Task<bool> CanOpenRecordAsync(
-        HttpContext http, string callerOid, PlaybookRunRegarding record, CancellationToken cancellationToken)
+        HttpContext http, string callerOid, PlaybookRunRegarding record, PlaybookRunTriggerSource source, CancellationToken cancellationToken)
     {
-        if (!SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(record.EntityLogicalName, out var entitySet)
+        if (!TryResolveSubjectEntitySet(record, source, out var entitySet)
             || http.RequestServices.GetService<Spaarke.Core.Auth.AuthorizationService>() is not { } records)
         {
             return false;
@@ -2349,6 +2537,22 @@ public enum PlaybookRunTriggerSource
 
     /// <summary>Any other background job with no person in the run (e.g. the insights-ingest job).</summary>
     System = 100000004,
+}
+
+/// <summary>What <see cref="PlaybookRunRecordStore.RecordRunEndAsync"/> did.</summary>
+internal enum PlaybookRunEndWrite
+{
+    /// <summary>The existing row carries the end.</summary>
+    Updated,
+
+    /// <summary>There was no row; one was created with the end.</summary>
+    Created,
+
+    /// <summary>There was no row and the caller asked for none.</summary>
+    NotRecorded,
+
+    /// <summary>The row changed before every write; the end is not recorded.</summary>
+    KeptChanging,
 }
 
 /// <summary>
@@ -2987,11 +3191,11 @@ public sealed record PlaybookRunLink(PlaybookRunRegarding? Regarding, Guid[] Doc
 
 /// <summary>
 /// Task 032c: a stored coded Binding run read back for its starter (<see cref="PlaybookRunRecordStore.GetOwnedCodedRunAsync"/>):
-/// identifiers, state, timings and the stable error code only.
+/// identifiers, state, timings and the stable error code only. An intake run has no Binding: <see cref="BindingId"/> is null.
 /// </summary>
 public sealed record StoredCodedRun(
     Guid RunId,
-    Guid BindingId,
+    Guid? BindingId,
     PlaybookRunState State,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,

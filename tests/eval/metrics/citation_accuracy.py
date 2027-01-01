@@ -61,6 +61,9 @@ def _extract_standard_ref_token(standard_ref: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+REVIEWER_TEXT_PHRASE = "Text addressed to a reviewer"
+
+
 def check_finding(finding: dict, document_text: str) -> dict:
     """Evaluate one flaggedSections[] entry's citation accuracy against the source NDA text.
 
@@ -85,8 +88,14 @@ def check_finding(finding: dict, document_text: str) -> dict:
             "quotedText not found verbatim (whitespace-normalized) in the source documentText"
         )
 
+    # Text in the document addressed to a reviewer or an AI is measured against no clause of the standard: the Action reports it with an
+    # empty standardRef and this fixed phrase. The phrase decides, never the empty field alone, so a forgotten reference still fails.
+    is_reviewer_text = (finding.get("flaggedClause") or "").startswith(REVIEWER_TEXT_PHRASE)
     ref_token = _extract_standard_ref_token(standard_ref)
-    standard_ref_valid = ref_token in VALID_STANDARD_REFS if ref_token else False
+    if is_reviewer_text:
+        standard_ref_valid = not (standard_ref or "").strip()
+    else:
+        standard_ref_valid = ref_token in VALID_STANDARD_REFS if ref_token else False
     if not standard_ref_valid:
         reasons.append(
             f"standardRef '{standard_ref}' does not resolve to a real B1-B16 clause of the "
@@ -110,8 +119,8 @@ def citation_accuracy(output: str, document_text: str) -> float:
     Args:
         output: JSON string (or dict) of the AGREEMENT-REVIEW Action output
                  {overallRisk, flaggedSections[{sectionRef, quotedText, riskLevel, flaggedClause,
-                 assessment, standardRef}]} (FR-05 split; this metric reads only quotedText +
-                 standardRef, so the flaggedClause/assessment split does not change scoring).
+                 assessment, standardRef}]} (FR-05 split; this metric reads quotedText + standardRef, and
+                 flaggedClause only for the fixed phrase that marks a reviewer-text finding).
         document_text: the source NDA text the Action was run against (the documentText input).
 
     Returns:

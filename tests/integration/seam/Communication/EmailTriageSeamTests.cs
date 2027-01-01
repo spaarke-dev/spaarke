@@ -51,7 +51,6 @@ public sealed class EmailTriageSeamTests
             entityService,
             config,
             producer.Object,
-            new Mock<IActionSeam>(MockBehavior.Loose).Object,
             routingGate ?? TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             (fieldMapping ?? new Mock<IFieldMappingDataverseService>(MockBehavior.Loose)).Object,

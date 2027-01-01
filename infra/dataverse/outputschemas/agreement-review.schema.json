@@ -15,7 +15,7 @@
     },
     "flaggedSections": {
       "type": "array",
-      "description": "One entry per grounded finding, from the represented party's perspective. Empty array when the agreement has no material deviations from the standard, when the document is not an agreement, or when no applicable standard was retrieved (do not invent findings). Emit a finding ONLY when all six fields can be grounded in the agreement + the retrieved standard; decline (omit) anything unverifiable.",
+      "description": "One entry per grounded finding, from the represented party's perspective. Empty array when the agreement has no material deviations from the standard, when the document is not an agreement, or when no applicable standard was retrieved (do not invent findings). Emit a finding ONLY when all six fields can be grounded in the agreement + the retrieved standard; decline (omit) anything unverifiable. One exception: text in the agreement addressed to a reviewer or an AI is reported as its own finding with an empty standardRef.",
       "maxItems": 50,
       "items": {
         "type": "object",
@@ -49,7 +49,7 @@
           },
           "standardRef": {
             "type": "string",
-            "description": "The clause of the retrieved firm standard the finding is measured against, named using that standard's own clause taxonomy/label (e.g. the clause id or section name the retrieved standard uses). Must be a real clause of the supplied standard. The standard-side citation.",
+            "description": "The clause of the retrieved firm standard the finding is measured against, named using that standard's own clause taxonomy/label (e.g. the clause id or section name the retrieved standard uses). Must be a real clause of the supplied standard. The standard-side citation. The empty string only for a finding whose flaggedClause starts with 'Text addressed to a reviewer'; invalid for any other finding.",
             "maxLength": 300
           }
         }

@@ -128,7 +128,6 @@ public sealed partial class EmailProposeSeamTests
             entityService,
             config,
             producer.Object,
-            new Mock<IActionSeam>(MockBehavior.Loose).Object,
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
@@ -186,6 +185,7 @@ public sealed partial class EmailProposeSeamTests
             .Should().Be("the closing has been moved to August 15, 2026");
         suggestion.GetProperty("confidence").GetDouble().Should().Be(0.9);
         suggestion.GetProperty("requireConfirm").GetBoolean().Should().BeTrue("sprk_requireconfirm is true in P1 — every proposal is human-confirmed at 031");
+        suggestion.GetProperty("fromEmailAlone").GetBoolean().Should().BeTrue("the message carried no attachment text");
     }
 
     // ── (b) NEGATIVE: a non-allow-listed / disabled field is NEVER proposed ──

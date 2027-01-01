@@ -85,14 +85,6 @@ public sealed class CommunicationQueueFeedService
     private const int ReviewActionDismissed = 100000004;
     private const int ReviewActionApplied = 100000005;
 
-    /// <summary>The <c>sprk_targetfield</c> sentinel PREFIX Job C (task 040) writes for a create-task proposal —
-    /// mirrored from <c>CommunicationEnrichmentService.CreateTaskSentinelFieldPrefix</c> (the SAME open/closed
-    /// tuple-walk this feed generalizes; the constant is duplicated here the same way the option-set integers above
-    /// are, with a "mirrored from" note, rather than coupling this read to the enrichment writer). An open Proposed
-    /// row whose <c>sprk_targetfield</c> starts with this prefix is a Job C create-task proposal (rendered as
-    /// <see cref="QueueFeedItemKinds.CreateTask"/>), not a Job B field-update.</summary>
-    private const string CreateTaskSentinelFieldPrefix = "__create_task__:";
-
     /// <summary>Bounds the candidate communication scan per feed request (NFR-07 — no per-row fan-out).</summary>
     private const int MaxCandidateScan = 200;
 
@@ -352,12 +344,20 @@ public sealed class CommunicationQueueFeedService
             var targetEntity = row.GetAttributeValue<string>(ReviewTargetEntityField);
             var targetRecordId = row.GetAttributeValue<string>(ReviewTargetRecordIdField);
 
-            // Discriminate Job C (create-task) from Job B (field-update): a create-task proposal is keyed by the
-            // __create_task__ sentinel targetfield (task 040). Both kinds share the same open/closed walk above; only
+            // An external caller's feed holds only proposals taken from the email itself. A row stored without the mark is left out. "Submit as
+            // request" quotes nothing.
+            if (isExternal
+                && suggestion?.FromEmailAlone != true
+                && !string.Equals(targetField, SubmitAsRequest.TargetField, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            // Discriminate Job C (create-task) from Job B (field-update): a create-task proposal is keyed by a task prefix in targetfield
+            // (EmailTaskProposal; task 040, and task 041 for one found in an attachment). Both kinds share the same open/closed walk above; only
             // the DTO projection differs (D-10 — one shape, no surface fork). Ranking is identical (D-08 — the parent
             // communication's triage priority + RI-confidence, never recomputed).
-            if (!string.IsNullOrEmpty(targetField)
-                && targetField.StartsWith(CreateTaskSentinelFieldPrefix, StringComparison.Ordinal))
+            if (EmailTaskProposal.IsTask(targetField))
             {
                 items.Add(new QueueFeedItem(
                     CommunicationId: candidate.CommunicationId,
@@ -664,7 +664,8 @@ public sealed class CommunicationQueueFeedService
         string? Kind = null,
         string? Subject = null,
         string? Description = null,
-        string? DueDate = null);
+        string? DueDate = null,
+        bool? FromEmailAlone = null);
 
     private sealed record ProposalCitation(string? Source, string? Locator, string? QuotedText);
 
