@@ -32,7 +32,7 @@ Other changes to sending wait for the owner's answer to uac-r2's question; do no
 - Told provisioning-r1 what ACME needs (2026-12-27); it reports back when ACME has the new BFF.
 - #4678 (D27), for a customer environment with a staging slot: no slot may keep running the previous BFF build on the same queue; it would enrich these posts. Before a rollback, let the CommunicationPostSend jobs run empty.
 - #3902: closes once ACME has a BFF deploy (owner's go; customer environment; Direct message setup complete there first). Ask the owner at the end.
-- The leftover folder `C:/wtm7` is for the owner to delete.
+- The leftover folders `C:/wtm7` and `C:/wt/r4f5080` (half removed, all merged, no links left in it) are for the owner to delete.
 - Do not archive the project until the owner says so again (#3887 stays open).
 
 ## Live on dev
