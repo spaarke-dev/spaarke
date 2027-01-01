@@ -14,7 +14,8 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 /// <summary>
 /// spaarke-rules-engine-r1 task 405l: checks one page of rights. It reads what is remembered and what is there (<see cref="RenewalCheckReader"/>), compares the two for every slot
 /// (<see cref="RenewalComparison"/>) and records what it found (<see cref="RenewalCheckStore"/>). It starts nothing and writes only <c>sprk_renewalcheck</c>. When the tick
-/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right; when it brings <see cref="RenewalStartActions"/>, the answer says what each slot would start.
+/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right; when it brings <see cref="RenewalStartActions"/>, what each slot would start is recorded and in the
+/// answer, for <see cref="RenewalCheckStarter"/>, which has one right decided again (<see cref="DecideAgainAsync"/>) before it starts anything.
 /// </summary>
 /// <remarks>
 /// <para><b>Which slots.</b> The slots that are expected today; the slots the check has a row for and that are not expected any more, asked as "nothing is due", so that what was
@@ -108,21 +109,10 @@ internal sealed class RenewalCheckService
 
         try
         {
-            var check = new RightCheck(right, stored, tick.Release, tick.PassStartedOn, _clock.GetUtcNow());
-            var records = check.Compare(runs: null);
-            RenewalCheckRuns? runs = null;
-            if (right.HasUnverifiedTask || right is { IsJudged: true, Closed: false, ActionsWithFailedRun.Count: > 0 } || records.Any(Differs))
-            {
-                runs = await _reader.ReadRunsAsync(right, tick.Release, tick.Seal, ct).ConfigureAwait(false);
-                if (runs.Code is { } code)
-                    return await NotCheckedAsync(right.RightId, code, stored, tick, ct).ConfigureAwait(false);
-                records = check.Compare(runs);
-            }
-
-            var completions = await _reader.ReadCompletionsAsync(right, runs, check.Questions(records), tick.Seal, ct).ConfigureAwait(false);
-            if (completions.Code is { } notRead)
+            var compared = await CompareAsync(right, stored, tick, ct).ConfigureAwait(false);
+            if (compared.Code is { } notRead)
                 return await NotCheckedAsync(right.RightId, notRead, stored, tick, ct).ConfigureAwait(false);
-            records = check.With(records, completions, runs);
+            var (check, records, runs) = (compared.Check, compared.Records, compared.Runs);
 
             var write = await _store.RecordAsync(records, stored, tick.Identity, ct).ConfigureAwait(false);
             if (write.IsKept)
@@ -144,14 +134,8 @@ internal sealed class RenewalCheckService
                         tick, ct).ConfigureAwait(false));
                 }
 
-                if (tick.StartActions is { } starts)
-                {
-                    // After the record too: a read that faults is the code of a decision, and changes neither the record nor the answer about the right.
-                    var decisions = await starts.DecideAsync(right, records, runs, completions, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
-                    recorded = recorded with { Slots = [.. recorded.Slots.Select(s => s with { Start = decisions[s.Slot ?? string.Empty] })] };
-                }
-
-                return recorded;
+                return tick.StartActions is null ? recorded
+                    : recorded with { Slots = [.. recorded.Slots.Select(s => s with { Start = records.Single(r => r.Key.Slot == s.Slot).Start })] };
             }
 
             _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] What was found about right {RightId} was not recorded ({Outcome}).", right.RightId, write.Outcome);
@@ -162,6 +146,99 @@ internal sealed class RenewalCheckService
         }
 
         return await NotCheckedAsync(right.RightId, RenewalServiceReasons.NotRecorded, stored: null, tick, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>What the comparison of one right gave. With a code, nothing is set but the code: what was read was not whole.</summary>
+    private sealed record Compared(string? Code, RightCheck Check, IReadOnlyList<RenewalCheckRecord> Records, RenewalCheckRuns? Runs);
+
+    /// <summary>Compares what was read of one right and, when the tick asks for it, decides what each slot would start: a read of that which faults is the code of a decision. Writes nothing.</summary>
+    private async Task<Compared> CompareAsync(RenewalCheckRight right, RenewalCheckRows stored, RenewalCheckTick tick, CancellationToken ct)
+    {
+        var check = new RightCheck(right, stored, tick.Release, tick.PassStartedOn, _clock.GetUtcNow());
+        var records = check.Compare(runs: null);
+        RenewalCheckRuns? runs = null;
+        if (right.HasUnverifiedTask || right is { IsJudged: true, Closed: false, ActionsWithFailedRun.Count: > 0 } || records.Any(Differs))
+        {
+            runs = await _reader.ReadRunsAsync(right, tick.Release, tick.Seal, ct).ConfigureAwait(false);
+            if (runs.Code is { } code)
+                return new Compared(code, check, [], null);
+            records = check.Compare(runs);
+        }
+
+        var completions = await _reader.ReadCompletionsAsync(right, runs, check.Questions(records), tick.Seal, ct).ConfigureAwait(false);
+        if (completions.Code is { } notRead)
+            return new Compared(notRead, check, [], null);
+        records = check.With(records, completions, runs);
+
+        if (tick.StartActions is { } starts)
+        {
+            var decisions = await starts.DecideAsync(right, records, runs, completions, stored, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
+            records = [.. records.Select(r => r with { Start = decisions[r.Key.Slot ?? string.Empty] })];
+            records = [.. records.Select(r => r with { Own = [.. r.Own, .. OfTheStart(r, records, right.HeldItems)] })];
+        }
+
+        return new Compared(null, check, records, runs);
+    }
+
+    /// <summary>
+    /// What a person is to know of the decision about one slot (<see cref="RenewalOwnCodes.StartNeedsPerson"/>), said of the period it is about: the expected one, or the one of an item that is
+    /// not needed. Not what a finding says already: a code of the comparison, or one a run ended with.
+    /// </summary>
+    internal static IEnumerable<RenewalOwnFinding> OfTheStart(RenewalCheckRecord record, IReadOnlyList<RenewalCheckRecord> ofTheRight, IReadOnlyList<RenewalHeldItem> items)
+    {
+        var start = record.Start!;
+        bool IsNotApplied(RenewalCheckResult result) => result.Code == RenewalCheckCodes.RunNotApplied && result.Period == record.Period;
+        if (start.IsShown ? !record.Outcome.Results.Any(IsNotApplied) : start is { NeedsPerson: true, Code: { } code and not RenewalItemCodes.NotNeeded } && !IsSaid(code))
+            yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = record.Period, Reason = start.Code };
+
+        if (start.Code == RenewalItemCodes.NotNeeded || start.Beside == RenewalItemCodes.NotNeeded)
+        {
+            foreach (var period in items.Where(i => i.Slot == record.Key.Slot && i.Period != record.Period).Select(i => i.Period).Distinct().Order())
+                yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = period, Reason = RenewalItemCodes.NotNeeded };
+        }
+
+        bool IsSaid(string code) =>
+            record.Outcome.Results.Any(r => r.Code == code || (r.Reason == code && IsNotApplied(r)))
+            || ofTheRight.SelectMany(r => r.Own).Any(f => f.Period == record.Period
+                ? f.Code == code || (f.Code == RenewalOwnCodes.RenewalRunFailed && f.Reason == code)
+                : f is { Code: RenewalOwnCodes.RenewalRunFailed, Period: null } && f.Reason == code);
+    }
+
+    /// <summary>
+    /// Reads everything of one right again, the check's own rows first, and decides again what each of its slots would start (task 405o), by the same code as the walk. Nothing is recorded.
+    /// A right that has no facts any more starts nothing: there is no Action for it.
+    /// </summary>
+    /// <param name="rightId">The right.</param>
+    /// <param name="tick">What the tick is run with; it decides what to start.</param>
+    /// <param name="ct">The caller's cancellation, which is thrown. Every other fault is an answer with a code.</param>
+    internal async Task<RenewalDecidedAgain> DecideAgainAsync(Guid rightId, RenewalCheckTick tick, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tick);
+        var stored = new RenewalCheckRows([]);
+        try
+        {
+            stored = await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
+            var read = (await _reader.ReadRightsAsync([rightId], tick.Release, tick.Seal, tick.Caller, ct).ConfigureAwait(false)).Single();
+            if (read.Right is not { } right)
+            {
+                if (read.Code != RenewalReadCodes.FactsNotFound)
+                    return new RenewalDecidedAgain(read.Code, [], stored);
+                var nothing = new RenewalComparisonOutcome([], RenewalMemory.None);
+                return new RenewalDecidedAgain(null, [.. stored.SlotsOf(rightId).Select(slot => new RenewalCheckRecord(new RenewalCheckKey(rightId, slot), nothing)
+                {
+                    PassStartedOn = tick.PassStartedOn,
+                    Start = new RenewalStartDecision(RenewalStartKind.Show, RenewalStartCodes.NoUsableAction),
+                })], stored);
+            }
+
+            var compared = await CompareAsync(right, stored, tick, ct).ConfigureAwait(false);
+            return new RenewalDecidedAgain(compared.Code, compared.Records, stored);
+        }
+        catch (Exception ex) when (!IsCancelled(ex, ct))
+        {
+            _logger.LogWarning(RenewalCheckEvents.NotRead, "[RENEWAL-CHECK] What right {RightId} would start could not be decided again ({ExceptionType}).", rightId, ex.GetType().Name);
+            return new RenewalDecidedAgain(RenewalStartCodes.ReadUnavailable, [], stored);
+        }
     }
 
     /// <summary>

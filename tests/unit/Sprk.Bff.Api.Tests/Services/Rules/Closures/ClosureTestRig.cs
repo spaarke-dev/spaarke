@@ -716,7 +716,8 @@ internal sealed class ClosureTestRig
             return OnMany is { } instead ? instead(query, () => Many(query)) : Many(query);
         }
 
-        if (query.EntityName == RunRecorder.RunEntity && query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.BeginsWith))
+        if (query.EntityName == RunRecorder.RunEntity
+            && query.Criteria.Conditions.Concat(query.Criteria.Filters.SelectMany(f => f.Conditions)).Any(c => c.Operator is ConditionOperator.BeginsWith or ConditionOperator.DoesNotBeginWith))
         {
             var byId = query.Orders.Any(o => o.AttributeName == RunRecorder.RunEntity + "id");
             var met = ConfirmRuns.Values.Where(r => Meets(r, query.Criteria));
@@ -807,6 +808,7 @@ internal sealed class ClosureTestRig
                 ConditionOperator.GreaterEqual => stored is DateTime at && at >= (DateTime)asked!,
                 ConditionOperator.GreaterThan => stored is Guid id && id.CompareTo((Guid)asked!) > 0,
                 ConditionOperator.BeginsWith => stored is string text && text.StartsWith((string)asked!, StringComparison.OrdinalIgnoreCase),
+                ConditionOperator.DoesNotBeginWith => stored is string text && !text.StartsWith((string)asked!, StringComparison.OrdinalIgnoreCase),
                 _ => throw new NotSupportedException(c.Operator.ToString()),
             };
         }

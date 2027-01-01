@@ -41,18 +41,10 @@ internal static class EngineTaskRow
     /// writer-only on BFF paths only, so a stamped row a person created, or one the BFF created for a person, is not an engine row. A row read
     /// without these columns fails closed only for <c>createdby</c>; callers read all three (<see cref="CreatorColumns"/>).
     /// </summary>
-    internal static bool IsAppCreated(Entity row, Guid app)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return app != Guid.Empty
-               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedByColumn)?.Id == app
-               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedOnBehalfByColumn) is null
-               && row.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName) is null;
-    }
+    internal static bool IsAppCreated(Entity row, Guid app) => RulesEventColumns.IsAppCreated(row, app);
 
     /// <summary>The columns <see cref="IsAppCreated"/> reads; every read it is asked of selects all of them.</summary>
-    internal static readonly string[] CreatorColumns =
-        [Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, RecordCreatorPersonColumn.LogicalName];
+    internal static readonly string[] CreatorColumns = [.. RulesEventColumns.CreatorColumns];
 
     /// <summary>
     /// A row recalculation may treat as a plan's Task of <paramref name="actionId"/> (task 413a-3; uac-r2 K3 ruling): an engine Task with a member
@@ -89,7 +81,7 @@ internal static class EngineTaskRow
     {
         ArgumentNullException.ThrowIfNull(row);
         return int.TryParse(row.RuleVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version)
-            ? CreatingVersionOf(row.IntentKey, actionId, row.RuleKey, version, row.MemberKey, kind)
+            ? EngineRowVersion.CreatingVersionOf(row.IntentKey, actionId, row.RuleKey, version, row.MemberKey, kind)
             : null;
     }
 
@@ -100,36 +92,7 @@ internal static class EngineTaskRow
     /// recalculation callers never pass one); <c>EngineTaskOrigin</c> refuses it before asking.
     /// </summary>
     internal static int? CreatingVersionOf(string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey) =>
-        CreatingVersionOf(intentKey, actionId, ruleKey, version, memberKey, Spaarke.Rules.Plans.IntentKind.CreateTask);
-
-    private static int? CreatingVersionOf(
-        string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey, Spaarke.Rules.Plans.IntentKind kind)
-    {
-        if (string.IsNullOrWhiteSpace(intentKey) || string.IsNullOrWhiteSpace(ruleKey) || string.IsNullOrWhiteSpace(memberKey)
-            || version < 1 || version > MaxRuleVersion)
-        {
-            return null;
-        }
-
-        try
-        {
-            var action = actionId.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
-            for (var v = version; v >= 1; v--)
-            {
-                if (string.Equals(intentKey,
-                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, kind, memberKey), StringComparison.Ordinal))
-                {
-                    return v;
-                }
-            }
-
-            return null;
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
+        EngineRowVersion.CreatingVersionOf(intentKey, actionId, ruleKey, version, memberKey, Spaarke.Rules.Plans.IntentKind.CreateTask);
 
     /// <summary>
     /// Task 405c (uac-r2 ruling): whether <paramref name="row"/> is a renewal period's do-not-pay record Task, whatever its status says now. It is
@@ -148,5 +111,5 @@ internal static class EngineTaskRow
     }
 
     /// <summary>The highest stamped rule version <see cref="CreatingVersionOf(string, Guid, string, int, string)"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
-    internal const int MaxRuleVersion = 1000;
+    internal const int MaxRuleVersion = EngineRowVersion.MaxRuleVersion;
 }

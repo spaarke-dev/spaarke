@@ -2,7 +2,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 
-namespace Sprk.Bff.Api.Services.Rules.Evaluation;
+namespace Spaarke.Rules.Data;
 
 /// <summary>
 /// One recorded block member, as <see cref="OpenBlockGrouping.Group"/> reads it: the block stamps of an engine Task, its status and dates, and the
@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// <param name="CompletedDate">The completion date.</param>
 /// <param name="CreatingActionId">
 /// The Action whose base date may be the block's. The timeline passes each row's own source Action, as it always has; the engine's reader
-/// (<see cref="EngineOpenBlockReader"/>) passes the block's creating Action.
+/// (<c>EngineOpenBlockReader</c>) passes the block's creating Action.
 /// </param>
 internal sealed record OpenBlockRow(
     Guid EventId,

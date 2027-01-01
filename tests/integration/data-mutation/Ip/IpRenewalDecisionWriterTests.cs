@@ -59,7 +59,12 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     public IpRenewalDecisionWriterTests()
     {
-        _rights[Right] = new Entity(IpRenewalPeriodWriter.RightTable, Right) { ["statecode"] = new OptionSetValue(0) };
+        _rights[Right] = new Entity(IpRenewalPeriodWriter.RightTable, Right)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
+        };
+        _families[Family] = new Entity("sprk_ipfamily", Family);
         _renewals[Renewal] = RowAt(Renewal, Right, Me);
         _standingRecords = new StandingRecords(_records, RecordWriter);
 

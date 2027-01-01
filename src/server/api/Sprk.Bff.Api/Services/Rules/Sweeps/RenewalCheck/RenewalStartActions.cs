@@ -61,17 +61,19 @@ internal sealed class RenewalStartActions
     /// <param name="records">What the comparison found, one record for each slot.</param>
     /// <param name="runs">The runs the comparison was made with; null: nothing differs, and none were read.</param>
     /// <param name="completions">What the check found that the right's ended periods lack.</param>
+    /// <param name="stored">What the check remembers of the right: the starts it made.</param>
     /// <param name="release">The running release.</param>
     /// <param name="seal">The tick's seal check.</param>
     /// <param name="now">The time of the check.</param>
     /// <param name="ct">The caller's cancellation.</param>
     internal async Task<IReadOnlyDictionary<string, RenewalStartDecision>> DecideAsync(
-        RenewalCheckRight right, IReadOnlyList<RenewalCheckRecord> records, RenewalCheckRuns? runs, RenewalCheckCompletions completions, CompiledRuleIndex release, RenewalTaskSealCheck seal,
-        DateTimeOffset now, CancellationToken ct)
+        RenewalCheckRight right, IReadOnlyList<RenewalCheckRecord> records, RenewalCheckRuns? runs, RenewalCheckCompletions completions, RenewalCheckRows stored,
+        CompiledRuleIndex release, RenewalTaskSealCheck seal, DateTimeOffset now, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(right);
         ArgumentNullException.ThrowIfNull(records);
         ArgumentNullException.ThrowIfNull(completions);
+        ArgumentNullException.ThrowIfNull(stored);
         ArgumentNullException.ThrowIfNull(release);
         ArgumentNullException.ThrowIfNull(seal);
         bool? isActive = null;
@@ -79,14 +81,16 @@ internal sealed class RenewalStartActions
         foreach (var record in records)
         {
             var planned = right.Slots.FirstOrDefault(s => s.Plan.Expected.Slot == record.Key.Slot);
-            var slot = SlotOf(right, record, planned);
-            decided.Add((slot, RenewalStartRules.WithoutReads(slot) ?? await WithReadsAsync(slot, planned!.Plan.Expected).ConfigureAwait(false)));
+            var kept = stored.Slot(record.Key);
+            var slot = SlotOf(right, record, planned) with { LastStart = kept?.LastStart };
+            decided.Add((slot, RenewalStartRules.WithoutReads(slot) ?? await WithReadsAsync(slot, planned!.Plan.Expected, a => kept?.AttemptsFor(record.StartInputsOf(a)) ?? 0).ConfigureAwait(false)));
         }
 
-        return RenewalStartRules.OfRight(decided, runs?.Known ?? [], now);
+        return RenewalStartRules.OfRight(decided, runs?.Known, now);
 
-        async Task<RenewalStartDecision> WithReadsAsync(RenewalStartSlot slot, ExpectedRenewalResult expected)
+        async Task<RenewalStartDecision> WithReadsAsync(RenewalStartSlot slot, ExpectedRenewalResult expected, Func<Guid, int> resentOf)
         {
+            RenewalStartDecision? decision = null;
             try
             {
                 // Something that is missing or was not applied is only ever said with the runs.
@@ -100,21 +104,41 @@ internal sealed class RenewalStartActions
                 {
                     reads = reads with
                     {
+                        Resent = resentOf(id),
                         OfAction = runs.OfActions.GetValueOrDefault(id) ?? RenewalActionRuns.None,
                         Attempts = await ReadAttemptsAsync(id, right.RightId, slot.Period!.Value, slot.Fingerprint!, ct).ConfigureAwait(false),
                     };
                 }
 
-                return RenewalStartRules.Decide(slot, reads, now);
+                decision = RenewalStartRules.Decide(slot, reads, now);
+                return decision.Starts && await OfTheChoiceAsync(right.RightId, action.TypeCode!, ct).ConfigureAwait(false) is { } instead
+                    ? instead with { Beside = decision.Beside }
+                    : decision;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(RenewalCheckEvents.NotRead, "[RENEWAL-CHECK] What right {RightId} would start could not be decided ({Code}, {ExceptionType}).",
                     right.RightId, RenewalStartCodes.ReadUnavailable, ex.GetType().Name);
-                return new RenewalStartDecision(RenewalStartKind.Wait, RenewalStartCodes.ReadUnavailable);
+
+                // Once there is a decision only the close records are asked.
+                return new RenewalStartDecision(RenewalStartKind.Wait, RenewalStartCodes.ReadUnavailable) { Beside = decision?.Beside, IsOfCloseRecords = decision is not null };
             }
         }
     }
+
+    /// <summary>
+    /// What is decided in place of a start because Tasks were left out when a completion Action of this type was recorded for the right, and the row of that choice is not known to be there:
+    /// it is waited for, or, when a close record of the right is not trusted, a person is shown. Null: the start stands. Asked last, after the Action was read: the
+    /// choice is kept by the close before its Action is made, so an Action that is there has its close record already.
+    /// </summary>
+    private async Task<RenewalStartDecision?> OfTheChoiceAsync(Guid rightId, string actionTypeCode, CancellationToken ct) =>
+        await _runs.CloseChoiceToComeAsync(rightId, actionTypeCode, ct).ConfigureAwait(false) switch
+        {
+            TaskChoiceReadOutcome.None => null,
+            TaskChoiceReadOutcome.Choice => new(RenewalStartKind.Wait, RenewalStartCodes.TaskChoiceWaiting),
+            TaskChoiceReadOutcome.NotTrusted => new(RenewalStartKind.Show, RenewalStartCodes.TaskChoiceNotTrusted),
+            _ => throw new InvalidOperationException("The close records are not whole."),
+        };
 
     private static RenewalStartSlot SlotOf(RenewalCheckRight right, RenewalCheckRecord record, RenewalCheckSlot? planned) => new()
     {

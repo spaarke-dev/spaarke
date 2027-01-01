@@ -537,6 +537,65 @@ public sealed class ListCloseTests
         listed.LeftOut.Should().BeFalse();
     }
 
+    [Theory(DisplayName = "405o: a listed record that somebody else gave another name is not shown, and the list says that something is missing in it; another run that somebody else changed is not missed")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AListedRecord_UnderAnotherName(bool isTheRecord)
+    {
+        var rig = await ListCloseRig.CreateAsync();
+        EndAfter(rig, "the claim");
+        await rig.CloseAsync(rig.TheFirst);
+        EndAfter(rig, "nothing");
+        rig.Rows.Claims.NotResumable = true;
+        await rig.CloseAsync(null);
+        rig.Records.Single().Listed.Should().BeTrue("the test's premise");
+        var row = rig.RowOf(rig.Records.Single());
+        if (!isTheRecord)
+        {
+            var run = new Entity(row.LogicalName, Guid.NewGuid());
+            foreach (var (column, value) in row.Attributes)
+                run[column] = value;
+            run[RunRecorder.CorrelationColumn] = Guid.NewGuid().ToString("N");
+            run[RunRecorder.ResultColumn] = "{}";
+            rig.Rows.ConfirmRuns[run.Id] = row = run;
+        }
+
+        (row[RunRecorder.NameColumn], row["modifiedby"]) = ("another name", new EntityReference("systemuser", Person));
+
+        var listed = await rig.Rows.Runs().CloseChoiceCasesAsync(default);
+
+        (listed.Closes.Count, listed.LeftOut).Should().Be(isTheRecord ? (0, true) : (1, false));
+    }
+
+    [Fact(DisplayName = "408b-2 must-fire: every listed close is read, a page after the other")]
+    public async Task ListedCloses_AreReadPageByPage()
+    {
+        var rig = await ListCloseRig.CreateAsync();
+        EndAfter(rig, "the claim");
+        await rig.CloseAsync(rig.TheFirst);
+        EndAfter(rig, "nothing");
+        rig.Rows.Claims.NotResumable = true;
+        await rig.CloseAsync(null);
+        var first = rig.Records.Single().CloseId;
+        var row = rig.Rows.ConfirmRuns[RunRecorder.CloseChoiceRunIdFor(first)];
+        for (var i = 1; i <= RunRecorder.MaxCloseFinishRows; i++)
+        {
+            var close = new Guid(i, 0, 0, new byte[8]);
+            var id = RunRecorder.CloseChoiceRunIdFor(close);
+            var copy = new Entity(row.LogicalName, id) { RowVersion = row.RowVersion };
+            foreach (var (column, value) in row.Attributes)
+                copy[column] = value is string text ? WithId(WithId(text, first, close), row.Id, id) : value;
+            rig.Rows.ConfirmRuns[id] = copy;
+        }
+
+        var listed = await rig.Rows.Runs().CloseChoiceCasesAsync(default);
+
+        listed.Closes.Select(c => c.Choice.CloseId).Distinct().Should().HaveCount(RunRecorder.MaxCloseFinishRows + 1);
+        listed.LeftOut.Should().BeFalse();
+
+        static string WithId(string text, Guid from, Guid to) => text.Replace(from.ToString("D"), to.ToString("D")).Replace(from.ToString("N"), to.ToString("N"));
+    }
+
     [Fact(DisplayName = "408b-2: the Action has another choice row than the close's: it stands, the evaluation is submitted and the record is on the list")]
     public async Task AnotherChoiceRow_Stands_AndIsListed()
     {

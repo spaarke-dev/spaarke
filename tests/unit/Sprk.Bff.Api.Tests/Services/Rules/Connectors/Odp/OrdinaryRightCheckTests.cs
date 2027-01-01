@@ -28,6 +28,7 @@ public sealed class OrdinaryRightCheckTests
 
     private static readonly Guid ThirdRight = Guid.Parse("50200000-0000-4000-8000-000000000003");
     private static readonly Guid Family = Guid.Parse("50200000-0000-4000-8000-0000000000f1");
+    private static readonly Guid OwnFamily = Guid.Parse("50200000-0000-4000-8000-0000000000f2");
     private static readonly Guid Closed = Guid.Parse("50200000-0000-4000-8000-0000000000c1");
 
     private static OrdinaryRightCheck Check(OdpWorld world, bool hasSettings = true) => new(
@@ -41,12 +42,12 @@ public sealed class OrdinaryRightCheckTests
     [Fact]
     public async Task Ordinary_rights_are_named_also_when_they_are_inactive_and_a_protected_or_missing_one_is_not()
     {
-        using var world = new OdpWorld();
+        using var world = World();
         var closed = RightRow(Closed, "99000003");
         closed["statecode"] = new OptionSetValue(1);
         var secure = RightRow(SecondRight, "99000002");
         secure["sprk_issecure"] = true;
-        world.Rights.AddRange([closed, secure]);
+        world.Rights.AddRange([Filed(closed), Filed(secure)]);
 
         var ordinary = await Check(world).OrdinaryAsync([Right, Closed, SecondRight, Guid.NewGuid(), Right], CancellationToken.None);
 
@@ -56,7 +57,7 @@ public sealed class OrdinaryRightCheckTests
     [Fact]
     public async Task A_check_that_cannot_be_made_throws_and_names_no_right()
     {
-        using var world = new OdpWorld();
+        using var world = World();
         world.AfterSecureTeamRead = () => throw new TimeoutException();
 
         var check = () => Check(world).OrdinaryAsync([Right], CancellationToken.None);
@@ -70,12 +71,12 @@ public sealed class OrdinaryRightCheckTests
     [InlineData(false, false, true)]
     public async Task Secure_settings_that_find_no_unit_or_team_leave_every_right_out_as_a_failed_check(bool hasSettings, bool hasUnit, bool isCleared)
     {
-        using var world = new OdpWorld();
+        using var world = World();
         world.SecureTeams.Clear();
         if (!hasUnit)
             world.SecureUnits.Clear();
 
-        var (cleared, failed) = await Check(world, hasSettings).ClearedAsync([RightRow(Right, WatchedNumber)], CancellationToken.None);
+        var (cleared, failed) = await Check(world, hasSettings).ClearedAsync([Filed(RightRow(Right, WatchedNumber))], CancellationToken.None);
 
         failed.Should().Be(!isCleared);
         cleared.Should().BeEquivalentTo(isCleared ? new[] { Right } : []);
@@ -114,6 +115,21 @@ public sealed class OrdinaryRightCheckTests
         var ordinary = await OrdinaryAsync(world);
 
         ordinary.Should().BeEquivalentTo([Right]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_right_without_a_family_is_not_ordinary_and_one_below_it_is_not_either(bool theParent)
+    {
+        using var world = TwoRights(second => second["sprk_parentrightid"] = new EntityReference("sprk_ipright", ParentRight(1)));
+        var parent = Filed(OrdinaryRow("sprk_ipright", ParentRight(1)));
+        world.Parents.Add(parent);
+        (await OrdinaryAsync(world)).Should().BeEquivalentTo([Right, SecondRight], "each names its family");
+
+        (theParent ? parent : world.Rights[1]).Attributes.Remove("sprk_familyid");
+
+        (await OrdinaryAsync(world)).Should().BeEquivalentTo([Right]);
     }
 
     [Fact]
@@ -162,6 +178,8 @@ public sealed class OrdinaryRightCheckTests
             ["sprk_issecure"] = false,
             [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted),
         };
+        if (table == "sprk_ipright")
+            Filed(parent);
         world.Parents.Add(parent);
 
         var ordinary = await OrdinaryAsync(world);
@@ -365,6 +383,8 @@ public sealed class OrdinaryRightCheckTests
         if (!secureUnit)
             world.SecureUnits.Clear();
         var parent = OrdinaryRow(table, Family);
+        if (table == "sprk_ipright")
+            Filed(parent);
         world.Parents.Add(parent);
         (await OrdinaryAsync(world)).Should().BeEquivalentTo([Right, SecondRight], "the parent has an owner");
 
@@ -489,6 +509,7 @@ public sealed class OrdinaryRightCheckTests
                 row["sprk_parentrightid"] = new EntityReference("sprk_ipright", ParentRight(count + 1));
             else
                 row[familyLookup] = new EntityReference("sprk_ipfamily", Family);
+            Filed(row);
             if (i == count)
                 Mark(row, top, SecureRight, top == FlaggedLoop ? FlaggedLoop : FlaggedRight, UnreadableRight, SecureTeamRight);
             world.Parents.Add(row);
@@ -536,11 +557,28 @@ public sealed class OrdinaryRightCheckTests
 
     private static OdpWorld TwoRights(Action<Entity> second)
     {
-        var world = new OdpWorld();
+        var world = World();
         var row = RightRow(SecondRight, OtherNumber);
         second(row);
-        world.Rights.Add(row);
+        world.Rights.Add(Filed(row));
         return world;
+    }
+
+    /// <summary>The world with its right filed under an ordinary family.</summary>
+    private static OdpWorld World()
+    {
+        var world = new OdpWorld();
+        Filed(world.Rights[0]);
+        world.Parents.Add(OrdinaryRow("sprk_ipfamily", OwnFamily));
+        return world;
+    }
+
+    /// <summary>Files a right that names no family under the ordinary one.</summary>
+    private static Entity Filed(Entity right)
+    {
+        if (!right.Contains("sprk_familyid"))
+            right["sprk_familyid"] = new EntityReference("sprk_ipfamily", OwnFamily);
+        return right;
     }
 
     private static Entity FamilyRow(Guid team, bool secure) => new("sprk_ipfamily", Family)

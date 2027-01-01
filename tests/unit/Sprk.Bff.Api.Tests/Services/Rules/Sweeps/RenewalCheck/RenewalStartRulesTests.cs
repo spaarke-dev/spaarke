@@ -611,6 +611,7 @@ public class RenewalStartRulesTests
     [InlineData(RenewalStartCodes.TriedToday, true)]
     [InlineData(RenewalStartCodes.ReadUnavailable, true)]
     [InlineData(RenewalStartCodes.EarlierPeriodFirst, true)]
+    [InlineData(RenewalStartCodes.TaskChoiceWaiting, true)]
     [InlineData(ExecutorCodes.RenewalInputsUnavailable, true)]
     [InlineData(IpRenewalPeriodRules.RightClosedCode, false)]
     [InlineData(EvaluateActionJobHandler.SubjectInactiveCode, false)]
@@ -624,6 +625,83 @@ public class RenewalStartRulesTests
         var answer = RenewalStartRules.OfRight([(late, ACheckPass), (early, new(Kind.Wait, code))], [], Now)["A"];
 
         answer.Should().Be(holdsBack ? new RenewalStartDecision(Kind.Wait, RenewalStartCodes.EarlierPeriodFirst) : ACheckPass);
+    }
+
+    // ── What the check started ──
+
+    private static readonly Guid OwnRun = RunRecorder.RunIdFor(Action, Right, "evaluate");
+
+    [Theory(DisplayName = "405o: a start that left no run is made again on a later day, shown to a person from then on, until it was made three times more")]
+    [InlineData(1, 0, Kind.Wait, RenewalStartCodes.TriedToday, false)]
+    [InlineData(25, 0, Kind.Evaluate, null, true)]
+    [InlineData(25, 2, Kind.Evaluate, null, true)]
+    [InlineData(25, 3, Kind.Show, RenewalStartCodes.AttemptsUsed, false)]
+    internal void AStartThatLeftNoRun(int hoursAgo, int more, RenewalStartKind kind, string? code, bool isShown)
+    {
+        var decision = Decide(Reads() with { Resent = more }, Found() with { LastStart = new RenewalLastStart(OwnRun, Now.AddHours(-hoursAgo)) });
+
+        (decision.Kind, decision.Code, decision.IsShown).Should().Be((kind, code, isShown));
+    }
+
+    [Theory(DisplayName = "405o: a failed run that was sent again and failed again is sent again on a later day, three times at most, and shown to a person once the repeat failed as well")]
+    [InlineData(0, Kind.Resend, null, false)]
+    [InlineData(1, Kind.Resend, null, false)]
+    [InlineData(2, Kind.Resend, null, true)]
+    [InlineData(3, Kind.Show, RenewalStartCodes.AttemptsUsed, false)]
+    internal void AFailedRunSentAgain(int more, RenewalStartKind kind, string? code, bool isShown)
+    {
+        var decision = Decide(Reads(Failed(EvaluateActionJobHandler.RunFaultCode, Today)) with { Resent = more });
+
+        (decision.Kind, decision.Code, decision.IsShown).Should().Be((kind, code, isShown));
+    }
+
+    [Theory(DisplayName = "405o: what the check started is out until its run was written and has ended, or for 90 minutes when there is none; a run in progress is out while it is written, or its last write is not known")]
+    [InlineData(89, null, null, true)]
+    [InlineData(90, null, null, false)]
+    [InlineData(30, false, 20, false)]
+    [InlineData(30, false, 31, true)]
+    [InlineData(90, false, 91, false)]
+    [InlineData(500, true, 89, true)]
+    [InlineData(500, true, 90, false)]
+    [InlineData(500, true, null, true)]
+    public void WhatWasStartedIsOut(int startedMinutesAgo, bool? inProgress, int? writtenMinutesAgo, bool isOut) => RenewalStartRules.IsOut(
+        new RenewalLastStart(OwnRun, Now.AddMinutes(-startedMinutesAgo)),
+        inProgress is { } works ? (works, writtenMinutesAgo is { } ago ? Now.AddMinutes(-ago) : null) : null, Now).Should().Be(isOut);
+
+    [Fact(DisplayName = "405o: while anything the check started is out no other slot of the right starts, and the slot it is of is not decided anew, unless a person is to look at it")]
+    public void OneStartOfARightAtATime()
+    {
+        var ended = Run(hoursAgo: 0);
+        var last = new RenewalLastStart(ended.State!.RunId, Now.AddMinutes(-10));
+        var of = Found() with { Slot = "Z", LastStart = last };
+        var other = Found() with { Slot = "A" };
+        IReadOnlyDictionary<string, RenewalStartDecision> Of(RenewalStartDecision own, params RenewalKnownRun[] runs) => RenewalStartRules.OfRight([(of, own), (other, ACheckPass)], runs, Now);
+
+        Is(Of(ACheckPass)["Z"], Kind.Started, null);
+        Is(Of(ACheckPass)["A"], Kind.Wait, RenewalStartCodes.RunInProgress);
+        Is(Of(new(Kind.Wait, RenewalStartCodes.RunInProgress))["Z"], Kind.Started, null);
+        Is(Of(new(Kind.Show, RenewalCheckCodes.Deleted))["Z"], Kind.Show, RenewalCheckCodes.Deleted);
+
+        Of(new(Kind.Show, RenewalStartCodes.RunCompleted), ended)["A"].Should().Be(ACheckPass);
+    }
+
+    [Theory(DisplayName = "405o: a run in progress whose last write is not known is waited for, and after three days shown to a person, whether it is a pass or an evaluation")]
+    [InlineData(71, false, Kind.Wait)]
+    [InlineData(72, false, Kind.Show)]
+    [InlineData(71, true, Kind.Wait)]
+    [InlineData(72, true, Kind.Show)]
+    internal void TheLastWriteIsNotKnown(int hoursAgo, bool isPass, RenewalStartKind expected)
+    {
+        var run = Run(RulesRunStatus.InProgress, pass: isPass ? Pass(1) : "evaluate") with
+        {
+            LastWrittenAt = null,
+            StartedAt = Now.AddHours(-hoursAgo).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+        };
+
+        var answer = RenewalStartRules.OfRight([(Found(), new(Kind.Wait, isPass ? RenewalStartCodes.PassInProgress : RenewalStartCodes.RunInProgress))], [run], Now)[Slot];
+
+        Is(answer, expected, expected == Kind.Show ? RenewalStartCodes.RunLastWriteUnknown : isPass ? RenewalStartCodes.PassInProgress : RenewalStartCodes.RunInProgress);
+        Is(RenewalStartRules.OfRight([(Found(), new(Kind.Wait, RenewalStartCodes.TriedToday))], [run], Now)[Slot], Kind.Wait, RenewalStartCodes.TriedToday);
     }
 
     [Fact(DisplayName = "405o: while a check pass of the right has not ended every other start waits, whichever slot it is of; one that ended or stopped, or another run, holds nothing back")]

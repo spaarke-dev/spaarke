@@ -58,6 +58,9 @@ internal sealed partial record RenewalCheckPassKey
             ? Of(Number(match, 1), Number(match, 2), match.Groups[3].Value, Number(match, 4))
             : null;
 
+    /// <summary>The start of the keys of every attempt with these inputs, without the attempt; null when they cannot be written as a key.</summary>
+    internal static string? InputsOf(int planner, int period, string fingerprint) => Of(planner, period, fingerprint, 1)?.ToString()[..^2];
+
     /// <summary>The pass key.</summary>
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Planner}:p{Period:D3}:{Fingerprint}:{Attempt}");
 
