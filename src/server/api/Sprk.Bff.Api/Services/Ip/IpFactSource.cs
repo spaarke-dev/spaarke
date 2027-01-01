@@ -47,6 +47,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Parents read only for a filing date (contract 1.12.0).</b> A filing date that comes from the parent is judged by the parent, which the document may not show
 /// (<see cref="FilingDateParentsAsync"/>). A person is asked about each first, and one they cannot read is not read: their answer is the one for a right without
 /// a parent. These parents, and the filing types only they name, are in no list, link or release of the document. A fault of the read fails the whole read.</para>
+/// <para><b>Priority claim (contract 1.14.0).</b> One right answers it (<see cref="IpFactAssembly.PriorityClaimRight"/>), chosen among the rights that were read for this reader. When
+/// that is neither the right itself nor its parent, its claimed priority links are read in a query of their own (<see cref="PriorityClaimLinksAsync"/>): they serve this fact only. Read
+/// as a person, the answer uses only rights and links that person may read.</para>
 /// <para><b>An unanswered access question</b> (no answer, as against "no") on the subject, its family or any related right refuses the
 /// whole read: <see cref="IpFactReadResult.Forbidden"/> for a single read, and the whole batch FAILS (<see cref="IpFactAccessUnansweredException"/>)
 /// for <see cref="ReadManyAsync"/>. A document that silently lacks a neighbour would read as "no parent / no link".</para>
@@ -374,6 +377,12 @@ internal sealed class IpFactSource : IIpFactSource
         var linkTypes = (await ByIdsAsync(IpFactRows.LinkTypeTable, IpFactRows.LinkTypeIdColumn, IpFactRows.LinkTypeColumns, references.LinkTypes, ct).ConfigureAwait(false))
             .Select(IpFactRows.LinkTypeOf).ToDictionary(r => r.Id);
 
+        // The right that answers whether priority is claimed. The links of the subject and of its parent are read already.
+        var answering = IpFactAssembly.PriorityClaimRight(subject, rights, filingTypes);
+        var priorityClaimLinks = answering is { } answeringId && !owners.Contains(answeringId)
+            ? await PriorityClaimLinksAsync(answeringId, MayShowIdAsync, ct).ConfigureAwait(false)
+            : [];
+
         // The family, the type-specific rows, the renewal rows and the party rows.
         var families = subject.FamilyId is { } familyId
             ? new[] { await ReadFamilyAsync(familyId, ct).ConfigureAwait(false) }
@@ -444,13 +453,16 @@ internal sealed class IpFactSource : IIpFactSource
         var ownership = ownershipRows.Select(IpFactRows.OwnershipOf).ToList();
 
         var linksPending = await LinksPendingAsync(subject, ct).ConfigureAwait(false);
+        var priorityClaimLinksPending =
+            IpFactAssembly.PriorityClaimRunRight(subject, answering, rights, links, linkTypes, priorityClaimLinks) is { } ofRun
+            && await LinksPendingAsync(ofRun, ct).ConfigureAwait(false);
 
         var world = IpFactAssembly.World(
             subject,
             readAsApplication: userSystemUserId is null,
             rights, children, filingDateParents, families, filingTypes, offices, stages, closedReasons, linkTypes, links, classes, designItems, histories,
             nextRenewalUnavailable,
-            reinstatements, ownership, linksPending);
+            reinstatements, ownership, linksPending, priorityClaimLinks, priorityClaimLinksPending);
 
         _logger.LogInformation(
             "IP facts read | RightId: {RightId} | Caller: {CallerKind} | Links: {Links} | Classes: {Classes} | DesignItems: {DesignItems} | LinksPending: {LinksPending}",
@@ -490,17 +502,17 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     /// <summary>
-    /// Whether the wizard run that created the right has not completed its links: the right's filing batch id is the run id (a "D" GUID), and
+    /// Whether the wizard run that created <paramref name="right"/> has not completed its links: the right's filing batch id is the run id (a "D" GUID), and
     /// a run row whose status is not Completed (Started, Completing or Failed) is pending. No run row, or an id that is not a GUID, is not,
     /// and neither is a run row of ANOTHER family: a batch id that names a foreign run says nothing about this right, and its status is never
     /// answered (uac-r2 K2-5). Reads the run's status only, after the access checks (the pin in <c>IpWizardRunBindingGuardTests</c>).
     /// </summary>
-    private async Task<bool> LinksPendingAsync(IpFactRight subject, CancellationToken ct)
+    private async Task<bool> LinksPendingAsync(IpFactRight right, CancellationToken ct)
     {
-        if (IpFactAssembly.WizardRunIdOf(subject) is not { } runId)
+        if (IpFactAssembly.WizardRunIdOf(right) is not { } runId)
             return false;
         var run = await _runs.FindAsync(runId, ct).ConfigureAwait(false);
-        return run is not null && IpFactAssembly.LinksPending(subject, run.FamilyId, run.Status == IpWizardRunStatus.Completed);
+        return run is not null && IpFactAssembly.LinksPending(right, run.FamilyId, run.Status == IpWizardRunStatus.Completed);
     }
 
     /// <summary>
@@ -537,6 +549,30 @@ internal sealed class IpFactSource : IIpFactSource
             .Select(IpFactRows.RightOf).ToDictionary(r => r.Id);
         var types = await FilingTypesAsync(IpFactAssembly.MissingFilingTypes(parents.Values, filingTypes), ct).ConfigureAwait(false);
         return new IpFactFilingDateParents(parents, types);
+    }
+
+    /// <summary>
+    /// The claimed priority links of <paramref name="right"/> that this reader may see: a link to a right of the portfolio only with Read on that right, asked by its id. No row of a right
+    /// is read here, and the link types serve only to choose the links.
+    /// </summary>
+    private async Task<IReadOnlyList<IpFactLink>> PriorityClaimLinksAsync(Guid right, Func<Guid, Task<bool>> mayShow, CancellationToken ct)
+    {
+        var claimed = (await WhereAsync(IpFactRows.LinkTable, IpFactRows.LinkColumns, q =>
+        {
+            q.Criteria.AddCondition("sprk_fromrightid", ConditionOperator.Equal, right);
+            q.Criteria.AddCondition(IpFactRows.ClaimedColumn, ConditionOperator.Equal, true);
+        }, ct).ConfigureAwait(false)).Select(IpFactRows.LinkOf).ToList();
+        var types = (await ByIdsAsync(IpFactRows.LinkTypeTable, IpFactRows.LinkTypeIdColumn, IpFactRows.LinkTypeColumns,
+            claimed.Select(l => l.LinkTypeId).OfType<Guid>(), ct).ConfigureAwait(false)).Select(IpFactRows.LinkTypeOf).ToDictionary(r => r.Id);
+
+        var links = new List<IpFactLink>();
+        foreach (var link in IpFactAssembly.PriorityClaimLinks(right, claimed, types))
+        {
+            if (link.ToRightId is not { } end || await mayShow(end).ConfigureAwait(false))
+                links.Add(link);
+        }
+
+        return links;
     }
 
     private async Task<Dictionary<Guid, IpFactFilingType>> FilingTypesAsync(IEnumerable<Guid> ids, CancellationToken ct) =>

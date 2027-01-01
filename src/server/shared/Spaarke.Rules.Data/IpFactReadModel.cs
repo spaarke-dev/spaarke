@@ -8,7 +8,7 @@ using Spaarke.Rules.Evaluation.Cycles;
 namespace Spaarke.Rules.Data;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.13.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.14.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<c>IpFactSource</c>) and <c>GET /api/ip/rights/{id}/facts</c> (<c>IpFactEndpoints</c>).
 /// </summary>
@@ -29,6 +29,10 @@ namespace Spaarke.Rules.Data;
 /// <para><b>Filing dates (1.11.0, 1.12.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
 /// link's <c>date</c> and the earliest priority made from it) is the one <see cref="IpFilingDateFact.Judge"/> gives, never the stored column.
 /// <c>dates.filingBasis</c> is given for the right itself only, and left out when there is none.</para>
+/// <para><b>Priority claim (1.14.0).</b> <c>priorityClaim.code</c> is <c>CLAIMED</c>, <c>NONE</c> or null; the object is always there. One right answers
+/// (<see cref="IpFactAssembly.PriorityClaimRight"/>), by what is stated on it and by its claimed priority links (<see cref="IpFactCodes.PriorityClaimOf"/>). Null is "not known", and
+/// a missing link is never <c>NONE</c>. It is named in <c>unavailableFacts</c> when the stated value is not known to this code, or when nothing says that priority is claimed while
+/// that right's links are not all written.</para>
 /// <para><b>Links pending (task 037b run row).</b> A right created by a family-wizard run whose links are not yet written
 /// (<see cref="IpFactWorld.LinksPending"/>) answers <c>linksPending: true</c>, an empty <c>links</c>, a null <c>dates.earliestPriority</c> and
 /// lists both in <c>unavailableFacts</c>: a half-written link set must never read as "no priority claim". When nothing is pending,
@@ -50,7 +54,7 @@ namespace Spaarke.Rules.Data;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.13.0";
+    internal const string ContractVersion = "1.14.0";
 
     /// <summary>What <c>unavailableFacts</c> holds when the right's latest reinstatement record is not one to be used.</summary>
     internal const string ReinstatementPath = "renewal.reinstatement";
@@ -77,6 +81,7 @@ internal static class IpFactReadModel
         var parent = right.ParentId is { } pid ? world.Rights.GetValueOrDefault(pid) : null;
         var nationalPhase = IpInternationalFilingDate.IsPhaseRoute(filingType?.Route);
         var filing = FilingDateOf(world, right);
+        var priorityClaim = PriorityClaimOf(world);
 
         var doc = new JsonObject
         {
@@ -186,6 +191,7 @@ internal static class IpFactReadModel
             },
             ["renewalInstruction"] = InstructionOf(world),
             ["renewalScope"] = RenewalScopeNode(world),
+            ["priorityClaim"] = new JsonObject { ["code"] = priorityClaim.Code },
         };
 
         // Contract 1.11.0: left out when there is none.
@@ -214,6 +220,9 @@ internal static class IpFactReadModel
             unavailable.Add("parent.lastPaidPeriod");
             unavailable.Add("parent.lastPaidOn");
         }
+
+        if (priorityClaim.Unavailable)
+            unavailable.Add("priorityClaim");
 
         doc["linksPending"] = world.LinksPending;
         if (unavailable.Count > 0)
@@ -402,16 +411,25 @@ internal static class IpFactReadModel
     private static DateOnly? EarliestPriority(IpFactWorld world, Guid rightId)
     {
         DateOnly? earliest = null;
-        foreach (var link in world.Links.Where(l => l.FromRightId == rightId && l.Claimed))
+        foreach (var link in IpFactAssembly.PriorityClaimLinks(rightId, world.Links, world.LinkTypes))
         {
-            var code = link.LinkTypeId is { } tId ? world.LinkTypes.GetValueOrDefault(tId)?.Code : null;
-            if (code is not ("PRIORITY" or "US_PROVISIONAL_BENEFIT"))
-                continue;
             if (LinkDate(world, link, outgoing: true) is { } date && (earliest is null || date < earliest))
                 earliest = date;
         }
 
         return earliest;
+    }
+
+    /// <summary>Whether the document's right claims priority (contract 1.14.0), and whether that is named as unavailable. No right that answers is null, not named.</summary>
+    private static (string? Code, bool Unavailable) PriorityClaimOf(IpFactWorld world)
+    {
+        if (IpFactAssembly.PriorityClaimRight(world.Subject, world.Rights, world.FilingTypes) is not { } id)
+            return (null, false);
+        var ofSubject = id == world.Subject.Id;
+        return IpFactCodes.PriorityClaimOf(
+            (ofSubject ? world.Subject : world.Rights[id]).PriorityClaim,
+            hasClaimedLink: world.PriorityClaimLinks.Count > 0 || IpFactAssembly.PriorityClaimLinks(id, world.Links, world.LinkTypes).Count > 0,
+            linksPending: ofSubject ? world.LinksPending : world.PriorityClaimLinksPending);
     }
 
     private static JsonArray Owners(IpFactWorld world, DateOnly asOf)
@@ -595,6 +613,9 @@ internal sealed record IpFactRight
 
     /// <summary>Task 064h: <c>sprk_renewalscope</c> (Engine-managed, Monitor only, Off); null when the right sets none.</summary>
     public long? RenewalScope { get; init; }
+
+    /// <summary><c>sprk_priorityclaim</c>: what is stated about a claim to an earlier filing date; null when nothing is.</summary>
+    public long? PriorityClaim { get; init; }
 }
 
 /// <summary>The columns of one <c>sprk_ipfamily</c> row the document reads.</summary>
@@ -726,6 +747,14 @@ internal sealed class IpFactWorld
     /// <summary>Whether the wizard run that created the subject has not completed its links (task 037b run row).</summary>
     public bool LinksPending { get; init; }
 
+    /// <summary>The claimed priority links this reader may see of the right that answers <c>priorityClaim</c>, when that is neither the subject nor its parent. They serve that fact
+    /// only: they are not in <see cref="Links"/>, and their other ends are not in <see cref="Rights"/>.</summary>
+    public IReadOnlyList<IpFactLink> PriorityClaimLinks { get; init; } = [];
+
+    /// <summary>Whether the links of the right that answers <c>priorityClaim</c>, when that is not the subject, are not all written, by that right's own wizard run. Read only when
+    /// it changes the answer (<see cref="IpFactAssembly.PriorityClaimRunRight"/>).</summary>
+    public bool PriorityClaimLinksPending { get; init; }
+
     /// <summary>The lasting reinstatement of <paramref name="rightId"/>. One that was not asked for throws: it is not "none".</summary>
     internal IpLastingReinstatement ReinstatementOf(Guid rightId) =>
         Reinstatements.TryGetValue(rightId, out var reinstatement)
@@ -846,6 +875,30 @@ internal static class IpFactCodes
         100000010 => "PATTERN",
         _ => null,
     };
+
+    internal const string PriorityClaimed = "CLAIMED";
+    internal const string PriorityNotClaimed = "NONE";
+
+    internal static string? PriorityClaim(long? v) => v switch { 100000000 => PriorityClaimed, 100000001 => PriorityNotClaimed, _ => null };
+
+    /// <summary>
+    /// The answer of the right that is asked whether priority is claimed (contract 1.14.0), and whether it is named as unavailable. A stated claim stands by itself. "None" that is stated
+    /// beside a claimed link is not known. With nothing stated a claimed link is a claim, and no link is not known: it is named while the links are not all written.
+    /// </summary>
+    internal static (string? Code, bool Unavailable) PriorityClaimOf(long? stated, bool hasClaimedLink, bool linksPending) => (stated, PriorityClaim(stated)) switch
+    {
+        (null, _) => hasClaimedLink ? (PriorityClaimed, false) : (null, linksPending),
+        (_, null) => (null, true),
+        (_, PriorityNotClaimed) when hasClaimedLink => (null, false),
+        (_, var code) => (code, false),
+    };
+
+    // The two link types that claim an earlier filing date.
+    internal const string PriorityLinkType = "PRIORITY";
+    internal const string UsProvisionalBenefitLinkType = "US_PROVISIONAL_BENEFIT";
+
+    /// <summary>Whether a claimed link of this type claims an earlier filing date.</summary>
+    internal static bool IsPriorityClaimLinkType(string? code) => code is PriorityLinkType or UsProvisionalBenefitLinkType;
 
     internal static string? OwnershipRole(long? v) => v switch { 100000000 => "APPLICANT", 100000001 => "OWNER", _ => null };
 

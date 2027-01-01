@@ -241,7 +241,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         + "sprk_lifecycle sprk_linktypeid sprk_locarnoclass sprk_markform sprk_maxclasses sprk_nationalphaseentrydate "
         + "sprk_nextrenewaldate sprk_niceclass sprk_niceedition sprk_officeid sprk_officekind sprk_oneclassperapplication "
         + "sprk_onedesignperapplication sprk_organizationid sprk_outsidedate sprk_outsidenumbernorm sprk_outsideofficeid "
-        + "sprk_ownershiprole sprk_paidon sprk_parentrightid sprk_publicationdate sprk_publicationnumbernorm sprk_recordedatofficedate "
+        + "sprk_ownershiprole sprk_paidon sprk_parentrightid sprk_priorityclaim sprk_publicationdate sprk_publicationnumbernorm sprk_recordedatofficedate "
         + "sprk_registrationdate sprk_registrationnumbernorm sprk_renewalhandledatparent sprk_renewalinstruction "
         + "sprk_renewalinstructionfromperiod sprk_renewalscope sprk_renewalservicestartdate sprk_route sprk_sharepercent sprk_st27state "
         + "sprk_st3code sprk_stageid sprk_status sprk_subtype sprk_targetfilingdate sprk_todate sprk_torightid sprk_treatyepc "
@@ -350,6 +350,8 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["IpFactRows.RenewalColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
         ["IpFactRows.OwnershipColumns"] = "the names of the columns a fact is made from, written once in code; its readers copy them into a query",
         ["IpFactPageReader.LinkEndColumns"] = "the names of a link's two ends, written once in code; private",
+        ["IpFactPageReader.PriorityClaimRightColumns"] = "the names of a right's parent and filing type, written once in code; private",
+        ["IpFactPageReader.PriorityClaimLinkColumns"] = "the names of a link's two ends, its type and whether it is claimed, written once in code; private",
         ["IpWizardRunRows.Columns"] = "the names of the three columns of a wizard run, written once in code; its reader copies them into a query",
         ["IpFactFilingDateParents.None"] = "the value for \"no parents were read\": two empty sets, open for reading only",
     };
