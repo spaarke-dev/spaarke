@@ -83,6 +83,8 @@ public sealed class OnBehalfOfProducerGuardTests
         ["set_OnBehalfOf: Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRecorder::CreateRunningAsync"] = Producers.Values.Last(),
         ["new RunIdentity: Sprk.Bff.Api.Services.Ai.PublicContracts.DurableStepContext::.ctor"] =
             "the contract's default Identity, new(null, null): no on-behalf-of (task 061). Not a producer, pinned because IL cannot tell null apart",
+        ["new RunIdentity: Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunJobHandler::RunStepsAsync"] =
+            "a workflow step's Identity (task 063h): the run's starter and a null on-behalf-of. Not a producer, pinned because IL cannot tell null apart",
     };
 
     // =============================================================================================
@@ -165,9 +167,21 @@ public sealed class OnBehalfOfProducerGuardTests
         Assert.Equal(["Singleton", "Transient", "Singleton"], ResolverLifetimes(fixture));
     }
 
-    [Fact(DisplayName = "Task 063g: NotificationRecipientAccess.CheckReadAsync, the check that logs no notification, is called by RunOnBehalfOfResolver only")]
-    public void CheckReadAsync_IsCalledByTheResolverOnly() =>
-        Assert.Equal([typeof(RunOnBehalfOfResolver)], ReadCheckCallers(typeof(Program).Assembly.GetTypes()));
+    /// <summary>The callers of <see cref="NotificationRecipientAccess.CheckReadAsync"/>, which writes no notification log, each with its reason. Exact.</summary>
+    private static readonly IReadOnlyDictionary<Type, string> ReadChecks = new Dictionary<Type, string>
+    {
+        [typeof(RunOnBehalfOfResolver)] = "how far the person a run acts for may read its subject, once, when the run's record is made",
+        [typeof(DurableRunAccessCheck)] = "whether the person who started a run may read its documents, before each step and each stored result; it logs the run id, the outcome and the reason code only",
+    };
+
+    [Fact(DisplayName = "Tasks 063g and 063h: NotificationRecipientAccess.CheckReadAsync, the check that logs no notification, is called by exactly the pinned types")]
+    public void CheckReadAsync_IsCalledByThePinnedTypesOnly()
+    {
+        Assert.Equal(
+            ReadChecks.Keys.Select(t => t.FullName).Order(StringComparer.Ordinal),
+            ReadCheckCallers(typeof(Program).Assembly.GetTypes()).Select(t => t.FullName).Order(StringComparer.Ordinal));
+        Assert.All(ReadChecks.Values, reason => Assert.True(reason.Trim().Length >= 20));
+    }
 
     [Fact(DisplayName = "Task 063g must-fire: a planted caller of CheckReadAsync is reported; a caller of CheckAsync is not")]
     public void ReadCheckCallers_PlantedCaller_IsReported()
