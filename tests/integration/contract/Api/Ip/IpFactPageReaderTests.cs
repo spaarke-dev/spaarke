@@ -67,17 +67,12 @@ public class IpFactPageReaderTests
         ["a wizard run that failed"] = w => AddRun(w, 100000003, FamilyId),
         ["a wizard run without a status"] = w => AddRun(w, null, FamilyId),
         ["a wizard run of another family"] = w => AddRun(w, 100000001, OtherFamilyId),
-        ["a wizard run of no family, and a right of none"] = w =>
-        {
-            AddRun(w, 100000001, null);
-            w.Row(RightTable, Open).Attributes.Remove("sprk_familyid");
-        },
+        ["a wizard run of no family"] = w => AddRun(w, 100000001, null),
         ["a batch id that is no run id"] = w =>
         {
             AddRun(w, 100000001, FamilyId);
             w.Row(RightTable, Open)["sprk_filingbatchid"] = "import 7";
         },
-        ["a right without a family"] = w => w.Row(RightTable, Open).Attributes.Remove("sprk_familyid"),
         ["a closed right"] = w =>
         {
             w.Row(RightTable, Open)["sprk_lifecycle"] = Opt(659490003);
@@ -394,6 +389,9 @@ public class IpFactPageReaderTests
             w.Row(RightTable, Parent)["sprk_familyid"] = Ref(FamilyTable, AddedFamily);
             w.Row(FamilyTable, AddedFamily)["owningteam"] = Ref("team", SecureTeam);
         },
+        ["a right without a family"] = w => w.Row(RightTable, Open).Attributes.Remove("sprk_familyid"),
+        ["a parent without a family"] = w => w.Row(RightTable, Parent).Attributes.Remove("sprk_familyid"),
+        ["a link's end without a family"] = w => w.Row(RightTable, WalledTarget).Attributes.Remove("sprk_familyid"),
         ["a parent without an owner that could be read"] = w => w.Row(RightTable, Parent).Attributes.Remove("owningteam"),
         ["a link's end with an empty flag"] = w => w.Row(RightTable, WalledTarget).Attributes.Remove("sprk_issecure"),
         ["a link's end that has no row"] = w => AddLink(w, Open, Id(99)),
@@ -686,7 +684,7 @@ public class IpFactPageReaderTests
             Move(w, FamilyColumn, AddedFamily);
             Restrict(w.Row(FamilyTable, AddedFamily), "secure");
         }, false, false),
-        ["no family"] = (w => Move(w, FamilyColumn, null), false, true),
+        ["no family"] = (w => Move(w, FamilyColumn, null), false, false),
         ["another parent"] = (w => Move(w, ParentColumn, OriginOfTarget), false, true),
         ["another parent, and the one it had is restricted now"] = (w =>
         {
@@ -722,23 +720,37 @@ public class IpFactPageReaderTests
             [.. stored ? new[] { Alone } : [], .. otherStays ? new[] { ReadableTarget } : []], notRead ? [Alone] : [], leftOut: (stored || notRead ? 0 : 1) + (otherStays ? 0 : 1));
     }
 
-    [Theory]
-    [InlineData(FamilyColumn, false)]
-    [InlineData(FamilyColumn, true)]
-    [InlineData(ParentColumn, false)]
-    public async Task ARightWithoutAFamilyOrAParent_IsStoredWhileItHasNone_AndNotWhenItGotOne(string column, bool restricted)
+    [Fact]
+    public async Task ARightWithoutAParent_IsStoredWhileItHasNone_AndNotWhenItGotOne()
     {
         var w = Scene().World;
-        Move(w, FamilyColumn, null);
         var reader = await ReaderAsync(w);
         var page = await reader.ReadAsync([Alone], Now, CancellationToken.None);
         AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [Alone], [], leftOut: 0);
 
-        Move(w, column, column == FamilyColumn ? AddedFamily : Added);
+        Move(w, ParentColumn, Added);
+
+        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [], [Alone], leftOut: 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARightWithoutAFamily_IsLeftOut_UntilItHasAnOrdinaryOne(bool restricted)
+    {
+        var w = Scene().World;
+        Move(w, FamilyColumn, null);
+        var page = await (await ReaderAsync(w)).ReadAsync([Alone], Now, CancellationToken.None);
+        page.Items.Should().BeEmpty();
+        page.LeftOut.Should().Be(1);
+
+        Move(w, FamilyColumn, AddedFamily);
         if (restricted)
             Restrict(w.Row(FamilyTable, AddedFamily), "secure");
 
-        AssertToStore(await reader.StillOrdinaryAsync(page, CancellationToken.None), [], restricted ? [] : [Alone], leftOut: restricted ? 1 : 0);
+        page = await (await ReaderAsync(w)).ReadAsync([Alone], Now, CancellationToken.None);
+        page.Items.Select(i => i.RightId).Should().Equal(restricted ? [] : [Alone]);
+        page.LeftOut.Should().Be(restricted ? 1 : 0);
     }
 
     private static void Move(InMemoryEntityWorld w, string column, Guid? to)
