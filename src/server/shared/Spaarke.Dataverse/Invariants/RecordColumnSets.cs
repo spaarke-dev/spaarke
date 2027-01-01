@@ -316,10 +316,13 @@ public static class RecordColumnSets
     /// is an assessment about the message; neither is the message. <c>sprk_sentby</c>, <c>sprk_directrecipient</c> and
     /// <c>sprk_communicationthread</c> are in <see cref="BffOwnedCommunicationColumns"/>, which every general writer refuses
     /// too.</para>
+    /// <para><b>The onboarding load of history</b> writes these columns from a file, through its own writer
+    /// (<c>BulkRecordWriter</c>). Its field mapping from the filing parent fills none of them
+    /// (<see cref="FieldMappingFromFilingParentJudgment"/>).</para>
     /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="BffOwnedCommunicationColumns"/> and the
     /// communication rule's <c>WriterOnlyColumns</c>. Extension: a script field-secures exactly the first, and the create path
     /// that the draft writers use and the rule selection both read the second, so neither can hold these columns. Cost of doing
-    /// nothing: a general update could change the content or the sender data of a message.</para>
+    /// nothing: the general writers and the create-time mapping would each need a list of their own.</para>
     /// <para><b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c> (the columns of
     /// <c>docs/data-model/sprk_communication.md</c>, and the writers that ask).</para>
     /// </remarks>

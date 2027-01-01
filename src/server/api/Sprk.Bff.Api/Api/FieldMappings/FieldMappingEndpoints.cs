@@ -664,8 +664,8 @@ public static class FieldMappingEndpoints
             }
 
             // The message columns of a communication are written only by the services that own message rows: a push with a rule to
-            // apply that targets one is refused whole, a preview too, before the source or a child is read. The rule stays valid
-            // (the send applies it).
+            // apply that targets one is refused whole, a preview too, before the source or a child is read. The rule stays valid:
+            // a send applies a rule from an analysis to an empty subject or body (SendTimeFieldMapping).
             if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns(
                     request.TargetEntity, rules.Select(r => r.TargetField)) is { } messageColumn)
             {

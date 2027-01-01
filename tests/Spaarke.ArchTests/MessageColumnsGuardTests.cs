@@ -22,10 +22,13 @@ namespace Spaarke.ArchTests;
 /// <c>CoreRecordPairUpdateCheckGuardTests</c> and <c>ExternalDocumentNarrowingGuardTests</c> make every member that sends a generic
 /// update ask one of them or be listed there with the reason its table or columns are fixed, so a new general writer is found by them
 /// and then by this guard. Each such member asks the message question too, or is in <see cref="NotAGeneralWriter"/>.
-/// <c>IGenericEntityService.UpdateAsync</c> and <c>BulkUpdateAsync</c>, which those two do not scan, are read here from source: a call
-/// whose table is not a constant is in <see cref="VariableTableUpdates"/> with its fixed columns, or asks.</para>
+/// <c>IGenericEntityService.UpdateAsync</c>, <c>BulkUpdateAsync</c>, <c>BulkUpdateIfRowVersionsMatchAsync</c> and <c>UpsertAsync</c>,
+/// which those two do not scan, are read here from source: a call whose table is not a constant is in
+/// <see cref="VariableTableUpdates"/> with its fixed columns, or asks. An upsert takes a row and no table, so each of its callers
+/// is.</para>
 /// <para><b>Known limits.</b> A table name held in a variable that only ever has one value reads as a variable (and is listed). A
-/// hand-written HTTP request is not seen.</para>
+/// hand-written HTTP request is not seen. Nor is <c>ExecuteTransactionAsync</c>: it takes a list of requests, whose rows and tables
+/// are mostly built in other members than the one that sends them, so the call does not say which table it writes.</para>
 /// </remarks>
 public class MessageColumnsGuardTests
 {
@@ -197,6 +200,8 @@ public class MessageColumnsGuardTests
         ["Sprk.Bff.Api.Services.ExternalAccess.ExternalAccessReconciliationJob.ApplyAsync"] =
             "The external grant and the contact-organization junction: their state and expiry.",
         ["Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.UpdateAsync"] = "The docketing policy and its versions.",
+        ["Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.WriteRunAsync"] = "An upsert of a sprk_playbookrun row.",
+        ["Sprk.Bff.Api.Services.Compose.ComposeCreateOnSavePromoter.PromoteIfEphemeralAsync"] = "An upsert of a sprk_document row.",
     };
 
     private const string PermissionAndRecord = "sprk_accesspermission and the access record.";
@@ -254,7 +259,8 @@ public class MessageColumnsGuardTests
         var (asking, _) = Scan(BffTypes.Value);
         var senders = IlCallScan.MethodReferences(BffTypes.Value)
             .Where(r => r.Target.DeclaringType is { } d && typeof(IGenericEntityService).IsAssignableFrom(d)
-                        && r.Target.Name is nameof(IGenericEntityService.UpdateAsync) or nameof(IGenericEntityService.BulkUpdateAsync))
+                        && r.Target.Name is nameof(IGenericEntityService.UpdateAsync) or nameof(IGenericEntityService.BulkUpdateAsync)
+                            or nameof(IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync) or nameof(IGenericEntityService.UpsertAsync))
             .Select(r => Key(IlCallScan.Outermost(r.Caller), CoreRecordPairUpdateCheckGuardTests.SourceMember(r.Caller, r.CallerMethod)))
             .ToHashSet(StringComparer.Ordinal);
         Assert.True(senders.Count > 20, $"Only {senders.Count} senders were found; the guard would be vacuous.");
@@ -280,18 +286,33 @@ public class MessageColumnsGuardTests
         const string Constant = "namespace N; class C { const string T = \"sprk_event\"; Task M() => _rows.UpdateAsync(T, id, fields, ct); }";
         Assert.Equal(["N.C.M"], VariableTableUpdatesIn([File("v.cs", Variable)], [File("v.cs", Variable)]));
         Assert.Empty(VariableTableUpdatesIn([File("c.cs", Constant)], [File("c.cs", Constant)]));
+
+        const string Conditional = """
+            namespace N;
+            class C
+            {
+                const string T = "sprk_event";
+                Task A(string table) => _rows.BulkUpdateIfRowVersionsMatchAsync(table, updates, ct);
+                Task B() => _rows.BulkUpdateIfRowVersionsMatchAsync(T, updates, ct);
+                Task D(Entity row) => _rows.UpsertAsync(row, ct);
+                Task E(Entity row) => _rows.UpsertAsync(row);
+            }
+            """;
+        Assert.Equal(["N.C.A", "N.C.D", "N.C.E"], VariableTableUpdatesIn([File("r.cs", Conditional)], [File("r.cs", Conditional)]));
     }
 
-    /// <summary>The members (<c>Namespace.Type.Member</c>) of <paramref name="files"/> that call <c>UpdateAsync</c> or
-    /// <c>BulkUpdateAsync</c> with a first argument that is no constant.</summary>
+    /// <summary>The members (<c>Namespace.Type.Member</c>) of <paramref name="files"/> that call <c>UpdateAsync</c>,
+    /// <c>BulkUpdateAsync</c> or <c>BulkUpdateIfRowVersionsMatchAsync</c> with a first argument that is no constant, or
+    /// <c>UpsertAsync</c>, whose first argument is the row.</summary>
     internal static IReadOnlyList<string> VariableTableUpdatesIn(
         IReadOnlyList<SharedColumnSetNoCopyGuardTests.SourceFile> files, IReadOnlyList<SharedColumnSetNoCopyGuardTests.SourceFile> sources)
     {
         var constants = new SharedColumnSetNoCopyGuardTests.ConstantTable(sources);
         return (from file in files
                 from call in file.Root.DescendantNodes().OfType<InvocationExpressionSyntax>()
-                where call.Expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "UpdateAsync" or "BulkUpdateAsync" }
-                      && call.ArgumentList.Arguments.Count >= 2
+                let name = (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.Text
+                where name is "UpdateAsync" or "BulkUpdateAsync" or "BulkUpdateIfRowVersionsMatchAsync" or "UpsertAsync"
+                      && call.ArgumentList.Arguments.Count >= (name == "UpsertAsync" ? 1 : 2)
                       && constants.Resolve(call.ArgumentList.Arguments[0].Expression, file.Path) is null
                 select MemberOf(call)).Distinct(StringComparer.Ordinal).ToList();
     }

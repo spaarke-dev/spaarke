@@ -940,8 +940,8 @@ internal static partial class RecordTableRules
     /// </summary>
     /// <remarks>
     /// Not asked by <see cref="RecordCreationService"/> for the request it is given, nor by rule selection: the draft writers create
-    /// their message through that service, and a rule for this table stays valid because the send applies it
-    /// (<c>SendTimeFieldMapping</c>). <b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c>.
+    /// their message through that service, and a rule for this table stays valid because a send applies a rule from an analysis to an
+    /// empty subject or body (<c>SendTimeFieldMapping</c>). <b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c>.
     /// </remarks>
     /// <param name="table">The table the write names.</param>
     /// <param name="keys">The payload's keys, in any form a writer sends.</param>

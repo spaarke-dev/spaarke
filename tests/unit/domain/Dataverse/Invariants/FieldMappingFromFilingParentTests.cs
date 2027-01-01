@@ -424,6 +424,31 @@ public class FieldMappingFromFilingParentTests
             world.Target(column).Reason.Should().Be(LoadedMappingReason.LandingColumn, column);
     }
 
+    /// <summary>A rule onto a message column of a communication fills nothing and its source column is not read; a rule onto the record's
+    /// label fills it, and so does the same rule onto another table's column of that name.</summary>
+    [Fact]
+    public async Task AMessageColumnOfACommunication_IsNeverFilled()
+    {
+        var world = WithAnAttorney(Message);
+        world.Parent["sprk_alias"] = "Acme matter";
+        world.Rules.AddRange(RecordColumnSets.MessageColumns.Select(c => Copy("sprk_alias", c)).Append(Copy("sprk_clientname", "sprk_name")));
+
+        var decision = await world.Decide(NewUnderTheMatter(Message));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues["sprk_name"].Should().Be("Acme");
+        decision.DerivedValues.Should().NotContainKeys(RecordColumnSets.MessageColumns);
+        var withAReasonOfTheirOwn = LandingColumns.WriterOwned.Concat(RecordColumnSets.CommunicationAccessColumns);
+        foreach (var column in RecordColumnSets.MessageColumns.Except(withAReasonOfTheirOwn, StringComparer.OrdinalIgnoreCase))
+            world.Target(column).Reason.Should().Be(LoadedMappingReason.SetBySpaarke, column);
+        new FieldMappingFromFilingParentJudgment(Message).ColumnsToRead(world.PlanFound(), out _).Should()
+            .Contain("sprk_clientname").And.NotContain("sprk_alias");
+
+        var onAnEvent = WithAnAttorney(Event);
+        onAnEvent.Rules.Add(Copy("sprk_clientname", "sprk_subject"));
+        (await onAnEvent.Decide(NewUnderTheMatter(Event))).DerivedValues["sprk_subject"].Should().Be("Acme");
+    }
+
     /// <summary>Two reads of the same rules may return them in any order.</summary>
     [Fact]
     public async Task RulesWithTheSameExecutionOrder_ApplyByTheirId_InWhateverOrderTheyWereRead()

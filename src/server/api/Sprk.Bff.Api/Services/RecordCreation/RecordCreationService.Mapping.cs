@@ -1288,8 +1288,9 @@ internal sealed partial class RecordCreationService
         // Task 018b-K2: a rule aimed at a column an app-only write is refused (InheritedAccessPermission.RefuseAppOnlyWrite) is
         // dropped with a warning that names the column and the refusal code. Mapping never refuses (FR-08).
         rules = DropAppOnlyRefusedRules(table, rules, warnings);
-        // The message columns of a communication are not filled at create, empty or not: the send fills an empty one
-        // (SendTimeFieldMapping). Counted in one log line; the rule itself is valid, so the person is not warned.
+        // The message columns of a communication are not filled at create, empty or not. The rule itself is valid, so the person is
+        // not warned and one log line counts them: a send applies a rule from an analysis to an empty subject or body
+        // (SendTimeFieldMapping).
         var messageRules = rules.RemoveAll(r =>
             r.TargetField is { } target && RecordTableRules.RefuseMessageColumns(table, [target]) is not null);
         if (messageRules > 0)
