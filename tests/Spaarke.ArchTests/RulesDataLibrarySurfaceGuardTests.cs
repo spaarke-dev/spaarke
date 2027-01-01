@@ -169,8 +169,6 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.Collections.Generic.CollectionExtensions"] = "GetValueOrDefault",
         ["System.Collections.Generic.Dictionary`2"] = ".ctor Add ContainsKey GetEnumerator Remove TryAdd TryGetValue get_Item get_Keys get_Values set_Item",
         ["System.Collections.Generic.Dictionary`2+Enumerator"] = "MoveNext get_Current",
-        ["System.Collections.Generic.Dictionary`2+ValueCollection"] = "GetEnumerator",
-        ["System.Collections.Generic.Dictionary`2+ValueCollection+Enumerator"] = "MoveNext get_Current",
         ["System.Collections.Generic.EqualityComparer`1"] = "Equals GetHashCode get_Default",
         ["System.Collections.Generic.HashSet`1"] = ".ctor Add Contains UnionWith get_Count",
         ["System.Collections.Generic.ICollection`1"] = "Contains CopyTo",
