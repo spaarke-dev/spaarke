@@ -11,15 +11,16 @@
 | **Task** | None active. #5028, our part, is merged (below). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5078 (https://github.com/spaarke-dev/spaarke/pull/5078) merged 2026-12-31 as `d58e36e650e68470ec9503824cd8d81b1132038c`; uac-r2 agreed at `5dac9fef90`. Live in build 121; **checked on dev 2026-12-31, PASS** (one decision and an identical repeat: one record, `replayed` true, no warnings). |
-| **Next Action** | Wait for: uac-r2's and data onboarding's word on 046 point E; data onboarding dev times (after the first dev build with 5114), their PRs 045, 046 and 036a; dev build 122. |
+| **Next Action** | Wait for: data onboarding dev times (after the first dev build with 5114), their PRs 045, 046 and 036a; dev build 122. |
 
 ## Onboarding 046 (set and clear Don't Monitor): design answered 2026-12-31, check these in the PR
 
 - **A, OK:** server compares `confirm` with the full result; codes the person may not see are shown as a number; `PastDue` shown; the confirmed numbers (no policy codes) in the clear's Decision Record.
 - **C, OK:** own 90 s limit told apart from a caller who went away; time of one record measured on dev before the live step (no cursor: a repeat starts at the first policy).
 - **D, changed:** look for the keyed record FIRST (a late repeat must not set the flag again); everything that can refuse the record runs before the flag write; flag written with the row version; derived record id; "newest decision" compares the value; the record does not say who set a flag that was already there.
-- **E, changed (uac-r2 must agree too):** the revision is registered with its own `sprk_matter`, not with the budget; both new subject lookups also go into `StampSourceColumns` for `sprk_decisionrecord` only; TypeScript and storage mirrors in the same PR; no core = refused before the flag; a budget with matter and project is NOT refused.
-- The two lookups on `sprk_decisionrecord` still need the owner's yes (the onboarding session asks).
+- **E, agreed by all three: in the WRITER** (our topology version is withdrawn). Only `sprk_regardingbudget` becomes a stamp source, Decision Record only. Budget with matter and project is not refused; no core, no budget, or a revision whose own matter differs = refused before the flag. Accepted limit: the stamp does not follow a later move of the budget.
+- **E, check in the PR:** (1) the budget's result is handed on with `For` set to the revision, otherwise `StampAsync` ignores it and writes no stamp, without an error; test through the real `StampAsync`. (2) a `sprk_recordtype_ref` row for `sprk_budgetrevision` (none on dev 2026-12-31), for every environment, in the owner's request; the stamp job leaves typed and untyped records alone.
+- The two lookups on `sprk_decisionrecord` and the record type row still need the owner's yes (the onboarding session asks).
 
 ## #5028: "who is the caller" not answered says "try again"
 
