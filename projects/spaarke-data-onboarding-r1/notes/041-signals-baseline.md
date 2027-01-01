@@ -90,7 +90,7 @@ Agreed with the rules owner and built in task 045, part 045a. What is stored, wh
 - More than 100,000 hits or Signals for one policy: the read stops there and the policy fails.
 - **Reads per hit.** The core record and the owner are derived for every hit, live or not, and again for each Signal written: a few reads each. The record type of a core table is read once per evaluation, no longer per hit; the write still reads it.
 - A date is compared by the day of its stored value, which is the UTC day in a user-local column. Validation and the bulk writer compare the same day (task 044).
-- A field-secured column that a live rule tests must be proven readable, or the pass is refused (`045-baseline-pass.md`). Another column the BFF cannot read counts as empty.
+- A field-secured column that a live rule tests must be proven readable, or the pass is refused (`045-baseline-pass.md`).
 - A rule with one clause held by an old live row and another held only by the cleared record counts as live.
 - A subject the rule cannot judge for want of an input is neither baselined nor counted. It can raise when the input arrives.
 - The Dataverse client can repeat a create by itself. The pass then meets its own Signal, does not count it and stops as failed; the next call goes on. The sum of `Baselined` can be too low by it.

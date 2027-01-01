@@ -252,6 +252,8 @@ public class PolicyStepTests
     [InlineData("another function", TriggerPolicyValidator.CodeListMissingCode)]
     [InlineData("two match columns", TriggerPolicyValidator.CodeListsDifferCode)]
     [InlineData("two lists of one match column", null)]
+    [InlineData("one match column in other letters", null)]
+    [InlineData("two lists of one match column in two spellings", null)]
     public async Task ThePlaceOfTheCodes_IsThatOfTheListsThatFillTheColumn(string lists, string? code)
     {
         var types = new ReferenceTable();
@@ -265,12 +267,14 @@ public class PolicyStepTests
             "another table" => [(entity with { Table = "sprk_project" }, list)],
             "another function" => [(entity with { Fields = [entity.Fields[0] with { Rule = new TransformRule("trim", entity.Fields[0].Rule.Arguments) }] }, list)],
             "two match columns" => [(entity, list), .. Filling("others", "sprk_name")],
+            "one match column in other letters" => Filling("types", "sprk_Code"),
+            "two lists of one match column in two spellings" => [(entity, list), .. Filling("others", "sprk_Code")],
             _ => [(entity, list), .. Filling("others", "sprk_code")],
         });
 
         if (code is null)
         {
-            outcome.Policy.Should().NotBeNull();
+            outcome.Policy!.CodeColumns.Should().ContainSingle().Which.Source.Column.Should().Be("sprk_code");
             return;
         }
 

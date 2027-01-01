@@ -135,7 +135,8 @@ public sealed class PolicyStep(ITriggerPolicyColumnCatalog catalog, IGenericEnti
             .Where(entry => Guid.TryParse(TransformValues.Trimmed(row.Values.GetValueOrDefault(entry.Column)), out _))
             .Select(entry => (entry.Source, Guid.Parse(TransformValues.Trimmed(row.Values[entry.Column])!)));
 
-    /// <summary>Where the code lists that fill the column find their rows.</summary>
+    /// <summary>Where the code lists that fill the column find their rows, by the column's logical name: a mapping may write it in any letter
+    /// case.</summary>
     private static TriggerPolicyCodeColumn[] SourcesOf(MappingDefinition mapping, string table, string column) =>
     [
         .. mapping.Entities.Where(entity => entity.Table == table)
@@ -143,7 +144,7 @@ public sealed class PolicyStep(ITriggerPolicyColumnCatalog catalog, IGenericEnti
             .Where(field => field.Column == column && field.Rule.Function == CodeListFunction.FunctionName)
             .Select(field => mapping.CodeLists[(string)field.Rule.Arguments[1].Constant!].Target)
             .Where(target => target.Kind is CodeListKind.Reference)
-            .Select(target => new TriggerPolicyCodeColumn(target.Table, target.Column))
+            .Select(target => new TriggerPolicyCodeColumn(target.Table, target.Column.ToLowerInvariant()))
             .Distinct(),
     ];
 

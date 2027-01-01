@@ -23,8 +23,8 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// same lease and renews it as the scheduler does (<see cref="ScheduledJobLeaseHold"/>), so the two never run together; a scheduled run that
 /// falls due meanwhile is skipped by the scheduler. Event triggers and the re-evaluation after a publish take no lease: the key of a Signal's
 /// episode decides between them and a pass.</para>
-/// <para><b>Codes.</b> A trigger policy does not say which column of a reference table its codes are, so a policy with a rule that tests a
-/// code on a lookup column is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
+/// <para><b>Codes.</b> A code on a lookup column compares with the text of the match column that the trigger policy names for it; a policy that
+/// names none for a tested lookup is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
 /// <para><b>Registration.</b> <c>MonitoringModule</c>, for its first caller, the Don't Monitor route.</para>
 /// <para>§11: <i>Existing</i> - <see cref="SignalReevaluationJob"/> evaluates every policy, but with no batch or record of its own and it raises.
 /// <i>Extension</i> - a scheduled job may not depend on the lease (Enforced by: <c>WorkloadPlacementGuardTests</c>), and which hits are live is a
@@ -209,8 +209,8 @@ public sealed class SignalBaseline
         }
     }
 
-    /// <summary>Whether this connection reads every column that a live rule tests and every match column: one that it may not read comes back
-    /// absent, as an empty one does. Only a field-secured one needs the proof; no answer about a column counts as secured.</summary>
+    /// <summary>Whether this connection reads every column that a live rule tests and every match column. A field-secured one needs the proof;
+    /// no answer about a column counts as secured.</summary>
     private async Task<bool> ColumnsAreReadableAsync(
         ImportTriggerPolicy policy, Func<string, Task<IReadOnlyDictionary<string, ColumnMetadata>>> metadataOf, CancellationToken ct)
     {

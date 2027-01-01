@@ -79,7 +79,8 @@ A boolean, a decimal and a whole number have one code in validation and in the w
 
 ### Known limits
 
-- A reference row whose text starts with spaces is not found by its code: Dataverse compares the stored text. Validation reports the code as not found.
+- A reference row whose text starts with spaces is not found by its code: Dataverse compares the stored text. Validation reports the code as not found. For the same reason a second active row that differs only by such spaces is not seen as a duplicate; both rows have the same fact.
+- The writer does not resolve the codes again. When the text of a reference row changes between validation and load, the rule no longer matches it, and the pass refuses the policy (`code_not_resolved`) after the rows are written.
 - The key column of a reference table is its name with `id`, as for every table here.
 - A table that the batch does not load can be named in a custom policy. A rule on a lookup of it has no code list and is invalid.
 

@@ -1107,8 +1107,8 @@ public partial class SignalReevaluationJobTests
             .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Refused, SignalBaseline.CodeNotResolved));
     }
 
-    /// <summary>A field-secured column that this connection may not read looks empty, so what a live rule tests is proven first: its code, its
-    /// status, its date, and the match column of a reference table.</summary>
+    /// <summary>A field-secured column that a live rule tests needs its proof, or the pass is refused: a lookup, a status, a date, and the
+    /// match column of a reference table.</summary>
     [Theory]
     [InlineData("sprk_matter", "sprk_mattertype", null)]
     [InlineData("sprk_matter", "sprk_matterstatus", null)]
