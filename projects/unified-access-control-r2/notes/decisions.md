@@ -4308,3 +4308,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5149 AGREE at the new head 43638bc679229328d535ef4ed86cf7d0015466d2 (one constant reused, behaviour the same).
 - 2027-01-01: onboarding: scripts that write are dry runs unless -Apply is given: theirs and the two deleting ones in one small PR, the other ten as one issue.
 - 2027-01-01: PR 5149 LANDED 16b451d140e3906810ab233057c6329fc8e32b5d, content checked. PR 5160 (#5150) AGREE at eabfeac553f9f8521e4b75ae72eabda886d29091; before ReportOnlyTables is changed anywhere, the report's notInstalledTables is read too.
+- 2027-01-01: mcp-r2, the saved matter summary is made from the matter's own records: AGREE at 0f7ce537ba, conditions in private notes.
