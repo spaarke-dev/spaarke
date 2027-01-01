@@ -822,6 +822,62 @@ function setFormTextValue(fieldName: string, value: string | null): boolean {
   }
 }
 
+/** What the control hands to the pre-save script for a new record's first save (the two writers below add more keys). */
+interface IPendingRegarding {
+  hostEntity: string;
+  entityType: string;
+  lookupAttribute?: string;
+  recordId: string;
+  recordName: string;
+  recordUrl: string;
+  recordNumber: string | null;
+  ancestorStamps: ICoreAncestorStamp[];
+  clearLookups: string[];
+}
+
+/**
+ * v1.6.16 (#5193) — Puts a pick on the NEW form at once, in the pre-save script's order: clears, fields, lookup, stamps.
+ * The form then holds its own choice, which is how the pre-save script and a redrawn control know it is this form's.
+ */
+function stagePickOnNewForm(pending: IPendingRegarding): void {
+  for (const column of pending.clearLookups) setFormTextValue(column, null);
+  setFormTextValue('sprk_regardingrecordid', pending.recordId);
+  setFormTextValue('sprk_regardingrecordname', pending.recordName);
+  setFormTextValue('sprk_regardingrecordurl', pending.recordUrl);
+  setFormTextValue('sprk_regardingrecordnumber', pending.recordNumber);
+  if (pending.lookupAttribute) {
+    setFormLookupValue(pending.lookupAttribute, pending.entityType, pending.recordId, pending.recordName);
+  }
+  for (const stamp of pending.ancestorStamps) {
+    if (stamp.lookupAttribute === pending.lookupAttribute) continue;
+    setFormLookupValue(stamp.lookupAttribute, stamp.entityType, stamp.recordId, '');
+  }
+}
+
+/**
+ * v1.6.16 (#5193) — The choice already made on this new form, when the form redraws the control. `null` when there is
+ * none, or when the form does not confirm it: `sprk_regardingrecordid` must hold its record, and so must its lookup
+ * where the form has that column. A fresh form holds neither, so another form's choice is never taken over.
+ */
+function readOwnPendingChoice(hostEntity: string): IRegardingSelection | null {
+  const pending = (window as unknown as { __sprk_regarding_pending__?: Partial<IPendingRegarding> })
+    .__sprk_regarding_pending__;
+  if (!pending?.recordId || !pending.entityType || pending.hostEntity !== hostEntity) return null;
+  const xrm = getXrm('page') as unknown as HostXrm | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const page = xrm?.Page as any;
+  try {
+    const wanted = cleanGuid(pending.recordId).toLowerCase();
+    const same = (id: unknown): boolean => typeof id === 'string' && cleanGuid(id).toLowerCase() === wanted;
+    if (!same(page?.getAttribute?.('sprk_regardingrecordid')?.getValue?.())) return null;
+    const lookup = pending.lookupAttribute ? page.getAttribute(pending.lookupAttribute) : null;
+    if (lookup && !same(lookup.getValue?.()?.[0]?.id)) return null;
+    return { entityType: pending.entityType, recordId: pending.recordId, recordName: pending.recordName ?? '' };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Adapt the internal `TODO_REGARDING_CATALOG` shape (used by the write path
  * per ADR-024) to the shared `RecordTypeCatalogEntry` shape consumed by
@@ -975,6 +1031,14 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
     }
     if (getHostRecordId()) {
       autoDetectFiredRef.current = true;
+      return;
+    }
+
+    // #5193 — the form redrew the control: the choice made on it stands, and is not detected anew from its lookups.
+    const ownChoice = readOwnPendingChoice(hostEntity);
+    if (ownChoice) {
+      autoDetectFiredRef.current = true;
+      setSelectedTarget(ownChoice);
       return;
     }
 
@@ -1461,17 +1525,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // key (its TEXT_FIELDS array explicitly enumerates the 3 legacy
         // fields; unrecognized keys are simply not consumed).
         if (!writeCtx.hostRecordId) {
-          // 045c: the auto-detect path stages the detected parent's number straight onto the form attribute, and only
-          // when it has one. A pick of a target with no number must clear what is staged, or the previous parent's
-          // number is saved beside the new parent.
-          if (typeof result.recordNumber !== 'string' || result.recordNumber.length === 0) {
-            setFormTextValue('sprk_regardingrecordnumber', null);
-          }
-          (
-            window as unknown as {
-              __sprk_regarding_pending__?: Record<string, unknown>;
-            }
-          ).__sprk_regarding_pending__ = {
+          const pending = {
             hostEntity: writeCtx.hostEntity,
             entityType: selection.entityType,
             entitySet: result.catalogEntry?.entitySet,
@@ -1485,7 +1539,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
             // number), producing "Regarding Name = number" on CREATE.
             recordName: result.displayName ?? selection.recordName,
             recordUrl: buildRecordUrl(selection.entityType, selection.recordId),
-            recordNumber: result.recordNumber ?? null,
+            // 045c: a target with no number clears the previous parent's number, on the form too.
+            recordNumber: result.recordNumber || null,
             // v1.5.0 (FR-26 / task 051) — the ancestor stamp IS the access edge
             // for this child, so it MUST ride the same INSERT as the regarding
             // fields. Never a follow-up update: a crash between create and stamp
@@ -1498,6 +1553,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
             ancestorStamps: result.ancestorStamps ?? [],
             clearLookups: result.clearLookups ?? [],
           };
+          (window as unknown as { __sprk_regarding_pending__?: IPendingRegarding }).__sprk_regarding_pending__ =
+            pending;
+          stagePickOnNewForm(pending);
         }
 
         // Notify the PCF class so the bound `sprk_regardingrecordtype` lookup

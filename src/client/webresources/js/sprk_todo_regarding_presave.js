@@ -116,6 +116,11 @@
  *
  * # Version
  *
+ * v1.5.0 — the payload is taken only when the form being saved confirms it: the
+ *          lookup it names holds its record on THIS form or, where the form has
+ *          no such column, sprk_regardingrecordid does. Otherwise nothing is
+ *          staged and it is logged. Needs RegardingResolver 1.6.16, which puts a
+ *          pick on the form at once (2027-01-01, #5193)
  * v1.4.0 — every lookup this script stages or clears gets setSubmitMode("always"),
  *          because the four sprk_regarding{core} controls are now read-only on the
  *          to-do / event / communication / analysis forms and a disabled control
@@ -143,7 +148,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
 
     /** Version for diagnostic logging. */
-    ns.VERSION = "1.4.0";
+    ns.VERSION = "1.5.0";
 
     /**
      * Resolver text/url fields written verbatim from the pending payload.
@@ -237,6 +242,15 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
                 console.warn(
                     "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Pending payload missing required keys (entityType, recordId); skipping",
                     pending
+                );
+                return;
+            }
+
+            // v1.5.0 (#5193) — a new record takes only the choice made on its own form.
+            if (!isConfirmedByForm(formContext, pending)) {
+                console.warn(
+                    "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] The form being saved does not hold the pending " +
+                        "related record; nothing staged"
                 );
                 return;
             }
@@ -354,6 +368,35 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    /**
+     * v1.5.0 (#5193) — whether the form being saved holds the payload's record: in the
+     * lookup the payload names or, where the form has no such column, in
+     * sprk_regardingrecordid. Neither column on the form means it cannot be told: false.
+     */
+    function isConfirmedByForm(formContext, pending) {
+        try {
+            var lookupName = pending.lookupAttribute || deriveLookupAttribute(pending.entityType);
+            var lookup = lookupName ? formContext.getAttribute(lookupName) : null;
+            if (lookup) {
+                var value = lookup.getValue();
+                return Boolean(value && value[0]) && sameId(value[0].id, pending.recordId);
+            }
+            var recordId = formContext.getAttribute("sprk_regardingrecordid");
+            return Boolean(recordId) && sameId(recordId.getValue(), pending.recordId);
+        } catch (err) {
+            console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Could not read the form:", err);
+            return false;
+        }
+    }
+
+    /** Compares two record ids, whatever their case and braces. An empty id matches nothing. */
+    function sameId(a, b) {
+        var clean = function (id) {
+            return String(id || "").replace(/[{}]/g, "").trim().toLowerCase();
+        };
+        return clean(a) !== "" && clean(a) === clean(b);
+    }
 
     /**
      * Map a destination attribute logical name to the corresponding key on the

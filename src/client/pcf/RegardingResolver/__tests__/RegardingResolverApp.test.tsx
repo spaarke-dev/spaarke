@@ -1650,7 +1650,7 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
         }
       });
 
-      test('picking a target that HAS a number does not clear it (the bridge carries the new one)', async () => {
+      test('picking a target that HAS a number puts that number on the form (and on the bridge)', async () => {
         const { numberWrites, restore } = withCreateModeXrmAndNumberAttr();
         try {
           mockApplyResolverFields.mockResolvedValueOnce({
@@ -1673,7 +1673,7 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             expect((window as any).__sprk_regarding_pending__?.recordNumber).toBe('MAT-B');
           });
-          expect(numberWrites).toEqual([]);
+          expect(numberWrites).toEqual(['MAT-B']);
         } finally {
           restore();
         }
@@ -2770,6 +2770,130 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
           expect(w.__sprk_regarding_pending__).toBeUndefined();
         }
       );
+
+      describe('#5193 — a new record takes only the related record chosen on its own form', () => {
+        // The real pre-save script, so the two halves are tested together.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const presave = require('../../../webresources/js/sprk_todo_regarding_presave.js');
+        const PICKED = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; // what the picker mock selects: a matter
+        const save = (page: unknown) => presave.onSave({ getFormContext: () => page });
+        const openControl = () => {
+          const { context } = buildContext();
+          return renderWithProvider(
+            <RegardingResolverApp
+              context={context as unknown as Parameters<typeof RegardingResolverApp>[0]['context']}
+              readOnly={false}
+              onRecordTypeChanged={() => undefined}
+              version="1.6.16"
+            />
+          );
+        };
+        const pickOn = async (page: unknown) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const w = window as any;
+          w.Xrm = { WebApi: xrmWebApiStub(), Page: page };
+          const view = openControl();
+          fireEvent.click(screen.getByTestId('polymorphic-picker-trigger'));
+          await waitFor(() => expect(w.__sprk_regarding_pending__?.recordId).toBe(PICKED));
+          return { w, view };
+        };
+        const settle = () =>
+          act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 50));
+          });
+
+        test('a pick is on the form at once, and the save keeps it', async () => {
+          const form = makeForm('', {});
+          const { w } = await pickOn(form.page);
+
+          expect(form.store.sprk_regardingmatter).toEqual([expect.objectContaining({ id: PICKED })]);
+          expect(form.store.sprk_regardingrecordid).toBe(PICKED);
+
+          save(form.page);
+          expect(form.store.sprk_regardingmatter).toEqual([expect.objectContaining({ id: PICKED })]);
+          expect(w.__sprk_regarding_pending__).toBeUndefined();
+        });
+
+        test('a blank new form after one that was closed without saving stays blank', async () => {
+          const { w, view } = await pickOn(makeForm('', {}).page);
+          view.unmount();
+
+          const blank = makeForm('', {});
+          w.Xrm.Page = blank.page;
+          openControl();
+          await settle();
+          save(blank.page);
+
+          expect(blank.writes).toEqual([]);
+        });
+
+        test('a pick, then a redraw of the control, then the save: the pick is saved', async () => {
+          const form = makeForm('', { sprk_regardingproject: null, sprk_regardingcommunication: null });
+          const { view } = await pickOn(form.page);
+          view.unmount();
+          mockResolveRecordType.mockClear();
+
+          openControl();
+          await settle();
+          expect(mockResolveRecordType).not.toHaveBeenCalled(); // not detected anew
+          save(form.page);
+
+          expect(form.store.sprk_regardingmatter).toEqual([expect.objectContaining({ id: PICKED })]);
+          expect(form.store.sprk_regardingrecordid).toBe(PICKED);
+        });
+
+        test('a redraw keeps a choice whose stamp sits in another lookup', async () => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const w = window as any;
+          const form = makeForm('', {
+            sprk_regardingmatter: matter(PARENT_B), // the stamp; the catalog lists matter first
+            sprk_regardingcommunication: [{ id: PICKED, name: 'Re', entityType: 'sprk_communication' }],
+            sprk_regardingrecordid: PICKED,
+          });
+          w.Xrm = { WebApi: xrmWebApiStub(), Page: form.page };
+          w.__sprk_regarding_pending__ = {
+            hostEntity: 'sprk_todo',
+            entityType: 'sprk_communication',
+            lookupAttribute: 'sprk_regardingcommunication',
+            recordId: PICKED,
+            recordName: 'Re',
+            ancestorStamps: [],
+            clearLookups: [],
+          };
+
+          openControl();
+          await settle();
+
+          expect(form.writes).toEqual([]);
+          expect(w.__sprk_regarding_pending__.entityType).toBe('sprk_communication');
+        });
+
+        test('a second new record under the same parent is detected in full, not taken from the closed one', async () => {
+          const { w, view } = await pickOn(makeForm('', {}).page);
+          view.unmount();
+          mockResolveRecordType.mockClear();
+
+          const second = makeForm('', { sprk_regardingmatter: matter(PICKED) });
+          w.Xrm.Page = second.page;
+          openControl();
+          await settle();
+
+          expect(second.store.sprk_regardingrecordid).toBe(PICKED);
+          expect(second.store.sprk_regardingrecordtype).toEqual([expect.objectContaining({ id: 'rt-guid' })]);
+        });
+
+        test('a form without the lookup column keeps its pick', async () => {
+          const form = makeForm('', {});
+          delete form.store.sprk_regardingmatter;
+          await pickOn(form.page);
+          form.store.sprk_regardingrecordname = null;
+
+          save(form.page);
+
+          expect(form.store.sprk_regardingrecordid).toBe(PICKED);
+          expect(form.store.sprk_regardingrecordname).toBe('Smith v. Jones');
+        });
+      });
 
       test('a new record saved quickly still gets its type and number, and leaves nothing for the next new record', async () => {
         const { w, form, finish } = await openNewRecord('type');
