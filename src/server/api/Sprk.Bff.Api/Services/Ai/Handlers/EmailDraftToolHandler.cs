@@ -131,6 +131,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
     private const int MaxSourceRefs = 20;
     private const int MaxSubjectLength = 400;
     private const string BodyRequired = "A non-empty 'body' string is required.";
+    private const string ReducedNote = " Some formatting was left out of the draft.";
     private const int NameTruncateLength = 200;
 
     /// <summary>
@@ -516,7 +517,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                 ? DataverseRecordCitations.RecordPath(CommunicationTable, communicationId.Value)
                 : null;
 
-            var reducedNote = args.BodyReduced ? " Some formatting was left out of the draft." : string.Empty;
+            var reducedNote = args.BodyReduced ? ReducedNote : string.Empty;
 
             var result = ToolResult.Ok(
                 HandlerId, tool.Id, tool.Name,
@@ -649,9 +650,27 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                 };
 
             var draft = await _emailDraftAi.DraftAsync(request, cancellationToken).ConfigureAwait(false);
+
+            // The formatting of an HTML draft is limited to text. Only the draft: the source email is not part of the result.
+            var draftReduced = false;
+            if (thread.IsHtml && !string.IsNullOrWhiteSpace(draft))
+            {
+                var reduced = DraftedEmailHtml.ReduceWithAddresses(draft);
+                if (reduced.Html is null)
+                {
+                    return LogThreadOutcome(context, method, args.CommunicationId,
+                        Error(tool, "The draft could not be used as HTML. Write it as plain text, or make it shorter.",
+                            ToolErrorCodes.ValidationFailed, startedAt),
+                        stopwatch, resultLength: 0);
+                }
+
+                draft = reduced.HasText ? reduced.Html : null;
+                draftReduced = reduced.HasRemovals;
+            }
+
             if (string.IsNullOrWhiteSpace(draft))
             {
-                // NullEmailDraftAi (AI gate off) or a best-effort failure returns null.
+                // NullEmailDraftAi (AI gate off) or a best-effort failure returns null; a draft that shows no text is none.
                 return LogThreadOutcome(context, method, args.CommunicationId,
                     Error(tool, "AI drafting is unavailable; no draft was produced.", ToolErrorCodes.DependencyUnavailable, startedAt),
                     stopwatch, resultLength: 0);
@@ -669,11 +688,12 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                     draft,
                     emlDocumentId = thread.EmlDocumentId
                 },
-                summary: method == MethodForward
+                summary: (method == MethodForward
                     ? "Drafted a forwarding note. This is the authored message region only — the composer preserves the " +
                       "original thread below it. Hand the draft to the Forward composer's bodyOverride; do not restate it in chat."
                     : "Drafted a reply body. This is the authored message region only — the composer preserves the quoted " +
-                      "thread below it. Hand the draft to the Reply composer's bodyOverride; do not restate it in chat.",
+                      "thread below it. Hand the draft to the Reply composer's bodyOverride; do not restate it in chat.")
+                    + (draftReduced ? ReducedNote : string.Empty),
                 confidence: 1.0,
                 execution: Timed(startedAt));
 

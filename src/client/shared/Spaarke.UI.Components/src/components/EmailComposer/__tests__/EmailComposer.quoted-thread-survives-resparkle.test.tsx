@@ -21,6 +21,7 @@ import * as React from 'react';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { EmailComposer } from '../EmailComposer';
+import { SendEmailPage } from '../wrappers/SendEmailPage';
 import type { IEmailComposerProps, IEmailComposerHandle, IEmailAiDraftResult } from '../EmailComposer.types';
 
 const noopFetch = jest.fn();
@@ -85,6 +86,29 @@ describe('D-5 — quoted thread survives an in-dialog re-sparkle after a card-se
       // …AND the ORIGINAL quoted thread survives below it (the D-5 invariant).
       expect(body).toContain('Original thread body — keep me.');
     });
+  });
+
+  it('SendEmailPage hands initialQuotedThread to the engine: the AI gets the whole body, and the thread stands below its draft', async () => {
+    const onDraftWithAi = jest.fn().mockResolvedValue(RESPARKLE_RESULT);
+    renderWithProviders(
+      <SendEmailPage
+        mode="reply"
+        authenticatedFetch={noopFetch as unknown as IEmailComposerProps['authenticatedFetch']}
+        bffBaseUrl="https://bff.example.test"
+        initialBody={SEEDED_BODY}
+        initialQuotedThread={QUOTED_THREAD}
+        onDraftWithAi={onDraftWithAi}
+      />
+    );
+
+    await openQuickResponses();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Make it concise' }));
+
+    expect(await screen.findByText('Actually, let me get back to you tomorrow.')).toBeInTheDocument();
+    expect(screen.getAllByText('Original thread body — keep me.')).toHaveLength(1);
+    expect(onDraftWithAi).toHaveBeenCalledWith(
+      expect.objectContaining({ currentBody: expect.stringContaining('Original thread body — keep me.') })
+    );
   });
 
   it('REGRESSION GUARD: without initialQuotedThread (the pre-fix shape), the re-sparkle DROPS the quoted thread', async () => {

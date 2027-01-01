@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Communication;
 
 namespace Sprk.Bff.Api.Api;
 
@@ -22,6 +23,11 @@ namespace Sprk.Bff.Api.Api;
 /// <para>
 /// ADR-015: logs identifiers/sizes only (the facade owns the AI call + minimal-text logging).
 /// </para>
+/// <para>
+/// The formatting of an HTML draft is limited to text (<see cref="DraftedEmailHtml"/>), links that were in
+/// <see cref="CommunicationDraftRequest.CurrentBody"/> included. A quoted email in <c>CurrentBody</c> is context for the
+/// draft only: the composer keeps its own copy and puts that below the draft.
+/// </para>
 /// </remarks>
 public static class CommunicationDraftEndpoints
 {
@@ -41,8 +47,8 @@ public static class CommunicationDraftEndpoints
 
     /// <summary>
     /// Validates the request and delegates generation to <see cref="IEmailDraftAi"/>. A <c>null</c> result
-    /// (AI disabled or completion failed) maps to a 503-style ProblemDetails so the composer can surface a
-    /// clean "try again later" message rather than a hard error.
+    /// (AI disabled or completion failed), and HTML that cannot be used or shows no text, maps to a 503-style
+    /// ProblemDetails so the composer can surface a clean "try again later" message rather than a hard error.
     /// </summary>
     internal static async Task<IResult> DraftAsync(
         CommunicationDraftRequest request,
@@ -80,9 +86,15 @@ public static class CommunicationDraftEndpoints
             },
             ct);
 
+        if (request.IsHtml && !string.IsNullOrWhiteSpace(text))
+        {
+            var reduced = DraftedEmailHtml.ReduceWithAddresses(text);
+            text = reduced.HasText ? reduced.Html : null;
+        }
+
         if (string.IsNullOrWhiteSpace(text))
         {
-            logger.LogInformation("[EMAIL-DRAFT] No draft produced for Intent={Intent} (AI unavailable or empty).", request.Intent);
+            logger.LogInformation("[EMAIL-DRAFT] No draft produced for Intent={Intent} (AI unavailable, empty or not usable).", request.Intent);
             return Results.Problem(
                 detail: "AI drafting is currently unavailable. Please try again later.",
                 statusCode: StatusCodes.Status503ServiceUnavailable,

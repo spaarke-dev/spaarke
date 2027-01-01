@@ -69,6 +69,7 @@ import { readSourceIsInternalOnly } from './sourceInternalOnly';
 // `./attachmentsSource`, and `./launchCreate` copies are deleted
 // (email-communication-solution-r5 FR-08/FR-18 two-layer split).
 import {
+  buildQuotedThread,
   deriveComposerFields,
   type ComposerMode,
   fetchSourceAttachments,
@@ -587,6 +588,8 @@ export const CommunicationActionsApp: React.FC<ICommunicationActionsAppProps> = 
         void refreshHostForm();
       },
       onClose: () => setComposerMode(null),
+      // The same quoted thread as in the initial body: an AI draft replaces the body, and the composer puts this below it.
+      initialQuotedThread: composerMode === 'compose' ? undefined : buildQuotedThread(prefill) || undefined,
       ...deriveComposerFields(composerMode, prefill),
     };
   }, [

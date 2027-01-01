@@ -202,7 +202,7 @@ public class OutputRouterTests
     {
         // A truncated payload no longer carries the email envelope — the leg must fail
         // LOUDLY on the stored marker (deterministic), never deliver from pre-store state.
-        var binding = BuildBinding() with { Disposition = BindingDisposition.Email };
+        var binding = BuildEmailBinding();
         var sender = new RecordingEmailSender(_sessionManager);
         var oversized = "{\"email\":{\"to\":[\"u@x.com\"],\"subject\":\"s\",\"htmlBody\":\""
             + new string('b', SessionLedger.InlinePayloadCapBytes) + "\"}}";
@@ -266,7 +266,7 @@ public class OutputRouterTests
     [Fact]
     public async Task RouteAsync_EmailDisposition_StoresEntryThenDeliversEnvelopeViaSender()
     {
-        var binding = BuildBinding() with { Disposition = BindingDisposition.Email };
+        var binding = BuildEmailBinding();
         var sender = new RecordingEmailSender(_sessionManager);
         var payload = ParseJson("""
             {
@@ -293,7 +293,7 @@ public class OutputRouterTests
     [Fact]
     public async Task RouteAsync_EmailDisposition_MissingEnvelope_StoresThenThrowsLoud()
     {
-        var binding = BuildBinding() with { Disposition = BindingDisposition.Email };
+        var binding = BuildEmailBinding();
         var sender = new RecordingEmailSender(_sessionManager);
 
         var act = () => new OutputRouter(_sessionManager, Mock.Of<ILogger<OutputRouter>>(), sender)
@@ -307,9 +307,26 @@ public class OutputRouterTests
     }
 
     [Fact]
+    public async Task RouteAsync_EmailDisposition_ActionIsNotCoded_StoresThenThrowsLoud_AndSendsNothing()
+    {
+        var binding = BuildEmailBinding() with { ActionKind = ActionKind.Prompted };
+        var sender = new RecordingEmailSender(_sessionManager);
+
+        var act = () => new OutputRouter(_sessionManager, Mock.Of<ILogger<OutputRouter>>(), sender)
+            .RouteAsync(BuildSession(), binding, ParseJson("""
+                {"email":{"to":["a@example.test"],"subject":"s","htmlBody":"<p>words</p>"}}
+                """));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain("Only a coded Action's output is sent as an email").And.NotContain("words").And.NotContain("example");
+        _sessionManager.PersistedSessions.Should().ContainSingle("storage precedes the refused delivery");
+        sender.Sent.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task RouteAsync_EmailDisposition_NoSenderRegistered_StoresThenThrowsLoud()
     {
-        var binding = BuildBinding() with { Disposition = BindingDisposition.Email };
+        var binding = BuildEmailBinding();
 
         // Constructed WITHOUT a sender (the pre-P3 shape) — delivery must fail loudly.
         var act = () => CreateSut().RouteAsync(BuildSession(), binding, ParseJson("""
@@ -421,7 +438,7 @@ public class OutputRouterTests
     [Fact]
     public async Task RouteAsync_EmailDisposition_YieldsOutcomeCardAfterDelivery()
     {
-        var binding = BuildBinding() with { Disposition = BindingDisposition.Email };
+        var binding = BuildEmailBinding();
         var sender = new RecordingEmailSender(_sessionManager);
         var payload = ParseJson("""
             {"summary":"Draft ready.","email":{"to":["u@x.com"],"subject":"s","htmlBody":"<html>b</html>"}}
@@ -459,7 +476,7 @@ public class OutputRouterTests
         // NEGATIVE NFR-09 guard: a side-effect COMPLETING on the auto-executed/event path WITHOUT
         // an OutcomeCard is a coverage failure. This theory fails the moment any completing
         // disposition returns a card-less RoutedOutput.
-        var binding = BuildBinding() with { Disposition = disposition };
+        var binding = disposition == BindingDisposition.Email ? BuildEmailBinding() : BuildBinding() with { Disposition = disposition };
         var session = disposition == BindingDisposition.WorkProduct ? BuildSessionWithHostContext() : BuildSession();
         var payload = disposition == BindingDisposition.Email
             ? ParseJson("""{"email":{"to":["u@x.com"],"subject":"s","htmlBody":"b"}}""")
@@ -516,6 +533,13 @@ public class OutputRouterTests
         ConsumerType = "chat-summarize",
         Ucid = "UC-A-1",
         Disposition = BindingDisposition.Informational,
+    };
+
+    /// <summary>A Binding whose output is sent as an email: the email disposition, on a coded Action.</summary>
+    private static Binding BuildEmailBinding() => BuildBinding() with
+    {
+        Disposition = BindingDisposition.Email,
+        ActionKind = ActionKind.Coded,
     };
 
     private static ChatSession BuildSession() => new(

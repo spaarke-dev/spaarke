@@ -114,6 +114,44 @@ describe('CommunicationActions - composer feature handlers (task 188)', () => {
     }
   );
 
+  it.each([
+    ['Reply', true],
+    ['Reply All', true],
+    ['Forward', true],
+    ['New', false],
+  ])('%s: the composer receives the quoted thread of its initial body (%s)', async (name, isQuoted) => {
+    (global as unknown as { Xrm?: unknown }).Xrm = {
+      Page: { data: { entity: { getId: () => '{AAAAAAAA-1111-2222-3333-444444444444}' } } },
+    };
+    const context = makeContext();
+    (context.webAPI.retrieveRecord as jest.Mock).mockResolvedValue({
+      sprk_from: 'a@example.test',
+      sprk_subject: 'Subject',
+      sprk_body: '<p>Older words</p>',
+    });
+    try {
+      render(
+        <FluentProvider theme={webLightTheme}>
+          <CommunicationActionsApp context={context} readOnly={false} version="1.3.21" />
+        </FluentProvider>
+      );
+      const button = await screen.findByRole('button', { name });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await waitFor(() => expect(mockComposerProps).toBeDefined());
+
+      const quoted = mockComposerProps!.initialQuotedThread as string | undefined;
+      if (isQuoted) {
+        expect(quoted).toContain('<blockquote><p>Older words</p></blockquote>');
+        expect((mockComposerProps!.initialBody as string).endsWith(quoted!)).toBe(true);
+      } else {
+        expect(quoted).toBeUndefined();
+      }
+    } finally {
+      delete (global as unknown as { Xrm?: unknown }).Xrm;
+    }
+  });
+
   it('builds the instance with the BFF host and the auth-aware fetch (the handlers are inert without them)', async () => {
     render(
       <FluentProvider theme={webLightTheme}>
