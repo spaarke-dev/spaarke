@@ -2895,6 +2895,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
     }
 
+    /// <summary>The refusal of an email from a shared mailbox whose communication account is not enabled for sending (#5147): raised before
+    /// anything is sent or written.</summary>
+    internal const string MailboxSendDisabledCode = "MAILBOX_SEND_DISABLED";
+
     /// <summary>
     /// Sends a communication via Microsoft Graph sendMail API.
     /// Validates the request, resolves the sender, constructs a Graph Message, and sends.
@@ -3069,11 +3073,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Step 2b: Check daily send limit
+        // Step 2b: Check that the mailbox may send (#5147) and its daily send limit. When its account cannot be read, the send goes ahead (#4167).
         CommunicationAccount? senderAccount = null;
+        var setNotToSend = false;
         try
         {
             senderAccount = await _accountService.GetSendAccountByEmailAsync(senderResult.Email!, cancellationToken);
+            setNotToSend = senderAccount is null && await _accountService.IsSetNotToSendAsync(senderResult.Email!, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -3081,6 +3087,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ex,
                 "Failed to retrieve sender account for daily limit check (proceeding without limit check) | CorrelationId: {CorrelationId}",
                 correlationId);
+        }
+
+        if (setNotToSend)
+        {
+            _logger.LogWarning("The mailbox is not enabled for sending; nothing was sent | CorrelationId: {CorrelationId}", correlationId);
+
+            throw new SdapProblemException(
+                code: MailboxSendDisabledCode,
+                title: "Mailbox Not Enabled for Sending",
+                detail: "This mailbox is not enabled for sending. An administrator can enable it on its communication account.",
+                statusCode: 400,
+                extensions: new Dictionary<string, object>
+                {
+                    ["correlationId"] = correlationId
+                });
         }
 
         if (senderAccount is { DailySendLimit: > 0 } && senderAccount.SendsToday >= senderAccount.DailySendLimit)

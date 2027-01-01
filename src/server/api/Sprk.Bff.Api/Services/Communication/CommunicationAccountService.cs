@@ -16,6 +16,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 public sealed class CommunicationAccountService
 {
     private const string SendEnabledCacheKey = "comm:accounts:send-enabled";
+    private const string SendDisabledCacheKey = "comm:accounts:send-disabled";
     private const string ReceiveEnabledCacheKey = "comm:accounts:receive-enabled";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
@@ -101,6 +102,20 @@ public sealed class CommunicationAccountService
         return accounts.FirstOrDefault(a =>
             string.Equals(a.EmailAddress, email, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    /// Whether a communication account of this address says Send Enabled = No (#5147), active or not. An account with no value is not set to No,
+    /// and neither is a mailbox without an account or whose accounts cannot be read. Cached like the send-enabled accounts.
+    /// </summary>
+    public async Task<bool> IsSetNotToSendAsync(string email, CancellationToken ct = default)
+    {
+        var accounts = await GetCachedAccountsAsync(SendDisabledCacheKey, SendDisabledFilter, SendDisabledSelect, ct);
+        return accounts.Any(a => string.Equals(a.EmailAddress, email, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private const string SendDisabledFilter = "sprk_sendenabled eq false";
+
+    private const string SendDisabledSelect = "sprk_emailaddress,sprk_name";
 
     private async Task<CommunicationAccount[]> GetCachedAccountsAsync(
         string cacheKey, string filter, string select, CancellationToken ct, bool throwOnQueryFault = false)
