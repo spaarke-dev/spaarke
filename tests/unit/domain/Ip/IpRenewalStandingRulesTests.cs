@@ -167,7 +167,12 @@ public sealed class IpRenewalStandingRulesTests
     {
         var input = IpRenewalDecisionInput.ForClosure(Renewal, next, IpRenewalDecisionKey.EngineRecordIdOf(Renewal, current, null, next),
             next == IpRenewalDecisionKey.Abandon ? "reason" : null, Now);
-        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser, outcome) with { GraceEnd = Today, OfficeZoneId = NewYork };
+        var row = Row(current, current is null ? null : IpRenewalDecisionRules.ActorUser, outcome) with
+        {
+            GraceEnd = Today,
+            OfficeZoneId = NewYork,
+            Pipeline = current == IpRenewalDecisionRules.DecisionPay ? IpRenewalDecisionRules.PipelineInstructedToPay : null,
+        };
 
         IpRenewalDecisionRules.Decide(input, row, Writer, NowUtc).Code.Should().Be(code);
     }
