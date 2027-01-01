@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -153,13 +154,17 @@ internal sealed class RenewalCheckStore
         [
             .. rows.ById.Values.Where(r => r.Used)
                 .Select(r => rows.Slot(new RenewalCheckKey(Column.IdIn(r.Row, Column.RightId)!.Value, Column.CodeIn(r.Row, Column.Slot), Column.IdIn(r.Row, Column.DesignItemId))))
-                .Where(s => s?.Start is not null).Select(s => new RenewalDueStart(s!.Key, s.Start!, s.LastStart, s.DueDate)),
+                .Where(s => s?.Start is not null).Select(s => new RenewalDueStart(s!.Key, s.Start!, s.LastStart, s.DueDate)
+                {
+                    Version = long.TryParse(rows.ById[s.Id].Version, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version : 0,
+                }),
         ];
     }
 
     /// <summary>
-    /// Keeps what was decided again for one right (task 405o), on the rows its slots have. Nothing else of them is changed: what the slots were found with is the walk's to record. A decision
-    /// that could not be made leaves the one that is stored.
+    /// Keeps what was decided again for one right (task 405o), on the rows its slots have. Nothing else of them is changed: what the slots were found with is the walk's to record. Of a
+    /// decision that could not be made that is kept, and the row is written also when it says so already, so that its version says when it was tried last
+    /// (<see cref="RenewalDueStart.Version"/>). What was started last and how often stays.
     /// </summary>
     internal async Task<RenewalWriteResult> RecordStartsAsync(IReadOnlyList<RenewalCheckRecord> ofOneRight, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
     {
@@ -167,9 +172,22 @@ internal sealed class RenewalCheckStore
         var wanted = new WantedRows();
         foreach (var record in ofOneRight)
         {
-            if (read.Slot(record.Key) is { } slot && record.Start is { IsUnread: false } start)
-                SetStart(wanted.AddStored(read.ById[slot.Id]), record.Key.RightId, start);
+            if (read.Slot(record.Key) is { } slot && record.Start is { } start)
+                SetStart(wanted.AddStored(read.ById[slot.Id], always: start.IsUnread), record.Key.RightId, start);
         }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Keeps that a right could not be read for its decisions (task 405o), in the same way: on the rows of its slots that a later tick acts on. What the others hold stands until the right is read.
+    /// </summary>
+    internal async Task<RenewalWriteResult> RecordUndecidedAsync(Guid rightId, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var wanted = new WantedRows();
+        foreach (var row in read.Of(new RenewalCheckKey(rightId, null), RenewalCheckRowKind.Slot).Where(r => r.Used && RenewalStartKinds.Due.Contains(Column.CodeIn(r.Row, Column.StartKind))))
+            SetStart(wanted.AddStored(row, always: true), rightId, new RenewalStartDecision(RenewalStartKind.Wait, RenewalStartCodes.ReadUnavailable));
 
         return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
     }

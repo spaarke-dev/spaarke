@@ -49,6 +49,9 @@ public sealed class EventReaderInventoryGuardTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, (EventReading Reading, int Lines, string Rows)> Readers = new Dictionary<string, (EventReading, int, string)>(StringComparer.Ordinal)
     {
+        ["shared/Spaarke.Rules.Data/IpFactReadList.cs"] = (EventReading.NamesOnly, 1, "the tables and columns a run proves it may read"),
+        ["shared/Spaarke.Rules.Data/RulesEventColumns.cs"] = (EventReading.NamesOnly, 2, "declares the table's name and the lookups that file an event"),
+        ["shared/Spaarke.Rules.Data/RulesEventPageReader.cs"] = (EventReading.LeavesTheTypeOut, 5, "the Actions and Tasks about a page of rights, without the type; what an Action caused, which a candidate never is; and events by their ids"),
         ["api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs"] = (EventReading.NamesOnly, 3, "the child tables and their filing"),
         ["api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs"] = (EventReading.NamesOnly, 1, "a document's link to an event"),
         ["api/Sprk.Bff.Api/Api/Events/EventDueAssigneeWrite.cs"] = (EventReading.NamesOnly, 3, "the entity set of an update"),
@@ -178,7 +181,7 @@ public sealed class EventReaderInventoryGuardTests
     };
 
     private static readonly Regex Names = new(
-        @"""sprk_events?""|sprk_events[(?]|/sprk_events|name=.{0,2}sprk_event\b|\bEngineEventColumns\.Table\b|\bRunRecorder\.ActionEntity\b",
+        @"""sprk_events?""|sprk_events[(?]|/sprk_events|name=.{0,2}sprk_event\b|\bEngineEventColumns\.Table\b|\bRulesEventColumns\.Table\b|\bRunRecorder\.ActionEntity\b",
         RegexOptions.CultureInvariant);
 
     /// <summary>A constant of the file itself that holds the table's name or its set's.</summary>
@@ -248,7 +251,7 @@ public sealed class EventReaderInventoryGuardTests
         var files = ServerFiles().ToDictionary(f => f.Path, f => f.Text, StringComparer.Ordinal);
         var listed = Readers.Where(r => r.Value.Reading == EventReading.LeavesTheTypeOut).Select(r => r.Key).ToList();
 
-        Assert.Equal(7, listed.Count);
+        Assert.Equal(8, listed.Count);
         string[] ways =
         [
             $"ne '{DocketCandidate.TypeCode}'", "DataverseWebApiService.NoDocketCandidates",
@@ -256,6 +259,7 @@ public sealed class EventReaderInventoryGuardTests
             "Condition(\"sprk_eventtypecode\", \"ne\", Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode)",
             "AddCondition(\"sprk_eventtypecode\", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode)",
             "AddCondition(EngineEventRegardingLock.TypeCodeColumn, ConditionOperator.NotEqual, DocketCandidate.TypeCode)",
+            "AddCondition(RulesEventColumns.TypeCode, ConditionOperator.NotEqual, RulesEventColumns.CandidateTypeCode)", // task 414c
         ];
         foreach (var path in listed)
             Assert.True(ways.Any(w => files[path].Contains(w, StringComparison.Ordinal)), path + " no longer leaves the type out");
@@ -267,6 +271,7 @@ public sealed class EventReaderInventoryGuardTests
     [InlineData("var u = $\"{root}/sprk_events({id})\";")]
     [InlineData("var f = \"<fetch><entity name='sprk_event'>\";")]
     [InlineData("var q = new QueryExpression(EngineEventColumns.Table);")]
+    [InlineData("var q = new QueryExpression(RulesEventColumns.Table);")]
     [InlineData("await entities.RetrieveAsync(RunRecorder.ActionEntity, id, columns, ct);")]
     public void ANewReader_Fires(string source) => Assert.Equal("New.cs", Assert.Single(Differences([("New.cs", source)], []).New));
 

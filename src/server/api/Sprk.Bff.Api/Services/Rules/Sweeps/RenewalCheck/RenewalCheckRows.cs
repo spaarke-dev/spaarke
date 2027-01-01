@@ -27,7 +27,11 @@ internal sealed record RenewalStoredStart(RenewalStartKind Kind, string? Code, G
 internal sealed record RenewalLastStart(Guid RunId, DateTimeOffset On);
 
 /// <summary>A slot that a later tick acts on: its start is made or still to be made, or could not be decided.</summary>
-internal sealed record RenewalDueStart(RenewalCheckKey Key, RenewalStoredStart Start, RenewalLastStart? Last, LocalDate? DueDate);
+internal sealed record RenewalDueStart(RenewalCheckKey Key, RenewalStoredStart Start, RenewalLastStart? Last, LocalDate? DueDate)
+{
+    /// <summary>The version number of its row: of two rows the one with the lower number was written longer ago. 0 when it is not known.</summary>
+    public long Version { get; init; }
+}
 
 /// <summary>The stored row of one right and slot.</summary>
 internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)

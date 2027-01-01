@@ -80,11 +80,9 @@ internal sealed record IpRenewalStandingFacts(
     /// <summary>The right names a parent whose row was not found: whether that level holds an instruction is not known.</summary>
     public bool ParentUnread { get; init; }
 
-    /// <summary>The right names a family whose row was not found: neither its instruction nor its scope is known.</summary>
+    /// <summary>The right was read and its family is not known: it names none, or the row it names was not found. W3 and W5 both ask this before anything else
+    /// here, and answer <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>.</summary>
     public bool FamilyUnread { get; init; }
-
-    /// <summary>The provider scope is not known: the right has none of its own, and the family that would give it was not found. W3 and W5 both ask this.</summary>
-    public bool ScopeUnread => FamilyUnread && RightScope is null;
 
     /// <summary>The three levels in resolution order, for <see cref="IpFactCodes.InstructionFor"/> (task 064c-1): the ONE resolver.</summary>
     internal IReadOnlyList<IpInstructionLevel> InstructionLevels =>
@@ -102,8 +100,9 @@ internal sealed record IpRenewalStandingDerivation(string? Decision, string? Sou
     /// is why there is no decision. Null for every other reason: the scope, Monitor only, ASK, a service that starts later.</summary>
     public string? EndedBy { get; init; }
 
-    /// <summary>A level that this answer rests on was not found: any level when the look-up ends, and for a decision a parent in front of the family that
-    /// decides, or a family that would give the scope. Nothing is decided and no earlier decision is taken back on such data.</summary>
+    /// <summary>The parent was not found and this answer rests on it: always when the look-up ends, and for a decision when the family behind the parent decides.
+    /// Nothing is decided and no earlier decision is taken back on such data. A family that is not known gives no answer at all
+    /// (<see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>).</summary>
     public bool LevelUnread { get; init; }
 }
 
@@ -584,7 +583,8 @@ internal static class IpRenewalDecisionRules
         };
 
     /// <summary>
-    /// What the right's stored data decides for <paramref name="period"/> (task-064-notes.md §1; owner O1, O2, O5; uac-r2 condition 3): the scope
+    /// What the right's stored data decides for <paramref name="period"/> (task-064-notes.md §1; owner O1, O2, O5; uac-r2 condition 3). While the right's family is
+    /// not known it decides nothing (<see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>, retryable). Else the scope
     /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off and an unknown value refuse, each with its own code; Monitor only decides nothing), then the instruction resolved right,
     /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
     /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
@@ -596,6 +596,8 @@ internal static class IpRenewalDecisionRules
     internal static IpRenewalStandingDerivation StandingDecisionOf(IpRenewalStandingFacts facts, int period, DateOnly? dueDate)
     {
         ArgumentNullException.ThrowIfNull(facts);
+        if (facts.FamilyUnread)
+            return new(null, null, IpRenewalPeriodRules.FamilyUnknownCode);
         if (ScopeProblem(facts.RightScope, facts.FamilyScope) is { } scopeProblem)
             return new(null, null, scopeProblem);
         if (IpFactCodes.ResolveRenewalScope(facts.RightScope, facts.FamilyScope) == IpFactCodes.RenewalScopeMonitorOnly)
@@ -611,14 +613,13 @@ internal static class IpRenewalDecisionRules
         if (decision is null || (decision == IpRenewalDecisionKey.PayAuto && IpFactCodes.IsBeforeServiceStart(resolved, dueDate)))
         {
             return IpFactCodes.InstructionEnd(facts.InstructionLevels, period) is { } end
-                ? new(null, null, NoStandingDecisionCode) { EndedBy = LevelKindOf(end), LevelUnread = facts.ParentUnread || facts.FamilyUnread }
+                ? new(null, null, NoStandingDecisionCode) { EndedBy = LevelKindOf(end), LevelUnread = facts.ParentUnread }
                 : new(null, null, NoStandingDecisionCode);
         }
 
         return new(decision, resolved.Source, WrittenCode)
         {
-            LevelUnread = (facts.ParentUnread && resolved.Source == IpFactCodes.InstructionSourceFamily)
-                          || facts.ScopeUnread,
+            LevelUnread = facts.ParentUnread && resolved.Source == IpFactCodes.InstructionSourceFamily,
         };
     }
 

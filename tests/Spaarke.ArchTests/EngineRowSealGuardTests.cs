@@ -38,6 +38,9 @@ public sealed class EngineRowSealGuardTests
     private const string Bff = "Sprk.Bff.Api.";
     private const string Rules = Bff + "Services.Rules.";
 
+    /// <summary>Task 414c: the names and the two older trust questions that the BFF and the rules job share.</summary>
+    private const string Library = RulesDataLibrary.Name + "." + nameof(RulesEventColumns) + ".";
+
     /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
 
@@ -88,6 +91,8 @@ public sealed class EngineRowSealGuardTests
     [
         Rules + "Execution.EngineEventColumns." + nameof(EngineEventColumns.IsEngineStamped),
         Rules + "Execution.EngineTaskRow." + nameof(EngineTaskRow.IsAppCreated),
+        Library + nameof(RulesEventColumns.IsEngineStamped), // task 414c: what the two above ask
+        Library + nameof(RulesEventColumns.IsAppCreated),
         Rules + "Execution.Outcomes.Events.EngineTaskOrigin." + nameof(EngineTaskOrigin.IsCreatedBy),
     ];
 
@@ -125,6 +130,22 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.VerifiedEngineRow.Check"] = "the check itself",
         [Rules + "Execution.VerifiedEngineRow.ValuesOf"] = "the check itself",
         [Rules + "Execution.EngineEventColumns.IsEngineStamped"] = "one of the check's questions; its callers are held to this rule",
+        [Rules + "Execution.EngineTaskRow.IsAppCreated"] = "one of the check's questions, asked in the library; its callers are held to this rule",
+        [Library + "IsEngineStamped"] = "one of the check's questions; its callers are held to this rule",
+        [Library + "RequiredStamps"] = "declares the names of the stamps",
+        [Library + "TypeColumns"] = "another table: the event type catalog's own code",
+        [Library + "RestrictionColumns"] = "declares the columns that say whether a row may be read at all",
+        [Library + "FactColumns"] = "declares the columns of a row that may be read; the seal is not among them",
+        [LibraryEventTypes + "Row.Of"] = "reads the facts of a row that was cleared; the seal is not asked, and the standing it gives says so (EngineSealAndHoldNotChecked, never valid)",
+        [LibraryEventTypes + "Row.EngineTexts"] = "declares the stamps a row of the engine must have as texts",
+        [LibraryEventTypes + "Row.StandingOf"] = "asks the older questions, and never answers more than that the seal and the hold are not checked",
+        [LibraryEventTypes + "PageReader.ReadAsync"] = "a query's filter; RulesEventRow.StandingOf says of every row that its seal is not checked",
+        [LibraryEventTypes + "PageReader.Where"] = "a query's filter; RulesEventRow.StandingOf says of every row that its seal is not checked",
+        [LibraryEventTypes + "PageReader.KindOf"] = "compares the row's type code with its type's own; two that differ are not checked",
+        [LibraryEventTypes + "PageReader.MayStand"] = "leaves out only: a row with a link to a right in any other column",
+        [LibraryEventTypes + "PageReader.SourceOf"] = "leaves out only: a row whose source Action may not be read",
+        [LibraryEventTypes + "PageReader.Judge.RightsOf"] = "leaves out only: a row that names a right outside the page",
+        [LibraryEventTypes + "PageReader.Judge.EventsAbove"] = "leaves out only: a row with an event above it that may not be read",
         [Rules + "Execution.Outcomes.Events.EngineTaskOrigin.IsCreatedBy"] = "one of the check's questions; its callers are held to this rule",
         [Rules + "Execution.EngineEventCreator.BodyOf"] = "writes: the body of a new row",
         [Rules + "Execution.EngineEventCreator.CreateAsync"] = "writes: seals the new row in its one create",
@@ -334,9 +355,13 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine",
             Rules + "Execution.EngineEventColumns..cctor",
-            Rules + "Execution.EngineEventColumns.IsEngineStamped",
             Rules + "Execution.RenewalTaskMember..cctor",
         ],
+        // Task 414c: the same two lists in the library.
+        [Library + nameof(RulesEventColumns.CreatorColumns)] = [Rules + "Execution.EngineTaskRow..cctor", Library + nameof(RulesEventColumns.FactColumns)],
+        [Library + nameof(RulesEventColumns.RequiredStamps)] =
+            [Rules + "Execution.EngineEventColumns..cctor", Library + nameof(RulesEventColumns.IsEngineStamped), Library + nameof(RulesEventColumns.FactColumns),
+             LibraryEventTypes + "Row.EngineTexts"],
         [Rules + "Execution.EngineEventColumns." + nameof(EngineEventColumns.IdentityStamps)] =
         [
             Rules + "Execution.EngineEventColumns..cctor",
@@ -439,10 +464,13 @@ public sealed class EngineRowSealGuardTests
                 HoldsColumn(text, column) && (!SharedColumns.Contains(column) || !IsOtherFeature(use.Method)))
             : OlderQuestions.Contains(use.Member);
 
-    /// <summary>Code of the BFF outside the rules engine's namespace, or of the library <c>Spaarke.Rules.Data</c>, whose tables are not the engine's.</summary>
+    /// <summary>The types of the library <c>Spaarke.Rules.Data</c> that are about events: <c>RulesEventColumns</c>, <c>RulesEventRow</c> and <c>RulesEventPageReader</c> (task 414c).</summary>
+    private const string LibraryEventTypes = RulesDataLibrary.Name + ".RulesEvent";
+
+    /// <summary>Code of the BFF outside the rules engine's namespace, or of the library <c>Spaarke.Rules.Data</c> but for its types about events: its other tables are not the engine's.</summary>
     private static bool IsOtherFeature(string method) =>
         (method.StartsWith(Bff, StringComparison.Ordinal) && !method.StartsWith(Rules, StringComparison.Ordinal))
-        || method.StartsWith(RulesDataLibrary.Name + ".", StringComparison.Ordinal);
+        || (method.StartsWith(RulesDataLibrary.Name + ".", StringComparison.Ordinal) && !method.StartsWith(LibraryEventTypes, StringComparison.Ordinal));
 
     [Fact(DisplayName = "405h controls: in the library Spaarke.Rules.Data a column only the engine uses fires; one that other tables have too does not, as in a BFF feature")]
     public void TheLibrary_IsHeldToTheEnginesOwnColumns()
@@ -456,14 +484,22 @@ public sealed class EngineRowSealGuardTests
             Assert.Empty(Of(InLibrary, column));
             Assert.Empty(Of(Bff + "Services.Ip.NewReader.ReadAsync", column));
             Assert.Single(Of(Rules + "NewReader.ReadAsync", column));
+            Assert.Single(Of(LibraryEventTypes + "NewReader.ReadAsync", column));
         });
     }
 
-    [Fact(DisplayName = "414c control: the library Spaarke.Rules.Data does not name the table the shared columns are sealed on")]
-    public void TheLibrary_DoesNotNameTheEventTable() =>
-        Assert.False(RulesDataLibrarySurfaceGuardTests.Tables.Contains("sprk_event"),
-            "Spaarke.Rules.Data now names sprk_event. The shared columns (SharedColumns) are then looked for in the library as well (IsOtherFeature), " +
-            "and the change needs a review by uac-r2.");
+    [Fact(DisplayName = "414c: in the library Spaarke.Rules.Data only its types about events, and the list a run proves, name the table the shared columns are sealed on")]
+    public void TheLibrary_NamesTheEventTable_InItsEventTypesOnly()
+    {
+        var naming = BffUses.Value
+            .Where(u => u.Method.StartsWith(RulesDataLibrary.Name + ".", StringComparison.Ordinal) && u.Text is { } text && HoldsColumn(text, EngineEventColumns.Table))
+            .Select(u => u.Method).Distinct().ToList();
+
+        Assert.Contains(naming, m => m.StartsWith(LibraryEventTypes, StringComparison.Ordinal));
+        Assert.All(naming, m => Assert.True(
+            m.StartsWith(LibraryEventTypes, StringComparison.Ordinal) || m.StartsWith($"{RulesDataLibrary.Name}.{nameof(IpFactReadList)}.", StringComparison.Ordinal),
+            m + " names sprk_event. The shared columns (SharedColumns) are looked for in the types RulesEvent* only (IsOtherFeature); a new one needs a review by uac-r2."));
+    }
 
     /// <summary>The column as a name of its own: alone, as a bind, or inside a query's text; in any case.</summary>
     private static bool HoldsColumn(string text, string column) =>
