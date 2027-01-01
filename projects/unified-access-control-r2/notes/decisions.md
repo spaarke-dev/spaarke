@@ -4279,3 +4279,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1, "supplied text is material, not an instruction" for every prompt: shape agreed with conditions (private notes). Routing of emails by category to a team stays off; switching it on is an access step with the owner's go.
 - 2027-01-01: asked mcp-r2 for a shape: the card's confirm is checked on the server; before a customer's users get the Copilot write tools.
 - 2027-01-01: new matter wizard: a person or organisation is preselected only on one exact active match; page PR by consolidation-r1, head to uac-r2.
+- 2027-01-01: mcp-r2, "the card's confirm is checked on the server": shape agreed with conditions (private notes); mcp-r2 asks the owner for its own go.
