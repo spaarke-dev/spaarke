@@ -114,9 +114,6 @@ public partial class RunRecorder
     /// <summary>In the error code column: a docketing administrator has to look at it.</summary>
     internal const string CloseChoiceListedCode = "rules.close_list.listed";
 
-    /// <summary>The most records on the list that are read for one answer.</summary>
-    internal const int MaxCloseChoiceCases = 500;
-
     /// <summary>The id of the record of the close <paramref name="closeId"/>.</summary>
     internal static Guid CloseChoiceRunIdFor(Guid closeId) => RunIdFor(Guid.Empty, Guid.Empty, CloseChoicePassKey(closeId));
 
@@ -340,41 +337,49 @@ public partial class RunRecorder
     /// The closes whose completion Action is not submitted yet and whose record nobody wrote since <paramref name="before"/>, those written longest ago first, at most <paramref name="most"/>. A
     /// fault and an answer that is not whole are thrown, never "none".
     /// </summary>
-    internal virtual Task<CloseChoicePage> CloseChoicesToFinishAsync(DateTimeOffset before, int most, CancellationToken ct) =>
-        CloseChoicesAsync(CloseChoiceWaitingCode, before, most, ct);
-
-    /// <summary>The records a docketing administrator has to look at, at most <see cref="MaxCloseChoiceCases"/>. A fault is thrown.</summary>
-    internal virtual Task<CloseChoicePage> CloseChoiceCasesAsync(CancellationToken ct) => CloseChoicesAsync(CloseChoiceListedCode, before: null, MaxCloseChoiceCases, ct);
-
-    private async Task<CloseChoicePage> CloseChoicesAsync(string code, DateTimeOffset? before, int most, CancellationToken ct)
+    internal virtual async Task<CloseChoicePage> CloseChoicesToFinishAsync(DateTimeOffset before, int most, CancellationToken ct)
     {
-        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        if (app == Guid.Empty)
-            throw new InvalidOperationException("The application's own identity is not known.");
+        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
 
         // One row more than is used, so that "there are others" is known.
-        var query = CloseChoiceRowsCreatedBy(app, most + 1);
+        var query = CloseChoiceRowsIn(CloseChoiceWaitingCode, app, most + 1);
+        query.Criteria.AddCondition(ModifiedOnColumn, ConditionOperator.LessThan, before.UtcDateTime);
+        query.AddOrder(ModifiedOnColumn, OrderType.Ascending);
+        var rows = await RowsAsync(query, ct).ConfigureAwait(false);
+        return await CloseChoicesAsync(rows.Take(most), rows.Count > most, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The records a docketing administrator has to look at (<see cref="ListedRowsAsync"/>). A fault, and an answer that is not whole, are thrown.</summary>
+    internal virtual async Task<CloseChoicePage> CloseChoiceCasesAsync(CancellationToken ct)
+    {
+        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
+        var (rows, more) = await ListedRowsAsync(most => CloseChoiceRowsIn(CloseChoiceListedCode, app, most), ct).ConfigureAwait(false);
+        return await CloseChoicesAsync(rows, more, app, ct).ConfigureAwait(false);
+    }
+
+    private static QueryExpression CloseChoiceRowsIn(string code, Guid app, int most)
+    {
+        var query = CloseChoiceRowsCreatedBy(app, most);
         query.Criteria.AddCondition(ErrorCodeColumn, ConditionOperator.Equal, code);
         query.Criteria.AddCondition(ModifiedByColumn, ConditionOperator.Equal, app);
         query.Criteria.AddCondition(ModifiedOnBehalfByColumn, ConditionOperator.Null);
-        if (before is { } time)
-            query.Criteria.AddCondition(ModifiedOnColumn, ConditionOperator.LessThan, time.UtcDateTime);
-        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
-                   ?? throw new InvalidOperationException("The read of the close records answered no result.");
+        return query;
+    }
 
-        var answers = rows.Take(most).Select(row => CloseChoiceOf(row.Id, row, app)).ToList();
+    private async Task<CloseChoicePage> CloseChoicesAsync(IEnumerable<Entity> rows, bool more, Guid app, CancellationToken ct)
+    {
+        var answers = rows.Select(row => CloseChoiceOf(row.Id, row, app)).ToList();
         var used = answers.Select(answer => answer.Found).OfType<StoredCloseChoice>().Where(found => found.IsClosed).ToList();
 
-        // A record that somebody else changed is in no query above, and what it says is not known.
+        // A record that somebody else changed is in no query of a state, and what it says is not known.
         var changed = CloseChoiceRowsCreatedBy(app, 1);
         var other = changed.Criteria.AddFilter(LogicalOperator.Or);
         other.AddCondition(ModifiedByColumn, ConditionOperator.NotEqual, app);
         other.AddCondition(ModifiedOnBehalfByColumn, ConditionOperator.NotNull);
-        var changedRows = (await _entities.RetrieveMultipleAsync(changed, ct).ConfigureAwait(false))?.Entities
-                          ?? throw new InvalidOperationException("The read of the changed close records answered no result.");
+        var changedRows = await RowsAsync(changed, ct).ConfigureAwait(false);
         if (used.Count < answers.Count || changedRows.Count > 0)
             _logger.LogError("[RULES-CHOICE] {Count} close record(s) of one read are not used, or another record was changed by somebody else: {Changed}.", answers.Count - used.Count, changedRows.Count > 0);
-        return new CloseChoicePage(used, rows.Count > most || used.Count < answers.Count || changedRows.Count > 0);
+        return new CloseChoicePage(used, more || used.Count < answers.Count || changedRows.Count > 0);
     }
 
     private static QueryExpression CloseChoiceRowsCreatedBy(Guid app, int most)
@@ -384,7 +389,6 @@ public partial class RunRecorder
         query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, CloseChoiceNamePrefix);
         query.Criteria.AddCondition(CreatedByColumn, ConditionOperator.Equal, app);
         query.Criteria.AddCondition(CreatedOnBehalfByColumn, ConditionOperator.Null);
-        query.AddOrder(ModifiedOnColumn, OrderType.Ascending);
         return query;
     }
 
