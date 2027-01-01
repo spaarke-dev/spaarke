@@ -104,3 +104,12 @@ Agreed with the rules owner and built in task 045, part 045a. What is stored, wh
 | `SignalWriteRequest.Baselined` | `SignalWriter.WriteAsync` creates open Signals | A property on the request | Create and then close leaves open Signals behind when it stops halfway |
 | `ScheduledJobLeaseHold` made public | The scheduler's own renewal, internal until now | Reused as it is; only its visibility changed | A second renewal in the BFF, or a lease that expires during a long evaluation |
 | `despiteFlag` on `BeginRunAsync` | `alsoCounted`, the same for a batch | A second optional argument; `SignalBaselineRunGuardTests` allows both in `SignalBaseline` only, and the setting of `Baselined` in the pass only | The flagged record stays hidden from its own pass and raises when the flag is cleared |
+
+## Live check on dev
+
+2027-01-01, build 129 (e59661bb02), with the owner's OK. Two marked test To Dos under one marked test matter, due 2026-12-27, nobody assigned; one flagged Don't Monitor. The flag was set and cleared directly on that one record, without a Decision Record: the route of task 046 was not tried.
+
+- One start of `signal-reevaluation`: 22:40:43Z to 22:41:35Z, 50.9 s, succeeded. 8 policies, 196 hits, 3 written, 1 closed, 182 unchanged, 0 refused, 0 policy failures.
+- The unflagged To Do raised one `POL-TODO-OVERDUE` Signal; the flagged one raised none.
+- Afterwards the flag was cleared, and the Signal, both To Dos and the matter were deleted. Flagged rows on the ten tables before and after: 0. Signals with resolution Baselined: 0.
+- Not measured: one evaluation started by an event, and the pass of one record (046).
