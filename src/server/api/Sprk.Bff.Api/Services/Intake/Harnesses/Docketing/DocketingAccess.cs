@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
@@ -21,26 +22,34 @@ internal sealed class DocketingAccess
 
     private readonly DocumentFiling _filing;
     private readonly UsableRights _usable;
+    private readonly LevelIsReadable _levelIsReadable;
     private readonly IGenericEntityService _entities;
     private readonly ILogger<DocketingAccess> _logger;
 
-    public DocketingAccess(DocumentFiling filing, UsableRights usable, IGenericEntityService entities, ILogger<DocketingAccess> logger)
+    public DocketingAccess(
+        DocumentFiling filing, UsableRights usable, LevelIsReadable levelIsReadable, IGenericEntityService entities, ILogger<DocketingAccess> logger)
     {
         _filing = filing ?? throw new ArgumentNullException(nameof(filing));
         _usable = usable ?? throw new ArgumentNullException(nameof(usable));
+        _levelIsReadable = levelIsReadable ?? throw new ArgumentNullException(nameof(levelIsReadable));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     /// <summary>
     /// The rights that may be used for the document. To be asked before anything the document names is looked up. Throws when it cannot be told how
-    /// the document is filed.
+    /// the document is filed, or whether the rights' levels can be read: a column that is not readable comes back empty, and empty counts as Standard.
     /// </summary>
     internal async Task<UsableRights> OfDocumentAsync(Guid documentId, CancellationToken ct)
     {
         switch (await _filing(documentId, ct).ConfigureAwait(false))
         {
             case IntakeFilingAnswer.Yes { Level: var level }:
+                if (!await _levelIsReadable(ct).ConfigureAwait(false))
+                {
+                    throw new InvalidOperationException("It cannot be told whether the Access Permission of IP rights is readable.");
+                }
+
                 return (rightIds, token) => UsableAsync(level, rightIds, token);
             case IntakeFilingAnswer.No no:
                 if (no.RecordToRepair is not null)
@@ -76,6 +85,15 @@ internal sealed class DocketingAccess
         var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
         return rows.Where(row => IsAsStrict(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value, documentLevel))
             .Select(row => row.Id).Where(asked.Contains).ToHashSet();
+    }
+
+    /// <summary>The column is there and is not field-secured, or the application is proven to read it.</summary>
+    internal static async Task<bool> LevelIsReadableAsync(IGenericEntityService entities, ILogger logger, CancellationToken ct)
+    {
+        var columns = await entities.GetColumnMetadataAsync(RightTable, ct).ConfigureAwait(false);
+        return columns.TryGetValue(InheritedAccessPermission.Column, out var level)
+            && (level.IsSecured is false
+                || await new SecuredColumnReadProof(entities, RightTable, InheritedAccessPermission.Column, logger).IsProvenAsync(ct).ConfigureAwait(false));
     }
 
     private static bool IsAsStrict(int? right, int document) =>

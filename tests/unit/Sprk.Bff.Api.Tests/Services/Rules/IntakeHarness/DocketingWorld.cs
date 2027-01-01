@@ -155,6 +155,12 @@ internal sealed class DocketingWorld
     /// <summary>How many times it was asked how the document is filed.</summary>
     public int FilingAsked { get; private set; }
 
+    /// <summary>Whether the application can read the rights' levels.</summary>
+    public bool LevelIsReadable { get; set; } = true;
+
+    /// <summary>The real check, in place of <see cref="Unusable"/>.</summary>
+    public UsableRights? RightCheck { get; set; }
+
     /// <summary>What the read of the document's row throws.</summary>
     public Exception? DocumentFault { get; set; }
 
@@ -246,13 +252,14 @@ internal sealed class DocketingWorld
             FilingAsked++;
             return FilingQuestion?.Invoke(id, ct) ?? Task.FromResult(Filing);
         },
-        (ids, _) =>
+        (ids, ct) =>
         {
             UsableAsked.Add(ids);
             if (TimeOuts-- > 0)
                 throw new RegexMatchTimeoutException("the text of the letter", "the pattern", TimeSpan.FromSeconds(1));
-            return Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
+            return RightCheck?.Invoke(ids, ct) ?? Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
         },
+        _ => Task.FromResult(LevelIsReadable),
         _entities.Object, new LogLines<DocketingAccess>(Logs));
 
     private DocketingMatchStep MatchStep() => new(

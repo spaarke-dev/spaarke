@@ -1,6 +1,9 @@
 using System.ServiceModel;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
@@ -391,6 +394,47 @@ public sealed class DocketingPersistStepTests
         var persist = async () => await world.PersistAsync(ambiguous);
         await persist.Should().ThrowAsync<InvalidOperationException>();
         world.FilingAsked.Should().Be(1);
+    }
+
+    /// <summary>A masked level reads as empty, and empty counts as Standard: both steps stop before a right is looked up.</summary>
+    [Fact]
+    public async Task LevelsThatCannotBeRead_Throw()
+    {
+        var world = World();
+        world.Add(app: Norm(1));
+        var match = await world.RunMatchAsync();
+        world.LevelIsReadable = false;
+        world.Queries.Clear();
+
+        var atMatch = async () => await world.RunMatchAsync();
+        var atPersist = async () => await world.PersistAsync(match);
+
+        foreach (var step in new Func<Task>[] { atMatch, atPersist })
+            await step.Should().ThrowAsync<InvalidOperationException>();
+        world.Queries.Should().BeEmpty();
+        world.Store.All.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(null, false)]
+    public async Task ALevelColumn_IsReadable_WhenItIsNotSecured_OrProven(bool? isSecured, bool isReadable)
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>())).ReturnsAsync(
+            new Dictionary<string, ColumnMetadata> { ["sprk_accesspermission"] = new("sprk_accesspermission", "Picklist", true, isSecured, null) });
+
+        (await DocketingAccess.LevelIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None)).Should().Be(isReadable);
+    }
+
+    [Fact]
+    public async Task ALevelColumnThatIsNotThere_IsNotReadable()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<string, ColumnMetadata>());
+
+        (await DocketingAccess.LevelIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None)).Should().BeFalse();
     }
 
     [Fact]

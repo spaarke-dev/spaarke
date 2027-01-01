@@ -70,6 +70,9 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IntakeHarnessRegistry>();
         // Task 015 (FR-09): the NDA harness, key "nda" (Binding row from task 012).
         services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IIntakeHarness, Sprk.Bff.Api.Services.Intake.Harnesses.Nda.NdaIntakeHarness>();
+        // spaarke-rules-engine-r1 task 511: the docketing harness, key "docketing" (its parts: RulesModule.IntakeHarness.cs).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.Harnesses.IIntakeHarness>(sp =>
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Intake.Harnesses.Docketing.DocketingIntakeHarness>());
 
         // Intake run orchestrator (task 013, FR-07). ADR-052 placement: queue → ADR-004 IJobHandler in the BFF, with the run
         // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
