@@ -19,9 +19,6 @@ public sealed partial class IpRenewalDecisionWriterTests
     private const string NoneNamed = "the right names no family";
     private const string RowNotFound = "the family's row is not found";
 
-    private static readonly IpRenewalWriteResult FamilyUnknown = new(
-        IpRenewalWriteOutcome.Unavailable, Renewal, "ip_renewal.family_unknown", IpRenewalPeriodStanding.Open);
-
     /// <summary>Takes the family away; the answer puts it back.</summary>
     private Action LoseTheFamily(string how)
     {
