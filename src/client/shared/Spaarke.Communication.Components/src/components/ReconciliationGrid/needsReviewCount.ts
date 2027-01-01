@@ -3,6 +3,8 @@
  *
  * An email needs review when its match is not confirmed, or when a task found in it waits for a person's yes (its match may
  * be confirmed then, and it may be one we sent). Both are in the configuration's FetchXML, nowhere else.
+ * A decision closes every proposal of the same email and target field, earlier or later: FetchXML cannot compare the times of
+ * the two rows here, and an email's proposals are made once. A second run over the same email would need a query that can.
  *
  * The reconciliation tab ("Needs Review") is `ReconciliationGrid` over the `sprk_gridconfiguration`
  * record NEEDS_REVIEW_CONFIG_ID. This module reads that SAME record, takes its `source.fetchXml`, and
