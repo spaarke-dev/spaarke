@@ -4339,3 +4339,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: IP DEF-79: shape agreed with conditions (private notes), full SHA due.
 - 2027-01-01: rules row 181 answered (private notes): condition before `Rules:IpRenewals:Enabled` in any environment, full SHA to me.
 - 2027-01-01: IP DEF-79: own code for the "try again" answer agreed; IP's PR first, then rules row 181.
+- 2027-01-01: PR 5169 (rules) read in full: AGREE at e4059d979066713069b9cf40aaf2dcd4964c82c6 once its checks are green. Landed SHA due. The paging of the closes with a list is done with it.
