@@ -103,10 +103,10 @@ BeforeAll {
 
     $script:T = 'sprk_renewalcheck'
     $script:Ids = @('rightid', 'designitemid', 'taskid', 'findingtaskid', 'findingassignee', 'findingasked', 'ackby', 'replacedcreator', 'replacedmodifier', 'rightposition', 'taskposition',
-        'actionposition', 'oldestuncheckedright')
+        'actionposition', 'oldestuncheckedright', 'startrunid', 'lastrunid')
     $script:Codes = [ordered]@{
         slot = 100; findingcode = 64; member = 32; checkstate = 64; reasoncode = 100; fingerprint = 32; replacedversion = 32
-        replacedstate = 64; replacedfinding = 64; release = 100; officecode = 20
+        replacedstate = 64; replacedfinding = 64; release = 100; officecode = 20; attemptsof = 100; startkind = 16; startcode = 100
     }
     $script:Wholes = @('period', 'throughperiod', 'storedthroughperiod', 'expectedthroughperiod', 'passesseen', 'fingerprintplanner',
         'attempts', 'findinggeneration', 'ackperiod', 'countplanned', 'countequal', 'counttostart', 'counttoshow',

@@ -1,3 +1,4 @@
+using System.Globalization;
 using NodaTime;
 using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -27,6 +28,33 @@ internal enum RenewalStartKind
 
     /// <summary>A person looks at it. Nothing is started.</summary>
     Show,
+
+    /// <summary>The check started it, and the run has not ended.</summary>
+    Started,
+}
+
+/// <summary>A kind as the check's table keeps it. Nothing is kept of <see cref="RenewalStartKind.None"/>, and a decision that could not be made has a text of its own.</summary>
+internal static class RenewalStartKinds
+{
+    private const string Unread = "unread";
+
+    private static readonly IReadOnlyDictionary<RenewalStartKind, string> Codes = new Dictionary<RenewalStartKind, string>
+    {
+        [RenewalStartKind.Evaluate] = "evaluate",
+        [RenewalStartKind.Resend] = "resend",
+        [RenewalStartKind.CheckPass] = "check_pass",
+        [RenewalStartKind.Wait] = "wait",
+        [RenewalStartKind.Show] = "show",
+        [RenewalStartKind.Started] = "started",
+    };
+
+    /// <summary>The ones a later tick acts on: the starts, what was started, and what could not be decided.</summary>
+    internal static readonly IReadOnlyList<string> Due =
+        [Codes[RenewalStartKind.Evaluate], Codes[RenewalStartKind.Resend], Codes[RenewalStartKind.CheckPass], Codes[RenewalStartKind.Started], Unread];
+
+    internal static string? CodeOf(RenewalStartDecision? decision) => decision is null ? null : decision.IsUnread ? Unread : Codes.GetValueOrDefault(decision.Kind);
+
+    internal static RenewalStartKind? Of(string? code) => code == Unread ? RenewalStartKind.Wait : Codes.Where(c => c.Value == code).Select(c => (RenewalStartKind?)c.Key).SingleOrDefault();
 }
 
 /// <summary>The decision about one slot. Ids and codes only.</summary>
@@ -49,6 +77,12 @@ internal sealed record RenewalStartDecision(RenewalStartKind Kind, string? Code 
     public string? Beside { get; init; }
 
     internal bool Starts => Kind is RenewalStartKind.Evaluate or RenewalStartKind.Resend or RenewalStartKind.CheckPass;
+
+    /// <summary>It was not made, because a read it needs faulted or was not whole.</summary>
+    internal bool IsUnread => this is { Kind: RenewalStartKind.Wait, Code: RenewalStartCodes.ReadUnavailable };
+
+    /// <summary>The run a start makes or takes up again; null for any other decision. Two decisions with one run are of the same Action and pass key.</summary>
+    internal Guid? RunOf(Guid rightId) => ActionId is { } action && PassKey is { } key ? RunRecorder.RunIdFor(action, rightId, key) : null;
 }
 
 /// <summary>The codes of a decision that the comparison, a run or the executor does not give.</summary>
@@ -89,6 +123,15 @@ internal static class RenewalStartCodes
 
     /// <summary>What a decision needs could not be read.</summary>
     internal const string ReadUnavailable = "rules.check.start_unavailable";
+
+    /// <summary>Tasks were left out when the Action was recorded, and the row that says which ones is not there yet.</summary>
+    internal const string TaskChoiceWaiting = "rules.check.task_choice_waiting";
+
+    /// <summary>The record of a close of the right is not as this application wrote it, so which Tasks were left out is not known.</summary>
+    internal const string TaskChoiceNotTrusted = "rules.check.task_choice_not_trusted";
+
+    /// <summary>A run has been in progress for days and its last write is not known, so nobody can tell whether it works.</summary>
+    internal const string RunLastWriteUnknown = "rules.check.run_last_write_unknown";
 }
 
 /// <summary>What the comparison found for one slot, as the decision takes it.</summary>
@@ -117,6 +160,9 @@ internal sealed record RenewalStartSlot
 
     /// <summary>The periods of the slot that have a pending held item.</summary>
     public IReadOnlyList<int> HeldPeriods { get; init; } = [];
+
+    /// <summary>What the check started last for the slot; null when it started nothing.</summary>
+    public RenewalLastStart? LastStart { get; init; }
 }
 
 /// <summary>The Action that may be run for a slot, or why there is none. Exactly one of <paramref name="ActionId"/> and <paramref name="Code"/> is set.</summary>
@@ -149,7 +195,7 @@ internal sealed record RenewalStartReads
     /// <summary>The runs at the ids of attempts 1 to 9 of the period with today's inputs.</summary>
     public IReadOnlyList<RenewalAttemptRun> Attempts { get; init; } = [];
 
-    /// <summary>How often a failed run was sent again for today's inputs.</summary>
+    /// <summary>How often a start of the Action was made once more for today's inputs: a failed run sent again, or a start that left no run.</summary>
     public int Resent { get; init; }
 }
 
@@ -171,6 +217,8 @@ internal sealed record RenewalStartReads
 /// <para><b>A row with another due date or other covered periods</b> is brought up to date by the check pass that finds it open (<see cref="IpRenewalPeriodWriter"/> updates an open row
 /// and refuses a recorded one). So these two stop a period only after a run that ended well, or one whose recorded inputs are not known to be others than today's.</para>
 /// <para><b>A run that ended well</b> is followed by one check pass only when its recorded inputs are known to be others than today's and a Task of the period was never made.</para>
+/// <para><b>What the check started</b> holds every other start of the right until its run has ended; with no run, or one that is not written, for <see cref="RenewalComparison.RunStoppedAfter"/>.
+/// Then it counts as failed: the same run is started once on a later day, and that is counted.</para>
 /// <para><b>In doubt nothing is started.</b> What could not be read or computed waits with its code; it is never taken for fresh and never for equal.</para>
 /// <para>Component justification (CLAUDE.md section 11). (1) Existing: <see cref="RenewalComparison"/> says what is there, and <see cref="RenewalAttemptRules"/> when a refused period is tried
 /// again. (2) Extension: the first knows no Action and no attempts, the second no inputs and no failed run. (3) Cost of doing nothing: a missing period is counted and never made.</para>
@@ -198,8 +246,11 @@ internal static class RenewalStartRules
     private static readonly IReadOnlySet<string> PassesByItself = new HashSet<string>(StringComparer.Ordinal)
     {
         RenewalStartCodes.RunInProgress, RenewalStartCodes.PassInProgress, RenewalStartCodes.TriedToday, RenewalStartCodes.ReadUnavailable, RenewalStartCodes.EarlierPeriodFirst,
-        ExecutorCodes.RenewalInputsUnavailable,
+        RenewalStartCodes.TaskChoiceWaiting, ExecutorCodes.RenewalInputsUnavailable,
     };
+
+    /// <summary>A run in progress whose last write is not known is shown once it was evaluated this long ago.</summary>
+    internal static readonly TimeSpan UnknownWriteIsShownAfter = TimeSpan.FromDays(3);
 
     private const RenewalCheckNext StartNext = RenewalCheckNext.Start | RenewalCheckNext.ByRefusalCode;
 
@@ -248,23 +299,34 @@ internal static class RenewalStartRules
     }
 
     /// <summary>
-    /// The decisions of one right together: while a check pass of the right has not ended no other start is made, and of several starts only the one due first stands. A start also
+    /// The decisions of one right together: while a check pass of the right, or anything the check started, has not ended no other start is made, and of several starts only the one due
+    /// first stands. A start also
     /// waits for an earlier period that waits for something that passes by itself (<see cref="PassesByItself"/>); one that waits for anything else, or is shown to a person, does not hold a
-    /// later one back.
+    /// later one back. What waits for a run in progress whose last write is not known for too long is shown, and nothing else is changed by that.
     /// </summary>
+    /// <param name="slots">The slots, each with its own decision.</param>
+    /// <param name="runs">The runs of the right; null when nothing differs and none were read: then nothing can be started and nothing is waited for.</param>
+    /// <param name="now">The time of the check.</param>
     internal static IReadOnlyDictionary<string, RenewalStartDecision> OfRight(
-        IReadOnlyCollection<(RenewalStartSlot Slot, RenewalStartDecision Decision)> slots, IReadOnlyList<RenewalKnownRun> runs, DateTimeOffset now)
+        IReadOnlyCollection<(RenewalStartSlot Slot, RenewalStartDecision Decision)> slots, IReadOnlyList<RenewalKnownRun>? runs, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(slots);
-        ArgumentNullException.ThrowIfNull(runs);
-        var passRuns = runs.Any(r => RenewalCheckPassKey.IsClaimedBy(r.State?.PassKey) && IsWorking(r, now));
+        bool IsOfOut(RenewalStartSlot slot) => runs is not null && slot.LastStart is { } last && IsOut(last, OfStart(runs, last), now);
+        var passRuns = runs?.Any(r => RenewalCheckPassKey.IsClaimedBy(r.State?.PassKey) && IsWorking(r, now)) == true;
+        var isOut = slots.Any(s => IsOfOut(s.Slot));
+        var isUnknown = runs?.Any(r => IsUnknownForLong(r, now)) == true;
         var isFirst = true;
         var answers = new Dictionary<string, RenewalStartDecision>(StringComparer.Ordinal);
         foreach (var (slot, decision) in slots.OrderBy(s => s.Slot.DueDate ?? LocalDate.MaxIsoValue).ThenBy(s => s.Slot.Slot, StringComparer.Ordinal))
         {
-            answers[slot.Slot ?? string.Empty] = !decision.Starts || (isFirst && !passRuns)
+            var answer = !decision.Starts || (isFirst && !passRuns && !isOut)
                 ? decision
-                : Wait(passRuns ? RenewalStartCodes.PassInProgress : RenewalStartCodes.EarlierPeriodFirst) with { Beside = decision.Beside };
+                : Wait(passRuns ? RenewalStartCodes.PassInProgress : isOut ? RenewalStartCodes.RunInProgress : RenewalStartCodes.EarlierPeriodFirst) with { Beside = decision.Beside };
+            if (isUnknown && answer is { Kind: RenewalStartKind.Wait, Code: RenewalStartCodes.RunInProgress or RenewalStartCodes.PassInProgress })
+                answer = Show(RenewalStartCodes.RunLastWriteUnknown) with { Beside = decision.Beside };
+            else if (answer.Kind != RenewalStartKind.Show && IsOfOut(slot))
+                answer = new RenewalStartDecision(RenewalStartKind.Started) { Beside = decision.Beside };
+            answers[slot.Slot ?? string.Empty] = answer;
             if (slot.Period is not null && (decision.Starts || (decision.Kind == RenewalStartKind.Wait && PassesByItself.Contains(decision.Code!))))
                 isFirst = false;
         }
@@ -281,6 +343,24 @@ internal static class RenewalStartRules
 
     private static bool IsInProgress(RenewalKnownRun run) => run.State?.Status == RulesRunStatus.InProgress;
 
+    private static bool IsUnknownForLong(RenewalKnownRun run, DateTimeOffset now) => IsInProgress(run) && run.LastWrittenAt is null
+        && !(DateTimeOffset.TryParse(run.StartedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var evaluated) && now - evaluated < UnknownWriteIsShownAfter);
+
+    private static (bool InProgress, DateTimeOffset? LastWrittenAt)? OfStart(IReadOnlyList<RenewalKnownRun> runs, RenewalLastStart last) =>
+        runs.FirstOrDefault(r => r.State?.RunId == last.RunId) is { } run ? (IsInProgress(run), run.LastWrittenAt) : null;
+
+    /// <summary>
+    /// What the check started has not ended, as far as its <paramref name="run"/> says; null: there is no such run. A run in progress is out as long as it is taken for working. Until
+    /// <see cref="RenewalComparison.RunStoppedAfter"/> after the start, so is one that is not there, or that was not written since.
+    /// </summary>
+    internal static bool IsOut(RenewalLastStart last, (bool InProgress, DateTimeOffset? LastWrittenAt)? run, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(last);
+        if (run is { InProgress: true } of && !(of.LastWrittenAt is { } at && now - at >= RenewalComparison.RunStoppedAfter))
+            return true;
+        return now - last.On < RenewalComparison.RunStoppedAfter && !(run is { LastWrittenAt: { } written } && written >= last.On);
+    }
+
     /// <summary>One slot whose expected period lacks something, with everything that was read for it.</summary>
     private sealed class Question(RenewalStartSlot slot, RenewalStartReads reads, DateTimeOffset now)
     {
@@ -295,14 +375,39 @@ internal static class RenewalStartRules
         /// <summary>The real attempts for today's inputs, a run that was sent again among them.</summary>
         private int Real => _attempts.Real + reads.Resent;
 
-        internal RenewalStartDecision Answer()
+        /// <summary>No run was made with today's inputs: none was tried, or what was started left none.</summary>
+        private bool NothingRan => _attempts.Real == 0 && (reads.Resent == 0 || (slot.LastStart is { } last && OfStart(reads.Runs, last) is null));
+
+        internal RenewalStartDecision Answer() => OnceADay(OfTheSlot());
+
+        /// <summary>
+        /// The run that was started last is not started again on the same day, and a check pass that ended because its inputs were not the right's any more is followed by no other start on that
+        /// day. Started again with no run to show for it, it is shown, and it ends with the other attempts.
+        /// </summary>
+        private RenewalStartDecision OnceADay(RenewalStartDecision decision)
+        {
+            if (slot.LastStart is not { } last)
+                return decision;
+            var isToday = last.On.UtcDateTime.Date >= now.UtcDateTime.Date;
+            if (isToday && decision.Starts && reads.Runs.Any(r => r.State?.RunId == last.RunId && IsNotCurrent(r)))
+                return Wait(RenewalStartCodes.TriedToday);
+            if (decision.RunOf(reads.RightId) != last.RunId)
+                return decision;
+            if (isToday)
+                return Wait(RenewalStartCodes.TriedToday);
+            return decision.Kind == RenewalStartKind.Resend ? decision
+                : reads.Resent >= RenewalAttemptRules.MaxRealAttempts ? Show(RenewalStartCodes.AttemptsUsed)
+                : decision with { IsShown = true };
+        }
+
+        private RenewalStartDecision OfTheSlot()
         {
             var decision = OfTheRuns();
             if (slot.Results.FirstOrDefault(r => r.Period == Period && Updated.Contains(r.Code)) is not { } row)
                 return decision;
 
             // One pass brings the row up to date, when a run that did not end well for the period had other inputs. Else a person looks at the row.
-            if (Real == 0 && Last is { } last && CodeOf(last) is not null && IsChanged(last))
+            if (NothingRan && Last is { } last && CodeOf(last) is not null && IsChanged(last))
                 return decision;
             return decision is { Kind: RenewalStartKind.Wait, Code: RenewalStartCodes.RunInProgress or RenewalStartCodes.ReadUnavailable } ? decision : Show(row.Code);
         }
@@ -324,7 +429,7 @@ internal static class RenewalStartRules
                 return IsItemOfToday() ? RenewalStartDecision.None : OnlyOnce(Show(ExecutorCodes.HeldItemNotUpdated)) ?? Start(action, own, null);
 
             if (Last is not { } last)
-                return Real == 0 ? Start(action, own, null) : Show(RenewalStartCodes.RunCompleted);
+                return NothingRan ? Start(action, own, null) : Show(RenewalStartCodes.RunCompleted);
 
             if (CodeOf(last) is not { } code)
             {
@@ -374,7 +479,7 @@ internal static class RenewalStartRules
 
         /// <summary>One real attempt for today's inputs, and <paramref name="otherwise"/> once it is made.</summary>
         private RenewalStartDecision? OnlyOnce(RenewalStartDecision otherwise) =>
-            Real == 0 ? null : Real >= RenewalAttemptRules.MaxRealAttempts ? Show(RenewalStartCodes.AttemptsUsed) : otherwise;
+            NothingRan ? null : Real >= RenewalAttemptRules.MaxRealAttempts ? Show(RenewalStartCodes.AttemptsUsed) : otherwise;
 
         /// <summary>The refusal passes by itself, or the run stopped before it ended.</summary>
         private static bool IsPassing(RenewalKnownRun last, string code) => RenewalAttemptRules.NextOf(CountedAs(last, code)) == RenewalNextAttempt.OnceADay;
@@ -422,7 +527,7 @@ internal static class RenewalStartRules
 
         private static bool IsNotCurrent(RenewalKnownRun run) => run.State?.Execution?.Code == EvaluateActionJobHandler.CheckPassNotCurrentCode;
 
-        private bool IsAnAttempt(RenewalKnownRun run) => reads.Resent > 0 || RenewalCheckPassKey.TryParse(run.State?.PassKey) is not null;
+        private bool IsAnAttempt(RenewalKnownRun run) => reads.Resent > 0 || (slot.LastStart is { } last && last.RunId == run.State?.RunId) || RenewalCheckPassKey.TryParse(run.State?.PassKey) is not null;
 
         /// <summary>What the run recorded for the period; null when it recorded nothing a fingerprint can be compared with.</summary>
         private (RenewalInputs Inputs, string Fingerprint)? InputsOf(RenewalKnownRun run) =>

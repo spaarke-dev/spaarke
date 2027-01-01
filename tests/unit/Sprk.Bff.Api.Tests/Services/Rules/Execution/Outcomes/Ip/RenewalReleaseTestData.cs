@@ -65,8 +65,10 @@ internal static class RenewalReleaseTestData
             ConnectionString = "Endpoint=sb://test.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v",
         });
         var jobs = new Mock<JobSubmissionService>(MockBehavior.Strict, options, Mock.Of<ILogger<JobSubmissionService>>(), new Mock<ServiceBusClient>().Object);
-        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>())).Returns<JobContract, CancellationToken>((job, _) =>
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>())).Returns<JobContract, CancellationToken>((job, ct) =>
         {
+            if (ct.IsCancellationRequested)
+                return Task.FromCanceled(ct);
             if (fails?.Invoke() == true)
                 return Task.FromException(new TimeoutException("Simulated queue fault"));
             submitted.Add(job);
