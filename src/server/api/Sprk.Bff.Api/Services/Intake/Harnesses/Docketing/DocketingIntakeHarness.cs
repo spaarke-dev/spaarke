@@ -8,10 +8,13 @@ internal sealed class DocketingIntakeHarness : IIntakeHarness
 {
     internal const string HarnessKey = "docketing";
 
-    private static readonly HashSet<string> Letters = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".docx", ".doc", ".txt", ".html", ".eml", ".msg" };
+    private static readonly HashSet<string> SignaturePictures = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" };
 
-    /// <summary>The files a letter comes in, all of which the text reader reads. A picture is none: in an email it is mostly part of a signature.</summary>
-    internal static bool IsReviewableFileName(string? fileName) => Letters.Contains(Path.GetExtension(fileName) ?? string.Empty);
+    /// <summary>
+    /// Every file may be a letter but for the kinds of picture an email signature is made of. A file that is left out here is named nowhere, while one whose
+    /// text cannot be read becomes an item for a person, so an unusual kind of file has to come in.
+    /// </summary>
+    internal static bool IsReviewableFileName(string? fileName) => !SignaturePictures.Contains(Path.GetExtension(fileName) ?? string.Empty);
 
     private readonly DocketingMatchStep _match;
     private readonly DocketingPersistStep _persist;

@@ -415,26 +415,29 @@ public sealed class DocketingPersistStepTests
         world.Store.All.Should().BeEmpty();
     }
 
+    public enum LevelColumn { Open, Secured, NotToldWhetherSecured, Missing }
+
+    /// <summary>Neither table's column is proven here, so each has to be known as open.</summary>
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(null, false)]
-    public async Task ALevelColumn_IsReadable_WhenItIsNotSecured_OrProven(bool? isSecured, bool isReadable)
+    [InlineData(LevelColumn.Open, LevelColumn.Open, true)]
+    [InlineData(LevelColumn.Secured, LevelColumn.Open, false)]
+    [InlineData(LevelColumn.NotToldWhetherSecured, LevelColumn.Open, false)]
+    [InlineData(LevelColumn.Missing, LevelColumn.Open, false)]
+    [InlineData(LevelColumn.Open, LevelColumn.Secured, false)]
+    [InlineData(LevelColumn.Open, LevelColumn.NotToldWhetherSecured, false)]
+    [InlineData(LevelColumn.Open, LevelColumn.Missing, false)]
+    public async Task Levels_AreReadable_OnlyWhenBothTablesAre(LevelColumn right, LevelColumn family, bool isReadable)
     {
         var entities = new Mock<IGenericEntityService>();
-        entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>())).ReturnsAsync(
-            new Dictionary<string, ColumnMetadata> { ["sprk_accesspermission"] = new("sprk_accesspermission", "Picklist", true, isSecured, null) });
+        foreach (var (table, column) in new[] { ("sprk_ipright", right), ("sprk_ipfamily", family) })
+        {
+            bool? isSecured = column switch { LevelColumn.Open => false, LevelColumn.Secured => true, _ => null };
+            entities.Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>())).ReturnsAsync(column == LevelColumn.Missing
+                ? []
+                : new Dictionary<string, ColumnMetadata> { ["sprk_accesspermission"] = new("sprk_accesspermission", "Picklist", true, isSecured, null) });
+        }
 
         (await DocketingAccess.LevelIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None)).Should().Be(isReadable);
-    }
-
-    [Fact]
-    public async Task ALevelColumnThatIsNotThere_IsNotReadable()
-    {
-        var entities = new Mock<IGenericEntityService>();
-        entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<string, ColumnMetadata>());
-
-        (await DocketingAccess.LevelIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None)).Should().BeFalse();
     }
 
     [Fact]

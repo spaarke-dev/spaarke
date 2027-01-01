@@ -20,6 +20,9 @@ internal sealed class DocketingAccess
 {
     private const string RightTable = "sprk_ipright";
 
+    /// <summary>The tables whose level decides whether a right may be used: the right and its parents, and their families.</summary>
+    private static readonly string[] LevelTables = [RightTable, "sprk_ipfamily"];
+
     private readonly DocumentFiling _filing;
     private readonly UsableRights _usable;
     private readonly LevelIsReadable _levelIsReadable;
@@ -38,7 +41,7 @@ internal sealed class DocketingAccess
 
     /// <summary>
     /// The rights that may be used for the document. To be asked before anything the document names is looked up. Throws when it cannot be told how
-    /// the document is filed, or whether the rights' levels can be read: a column that is not readable comes back empty, and empty counts as Standard.
+    /// the document is filed, or whether the levels of rights and families can be read: a column that is not readable comes back empty, and empty counts as Standard.
     /// </summary>
     internal async Task<UsableRights> OfDocumentAsync(Guid documentId, CancellationToken ct)
     {
@@ -47,7 +50,7 @@ internal sealed class DocketingAccess
             case IntakeFilingAnswer.Yes { Level: var level }:
                 if (!await _levelIsReadable(ct).ConfigureAwait(false))
                 {
-                    throw new InvalidOperationException("It cannot be told whether the Access Permission of IP rights is readable.");
+                    throw new InvalidOperationException("It cannot be told whether the Access Permission of IP rights and families is readable.");
                 }
 
                 return (rightIds, token) => UsableAsync(level, rightIds, token);
@@ -87,13 +90,19 @@ internal sealed class DocketingAccess
             .Select(row => row.Id).Where(asked.Contains).ToHashSet();
     }
 
-    /// <summary>The column is there and is not field-secured, or the application is proven to read it.</summary>
+    /// <summary>On every table the column is there and is not field-secured, or the application is proven to read it.</summary>
     internal static async Task<bool> LevelIsReadableAsync(IGenericEntityService entities, ILogger logger, CancellationToken ct)
     {
-        var columns = await entities.GetColumnMetadataAsync(RightTable, ct).ConfigureAwait(false);
-        return columns.TryGetValue(InheritedAccessPermission.Column, out var level)
-            && (level.IsSecured is false
-                || await new SecuredColumnReadProof(entities, RightTable, InheritedAccessPermission.Column, logger).IsProvenAsync(ct).ConfigureAwait(false));
+        foreach (var table in LevelTables)
+        {
+            var columns = await entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+            if (!columns.TryGetValue(InheritedAccessPermission.Column, out var level)
+                || (level.IsSecured is not false
+                    && !await new SecuredColumnReadProof(entities, table, InheritedAccessPermission.Column, logger).IsProvenAsync(ct).ConfigureAwait(false)))
+                return false;
+        }
+
+        return true;
     }
 
     private static bool IsAsStrict(int? right, int document) =>

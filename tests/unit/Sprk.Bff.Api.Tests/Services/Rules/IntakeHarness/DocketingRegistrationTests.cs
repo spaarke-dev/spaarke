@@ -7,7 +7,6 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
-using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -45,9 +44,9 @@ public sealed class DocketingRegistrationTests
             SecureChildShareWorld.Configuration(), NullLogger<SecureChildShareSynchronizer>.Instance),
         NullLogger.Instance);
 
-    private static Entity Family(bool isSecure, int? level)
+    private static Entity Parent(string table, bool isSecure, int? level)
     {
-        var row = new Entity("sprk_ipfamily", Above) { ["sprk_issecure"] = isSecure, ["owningteam"] = new EntityReference("team", isSecure ? SecureTeam : OrdinaryTeam) };
+        var row = new Entity(table, Above) { ["sprk_issecure"] = isSecure, ["owningteam"] = new EntityReference("team", isSecure ? SecureTeam : OrdinaryTeam) };
         if (level is { } value)
             row[InheritedAccessPermission.Column] = new OptionSetValue(value);
         return row;
@@ -59,6 +58,9 @@ public sealed class DocketingRegistrationTests
     [InlineData("in a secure family", false)]
     [InlineData("in an ordinary family", true)]
     [InlineData("in a restricted family", false)]
+    [InlineData("below a secure right", false)]
+    [InlineData("below a restricted right", false)]
+    [InlineData("below an ordinary right", true)]
     public async Task ARight_IsUsed_WhenTheRealCheckFindsItOrdinary(string right, bool isFiled)
     {
         using var rights = new OdpWorld();
@@ -69,8 +71,9 @@ public sealed class DocketingRegistrationTests
                 row["sprk_issecure"] = true;
                 break;
             case not "ordinary":
-                row["sprk_familyid"] = new EntityReference("sprk_ipfamily", Above);
-                rights.Parents.Add(Family(right == "in a secure family", right == "in a restricted family" ? InheritedAccessPermission.Restricted : null));
+                var (column, table) = right.StartsWith("in ", StringComparison.Ordinal) ? ("sprk_familyid", "sprk_ipfamily") : ("sprk_parentrightid", "sprk_ipright");
+                row[column] = new EntityReference(table, Above);
+                rights.Parents.Add(Parent(table, right.Contains("secure"), right.Contains("restricted") ? InheritedAccessPermission.Restricted : null));
                 break;
         }
 
@@ -80,6 +83,19 @@ public sealed class DocketingRegistrationTests
 
         world.Store.All.Count.Should().Be(isFiled ? 1 : 0);
         result.UnplacedItems.Should().Equal(isFiled ? [] : [new IntakeUnplacedItem(1, IntakeUnplacedReasons.RightNotFound)]);
+    }
+
+    [Fact]
+    public async Task ACitedMatter_DoesNotDecideWhetherARightIsUsed_ByDecision()
+    {
+        using var rights = new OdpWorld();
+        rights.Rights[0]["sprk_matterid"] = new EntityReference("sprk_matter", Above);
+        rights.Parents.Add(Parent("sprk_matter", isSecure: true, level: null));
+        var world = World(rights);
+
+        await world.RunAsync();
+
+        world.Store.All.Should().ContainSingle();
     }
 
     [Fact]
@@ -163,15 +179,20 @@ public sealed class DocketingRegistrationTests
     [InlineData("report.eml", true)]
     [InlineData("report.msg", true)]
     [InlineData("logo.png", false)]
-    [InlineData("figures.xlsx", false)]
-    [InlineData("letter", false)]
-    [InlineData(null, false)]
-    public void ALetter_IsAFileTheTextReaderReads(string? file, bool isReviewable)
-    {
+    [InlineData("logo.JPG", false)]
+    [InlineData("logo.jpeg", false)]
+    [InlineData("logo.gif", false)]
+    [InlineData("logo.bmp", false)]
+    [InlineData("logo.webp", false)]
+    [InlineData("scan.tiff", true)]
+    [InlineData("scan.tif", true)]
+    [InlineData("letter.rtf", true)]
+    [InlineData("figures.xlsx", true)]
+    [InlineData("letters.zip", true)]
+    [InlineData("letter", true)]
+    [InlineData(null, true)]
+    public void EveryFile_MayBeALetter_ExceptASignaturePicture(string? file, bool isReviewable) =>
         IntakeSubjectClassifier.IsReviewableFileName(DocketingIntakeHarness.HarnessKey, file).Should().Be(isReviewable);
-        if (isReviewable)
-            new DocumentIntelligenceOptions().IsFileTypeSupported(Path.GetExtension(file!)).Should().BeTrue();
-    }
 
     [Theory]
     [InlineData(null, false)]
