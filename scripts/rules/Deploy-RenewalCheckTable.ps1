@@ -140,7 +140,17 @@ $Specs = @(
     @{ Group = 'result'; Kind = 'Whole'; Column = 'sprk_fingerprintplanner'; Schema = 'sprk_FingerprintPlanner'; Display = 'Fingerprint Planner Number'
         Desc = 'The planner number the inputs fingerprint was computed with. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_attempts'; Schema = 'sprk_Attempts'; Display = 'Attempts'
-        Desc = 'How many evaluations the check started for the period (task 405o). For display: the attempts that decide are read from the runs. Written only by the BFF.' }
+        Desc = 'How often a start was made once more for the inputs in Attempts Of: a failed run sent again, or a start that left no run (task 405o). Every other attempt is read from the runs. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_attemptsof'; Schema = 'sprk_AttemptsOf'; Display = 'Attempts Of'; Max = 100
+        Desc = 'What the attempts are counted for: planner number, period and fingerprint, as they begin a check pass key, and the Action (task 405o). Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_startkind'; Schema = 'sprk_StartKind'; Display = 'Start Kind'; Max = 16
+        Desc = 'What the check decided about a start for the slot: evaluate, resend, check_pass, started, wait, show, or unread when it could not be decided (task 405o). Empty when there is nothing to start. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Code'; Column = 'sprk_startcode'; Schema = 'sprk_StartCode'; Display = 'Start Code'; Max = 100
+        Desc = 'The stable code that says why the slot waits or is shown (task 405o). Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_startrunid'; Schema = 'sprk_StartRunId'; Display = 'Start Run Id'
+        Desc = 'The id of the run that a decided start makes or takes up again (task 405o). Empty once it is started. Written only by the BFF.' }
+    @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_lastrunid'; Schema = 'sprk_LastRunId'; Display = 'Last Run Id'
+        Desc = 'The id of the run the check started last for the slot (task 405o). Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'DateTime'; Column = 'sprk_lastattempton'; Schema = 'sprk_LastAttemptOn'; Display = 'Last Attempt On'
         Desc = 'When the check last started an evaluation (explicit DateTimeBehavior UserLocal; task 405o). Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_findingtaskid'; Schema = 'sprk_FindingTaskId'; Display = 'Finding Task Id'

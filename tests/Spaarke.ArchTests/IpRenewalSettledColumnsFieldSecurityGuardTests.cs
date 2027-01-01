@@ -91,16 +91,10 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         [FactsType + ".FamilyUnread"] = ["sprk_ipright.sprk_familyid"],
     };
 
-    /// <summary>The columns of the derivation that no target covers, each with its reason.</summary>
-    private static readonly IReadOnlyDictionary<string, string> KeyFieldsOfTheDerivation = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["sprk_ipright.sprk_familyid"] = "How a right's family is changed is decided before the renewal switch goes on.",
-    };
-
     private static List<string> DerivationColumnsNotRequired(string psd1)
     {
         var expected = ExpectedColumns(psd1);
-        return IpRenewalDecisionRules.StandingDerivationColumns.Where(c => !KeyFieldsOfTheDerivation.ContainsKey(c) && !expected.Contains(c)).ToList();
+        return IpRenewalDecisionRules.StandingDerivationColumns.Where(c => !expected.Contains(c)).ToList();
     }
 
     private static readonly string[] SetByDataverse = ["sprk_iprenewal.createdby", "sprk_iprenewal.createdonbehalfby"];
@@ -284,23 +278,21 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
             Assert.Contains(column, KeptAbandonColumnsNotRequired(text.Replace($"'{column.Split('.')[1]}'", "'sprk_other'", StringComparison.Ordinal))));
     }
 
-    [Fact(DisplayName = "IP renewal standing decision: StandingDerivationColumns is exactly what the derivation reads, and each but the right's family is in the required field-security list; controls fire")]
+    [Fact(DisplayName = "IP renewal standing decision: StandingDerivationColumns is exactly what the derivation reads, and each is in the required field-security list; controls fire")]
     public void TheStandingDerivation_ReadsThePinnedList_AndItIsRequired()
     {
         var start = MethodOf(typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.StandingDecisionOf));
         var (columns, unmapped) = ReadsOf(start, ColumnsOfStandingFacts);
         Assert.Empty(unmapped);
         Assert.Equal(columns.Order(StringComparer.Ordinal), IpRenewalDecisionRules.StandingDerivationColumns.Order(StringComparer.Ordinal));
-        Assert.Subset(columns.ToHashSet(StringComparer.Ordinal), KeyFieldsOfTheDerivation.Keys.ToHashSet(StringComparer.Ordinal));
 
         var text = File.ReadAllText(ExpectedListPath);
         Assert.Empty(DerivationColumnsNotRequired(text));
-        Assert.Empty(KeyFieldsOfTheDerivation.Keys.Intersect(ExpectedColumns(text))); // a column that a target covers is no exception
 
         // Must fire: a read with no mapping, and each column dropped from the required list.
         var withoutParent = ColumnsOfStandingFacts.Where(p => p.Key != FactsType + ".ParentUnread").ToDictionary(p => p.Key, p => p.Value);
         Assert.Equal([FactsType + ".ParentUnread"], ReadsOf(start, withoutParent).Unmapped.Distinct());
-        Assert.All(IpRenewalDecisionRules.StandingDerivationColumns.Except(KeyFieldsOfTheDerivation.Keys), column =>
+        Assert.All(IpRenewalDecisionRules.StandingDerivationColumns, column =>
             Assert.Contains(column, DerivationColumnsNotRequired(text.Replace($"'{column.Split('.')[1]}'", "'sprk_other'", StringComparison.Ordinal))));
     }
 

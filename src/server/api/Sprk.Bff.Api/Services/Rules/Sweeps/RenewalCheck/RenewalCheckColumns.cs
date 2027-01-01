@@ -94,6 +94,11 @@ internal static partial class RenewalCheckColumns
     internal const string FingerprintPlanner = "sprk_fingerprintplanner";
     internal const string Attempts = "sprk_attempts";
     internal const string LastAttemptOn = "sprk_lastattempton";
+    internal const string AttemptsOf = "sprk_attemptsof";
+    internal const string StartKind = "sprk_startkind";
+    internal const string StartCode = "sprk_startcode";
+    internal const string StartRunId = "sprk_startrunid";
+    internal const string LastRunId = "sprk_lastrunid";
     internal const string FindingTaskId = "sprk_findingtaskid";
     internal const string FindingGeneration = "sprk_findinggeneration";
     internal const string FindingAssignee = "sprk_findingassignee";
@@ -184,6 +189,11 @@ internal static partial class RenewalCheckColumns
         [FingerprintPlanner] = new(RenewalCheckColumnKind.Whole),
         [Attempts] = new(RenewalCheckColumnKind.Whole),
         [LastAttemptOn] = new(RenewalCheckColumnKind.DateTime),
+        [AttemptsOf] = new(RenewalCheckColumnKind.Code, 100),
+        [StartKind] = new(RenewalCheckColumnKind.Code, 16),
+        [StartCode] = new(RenewalCheckColumnKind.Code, 100),
+        [StartRunId] = new(RenewalCheckColumnKind.Id, IdLength),
+        [LastRunId] = new(RenewalCheckColumnKind.Id, IdLength),
         [FindingTaskId] = new(RenewalCheckColumnKind.Id, IdLength),
         [FindingGeneration] = new(RenewalCheckColumnKind.Whole),
         [FindingAssignee] = new(RenewalCheckColumnKind.Id, IdLength),
