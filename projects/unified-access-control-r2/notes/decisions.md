@@ -4354,3 +4354,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: rules 414 c3a (reader of Actions and open Tasks): three questions answered, guard lines agreed with conditions (private notes); full SHA to come.
 - 2027-01-01: rules 405o S2c: five design questions answered (private notes); each slice comes at its full SHA, the mode stays off.
 - 2027-01-01: rules 414 c3a: one more question answered, the variant without new tables (private notes).
+- 2027-01-01: PR 5170 landed as agreed: 5dd8bd0ff8883ac8472c0c939f0e3c4ec42a5c99 (tree checked). The family lock on dev is a step of its own.
