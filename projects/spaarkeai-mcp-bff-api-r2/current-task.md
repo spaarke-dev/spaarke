@@ -15,4 +15,8 @@
 D-5051-run-document in `notes/decisions.md`. Related defects filed: #5064, #5070.
 
 ## Open owner questions
-- Close and archive the mcp-r2 project now?
+- Close and archive the mcp-r2 project? Owner answered "Not yet" (2026-12-31): keep it open until they say "close mcp-r2".
+- May mcp-r2 build and run a small Copilot test on dev (asked with uac-r2)? No answer yet; nothing is built before a yes.
+
+## In progress (read-only, for uac-r2)
+An overview of the Copilot write tools sent by session message; no code, no PR.
