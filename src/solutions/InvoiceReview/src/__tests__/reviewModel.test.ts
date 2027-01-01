@@ -5,6 +5,7 @@ import {
   LINE_FINDING_FALLBACK,
   LINE_FINDING_FALLBACK_UNKNOWN,
   REVIEWER_ADDED_MEANING,
+  adjustmentMoney,
   applyColumnFilters,
   buildAddLineRequest,
   buildLineCountCards,
@@ -16,6 +17,7 @@ import {
   hasColumnFilters,
   highlightFor,
   isDecidable,
+  lineAmountText,
   lineFindingText,
   lineIndicators,
   lineStatusView,
@@ -331,6 +333,26 @@ describe('lineIndicators (DEF-074)', () => {
   it('firstLowConfidenceField: the first low-confidence value, or null', () => {
     expect(firstLowConfidenceField(line(1, { fields: lowFields() }))).toBe('Date');
     expect(firstLowConfidenceField(line(1))).toBeNull();
+  });
+});
+
+describe('adjustment amounts: the server sends a deduction as a positive number (#5119)', () => {
+  it('shows a deduction with a minus and an increase with a plus', () => {
+    expect(adjustmentMoney(40)).toBe('−40.00');
+    expect(adjustmentMoney(-100)).toBe('+100.00'); // a disallowed credit raises the total
+    expect(adjustmentMoney(0)).toBe('0.00');
+    expect(adjustmentMoney(null)).toBe('—');
+  });
+
+  it('shows an Adjustment line as its effect on the total, and a billed line or credit as billed', () => {
+    expect(lineAmountText(line(9, { type: 'Adjustment', amount: 250 }))).toBe('−250.00');
+    expect(lineAmountText(line(1, { amount: 250 }))).toBe('250.00');
+    expect(lineAmountText(line(2, { amount: -250 }))).toBe('−250.00');
+  });
+
+  it('sorts an Adjustment line by the amount it shows', () => {
+    const ls = [line(1, { amount: 100 }), line(2, { type: 'Adjustment', amount: 250 })];
+    expect(sortLines(ls, { column: 'amount', direction: 'asc' }).map(l => l.sequence)).toEqual([2, 1]);
   });
 });
 
