@@ -765,6 +765,7 @@ public sealed class RenewalCheckStoreTests
     {
         PassStartedOn = Day1,
         PassEndedOn = Day1.AddHours(2),
+        FirstTryOn = Day1.AddHours(-3),
         Rights = new RenewalWalk(Right, Day1.AddHours(1)),
         Tasks = new RenewalWalk(TaskA, null),
         Actions = new RenewalWalk(null, Day1.AddMinutes(30)),
@@ -786,6 +787,7 @@ public sealed class RenewalCheckStoreTests
             HasNoSeal = 14,
             MissingSealDueSoon = 15,
             MissingSealNoPeriod = 16,
+            FindingTasksUnassigned = 17,
         },
         SealChecked = true,
         MissingSealAlertRaised = true,

@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk;
 using NodaTime;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Timeline;
@@ -5,6 +6,7 @@ using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
@@ -151,7 +153,14 @@ internal enum RenewalPeriodEnd
 /// <param name="TypeCode">Its type.</param>
 /// <param name="Key">Its key (<c>CompletionActionKey</c>).</param>
 /// <param name="Stamp">The rule and release it was recorded with.</param>
-internal sealed record RenewalCompletionAction(Guid Id, int Period, string TypeCode, string Key, EngineEventStamp Stamp);
+/// <param name="Status">Its <c>statuscode</c>; null when the row was read without one.</param>
+internal sealed record RenewalCompletionAction(Guid Id, int Period, string TypeCode, string Key, EngineEventStamp Stamp, int? Status);
+
+/// <summary>A verified item of a renewal period that waits for a person: the row of a Task that has no type yet.</summary>
+/// <param name="Id">The item.</param>
+/// <param name="Slot">The slot of its rule.</param>
+/// <param name="Period">The period it was made for.</param>
+internal sealed record RenewalHeldItem(Guid Id, string Slot, int Period);
 
 /// <summary>Everything that was read of one right in one tick, but its runs (<see cref="RenewalCheckRuns"/>) and what is read of its ended periods (<see cref="RenewalCheckCompletions"/>).</summary>
 internal sealed record RenewalCheckRight
@@ -169,6 +178,9 @@ internal sealed record RenewalCheckRight
 
     /// <summary>The Tasks with a renewal member, of every slot and period, open and closed, active and inactive.</summary>
     public required IReadOnlyList<RenewalCheckTask> Tasks { get; init; }
+
+    /// <summary>The verified items of the right's periods that wait for a person. The comparison does not take them for Tasks.</summary>
+    public IReadOnlyList<RenewalHeldItem> HeldItems { get; init; } = [];
 
     /// <summary>The rows at periods' own ids, trusted or not.</summary>
     public required IReadOnlyList<RenewalRowState> Rows { get; init; }
@@ -211,6 +223,10 @@ internal sealed record RenewalCheckRight
 
     /// <summary>Whether a Task of the right is not verified, so that its run is asked (<see cref="RenewalCheckReader.ReadRunsAsync"/>).</summary>
     internal bool HasUnverifiedTask => Tasks.Any(t => t.IsUnverified);
+
+    /// <summary>What today's answers say about the right as a whole, which is then the answer for every slot; null when they are each about a slot.</summary>
+    internal ExpectedRenewalResult? OfTheWhole => Slots.Select(s => s.Plan.Expected).FirstOrDefault(e =>
+        e.Slot is null || e.Code is ExpectedRenewalCodes.ScopeOff or ExpectedRenewalCodes.ScopeNotKnown or ExpectedRenewalCodes.ReinstatementNotTrusted);
 
     /// <summary>Whether anything is said about the right's ended periods, zones and runs: its history can be relied on, and the engine manages its renewals.</summary>
     internal bool IsJudged => !HistoryUnreadable && Slots.All(s => s.Plan.Expected.Code != ExpectedRenewalCodes.ScopeOff);
@@ -312,7 +328,20 @@ internal sealed record RenewalCheckRight
 /// <summary>What one trusted run says about one period of one slot.</summary>
 /// <param name="RefusalCode">Why it was not applied; null when it was, or when the run is not finished.</param>
 /// <param name="Created">The members it created.</param>
-internal sealed record RenewalRunPeriod(string? RefusalCode, IReadOnlyCollection<string> Created);
+internal sealed record RenewalRunPeriod(string? RefusalCode, IReadOnlyCollection<string> Created)
+{
+    /// <summary>
+    /// Why the run left the period's own row alone: the code of a raise that ended <see cref="IntentState.NotChosen"/>. For the decision about another attempt only (task 405o); the
+    /// comparison is not told. Null when the raise ended otherwise, had no code, or was not of the pass's period.
+    /// </summary>
+    public string? NotRaised { get; init; }
+
+    /// <summary>
+    /// The code of the first part of the period that was refused or not reached, or of a run that was not executed. Unlike <see cref="RefusalCode"/> it is never the answer of a part that
+    /// waits for a person. For the decision only. Null: nothing of the period was refused.
+    /// </summary>
+    public string? Refused { get; init; }
+}
 
 /// <summary>One trusted run of a right.</summary>
 /// <param name="RunId">The run.</param>
@@ -330,11 +359,26 @@ internal sealed record RenewalRunEvidence(
 /// <param name="StartedAt">As <see cref="RenewalRunEvidence.StartedAt"/>.</param>
 /// <param name="LastWrittenAt">As <see cref="RenewalRunEvidence.LastWrittenAt"/>.</param>
 /// <param name="FailedWith">The code it ended with; null when it did not end Failed.</param>
-/// <param name="Applied">It is finished and was neither refused nor skipped.</param>
+/// <param name="Applied">It is finished and was neither refused nor skipped, and is no check pass that was not current.</param>
 /// <param name="HasPlan">Its plan is known.</param>
 /// <param name="Periods">The renewal periods it planned, each with whether that period was applied.</param>
 internal sealed record RenewalKnownRun(
-    Guid ActionId, string StartedAt, DateTimeOffset? LastWrittenAt, string? FailedWith, bool Applied, bool HasPlan, IReadOnlyDictionary<(string Slot, int Period), bool> Periods);
+    Guid ActionId, string StartedAt, DateTimeOffset? LastWrittenAt, string? FailedWith, bool Applied, bool HasPlan, IReadOnlyDictionary<(string Slot, int Period), bool> Periods)
+{
+    /// <summary>What the run stored, for the decision about another attempt (task 405o).</summary>
+    public RulesRunState? State { get; init; }
+
+    /// <summary>The run as the comparison takes it: why each period was not applied.</summary>
+    public RenewalRunEvidence? Evidence { get; init; }
+}
+
+/// <summary>The run rows of one Action, whatever they are of.</summary>
+/// <param name="Count">How many there are.</param>
+/// <param name="HasUntrusted">One of them is not this application's own, was marked, or is not the run its id names.</param>
+internal sealed record RenewalActionRuns(int Count, bool HasUntrusted)
+{
+    internal static readonly RenewalActionRuns None = new(0, false);
+}
 
 /// <summary>
 /// The trusted runs of one right, and what they say about Tasks: read by <see cref="RenewalCheckReader.ReadRunsAsync"/> for a right that differs or has a Task that is
@@ -351,6 +395,12 @@ internal sealed record RenewalCheckRuns
     /// Every trusted run of the right, in the order they were evaluated, those of completion Actions that no renewal rule answers included. The comparison is not told of these.
     /// </summary>
     public IReadOnlyList<RenewalKnownRun> Known { get; init; } = [];
+
+    /// <summary>The run rows of each Action whose runs were read, by the Action.</summary>
+    public IReadOnlyDictionary<Guid, RenewalActionRuns> OfActions { get; init; } = new Dictionary<Guid, RenewalActionRuns>();
+
+    /// <summary>The rows of the Actions about the right, active and inactive, of a type that a renewal rule answers. Nothing is proven of them yet.</summary>
+    public IReadOnlyList<Entity> ActionRows { get; init; } = [];
 
     /// <summary>
     /// The Tasks a trusted run of the right names that the right's own Tasks do not hold, read by their id: they are there, and name something else now. Slot, period,

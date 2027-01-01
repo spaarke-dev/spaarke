@@ -21,6 +21,7 @@
         "asset.dates.filing": "2020-03-15",
         "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
+        "asset.priorityClaim.code": "CLAIMED",
         "asset.renewal.lastRecordedPeriod": 3,
         "asset.renewal.lastPaidPeriod": 3,
         "asset.renewal.openPeriodNumber": null
@@ -49,6 +50,52 @@
           }
         ]
       }
+    },
+    {
+      "key": "neg-not-stated",
+      "title": "Whether priority is claimed is not known: said, nothing planned",
+      "source": "PatKostG sections 3(2), 5(2), 7(1)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2022-03-20" },
+      "asOf": "2022-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": null,
+        "asset.renewal.lastRecordedPeriod": 3,
+        "asset.renewal.lastPaidPeriod": 3,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.priorityClaim.code"] }
+    },
+    {
+      "key": "neg-no-priority",
+      "title": "No priority claimed: not planned; the gaps list says why",
+      "source": "PatKostG section 7(1)",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2021-09-20" },
+      "asOf": "2021-09-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "DE",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.nationalPhaseEntry": "2021-04-20",
+        "asset.dates.earliestPriority": null,
+        "asset.priorityClaim.code": "NONE",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "RuleNotMatched" }
     }
   ]
 }

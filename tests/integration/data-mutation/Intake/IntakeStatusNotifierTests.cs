@@ -936,6 +936,20 @@ public class IntakeStatusNotifierTests
         admin!.State!.StatusEmailFailures.Should().ContainKey(IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.NeedsTriage));
     }
 
+    /// <summary>#5147: a mailbox that is not enabled for sending sends nothing, and the run says so.</summary>
+    [Fact]
+    public async Task AMailboxNotEnabledForSending_SendsNoStatusEmail_AndTheFailureIsRecorded()
+    {
+        var bed = OptedIn();
+        bed.Status.MailboxNotEnabledForSending = true;
+
+        var runId = await RunAsync(bed);
+
+        Sent(bed).Should().BeEmpty();
+        Failures(bed, runId).Should().Contain(IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.InReview), IntakeStatusNotifier.Codes.SendFailed);
+        Failures(bed, runId).Should().Contain(IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval), IntakeStatusNotifier.Codes.SendFailed);
+    }
+
     [Fact]
     public async Task AFailureOnAHeldRun_IsRecordedInItsState_AndTheHoldsOwnErrorTextIsKept()
     {

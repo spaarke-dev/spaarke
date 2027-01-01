@@ -14,11 +14,12 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 /// <summary>
 /// spaarke-rules-engine-r1 task 405l: checks one page of rights. It reads what is remembered and what is there (<see cref="RenewalCheckReader"/>), compares the two for every slot
 /// (<see cref="RenewalComparison"/>) and records what it found (<see cref="RenewalCheckStore"/>). It starts nothing and writes only <c>sprk_renewalcheck</c>. When the tick
-/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right.
+/// brings <see cref="RenewalFindingTasks"/>, it hands it what was recorded of each right; when it brings <see cref="RenewalStartActions"/>, the answer says what each slot would start.
 /// </summary>
 /// <remarks>
 /// <para><b>Which slots.</b> The slots that are expected today; the slots the check has a row for and that are not expected any more, asked as "nothing is due", so that what was
-/// remembered of them is said until it is settled and is then gone; and the right as a whole, with no slot, when none is expected, when a Task is in none of these slots, or
+/// remembered of them is said until it is settled and is then gone; the slots that are not expected, have no row and have a held item, asked the same way, so that the item is said
+/// on the first check; and the right as a whole, with no slot, when none is expected, when a Task is in none of these slots, or
 /// when there is a row for it. Each Task is compared once.</para>
 /// <para><b>The runs</b> are read once, for a right with any result but agreement or "nothing due", for one with a Task that is not verified and for one with an Action whose run
 /// failed; the comparison is then asked again with them, and only its second answer is recorded.</para>
@@ -143,6 +144,13 @@ internal sealed class RenewalCheckService
                         tick, ct).ConfigureAwait(false));
                 }
 
+                if (tick.StartActions is { } starts)
+                {
+                    // After the record too: a read that faults is the code of a decision, and changes neither the record nor the answer about the right.
+                    var decisions = await starts.DecideAsync(right, records, runs, completions, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
+                    recorded = recorded with { Slots = [.. recorded.Slots.Select(s => s with { Start = decisions[s.Slot ?? string.Empty] })] };
+                }
+
                 return recorded;
             }
 
@@ -237,13 +245,16 @@ internal sealed class RenewalCheckService
             _ => RenewalCheckCodes.TaskHasNoSeal,
         };
 
-        /// <summary>The slots to ask, each with its Tasks: today's, the ones the check has a row for, and the right as a whole.</summary>
+        /// <summary>The slots to ask, each with its Tasks: today's, the ones the check has a row for, those a held item is of, and the right as a whole.</summary>
         private IEnumerable<(RenewalCheckSlot Slot, IReadOnlyList<RenewalCheckTask> Tasks)> Asked()
         {
             var today = right.Slots.Where(s => s.Plan.Expected.Slot is not null)
                 .OrderBy(s => s.Plan.Expected.DueDate ?? LocalDate.MaxIsoValue).ThenBy(s => s.Plan.Expected.Slot, StringComparer.Ordinal).ToList();
             var kept = stored.SlotsOf(right.RightId);
             var before = kept.OfType<string>().Where(name => today.All(s => s.Plan.Expected.Slot != name)).ToList();
+            // After them, the slots that are known from a held item only: an item is then said on the first check, before its slot has a row.
+            before.AddRange(right.HeldItems.Select(h => h.Slot).Distinct(StringComparer.Ordinal)
+                .Where(name => today.All(s => s.Plan.Expected.Slot != name) && !before.Contains(name)).Order(StringComparer.Ordinal).ToList());
             var claimed = today.Select(s => s.Plan.Expected.Slot!).Concat(before).ToHashSet(StringComparer.Ordinal);
             var rest = Tasks.Where(t => !claimed.Contains(t.Row.Slot)).ToList();
 
@@ -259,19 +270,15 @@ internal sealed class RenewalCheckService
             IReadOnlyList<RenewalCheckTask> OfSlot(string name) => [.. Tasks.Where(t => t.Row.Slot == name)];
         }
 
-        /// <summary>What today's answers say about the right as a whole, which is then the answer for every slot; null when they are each about a slot.</summary>
-        private ExpectedRenewalResult? OfTheWhole => _today.FirstOrDefault(e =>
-            e.Slot is null || e.Code is ExpectedRenewalCodes.ScopeOff or ExpectedRenewalCodes.ScopeNotKnown or ExpectedRenewalCodes.ReinstatementNotTrusted);
-
         /// <summary>A slot the rules expect nothing of: today's answer about the right as a whole, else "nothing is due".</summary>
         private RenewalCheckSlot NotExpected(string? name) => new(
             new RenewalSlotPlan(
                 new ExpectedRenewalResult
                 {
                     Slot = name,
-                    Status = OfTheWhole?.Status ?? ExpectedRenewalStatus.NothingDue,
-                    Code = OfTheWhole?.Code ?? RenewalServiceReasons.SlotNotExpected,
-                    MissingFacts = OfTheWhole?.MissingFacts ?? [],
+                    Status = right.OfTheWhole?.Status ?? ExpectedRenewalStatus.NothingDue,
+                    Code = right.OfTheWhole?.Code ?? RenewalServiceReasons.SlotNotExpected,
+                    MissingFacts = right.OfTheWhole?.MissingFacts ?? [],
                 },
                 Fingerprint: null),
             NoAttempts);
@@ -321,7 +328,7 @@ internal sealed class RenewalCheckService
         private HashSet<string> OfTheRight()
         {
             var codes = new HashSet<string>(StringComparer.Ordinal) { RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.HistoryUnreadable };
-            if (OfTheWhole is not null || right.Rows.Any(r => r is { Trusted: true, Outcome: null }))
+            if (right.OfTheWhole is not null || right.Rows.Any(r => r is { Trusted: true, Outcome: null }))
                 codes.Add(RenewalCheckCodes.CouldNotPlan);
             return codes;
         }

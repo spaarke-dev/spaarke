@@ -40,7 +40,7 @@
     <constraint source="project">Scope: Services/Intake/** belongs to spaarke-intake-pipeline-r1. Edit only the new Docketing harness folder and add exactly one line to IntakeHarnessRegistry; run /conflict-check first. Scope: all edits under Services/Intake/.</constraint>
     <constraint source="project">Extraction (506) is used only when available; when the extraction flag is off the harness still produces a candidate from the unextracted report (no extracted fields). Scope: the harness mapping.</constraint>
     <constraint source="project">Order: the match step is built and registers nothing. Three changes are on master, in this order: 063c and 063d (consolidation-r1), then the prerequisite change of spaarke-intake-pipeline-r1 on top of them (a persist step may return nothing, and IntakeHarnessPersistResult has an optional list of unplaced items). The third one is on master before the persist step merges, and before anything registers a docketing step.</constraint>
-    <constraint source="owner">The owner has answered whether associates' reports and client instructions share one "Docketing" request type before the harness is registered. "Not answered" is not a yes: no request type, registry line or DI registration goes in with a default.</constraint>
+    <constraint source="owner">The owner has answered whether associates' reports and client instructions share one "Docketing" request type before the harness is registered. "Not answered" is not a yes: no request type, registry line or DI registration goes in with a default. ANSWERED 2026-12-29: "yes one docketing type".</constraint>
   </constraints>
 
   <knowledge>
@@ -88,7 +88,9 @@
 
   <notes>Brief section 511. Cross-project dependency: intake-pipeline-r1.
 Scope 2026-12-28 (agreed with rules-engine-r1 and unified-access-control-r2): this task ships matching only. Asking the docketing interpreter about an open item is task 511b; until then such an item goes to a person. No acceptance criterion moves to 511b.
-A match from a document's text always gives a red candidate, because numbers in real letters are rarely unambiguous (changed from yellow on 2026-12-28 with rules-engine-r1).</notes>
+A match from a document's text always gives a red candidate, because numbers in real letters are rarely unambiguous (changed from yellow on 2026-12-28 with rules-engine-r1).
+Order 2026-12-31: the three changes are on master (the third is PR 5122). The task lands in two PRs: first the persist step and the harness class, which register nothing; then the registration (request-type token, harness line, binding row, RulesModule.IntakeHarness.cs). The request type itself is created by a deployment.
+Persist 2026-12-31: everything is asked before the first candidate is stored, a repeat changes nothing, and the day the document was filed here is the source's day only, never a fact of the Action. A letter about more than one right gives no office date for any of them, because a date counts only on a line of its own; its items go to a person.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

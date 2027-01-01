@@ -993,7 +993,7 @@ public sealed class RenewalFindingTasksTests
         var world = await World.CreateAsync();
         Refuse(world, why);
 
-        (await world.KeepAsync(0, Far)).Should().Be(new RenewalPassCounts { FindingTasksMade = 1, FindingAssigneesRefused = 1 });
+        (await world.KeepAsync(0, Far)).Should().Be(new RenewalPassCounts { FindingTasksMade = 1, FindingAssigneesRefused = 1, FindingTasksUnassigned = 1 });
 
         world.TheTask.Contains("sprk_assignedto").Should().BeFalse();
         world.Text.Should().Be(RenewalFindingText.Of([Far]));
@@ -1014,7 +1014,7 @@ public sealed class RenewalFindingTasksTests
         else
             world.Stored.Table("sprk_matter").Clear();
 
-        (await world.KeepAsync(1, Far)).Should().Be(new RenewalPassCounts { FindingAssigneesNone = 1 });
+        (await world.KeepAsync(1, Far)).Should().Be(new RenewalPassCounts { FindingAssigneesNone = 1, FindingTasksUnassigned = 1 });
 
         world.AssignedTo.Should().BeNull();
         world.Sent[^1].Attributes.Keys.Should().Equal("sprk_assignedto");
@@ -1039,7 +1039,7 @@ public sealed class RenewalFindingTasksTests
         Answer(world);
         world.People.AccessOf[MissWorld.UserP] = NotificationRecipientDecision.Refused;
 
-        (await world.KeepAsync(2, Far, Second)).Should().Be(new RenewalPassCounts { FindingAssigneesRefused = 1 });
+        (await world.KeepAsync(2, Far, Second)).Should().Be(new RenewalPassCounts { FindingAssigneesRefused = 1, FindingTasksUnassigned = 1 });
         world.AssignedTo.Should().BeNull();
     }
 
@@ -1049,7 +1049,7 @@ public sealed class RenewalFindingTasksTests
         var world = await World.CreateAsync();
         NoAnswer(world, "matter");
 
-        (await world.KeepAsync(0, Far)).Should().Be(new RenewalPassCounts { FindingTasksMade = 1, FindingAssigneesNotAnswered = 1 });
+        (await world.KeepAsync(0, Far)).Should().Be(new RenewalPassCounts { FindingTasksMade = 1, FindingAssigneesNotAnswered = 1, FindingTasksUnassigned = 1 });
         world.AssignedTo.Should().BeNull();
         Answer(world);
         await world.KeepAsync(1, Far);
@@ -1092,6 +1092,65 @@ public sealed class RenewalFindingTasksTests
         await world.KeepAsync(2, Far);
 
         world.AssignedTo.Should().Be(MissWorld.ContactB);
+    }
+
+    /// <summary>The count says how the open Task stands after the pass, whoever left it so: not why the check itself named nobody.</summary>
+    [Fact]
+    public async Task TheUnassignedTasks_AreCountedAsTheyStand_InEveryPass()
+    {
+        var world = await World.CreateAsync();
+        world.NameParalegal(null);
+        (await world.KeepAsync(0, Far)).FindingTasksUnassigned.Should().Be(1);
+        (await world.KeepAsync(1, Far)).Should().Be(new RenewalPassCounts { FindingAssigneesNone = 1, FindingTasksUnassigned = 1 }, "nothing was written, and it is still so");
+        (await world.KeepAsync(2, notChecked: true)).FindingTasksUnassigned.Should().Be(1);
+
+        world.Change("sprk_assignedto", new EntityReference("contact", MissWorld.ContactB));
+        (await world.KeepAsync(3, Far)).Should().Be(new RenewalPassCounts { FindingAssigneesNone = 1 }, "a person assigned somebody");
+        (await world.KeepAsync(4, notChecked: true)).FindingTasksUnassigned.Should().Be(0);
+
+        world.NameParalegal(MissWorld.ParalegalContact);
+        world.Change("sprk_assignedto", null);
+        (await world.KeepAsync(5, Far)).Should().Be(new RenewalPassCounts(), "the check assigned it");
+        world.Change("sprk_assignedto", null);
+        (await world.KeepAsync(6, Far)).Should().Be(new RenewalPassCounts { FindingTasksUnassigned = 1 }, "a person cleared the assignee, and the check leaves it so");
+        (await world.KeepAsync(7)).Should().Be(new RenewalPassCounts { FindingTasksClosed = 1 });
+        (await world.KeepAsync(8)).FindingTasksUnassigned.Should().Be(0);
+    }
+
+    /// <summary>The rows of the lines that a kept write replaced are counted once, also when the lines are stored again because the Task changed meanwhile.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheRowsAKeptWriteReplaced_AreCountedOnce(bool taskChangesMeanwhile)
+    {
+        var world = await World.CreateAsync();
+        var third = new RenewalFindingLine(3, RenewalMembers.Due, Today.PlusDays(2900));
+        await world.KeepAsync(0, Far, Second);
+        foreach (var line in world.World.Table.Rows.Where(r => ((OptionSetValue)r["sprk_kind"]).Value == (int)RenewalCheckRowKind.FindingLine).ToList())
+            world.World.Table.Change(line.Id, RenewalCheckReaderWorld.Person);
+        if (taskChangesMeanwhile)
+            world.BeforeWrite = () => world.Change("sprk_name", "x");
+
+        var counts = await world.KeepAsync(1, Far, Second, third);
+
+        (counts.RowsReplaced, counts.FindingTasksNotDone).Should().Be((2, taskChangesMeanwhile ? 1 : 0));
+        world.BeforeWrite = null;
+        (await world.KeepAsync(2, Far, Second, third)).RowsReplaced.Should().Be(0);
+    }
+
+    /// <summary>What a write that was not kept would have replaced is counted by the pass that keeps it.</summary>
+    [Fact]
+    public async Task AWriteThatIsNotKept_CountsNoRow()
+    {
+        var world = await World.CreateAsync();
+        await world.KeepAsync(0, Far);
+        world.World.Table.Change(world.World.Table.Rows.Single(r => ((OptionSetValue)r["sprk_kind"]).Value == (int)RenewalCheckRowKind.FindingLine).Id, RenewalCheckReaderWorld.Person);
+        world.World.Table.WriteFaultOf = _ => RenewalCheckWorld.Fault(RenewalCheckWorld.VersionMismatch);
+
+        (await world.KeepAsync(1, Far)).Should().Be(new RenewalPassCounts { FindingTasksNotDone = 1 });
+
+        world.World.Table.WriteFaultOf = null;
+        (await world.KeepAsync(2, Far)).Should().Be(new RenewalPassCounts { RowsReplaced = 1 });
     }
 
     /// <summary>A stop between the write of the assignee and the store does not make the check's own assignee look like a person's.</summary>

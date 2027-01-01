@@ -79,14 +79,25 @@ public static class DataverseSchemaFaults
     /// <summary>
     /// True when <paramref name="ex"/> (or an inner exception) is Dataverse saying the TABLE <paramref name="table"/> does not exist in
     /// this environment: the metadata-cache miss ("The entity with a name = 'x' ... was not found in the MetadataCache") or the Web API's
-    /// "Resource not found for the segment 'x'". The message must quote the table's own name.
+    /// "Resource not found for the segment 'x'", which quote the table's own name; or the answer of a table's metadata read, the typed
+    /// fault <c>ObjectDoesNotExist</c> with "Could not find an entity with name x and id ...", which does not quote it. A row that is not
+    /// there carries the same code, so only the message tells the two apart.
     /// </summary>
     public static bool IsMissingTableFault(Exception? ex, string table)
     {
         var quoted = $"'{table}'";
+        // "and id" closes the name, so a longer name that begins with this one does not match.
+        var metadataRead = $"Could not find an entity with name {table} and id";
         for (var e = ex; e is not null; e = e.InnerException)
         {
             var message = e.Message;
+            if (e is System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> fault
+                && fault.Detail?.ErrorCode == Onboarding.ImportBatchStore.ObjectDoesNotExistErrorCode
+                && message.Contains(metadataRead, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
             if (message.Contains(quoted, StringComparison.OrdinalIgnoreCase)
                 && (message.Contains("was not found in the MetadataCache", StringComparison.OrdinalIgnoreCase)
                     || message.Contains("Resource not found for the segment", StringComparison.OrdinalIgnoreCase)))

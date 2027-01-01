@@ -772,7 +772,7 @@ public partial class RunRecorder
     }
 
     /// <summary>The choice in <paramref name="state"/>, or null when it is not one this recorder writes for the Action and right it names.</summary>
-    private static StoredTaskChoice? TrustedTaskChoiceOf(Guid runId, RulesRunState state)
+    internal static StoredTaskChoice? TrustedTaskChoiceOf(Guid runId, RulesRunState state)
     {
         if (state.ActionEventId == Guid.Empty || state.RightId == Guid.Empty || state.Status != RulesRunStatus.Completed
             || runId != RunIdFor(state.ActionEventId, state.RightId, TaskChoicePassKey)

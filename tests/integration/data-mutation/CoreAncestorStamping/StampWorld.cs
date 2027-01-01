@@ -120,8 +120,10 @@ internal sealed class StampWorld
     private readonly Dictionary<(string Entity, Guid Id), long> _versions = new();
     private readonly HashSet<(string Entity, Guid Id)> _unversioned = [];
     private readonly Dictionary<(string Entity, Guid Id), Exception> _readFaults = new();
+    private readonly HashSet<string> _notInstalled = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Entity, Guid Id), Exception> _writeFaults = new();
     private readonly Dictionary<string, Exception> _scanFaults = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Exception> _probeFaults = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="seam">ISS-010 (#3184): wraps the world's Dataverse (a counting seam); none by default.</param>
     /// <param name="resolverLogger">
@@ -140,6 +142,7 @@ internal sealed class StampWorld
             {
                 var key = (entity, id);
                 if (_readFaults.TryGetValue(key, out var fault)) throw fault;
+                if (_notInstalled.Contains(entity)) throw MissingTable(entity);
                 return _rows.TryGetValue(key, out var row)
                     ? Task.FromResult(Read(row, columns))
                     : throw NotFound(key.Item1);
@@ -227,7 +230,7 @@ internal sealed class StampWorld
 
         Resolver = new CoreAncestorResolver(
             Service,
-            (entity, _) => ProbeFault is { } probeFault ? Task.FromException<IReadOnlySet<string>>(probeFault) : Task.FromResult<IReadOnlySet<string>>(
+            (entity, _) => (_probeFaults.GetValueOrDefault(entity) ?? ProbeFault) is { } probeFault ? Task.FromException<IReadOnlySet<string>>(probeFault) : Task.FromResult<IReadOnlySet<string>>(
                 new HashSet<string>(
                     _columns.TryGetValue(entity, out var c) ? c : Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase)),
             resolverLogger ?? NullLogger<CoreAncestorResolver>.Instance);
@@ -323,6 +326,7 @@ internal sealed class StampWorld
         _readFaults.Clear();
         _writeFaults.Clear();
         _scanFaults.Clear();
+        _probeFaults.Clear();
         Patches.Clear();
         FetchXml.Clear();
         Created.Clear();
@@ -349,6 +353,34 @@ internal sealed class StampWorld
         columns.Add(column);
         return this;
     }
+
+    /// <summary>Every read of <paramref name="entity"/>'s columns throws <paramref name="fault"/>.</summary>
+    public StampWorld FailProbe(string entity, Exception fault)
+    {
+        _probeFaults[entity] = fault;
+        return this;
+    }
+
+    /// <summary>An environment without the table: its column read and a read of a row by id throw what Dataverse answers for a missing table.</summary>
+    public StampWorld NotInstalled(string entity)
+    {
+        _notInstalled.Add(entity);
+        return FailProbe(entity, MetadataFault(
+            -2147220969, $"Could not find an entity with name {entity} and id 00000000-0000-0000-0000-000000000000 (36934440)."));
+    }
+
+    /// <summary>What a Retrieve by id answers for a table that is not there (0x80041102).</summary>
+    private static Exception MissingTable(string entity)
+    {
+        var message = $"The entity with a name = '{entity}' with namemapping = 'Logical' was not found in the MetadataCache.LazyDynamicMetadataCache with version 1 and timestamp 1";
+        return new FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041102), Message = message }, new FaultReason(message));
+    }
+
+    /// <summary>A Dataverse fault as <c>MetadataService</c> hands it on: typed, inside an <see cref="InvalidOperationException"/>.</summary>
+    public static Exception MetadataFault(int code, string message) => new InvalidOperationException(
+        "Entity not found in Dataverse metadata.",
+        new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code, Message = message }, new FaultReason(message)));
 
     public StampWorld FailWrite(string entity, Guid id, Exception? fault = null)
     {

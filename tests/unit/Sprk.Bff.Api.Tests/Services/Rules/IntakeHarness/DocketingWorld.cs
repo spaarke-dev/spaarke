@@ -13,14 +13,17 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Finance.Files;
+using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.OfficeNotice;
 using Xunit;
 
@@ -53,6 +56,9 @@ internal sealed class DocketingWorld
 
         /// <summary>The normalised forms of the registration, publication and design number are stored. Not every environment has them yet.</summary>
         public bool HasNumberForms { get; init; }
+
+        /// <summary>The right's own stored Access Permission.</summary>
+        public int? Level { get; init; }
     }
 
     /// <summary>Letters as they arrive, all about US 99/000,001, P2099-0001-US01.</summary>
@@ -117,7 +123,11 @@ internal sealed class DocketingWorld
             new Mock<ITextExtractor>().Object,
             NullLogger<IntakeContentTextReader>.Instance);
         _content.Setup(c => c.ReadTextAsync(DocumentId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => ReadFault is null ? Text : throw ReadFault);
+            .ReturnsAsync(() =>
+            {
+                Reads.Add("text");
+                return ReadFault is null ? Text : throw ReadFault;
+            });
 
         _matcher = new IpRightNumberMatcher(entities, NullLogger<IpRightNumberMatcher>.Instance);
         _staging = new IntakeEngineStaging(Blobs, Container, NullLogger<IntakeEngineStaging>.Instance);
@@ -138,6 +148,19 @@ internal sealed class DocketingWorld
 
     public List<IReadOnlyCollection<Guid>> UsableAsked { get; } = [];
 
+    /// <summary>How the document is filed.</summary>
+    public IntakeFilingAnswer Filing { get; set; } = new IntakeFilingAnswer.Yes(InheritedAccessPermission.Standard);
+
+    /// <summary>Replaces <see cref="Filing"/>, as the real question answers it.</summary>
+    public DocumentFiling? FilingQuestion { get; set; }
+
+    public bool CandidatesAreStored { get; set; } = true;
+
+    public InMemoryCandidateStore Store { get; } = new();
+
+    /// <summary>The store that is submitted to, when it is not <see cref="Store"/>.</summary>
+    public ICandidateStore? OtherStore { get; set; }
+
     public bool SetupIsKnown { get; set; } = true;
 
     public bool StagingIsConfigured { get; set; } = true;
@@ -148,6 +171,9 @@ internal sealed class DocketingWorld
     public int TimeOuts { get; set; }
 
     public List<QueryExpression> Queries { get; } = [];
+
+    /// <summary>The rows and texts that were read, by table or "text".</summary>
+    public List<string> Reads { get; } = [];
 
     public InMemoryBlobGateway Blobs { get; } = new();
 
@@ -170,13 +196,39 @@ internal sealed class DocketingWorld
     {
         RequestId = Guid.Parse("b0000000-0000-0000-0000-000000000001"),
         RunId = RunId,
-        Route = new IntakeHarnessRoute("ip-report", null),
+        Route = new IntakeHarnessRoute(DocketingIntakeHarness.HarnessKey, null),
         Content = [new IntakeContentReference { DocumentId = DocumentId }],
     };
 
-    public Task<IntakeHarnessStepOutcome> RunMatchAsync(IntakeHarnessRequest? request = null, CancellationToken ct = default) => new DocketingMatchStep(
-        _content.Object, _matcher, _entities.Object, _maps, _ => Task.FromResult(Release),
-        OfficeNoticeTestSupport.Wrap(OfficeNoticeTestSupport.Options()), StagingIsConfigured ? _staging : NoStaging(),
+    public Task<IntakeHarnessStepOutcome> RunMatchAsync(IntakeHarnessRequest? request = null, CancellationToken ct = default) =>
+        MatchStep().RunAsync(request ?? Request(), ct);
+
+    public DocketingIntakeHarness Harness() => new(MatchStep(), PersistStep());
+
+    private DocketingPersistStep PersistStep() => new(
+        _staging, Access(), new CandidateIntake(OtherStore ?? Store, NullLogger<CandidateIntake>.Instance), new LogLines<DocketingPersistStep>(Logs));
+
+    /// <summary>Persists what <paramref name="match"/> staged.</summary>
+    public Task<IntakeHarnessPersistResult> PersistAsync(IntakeHarnessStepOutcome match, IntakeHarnessRequest? request = null) =>
+        Harness().PersistAsync(
+            request ?? Request(),
+            new Dictionary<string, IntakeHarnessResultReference> { [DocketingStaging.MatchStep] = match.Result! }, CancellationToken.None);
+
+    /// <summary>Stages <paramref name="items"/>, numbered in their order, as the match step would.</summary>
+    public async Task<IntakeHarnessStepOutcome> StageAsync(params DocketingItem[] items)
+    {
+        var blob = await DocketingStaging.WriteAsync(
+            _staging, RunId, DocketingStaging.MatchStep, 0,
+            new DocketingResult(DocketingResult.CurrentVersion, DocumentId, new DateOnly(2026, 12, 10), [.. items.Select((item, i) => item with { Number = i + 1 })]),
+            CancellationToken.None);
+        return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = DocketingStaging.MatchKind, Reference = blob! });
+    }
+
+    /// <summary>Match and persist.</summary>
+    public async Task<IntakeHarnessPersistResult> RunAsync() => await PersistAsync(await RunMatchAsync());
+
+    private DocketingAccess Access() => new(
+        FilingQuestion ?? ((_, _) => Task.FromResult(Filing)),
         (ids, _) =>
         {
             UsableAsked.Add(ids);
@@ -184,8 +236,15 @@ internal sealed class DocketingWorld
                 throw new RegexMatchTimeoutException("the text of the letter", "the pattern", TimeSpan.FromSeconds(1));
             return Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
         },
+        _entities.Object, new LogLines<DocketingAccess>(Logs));
+
+    private DocketingMatchStep MatchStep() => new(
+        _content.Object, _matcher, _entities.Object, _maps, _ => Task.FromResult(Release),
+        OfficeNoticeTestSupport.Wrap(OfficeNoticeTestSupport.Options()), StagingIsConfigured ? _staging : NoStaging(),
+        Access(),
+        () => CandidatesAreStored,
         _ => Task.FromResult(SetupIsKnown),
-        new LogLines<DocketingMatchStep>(Logs), Patterns).RunAsync(request ?? Request(), ct);
+        new LogLines<DocketingMatchStep>(Logs), Patterns);
 
     /// <summary>Runs match and reads what it staged.</summary>
     public async Task<IReadOnlyList<DocketingItem>> MatchAsync() => (await ReadAsync(await RunMatchAsync())).Items;
@@ -228,15 +287,18 @@ internal sealed class DocketingWorld
                 var row = new Entity(query.EntityName, r.Id) { ["sprk_referencenumberalias"] = r.Alias };
                 if (query.ColumnSet.Columns.Contains("statecode"))
                     row["statecode"] = new OptionSetValue(r.Active ? 0 : 1);
+                if (query.ColumnSet.Columns.Contains(InheritedAccessPermission.Column) && r.Level is { } level)
+                    row[InheritedAccessPermission.Column] = new OptionSetValue(level);
                 return row;
             }).ToList(),
             _ => throw new InvalidOperationException("Unexpected query of " + query.EntityName),
         };
-        return new EntityCollection(rows);
+        return new EntityCollection(query.TopCount is { } top ? [.. rows.Take(top)] : rows);
     }
 
     private static Func<string, object?> RightColumn(Right right) => column => column switch
     {
+        "sprk_iprightid" => right.Id,
         "statecode" => right.Active ? 0 : 1,
         "sprk_officeid" => OfficeId(right.Office),
         "sprk_applicationnumber" or "sprk_applicationnumbernorm" or "sprk_identitynumbernorm" => right.App,
@@ -266,6 +328,7 @@ internal sealed class DocketingWorld
 
     private Entity Row(string table, Guid id)
     {
+        Reads.Add(table);
         Fault(table);
         var row = new Entity(table, id);
         switch (table)

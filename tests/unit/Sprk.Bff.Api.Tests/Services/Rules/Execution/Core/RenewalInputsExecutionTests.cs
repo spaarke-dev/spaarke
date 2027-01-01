@@ -293,13 +293,14 @@ public sealed class RenewalInputsExecutionTests
         _world.Members.Should().Equal(Reminder);
     }
 
-    [Theory(DisplayName = "405ap: a plan that recorded no inputs, and so no planner, keeps its answer and W3 is not called; the plan of planner 8 is raised")]
+    [Theory(DisplayName = "405ap: a plan that recorded no inputs, and so no planner, keeps its answer and W3 is not called; the plans of planner 8 and of this build's planner are raised")]
     [InlineData("not recorded", 0)]
+    [InlineData("planner 8", 1)]
     [InlineData("", 1)]
     public async Task APlanWithoutAPlanner_AndOneOfPlanner8(string answer, int calls)
     {
-        RenewalInputsFingerprint.PlannerNumber.Should().Be(8, "the test's premise");
-        var plan = await ArrangeAsync(answer);
+        RenewalInputsFingerprint.PlannerNumber.Should().Be(9, "the test's premise");
+        var plan = answer == "planner 8" ? MadeBy(8, _world.Make(other: true)) : await ArrangeAsync(answer);
 
         var delivered = await DeliverAsync(plan);
 
