@@ -118,7 +118,7 @@ internal sealed class DurableRunWorld : IDisposable
 
     public IConfiguration Configuration { get; } = new ConfigurationBuilder().Build();
 
-    public DurableRunStore Store => new(Entities.Object, Time);
+    public DurableRunStore Store => new(Entities.Object, Time, Access, Recorder);
 
     /// <summary>The documents the principal-access question answers "no rights" for: refused, and gone (the same answer).</summary>
     public HashSet<Guid> Unreadable { get; } = [];
@@ -219,10 +219,18 @@ internal sealed class DurableRunWorld : IDisposable
         Rows.Seed(row);
     }
 
-    /// <summary>The result of an outside step, recorded as its sender's answer is.</summary>
-    public async Task RecordExternalResult(Guid runId, string step, StepResultReference result) =>
-        await Store.RecordExternalStepResultAsync(
-            runId, step, s => s.RecordResult(step, result), DurableRunDispatchRules<DurableRunState>.Any, CancellationToken.None, $"engine-{step}");
+    /// <summary>The result of an outside step, brought as its sender brings it; a record of its own when none is given.</summary>
+    public Task<DurableExternalResultOutcome> RecordExternalResult(
+        Guid runId, string step, StepResultReference? result = null, string? executionId = null) =>
+        Store.RecordExternalResultAsync(
+            runId, step, executionId ?? $"engine-{step}", result ?? new("record", Guid.NewGuid().ToString("D")), CancellationToken.None);
+
+    /// <summary>Gives the run to delivery <paramref name="owner"/>, as its claim does; to nobody when null.</summary>
+    public void SetClaim(Guid runId, string? owner) => Change(runId, s =>
+    {
+        ((IDurableRunState)s).Claim = owner is null ? null : new DurableRunClaim(owner, Time.GetUtcNow());
+        return s;
+    });
 
     /// <summary>The columns every write of the run's row used after its create.</summary>
     public IReadOnlySet<string> UpdatedColumns() =>

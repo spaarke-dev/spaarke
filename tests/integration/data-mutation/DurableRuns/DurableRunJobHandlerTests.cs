@@ -54,7 +54,7 @@ public sealed class DurableRunJobHandlerTests : IDisposable
         _world.Workflow.Ran.Should().Equal(["read", "engine"], "the result is not there yet");
 
         var engineRecord = new StepResultReference("record", Guid.NewGuid().ToString("D"));
-        await _world.RecordExternalResult(runId, "engine", engineRecord);
+        (await _world.RecordExternalResult(runId, "engine", engineRecord)).Should().Be(DurableExternalResultOutcome.Stored);
         (await _world.Deliver(runId)).Status.Should().Be(JobStatus.Completed);
 
         _world.Workflow.Ran.Should().Equal("read", "engine", "report");
@@ -64,6 +64,7 @@ public sealed class DurableRunJobHandlerTests : IDisposable
             ["engine"] = engineRecord,
         });
         _world.Workflow.Contexts[^1].Identity.Should().Be(new RunIdentity(DurableRunWorld.Starter, null));
+        _world.Workflow.Contexts.Should().OnlyContain(c => c.DocumentIds.SequenceEqual(new[] { DurableRunWorld.DocumentA, DurableRunWorld.DocumentB }));
         _world.Status(runId).Should().Be(Completed);
         _world.Run(runId).GetAttributeValue<DateTime>("sprk_completeddate").Should().Be(_world.Time.GetUtcNow().UtcDateTime);
         ((IDurableRunState)_world.State(runId)).Claim.Should().BeNull();
@@ -270,18 +271,27 @@ public sealed class DurableRunJobHandlerTests : IDisposable
         _world.Logs.AllText().Should().NotContain(value).And.NotContain("SECRET-NAME");
     }
 
-    [Fact(DisplayName = "063h: a result recorded from outside passes the same reference rule: another one is refused and the run keeps waiting")]
-    public async Task RecordExternalResult_OutsideTheContract_IsRefused()
+    [Fact(DisplayName = "063h: a delivery that another one took the run over from during a step stores nothing of that step and writes nothing more")]
+    public async Task Process_TakenOverDuringAStep_StoresNothing()
     {
-        Use(WithEngineStep);
         var runId = await _world.StartAsync();
-        await _world.Deliver(runId);
+        var writes = -1;
+        _world.Workflow.Steps["read"] = context =>
+        {
+            _world.SetClaim(runId, "another delivery");
+            writes = _world.Rows.ConditionalUpdates.Count;
+            return DurableStepOutcome.Completed(ScriptedWorkflow.FileOf(context.RunId, "read"));
+        };
 
-        await FluentActions.Awaiting(() => _world.RecordExternalResult(runId, "engine", new("file", $"durable-runs/{Guid.NewGuid():N}/engine.json")))
-            .Should().ThrowAsync<DurableRunResultRefusedException>();
+        (await _world.Deliver(runId, final: true)).Status.Should().Be(JobStatus.Poisoned);
 
-        _world.State(runId).Awaiting!.Dispatched.Should().BeTrue();
-        _world.State(runId).Results.Keys.Should().Equal("read");
+        _world.Rows.ConditionalUpdates.Should().HaveCount(writes);
+        var state = _world.State(runId);
+        state.Completed.Should().BeEmpty();
+        state.Results.Should().BeEmpty();
+        state.Held.Should().BeNull();
+        ((IDurableRunState)state).Claim!.Owner.Should().Be("another delivery");
+        _world.Workflow.Ran.Should().Equal("read");
     }
 
     // ---- Rows and payloads that are not this job's --------------------------------------------------------------------------------------

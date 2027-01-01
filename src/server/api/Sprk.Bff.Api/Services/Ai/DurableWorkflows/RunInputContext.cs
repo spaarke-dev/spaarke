@@ -118,11 +118,10 @@ public static class RunInputContext
     }
 
     /// <summary>
-    /// Reads a stored document in full, or answers <see langword="null"/>: for a run that takes its arguments from its record, where "nothing
-    /// readable" and "no arguments" are different answers (<see cref="Read"/> gives both as empty). In full means: an object of exactly
-    /// <see cref="CurrentVersion"/>, with its document ids, and with every argument as a small value of its own stored type. Blank, malformed
-    /// or another version, arguments that were left out for size, a member that is there twice, a text or a record id (the row holds no value
-    /// for the one, and the other is no small value), and a value that is not of its type are not readable.
+    /// Reads a stored document in full, for a run that takes its arguments from its record; <see langword="null"/> when it is not one that
+    /// can be read in full. In full means: an object of exactly <see cref="CurrentVersion"/>, each member once, with its document ids, without
+    /// the mark of arguments left out for size, and with every argument as a small value of its own stored type (an integer, a boolean, a date
+    /// or a token). A document with no arguments reads as an empty set of them.
     /// </summary>
     internal static RunInputInFull? ReadInFull(string? inputContextJson)
     {

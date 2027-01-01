@@ -170,6 +170,7 @@ public class RunOnBehalfOfResolver
     /// The one eligibility rule (the type remarks, "Who") over one app-only <c>systemuser</c> read; <see langword="null"/> when there is no such
     /// user. Also asked by <see cref="DurableRunAccessCheck"/>. Unbounded: a fault is the caller's, and so is the time limit.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The read gave no answer, which is not the same as no such user.</exception>
     internal static async Task<InternalShareEndpoints.ShareEligibility?> ClassifyPersonAsync(
         IGenericEntityService dataverse, Guid userId, CancellationToken cancellationToken)
     {
@@ -181,7 +182,8 @@ public class RunOnBehalfOfResolver
         query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, userId);
 
         var rows = await dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
-        return rows?.Entities?.FirstOrDefault() is not { } user
+        var found = rows?.Entities ?? throw new InvalidOperationException("The systemuser read gave no answer.");
+        return found.FirstOrDefault() is not { } user
             ? null
             : InternalShareEndpoints.ClassifyEligibility(
                 user.GetAttributeValue<bool?>("isdisabled"),

@@ -18,22 +18,24 @@ public enum DurableRunAccess
 }
 
 /// <summary>
-/// Whether the person who started a workflow run may read every document of it now. Asked before each step and before a result is stored.
+/// Whether the person who started a workflow run may read every document of it now. Asked before each step and before a result is stored,
+/// one from outside the run included (<see cref="DurableRunStore.RecordExternalResultAsync"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>What is asked</b>: first the person, by the one eligibility rule (<see cref="RunOnBehalfOfResolver.ClassifyPersonAsync"/>: an
 /// enabled person, not an application); then each document, by the per-person record evaluator
-/// (<see cref="NotificationRecipientAccess.CheckReadAsync"/>). <see cref="DurableRunAccess.Refused"/> when the person is not there or not
-/// eligible, or when one document is refused (a document that no longer exists is refused); <see cref="DurableRunAccess.Allowed"/> when every
-/// document is allowed; otherwise <see cref="DurableRunAccess.NotTold"/>: an unverified answer, a fault, or <see cref="Budget"/> passed.</para>
+/// (<see cref="NotificationRecipientAccess.CheckReadAsync"/>). <see cref="DurableRunAccess.Refused"/> when the person is not eligible or one
+/// document is refused; <see cref="DurableRunAccess.Allowed"/> when every document is allowed; otherwise
+/// <see cref="DurableRunAccess.NotTold"/>.</para>
 /// <para><b>Every check asks anew.</b> The evaluator keeps its settled answers for its own lifetime, so each check takes one from a scope of
 /// its own.</para>
 /// <para><b>Time.</b> One <see cref="Budget"/> for the whole check, for at most <see cref="DurableRunState.MaxDocuments"/> documents, also when
 /// a call ignores its token.</para>
-/// <para><b>Logs</b>: the run id, the outcome and a reason code. Never the person, a document, or which document an answer is about.</para>
+/// <para><b>Logs</b> of this type carry the run id, the outcome and a reason code only. The access components it asks log their own answers
+/// with ids, as for every other check.</para>
 /// <para>§11: <i>Existing</i> - <see cref="RunOnBehalfOfResolver"/> asks the same two questions at a run's start. <i>Extension</i> - it answers
-/// a read scope and gives a refusal and an unanswered question the same one; a run goes on, ends or waits by the difference. <i>Cost of doing
-/// nothing</i> - a run's later steps rest on the answer of its start.</para>
+/// a read scope, and a run goes on, ends or is tried again by three different answers. <i>Cost of doing nothing</i> - the runner has nothing to
+/// decide that by.</para>
 /// </remarks>
 public class DurableRunAccessCheck
 {

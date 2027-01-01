@@ -187,6 +187,9 @@ public sealed record DurableStepContext
     /// <summary>The run.</summary>
     public required Guid RunId { get; init; }
 
+    /// <summary>The documents the run covers, in the order it was started with; empty for a run without documents.</summary>
+    public IReadOnlyList<Guid> DocumentIds { get; init; } = [];
+
     /// <summary>The run's arguments, validated against <see cref="DurableWorkflowDefinition.Arguments"/> at start.</summary>
     public required RunArguments Arguments { get; init; }
 

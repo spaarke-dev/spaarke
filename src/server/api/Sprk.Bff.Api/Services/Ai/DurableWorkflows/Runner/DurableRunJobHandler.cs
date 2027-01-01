@@ -28,7 +28,7 @@ public sealed record DurableRunJobPayload(Guid RunId, string HarnessKey);
 /// <para><b>A step's result</b> is stored after another access check, asked right before it is stored: refused or not told, it is dropped. A
 /// stored step never runs again. A run whose last result came from outside is checked once more before it completes.</para>
 /// <para><b>Waiting.</b> A step that waits is marked before it starts; the wait is stored with the end of the delivery. Whoever records the
-/// result (<see cref="DurableRunRowStore{TState}.RecordExternalStepResultAsync"/>) sends the job again. This handler sends nothing.</para>
+/// result (<see cref="DurableRunStore.RecordExternalResultAsync"/>) sends the job again. This handler sends nothing.</para>
 /// <para><b>Ends and holds.</b> A terminal status is the last write of a run, in the write that releases its claim; the run record follows it. A
 /// held run keeps its status and is not ended; delivered again, it goes on from its stored state.</para>
 /// <para><b>Logging (ADR-015).</b> Run id, step name, outcome, code and error type only.</para>
@@ -179,10 +179,7 @@ public sealed class DurableRunJobHandler : IJobHandler
 
     /// <summary>The row is a run of <paramref name="harnessKey"/> that this handler may write.</summary>
     private static bool IsRunOf(DurableRunRow<DurableRunState> run, string harnessKey) =>
-        run.JobType == DurableRunStore.DurableRunJobType
-        && run.Parent(DurableRunStore.RequestColumn) is null
-        && run.HarnessKey == harnessKey
-        && !run.State.IsUnreadable;
+        DurableRunStore.IsWorkflowRun(run) && run.HarnessKey == harnessKey;
 
     private async Task<JobOutcome> RunStepsAsync(Delivery d, CancellationToken ct)
     {
@@ -257,6 +254,7 @@ public sealed class DurableRunJobHandler : IJobHandler
             var context = new DurableStepContext
             {
                 RunId = d.RunId,
+                DocumentIds = state.DocumentIds,
                 Arguments = arguments,
                 CompletedSteps = state.Results,
                 Identity = new RunIdentity(state.StartedBy, null),
@@ -416,23 +414,12 @@ public sealed class DurableRunJobHandler : IJobHandler
             [DurableRunStore.RunStatus] = new OptionSetValue((int)status),
             [DurableRunStore.RunCompleted] = endedAt.UtcDateTime,
             [DurableRunStore.RunErrorCode] = code ?? (object)DBNull.Value,
-            [DurableRunStore.RunErrorMessage] = code is null ? DBNull.Value : AttentionText(d.RunId, stage, code),
+            [DurableRunStore.RunErrorMessage] = code is null ? DBNull.Value : DurableRunStore.AttentionText(d.RunId, stage, code),
         }, release: true).ConfigureAwait(false);
         _logger.LogInformation("Durable run {RunId} ended {Status} at {Step} ({ReasonCode})", d.RunId, status, stage, code ?? "-");
         if (_recorder is not null)
         {
-            await _recorder.RecordEndAsync(new DurableRunEnd
-            {
-                RunId = d.RunId,
-                TriggerSource = PlaybookRunTriggerSource.Person,
-                State = end,
-                CompletedAt = endedAt,
-                ErrorCode = code,
-                StartedAt = endedAt, // used only for a record that does not exist, and none is made here
-                Regarding = new PlaybookRunRegarding(RunOnBehalfOfResolver.DocumentEntity, written.DocumentIds[0]),
-                SubjectDocumentIds = written.DocumentIds,
-                OnlyWhenRecorded = true,
-            }).ConfigureAwait(false);
+            await _recorder.RecordEndAsync(DurableRunStore.EndOf(d.RunId, written, end, code, endedAt)).ConfigureAwait(false);
         }
     }
 
@@ -442,14 +429,11 @@ public sealed class DurableRunJobHandler : IJobHandler
         await WriteAsync(d, stage, s => s.Hold(new DurableRunHold(stage, code, _time.GetUtcNow())), ct, new Dictionary<string, object>
         {
             [DurableRunStore.RunErrorCode] = code,
-            [DurableRunStore.RunErrorMessage] = AttentionText(d.RunId, stage, code),
+            [DurableRunStore.RunErrorMessage] = DurableRunStore.AttentionText(d.RunId, stage, code),
         }, release: true).ConfigureAwait(false);
         _logger.LogWarning("Durable run {RunId} held at {Step} ({ReasonCode})", d.RunId, stage, code);
         return JobOutcome.Poisoned(d.Job.JobId, JobType, code, d.Job.Attempt, d.Stopwatch.Elapsed);
     }
-
-    /// <summary>The run's id, its step and the code; nothing else.</summary>
-    private static string AttentionText(Guid runId, string stage, string code) => $"Workflow run {runId:D} stopped at {stage} ({code}).";
 
     /// <summary>One fenced write with the step shown.</summary>
     /// <exception cref="ClaimLostException">Another delivery holds the run now; nothing was written.</exception>

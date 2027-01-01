@@ -4,7 +4,10 @@ namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 /// <remarks><c>PlaybookFailureCategories.FromCode</c> has a category for each code a run row can carry.</remarks>
 public static class DurableRunCodes
 {
-    /// <summary>A start names no starter, or not 1 to <see cref="DurableRunState.MaxDocuments"/> distinct documents.</summary>
+    /// <summary>
+    /// A start names no starter, workflow or key, not 1 to <see cref="DurableRunState.MaxDocuments"/> distinct documents, or a correlation id
+    /// that is not a GUID.
+    /// </summary>
     public const string StartInvalid = "durable.start_invalid";
 
     /// <summary>A start's documents were not accepted. One code, whatever the reason and whichever document.</summary>

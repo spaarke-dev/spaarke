@@ -65,7 +65,7 @@ public sealed class DurableDocumentRunCreateTests : IDisposable
             new RecordOwnershipParent("sprk_document", DurableRunWorld.DocumentA), new RecordOwnershipParent("sprk_document", DurableRunWorld.DocumentB));
     }
 
-    [Theory(DisplayName = "063h: a start without a starter, without documents, with eleven, with one twice, with an empty id, without a key or with another workflow key writes nothing and asks nothing")]
+    [Theory(DisplayName = "063h: a start without a starter, without documents, with eleven, with one twice, with an empty id, without a key, with another workflow key or with a correlation id that is not a GUID writes nothing and asks nothing")]
     [InlineData("no-starter")]
     [InlineData("no-documents")]
     [InlineData("eleven")]
@@ -73,6 +73,11 @@ public sealed class DurableDocumentRunCreateTests : IDisposable
     [InlineData("empty-id")]
     [InlineData("no-key")]
     [InlineData("workflow-key")]
+    [InlineData("correlation-text")]
+    [InlineData("correlation-blank")]
+    [InlineData("correlation-none")]
+    [InlineData("correlation-empty-id")]
+    [InlineData("correlation-with-more")]
     public async Task Create_InvalidStart_IsRefused(string kind)
     {
         var start = DurableRunWorld.Start();
@@ -84,6 +89,11 @@ public sealed class DurableDocumentRunCreateTests : IDisposable
             "twice" => start with { DocumentIds = [DurableRunWorld.DocumentA, DurableRunWorld.DocumentB, DurableRunWorld.DocumentA] },
             "empty-id" => start with { DocumentIds = [DurableRunWorld.DocumentA, Guid.Empty] },
             "no-key" => start with { IdempotencyKey = " " },
+            "correlation-text" => start with { CorrelationId = "Share Purchase Agreement" },
+            "correlation-blank" => start with { CorrelationId = " " },
+            "correlation-none" => start with { CorrelationId = null! },
+            "correlation-empty-id" => start with { CorrelationId = Guid.Empty.ToString("D") },
+            "correlation-with-more" => start with { CorrelationId = DurableRunWorld.Correlation + " x" },
             _ => start with { WorkflowKey = "a|b" },
         };
 
@@ -91,6 +101,18 @@ public sealed class DurableDocumentRunCreateTests : IDisposable
 
         _world.Questions.Should().BeEmpty();
         _world.Rows.Created.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "063h: a correlation id is a GUID with or without dashes, and is stored as it was given")]
+    [InlineData("D")]
+    [InlineData("N")]
+    public async Task Create_CorrelationId_IsStored(string format)
+    {
+        var correlation = Guid.NewGuid().ToString(format);
+
+        (await _world.Create(DurableRunWorld.Start() with { CorrelationId = correlation })).Outcome.Should().Be(DurableRunCreateOutcome.Created);
+
+        _world.Rows.Created.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_correlationid").Should().Be(correlation);
     }
 
     [Theory(DisplayName = "063h: documents the ownership resolver refuses, whatever its reason, or cannot answer for give one code and write nothing")]

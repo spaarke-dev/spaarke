@@ -103,6 +103,17 @@ public sealed class DurableRunAccessTests : IDisposable
         _world.Logs.AllText().Should().Contain("exception:InvalidOperationException").And.NotContain("SECRET-TEXT");
     }
 
+    [Theory(DisplayName = "063h check: a person read that gives no answer is not told; one that answers no row is refused")]
+    [InlineData(true, DurableRunAccess.NotTold)]
+    [InlineData(false, DurableRunAccess.Refused)]
+    public async Task Check_PersonReadWithoutAnAnswer_NotTold(bool noAnswer, DurableRunAccess expected)
+    {
+        _world.Query = _ => Task.FromResult(noAnswer ? null! : new EntityCollection());
+
+        (await Check()).Should().Be(expected);
+        _world.Asked.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "063h check: a call that never answers ends at the limit of the whole check, not before, and is not told")]
     [InlineData("person")]
     [InlineData("document")]
@@ -256,6 +267,28 @@ public sealed class DurableRunAccessTests : IDisposable
         _world.Workflow.Ran.Should().Equal("read", "read", "compare", "report");
     }
 
+    [Fact(DisplayName = "063h run: not told before a result is stored, the final delivery drops the result and holds the run, not ended")]
+    public async Task Run_NotToldBeforeStoring_FinalDeliveryHolds()
+    {
+        var runId = await _world.StartAsync();
+        _world.Workflow.Steps["read"] = context =>
+        {
+            _world.Unanswered.Add(DurableRunWorld.DocumentA);
+            return DurableStepOutcome.Completed(ScriptedWorkflow.FileOf(context.RunId, "read"));
+        };
+
+        (await _world.Deliver(runId, final: true)).Should()
+            .Match<JobOutcome>(o => o.Status == JobStatus.Poisoned && o.ErrorMessage == "durable.access_not_checked");
+
+        var state = _world.State(runId);
+        state.Held!.Code.Should().Be("durable.access_not_checked");
+        state.Completed.Should().BeEmpty();
+        state.Results.Should().BeEmpty();
+        ((IDurableRunState)state).Claim.Should().BeNull();
+        _world.Status(runId).Should().Be(InProgress);
+        _world.Workflow.Ran.Should().Equal("read");
+    }
+
     // ---- Not told before a step -----------------------------------------------------------------------------------------------------------
 
     [Fact(DisplayName = "063h run: not told before a step, the run is tried again and runs nothing; the final delivery holds it, not ended, and a later delivery goes on")]
@@ -280,21 +313,22 @@ public sealed class DurableRunAccessTests : IDisposable
 
     // ---- After a wait ---------------------------------------------------------------------------------------------------------------------
 
-    [Theory(DisplayName = "063h run: a right that ends during a wait (a document that is gone, a record that became secure, a disabled person) ends the run at its next delivery, before the next step")]
+    [Theory(DisplayName = "063h run: a right that ends after an external result was stored (a document, the No Access list, the person) ends the run at its next delivery, before the next step")]
     [InlineData("document")]
     [InlineData("list")]
     [InlineData("person")]
-    public async Task Run_RightEndsDuringAWait_Fails(string kind)
+    public async Task Run_RightEndsAfterAnExternalResult_Fails(string kind)
     {
         Use([new("engine", DurableStepKind.ExternalJob), new("report")]);
         var runId = await _world.StartAsync();
         await _world.Deliver(runId);
+        (await _world.RecordExternalResult(runId, "engine")).Should().Be(DurableExternalResultOutcome.Stored);
         Refuse(kind);
-        await _world.RecordExternalResult(runId, "engine", new("record", Guid.NewGuid().ToString("D")));
 
         await _world.Deliver(runId);
 
         AssertRefused(runId);
+        _world.State(runId).Results.Keys.Should().Equal("engine");
         _world.Workflow.Ran.Should().Equal("engine");
     }
 
@@ -306,12 +340,12 @@ public sealed class DurableRunAccessTests : IDisposable
         Use([new("engine", DurableStepKind.ExternalJob)]);
         var runId = await _world.StartAsync();
         await _world.Deliver(runId);
+        await _world.RecordExternalResult(runId, "engine");
         if (refused)
         {
             Refuse("document");
         }
 
-        await _world.RecordExternalResult(runId, "engine", new("record", Guid.NewGuid().ToString("D")));
         await _world.Deliver(runId);
 
         _world.Status(runId).Should().Be(refused ? Failed : (int)ProcessingJobStatus.Completed);
