@@ -30,6 +30,7 @@ using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Ai.Telemetry;
 using Sprk.Bff.Api.Services.Documents;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
+using Sprk.Bff.Api.Tests.TestSupport;
 using StackExchange.Redis;
 using Xunit;
 using AIFunctionArguments = Microsoft.Extensions.AI.AIFunctionArguments;
@@ -1658,6 +1659,7 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
             Mock.Of<ICodedWorkflowRegistry>(), Mock.Of<ISessionFileTextSource>(),
             Router(sessions),
             services.GetRequiredService<PendingPlanManager>(),
+            FakeFileCheck.SentTextsUnchecked,
             Options.Create(new EventRulesOptions { ReadinessProbeAttempts = 1, ReadinessProbeDelayMs = 0 }),
             services.GetRequiredService<Sprk.Bff.Api.Telemetry.AiTelemetry>(),
             NullLogger<SessionDispatchOrchestrator>.Instance,

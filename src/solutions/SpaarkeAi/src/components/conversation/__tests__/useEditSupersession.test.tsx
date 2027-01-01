@@ -357,3 +357,32 @@ describe('useEditSupersession — FR-17 undo/replace via ledger supersession (re
     expect(stub.current).toHaveLength(2);
   });
 });
+
+describe('useEditSupersession — another approach that could not be drafted', () => {
+  const OWN = /couldn't draft another approach/i;
+  // Fluent's MessageBar uses ResizeObserver, which jsdom lacks.
+  beforeAll(() => {
+    (window as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    };
+  });
+  it.each([
+    ['dispatch.text-refused', false],
+    ['dispatch.text-not-checked-in-full', false],
+    ['dispatch.text-not-checked', false],
+    ['dispatch.internal-error', true],
+  ])('after %s the bar shows its own message: %s', async (code, shown) => {
+    const { stub } = renderHarness();
+    seedAndApplyInitial(stub);
+    api.current!.reDispatch.mockRejectedValue(Object.assign(new Error('failed'), { code }));
+
+    await act(async () => {
+      await api.current!.supersession.tryAnother(api.current!.reDispatch);
+    });
+
+    expect(screen.queryByText(OWN) !== null).toBe(shown);
+    expect(api.current!.supersession.busy).toBe(false);
+  });
+});

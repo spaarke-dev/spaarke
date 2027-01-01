@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat.Gate;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -311,7 +312,8 @@ public sealed class SideEffectGateAIFunction : AIFunction
             GateOutcome.HonestBlock => RenderHonestBlock(),
 
             // ConfirmDialog (and any fail-closed default) → the existing suspend MECHANISM.
-            _ => await SuspendForConfirmationAsync(pendingManager, arguments, cancellationToken).ConfigureAwait(false),
+            _ => await SuspendForConfirmationAsync(
+                pendingManager, scope.ServiceProvider.GetRequiredService<SentTextCheck>(), arguments, cancellationToken).ConfigureAwait(false),
         };
     }
 
@@ -628,6 +630,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
     /// </summary>
     private async Task<object?> SuspendForConfirmationAsync(
         PendingPlanManager pendingManager,
+        SentTextCheck textCheck,
         AIFunctionArguments arguments,
         CancellationToken cancellationToken)
     {
@@ -635,6 +638,17 @@ public sealed class SideEffectGateAIFunction : AIFunction
         var argsJson = arguments is { Count: > 0 }
             ? JsonSerializer.Serialize(arguments.ToDictionary(a => a.Key, a => a.Value))
             : "{}";
+
+        // The waiting state holds the arguments as they are.
+        var use = await textCheck.CheckAsync(
+            SentTextRoute.Dispatch, SentTextCheck.TextsOf(JsonSerializer.Deserialize<JsonElement>(argsJson)), cancellationToken).ConfigureAwait(false);
+        if (use != SentTextUse.Allowed)
+        {
+            _logger.LogInformation(
+                "[FR-P2-02][gate] the texts of the arguments are not stored (outcome={Outcome}) — tool={ToolName} session={SessionId}",
+                use, Name, _sessionId);
+            return $"The action was not run. {SentTextCheck.DetailOf(use)}";
+        }
 
         var suspended = await pendingManager.SuspendInvocationAsync(
             new PendingInvocation

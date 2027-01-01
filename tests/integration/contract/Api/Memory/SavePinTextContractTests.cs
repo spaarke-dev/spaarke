@@ -201,7 +201,7 @@ public partial class MemoryRecordAndPinAuthorizationContractTests
     public static TheoryData<string, HttpStatusCode, string, string> NotStored => new()
     {
         { "refused", HttpStatusCode.UnprocessableEntity, PinnedMemoryEndpoints.TextRefusedCode, SavedTextCheck.RefusedDetail },
-        { "not in full", HttpStatusCode.ServiceUnavailable, PinnedMemoryEndpoints.TextNotCheckedCode, SavedTextCheck.NoAnswerDetail },
+        { "not in full", HttpStatusCode.UnprocessableEntity, PinnedMemoryEndpoints.TextTooLongToCheckCode, SavedTextCheck.NotInFullDetail },
         { "no answer", HttpStatusCode.ServiceUnavailable, PinnedMemoryEndpoints.TextNotCheckedCode, SavedTextCheck.NoAnswerDetail },
     };
 

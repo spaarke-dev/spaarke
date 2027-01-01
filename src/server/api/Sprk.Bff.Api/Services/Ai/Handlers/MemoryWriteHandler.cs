@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
@@ -377,11 +378,10 @@ public sealed class MemoryWriteHandler : IToolHandler
         }
 
         var use = await _textCheck.CheckAsync(args.Key, args.Value, cancellationToken).ConfigureAwait(false);
-        if (use != SavedTextUse.Allowed)
+        if (use != SentTextUse.Allowed)
         {
-            return use == SavedTextUse.Refused
-                ? Fail(tool, startedAt, SavedTextCheck.RefusedDetail, ToolErrorCodes.InvalidContent)
-                : Fail(tool, startedAt, SavedTextCheck.NoAnswerDetail, ToolErrorCodes.DependencyUnavailable);
+            return Fail(tool, startedAt, SavedTextCheck.DetailOf(use),
+                use == SentTextUse.NoAnswer ? ToolErrorCodes.DependencyUnavailable : ToolErrorCodes.InvalidContent);
         }
 
         var fact = new MemoryFact

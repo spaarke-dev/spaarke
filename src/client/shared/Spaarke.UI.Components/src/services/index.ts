@@ -206,6 +206,8 @@ export {
   buildDispatchUrl,
   DispatchPreconditionError,
   DispatchFailedError,
+  dispatchTextFailure,
+  DISPATCH_TRY_AGAIN_CODE,
 } from './dispatchConsumer';
 export type {
   ConsumerChip,
