@@ -25,11 +25,19 @@
     Base Dataverse URL (e.g. `https://spaarkedev1.crm.dynamics.com`).
     Defaults to the `DATAVERSE_URL` env var.
 
+.PARAMETER Apply
+    Delete. Without it the run is a dry run: read calls only.
+
 .PARAMETER DryRun
-    Preview the operation without making the DELETE call.
+    The default: preview the operation without making the DELETE call. Refused (exit 2) together with -Apply, before any call.
 
 .EXAMPLE
+    # Preview (the default):
     .\Drop-Sprk-Analysisaction-Actiontypeid.ps1 -DataverseUrl https://spaarkedev1.crm.dynamics.com
+
+.EXAMPLE
+    # Deletes:
+    .\Drop-Sprk-Analysisaction-Actiontypeid.ps1 -DataverseUrl https://spaarkedev1.crm.dynamics.com -Apply
 
 .NOTES
     Prerequisites:
@@ -38,13 +46,24 @@
       - Access to the target Dataverse environment as System Customizer / Administrator
 #>
 
+# An unknown or misspelled switch stops the script before it starts.
+[CmdletBinding()]
 param(
     [string]$DataverseUrl = $env:DATAVERSE_URL,
+
+    [switch]$Apply,
 
     [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Apply -and $DryRun) {
+    Write-Host 'REFUSED - nothing was read or deleted: -Apply and -DryRun are exclusive.' -ForegroundColor Red
+    exit 2
+}
+# Deletes only with -Apply: every write below comes after the $DryRun exit.
+if (-not $Apply) { $DryRun = [switch]$true }
 
 $EntityLogicalName    = 'sprk_analysisaction'
 $AttributeLogicalName = 'sprk_actiontypeid'
@@ -63,9 +82,9 @@ Write-Host "Environment      : $EnvironmentUrl"
 Write-Host "Entity           : $EntityLogicalName"
 Write-Host "Attribute        : $AttributeLogicalName (LOOKUP -> sprk_analysisactiontype)"
 if ($DryRun) {
-    Write-Host 'Mode             : DRY RUN' -ForegroundColor Yellow
+    Write-Host 'Mode             : DRY RUN (the default: nothing is written; -Apply deletes)' -ForegroundColor Yellow
 } else {
-    Write-Host 'Mode             : LIVE' -ForegroundColor Green
+    Write-Host 'Mode             : APPLY (deletes)' -ForegroundColor Green
 }
 Write-Host ''
 
@@ -115,13 +134,15 @@ try {
 }
 
 if (-not $attributeExists) {
+    if ($DryRun) { Write-Host 'DRY RUN: nothing was written.' -ForegroundColor Yellow }
     exit 0
 }
 
 if ($DryRun) {
     Write-Host ''
-    Write-Host '=== DRY RUN — would DELETE the attribute now ===' -ForegroundColor Yellow
-    Write-Host "  DELETE $attributeUri"
+    Write-Host '=== DRY RUN — WOULD DELETE the attribute ===' -ForegroundColor Yellow
+    Write-Host "  WOULD DELETE $attributeUri"
+    Write-Host 'DRY RUN: nothing was written. -Apply deletes.' -ForegroundColor Yellow
     exit 0
 }
 
