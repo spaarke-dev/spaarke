@@ -122,6 +122,14 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("table: sprk_organization", "table: account", "table: account", "The job loads no table 'account'.")]
     [InlineData("E-Mail: emailaddress1", "E-Mail: emailaddress9", "emailaddress9", "The table 'contact' has no column 'emailaddress9'")]
     [InlineData("sprk_eventname: {", "sprk_importbatch: {", "sprk_importbatch: {", "The column 'sprk_importbatch' is set by the load itself")]
+    // The Don't Monitor column, in any letter case: as a copied column, a field, a parent, a code list's target and a rule's column.
+    [InlineData("E-Mail: emailaddress1", "E-Mail: sprk_dontmonitor", "sprk_dontmonitor", "The column 'sprk_dontmonitor' is set by the load itself")]
+    [InlineData("E-Mail: emailaddress1", "E-Mail: SPRK_DONTMONITOR", "SPRK_DONTMONITOR", "The column 'SPRK_DONTMONITOR' is set by the load itself")]
+    [InlineData("sprk_highpriority: {", "sprk_dontmonitor: {", "sprk_dontmonitor: {", "The column 'sprk_dontmonitor' is set by the load itself")]
+    [InlineData("sprk_highpriority: {", "Sprk_DontMonitor: {", "Sprk_DontMonitor: {", "The column 'Sprk_DontMonitor' is set by the load itself")]
+    [InlineData("sprk_assignedlawfirm1: {", "Sprk_DontMonitor: {", "Sprk_DontMonitor: {", "Sprk_DontMonitor")]
+    [InlineData("table: sprk_matter, column: statuscode", "table: sprk_matter, column: Sprk_DontMonitor", "Sprk_DontMonitor", "The table 'sprk_matter' has no column 'Sprk_DontMonitor'")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: required, args: [sprk_dontmonitor]", "sprk_dontmonitor", "the table has no column 'sprk_dontmonitor'")]
     [InlineData("First Name: firstname", "First Name: lastname", "lastname: { fn: trim", "The column 'lastname' already has a rule in this entity.")]
     // The key.
     [InlineData("        sprk_sourceid: { fn: source_key, args: [ACTION_ID] }\n", "", "    sprk_event:\n      source", "The entity has no rule for 'sprk_sourceid'")]
