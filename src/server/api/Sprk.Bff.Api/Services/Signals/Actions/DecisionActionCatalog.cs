@@ -845,6 +845,48 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-data-onboarding-r1 task 046: a person sets or clears Don't Monitor ───────────────────────────────────────────
+
+    /// <summary>The code of a decision that turns monitoring of a record off.</summary>
+    public const string SetDontMonitorCode = "monitoring.flag.set";
+
+    /// <summary>The code of a decision that turns monitoring of a record on.</summary>
+    public const string ClearDontMonitorCode = "monitoring.flag.clear";
+
+    private static DecisionActionDefinition Monitoring(string code, string label, string effect) =>
+        new(code, label, PlanLane: null, IsNextStep: false, WorkType: null, [], [effect], Excludes: [], DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true) };
+
+    /// <summary>The two monitoring decisions, a closed set of their own, recorded by <c>DecisionRecordWriter.WriteDontMonitorDecisionAsync</c> only:
+    /// no Signals plan and no other entry accepts them. Their codes never overlap another set (checked at static initialisation).</summary>
+    private static readonly DecisionActionDefinition[] MonitoringDefinitions = SeparateMonitoring(Mutualize(
+    [
+        Monitoring(SetDontMonitorCode, "Turn monitoring off", "Leaves the record out of every monitoring rule"),
+        Monitoring(ClearDontMonitorCode, "Turn monitoring on", "Lets the monitoring rules judge the record again"),
+    ]));
+
+    private static DecisionActionDefinition[] SeparateMonitoring(DecisionActionDefinition[] monitoring)
+    {
+        foreach (var clash in monitoring.Where(m =>
+                     Definitions.Any(s => s.Code == m.Code) || BillingDefinitions.Any(b => b.Code == m.Code)
+                     || RecordProcedureDefinitions.Any(p => p.Code == m.Code) || OnboardingDefinitions.Any(o => o.Code == m.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: monitoring code '{clash.Code}' is also in another action set.");
+        }
+
+        return monitoring;
+    }
+
+    /// <summary>The monitoring decisions, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> MonitoringActions => MonitoringDefinitions;
+
+    /// <summary>Resolves a monitoring decision code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetMonitoring(string? code, out DecisionActionDefinition definition)
+    {
+        definition = MonitoringDefinitions.FirstOrDefault(d => d.Code == code)!;
+        return definition is not null;
+    }
+
     // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──
 
     /// <summary>

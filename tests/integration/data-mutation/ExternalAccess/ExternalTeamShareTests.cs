@@ -126,7 +126,8 @@ public class ExternalTeamShareTests
         var entities = SecureChildShareWorld.EntitiesOver(() => world).Object;
         return new ExternalTeamShareSynchronizer(
             entities, _shares, _predicate.Decide, configuration, NullLogger<ExternalTeamShareSynchronizer>.Instance,
-            ownership: new RecordOwnershipResolver(entities, configuration, NullLogger<RecordOwnershipResolver>.Instance))
+            ownership: new RecordOwnershipResolver(entities, configuration, NullLogger<RecordOwnershipResolver>.Instance),
+            coreAncestors: SecureChildShareWorld.CoreAncestorsOver(() => world))
         {
             DirectTeamIdentity = directTeam ?? (_ => Task.FromResult(new DirectMessageOwnerTeamIdentity(DirectBu, DirectTeam, null, null))),
         };
@@ -1253,6 +1254,38 @@ public class ExternalTeamShareTests
         world.OwnerWrites.Should().BeEmpty("moving a row into isolation is the secure reconciler's job");
         result.Carried.Should().Contain(("sprk_event", EventOwnedByPartnerUnderSecure));
         (result.Failures, result.Faults).Should().Be((1, 0), "a refusal is a failure for the job, not a fault");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reown_ARecordAboutABudgetRevision_IsAnsweredLikeOneAboutItsMatter(bool secure)
+    {
+        var (matter, budget, revision, type) = (secure ? SecureMatter : Matter, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (ofMatter, ofRevision) = (Guid.NewGuid(), Guid.NewGuid());
+        var world = World().Add("sprk_recordtype_ref", type, ("sprk_recordlogicalname", "sprk_matter"))
+            .OrdinaryChild("sprk_budget", budget, ("sprk_matter", "sprk_matter", matter))
+            .OrdinaryChild("sprk_budgetrevision", revision, ("sprk_budget", "sprk_budget", budget));
+        foreach (var (record, column, subject) in new[]
+                 {
+                     (ofMatter, "sprk_regardingmatter", new EntityReference("sprk_matter", matter)),
+                     (ofRevision, "sprk_regardingbudgetrevision", new EntityReference("sprk_budgetrevision", revision)),
+                 })
+        {
+            world.Add("sprk_decisionrecord", record, ("owninguser", new EntityReference("systemuser", Partner)), (column, subject),
+                ("sprk_regardingrecordid", subject.Id.ToString("D")), ("sprk_matter", new EntityReference("sprk_matter", matter)),
+                ("sprk_corerecordtype", new EntityReference("sprk_recordtype_ref", type)), ("sprk_corerecordid", matter.ToString("D")),
+                ("sprk_steps", "{\"resolvedSignalIds\":[],\"steps\":[]}"));
+            _predicate.RootsOf("sprk_decisionrecord", record, ("sprk_matter", matter));
+        }
+
+        var result = await Engine(world, Config(reown: true)).SyncRowsAsync(
+            [("sprk_decisionrecord", ofMatter), ("sprk_decisionrecord", ofRevision)], "test", CancellationToken.None);
+
+        result.Reowned.Should().Be(secure ? 0 : 2);
+        world.OwnerOf("sprk_decisionrecord", ofRevision).Should().Be(world.OwnerOf("sprk_decisionrecord", ofMatter))
+            .And.Be(secure ? User(Partner) : Team(SecureChildShareWorld.GeneralTeam));
+        result.Carried.Count(c => c.Table == "sprk_decisionrecord").Should().Be(secure ? 2 : 0);
     }
 
     private static readonly Guid EventOwnedByPartnerUnderSecure = Guid.Parse("e7200000-0191-4c00-8000-000000000009");

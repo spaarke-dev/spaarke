@@ -4,7 +4,7 @@
     <title>Don't Monitor server-only lock and the "Monitoring administrators" team</title>
     <phase>4 Cutover</phase>
     <gate>after 012 (Don't Monitor section); uac-r2 gate before merge; team creation on each environment needs the owner's OK; the owner sets membership</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth: adds server-only access columns on 10 tables, a duty team and its membership check.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -116,8 +116,8 @@ Under (b), the `AccessColumns` entry and its refusal test are the whole lock, so
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">Negative: for each of the 10 tables, an app-only generic create and update carrying `sprk_dontmonitor` is refused with `sdap.access.access_column_server_only` and nothing is written (one case per table). `sprk_memo` has no `AccessColumns` entry for the flag (assertion).</criterion>
-    <criterion testable="true">Negative: a field mapping naming `sprk_dontmonitor` as target or source is dropped or refused; a push never writes it.</criterion>
+    <criterion testable="true">Negative: for each of the 10 tables, an app-only generic create and update carrying `sprk_dontmonitor` is refused (the codes of `notes/043-dont-monitor-lock.md`, deviation 1) and nothing is written (one case per table). `sprk_memo` has no `AccessColumns` entry for the flag (assertion).</criterion>
+    <criterion testable="true">Negative: a field mapping naming `sprk_dontmonitor` as target is dropped or refused; a push never writes it. As source it is dropped at repair; at create, send and push the value is only what the caller can read, and the rule is named in a warning.</criterion>
     <criterion testable="true">`IsMemberAsync` is true for a member of the one configured owner team; Negative: false or refused for a non-member, a missing team, two teams with the name, an access team, and a faulting membership read (fail closed).</criterion>
     <criterion testable="true">Negative: no eBilling read path filters on the flag: `InvoiceLifecycleService`, review and approval, counted-spend sums and `BillingFactLoader` (Duplicate priors) contain no reference to `sprk_dontmonitor` (source-scan test), and `sprk_billingevent` has no such column.</criterion>
     <criterion testable="true">Negative: the external SPA invoice projection, its allow-list and its column lists do not contain `sprk_dontmonitor` (source-scan test).</criterion>
@@ -126,7 +126,8 @@ Under (b), the `AccessColumns` entry and its refusal test are the whole lock, so
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>The lock came with task 041: server-owned and writer-only, not `AccessColumns`; codes and other deviations in `notes/043-dont-monitor-lock.md`. Seeding proof requested for the lock (a missing entry silently allows monitoring to be turned off). The deployment guide entry "who can change the Monitoring administrators membership now holds the power to silence monitoring" is written in task 046 with the route.</notes>
+  <notes>Merged 2027-01-01: PR 5144, 43358e7b7b. rework: fix-round-1 task 043
+    The lock came with task 041: server-owned and writer-only, not `AccessColumns`; codes and other deviations in `notes/043-dont-monitor-lock.md`. Seeding proof requested for the lock (a missing entry silently allows monitoring to be turned off). The deployment guide entry "who can change the Monitoring administrators membership now holds the power to silence monitoring" is written in task 046 with the route.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
