@@ -62,7 +62,7 @@ The seven landing tables that get source keys (`sprk_organization`, `contact`, `
 
 ## Pending owner OK: the live DEV apply
 
-Preconditions: the owner's OK in chat; **task 011 applied in DEV first** (`Setup-OnboardingBatchSchema.ps1 -Apply`, notes/011-batch-schema.md); the main session has recorded ontology-r1's answer on the column names in `notes/decisions.md` (the answer exists: coordination-log.md, reply from ontology-r1, 2026-12-07, "All four pointer columns match") and told spaarke-ip-module-r1 when `sprk_importbatch` lands.
+Preconditions: the owner's OK in chat; **task 011 applied in DEV first** (`Setup-OnboardingBatchSchema.ps1`, notes/011-batch-schema.md); the main session has recorded ontology-r1's answer on the column names in `notes/decisions.md` (the answer exists: coordination-log.md, reply from ontology-r1, 2026-12-07, "All four pointer columns match") and told spaarke-ip-module-r1 when `sprk_importbatch` lands.
 
 ```
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun    # once more, after 011 is applied: the batch note disappears
