@@ -12,22 +12,29 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Rules.IntakeHarness;
 
 /// <summary>spaarke-rules-engine-r1 task 511: the job processor makes every handler for each message, and the intake run handler makes every harness.
-/// So the docketing harness has to be buildable in the real host (<see cref="CustomWebAppFactory"/>), with docket candidates on as well as off.</summary>
-public sealed class DocketingHostTests(CustomWebAppFactory factory) : IClassFixture<CustomWebAppFactory>
+/// So the docketing harness has to be buildable in the real host with docket candidates on. With them off, the tests that make every handler on
+/// <see cref="CustomWebAppFactory"/> cover it.</summary>
+public sealed class DocketingHostTests(DocketingHostTests.CandidatesOnHost host) : IClassFixture<DocketingHostTests.CandidatesOnHost>
 {
-    [Theory]
-    [InlineData("false", false)]
-    [InlineData("true", true)]
-    public void TheRealContainer_MakesEveryJobHandler_WithTheDocketingHarness(string setting, bool isStored)
+    /// <summary>The application with docket candidates on and its scopes checked.</summary>
+    public sealed class CandidatesOnHost : CustomWebAppFactory
     {
-        using var host = factory.WithWebHostBuilder(builder => builder
-            .UseSetting("Rules:DocketCandidates:Enabled", setting)
-            .UseDefaultServiceProvider(options => options.ValidateScopes = true));
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Rules:DocketCandidates:Enabled", "true");
+            builder.UseDefaultServiceProvider(options => options.ValidateScopes = true);
+        }
+    }
+
+    [Fact]
+    public void TheRealContainer_MakesEveryJobHandler_WithTheDocketingHarness()
+    {
         using var scope = host.Services.CreateScope();
 
         scope.ServiceProvider.GetServices<IJobHandler>().OfType<IntakeRunJobHandler>().Should().ContainSingle();
 
         scope.ServiceProvider.GetServices<IIntakeHarness>().OfType<DocketingIntakeHarness>().Should().ContainSingle();
-        (scope.ServiceProvider.GetRequiredService<ICandidateStore>() is DataverseCandidateStore).Should().Be(isStored, "the setting reached the host");
+        scope.ServiceProvider.GetRequiredService<ICandidateStore>().Should().BeOfType<DataverseCandidateStore>("the setting reached the host");
     }
 }
