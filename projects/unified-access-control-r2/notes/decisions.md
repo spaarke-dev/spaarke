@@ -4320,3 +4320,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: intake-pipeline-r1 takes the change in the shared level walk; shape agreed (private notes). Own PR 5162 adds the missing document-links check to the customer deployment guide.
 - 2027-01-01: PR 5159 (data-onboarding-r1, scripts write only with -Apply) landed a0446bdc80; the other scripts are issue 5158. Task 046: question on the history answered (private notes).
 - 2027-01-01: onboarding 046: two points after its first review answered (private notes).
+- 2027-01-01: own guide PR 5162 (per-environment check of the document links lock) landed da394929a6. Onboarding 046: one known limit accepted (private notes).
