@@ -151,3 +151,4 @@ Notes:
 
 - **Before `CoreAncestor:StampReconciliation:ReportOnlyTables` is changed in an environment:** read `notInstalledTables` in the stamp reconciliation job's report as well. A table that the environment has must not be named there (PR #5149, #5160).
 - **Before `sprk_ipright.sprk_priorityclaim` is locked by field security in an environment:** a build is live there in which both the fact `priorityClaim` and the kind `PRIORITY_STATEMENT` of the administrators' list answer for a person without Read on the column.
+- **Before `sprk_torightid`, `sprk_fromrightid`, `sprk_linktypeid` or `sprk_claimed` of `sprk_iprightlink` is locked by field security in an environment:** uac-r2 agrees first, with a proof that the BFF application user reads the column.
