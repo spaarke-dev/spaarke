@@ -104,6 +104,14 @@ public static class IntakeRunCodes
     /// <summary>Task 016 follow-up: the approval step's Signal trigger could not be queued; retried, then held (never marked as waiting without it).</summary>
     public const string ApprovalTriggerNotQueued = "intake.approval_trigger_not_queued";
 
+    /// <summary>The requester's status email could not be sent. For a run with nothing to return, the only answer its requester gets, it is
+    /// retried, then held; every other run records it and goes on.</summary>
+    public const string StatusEmailUnavailable = "intake.status_email_unavailable";
+
+    /// <summary>It is not known whether the requester of a run with nothing to return got their email, and it is not sent again: an
+    /// administrator looks in the mailbox's Sent Items and writes to the requester if it is not there.</summary>
+    public const string StatusEmailUnconfirmed = "intake.status_email_unconfirmed";
+
     /// <summary>
     /// Task 021a: a door created the run but its first <c>IntakeRun</c> job could not be sent. The run is held at Receive (status stays
     /// Pending, nothing ran) so an administrator's run re-drive (task 023, <c>requireHeld</c>) sends it.
@@ -982,6 +990,9 @@ public sealed record IntakeRequestSnapshot
 
     /// <summary>The request is closed, returned or inactive: an email does not reopen it (task 040).</summary>
     public bool IsEnded { get; init; }
+
+    /// <summary>The request's row is inactive.</summary>
+    public bool IsInactive { get; init; }
 
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }

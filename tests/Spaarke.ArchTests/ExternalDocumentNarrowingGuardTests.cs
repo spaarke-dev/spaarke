@@ -1436,7 +1436,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MoveStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
         // specialist-legal-agents-contracts-r2 task 014-B: the playbook run store's one conditional writer (engine dispatch rows and the run's
         // failure end). Its callers pass only payloads the store builds from its own column constants; it never writes a document.

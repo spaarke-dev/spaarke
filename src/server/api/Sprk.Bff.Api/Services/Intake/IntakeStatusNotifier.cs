@@ -65,6 +65,12 @@ public enum IntakeStatusEmailOutcome
     /// attention. After the marker was claimed the email is never sent again for the same transition.
     /// </summary>
     Failed = 3,
+
+    /// <summary>
+    /// The email could not be sent because of a fault before the send: this try sent nothing, and another try may send it. Given only at those
+    /// places, never derived from the failure's code (<see cref="IntakeStatusNotifier.Codes.Unavailable"/> also stands for a missing mailbox).
+    /// </summary>
+    FailedBeforeSend = 4,
 }
 
 /// <summary>
@@ -110,7 +116,7 @@ public class IntakeStatusNotifier
     public static class Codes
     {
         public const string NoRecipient = "intake.status_email_no_recipient";
-        public const string Unavailable = "intake.status_email_unavailable";
+        public const string Unavailable = IntakeRunCodes.StatusEmailUnavailable;
         public const string SendFailed = "intake.status_email_send_failed";
     }
 
@@ -158,7 +164,8 @@ public class IntakeStatusNotifier
 
     /// <summary>
     /// Tells the requester about one stage change that was just written. Never throws (except for the caller's own cancellation): a
-    /// failure is the <see cref="IntakeStatusEmailOutcome.Failed"/> outcome with a code in <paramref name="failureCode"/>.
+    /// failure is the <see cref="IntakeStatusEmailOutcome.Failed"/> or <see cref="IntakeStatusEmailOutcome.FailedBeforeSend"/> outcome with a
+    /// code. Every call reads the switch, the opt-in and the recipient anew.
     /// </summary>
     public virtual async Task<(IntakeStatusEmailOutcome Outcome, string? FailureCode)> OnStageChangedAsync(IntakeStageChange change, CancellationToken ct)
     {
@@ -181,7 +188,7 @@ public class IntakeStatusNotifier
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Fail(change, Codes.Unavailable, "the request could not be read", ex);
+            return FailBeforeSend(change, "the request could not be read", ex);
         }
 
         if (!MayEmail(request, change))
@@ -215,7 +222,7 @@ public class IntakeStatusNotifier
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Fail(change, Codes.Unavailable, "the recipient or thread could not be read", ex);
+            return FailBeforeSend(change, "the recipient or thread could not be read", ex);
         }
 
         if (recipient is null)
@@ -243,7 +250,7 @@ public class IntakeStatusNotifier
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Fail(change, Codes.Unavailable, "the marker could not be claimed; nothing was sent", ex);
+            return FailBeforeSend(change, "the marker could not be claimed; nothing was sent", ex);
         }
 
         var reference = IntakeRequesterThread.Reference(request.GetAttributeValue<string>(RequestNumber), change.RequestId);
@@ -337,6 +344,9 @@ public class IntakeStatusNotifier
 
     /// <summary>The marker of one transition:<c>intake-status:{runId}:{stage}:{cycleKey}</c> (task 020).</summary>
     internal static string MarkerKey(IntakeStageChange change) => $"intake-status:{change.RunId:N}:{change.Stage}:{change.CycleKey}";
+
+    private (IntakeStatusEmailOutcome, string?) FailBeforeSend(IntakeStageChange change, string what, Exception ex) =>
+        (IntakeStatusEmailOutcome.FailedBeforeSend, Fail(change, Codes.Unavailable, what, ex).Item2);
 
     private (IntakeStatusEmailOutcome, string?) Fail(IntakeStageChange change, string code, string what, Exception? ex)
     {

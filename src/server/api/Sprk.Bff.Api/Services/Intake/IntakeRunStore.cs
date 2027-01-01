@@ -509,7 +509,9 @@ public class IntakeRunStore
     /// <summary>Whether a request row (its stage and <c>statecode</c> read) is closed, returned or inactive.</summary>
     internal static bool HasEnded(Entity request) =>
         request.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value is IntakeRequestStages.Closed or IntakeRequestStages.Returned
-        || request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
+        || IsInactive(request);
+
+    private static bool IsInactive(Entity request) => request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
 
     /// <summary>Reads the request; null when it does not exist.</summary>
     public virtual async Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct)
@@ -528,6 +530,7 @@ public class IntakeRunStore
             Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
             IsEnded = HasEnded(row),
+            IsInactive = IsInactive(row),
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
         };
@@ -948,25 +951,62 @@ public class IntakeRunStore
         Guid requestId, Guid runId, int stage, bool makeCurrentRun, string cycleKey, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cycleKey);
+        if (await MoveStageAsync(requestId, runId, stage, makeCurrentRun, leave: null, ct).ConfigureAwait(false) is not { } stageUnchanged)
+        {
+            return false;
+        }
+
+        await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// The last stage write of a run with nothing to return, without its email (<see cref="EmailNothingToReturnAsync"/>). A closed or inactive
+    /// request is left as it is, and once the run remembers that it wrote Returned (<paramref name="returnedBefore"/>) the stage is only
+    /// confirmed, never set again over what was written since. A run whose own note of it failed cannot tell another stage from the one before.
+    /// </summary>
+    /// <returns>False when the request does not show this run's Returned: no email is owed.</returns>
+    public virtual async Task<bool> ReturnNothingAsync(Guid requestId, Guid runId, bool returnedBefore, CancellationToken ct) =>
+        await MoveStageAsync(
+            requestId, runId, IntakeRequestStages.Returned, makeCurrentRun: false,
+            leave: request => request.IsInactive || request.IntakeStage == IntakeRequestStages.Closed || (returnedBefore && request.IntakeStage != IntakeRequestStages.Returned), ct).ConfigureAwait(false) is not null;
+
+    /// <summary>The email of a run with nothing to return, after <see cref="ReturnNothingAsync"/>. The write that records a failure can fail
+    /// too, so the code is also returned: the caller stores it with the run's last write.</summary>
+    public virtual Task<(IntakeStatusEmailOutcome Outcome, string? FailureCode)> EmailNothingToReturnAsync(Guid requestId, Guid runId, CancellationToken ct) =>
+        NotifyStageChangedAsync(requestId, runId, IntakeRequestStages.Returned, IntakeStatusCycles.ReturnNothing, stageUnchanged: false, ct);
+
+    /// <summary>How long after its first try a status email may be tried again: as long as its marker certainly still exists.</summary>
+    internal static TimeSpan StatusEmailRetryWindow => IntakeStatusNotifier.MarkerRetention;
+
+    /// <summary>The stage write itself (<see cref="WriteRequestStageAsync"/>), without the email. <paramref name="leave"/>: the requests that are left as they are.</summary>
+    /// <returns>Null when nothing was written and the stage is not this run's; otherwise whether a new current run found the stage already there.</returns>
+    private async Task<bool?> MoveStageAsync(Guid requestId, Guid runId, int stage, bool makeCurrentRun, Func<IntakeRequestSnapshot, bool>? leave, CancellationToken ct)
+    {
         for (var attempt = 1; ; attempt++)
         {
             var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
-            if (request?.IntakeStage is null)
+            if (request?.IntakeStage is not { } shown)
             {
-                return false;
+                return null;
             }
 
             var isCurrent = request.CurrentRunId == runId;
             if (!isCurrent && !(makeCurrentRun && await CanBecomeCurrentAsync(request.CurrentRunId, ct).ConfigureAwait(false)))
             {
                 _logger.LogInformation("Intake run {RunId}: not the current run of request {RequestId}; its stage is left as it is", runId, requestId);
-                return false;
+                return null;
             }
 
-            if (request.IntakeStage == stage && isCurrent)
+            if (leave?.Invoke(request) == true)
             {
-                await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: false, ct).ConfigureAwait(false);
-                return true;
+                _logger.LogInformation("Intake run {RunId}: request {RequestId} shows stage {Stage} now (inactive: {Inactive}); it is left as it is", runId, requestId, shown, request.IsInactive);
+                return null;
+            }
+
+            if (shown == stage && isCurrent)
+            {
+                return false;
             }
 
             if (request.RowVersion is null)
@@ -990,8 +1030,7 @@ public class IntakeRunStore
                 continue;
             }
 
-            await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: request.IntakeStage == stage, ct).ConfigureAwait(false);
-            return true;
+            return shown == stage;
         }
     }
 
@@ -1040,13 +1079,13 @@ public class IntakeRunStore
     /// True when the request already held <paramref name="stage"/> before the write (a new run's Receive writing In review over the In review
     /// a rejection already told the requester about): the marker is claimed WITHOUT sending, so neither the write nor its redelivery emails.
     /// </param>
-    private async Task NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
+    private async Task<(IntakeStatusEmailOutcome Outcome, string? FailureCode)> NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
     {
         var change = new IntakeStageChange(requestId, runId, stage, cycleKey);
         if (stageUnchanged)
         {
             await _statusEmails.SuppressAsync(change, ct).ConfigureAwait(false);
-            return;
+            return (IntakeStatusEmailOutcome.NotSent, null);
         }
 
         (IntakeStatusEmailOutcome Outcome, string? FailureCode) result;
@@ -1057,13 +1096,17 @@ public class IntakeRunStore
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake run {RunId}: the status email step faulted ({ExceptionType})", runId, ex.GetType().Name);
-            result = (IntakeStatusEmailOutcome.Failed, IntakeStatusNotifier.Codes.Unavailable);
+            // Where it faulted is not known: no second try. Only a run with nothing to return asks an administrator to look.
+            result = (IntakeStatusEmailOutcome.Failed,
+                cycleKey == IntakeStatusCycles.ReturnNothing ? IntakeRunCodes.StatusEmailUnconfirmed : IntakeStatusNotifier.Codes.Unavailable);
         }
 
-        if (result.Outcome == IntakeStatusEmailOutcome.Failed && result.FailureCode is { } code)
+        if (result.FailureCode is { } code)
         {
             await RecordStatusEmailFailureAsync(runId, stage, code, ct).ConfigureAwait(false);
         }
+
+        return result;
     }
 
     /// <summary>The state key of a failed status email: <c>status-email-failed:{stage}</c>.</summary>

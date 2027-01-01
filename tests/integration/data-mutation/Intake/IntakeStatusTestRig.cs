@@ -43,9 +43,12 @@ internal sealed class IntakeStatusTestRig
     public AtomicMarkerStore Markers { get; } = new();
     public IntakeStatusNotifier Notifier { get; }
 
+    /// <summary>The approved senders, read at every send.</summary>
+    public CommunicationOptions Communication { get; }
+
     public IntakeStatusTestRig(InMemoryDataverse dataverse, TestOptionsMonitor options)
     {
-        var communicationOptions = new CommunicationOptions
+        var communicationOptions = Communication = new CommunicationOptions
         {
             ApprovedSenders = [new ApprovedSenderConfig { Email = Mailbox, DisplayName = "Legal", IsDefault = true }],
             DefaultMailbox = Mailbox,
@@ -159,6 +162,9 @@ internal sealed class IntakeStatusTestRig
         /// <summary>When set, the store cannot be reached.</summary>
         public bool Unavailable { get; set; }
 
+        /// <summary>When set, a claim lands but its answer is lost: the caller sees the same fault.</summary>
+        public bool LosesItsAnswer { get; set; }
+
         public bool IsDistributed => true;
 
         public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken)
@@ -166,6 +172,12 @@ internal sealed class IntakeStatusTestRig
             if (Unavailable)
             {
                 throw new ScheduledJobLeaseUnavailableException("the marker store is down");
+            }
+
+            if (LosesItsAnswer)
+            {
+                Claimed.TryAdd(jobId, duration);
+                throw new ScheduledJobLeaseUnavailableException("the answer of the marker store was lost");
             }
 
             return Task.FromResult(Claimed.TryAdd(jobId, duration) ? ScheduledJobLeaseGrant.Granted("token") : ScheduledJobLeaseGrant.Held);

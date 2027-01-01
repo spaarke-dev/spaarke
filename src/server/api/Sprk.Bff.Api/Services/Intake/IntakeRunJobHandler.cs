@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -163,6 +164,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                         AgreementAiException ai => ai.ReasonCode,
                         IntakeTriageTriggerNotQueuedException => IntakeRunCodes.TriageTriggerNotQueued,
                         IntakeApprovalTriggerNotQueuedException => IntakeRunCodes.ApprovalTriggerNotQueued,
+                        IntakeStatusEmailNotSentException => IntakeRunCodes.StatusEmailUnavailable,
                         _ => IntakeRunCodes.ProcessingFailed,
                     };
                     _logger.LogError("Intake run {RunId} failed at a transient step ({ExceptionType}, {ReasonCode})", payload.RunId, ex.GetType().Name, code);
@@ -654,8 +656,12 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // 10. Record. The requester's status email is sent by the store after the Returned stage write (task 020). The approval's
         // Decision Record is written by the approval endpoint (task 017). The terminal status is the LAST write.
         await WriteAsync(d, IntakeRunStage.Record, s => s.Markers["record"] = MarkerKey("record", d.RunId), ct).ConfigureAwait(false);
-        var cycle = state.Outputs?.NothingToReturn == true ? IntakeStatusCycles.ReturnNothing
-            : state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
+        if (state.Outputs?.NothingToReturn == true)
+        {
+            return await RecordNothingToReturnAsync(d, state, ct).ConfigureAwait(false);
+        }
+
+        var cycle = state.WithoutDocuments is null ? IntakeStatusCycles.Return : IntakeStatusCycles.ReturnWithoutDocuments;
         await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.Returned, makeCurrentRun: false, cycle, ct).ConfigureAwait(false);
         return await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false);
     }
@@ -914,11 +920,78 @@ public sealed class IntakeRunJobHandler : IJobHandler
         }
     }
 
+    /// <summary>The run marker of <see cref="RecordNothingToReturnAsync"/>: when this run first showed its request as Returned (round-trip format).</summary>
+    internal const string ReturnedOnMarker = "returned-on";
+
+    /// <summary>
+    /// Record for a run with nothing to return (issue 5139). Its email is the only answer the requester gets, so a fault before the send is
+    /// tried again and, on the final delivery, holds the run; a re-drive sends the email. Nothing is returned twice: Return is stored.
+    /// <list type="bullet">
+    /// <item>The marker is written between the stage and the email, so a later try only confirms Returned
+    /// (<see cref="IntakeRunStore.ReturnNothingAsync"/>). A request that shows something else owes no email, and the run completes.</item>
+    /// <item>An email whose marker is already claimed is not sent again, and this try cannot tell whether it went out: the run completes with
+    /// <see cref="IntakeRunCodes.StatusEmailUnconfirmed"/>. So does a try after the email's own marker may have expired.</item>
+    /// </list>
+    /// </summary>
+    private async Task<JobOutcome> RecordNothingToReturnAsync(Delivery d, IntakeRunState state, CancellationToken ct)
+    {
+        var returnedBefore = state.Markers.TryGetValue(ReturnedOnMarker, out var returnedOn);
+        if (!await _store.ReturnNothingAsync(d.RequestId, d.RunId, returnedBefore, ct).ConfigureAwait(false))
+        {
+            return await CompleteAsync(d, IntakeRunStage.Record, ct).ConfigureAwait(false);
+        }
+
+        if (!returnedBefore)
+        {
+            var now = _time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+            await WriteAsync(d, IntakeRunStage.Record, s => s.Markers[ReturnedOnMarker] = now, ct).ConfigureAwait(false);
+        }
+        else if (!DateTimeOffset.TryParse(returnedOn, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var first)
+            || _time.GetUtcNow() - first >= IntakeRunStore.StatusEmailRetryWindow)
+        {
+            return await CompleteAsync(d, IntakeRunStage.Record, ct, EmailUnconfirmed).ConfigureAwait(false);
+        }
+
+        var (outcome, failure) = await _store.EmailNothingToReturnAsync(d.RequestId, d.RunId, ct).ConfigureAwait(false);
+        return outcome switch
+        {
+            IntakeStatusEmailOutcome.FailedBeforeSend => throw new IntakeStatusEmailNotSentException(d.RunId),
+            IntakeStatusEmailOutcome.AlreadySent => await CompleteAsync(d, IntakeRunStage.Record, ct, EmailUnconfirmed).ConfigureAwait(false),
+            IntakeStatusEmailOutcome.Sent => await CompleteAsync(d, IntakeRunStage.Record, ct, EmailSent).ConfigureAwait(false),
+            _ => await CompleteAsync(d, IntakeRunStage.Record, ct, s => EmailFailed(s, failure)).ConfigureAwait(false),
+        };
+    }
+
+    private static readonly string ReturnedEmailFailure = IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.Returned);
+
+    /// <summary>An earlier try's failure is settled by the email that went out.</summary>
+    private static void EmailSent(IntakeRunState state) => state.StatusEmailFailures?.Remove(ReturnedEmailFailure);
+
+    /// <summary>The failure of this try, stored with the run's last write; null when nothing was to be sent, and an earlier failure stays.</summary>
+    private static void EmailFailed(IntakeRunState state, string? code)
+    {
+        if (code is not null)
+        {
+            (state.StatusEmailFailures ??= new Dictionary<string, string>(StringComparer.Ordinal))[ReturnedEmailFailure] = code;
+        }
+    }
+
+    /// <summary>A failure that says more (the send itself failed) is kept.</summary>
+    private static void EmailUnconfirmed(IntakeRunState state)
+    {
+        state.StatusEmailFailures ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        if (state.StatusEmailFailures.GetValueOrDefault(ReturnedEmailFailure) is null or IntakeRunCodes.StatusEmailUnavailable)
+        {
+            state.StatusEmailFailures[ReturnedEmailFailure] = IntakeRunCodes.StatusEmailUnconfirmed;
+        }
+    }
+
     /// <summary>The terminal Completed write: the LAST write of the run, in the same write that releases the claim.</summary>
-    private async Task<JobOutcome> CompleteAsync(Delivery d, IntakeRunStage stage, CancellationToken ct)
+    private async Task<JobOutcome> CompleteAsync(Delivery d, IntakeRunStage stage, CancellationToken ct, Action<IntakeRunState>? alsoWrite = null)
     {
         await WriteAsync(d, stage, s =>
         {
+            alsoWrite?.Invoke(s);
             s.MarkCompleted(stage);
             s.Held = null;
         }, ct, new Dictionary<string, object>
@@ -1044,6 +1117,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
         $"Intake run {runId:D} stopped at {stage} ({code}{(detail is null ? string.Empty : $": {detail}")}). "
         + detail switch
         {
+            IntakeRunCodes.StatusEmailUnavailable =>
+                "The request is returned; only the requester's email is missing. Re-drive the run to send it.",
             EmailReturn.Holds.OutcomeUnknown =>
                 "The email may have been sent: check the mailbox's Sent Items first. A re-drive closes the run without sending an email.",
             CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject or CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned =>
@@ -1294,6 +1369,16 @@ public sealed class IntakeTriageTriggerNotQueuedException(Guid runId)
 /// </summary>
 public sealed class IntakeApprovalTriggerNotQueuedException(Guid runId)
     : Exception($"Intake run {runId}: the approval Signal trigger was not queued.")
+{
+    public Guid RunId { get; } = runId;
+}
+
+/// <summary>
+/// The email of a run with nothing to return failed before the send (issue 5139). A transient failure: the delivery is retried, and the final
+/// delivery holds the run (<see cref="IntakeRunCodes.StatusEmailUnavailable"/>).
+/// </summary>
+public sealed class IntakeStatusEmailNotSentException(Guid runId)
+    : Exception($"Intake run {runId}: the requester's status email was not sent.")
 {
     public Guid RunId { get; } = runId;
 }
