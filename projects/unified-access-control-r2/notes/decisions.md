@@ -4300,3 +4300,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5145 LANDED 01d7b51afbdbea96345110b17336db0e683b9f6d, tree equal to the agreed head.
 - 2027-01-01: PR 5155 (405am S6) AGREE at 9b22264870a1b8271b9590dc9405363a3f83ffc8; one later condition (private notes).
 - 2027-01-01: PR 5148 LANDED 80a7e303e266ca4881893a3404b0b8f45e56c13d, content equal to the agreed head on its master. Not deployed.
+- 2027-01-01: onboarding 046: its schema step ran on dev at 02:37Z before the go (two empty lookups on sprk_decisionrecord, one record type row); checked read only, as agreed; the owner is asked by onboarding whether it stays. Role line in source agreed; live role = own owner question here. The script gets dry run as its default.
