@@ -171,7 +171,7 @@ Worked example: `DAILY-BRIEFING-NARRATE.GenerateTldr` node.
 **A new "narrative output" consumer adds**:
 - 1 Action JPS (sprk_analysisaction row) — declarative; no code
 - 1 playbook (sprk_analysisplaybook + sprk_playbooknode rows) — declarative; no code
-- 1 destination node config (UpdateRecord / ReturnResponse / SendEmail / CreateNotification) — declarative; no code
+- 1 destination node config (UpdateRecord / ReturnResponse / CreateNotification) — declarative; no code
 
 **Zero new C# per consumer.** This is the right primitive for the Workspace UX narrative-output rollout.
 

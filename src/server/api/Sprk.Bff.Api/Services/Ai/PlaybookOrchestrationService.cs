@@ -411,6 +411,12 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // Validate each node
             foreach (var node in nodes)
             {
+                if (IsRemovedStep(node))
+                {
+                    (node.IsActive ? errors : warnings).Add(
+                        $"Node '{node.Name}' is the Send Email step, which is no longer available. Remove the step.");
+                }
+
                 // Check action exists
                 var action = await _scopeResolver.GetActionAsync(node.ActionId, cancellationToken);
                 if (action == null)
@@ -1087,6 +1093,15 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     {
         context.MarkRunning();
 
+        // Every node run comes through here, whoever started it. Disabled steps are left out of a run, so they do not stop it.
+        if (nodes.Any(n => n.IsActive && IsRemovedStep(n)))
+        {
+            context.MarkFailed(RemovedStepMessage, PlaybookFailureCategories.RemovedStepCode);
+            await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
+                context.RunId, context.PlaybookId, RemovedStepMessage, failureCode: context.FailureCode), cancellationToken);
+            return;
+        }
+
         // Build execution graph
         var graph = new ExecutionGraph(nodes);
         var totalNodes = graph.NodeCount;
@@ -1252,6 +1267,12 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 context.GetMetrics(totalNodes)), cancellationToken);
         }
     }
+
+    private const string RemovedStepMessage =
+        "This playbook contains the Send Email step, which is no longer available. Remove the step to run the playbook.";
+
+    /// <summary>A step type that was removed from the product and whose number stays reserved.</summary>
+    private static bool IsRemovedStep(PlaybookNodeDto node) => node.SprkExecutortype == ExecutorType.SendEmail;
 
     private const string DocumentUnreadableMessage = "The document's text could not be read, so the playbook did not run.";
 

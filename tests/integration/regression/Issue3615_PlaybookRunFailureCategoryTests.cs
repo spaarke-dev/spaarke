@@ -37,6 +37,7 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     [InlineData(NodeErrorCodes.AgentFeatureDisabled, PlaybookFailureCategories.Configuration)]
     [InlineData("ai.playbook.orchestration.disabled", PlaybookFailureCategories.Configuration)]
     [InlineData("playbook_has_no_nodes", PlaybookFailureCategories.Configuration)]
+    [InlineData(PlaybookFailureCategories.RemovedStepCode, PlaybookFailureCategories.Configuration)]
     [InlineData("legacy_requires_http_context", PlaybookFailureCategories.Configuration)]
     [InlineData(PlaybookRunReasonCodes.Unavailable, PlaybookFailureCategories.Configuration)]
     [InlineData(NodeErrorCodes.Timeout, PlaybookFailureCategories.Transient)]
