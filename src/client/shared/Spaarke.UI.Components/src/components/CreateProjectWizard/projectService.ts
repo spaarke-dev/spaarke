@@ -3,7 +3,7 @@
  * Project creation service for the Create New Project wizard.
  *
  * Responsibilities:
- *   1. Search reference tables (project types, practice areas, contacts) through IDataService
+ *   1. Search reference tables (project types, practice areas) through IDataService
  *   2. Create the sprk_project record through the BFF child-records route (task 022, FR-16)
  *
  * Follows the same patterns as CreateMatterWizard/matterService.ts:
@@ -64,8 +64,7 @@ export function saysProjectNotCreated(message: string): boolean {
 
 // Nav-prop discovery AND resolution are the shared `discoverNavProps` / `findNavProp`
 // (PolymorphicResolverService) — consolidated 2026-07-09 (task 011, Path A); task 162 retired the
-// local `_findNavProp` copy so the exact-column-first rule lives in one place. `columnHint` below
-// disambiguates when several lookups point to the same entity (e.g. two contact lookups).
+// local `_findNavProp` copy so the exact-column-first rule lives in one place.
 
 // ---------------------------------------------------------------------------
 // ProjectService class
@@ -147,41 +146,6 @@ export class ProjectService {
       }));
     } catch (err) {
       console.error('[ProjectService] searchPracticeAreas error:', err);
-      throw err;
-    }
-  }
-
-  /**
-   * Search contact records by name fragment.
-   * Returns up to 10 matching contacts as ILookupItem.
-   * Name format: "Full Name (email)" for disambiguation.
-   */
-  async searchContacts(nameFilter: string): Promise<ILookupItem[]> {
-    if (!nameFilter || nameFilter.trim().length < 2) {
-      return [];
-    }
-
-    const safeFilter = nameFilter.trim().replace(/'/g, "''");
-    const query =
-      `?$select=contactid,fullname,emailaddress1` +
-      `&$filter=contains(fullname,'${safeFilter}')` +
-      `&$orderby=fullname asc` +
-      `&$top=10`;
-
-    console.info('[ProjectService] searchContacts query:', 'contact', query);
-    try {
-      const result = await this._dataService.retrieveMultipleRecords('contact', query);
-      console.info('[ProjectService] searchContacts results:', result.entities.length);
-      return result.entities.map(e => {
-        const fullname = e['fullname'] as string;
-        const email = e['emailaddress1'] as string | undefined;
-        return {
-          id: e['contactid'] as string,
-          name: fullname + (email ? ` (${email})` : ''),
-        };
-      });
-    } catch (err) {
-      console.error('[ProjectService] searchContacts error:', err);
       throw err;
     }
   }
@@ -277,13 +241,11 @@ export class ProjectService {
     //   - No mapped value (FR-02): the server maps fill-only, so a value the user typed here wins.
 
     // Add lookup bindings — match by referenced entity name (robust).
-    // columnHint disambiguates when multiple lookups point to the same entity (e.g. contact).
     const lookups: Array<{
       referencedEntity: string;
       entitySet: string;
       guid: string;
       label: string;
-      columnHint?: string;
     }> = [];
     if (formValues.projectTypeId) {
       lookups.push({
@@ -301,35 +263,9 @@ export class ProjectService {
         label: 'Practice Area',
       });
     }
-    if (formValues.assignedAttorneyId) {
-      lookups.push({
-        referencedEntity: 'contact',
-        entitySet: 'contacts',
-        guid: formValues.assignedAttorneyId,
-        label: 'Attorney',
-        columnHint: 'attorney',
-      });
-    }
-    if (formValues.assignedParalegalId) {
-      lookups.push({
-        referencedEntity: 'contact',
-        entitySet: 'contacts',
-        guid: formValues.assignedParalegalId,
-        label: 'Paralegal',
-        columnHint: 'paralegal',
-      });
-    }
-    if (formValues.assignedOutsideCounselId) {
-      lookups.push({
-        referencedEntity: 'sprk_organization',
-        entitySet: 'sprk_organizations',
-        guid: formValues.assignedOutsideCounselId,
-        label: 'Outside Counsel',
-      });
-    }
 
     for (const lk of lookups) {
-      const navProp = findNavProp(navProps, lk.referencedEntity, lk.columnHint);
+      const navProp = findNavProp(navProps, lk.referencedEntity);
       if (navProp) {
         entity[`${navProp}@odata.bind`] = `/${lk.entitySet}(${cleanGuid(lk.guid)})`;
       } else {

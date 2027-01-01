@@ -51,7 +51,6 @@ const ROWS: Record<string, Array<Record<string, string>>> = {
     { sprk_practicearea_refid: 'b1', sprk_practiceareaname: 'Employment' },
     { sprk_practicearea_refid: 'b2', sprk_practiceareaname: 'Tax' },
   ],
-  // Two rows here too: the matcher trusts a search that returns a single row, whatever its name.
   sprk_projecttype_ref: [
     { sprk_projecttype_refid: 'c1', sprk_name: 'Advisory' },
     { sprk_projecttype_refid: 'c2', sprk_name: 'Audit' },

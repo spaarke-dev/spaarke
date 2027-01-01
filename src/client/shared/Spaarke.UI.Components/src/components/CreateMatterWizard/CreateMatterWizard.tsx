@@ -271,12 +271,6 @@ const EMPTY_FORM_STATE: ICreateMatterFormState = {
   practiceAreaId: '',
   practiceAreaName: '',
   matterName: '',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   summary: '',
 };
 
