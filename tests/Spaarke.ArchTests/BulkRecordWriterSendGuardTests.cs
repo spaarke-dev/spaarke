@@ -16,7 +16,8 @@ namespace Spaarke.ArchTests;
 /// registry's <c>EvaluateAsync(</c>, after that call; (3) every <c>Entity</c> construction (<c>new Entity(…)</c> with one or two
 /// arguments, <c>new Entity { … }</c>, a target-typed <c>Entity t = new(…)</c> or a target-typed return from a member returning
 /// <c>Entity</c>) sits in <c>BuildCreateTarget</c> (the owner seam) or <c>BuildUpdateTarget</c> (never sets the owner); (3b) the Don't
-/// Monitor column is named in <c>CreateTargetOf</c> alone, which only a create sends (data-onboarding task 044); (4) the
+/// Monitor column is named in <c>CreateTargetOf</c> alone, which only a create sends, and in <c>DontMonitorStamp.cs</c> only in
+/// <c>Names</c> and <c>IsHeldBy</c>, which set nothing (data-onboarding task 044); (4) the
 /// real file holds at least three sends, so a renamed client cannot empty the scan. Members are found with or without an access
 /// modifier (uac-r2 review round 1).</para>
 /// <para>Since uac-r2 review round 1 the token is also a COMPILER rule: its constructor is private and its one static factory,
@@ -75,7 +76,7 @@ public class BulkRecordWriterSendGuardTests
         string Code(string file) => SourceScan.CodeText(File.ReadAllLines(files["src/server/shared/Spaarke.Dataverse/Bulk/" + file]));
 
         Assert.Empty(StampProblems(Code(WriterFile)));
-        Assert.DoesNotMatch(StampSet, Code("DontMonitorStamp.cs"));
+        Assert.Empty(StampHelperProblems(Code("DontMonitorStamp.cs")));
     }
 
     [Fact(DisplayName = "Onboarding 044: stamp rule controls — the stamp in a create passes; in an update, an upsert or a shared helper it fires")]
@@ -114,11 +115,59 @@ public class BulkRecordWriterSendGuardTests
             p => p.Contains("CreateTargetOf") && p.Contains("UpdateRequest"));
         Assert.Contains(StampProblems(WellFormed.Replace("RecordColumnSets.MonitoringFlagColumn", "RecordColumnSets.Other")), p => p.Contains("nothing sets"));
 
+        // Must fire: a field that stands right after CreateTargetOf and gives the column another name.
+        Assert.Contains(StampProblems(WellFormed.Replace(
+                "    private static Entity BuildUpdateTarget(Row row)",
+                "    private const string Flag = RecordColumnSets.MonitoringFlagColumn;\n    private static Entity BuildUpdateTarget(Row row)")),
+            p => p.Contains("in <no member>"));
+
         // The helper file: a set fires, a read does not.
         Assert.Matches(StampSet, "target[RecordColumnSets.MonitoringFlagColumn] = true;");
         Assert.Matches(StampSet, "target.Attributes.Add(RecordColumnSets.MonitoringFlagColumn, true);");
         Assert.DoesNotMatch(StampSet, "stored.Attributes.TryGetValue(RecordColumnSets.MonitoringFlagColumn, out var flag)");
         Assert.DoesNotMatch(StampSet, "stored[RecordColumnSets.MonitoringFlagColumn] == x");
+
+        Assert.Empty(StampHelperProblems(WellFormedHelper));                                                   // must not fire
+        const string Anchor = "    internal static bool IsHeldBy(";
+        foreach (var (member, where) in new[]
+                 {
+                     ("    private const string Flag = RecordColumnSets.MonitoringFlagColumn;\n    internal static void Stamp(Entity target) => target[Flag] = true;\n", "<no member>"),
+                     ("    private const string Flag = \"sprk_dontmonitor\";\n    internal static void Stamp(Entity target) => target[Flag] = true;\n", "<no member>"),
+                     ("    private static readonly string Flag = RecordColumnSets.MonitoringFlagOnly.First();\n", "<no member>"),
+                     ("    internal static string Column() => RecordColumnSets.MonitoringFlagColumn;\n", "Column"),
+                     ("    internal static void Stamp(Entity target) { var flag = RecordColumnSets.MonitoringFlagColumn; target[flag] = true; }\n", "Stamp"),
+                 })
+        {
+            Assert.Contains(StampHelperProblems(WellFormedHelper.Replace(Anchor, member + Anchor)), p => p.Contains("in " + where));
+            Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("    /*last*/\n", member)), p => p.Contains("in " + where)); // after the last member too
+        }
+
+        Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("        flag is true;", "        (target[RecordColumnSets.MonitoringFlagColumn] = true) is true;")),
+            p => p.Contains("is set"));
+        Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("IsHeldBy", "Holds")), p => p.Contains("in Holds"));
+    }
+
+    private const string WellFormedHelper =
+        "public static class Helper\n"
+        + "{\n"
+        + "    public static bool Names(string column) =>\n"
+        + "        string.Equals(Normalize(column).Trim(), RecordColumnSets.MonitoringFlagColumn, StringComparison.Ordinal);\n"
+        + "    internal static bool IsHeldBy(Entity stored, StoredColumns read) =>\n"
+        + "        read.Includes(RecordColumnSets.MonitoringFlagColumn)\n"
+        + "        && stored.Attributes.TryGetValue(RecordColumnSets.MonitoringFlagColumn, out var flag) &&\n"
+        + "        flag is true;\n"
+        + "    /*last*/\n"
+        + "}\n";
+
+    /// <summary>What is wrong with the writer's helper file: the column outside the two members that read it, or set in one of them.</summary>
+    private static List<string> StampHelperProblems(string code)
+    {
+        var members = Members(code);
+        string MemberAt(int index) => members.LastOrDefault(m => m.Start <= index && index < EndOfBody(code, m))?.Name ?? "<no member>";
+        return StampName.Matches(code).Where(m => MemberAt(m.Index) is not ("Names" or "IsHeldBy"))
+            .Select(m => $"the Don't Monitor column in {MemberAt(m.Index)} (line {SourceScan.LineOf(code, m.Index)}); only Names and IsHeldBy may name it")
+            .Concat(StampSet.Matches(code).Select(m => $"the Don't Monitor column is set (line {SourceScan.LineOf(code, m.Index)})"))
+            .ToList();
     }
 
     private const string FlagName = @"(?:\bMonitoringFlag(?:Column|Only)\b|sprk_dontmonitor)";
@@ -139,7 +188,7 @@ public class BulkRecordWriterSendGuardTests
     private static List<string> StampProblems(string code)
     {
         var members = Members(code);
-        string MemberAt(int index) => members.LastOrDefault(m => m.Start <= index && index < m.End)?.Name ?? "<no member>";
+        string MemberAt(int index) => members.LastOrDefault(m => m.Start <= index && index < EndOfBody(code, m))?.Name ?? "<no member>";
         var named = StampName.Matches(code);
         var problems = named.Where(m => MemberAt(m.Index) != "CreateTargetOf")
             .Select(m => $"the Don't Monitor column in {MemberAt(m.Index)} (line {SourceScan.LineOf(code, m.Index)}); only CreateTargetOf sets it, and nothing else names it")
@@ -452,6 +501,24 @@ public class BulkRecordWriterSendGuardTests
         }
 
         return problems;
+    }
+
+    /// <summary>Where the member's own body ends. Its span goes on to the next method, so a field between two methods stands in it too.</summary>
+    private static int EndOfBody(string code, MemberSpan member)
+    {
+        var start = member.Start + member.Header.Length + member.Parameters.Length;
+        var open = code.IndexOfAny(['{', ';', '='], start);
+        if (open < 0 || open >= member.End || code[open] == ';') return Math.Min(open < 0 ? member.End : open, member.End);
+
+        var depth = 0;
+        for (var i = open; i < member.End; i++)
+        {
+            if (code[i] == '{') depth++;
+            else if (code[i] == '}' && --depth == 0 && code[open] == '{') return i + 1;
+            else if (code[i] == ';' && depth == 0) return i;
+        }
+
+        return member.End;
     }
 
     private static List<MemberSpan> Members(string code)

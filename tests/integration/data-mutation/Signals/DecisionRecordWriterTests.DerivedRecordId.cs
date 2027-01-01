@@ -16,8 +16,8 @@ namespace Sprk.Bff.Api.Tests.Services.Signals;
 /// "already recorded" lookup end in one create and one AlreadyRecorded: Dataverse refuses the second create (DuplicateRecord), and the writer
 /// re-runs the lookup and applies its rules. The harness is the writer's own (task 149): the lookup's conditions are evaluated against what it
 /// holds, and its create refuses a taken primary id with the typed DuplicateRecord fault, as Dataverse does. Every id here comes from
-/// <see cref="DecisionRecordWriter.DecisionRecordIdOf"/>, never recomputed, so a change of derivation changes no test. Known limit: derivable
-/// record id, see uac-r2 thread.
+/// <see cref="DecisionRecordWriter.DecisionRecordIdOf"/>, never recomputed, so a change of derivation changes no test.
+/// A record id is derived from the key alone.
 /// </summary>
 public sealed partial class DecisionRecordWriterTests
 {
@@ -116,7 +116,7 @@ public sealed partial class DecisionRecordWriterTests
         // The same project, task 034, adds the confirmed import match (notes/034-validation-design.md, slice 10): the same pattern, one key per person.
         // Task 046 adds the Don't Monitor decision (notes/046-dont-monitor-route.md): one key per record and request id.
         // Task 044 adds what an import batch created with Don't Monitor (notes/044-writer-dont-monitor.md): one key per batch and trigger policy.
-        // Known limit: derivable record id, see uac-r2 thread.
+        // An entry of this set derives its record id from its key alone.
         DecisionRecordWriter.DerivedRecordIdEntriesByDefault.Should().BeEquivalentTo(
             new[] { KeyedEntry.ConditionCleared, KeyedEntry.RecordProcedure, KeyedEntry.ImportBatch, KeyedEntry.MatchConfirmation, KeyedEntry.DontMonitor,
                 KeyedEntry.ImportBatchDontMonitor });

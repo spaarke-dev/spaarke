@@ -1200,8 +1200,7 @@ public sealed class DecisionRecordWriter
     /// code, so one key is one record whatever the code). The first 16 bytes of the SHA-256 of the key under its own prefix, the scheme every
     /// key in this file uses (<see cref="GateDecisionKey.IdOf"/>); never the raw key. Every keyed entry point gets its id here and nowhere
     /// else, so a change of derivation is a change to this one function. Nothing finds a record by this id (the <c>sprk_steps</c> lookup
-    /// stays first and a refused create re-runs it), so a changed derivation leaves existing rows found as before. Known limit: derivable
-    /// record id, see uac-r2 thread.
+    /// stays first and a refused create re-runs it), so a changed derivation leaves existing rows found as before.
     /// </summary>
     internal static Guid DecisionRecordIdOf(Guid key) => DecisionRecordRow.DecisionRecordIdOf(key);
 
@@ -3163,6 +3162,9 @@ public sealed class DecisionRecordWriter
             throw Invalid("TriggerPolicyHash is required (at most 128 characters).");
         if (r.FlaggedByTable is null || r.FlaggedByTable.Any(t => t.Value < 0 || !Spaarke.Dataverse.Bulk.LandingColumns.MonitoringStampTables.Contains(t.Key)))
             throw Invalid("FlaggedByTable holds a count of 0 or more for each table whose rows a load may create with Don't Monitor, and no other table.");
+
+        if (r.FlaggedByTable.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != r.FlaggedByTable.Count)
+            throw Invalid("FlaggedByTable names a table twice, in letters that differ in case only.");
 
         var total = r.FlaggedByTable.Sum(t => (long)t.Value);
         if (total <= 0) throw Invalid("The batch created no record with Don't Monitor, so there is no decision to record.");

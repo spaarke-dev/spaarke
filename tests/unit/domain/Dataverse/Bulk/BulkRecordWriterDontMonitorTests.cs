@@ -95,7 +95,6 @@ public class BulkRecordWriterDontMonitorTests
     {
         { " CLOSED ", "CLOSED" },
         { new OptionSetValue(100000002), "100000002" },
-        { new EntityReference("sprk_mattertype_ref", Guid.Parse("0C000000-0000-0000-0000-00000000000A")), "0c000000-0000-0000-0000-00000000000a" },
         { true, "true" },
         { 7, "7" },
         { 7.50m, "7.5" },
@@ -431,6 +430,32 @@ public class BulkRecordWriterDontMonitorTests
 
         (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DontMonitorFactUnreadable);
         fake.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARuleThatTestsALookup_RefusesTheRequestBeforeAnySend()
+    {
+        var fake = Dataverse();
+        var type = Guid.Parse("0C000000-0000-0000-0000-00000000000A");
+
+        var write = () => WriteAsync(fake, Request(Matter, Policy(code: type.ToString("D")),
+            Row("C-1", (Kind, new EntityReference("sprk_mattertype_ref", type)))));
+
+        (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DontMonitorFactUnreadable);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ALookupThatNoStampRuleTests_RefusesNothing()
+    {
+        var policy = ImportTriggerPolicy.Parse(
+            """{"schemaVersion":1,"default":"baseline","columns":{"sprk_matter":{"sprk_kind":"code","sprk_type":"code"}},"tables":{"sprk_matter":{"dontMonitorWhen":[{"name":"closed","when":[{"code":"sprk_kind","in":["CLOSED"]}]}]}}}""");
+        var fake = Dataverse();
+
+        var result = await WriteAsync(fake, Request(Matter, policy,
+            Row("C-1", (Kind, "CLOSED"), ("sprk_type", new EntityReference("sprk_mattertype_ref", Guid.Parse("0C000000-0000-0000-0000-00000000000A"))))));
+
+        result.DontMonitorStampedCount.Should().Be(1);
     }
 
     // ── Builders ─────────────────────────────────────────────────────────────────────────────────────────────────

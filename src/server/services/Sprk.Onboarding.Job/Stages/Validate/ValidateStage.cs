@@ -49,6 +49,7 @@ public sealed class ValidateStage(
     AcceptedRows accepted,
     ValidationReportWriter reports,
     IStagingStore staging,
+    IGenericEntityService dataverse,
     IOptions<ValidationOptions> options,
     ILogger<ValidateStage> logger) : IOnboardingStage
 {
@@ -367,18 +368,29 @@ public sealed class ValidateStage(
         var list = await decisions.WriteAsync(context.BatchId, table.Table, DecisionsOf(), ct).ConfigureAwait(false);
         long updates = 0;
         var monitoring = new long[Enum.GetValues<RowMonitoring>().Length];
+        var columns = policy is null
+            ? new Dictionary<string, ColumnMetadata>()
+            : await dataverse.GetColumnMetadataAsync(table.Table, ct).ConfigureAwait(false);
         var content = await accepted.HashAsync(context.BatchId, context.Mapping, list, row =>
         {
             updates += row.RecordId is null ? 0 : 1;
             if (policy is not null)
             {
-                monitoring[(int)PolicyStep.MonitoringOf(policy, table.Table, row)]++;
+                monitoring[(int)PolicyStep.MonitoringOf(policy, table.Table, row, columns)]++;
             }
         }, ct).ConfigureAwait(false);
 
+        // The schema check rejects a row whose date the load cannot write, so this holds only when a column changed since.
+        var undecided = monitoring[(int)RowMonitoring.Undecided];
+        if (undecided > 0)
+        {
+            findings.Blocking.Add(RequiredChecks.TriggerPolicy);
+            AddOf(findings.Sections[RequiredChecks.TriggerPolicy], "undecided", table.Table, undecided);
+        }
+
         if (recordsKnown)
         {
-            AddDecided(findings.Sections[RequiredChecks.Dedupe], table.Table, new JsonObject
+            AddOf(findings.Sections[RequiredChecks.Dedupe], "decided", table.Table, new JsonObject
             {
                 ["dropped"] = dropped,
                 ["skipped"] = ties[(int)RecordTie.Skip],
@@ -407,7 +419,7 @@ public sealed class ValidateStage(
             Accepted = content,
         };
 
-        long? CountOf(RowMonitoring kind) => policy is null ? null : monitoring[(int)kind];
+        long? CountOf(RowMonitoring kind) => policy is null || undecided > 0 ? null : monitoring[(int)kind];
 
         // A rejected row has the line that rejects it and no other.
         IEnumerable<RowDecision> DecisionsOf()
@@ -444,15 +456,15 @@ public sealed class ValidateStage(
         }
     }
 
-    /// <summary>Adds to the section what the decision list of <paramref name="table"/> holds.</summary>
-    private static void AddDecided(JsonObject section, string table, JsonObject counts)
+    /// <summary>Adds to the member <paramref name="name"/> of the section what holds for <paramref name="table"/>.</summary>
+    private static void AddOf(JsonObject section, string name, string table, JsonNode counts)
     {
-        if (section["decided"] is not JsonObject decided)
+        if (section[name] is not JsonObject tables)
         {
-            section["decided"] = decided = [];
+            section[name] = tables = [];
         }
 
-        decided[table] = counts;
+        tables[table] = counts;
     }
 
     /// <summary>The tables of which one rejected row holds the batch back: those an entity of the mapping marks so.</summary>

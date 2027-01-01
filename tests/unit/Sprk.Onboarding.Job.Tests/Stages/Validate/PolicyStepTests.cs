@@ -1,7 +1,11 @@
 using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Rows;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Xunit;
 
@@ -79,7 +83,7 @@ public class PolicyStepTests
 
     [Theory]
     [InlineData(1L, "2026-01-01T00:00:00+00:00", false, "Live")]
-    [InlineData(1L, "2026-01-01T00:00:00+14:00", false, "Live")] // the day the source shows
+    [InlineData(1L, "2026-01-01T00:00:00+14:00", false, "Live")] // this column keeps the day as written
     [InlineData(1L, "2025-12-31T23:59:59-12:00", false, "Baselined")]
     [InlineData(1L, null, false, "Baselined")]
     [InlineData(2L, "2026-01-01T00:00:00+00:00", false, "DontMonitor")]
@@ -90,13 +94,82 @@ public class PolicyStepTests
         var row = new AcceptedRow(new StagedRowPosition(0, 1), "7", exists ? Guid.NewGuid() : null, exists ? "5" : null,
             new Dictionary<string, object?> { ["statuscode"] = status, ["sprk_openeddate"] = opened });
 
-        PolicyStep.MonitoringOf(policy, Matters, row).ToString().Should().Be(expected);
+        PolicyStep.MonitoringOf(policy, Matters, row, Columns("TimeZoneIndependent")).ToString().Should().Be(expected);
     }
 
     [Fact]
     public void ARowUnderDelta_IsLive() =>
         PolicyStep.MonitoringOf(
             Step.Decide("""{"preset":"delta"}""").Policy!, Matters,
-            new AcceptedRow(new StagedRowPosition(0, 1), "7", null, null, new Dictionary<string, object?> { ["statuscode"] = 2L }))
-            .ToString().Should().Be("Live");
+            new AcceptedRow(new StagedRowPosition(0, 1), "7", null, null, new Dictionary<string, object?> { ["statuscode"] = 2L }),
+            Columns("TimeZoneIndependent")).ToString().Should().Be("Live");
+
+    /// <summary>Validation, the bulk writer and the baseline pass see one day: that of the value the load writes.</summary>
+    [Theory]
+    [InlineData("DateOnly", "2026-01-01T00:00:00+14:00", "2026-01-01")]
+    [InlineData("DateOnly", "2025-12-31T23:59:59-12:00", "2025-12-31")]
+    [InlineData("UserLocal", "2026-01-01T00:00:00+14:00", "2025-12-31")]
+    [InlineData("UserLocal", "2026-01-01T09:00:00+09:00", "2026-01-01")]
+    [InlineData("UserLocal", "2025-12-31T23:59:59-12:00", "2026-01-01")]
+    [InlineData("UserLocal", "2025-12-31T23:59:59+00:00", "2025-12-31")]
+    [InlineData("TimeZoneIndependent", "2026-01-01T00:00:00+14:00", "2026-01-01")]
+    [InlineData("TimeZoneIndependent", "2025-12-31T23:59:59-12:00", "2025-12-31")]
+    public void ADate_IsTheSameDayForValidationTheWriterAndTheBaseline(string behaviour, string opened, string day)
+    {
+        var columns = Columns(behaviour);
+        var staged = new Dictionary<string, object?> { ["sprk_openeddate"] = opened };
+        var accepted = new AcceptedRow(new StagedRowPosition(0, 1), "7", null, null, staged);
+        var bound = RowBinder.Bind(staged, columns, new Dictionary<string, ParentLookup>(), new Dictionary<string, ParentTarget>());
+        bound.Refusals.Should().BeEmpty();
+        var stored = new Entity(Matters);
+        stored.Attributes.AddRange(bound.Columns);
+
+        foreach (var (cutoff, holds) in new[] { (DateOnly.Parse(day), true), (DateOnly.Parse(day).AddDays(1), false) })
+        {
+            var stamps = OnOrAfter("dontMonitorWhen", cutoff);
+            var lives = OnOrAfter("liveWhen", cutoff);
+
+            (PolicyStep.MonitoringOf(stamps, Matters, accepted, columns) is RowMonitoring.DontMonitor).Should().Be(holds);
+            DontMonitorStamp.IsDecidedFor(stamps, Matters, bound.Columns!).Should().Be(holds);
+            (PolicyStep.MonitoringOf(lives, Matters, accepted, columns) is RowMonitoring.Live).Should().Be(holds);
+            lives.IsLive(Matters, RowFacts.FromValues(Matters, lives.Columns, lives.Columns.ColumnsOf(Matters)!,
+                stored.GetAttributeValue<object?>, column => new InvalidOperationException(column))).IsLive.Should().Be(holds);
+        }
+    }
+
+    [Theory]
+    [InlineData("DateTime", null, "2026-03-01T00:00:00+00:00")]
+    [InlineData("DateTime", "Another", "2026-03-01T00:00:00+00:00")]
+    [InlineData("String", "DateOnly", "2026-03-01T00:00:00+00:00")]
+    [InlineData("DateTime", "DateOnly", "2026-03-01")]
+    public void ADateOfWhichTheStoredValueIsNotKnown_IsUndecided_AndTheLoadRefusesTheRow(string type, string? behaviour, string opened)
+    {
+        var columns = Columns(behaviour, type);
+        var staged = new Dictionary<string, object?> { ["sprk_openeddate"] = opened };
+
+        foreach (var rules in new[] { "dontMonitorWhen", "liveWhen" })
+        {
+            PolicyStep.MonitoringOf(OnOrAfter(rules, new DateOnly(2026, 1, 1)), Matters, new AcceptedRow(new StagedRowPosition(0, 1), "7", null, null, staged), columns)
+                .Should().Be(RowMonitoring.Undecided);
+        }
+
+        if (type == "DateTime")
+        {
+            RowBinder.Bind(staged, columns, new Dictionary<string, ParentLookup>(), new Dictionary<string, ParentTarget>()).Refusals.Should().ContainSingle();
+        }
+    }
+
+    [Fact]
+    public void ARowWithoutTheDate_IsDecided_WhateverTheColumnIs() =>
+        PolicyStep.MonitoringOf(OnOrAfter("liveWhen", new DateOnly(2026, 1, 1)), Matters,
+            new AcceptedRow(new StagedRowPosition(0, 1), "7", null, null, new Dictionary<string, object?> { ["sprk_openeddate"] = " " }),
+            new Dictionary<string, ColumnMetadata>()).Should().Be(RowMonitoring.Baselined);
+
+    private static ImportTriggerPolicy OnOrAfter(string rules, DateOnly cutoff) => ImportTriggerPolicy.Parse(
+        $$$$"""{"schemaVersion":1,"default":"baseline","columns":{"sprk_matter":{"sprk_openeddate":"date"}},"tables":{"sprk_matter":{"{{{{rules}}}}":[{"name":"r","when":[{"date":"sprk_openeddate","onOrAfter":"{{{{cutoff:yyyy-MM-dd}}}}"}]}]}}}""");
+
+    private static Dictionary<string, ColumnMetadata> Columns(string? behaviour, string type = "DateTime") => new()
+    {
+        ["sprk_openeddate"] = new("sprk_openeddate", type, true, false, null, IsValidForCreate: true, DateTimeBehavior: behaviour),
+    };
 }

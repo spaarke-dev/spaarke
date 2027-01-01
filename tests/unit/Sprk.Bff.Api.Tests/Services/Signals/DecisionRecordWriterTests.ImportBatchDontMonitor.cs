@@ -92,6 +92,8 @@ public sealed partial class DecisionRecordWriterTests
     [InlineData("no counts")]
     [InlineData("negative")]
     [InlineData("another table")]
+    [InlineData("a table twice")]
+    [InlineData("a table twice, once without a row")]
     [InlineData("no batch")]
     [InlineData("no person")]
     [InlineData("no policy")]
@@ -105,6 +107,8 @@ public sealed partial class DecisionRecordWriterTests
             "no counts" => Flagged() with { FlaggedByTable = null! },
             "negative" => Flagged(-1, 4),
             "another table" => Flagged() with { FlaggedByTable = new Dictionary<string, int> { ["sprk_matter"] = 1, ["sprk_memo"] = 1 } },
+            "a table twice" => Flagged() with { FlaggedByTable = new Dictionary<string, int> { ["sprk_matter"] = 1, ["SPRK_Matter"] = 1 } },
+            "a table twice, once without a row" => Flagged() with { FlaggedByTable = new Dictionary<string, int> { ["sprk_matter"] = 1, ["SPRK_Matter"] = 0 } },
             "no batch" => Flagged() with { BatchId = Guid.Empty },
             "no person" => Flagged() with { ConfirmedByUserId = Guid.Empty },
             _ => Flagged() with { TriggerPolicyHash = " " },

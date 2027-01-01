@@ -92,8 +92,8 @@ public sealed record BulkWriteRequest
     /// The batch's approved trigger policy (spaarke-data-onboarding-r1 task 044), or null: then no row is stamped. With it, a row that
     /// the policy stamps (<see cref="ImportTriggerPolicy.DecideDontMonitorStamp"/>) is created with the Don't Monitor flag. Such a row is
     /// only ever created: when its record is already there, nothing of the row is sent. So only the call that creates the rows gives
-    /// the policy; a later pass over the same rows leaves it out. That it is the approved policy is the caller's check; its hash is part
-    /// of every chunk's hash and is stated in <see cref="BulkWriteResult.TriggerPolicyHash"/>.
+    /// the policy; a later pass without it updates the rows once the ledger key holds the pass (task 037). That it is the approved policy is
+    /// the caller's check; its hash is part of every chunk's hash and is stated in <see cref="BulkWriteResult.TriggerPolicyHash"/>.
     /// </summary>
     public ImportTriggerPolicy? TriggerPolicy { get; init; }
 

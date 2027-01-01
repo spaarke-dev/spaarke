@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
@@ -11,9 +10,8 @@ namespace Spaarke.Dataverse.Bulk;
 /// <see cref="BulkRecordWriter"/>'s create alone.
 /// </summary>
 /// <remarks>Component justification (CLAUDE.md section 11): Existing: <see cref="ImportTriggerPolicy"/> decides from facts, and
-/// <see cref="ServerOwnedColumnRule"/> normalises a column name; this calls both. Extension: neither knows the SDK values of a row or a
-/// stored record. In the writer itself these uses of the column would stand beside the one that sets it, and the send guard could not tell
-/// them apart. Cost of doing nothing: no created row is stamped.</remarks>
+/// <see cref="ServerOwnedColumnRule"/> normalises a column name; this calls both. Extension: neither knows a row of the writer or a stored
+/// record, and the writer names the column in one place only. Cost of doing nothing: no created row is stamped.</remarks>
 public static class DontMonitorStamp
 {
     /// <summary>Whether <paramref name="column"/> names the Don't Monitor column, in any letter case and in any form a write key has.</summary>
@@ -43,63 +41,35 @@ public static class DontMonitorStamp
 
     /// <summary>
     /// Whether <paramref name="policy"/> stamps a created row of <paramref name="table"/> with these mapped columns. The facts are the
-    /// row's values of the policy's columns: a choice as its number, a lookup as its id, a date as the day of the value that is written.
+    /// row's values of the policy's columns (<see cref="RowFacts.FromValues"/>): a date is the day of the value that is written.
     /// </summary>
     /// <exception cref="TriggerPolicyException">The row names a policy column in another form (another letter case, a bind form), which
     /// is an unknown fact.</exception>
-    /// <exception cref="BulkWriteRefusedException">A policy column holds a value that the policy cannot be asked about.</exception>
+    /// <exception cref="BulkWriteRefusedException">A policy column holds a value that the policy cannot be asked about, or a rule for the
+    /// stamp tests a column that holds a lookup: its codes are not compared until validation, load and baseline read them alike (task 045).</exception>
     internal static bool IsDecidedFor(ImportTriggerPolicy policy, string table, IReadOnlyDictionary<string, object?> attributes)
     {
-        string? status = null;
-        var codes = new Dictionary<string, string?>(StringComparer.Ordinal);
-        var dates = new Dictionary<string, DateOnly?>(StringComparer.Ordinal);
         var columns = policy.Columns.ColumnsOf(table) ?? new Dictionary<string, TriggerPolicyColumnKind>();
-        foreach (var (column, kind) in columns)
-        {
-            var value = attributes.GetValueOrDefault(column);
-            switch (kind)
-            {
-                case TriggerPolicyColumnKind.Status:
-                    status = TextOf(value, table, column);
-                    break;
-                case TriggerPolicyColumnKind.Code:
-                    codes[column] = TextOf(value, table, column);
-                    break;
-                default:
-                    dates[column] = value switch
-                    {
-                        null => null,
-                        DateTime date => DateOnly.FromDateTime(date),
-                        _ => throw Unreadable(table, column),
-                    };
-                    break;
-            }
-        }
+        var facts = RowFacts.FromValues(table, policy.Columns, columns, attributes.GetValueOrDefault, column => Unreadable(table, column));
 
+        var codes = new Dictionary<string, string?>(facts.Codes, StringComparer.Ordinal);
         foreach (var name in attributes.Keys.Where(name => !columns.ContainsKey(name)))
         {
             if (columns.ContainsKey(ServerOwnedColumnRule.NormalizeColumn(name).Trim()))
             {
-                codes[ShownColumnName.Of(name)] = null;
+                codes[ShownColumnName.Of(name)] = null; // an unknown fact, which the policy refuses
             }
         }
 
-        return policy.DecideDontMonitorStamp(table, RowFacts.Create(table, policy.Columns, status, codes, dates, dontMonitor: false)).Stamp;
-    }
+        if (policy.Tables.TryGetValue(table, out var rules)
+            && rules.DontMonitorWhen.SelectMany(rule => rule.When).FirstOrDefault(predicate =>
+                predicate.Column is { } tested && attributes.GetValueOrDefault(tested) is EntityReference) is { } onLookup)
+        {
+            throw Unreadable(table, onLookup.Column!);
+        }
 
-    /// <summary>The value as the validation of the batch compares it.</summary>
-    private static string? TextOf(object? value, string table, string column) => value switch
-    {
-        null => null,
-        string text => text.Trim() is { Length: > 0 } code ? code : null,
-        OptionSetValue option => option.Value.ToString(CultureInfo.InvariantCulture),
-        EntityReference reference when reference.Id != Guid.Empty => reference.Id.ToString("D"),
-        Guid id => id.ToString("D"),
-        bool flag => flag ? "true" : "false",
-        decimal number => number.ToString("0.############################", CultureInfo.InvariantCulture),
-        int or long or short => ((IFormattable)value).ToString(null, CultureInfo.InvariantCulture),
-        _ => throw Unreadable(table, column),
-    };
+        return policy.DecideDontMonitorStamp(table, facts with { Codes = codes }).Stamp;
+    }
 
     private static BulkWriteRefusedException Unreadable(string table, string column) => new(
         BulkWriteCodes.DontMonitorFactUnreadable,
