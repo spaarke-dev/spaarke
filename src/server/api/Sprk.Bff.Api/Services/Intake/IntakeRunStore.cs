@@ -948,25 +948,61 @@ public class IntakeRunStore
         Guid requestId, Guid runId, int stage, bool makeCurrentRun, string cycleKey, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cycleKey);
+        if (await MoveStageAsync(requestId, runId, stage, makeCurrentRun, leave: null, ct).ConfigureAwait(false) is not { } stageUnchanged)
+        {
+            return false;
+        }
+
+        await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// The last stage write of a run with nothing to return, without its email (<see cref="EmailNothingToReturnAsync"/>). A closed request
+    /// stays closed, and once the run has written Returned (<paramref name="returnedBefore"/>) the stage is only confirmed, never set again
+    /// over what a person or a newer run wrote since.
+    /// </summary>
+    /// <returns>False when the request does not show this run's Returned: no email is owed.</returns>
+    public virtual async Task<bool> ReturnNothingAsync(Guid requestId, Guid runId, bool returnedBefore, CancellationToken ct) =>
+        await MoveStageAsync(
+            requestId, runId, IntakeRequestStages.Returned, makeCurrentRun: false,
+            leave: shown => shown == IntakeRequestStages.Closed || (returnedBefore && shown != IntakeRequestStages.Returned), ct).ConfigureAwait(false) is not null;
+
+    /// <summary>The email of a run with nothing to return, after <see cref="ReturnNothingAsync"/>. A failure is also recorded on the run.</summary>
+    public virtual Task<IntakeStatusEmailOutcome> EmailNothingToReturnAsync(Guid requestId, Guid runId, CancellationToken ct) =>
+        NotifyStageChangedAsync(requestId, runId, IntakeRequestStages.Returned, IntakeStatusCycles.ReturnNothing, stageUnchanged: false, ct);
+
+    /// <summary>How long after its first try a status email may be tried again: as long as its marker certainly still exists.</summary>
+    internal static TimeSpan StatusEmailRetryWindow => IntakeStatusNotifier.MarkerRetention;
+
+    /// <summary>The stage write itself (<see cref="WriteRequestStageAsync"/>), without the email. <paramref name="leave"/>: the stages that are left as they are.</summary>
+    /// <returns>Null when nothing was written and the stage is not this run's; otherwise whether a new current run found the stage already there.</returns>
+    private async Task<bool?> MoveStageAsync(Guid requestId, Guid runId, int stage, bool makeCurrentRun, Func<int, bool>? leave, CancellationToken ct)
+    {
         for (var attempt = 1; ; attempt++)
         {
             var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
-            if (request?.IntakeStage is null)
+            if (request?.IntakeStage is not { } shown)
             {
-                return false;
+                return null;
             }
 
             var isCurrent = request.CurrentRunId == runId;
             if (!isCurrent && !(makeCurrentRun && await CanBecomeCurrentAsync(request.CurrentRunId, ct).ConfigureAwait(false)))
             {
                 _logger.LogInformation("Intake run {RunId}: not the current run of request {RequestId}; its stage is left as it is", runId, requestId);
-                return false;
+                return null;
             }
 
-            if (request.IntakeStage == stage && isCurrent)
+            if (leave?.Invoke(shown) == true)
             {
-                await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: false, ct).ConfigureAwait(false);
-                return true;
+                _logger.LogInformation("Intake run {RunId}: request {RequestId} shows stage {Stage} now; it is left as it is", runId, requestId, shown);
+                return null;
+            }
+
+            if (shown == stage && isCurrent)
+            {
+                return false;
             }
 
             if (request.RowVersion is null)
@@ -990,8 +1026,7 @@ public class IntakeRunStore
                 continue;
             }
 
-            await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: request.IntakeStage == stage, ct).ConfigureAwait(false);
-            return true;
+            return shown == stage;
         }
     }
 
@@ -1040,13 +1075,13 @@ public class IntakeRunStore
     /// True when the request already held <paramref name="stage"/> before the write (a new run's Receive writing In review over the In review
     /// a rejection already told the requester about): the marker is claimed WITHOUT sending, so neither the write nor its redelivery emails.
     /// </param>
-    private async Task NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
+    private async Task<IntakeStatusEmailOutcome> NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
     {
         var change = new IntakeStageChange(requestId, runId, stage, cycleKey);
         if (stageUnchanged)
         {
             await _statusEmails.SuppressAsync(change, ct).ConfigureAwait(false);
-            return;
+            return IntakeStatusEmailOutcome.NotSent;
         }
 
         (IntakeStatusEmailOutcome Outcome, string? FailureCode) result;
@@ -1057,13 +1092,15 @@ public class IntakeRunStore
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake run {RunId}: the status email step faulted ({ExceptionType})", runId, ex.GetType().Name);
-            result = (IntakeStatusEmailOutcome.Failed, IntakeStatusNotifier.Codes.Unavailable);
+            result = (IntakeStatusEmailOutcome.Failed, IntakeStatusNotifier.Codes.Unavailable); // where it faulted is not known: no second try
         }
 
-        if (result.Outcome == IntakeStatusEmailOutcome.Failed && result.FailureCode is { } code)
+        if (result.FailureCode is { } code)
         {
             await RecordStatusEmailFailureAsync(runId, stage, code, ct).ConfigureAwait(false);
         }
+
+        return result.Outcome;
     }
 
     /// <summary>The state key of a failed status email: <c>status-email-failed:{stage}</c>.</summary>
