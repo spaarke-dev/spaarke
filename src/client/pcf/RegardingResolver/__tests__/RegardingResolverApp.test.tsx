@@ -2882,6 +2882,136 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
           expect(second.store.sprk_regardingrecordtype).toEqual([expect.objectContaining({ id: 'rt-guid' })]);
         });
 
+        /** Picks on a blank new form and holds the pick's reads until `release`. */
+        const pickAndHold = async (page: unknown) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const w = window as any;
+          w.Xrm = { WebApi: xrmWebApiStub(), Page: page };
+          let release!: () => void;
+          const gate = new Promise<void>(resolve => {
+            release = resolve;
+          });
+          mockApplyResolverFields.mockImplementationOnce(() =>
+            gate.then(() => ({ recordNumber: 'MAT-A', recordNumberSourceField: 'sprk_matternumber' }))
+          );
+          mockRefileThroughBff.mockClear();
+          const view = openControl();
+          fireEvent.click(screen.getByTestId('polymorphic-picker-trigger'));
+          await waitFor(() => expect(mockApplyResolverFields).toHaveBeenCalled());
+          const finish = () =>
+            act(async () => {
+              release();
+              await new Promise(resolve => setTimeout(resolve, 50));
+            });
+          return { w, view, finish };
+        };
+        const withSave = (form: ReturnType<typeof makeForm>) => {
+          const saveCall = jest.fn().mockResolvedValue(undefined);
+          Object.assign(form.entity, { save: saveCall });
+          return saveCall;
+        };
+
+        test.each([
+          ['a saved record', SAVED_ID],
+          ['another new record', ''],
+        ])('%s opened before a pick finishes gets nothing of it, and is not saved', async (_what, hostId) => {
+          const { w, view, finish } = await pickAndHold(makeForm('', {}).page);
+          const other = makeForm(hostId, { sprk_regardingmatter: matter(PARENT_B), sprk_regardingrecordid: PARENT_B });
+          const saveCall = withSave(other);
+          view.unmount();
+          w.Xrm.Page = other.page;
+
+          await finish();
+
+          expect(other.writes).toEqual([]);
+          expect(saveCall).not.toHaveBeenCalled();
+          expect(w.__sprk_regarding_pending__).toBeUndefined();
+        });
+
+        test('a record saved while a pick is still loading is not written, and the user is told', async () => {
+          const form = makeForm('', {});
+          const saveCall = withSave(form);
+          const { finish } = await pickAndHold(form.page);
+          form.entity.id = SAVED_ID;
+
+          await finish();
+
+          expect(form.writes).toEqual([]);
+          expect(saveCall).not.toHaveBeenCalled();
+          expect(screen.getByText(/Select the related record again/)).toBeInTheDocument();
+        });
+
+        test('a pick after the first save, on the same open control, is filed through the BFF', async () => {
+          const form = makeForm('', {});
+          withSave(form);
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (window as any).Xrm = { WebApi: xrmWebApiStub(), Page: form.page };
+          mockRefileThroughBff.mockClear();
+          openControl();
+          form.entity.id = SAVED_ID;
+
+          fireEvent.click(screen.getByTestId('polymorphic-picker-trigger'));
+          await settle();
+
+          expect(mockRefileThroughBff).toHaveBeenCalledTimes(1);
+          expect(form.writes).toEqual([]);
+        });
+
+        test('a second pick clears the first parent and puts the new ancestor stamp on the form', async () => {
+          // The host's real column list, so the clears are worked out as in Dataverse.
+          const originalFetch = globalThis.fetch;
+          const columns = ['Matter', 'Project', 'WorkAssignment'];
+          globalThis.fetch = jest.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                value: columns.map(x => ({
+                  ReferencingAttribute: `sprk_regarding${x.toLowerCase()}`,
+                  ReferencingEntityNavigationPropertyName: `sprk_Regarding${x}`,
+                  ReferencedEntity: `sprk_${x.toLowerCase()}`,
+                })),
+              }),
+          }) as unknown as typeof fetch;
+          const { _resetNavPropCacheForTests } = jest.requireActual(
+            '../RegardingResolver/handlers/ResolverWriteHandler'
+          );
+          _resetNavPropCacheForTests();
+          mockBuildRegardingSelectionPayload.mockResolvedValueOnce({
+            success: true,
+            payload: { 'sprk_RegardingProject@odata.bind': null },
+            ancestor: {
+              status: 'derived',
+              stamps: [
+                {
+                  entityType: 'sprk_workassignment',
+                  entitySet: 'sprk_workassignments',
+                  lookupAttribute: 'sprk_regardingworkassignment',
+                  recordId: PARENT_B,
+                },
+              ],
+            },
+            resolverResult: { recordNumber: 'MAT-A', recordNumberSourceField: null },
+            unstampable: [],
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          } as any);
+          try {
+            const form = makeForm('', {
+              sprk_regardingproject: [{ id: PARENT_B, name: 'first pick', entityType: 'sprk_project' }],
+              sprk_regardingworkassignment: null,
+            });
+            await pickOn(form.page);
+
+            expect(form.store.sprk_regardingproject).toBeNull();
+            expect(form.store.sprk_regardingmatter).toEqual([expect.objectContaining({ id: PICKED })]);
+            expect(form.store.sprk_regardingworkassignment).toEqual([expect.objectContaining({ id: PARENT_B })]);
+            expect(form.store.sprk_regardingrecordnumber).toBe('MAT-A');
+          } finally {
+            globalThis.fetch = originalFetch;
+            _resetNavPropCacheForTests();
+          }
+        });
+
         test('a form without the lookup column keeps its pick', async () => {
           const form = makeForm('', {});
           delete form.store.sprk_regardingmatter;

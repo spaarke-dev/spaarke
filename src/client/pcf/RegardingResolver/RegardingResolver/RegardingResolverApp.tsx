@@ -988,6 +988,15 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
   // for a future non-modal picker.
   const pickerSelectGenerationRef = React.useRef<number>(0);
 
+  // v1.6.16 (#5193) — false once the form has closed this control: a pick still waiting for its reads stops there.
+  const mountedRef = React.useRef<boolean>(true);
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   // ---------------- Write context ----------------
   const writeCtx = React.useMemo<IResolverWriteContext>(
     () => ({
@@ -1495,6 +1504,11 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         recordName,
       };
 
+      // #5193 — the record the pick is for. `Xrm.Page` is the form on screen, so after an await it can be another one.
+      // Read now, not from `writeCtx`: that still says "new" after a first save without a redraw.
+      const pickedFor = getHostRecordId();
+      const isSameRecord = (): boolean => mountedRef.current && getHostRecordId() === pickedFor;
+
       setError(null);
       setWarning(null);
       setIsWriting(true);
@@ -1502,7 +1516,15 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // Delegate to the shared write path — nav-prop discovery + 15-field
         // clear-and-set + applyResolverFields for the SET group. This is the
         // ONLY write logic (FR-A4-01 / ADR-024).
-        const result = await applyRegardingSelection(writeCtx, selection);
+        const result = await applyRegardingSelection({ ...writeCtx, hostRecordId: pickedFor }, selection);
+        if (!isSameRecord()) {
+          // A saved record is already filed by now; a new one has nothing written. Either way the form on screen is
+          // not the one the pick was for, unless the new record was just saved on it: then say so.
+          if (mountedRef.current && !pickedFor) {
+            setError('The record was saved before the related record was set. Select the related record again.');
+          }
+          return;
+        }
         if (!result.success) {
           setError(result.error ?? 'Failed to apply regarding fields.');
           return;
@@ -1524,7 +1546,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // onto the form. Backward compat: presave < v1.2.0 ignores the extra
         // key (its TEXT_FIELDS array explicitly enumerates the 3 legacy
         // fields; unrecognized keys are simply not consumed).
-        if (!writeCtx.hostRecordId) {
+        if (!pickedFor) {
           const pending = {
             hostEntity: writeCtx.hostEntity,
             entityType: selection.entityType,
@@ -1568,7 +1590,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           // invocation has superseded this one while the await was in
           // flight. Skip the notify call and return without further side
           // effects (see 2026-06-25 code review, R4-112).
-          if (pickerSelectGenerationRef.current !== myGeneration) {
+          if (pickerSelectGenerationRef.current !== myGeneration || !isSameRecord()) {
             return;
           }
           if (recordType) {
@@ -1582,7 +1604,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           }
         } catch (rtErr) {
           // S1 — same stale-generation guard applied to the failure branch.
-          if (pickerSelectGenerationRef.current !== myGeneration) {
+          if (pickerSelectGenerationRef.current !== myGeneration || !isSameRecord()) {
             return;
           }
           // N1 — console.error (not console.warn) for symmetry with the
@@ -1598,13 +1620,14 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // is deliberately skipped inside autoRefreshForm (presave bridge owns
         // that path). Manual refresh button from SRFR-034 remains as escape
         // hatch. Errors are swallowed inside autoRefreshForm (warn only).
+        if (!isSameRecord()) return;
         const formType = getFormType();
         void autoRefreshForm(formType);
       } catch (err) {
         console.error('[RegardingResolver] handlePickerSelect error:', err);
         setError(err instanceof Error ? err.message : 'Selection failed.');
       } finally {
-        setIsWriting(false);
+        if (mountedRef.current) setIsWriting(false);
       }
     },
     [readOnly, hostEntity, writeCtx, onRecordTypeChanged]
