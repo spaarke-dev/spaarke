@@ -1419,6 +1419,8 @@ public class ExternalDocumentNarrowingGuardTests
             "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read, and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
         ["Sprk.Bff.Api.Services.Communication.CommunicationAccountService::IncrementSendCountAsync"] =
             "Writes sprk_communicationaccount only: the daily send count sprk_sendstoday (one literal key built in the method), under the row version read (#4834); no document column.",
+        ["Sprk.Bff.Api.Services.Monitoring.DontMonitorService::AttemptAsync"] =
+            "spaarke-data-onboarding-r1 task 046: writes sprk_dontmonitor only (RecordColumnSets.MonitoringFlagColumn, one constant key built in the method), under the row version read, on a table that has the flag (SignalGuardTerms.FlagTables).",
         // admin-monitoring-list-r1 task 012: the table is a constant, and the columns come from SystemAlertState only.
         ["Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService::WriteRowAsync"] =
             "Writes sprk_systemalert only (EntityLogicalName, a constant): the alert columns SystemAlertState gives, conditional on the row version; never a document.",

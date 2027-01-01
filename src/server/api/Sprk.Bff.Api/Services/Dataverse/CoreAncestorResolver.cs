@@ -255,7 +255,8 @@ public sealed class CoreAncestorResolver
         CancellationToken ct = default,
         CoreAncestorIntent intent = CoreAncestorIntent.Write) =>
         // Ontology task 042 (uac-r2 re-check F1): the result records the target it was derived for, so a caller that hands it back to
-        // StampAsync can only have it reused for the SAME target. Set here, in the one public derivation, and nowhere else.
+        // StampAsync can only have it reused for the SAME target. Set here, in the one public derivation, and once more by
+        // DecisionRecordWriter, which files a budget revision with the answer of its budget.
         (await DeriveStampsAsync(targetEntityLogicalName, targetRecordId, ct, intent).ConfigureAwait(false))
             with
         { For = (targetEntityLogicalName, targetRecordId) };
@@ -1734,7 +1735,8 @@ public sealed record CoreAncestorResult(
     /// </summary>
     public bool IsPermanent { get; init; }
 
-    /// <summary>The target this result was derived for, set only by <see cref="CoreAncestorResolver.ResolveStampsAsync"/>. A result with
+    /// <summary>The target this result was derived for, set by <see cref="CoreAncestorResolver.ResolveStampsAsync"/>; <c>DecisionRecordWriter</c> sets it to
+    /// a budget revision whose budget it was derived for. A result with
     /// no target (built with the public constructor) is never reused by <c>StampAsync(..., alreadyDerived)</c> (ontology task 042).</summary>
     internal (string Entity, Guid Id)? For { get; init; }
 

@@ -2163,6 +2163,28 @@ by itself.
 | `MonitoringAdmin__TeamId` | The team's id, as the script prints it: an owner team in the customer's business-unit subtree (`ExternalAccess__CustomerBusinessUnitId`). Unset, or the id of the batch approver team: everyone is refused. A value that is not an id stops the BFF at start. |
 | `MonitoringAdmin__TeamName`, `MonitoringAdmin__BusinessUnitId` | Optional, beside the id only: the team must then also have this name and be in this unit. Set the name: it catches the id of another team. Without the id they stop the BFF at start. |
 
+**What the membership allows (task 046).** The owner of the environment sets who is a member. A member may set and clear Don't Monitor with
+`POST /api/monitoring/records/{table}/{id}/dont-monitor`, on records that they may write themselves; the team gives no right on a record. Every
+call gives a reason of 10 to 500 characters and writes one Decision Record about the record, with the person and the reason. Everyone who may
+read that Decision Record can read the reason, and for an invoice everyone who may open its review, so it must not state what those people
+may not know. For a budget or a budget revision, they are the same people as for a Decision Record about its matter or project.
+
+A clear first runs the monitoring rules for the record. It can take 90 seconds, and it is refused while a nightly evaluation runs. When
+Signals may rise anyway, the answer says how many, and the caller confirms these numbers.
+
+**Release order for a BFF that has this route.** In every environment, in this order:
+
+1. The columns: `sprk_regardingbudget` and `sprk_regardingbudgetrevision` on `sprk_decisionrecord`, and the `sprk_recordtype_ref` row of
+   `sprk_budgetrevision` (`scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups`, on DEV; a SpaarkeMaster
+   release and the provisioning seed elsewhere). The BFF writes and reads both columns: with a build that names them and an environment that
+   lacks them, writes and scans of Decision Records fail.
+2. The role line: Append To on `sprk_budgetrevision` in the role of the identity that writes Decision Records.
+3. The BFF build.
+4. The Monitoring administrators team, as above.
+5. The setting `MonitoringAdmin__TeamId`. Until it is set, the route refuses everyone.
+
+The way back is the reverse: the BFF build first, the columns last.
+
 **Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
 Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use
 data onboarding may take the BFF build without it: only the onboarding routes below need the columns. `sprk_importbatch` must hold three lookups: `sprk_fallbackteam` to

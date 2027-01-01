@@ -411,6 +411,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_communicationthread.sprk_regardingworkassignment -> sprk_workassignment | Stamp | secure",
         "Filing | sprk_decisionrecord.sprk_matter -> sprk_matter | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_project -> sprk_project | LineageHop | secure",
+        "Filing | sprk_decisionrecord.sprk_regardingbudget -> sprk_budget | LineageHop | secure",
+        "Filing | sprk_decisionrecord.sprk_regardingbudgetrevision -> sprk_budgetrevision | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingevent -> sprk_event | LineageHop | secure",

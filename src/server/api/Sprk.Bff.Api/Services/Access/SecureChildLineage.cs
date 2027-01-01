@@ -275,6 +275,9 @@ internal static class SecureChildLineage
                 // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1). Appended last, so no existing primary order changes;
                 // a secure family makes the record secure like any other parent. Not on the Signal row (uac-r2, 2026-12-09).
                 .Concat(IpRegarding)
+                // spaarke-data-onboarding-r1 task 046: a Don't Monitor decision about a budget or a budget revision. Last, so no existing
+                // primary order changes. Not on the Signal row.
+                .Concat(Regarding("sprk_budget", "sprk_budgetrevision"))
                 .ToArray()),
         // A document's record links come from the ONE declaration of that vocabulary (DocumentLinkFields — a second copy
         // drifts silently; DocumentLinkVocabularyGuardTests), minus the links that are relationships rather than filing
