@@ -16,7 +16,7 @@
     IpRightStatus and IpRightLastChangedBy grant it their columns as they secure them. -Apply refuses, and -Verify fails, unless it exists
     under its id, has the Ontology writer's application user as its one member, and holds nothing else; and while the Ontology writer holds
     the BFF's writer profile. Its member comes first; this script changes no membership. The other targets grant the Ontology writer
-    nothing; -Verify of IpRightBaseDates and of IpRightTypeAndParent needs its application id (below).
+    nothing; -Verify of IpRightBaseDates, of IpRightTypeAndParent and of IpRightFamily needs its application id (below).
 
     THE COLUMNS: scripts/common/IpRenewalExpectedSecuredColumns.psd1, one block per target, pinned both ways to the BFF's
     writer-only columns by tests/Spaarke.ArchTests/IpFieldSecurityTargetsGuardTests.cs.
@@ -37,14 +37,27 @@
                             create, checks a later change as the person, reads and writes both as the application, and refuses them on every
                             generic update and field mapping. -Apply and -Verify need -OntologyWriterApplicationId. Set in the same step as
                             IpRightBaseDates; on DEV it may follow later.
+      IpRightFamily         the family of sprk_ipright and its stamp of that family. Needs -BffWritesFamilyAsApp: the build that takes the
+                            family on a create, checks a later change as the person, reads and writes both as the application, and refuses
+                            both on every generic update and field mapping (build with e81be54b7c). -Apply and -Verify need
+                            -OntologyWriterApplicationId.
       IpRightLastChangedBy  sprk_ipright.sprk_keychangebyid. Needs -BffWritesKeyChangePersonAsApp (build with ff27cade44) and
                             -OntologyWriterApplicationId.
 
-    IpRightTypeAndParent, BEFORE THE FIRST WRITE: -Apply proves for each column that every BFF application user reads it once it is secured, and
+    IpRightTypeAndParent and IpRightFamily, BEFORE THE FIRST WRITE: -Apply proves for each column that every BFF application user reads it once it is secured, and
     writes nothing without that proof. A System Administrator reads it throughout. Any other one reads it through the writer profile, whose row
     can only be made on a secured column: that needs the BFF stopped for the run (-BffStoppedDuringApply), and the platform's answer that it reads
     the column is asked before the next column is secured. It is asked of an already secured column too: a column that the run did not secure is
     never reverted by it; the run reports FAIL and stops there.
+
+    IpRightFamily asks the same of every other account with Read on sprk_ipright that is not known to be a person: a System Administrator, or
+    one that the reader profile reaches, itself or through a team, whose row on the column gives Read. Left out, each in this question only: the
+    Ontology writer, by its id, whose own connection reads no right and writes none of the columns, and the platform's own Support User account.
+    An answer that cannot be read refuses, too. These applications are not stopped: the dry run says how many read a column empty until its grants are made.
+
+    IpRightFamily, COUNTED BEFORE THE FIRST WRITE AND BY -VERIFY, read only: the rights without a family, and the rights whose stamp is missing
+    or names another family. Two numbers and the number of rights. -Apply writes nothing, and -Verify fails, while one of them is above 0 or could
+    not be read; the account that runs the script must hold the System Administrator role. The dry run shows them. The script corrects none.
 
     IpRightTypeAndParent, COUNTED BY THE DRY RUN AND -VERIFY, read only: the rights that hold another filing date than the PCT
     application or European patent above them. A number and nothing else; a count that could not be read says so, and is a FAIL of -Verify.
@@ -59,9 +72,9 @@
         create or update; each writer profile is held by its named application users and nobody else; the platform answers that the writer
         application users can read each column; every column that a change compares with the caller's own read (ComparedOnTheCallersRead
         in the list) is not secured; and the roles Spaarke IP User and Spaarke IP Administrator exist.
-        IpRightStatus, IpRightBaseDates and IpRightTypeAndParent ask two more, about every enabled user in the environment. An answer that cannot
+        IpRightStatus, IpRightBaseDates, IpRightTypeAndParent and IpRightFamily ask two more, about every enabled user in the environment. An answer that cannot
         be read is a FAIL. The Ontology writer is left out by its application user's id and not by its business unit: of both questions for
-        IpRightBaseDates and IpRightTypeAndParent, whose columns its code neither reads nor writes; of the second one only for IpRightStatus,
+        IpRightBaseDates, IpRightTypeAndParent and IpRightFamily, whose columns it neither reads nor writes; of the second one only for IpRightStatus,
         whose columns it writes and its own profile lets it read:
           1. everyone who has Read on sprk_ipright by any role, own or through a team, can read every column of the target. The platform's own
              Support User account (access mode 3, no application id, no Entra object id) is not asked this; it is asked the second question;
@@ -70,7 +83,7 @@
              cannot be read, is a FAIL. The other group teams with such a role are counted in one INFO line: their members who never signed in to
              the environment were not asked. Where the roles of one of these teams cannot be read, that line says so; it is no FAIL.
         These two questions do not depend on a holder of an IP role: exit code 3 means that both were answered and passed.
-        WHEN, the same for these three targets, in any environment outside dev:
+        WHEN, the same for these four targets, in any environment outside dev:
           - before the first IP role is given, -Verify of each ends with 0, or with 3 where "no holder" is the only thing not checked. Any
             other NOT CHECKED or NOT FULLY CHECKED (an Entra group team) stops, also beside "no holder"; so does every FAIL;
           - the first IP roles are given to all first holders together, -Verify of every target runs directly afterwards, and only when each
@@ -137,7 +150,7 @@
     e.g. https://spaarkedev1.crm.dynamics.com
 
 .PARAMETER Target
-    IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightBaseDates, IpRightTypeAndParent or IpRightLastChangedBy.
+    IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightBaseDates, IpRightTypeAndParent, IpRightFamily or IpRightLastChangedBy.
 
 .PARAMETER BffApplicationIds
     Application (client) ids of the BFF's Dataverse application users. Per-customer input, never hard-coded.
@@ -145,7 +158,7 @@
 .PARAMETER OntologyWriterApplicationId
     Application (client) id of the Ontology writer's Dataverse application user. It writes the right's status and the person who
     changed it when a close needs a Decision Record, so IpRightStatus and IpRightLastChangedBy require it with -Apply and -Verify. IpRightBaseDates
-    requires it with -Verify only, and IpRightTypeAndParent with -Apply and -Verify: the one identity that their questions about every reader leave
+    requires it with -Verify only, and IpRightTypeAndParent and IpRightFamily with -Apply and -Verify: the one identity that their questions about every reader leave
     out. IpRightStatus leaves it out of the question about the reserved business units only. The other targets do not take it. It is another
     identity than the BFF's, and the one member of its own profile.
 
@@ -166,6 +179,9 @@
 
 .PARAMETER BffWritesTypeAndParentAsApp
     IpRightTypeAndParent: confirms that the build it needs is deployed. Required with -Apply.
+
+.PARAMETER BffWritesFamilyAsApp
+    IpRightFamily: confirms that the build it needs is deployed. Required with -Apply.
 
 .PARAMETER BffWritesKeyChangePersonAsApp
     IpRightLastChangedBy: confirms that the build it needs is deployed. Required with -Apply.
@@ -204,7 +220,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$EnvironmentUrl,
-    [Parameter(Mandatory)][ValidateSet('IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy')][string]$Target,
+    [Parameter(Mandatory)][ValidateSet('IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightFamily', 'IpRightLastChangedBy')][string]$Target,
     [Parameter(Mandatory)][string[]]$BffApplicationIds,
     [string]$OntologyWriterApplicationId,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
@@ -213,6 +229,7 @@ param(
     [switch]$BffStageChangeWritesAsApp,
     [switch]$BffWritesBaseDatesAsApp,
     [switch]$BffWritesTypeAndParentAsApp,
+    [switch]$BffWritesFamilyAsApp,
     [switch]$BffWritesKeyChangePersonAsApp,
     [switch]$BffStoppedDuringApply,
     [switch]$Apply,
@@ -234,6 +251,7 @@ if ($BffRefusesGenericInstructionWrites) { $arguments.BffRefusesGenericInstructi
 if ($BffStageChangeWritesAsApp) { $arguments.BffStageChangeWritesAsApp = $true }
 if ($BffWritesBaseDatesAsApp) { $arguments.BffWritesBaseDatesAsApp = $true }
 if ($BffWritesTypeAndParentAsApp) { $arguments.BffWritesTypeAndParentAsApp = $true }
+if ($BffWritesFamilyAsApp) { $arguments.BffWritesFamilyAsApp = $true }
 if ($BffWritesKeyChangePersonAsApp) { $arguments.BffWritesKeyChangePersonAsApp = $true }
 if ($BffStoppedDuringApply) { $arguments.BffStoppedDuringApply = $true }
 if ($Apply) { $arguments.Apply = $true }

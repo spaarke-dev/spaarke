@@ -279,6 +279,10 @@ internal sealed class IpFactSource : IIpFactSource
             return IpFactReadResult.NotFound;
         var subject = IpFactRows.RightOf(subjectRow);
 
+        // A person's read needs the right's family: without one the question has no answer, as in MayReadAsync.
+        if (reader is not null && subject.FamilyId is null)
+            throw new IpFactAccessUnansweredException(FamilyEntitySet, Guid.Empty);
+
         // A user sees a related right (an ancestor, a child or designation, the other end of a link), in this family or another, only when
         // the person may read THAT right: reading the subject and its family says nothing about a sibling whose inherited share was removed.
         // One answer per right (the verdicts), the subject's own already established by the caller path. A background run shows everything.

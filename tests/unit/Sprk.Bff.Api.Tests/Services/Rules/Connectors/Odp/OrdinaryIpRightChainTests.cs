@@ -34,7 +34,7 @@ public sealed class OrdinaryIpRightChainTests
     public static TheoryData<string, string> EachRecordOfTheChain_NotOrdinary()
     {
         var data = new TheoryData<string, string>();
-        foreach (var record in new[] { "right", "its family", "its family stamp", "parent right", "family of the parent right", "topmost family" })
+        foreach (var record in new[] { "right", "its family", "its family stamp", "parent right", "family of the parent right", "topmost family", "topmost family stamp" })
         {
             foreach (var what in new[] { "flag yes", "flag empty", "Restricted", "unknown level", "no owner", "owner without an id", "secure team" })
                 data.Add(record, what);
@@ -70,6 +70,30 @@ public sealed class OrdinaryIpRightChainTests
     }
 
     [Theory]
+    [InlineData("right")]
+    [InlineData("parent right")]
+    [InlineData("topmost right")]
+    public async Task A_right_of_the_chain_without_a_family_cannot_be_told(string record)
+    {
+        var rows = Chain();
+        (await IsOrdinaryAsync(rows["right"])).Should().BeTrue("each right names its family before the change");
+
+        rows[record].Attributes.Remove("sprk_familyid");
+
+        (await IsOrdinaryAsync(rows["right"])).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task An_empty_family_stamp_alone_changes_nothing()
+    {
+        var rows = Chain();
+        foreach (var record in new[] { "right", "parent right", "topmost right" })
+            rows[record].Attributes.Remove("sprk_regardingipfamily");
+
+        (await IsOrdinaryAsync(rows["right"])).Should().BeTrue();
+    }
+
+    [Theory]
     [InlineData(AccessPermissionLevels.Standard)]
     [InlineData(AccessPermissionLevels.Limited)]
     public async Task Standard_and_Limited_and_an_owner_that_is_a_user_are_ordinary(int level)
@@ -101,10 +125,10 @@ public sealed class OrdinaryIpRightChainTests
     [InlineData(21, false)]
     public async Task Twenty_parent_rights_are_followed_and_one_more_cannot_be_told(int parents, bool isOrdinary)
     {
-        var right = Row(RightTable, 0);
+        var right = Filed(Row(RightTable, 0));
         for (var (i, below) = (1, right); i <= parents; i++)
         {
-            var parent = Above(RightTable, i);
+            var parent = Filed(Above(RightTable, i));
             below["sprk_parentrightid"] = parent.ToEntityReference();
             below = parent;
         }
@@ -117,9 +141,9 @@ public sealed class OrdinaryIpRightChainTests
     [InlineData(1)] // its parent
     public async Task A_loop_cannot_be_told(int backTo)
     {
-        var right = Row(RightTable, 0);
+        var right = Filed(Row(RightTable, 0));
         _above.Add(right);
-        var (first, second) = (Above(RightTable, 1), Above(RightTable, 2));
+        var (first, second) = (Filed(Above(RightTable, 1)), Filed(Above(RightTable, 2)));
         right["sprk_parentrightid"] = first.ToEntityReference();
         first["sprk_parentrightid"] = second.ToEntityReference();
         second["sprk_parentrightid"] = new EntityReference(RightTable, Id(backTo));
@@ -184,13 +208,15 @@ public sealed class OrdinaryIpRightChainTests
     [MemberData(nameof(RowsAndParents))]
     public async Task For_the_same_rows_it_says_what_the_write_check_of_a_restricted_record_says(int? own, string? column, int? parentLevel)
     {
-        var right = Row(RightTable, 0);
+        var right = Filed(Row(RightTable, 0)); // the write check does not ask whether a right names a family, so each right here does
         SetLevel(right, own);
         if (column is not null)
         {
             var table = column == "sprk_parentrightid" ? RightTable : FamilyTable;
             var parent = Row(table, 1);
             SetLevel(parent, parentLevel);
+            if (table == RightTable)
+                Filed(parent);
             right[column] = parent.ToEntityReference();
             if (parentLevel != -1)
                 _above.Add(parent);
@@ -217,7 +243,7 @@ public sealed class OrdinaryIpRightChainTests
 
     // ── The world ──────────────────────────────────────────────────────────────────────────
 
-    /// <summary>A right with a family and another family stamp, below a parent right with a family, below a right with the topmost family. All ordinary.</summary>
+    /// <summary>A right with a family and another family stamp, below a parent right with a family, below a right with the topmost family and another stamp. All ordinary.</summary>
     private Dictionary<string, Entity> Chain()
     {
         var rows = new Dictionary<string, Entity>
@@ -229,13 +255,15 @@ public sealed class OrdinaryIpRightChainTests
             ["family of the parent right"] = Above(FamilyTable, 13),
             ["topmost right"] = Above(RightTable, 2),
             ["topmost family"] = Above(FamilyTable, 14),
+            ["topmost family stamp"] = Above(FamilyTable, 15),
         };
         rows["right"]["sprk_familyid"] = rows["its family"].ToEntityReference();
         rows["right"]["sprk_regardingipfamily"] = rows["its family stamp"].ToEntityReference();
         rows["right"]["sprk_parentrightid"] = rows["parent right"].ToEntityReference();
         rows["parent right"]["sprk_familyid"] = rows["family of the parent right"].ToEntityReference();
         rows["parent right"]["sprk_parentrightid"] = rows["topmost right"].ToEntityReference();
-        rows["topmost right"]["sprk_regardingipfamily"] = rows["topmost family"].ToEntityReference();
+        rows["topmost right"]["sprk_familyid"] = rows["topmost family"].ToEntityReference();
+        rows["topmost right"]["sprk_regardingipfamily"] = rows["topmost family stamp"].ToEntityReference();
         return rows;
     }
 
@@ -278,6 +306,13 @@ public sealed class OrdinaryIpRightChainTests
         ["sprk_issecure"] = false,
         ["owningteam"] = new EntityReference("team", OtherTeam),
     };
+
+    /// <summary>Files the right under an ordinary family of its own.</summary>
+    private Entity Filed(Entity right)
+    {
+        right["sprk_familyid"] = Above(FamilyTable, 500 + _above.Count).ToEntityReference();
+        return right;
+    }
 
     private static void SetLevel(Entity row, int? level)
     {

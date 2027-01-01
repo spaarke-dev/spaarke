@@ -85,7 +85,8 @@
 .PARAMETER Entities
     Restrict which child entities to scan/write (default: all seven). Reads of OTHER child entities as
     chain TARGETS still happen regardless of this filter — this only scopes which entities receive writes,
-    for a staged rollout (e.g. one entity at a time during a UAT window).
+    for a staged rollout (e.g. one entity at a time during a UAT window). sprk_ipright is always skipped, also when it is named here:
+    a right is stamped from its own family by the server. It is still read as the target of the rows on it.
 
 .PARAMETER PageSize
     Requested Dataverse page size (Prefer: odata.maxpagesize) for candidate queries. Default 2000. Paging
@@ -172,6 +173,8 @@ $AncestorLookupToEntity = [ordered]@{
     'sprk_regardingservicerequest' = 'sprk_servicerequest'
     'sprk_regardingipfamily'       = 'sprk_ipfamily'
 }
+# Child entities this script reads as chain targets and never scans or writes, each with the reason.
+$ServerStampedEntities = @{ 'sprk_ipright' = 'stamped from its own family by the server' }
 
 # Escalation thresholds — mirrors this task's own <escalation><trigger> verbatim.
 $EscalationMaxCandidates = 50000
@@ -480,6 +483,13 @@ try {
         $candidateCountByEntity[$childEntity] = 0
         $unresolvableCountByEntity[$childEntity] = 0
 
+        if ($ServerStampedEntities.ContainsKey($childEntity)) {
+            $reason = $ServerStampedEntities[$childEntity]
+            $report.Add([pscustomobject]@{ Entity = $childEntity; Id = $null; Outcome = 'Skipped'; Detail = $reason })
+            Write-Host "  $childEntity — SKIPPED: $reason." -ForegroundColor DarkYellow
+            Write-BackfillLog "SKIP-ENTITY $childEntity reason=$reason"
+            continue
+        }
         if ($schema.AncestorColumns.Count -eq 0) {
             Write-Host "  $childEntity — SKIPPED: 0 ancestor-stamp columns in live schema (structural gap; not a defect in this run)." -ForegroundColor DarkYellow
             Write-BackfillLog "SKIP-ENTITY $childEntity reason=no-ancestor-columns-in-schema"
@@ -606,6 +616,7 @@ try {
         }
     }
     $summaryRows | Format-Table -AutoSize | Out-String | Write-Host
+    foreach ($skipped in @($report | Where-Object Outcome -eq 'Skipped')) { Write-Host "  Not scanned: $($skipped.Entity), $($skipped.Detail)." -ForegroundColor DarkYellow }
 
     $grandToWrite = @($report | Where-Object Outcome -eq 'ToWrite').Count
     $grandConflict = @($report | Where-Object Outcome -eq 'Conflict').Count
