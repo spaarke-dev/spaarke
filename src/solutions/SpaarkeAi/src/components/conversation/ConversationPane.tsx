@@ -25,7 +25,7 @@ import {
   MessageBarActions,
 } from "@fluentui/react-components";
 import { ChatRegular, ChatAddRegular, DismissRegular, ArrowClockwiseRegular } from "@fluentui/react-icons";
-import { PaneHeader, SprkChat, createConsumerDispatcher, RichFilePreviewDialog, createXrmNavigationService, createXrmDataService, searchUsersAndContacts, launchSurface, resolveSurfaceLaunch, launchSummarizeFilesWizard, SendEmailDialog, createXrmEmailComposeHandlers, plainTextToHtml } from "@spaarke/ui-components";
+import { PaneHeader, SprkChat, createConsumerDispatcher, dispatchTextFailure, RichFilePreviewDialog, createXrmNavigationService, createXrmDataService, searchUsersAndContacts, launchSurface, resolveSurfaceLaunch, launchSummarizeFilesWizard, SendEmailDialog, createXrmEmailComposeHandlers, plainTextToHtml } from "@spaarke/ui-components";
 import { getXrm, openInDesktopApp, OPEN_IN_DESKTOP_FAILED_MESSAGE } from "@spaarke/ui-components";
 import { WelcomeStartCards } from "./WelcomeStartCards";
 import { QuickStartModal } from "./QuickStartModal";
@@ -116,6 +116,7 @@ import { buildAgendaFollowOnSlots } from "./agendaFollowOnCards";
 import { resolveCurrentComposeLedgerRef, buildComposeApplyEvent } from "./composeApplyLeg";
 // FR-17 undo/replace (task 034) — the durable ledger-supersession hook + its Assistant affordance.
 import { useEditSupersession, EditSupersessionBar } from "./useEditSupersession";
+import { actionFailureText } from "./actionFailureText";
 import type { ComposeAssistantToWorkspaceFlow } from "@spaarke/compose-components/types/compose-contracts";
 import { formatEventOutputMarkdown, toDisplayList, type EventClassificationData } from "./DocumentUploadedEventStream";
 import { formatComposeActionResultMarkdown, extractComposeEditExplanation } from "./composeResultFormat";
@@ -1610,6 +1611,11 @@ export function ConversationPane(): React.JSX.Element {
           }
         });
         return dispatched;
+      }).catch((error: unknown) => {
+        // Every surface that dispatches through here reads why its text was not used in the conversation.
+        const textFailure = dispatchTextFailure(error);
+        if (textFailure) injection.enqueue(makeLocalAssistantMessage(textFailure));
+        throw error;
       });
     },
     // Depend on the memoized `trackAppliedEdit` (stable), not the whole `supersession` object (new
@@ -1744,6 +1750,9 @@ export function ConversationPane(): React.JSX.Element {
         args: { slots },
         documentSessionId,
         revisionScope: "whole-document",
+      }).catch((error: unknown) => {
+        // A text failure is already said by `dispatchComposeAction`.
+        if (!dispatchTextFailure(error)) injection.enqueue(makeLocalAssistantMessage(actionFailureText(error)));
       });
     },
     [reviseBindingId, dispatchComposeAction, injection, readAnchoredDocumentText]

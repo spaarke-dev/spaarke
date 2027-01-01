@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,6 +9,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
@@ -359,6 +361,11 @@ public class ComposeDocumentSessionRoutingTests
         }
 
         public int DispatchCount { get; private set; }
+
+        public override Task<SentTextUse> CheckTextsAsync(
+            Guid bindingId, JsonElement? args, CancellationToken cancellationToken) => Task.FromResult(SentTextUse.Allowed);
+
+        public override Task<SentTextUse> CheckStoredTextsAsync(JsonElement? args, CancellationToken cancellationToken) => Task.FromResult(SentTextUse.Allowed);
 
         public SessionDispatchRequest? LastRequest { get; private set; }
 

@@ -1858,7 +1858,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         setChangeSummaryMessage(outcome.message);
         return;
       case 'dispatched':
-        // The Assistant renders the summary. Nothing to say here — a banner would duplicate it.
+      case 'not-run':
+        // The Assistant renders the summary, or says why there is none. A banner would duplicate it.
         return;
     }
   }, [state.documentRef?.speDriveItemId, effectiveDriveId, tenantId, requestSummary]);

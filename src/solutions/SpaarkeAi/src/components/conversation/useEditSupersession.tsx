@@ -49,6 +49,7 @@ import {
   Tooltip,
 } from "@fluentui/react-components";
 import { ArrowUndoRegular, ArrowSyncRegular, DismissRegular } from "@fluentui/react-icons";
+import { dispatchTextFailure } from "@spaarke/ui-components";
 // Deep-import the type (not the barrel) so this Assistant-pane module never transitively pulls the
 // TipTap editor widgets — mirrors ConversationPane.tsx / composeApplyLeg.ts import rationale.
 import type { ComposeAssistantToWorkspaceFlow } from "@spaarke/compose-components/types/compose-contracts";
@@ -223,8 +224,11 @@ export function useEditSupersession(deps: UseEditSupersessionDeps): UseEditSuper
         //    fresh proposal surfaces the FR-19 error in the editor (the prior is already retracted).
         try {
           await reDispatch(edit.request);
-        } catch {
-          setError("Couldn't draft another approach. The previous suggestion was removed — please try again.");
+        } catch (failure) {
+          // A text failure is already said in the conversation.
+          if (!dispatchTextFailure(failure)) {
+            setError("Couldn't draft another approach. The previous suggestion was removed — please try again.");
+          }
         }
       } finally {
         setBusy(false);

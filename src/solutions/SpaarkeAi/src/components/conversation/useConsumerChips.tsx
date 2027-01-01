@@ -42,6 +42,7 @@ import {
   createConsumerDispatcher,
   parseConsumerChips,
   launchSurface,
+  DISPATCH_TRY_AGAIN_CODE,
   type ConsumerChip,
   type DispatchWorkspaceEvent,
   type ResolvedLookup,
@@ -248,6 +249,9 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   } = deps;
 
   const [consumerChips, setConsumerChips] = React.useState<ReadonlyArray<ConsumerChip>>([]);
+  /** The chips on show, for an action that may have to put them back. */
+  const shownChipsRef = React.useRef(consumerChips);
+  shownChipsRef.current = consumerChips;
   // R4-10: true while a chip capability is running (surfaced as a "Working…" spinner + input lock).
   const [dispatching, setDispatching] = React.useState(false);
   /** Raised by every session reset: a running action locks only the session it was started in. */
@@ -300,6 +304,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       }
     ): Promise<void> => {
       // Single dispatch decision per turn: consume the chip set on click.
+      const consumedChips = shownChipsRef.current;
       setConsumerChips([]);
       // R4-10 (UAT 2026-07-19): surface a "Working…" spinner while the capability runs (the
       // summarize chip in particular had no visible progress). Cleared in .finally().
@@ -488,7 +493,12 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           }
         })
         .catch((err: unknown) => {
-          if (!hasLeftSession()) inject(makeLocalAssistantMessage(actionFailureText(err)));
+          if (hasLeftSession()) return;
+          inject(makeLocalAssistantMessage(actionFailureText(err)));
+          // The same action can be sent again shortly: its chips come back, unless others have taken their place.
+          if ((err as { code?: unknown } | null)?.code === DISPATCH_TRY_AGAIN_CODE && uploadRef.current === upload) {
+            setConsumerChips((shown) => (shown.length > 0 ? shown : consumedChips));
+          }
         })
         .finally(() => {
           if (generationRef.current === generation) setDispatching(false);

@@ -78,11 +78,11 @@ public sealed partial class SavedTextWriterGuardTests
             .Where(m => m.HasBody && m.Body.Instructions.Any(i => i.Operand is MethodReference called && calls(called)))
             .Select(NameOf).Distinct().Order(StringComparer.Ordinal).ToList();
 
-    private static IEnumerable<MethodDefinition> AllMethods(TypeDefinition type) =>
+    internal static IEnumerable<MethodDefinition> AllMethods(TypeDefinition type) =>
         type.Methods.Concat(type.NestedTypes.SelectMany(AllMethods));
 
     /// <summary>The method as written: the body of an async method or a lambda carries the name of the method it is in.</summary>
-    private static string NameOf(MethodReference method)
+    internal static string NameOf(MethodReference method)
     {
         var type = method.DeclaringType;
         var name = method.Name;
@@ -110,7 +110,7 @@ internal static class SavedTextWriterControls
 
     internal static async Task Checked(IPinnedContextRepository pins, SavedTextCheck check, Sprk.Bff.Api.Models.Memory.PinnedContextItem pin)
     {
-        if (await check.CheckAsync(pin.Title, pin.Content, default) == SavedTextUse.Allowed)
+        if (await check.CheckAsync(pin.Title, pin.Content, default) == Sprk.Bff.Api.Services.Ai.Safety.SentTextUse.Allowed)
         {
             await pins.CreateAsync(pin, default);
         }
