@@ -4303,3 +4303,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: onboarding 046: its schema step ran on dev at 02:37Z before the go (two empty lookups on sprk_decisionrecord, one record type row); checked read only, as agreed; the owner is asked by onboarding whether it stays. Role line in source agreed; live role = own owner question here. The script gets dry run as its default.
 - 2027-01-01: build 127 watch closed: first nightly Signal evaluation passed 02:30Z (8 policies, 0 refused; reported by the release coordinator).
 - 2027-01-01: PR 5155 LANDED c9332d7bae15860d504540f7c568ddb617388db9, content equal to the agreed head on its master.
+- 2027-01-01: PR 5156 (unused playbook step removed) AGREE at 9e15d3170c882a11a0f1cc372ead36bf7561ab63; merges only after the owner's yes, asked here.
