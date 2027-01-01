@@ -31,6 +31,7 @@
 | DEF-74 | Key-fields: an unknown option sent with a parent, filing type or family change is 400, as when it is sent alone. Done, PR #5149, master 16b451d140 | IP module | #5112 |
 | DEF-75 | The cascade of the ancestor stamps skips and names a child table that is not installed. **Before a BFF with these tables runs in an environment that lacks one**. Done, PR #5160, master 1d57543b58 | IP module, uac-r2 reviews | #5150 |
 | DEF-76 | The log line and the exception text for a failed Dataverse transaction carry codes and ids only. Not urgent | IP module | #5152 |
+| DEF-77 | IP administrators' list: rights whose priority statement and links do not agree (kind `PRIORITY_STATEMENT`). In work | IP module | #5163 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |

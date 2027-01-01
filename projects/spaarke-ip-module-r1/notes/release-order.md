@@ -150,3 +150,4 @@ Notes:
 ## Added 2027-01-01
 
 - **Before `CoreAncestor:StampReconciliation:ReportOnlyTables` is changed in an environment:** read `notInstalledTables` in the stamp reconciliation job's report as well. A table that the environment has must not be named there (PR #5149, #5160).
+- **Before `sprk_ipright.sprk_priorityclaim` is locked by field security in an environment:** a build is live there in which both the fact `priorityClaim` and the kind `PRIORITY_STATEMENT` of the administrators' list answer for a person without Read on the column.
