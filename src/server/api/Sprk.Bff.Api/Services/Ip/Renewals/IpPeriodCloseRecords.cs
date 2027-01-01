@@ -9,7 +9,7 @@ using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
-/// <summary>What a Decision Record says about closing one renewal period by hand.</summary>
+/// <summary>What a Decision Record says that a person did with one renewal period: closing it by hand, or changing its decision.</summary>
 internal enum IpPeriodRecordKind
 {
     /// <summary>A person closed the period.</summary>
@@ -20,6 +20,9 @@ internal enum IpPeriodRecordKind
 
     /// <summary>A person recorded the true outcome of a period stated as closed by mistake.</summary>
     TrueOutcome,
+
+    /// <summary>A person changed the decision on the period.</summary>
+    DecisionChange,
 }
 
 /// <summary>
@@ -36,6 +39,7 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     private const string CloseFact = "periodCloseOutcome";
     private const string MistakeFact = "mistakenOutcome";
     private const string TrueOutcomeFact = "mistakeStatementId";
+    private const string DecisionChangeFact = "changedDecision";
 
     /// <summary>The facts that tell a statement "closed by mistake" and a true outcome.</summary>
     internal static readonly IReadOnlyList<string> TellingFactsOfMistakes = [MistakeFact, TrueOutcomeFact];
@@ -77,8 +81,8 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
         && RenewalId == IpRenewalRowId.RowIdOf(RightId, DesignItemId, PeriodNumber)
         && (DecidedOnToWrite is not { } on || on == IpRenewalDecisionKey.ToStoredSecond(on));
 
-    /// <summary>Whether a new record of these facts has to write a later decided-on than <paramref name="earlier"/> states: of the same renewal's closes,
-    /// and of the answers to the same statement.</summary>
+    /// <summary>Whether a new record of these facts has to write a later decided-on than <paramref name="earlier"/> states: of the same renewal's closes
+    /// and changes of its decision, and of the answers to the same statement.</summary>
     internal abstract bool ComesAfter(IpPeriodRecordFacts earlier);
 
     /// <summary>This kind's own facts, in the order they are written.</summary>
@@ -112,8 +116,10 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
         if (Names(MistakeFact)) return IpPeriodRecordKind.Mistake;
         if (Names(TrueOutcomeFact)) return IpPeriodRecordKind.TrueOutcome;
         if (Names(CloseFact)) return IpPeriodRecordKind.Close;
+        if (Names(DecisionChangeFact)) return IpPeriodRecordKind.DecisionChange;
         if (actionCode == IpRenewalDecisionKey.MistakeActionCode()) return IpPeriodRecordKind.Mistake;
         if (actionCode == IpRenewalDecisionKey.TrueOutcomeActionCode()) return IpPeriodRecordKind.TrueOutcome;
+        if (actionCode == IpRenewalDecisionKey.DecisionChangeActionCode()) return IpPeriodRecordKind.DecisionChange;
         return IpRenewalDecisionKey.PersonCloseOutcomes.Any(o => IpRenewalDecisionKey.PersonCloseActionCodeOf(o) == actionCode) ? IpPeriodRecordKind.Close : null;
     }
 
@@ -157,10 +163,16 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
                 { DecidedOnToWrite = Stamp(DecidedOnToWriteFact), PriorPaymentStep = PaymentStep() },
                 IpPeriodRecordKind.Mistake => new IpMistakeStatementFacts(
                     renewal, right, item, period, RowCreated(), Required(MistakeFact), Stamp("mistakenDecidedOn")),
-                _ => new IpTrueOutcomeFacts(
+                IpPeriodRecordKind.TrueOutcome => new IpTrueOutcomeFacts(
                     renewal, right, item, period, Id(TrueOutcomeFact), Required("trueOutcome"), Str("paidOn") is null ? null : Date("paidOn"), Str("referenceHash"),
                     Id("recordedBy"), Required("reasonHash"))
                 { DecidedOnToWrite = Stamp(DecidedOnToWriteFact), StatementNotTrustedCode = NotTrustedStatement() },
+                IpPeriodRecordKind.DecisionChange => new IpDecisionChangeFacts(
+                    renewal, right, item, period, RowCreated(), Required("rowVersion"), Required("priorOutcome"), Required("priorDecision"), Stamp("priorDecidedOn"),
+                    Str("priorActor"), Str("priorDecidedBy") is null ? null : Id("priorDecidedBy"), Date("dueDate"), Date("lastPayableDate"),
+                    Required(DecisionChangeFact), Id("changedBy"), Str("reasonHash"))
+                { DecidedOnToWrite = Stamp(DecidedOnToWriteFact) },
+                _ => throw new FormatException("not a kind this module writes"),
             };
             return read.IsComplete() && (read.DecidedOnToWrite is null) == (kind == IpPeriodRecordKind.Mistake) ? read : null;
         }
@@ -187,7 +199,9 @@ internal abstract record IpPeriodRecordFacts(Guid RenewalId, Guid RightId, Guid?
     {
         IpPeriodRecordKind.Close => CloseFact,
         IpPeriodRecordKind.Mistake => MistakeFact,
-        _ => TrueOutcomeFact,
+        IpPeriodRecordKind.TrueOutcome => TrueOutcomeFact,
+        IpPeriodRecordKind.DecisionChange => DecisionChangeFact,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 }
 
@@ -227,7 +241,7 @@ internal sealed record IpPeriodCloseFacts(
         && (PriorPaymentStep is null || (PriorDecision == IpRenewalDecisionKey.Pay && IpRenewalDecisionKey.IsPaymentStep(PriorPaymentStep)))
         && (DecidedOnToWrite is not { } on || PriorDecidedOn is not { } prior || on > IpRenewalDecisionKey.ToStoredSecond(prior));
 
-    internal override bool ComesAfter(IpPeriodRecordFacts earlier) => earlier is IpPeriodCloseFacts close && close.RenewalId == RenewalId;
+    internal override bool ComesAfter(IpPeriodRecordFacts earlier) => earlier is IpPeriodCloseFacts or IpDecisionChangeFacts && earlier.RenewalId == RenewalId;
 
     private protected override IEnumerable<KeyValuePair<string, object?>> OwnFactValues() =>
     [
@@ -310,6 +324,59 @@ internal sealed record IpTrueOutcomeFacts(
         .. StatementNotTrustedCode is { } code
             ? new KeyValuePair<string, object?>[] { new(StatementNotTrustedFact, true), new(StatementNotTrustedCodeFact, code) }
             : [],
+    ];
+}
+
+/// <summary>A person's change of the decision on a period: what the row held, its dates, the new decision and who made it.</summary>
+/// <param name="RowCreatedOn">When the row was created, as in <see cref="IpPeriodCloseFacts"/>.</param>
+/// <param name="RowVersion">The row's version before the change, in digits.</param>
+/// <param name="PriorOutcome">The row's outcome before the change: one of <see cref="IpRenewalDecisionKey.ChangeableOutcomes"/>.</param>
+/// <param name="PriorDecision">The row's decision before the change: <c>NONE</c> or one of <see cref="IpRenewalDecisionKey.UserDecisions"/>.</param>
+/// <param name="PriorDecidedOn">The row's decided-on before the change; null when it had none.</param>
+/// <param name="PriorActor">Who made the earlier decision: <see cref="IpRenewalDecisionKey.ActorPerson"/> or <see cref="IpRenewalDecisionKey.ActorInstruction"/>;
+/// null exactly when there is none.</param>
+/// <param name="PriorDecidedBy">The person the row named before the change, or null.</param>
+/// <param name="DueDate">The period's due date.</param>
+/// <param name="LastPayableDate">The last day the fee can be paid: the grace end, else the due date.</param>
+/// <param name="ChangedDecision">The new decision: one of <see cref="IpRenewalDecisionKey.UserDecisions"/>.</param>
+/// <param name="ChangedBy">The person, as a <c>systemuserid</c>.</param>
+/// <param name="ReasonHash">The hash of the reason (<see cref="IpPeriodCloseRecords.HashOf"/>); null without one. To and from Abandon there is one.</param>
+internal sealed record IpDecisionChangeFacts(
+    Guid RenewalId, Guid RightId, Guid? DesignItemId, int PeriodNumber, DateTime RowCreatedOn, string RowVersion, string PriorOutcome, string PriorDecision,
+    DateTime? PriorDecidedOn, string? PriorActor, Guid? PriorDecidedBy, DateOnly DueDate, DateOnly LastPayableDate, string ChangedDecision, Guid ChangedBy,
+    string? ReasonHash)
+    : IpPeriodRecordFacts(RenewalId, RightId, DesignItemId, PeriodNumber)
+{
+    internal override IpPeriodRecordKind Kind => IpPeriodRecordKind.DecisionChange;
+
+    internal override string ActionCode => IpRenewalDecisionKey.DecisionChangeActionCode();
+
+    internal override Guid KeyId => IpRenewalDecisionKey.KeyIdOf(IpRenewalDecisionKey.DecisionChangeKeyOf(this));
+
+    internal override Guid? Person => ChangedBy;
+
+    internal override bool IsComplete() =>
+        base.IsComplete() && IsRowCreatedOn(RowCreatedOn) && IpRenewalDecisionKey.IsRowVersion(RowVersion)
+        && IpRenewalDecisionKey.ChangeableOutcomes.Contains(PriorOutcome)
+        && (PriorDecision == IpRenewalDecisionKey.PriorText(null)
+            ? PriorActor is null
+            : IpRenewalDecisionKey.UserDecisions.Contains(PriorDecision) && PriorActor is IpRenewalDecisionKey.ActorPerson or IpRenewalDecisionKey.ActorInstruction)
+        && PriorDecidedBy != Guid.Empty && LastPayableDate >= DueDate
+        && IpRenewalDecisionKey.UserDecisions.Contains(ChangedDecision) && ChangedBy != Guid.Empty
+        && (ReasonHash is null ? !IsReasonRequired : IpPeriodCloseRecords.IsHash(ReasonHash))
+        && (DecidedOnToWrite is not { } on || PriorDecidedOn is not { } prior || on > IpRenewalDecisionKey.ToStoredSecond(prior));
+
+    private bool IsReasonRequired =>
+        ChangedDecision == IpRenewalDecisionKey.Abandon || PriorDecision == IpRenewalDecisionKey.Abandon || PriorOutcome == IpRenewalDecisionKey.OutcomeAbandoned;
+
+    internal override bool ComesAfter(IpPeriodRecordFacts earlier) => earlier is IpPeriodCloseFacts or IpDecisionChangeFacts && earlier.RenewalId == RenewalId;
+
+    private protected override IEnumerable<KeyValuePair<string, object?>> OwnFactValues() =>
+    [
+        RowCreatedOnValue(RowCreatedOn), new("rowVersion", RowVersion), new("priorOutcome", PriorOutcome), new("priorDecision", PriorDecision),
+        new("priorDecidedOn", IpRenewalDecisionKey.PriorDecidedOnFact(PriorDecidedOn)), new("priorActor", PriorActor),
+        new("priorDecidedBy", PriorDecidedBy is { } by ? Text(by) : null), new("dueDate", Text(DueDate)), new("lastPayableDate", Text(LastPayableDate)),
+        new(TellingFactOf(Kind), ChangedDecision), new("changedBy", Text(ChangedBy)), new("reasonHash", ReasonHash),
     ];
 }
 

@@ -216,6 +216,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("another right's")]
     [InlineData("another outcome's")]
     [InlineData("a statement's")]
+    [InlineData("a changed decision's")]
     [InlineData("it names another person")]
     [InlineData("a person changed it")]
     [InlineData("another identity wrote it")]
@@ -228,6 +229,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             "another right's" => facts with { RenewalId = IpRenewalRowId.RowIdOf(OtherRight, null, 4), RightId = OtherRight },
             "another outcome's" => facts with { Outcome = NotPayable },
             "a statement's" => IpPeriodCloseSamples.Mistake(Right),
+            "a changed decision's" => IpPeriodCloseSamples.Change(right: Right, toWrite: facts.DecidedOnToWrite),
             _ => facts,
         };
         if (what != "there is none")

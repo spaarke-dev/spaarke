@@ -32,6 +32,10 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// a close of it or a statement about it is another record. The true outcome has that from the statement, whose id it names. No key holds the decided-on that
 /// the record states for the row: a repeat finds its record and keeps the first value. The close of a period with a payment under way names the payment's step
 /// at the end.</para>
+/// <para><b>A person's change of the decision</b> on a period without closing a Task is
+/// <c>ip-renewal-decision-dr-sprk_iprenewal-{renewalId}-{CREATED}-{VERSION}-{PRIOR}-{STAMP}-{PAY|HOLD|ABANDON}-{personId}-{REASON}</c>: when the row was created, its
+/// version before the change, the transition, the new decision, the person and the hash of the reason (<c>0</c> without one). Only the same request meets the
+/// same record.</para>
 /// <para><b>The record id.</b> The key text hashes to a <see cref="Guid"/> (its SHA-256's first 16 bytes, as <see cref="IpCloseDecisionKey"/>),
 /// and the record's primary id is <see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of it, the derivation every keyed entry uses.</para>
 /// <para><b>The action code.</b> A user decision's record carries <see cref="EngineActionCodeOf"/> of its decision. OPEN POINT for rules task
@@ -79,6 +83,7 @@ internal static class IpRenewalDecisionKey
     private const string WithdrawalPrefix = "ip-renewal-withdraw-dr-sprk_iprenewal-";
     private const string PersonClosePrefix = "ip-renewal-close-dr-sprk_iprenewal-";
     private const string MistakePrefix = "ip-renewal-mistake-dr-sprk_iprenewal-";
+    private const string DecisionChangePrefix = "ip-renewal-decision-dr-sprk_iprenewal-";
     private const string TrueOutcomePrefix = "ip-renewal-true-outcome-dr-sprk_decisionrecord-";
 
     /// <summary>The outcome "paid", as a record's facts and key name it.</summary>
@@ -101,6 +106,15 @@ internal static class IpRenewalDecisionKey
 
     /// <summary>The outcomes an open period can have before a person closes it: none, or on hold.</summary>
     internal static readonly IReadOnlyList<string> OpenOutcomes = ["NONE", "ON_HOLD"];
+
+    /// <summary>The outcomes a period can have before a person changes its decision: an open one, or abandoned.</summary>
+    internal static readonly IReadOnlyList<string> ChangeableOutcomes = [.. OpenOutcomes, OutcomeAbandoned];
+
+    /// <summary>The actor of an earlier decision, as a record's facts name it: a person.</summary>
+    internal const string ActorPerson = "PERSON";
+
+    /// <summary>The actor of an earlier decision, as a record's facts name it: a standing instruction.</summary>
+    internal const string ActorInstruction = "INSTRUCTION";
 
     /// <summary>The key text of a user's <paramref name="decision"/> on <paramref name="renewalId"/>, made when the row held
     /// <paramref name="priorDecision"/> decided on <paramref name="priorDecidedOn"/> (the row's <c>sprk_decision</c> and <c>sprk_decidedon</c> as
@@ -262,6 +276,22 @@ internal static class IpRenewalDecisionKey
                + (facts.StatementNotTrustedCode is { } code ? "-" + code : string.Empty);
     }
 
+    /// <summary>The key text of a person's change of the decision.</summary>
+    /// <exception cref="ArgumentException">The facts do not name a renewal, a row version, an earlier decision this helper writes, or a user's decision.</exception>
+    internal static string DecisionChangeKeyOf(IpDecisionChangeFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        var transition = TransitionOfFacts(facts.PriorDecision, PriorDecidedOnFact(facts.PriorDecidedOn))
+                         ?? throw new ArgumentException("The earlier decision is not one this key takes.", nameof(facts));
+        if (!IsRowVersion(facts.RowVersion))
+            throw new ArgumentException("The row version is not one this key takes.", nameof(facts));
+        return DecisionChangePrefix + RenewalText(facts.RenewalId) + "-" + StampText(facts.RowCreatedOn) + "-" + facts.RowVersion + "-" + transition + "-"
+               + Checked(facts.ChangedDecision, UserDecisions) + "-" + facts.ChangedBy.ToString("D", CultureInfo.InvariantCulture) + "-" + (facts.ReasonHash ?? "0");
+    }
+
+    /// <summary>Whether <paramref name="version"/> is a row version as Dataverse gives it: digits only.</summary>
+    internal static bool IsRowVersion(string? version) => version is { Length: > 0 } && version.All(char.IsAsciiDigit);
+
     /// <summary>The action code the record of a person's close carries.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="outcome"/> is not one a close can have.</exception>
     internal static string PersonCloseActionCodeOf(string outcome) => Checked(outcome, PersonCloseOutcomes) switch
@@ -275,6 +305,9 @@ internal static class IpRenewalDecisionKey
 
     /// <summary>The action code of the true outcome.</summary>
     internal static string TrueOutcomeActionCode() => Signals.Actions.DecisionActionCatalog.IpRenewalTrueOutcomeCode;
+
+    /// <summary>The action code of a person's change of the decision.</summary>
+    internal static string DecisionChangeActionCode() => Signals.Actions.DecisionActionCatalog.IpRenewalDecisionChangedCode;
 
     /// <summary>The name of a stored outcome in a record's facts; a value this helper does not name is <c>OPT{value}</c>, which no record takes.</summary>
     internal static string OutcomeText(long? outcome) => outcome switch

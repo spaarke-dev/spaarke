@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Tests.Domain.Ip;
 /// </summary>
 public sealed class IpPeriodCloseKeyTests
 {
-    public static TheoryData<string> Records => new() { "close", "close on hold, not payable, with a design item", "close with a payment under way", "statement", "paid", "not payable after all" };
+    public static TheoryData<string> Records => new() { "close", "close on hold, not payable, with a design item", "close with a payment under way", "statement", "paid", "not payable after all", "decision change", "decision change without a reason" };
 
     private static IpPeriodRecordFacts Of(string record) => record switch
     {
@@ -26,6 +26,8 @@ public sealed class IpPeriodCloseKeyTests
         "close with a payment under way" => Close(prior: ClosedAt, toWrite: ClosedAt.AddSeconds(1)) with { PriorPaymentStep = "REMINDER_SENT" },
         "statement" => Mistake(),
         "paid" => TrueOutcome(toWrite: ClosedAt.AddSeconds(1)),
+        "decision change" => Change(IpRenewalDecisionKey.Pay, IpRenewalDecisionKey.Abandon, prior: ClosedAt, toWrite: ClosedAt.AddSeconds(1)),
+        "decision change without a reason" => Change(reason: null, toWrite: ClosedAt),
         _ => TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeNotPayable, toWrite: ClosedAt.AddSeconds(1)),
     };
 
@@ -175,7 +177,13 @@ public sealed class IpPeriodCloseKeyTests
     [Fact]
     public void AFactLeftOut_OrNoSnapshot_IsNotRead()
     {
-        IpPeriodRecordFacts facts = Close(toWrite: ClosedAt), statement = Mistake();
+        IpPeriodRecordFacts facts = Close(toWrite: ClosedAt), statement = Mistake(), change = Change(reason: null, toWrite: ClosedAt);
+        foreach (var name in change.ToFactValues().Keys)
+        {
+            var without = change.ToFactValues().Where(f => f.Key != name).ToDictionary(f => f.Key, f => f.Value);
+            IpPeriodRecordFacts.Parse(change.Kind, System.Text.Json.JsonSerializer.Serialize(new { facts = without })).Should().BeNull($"{name} is left out");
+        }
+
         foreach (var name in statement.ToFactValues().Keys)
         {
             var without = statement.ToFactValues().Where(f => f.Key != name).ToDictionary(f => f.Key, f => f.Value);
@@ -190,6 +198,7 @@ public sealed class IpPeriodCloseKeyTests
 
         foreach (var text in new[] { null, "", "not json", "{}", "{\"facts\":null}" })
             IpPeriodRecordFacts.Parse(facts.Kind, text).Should().BeNull();
+        IpPeriodRecordFacts.Parse((IpPeriodRecordKind)99, SnapshotOf(TrueOutcome(toWrite: ClosedAt))).Should().BeNull("a kind this module does not know is none of the others");
     }
 
     [Fact]
@@ -204,10 +213,11 @@ public sealed class IpPeriodCloseKeyTests
     }
 
     [Fact]
-    public void TheFourCodes_AreASetOfTheirOwn_JudgedByAPerson()
+    public void TheFiveCodes_AreASetOfTheirOwn_JudgedByAPerson()
     {
         DecisionActionCatalog.IpPeriodCloseActions.Select(a => a.Code).Should().Equal(
-            "ip-renewal-close-paid-other", "ip-renewal-close-not-payable", "ip-renewal-closed-by-mistake", "ip-renewal-true-outcome");
+            "ip-renewal-close-paid-other", "ip-renewal-close-not-payable", "ip-renewal-closed-by-mistake", "ip-renewal-true-outcome",
+            "ip-renewal-decision-changed");
         foreach (var action in DecisionActionCatalog.IpPeriodCloseActions)
         {
             action.RecordClass.Should().Be(DecisionRecordClass.Judgement);

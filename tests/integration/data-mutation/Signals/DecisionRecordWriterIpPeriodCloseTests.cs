@@ -70,6 +70,9 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
     private static Task<DecisionRecordWriteResult> WriteAsync(DecisionRecordWriter writer, IpPeriodCorrection correction) =>
         writer.WriteIpPeriodCorrectionAsync(correction, Ids(), default);
 
+    private static Task<DecisionRecordWriteResult> WriteAsync(DecisionRecordWriter writer, IpDecisionChangeFacts facts, string? reason = Reason) =>
+        writer.WriteIpPeriodDecisionChangeAsync(facts, reason, Ids(), default);
+
     private static IpPeriodCorrection Answer(IpTrueOutcomeFacts facts, DateTime? row = null, string reason = Reason, string? reference = Reference) =>
         IpPeriodCorrection.TrueOutcome(facts, row ?? ClosedAt, reason, facts.TrueOutcome == IpRenewalDecisionKey.OutcomePaid ? reference : null);
 
@@ -150,6 +153,84 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         (await TrustOf(answer)).Should().Be(new IpPeriodRecordTrust.Trusted(TrueOutcome(toWrite: NowStored), Person));
         answer.Attributes.Where(a => a.Value is string text && text.Contains(Reference, StringComparison.Ordinal)).Select(a => a.Key).Should().Equal("sprk_steps");
         JsonDocument.Parse(answer.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.GetProperty("facts").GetProperty("paidOn").GetString().Should().Be("2026-05-01");
+    }
+
+    [Theory]
+    [InlineData(Reason)]
+    [InlineData(null)]
+    public async Task AChangeOfTheDecision_IsRecordedUnderTheRight_WithThePersonAndItsReasonIfAny_AndIsTrusted(string? reason)
+    {
+        var (h, writer) = World();
+        var facts = Change(IpRenewalDecisionKey.Hold, IpRenewalDecisionKey.Pay, reason: reason, prior: ClosedAt);
+
+        var result = await WriteAsync(writer, facts, reason is null ? null : "  " + reason + "\n");
+
+        var row = Stored(h);
+        (result.RecordId, result.AlreadyRecorded, row.Id).Should().Be((facts.RecordId, false, facts.RecordId));
+        row.GetAttributeValue<string>("sprk_actioncode").Should().Be("ip-renewal-decision-changed");
+        row.GetAttributeValue<EntityReference>("sprk_regardingipright").Id.Should().Be(Right);
+        row.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(Person);
+        row.GetAttributeValue<string>("sprk_reason").Should().Be(reason);
+        row.Contains("sprk_reason").Should().Be(reason is not null);
+        row.GetAttributeValue<OptionSetValue>("sprk_recordclass").Value.Should().Be((int)RecordedDecisionClass.Judgement);
+        row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(NowStored);
+        h.OwnerAsks.Should().ContainSingle().Which.RequestedBy!.SystemUserId.Should().Be(Person);
+        var step = JsonDocument.Parse(row.GetAttributeValue<string>("sprk_steps")).RootElement.ToString();
+        step.Should().ContainAll("2026-06-01", "2026-12-01", "HOLD");
+        row.GetAttributeValue<string>("sprk_factsnapshot").Should().NotContain(Reason);
+        (await TrustOf(row)).Should().Be(new IpPeriodRecordTrust.Trusted(facts with { DecidedOnToWrite = NowStored }, Person));
+
+        // The same request again, and with another reason.
+        (await WriteAsync(writer, facts, reason)).AlreadyRecorded.Should().BeTrue();
+        h.Created.Should().ContainSingle();
+        await WriteAsync(writer, Change(IpRenewalDecisionKey.Hold, IpRenewalDecisionKey.Pay, reason: "Another reason.", prior: ClosedAt), "Another reason.");
+        h.Created.Should().HaveCount(2);
+    }
+
+    /// <summary>The first change or close did not reach the row: the next one of the same renewal states a later decided-on all the same.</summary>
+    [Fact]
+    public async Task AChangeAfterAClose_AndACloseAfterAChange_StateALaterDecidedOn()
+    {
+        var (h, writer) = World();
+
+        await WriteAsync(writer, Change());
+        FactsOf<IpDecisionChangeFacts>(Stored(h)).DecidedOnToWrite.Should().Be(NowStored);
+        await WriteAsync(writer, Close());
+        FactsOf<IpPeriodCloseFacts>(Stored(h)).DecidedOnToWrite.Should().Be(NowStored.AddSeconds(1));
+        await WriteAsync(writer, Change(person: OtherPerson));
+        FactsOf<IpDecisionChangeFacts>(Stored(h)).DecidedOnToWrite.Should().Be(NowStored.AddSeconds(2));
+        await WriteAsync(writer, Change(period: 5));
+        FactsOf<IpDecisionChangeFacts>(Stored(h)).DecidedOnToWrite.Should().Be(NowStored, "another renewal");
+        await WriteAsync(writer, Answer(TrueOutcome()));
+        FactsOf<IpTrueOutcomeFacts>(Stored(h)).DecidedOnToWrite.Should().Be(NowStored, "an answer follows answers");
+    }
+
+    [Theory]
+    [InlineData("as written", null)]
+    [InlineData("changed on behalf of a user", IpPeriodCloseRecords.ChangedCode)]
+    [InlineData("created on behalf of a user", IpPeriodCloseRecords.OnBehalfCode)]
+    [InlineData("with another decision in its facts", IpPeriodCloseRecords.OtherIdCode)]
+    [InlineData("with a close's code", IpPeriodCloseRecords.OtherActionCode)]
+    [InlineData("with facts that cannot be read", IpPeriodCloseRecords.UnreadableFactsCode)]
+    [InlineData("confirmed by another person", IpPeriodCloseRecords.OtherPersonCode)]
+    public async Task ARecordOfAChange_IsTrustedOnlyAsTheWriterLeftIt(string how, string? code)
+    {
+        var facts = Change(toWrite: NowStored);
+        var record = StoredAs(facts);
+        var user = new EntityReference("systemuser", OtherPerson);
+        switch (how)
+        {
+            case "changed on behalf of a user": record["modifiedonbehalfby"] = user; break;
+            case "created on behalf of a user": record["createdonbehalfby"] = user; break;
+            case "with another decision in its facts": record["sprk_factsnapshot"] = SnapshotOf(facts with { ChangedDecision = IpRenewalDecisionKey.Pay }); break;
+            case "with a close's code": record["sprk_actioncode"] = DecisionActionCatalog.IpRenewalClosePaidOtherCode; break;
+            case "with facts that cannot be read": record["sprk_factsnapshot"] = "{\"facts\":{\"changedDecision\":1}}"; break;
+            case "confirmed by another person": record["sprk_confirmedby"] = user; break;
+        }
+
+        var trust = await IpPeriodCloseRecords.CheckAsync(record, Right, Ids(), default);
+
+        trust.Should().Be(code is null ? new IpPeriodRecordTrust.Trusted(facts, Person) : new IpPeriodRecordTrust.NotTrusted(code));
     }
 
     [Fact]
@@ -303,13 +384,14 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         [
             () => writer.WriteIpPeriodCloseAsync(Close(), Reason, identities, default),
             () => writer.WriteIpPeriodCorrectionAsync(Answer(TrueOutcome()), identities, default),
+            () => writer.WriteIpPeriodDecisionChangeAsync(Change(), Reason, identities, default),
         ];
         foreach (var write in writes)
             (await write.Should().ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be("decision_ip_period_close_lookup_failed");
 
         h.Created.Should().BeEmpty();
         h.Log.Entries.Count(e => e.Message.Contains(ApplicationDecisionRecord.NoBffIdentityCode, StringComparison.Ordinal))
-            .Should().Be(notRead == "a check that cannot be made" ? 2 : 0, "a missing configuration has its own code");
+            .Should().Be(notRead == "a check that cannot be made" ? 3 : 0, "a missing configuration has its own code");
     }
 
     [Fact]
@@ -329,6 +411,8 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         "a statement without the row's creation", "a statement with a creation that is no whole second",
         "a decided-on handed in", "no reason", "a reason too long", "another reason than the facts'", "no person",
         "a payment without a reference", "another reference than the facts'", "a reference without a payment", "a reference too long",
+        "a change whose facts name a reason it has not", "a change with a reason its facts do not name", "a change with a blank reason", "a change with another reason",
+        "a change with a reason too long", "a change with its decided-on", "a close without a reason", "a statement without a reason",
     };
 
     [Theory]
@@ -354,6 +438,14 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
             "another reference than the facts'" => () => WriteAsync(writer, Answer(TrueOutcome(), reference: "RCPT-1")),
             "a reference without a payment" => () => WriteAsync(writer,
                 IpPeriodCorrection.TrueOutcome(TrueOutcome(outcome: IpRenewalDecisionKey.OutcomeAbandoned), ClosedAt, Reason, Reference)),
+            "a change whose facts name a reason it has not" => () => WriteAsync(writer, Change(), null),
+            "a change with a reason its facts do not name" => () => WriteAsync(writer, Change(reason: null)),
+            "a change with a blank reason" => () => WriteAsync(writer, Change(reason: null), " "),
+            "a change with another reason" => () => WriteAsync(writer, Change(), "Another reason."),
+            "a change with a reason too long" => () => WriteAsync(writer, Change(reason: tooLong), tooLong),
+            "a change with its decided-on" => () => WriteAsync(writer, Change(toWrite: NowStored)),
+            "a close without a reason" => () => WriteAsync(writer, Close(), null!),
+            "a statement without a reason" => () => WriteAsync(writer, IpPeriodCorrection.Mistake(Mistake(), Person, null!)),
             _ => () => WriteAsync(writer, Answer(TrueOutcome(reference: tooLong[..101]), reference: tooLong[..101])),
         };
 
@@ -372,11 +464,13 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         await WriteAsync(writer, Close());
         await WriteAsync(writer, IpPeriodCorrection.Mistake(Mistake(), Person, Reason));
         await WriteAsync(writer, Answer(TrueOutcome()));
+        await WriteAsync(writer, Change());
         var refusals = new List<Exception>();
         foreach (var write in new Func<Task>[]
                  {
                      () => WriteAsync(writer, IpPeriodCorrection.Mistake(Mistake(), OtherPerson, Reason)),
                      () => WriteAsync(writer, Close(), Reason + " More."),
+                     () => WriteAsync(writer, Change(reason: null)),
                      () => WriteAsync(writer, Answer(TrueOutcome(), reference: Reference + "9")),
                  })
             refusals.Add((await write.Should().ThrowAsync<DecisionRecordRefusedException>()).Which);

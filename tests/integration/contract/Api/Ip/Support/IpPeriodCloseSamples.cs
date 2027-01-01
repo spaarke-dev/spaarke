@@ -11,7 +11,7 @@ using Sprk.Bff.Api.Services.Signals;
 namespace Sprk.Bff.Api.Tests.Shared.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1, close a renewal period by hand: the three kinds of records a person makes about it, as facts and as Dataverse holds them, for the
+/// spaarke-ip-module-r1, close a renewal period by hand: the kinds of records a person makes about a period, as facts and as Dataverse holds them, for the
 /// tests of their writer and of their readers.
 /// </summary>
 internal static class IpPeriodCloseSamples
@@ -54,6 +54,16 @@ internal static class IpPeriodCloseSamples
             paid ? IpPeriodCloseRecords.HashOf(reference) : null, person ?? Person, IpPeriodCloseRecords.HashOf(reason))
         { DecidedOnToWrite = toWrite };
     }
+
+    /// <summary>A person's change of the decision; from undecided when <paramref name="from"/> is null, else from a person's earlier decision.</summary>
+    internal static IpDecisionChangeFacts Change(
+        string to = IpRenewalDecisionKey.Hold, string? from = null, Guid? person = null, string? reason = Reason, DateTime? prior = null, Guid? right = null,
+        int period = 4, string rowVersion = "7001", DateTime? toWrite = null) =>
+        new(RenewalOf(right ?? Right, period), right ?? Right, null, period, RowCreatedAt, rowVersion,
+            from == IpRenewalDecisionKey.Abandon ? IpRenewalDecisionKey.OutcomeAbandoned : "NONE", from ?? "NONE", prior,
+            from is null ? null : IpRenewalDecisionKey.ActorPerson, from is null ? null : OtherPerson, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), to,
+            person ?? Person, reason is null ? null : IpPeriodCloseRecords.HashOf(reason))
+        { DecidedOnToWrite = toWrite };
 
     /// <summary>A trusted record of <paramref name="facts"/>.</summary>
     internal static Entity Record(IpPeriodRecordFacts facts, Guid? person = null, string createdOn = "2026-12-21", Guid? writer = null)

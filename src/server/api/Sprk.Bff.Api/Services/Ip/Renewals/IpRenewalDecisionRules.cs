@@ -962,7 +962,8 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// Whether the row was written with the record of <paramref name="facts"/>: its outcome, its person and its decided-on, and the date paid for a true
-    /// outcome. The person is part of it, so another person's record of the same moment and outcome is never "already written".
+    /// outcome; for a change of the decision its decision and the actor User, whatever the outcome. The person is part of it, so another person's record of the
+    /// same moment and outcome is never "already written".
     /// </summary>
     internal static bool HoldsRecord(IpRenewalDecisionRow row, IpPeriodRecordFacts facts, Guid person)
     {
@@ -971,6 +972,7 @@ internal static class IpRenewalDecisionRules
         {
             IpPeriodCloseFacts close => row.Outcome == OutcomeOptionOf(close.Outcome),
             IpTrueOutcomeFacts answer => row.Outcome == OutcomeOptionOf(answer.TrueOutcome) && row.PaidOn == answer.PaidOn,
+            IpDecisionChangeFacts change => row.Decision == OptionOf(change.ChangedDecision) && row.DecisionActor == ActorUser,
             _ => false,
         };
     }

@@ -16,6 +16,7 @@ namespace Spaarke.ArchTests;
 /// and Write on the right, the availability and the row.</item>
 /// <item><b>The correction's records</b> (<c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c>): <c>IpRenewalByHand.StateMistakeAsync</c> for the statement of a mistake,
 /// <c>IpRenewalByHand.TrueOutcomeAsync</c> for the true outcome; the same checks came first.</item>
+/// <item><b>The record of a changed decision</b> (<c>DecisionRecordWriter.WriteIpPeriodDecisionChangeAsync</c>): no caller yet.</item>
 /// <item><b>The statements in force</b> (<c>IpClosedByMistakeReader.ReadInForceAsync</c>, <c>ReadAsync</c>): read as the application, so a caller has decided
 /// who may ask. W5 reads them under the right's lease, for the true outcome; <c>IpRenewalByHand.StatementsAsync</c> after the caller's access was checked, and
 /// <c>IpStageChange.LapsedPeriodAsync</c>, for a reinstatement and its preview, after the caller's Write on the right was. The rules engine asks in one place,
@@ -43,12 +44,12 @@ public class IpPeriodCloseCallerGuardTests
 
     private static readonly string[] PinNames =
     [
-        "close record", "correction record", "statements in force", "statements and clashes", "rights with statements", "completed raise", "not payable raise", "mistake raise",
+        "close record", "correction record", "decision change record", "statements in force", "statements and clashes", "rights with statements", "completed raise", "not payable raise", "mistake raise",
         "raise after a close", "raise after a statement", "raise after a true outcome",
     ];
 
     /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
-    private static readonly string[] EmptyPins = [];
+    private static readonly string[] EmptyPins = ["decision change record"];
 
     private const string ByHand = "Sprk.Bff.Api.Services.Ip.IpRenewalByHand";
 
@@ -101,6 +102,7 @@ public class IpPeriodCloseCallerGuardTests
     {
         "close record" => (Sig(RecordWriter, "WriteIpPeriodCloseAsync", Renewals + "IpPeriodCloseFacts", "System.String", Identities, Ct), new HashSet<MemberSig> { CloseRoute }),
         "correction record" => (Sig(RecordWriter, "WriteIpPeriodCorrectionAsync", Renewals + "IpPeriodCorrection", Identities, Ct), new HashSet<MemberSig> { MistakeRoute, TrueOutcomeStep }),
+        "decision change record" => (Sig(RecordWriter, "WriteIpPeriodDecisionChangeAsync", Renewals + "IpDecisionChangeFacts", "System.String", Identities, Ct), new HashSet<MemberSig>()),
         "statements in force" => (Sig(Reader, "ReadInForceAsync", RightIds, Ct), new HashSet<MemberSig>
         {
             Sig("Sprk.Bff.Api.Services.Ip.IpStageChange", "LapsedPeriodAsync", "System.Guid", "System.DateOnly", "Spaarke.Dataverse.IGenericEntityService", Reader,
@@ -178,6 +180,8 @@ public class IpPeriodCloseCallerGuardTests
     [InlineData("close record", nameof(IpPeriodCloseGuardControlFixtures.CloseMethodGroup))]
     [InlineData("correction record", nameof(IpPeriodCloseGuardControlFixtures.CorrectionCall))]
     [InlineData("correction record", nameof(IpPeriodCloseGuardControlFixtures.CorrectionLambda))]
+    [InlineData("decision change record", nameof(IpPeriodCloseGuardControlFixtures.DecisionChangeCall))]
+    [InlineData("decision change record", nameof(IpPeriodCloseGuardControlFixtures.DecisionChangeMethodGroup))]
     [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceCall))]
     [InlineData("statements in force", nameof(IpPeriodCloseGuardControlFixtures.InForceMethodGroup))]
     [InlineData("statements and clashes", nameof(IpPeriodCloseGuardControlFixtures.StatementsLambda))]
@@ -233,6 +237,12 @@ internal static class IpPeriodCloseGuardControlFixtures
     internal static Func<IpPeriodCorrection, Task> CorrectionLambda(DecisionRecordWriter records, ApplicationRecordIdentities identities) =>
         correction => records.WriteIpPeriodCorrectionAsync(correction, identities, CancellationToken.None);
 
+    internal static Task<DecisionRecordWriteResult> DecisionChangeCall(DecisionRecordWriter records, IpDecisionChangeFacts facts, ApplicationRecordIdentities identities) =>
+        records.WriteIpPeriodDecisionChangeAsync(facts, null, identities, CancellationToken.None);
+
+    internal static Func<IpDecisionChangeFacts, string?, ApplicationRecordIdentities, CancellationToken, Task<DecisionRecordWriteResult>> DecisionChangeMethodGroup(
+        DecisionRecordWriter records) => records.WriteIpPeriodDecisionChangeAsync;
+
     internal static Task<IReadOnlyList<IpClosedByMistake>> InForceCall(IpClosedByMistakeReader reader) => reader.ReadInForceAsync([], CancellationToken.None);
 
     internal static Func<IReadOnlyCollection<Guid>, CancellationToken, Task<IReadOnlyList<IpClosedByMistake>>> InForceMethodGroup(IpClosedByMistakeReader reader) =>
@@ -268,6 +278,7 @@ internal static class IpPeriodCloseGuardControlFixtures
         + nameof(IIpRulesEngineGateway.RaiseClosedByMistakeAsync) + nameof(IpPeriodCloseRaise.AfterCloseAsync)
         + nameof(IpPeriodCloseRaise.AfterStatementAsync) + nameof(IpPeriodCloseRaise.AfterTrueOutcomeAsync) +
         nameof(DecisionRecordWriter.WriteIpPeriodCloseAsync) + nameof(DecisionRecordWriter.WriteIpPeriodCorrectionAsync)
+        + nameof(DecisionRecordWriter.WriteIpPeriodDecisionChangeAsync)
         + nameof(IpClosedByMistakeReader.ReadInForceAsync) + nameof(IpClosedByMistakeReader.ReadAsync)
         + nameof(IpClosedByMistakeReader.RightsWithRecordsAsync);
 }
