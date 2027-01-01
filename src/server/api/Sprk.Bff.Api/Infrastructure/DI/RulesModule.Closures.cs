@@ -1,4 +1,6 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Spaarke.Dataverse;
+using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -20,7 +22,7 @@ public static partial class RulesModule
             .ValidateOnStart();
 
         // Concrete (ADR-010): one request's close. Scoped: it holds the request's scoped entity service and engine writer.
-        // Task 408b B1: the ONE place that sets a right source (RightSourceWiringGuardTests); the interactive commit still has none.
+        // Task 408b B1: the ONE place that sets a right source (RightSourceWiringGuardTests).
         services.AddScoped(sp =>
         {
             var dataverse = sp.GetRequiredService<IGenericEntityService>();
@@ -31,5 +33,10 @@ public static partial class RulesModule
                 RightSource = ClosureRight.Over(dataverse, sp.GetRequiredService<ILogger<ClosureService>>()),
             };
         });
+
+        // Task 408b-2: finishes a close whose completion Action is not submitted yet. One finisher, a source per kind of record; the schedule is registered DISABLED (ADR-018, ADR-036).
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<ITaskCloseSource, ListedCloseSource>());
+        services.AddScoped<TaskCloseFinisher>();
+        services.AddScheduledJob<TaskCloseFinishJob>(TaskCloseFinishJob.DefaultCronSchedule, enabled: false);
     }
 }

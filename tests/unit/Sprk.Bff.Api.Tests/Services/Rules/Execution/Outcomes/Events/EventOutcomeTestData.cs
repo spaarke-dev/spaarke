@@ -16,7 +16,9 @@ internal static class EventOutcomeTestData
     internal static CatalogSet Catalog() => Catalog(moreRenewalOutcomes: null);
 
     /// <summary>The same catalog with another declared outcome of the renewal Task type (task 405b: Abandoned).</summary>
-    internal static CatalogSet Catalog(string? moreRenewalOutcomes)
+    /// <param name="moreRenewalOutcomes">The outcome, as JSON.</param>
+    /// <param name="completionAction">The Action a completed renewal Task records (task 408b-2: one the committed release plans Tasks for); null: none, and the type is a filing, because a renewal must have one.</param>
+    internal static CatalogSet Catalog(string? moreRenewalOutcomes, string? completionAction = RenewalFiled)
     {
         var loaded = CatalogSet.Load([new CatalogSource("catalog/US-TM.json", """
             {
@@ -38,8 +40,10 @@ internal static class EventOutcomeTestData
                 "closedReasons": [{ "code": "EXPIRED", "label": "Expired" }]
               }
             }
-            """.Replace("""{ "outcome": "NotApplicable" }""",
-                moreRenewalOutcomes is null ? """{ "outcome": "NotApplicable" }""" : $$"""{ "outcome": "NotApplicable" }, {{moreRenewalOutcomes}}""", StringComparison.Ordinal))]);
+            """.Replace(", \"completionAction\": \"US.TM.RENEWAL.FILED\"", completionAction is null ? string.Empty : $", \"completionAction\": \"{RenewalFiled}\"", StringComparison.Ordinal)
+                .Replace("\"category\": \"renewal\"", completionAction is null ? "\"category\": \"filing\"" : "\"category\": \"renewal\"", StringComparison.Ordinal)
+                .Replace("""{ "outcome": "NotApplicable" }""",
+                moreRenewalOutcomes is null ? """{ "outcome": "NotApplicable" }""" : $$"""{ "outcome": "NotApplicable" }, {{moreRenewalOutcomes}}""", StringComparison.Ordinal).Replace(RenewalFiled, completionAction ?? RenewalFiled, StringComparison.Ordinal))]);
         return loaded.Value ?? throw new InvalidOperationException("The test catalog did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
     }
 

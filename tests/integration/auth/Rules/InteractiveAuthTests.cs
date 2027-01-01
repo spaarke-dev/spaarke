@@ -35,10 +35,10 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Auth.Rules;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 408 (ADR-008, ADR-003, ADR-019, uac-r2): <c>POST /api/rules/actions/{actionId}/preview</c> and <c>/commit</c>
+/// spaarke-rules-engine-r1 task 408 (ADR-008, ADR-003, ADR-019, uac-r2): <c>POST /api/rules/actions/{actionId}/preview</c>
 /// behind the REAL route filter (<c>RecordRouteAccessAuthorizationFilter</c> "write" on <c>sprk_events({actionId})</c>) over the real
 /// <see cref="RulesEndpoints.MapRulesEndpoints"/>. The caller's rights are a rights table behind the probe seam; the service is the real
-/// <see cref="InteractiveRulesService"/> over the committed release, the golden facts and a recording executor, so "nothing was touched" is a count.
+/// <see cref="InteractiveRulesService"/> over the committed release and the golden facts, so "nothing was touched" is a count.
 /// </summary>
 public sealed class InteractiveAuthTests : IAsyncLifetime
 {
@@ -53,16 +53,11 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
 
     private EventEndpointsAuthorizationContractTests.RecordingProbe Probe { get; } = new();
 
-    private RecordingExecutor Executor { get; } = new();
-
     private List<FactRequest> FactRequests { get; } = [];
 
     private bool FactsUnreadable { get; set; }
 
     private bool ServiceBuildFails { get; set; }
-
-    /// <summary>The test seam (review F1): the server "knows" the Action's right, so a commit reaches evaluation. Off = production (commit refused).</summary>
-    private bool RightKnown { get; set; }
 
     /// <summary>Who the caller is (uac-r2 pre-master ruling): internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
     private string Caller { get; set; } = "internal";
@@ -138,11 +133,8 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         builder.Services.AddScoped(_ => ServiceBuildFails
             ? throw new InvalidOperationException("the fact source is not configured")
             : Status?.Service() ?? new InteractiveRulesService(
-                _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Recorder, _rig.Time,
-                Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance)
-            {
-                RightSource = RightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,
-            });
+                _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, _rig.Time,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance));
 
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -186,22 +178,16 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
 
     private object PreviewBody => new { rightId = _rightId };
 
-    private object CommitBody(string hash, string? asOf = null) => new { rightId = _rightId, planHash = hash, asOfDate = asOf };
-
-    public static TheoryData<string> Verbs() => new() { "preview", "commit" };
-
     private void NothingTouched()
     {
         FactRequests.Should().BeEmpty("the route filter answered before the service read any fact");
-        Executor.Requests.Should().BeEmpty();
         _rig.Rows.Calls.Should().BeEmpty("no Action row was read or written");
     }
 
-    [Theory(DisplayName = "408 AC5: an anonymous caller is 401 and nothing is read, evaluated or written")]
-    [MemberData(nameof(Verbs))]
-    public async Task Anonymous_Is401(string verb)
+    [Fact(DisplayName = "408 AC5: an anonymous caller is 401 and nothing is read, evaluated or written")]
+    public async Task Anonymous_Is401()
     {
-        var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)), authenticated: false);
+        var response = await PostAsync(ActionId, "preview", PreviewBody, authenticated: false);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         Probe.RightsCalls.Should().BeEmpty();
@@ -209,19 +195,15 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
     }
 
     [Theory(DisplayName = "408 uac-r2 pre-master must-fire: a contact, an external caller or a caller lookup that faults is 403 internal_callers_only (as the closures) before the Action is asked about; nothing is read")]
-    [InlineData("preview", "contact")]
-    [InlineData("preview", "external")]
-    [InlineData("preview", "fault")]
-    [InlineData("commit", "contact")]
-    [InlineData("commit", "external")]
-    [InlineData("commit", "fault")]
-    public async Task NotAnInternalCaller_Is403_BeforeAnythingIsRead(string verb, string caller)
+    [InlineData("contact")]
+    [InlineData("external")]
+    [InlineData("fault")]
+    public async Task NotAnInternalCaller_Is403_BeforeAnythingIsRead(string caller)
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
-        RightKnown = true; // even with every later gate open, the filter answers first
         Caller = caller;
 
-        var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var response = await PostAsync(ActionId, "preview", PreviewBody);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
@@ -241,19 +223,17 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         _rig.Rows.Runs.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "408 uac-r2 pre-master (route pass K3): a contact or an external caller gets the SAME 403 status and body on preview and commit as on the closure route's /close (same caller, same shape)")]
-    [InlineData("preview", "contact")]
-    [InlineData("preview", "external")]
-    [InlineData("commit", "contact")]
-    [InlineData("commit", "external")]
-    public async Task NotAnInternalCaller_GetsTheClosuresUniformRefusal(string verb, string caller)
+    [Theory(DisplayName = "408 uac-r2 pre-master (route pass K3): a contact or an external caller gets the SAME 403 status and body on preview as on the closure route's /close (same caller, same shape)")]
+    [InlineData("contact")]
+    [InlineData("external")]
+    public async Task NotAnInternalCaller_GetsTheClosuresUniformRefusal(string caller)
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
         Caller = caller;
 
         // The SAME caller on both routes: the interactive route and the closure route's /close (RulesClosuresEndpoints), both through the one shared
         // RequireInternalCallerAsync filter. The close is sent for the Action's own id so only the route differs.
-        var interactive = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var interactive = await PostAsync(ActionId, "preview", PreviewBody);
         var close = await PostCloseAsync(ActionId);
 
         interactive.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -280,28 +260,26 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         FactRequests.Should().ContainSingle();
     }
 
-    [Theory(DisplayName = "408 AC4: a caller with Read but not Write on the Action is 403 (ProblemDetails) and nothing is evaluated or written")]
-    [MemberData(nameof(Verbs))]
-    public async Task ReadWithoutWrite_Is403(string verb)
+    [Fact(DisplayName = "408 AC4: a caller with Read but not Write on the Action is 403 (ProblemDetails) and nothing is evaluated or written")]
+    public async Task ReadWithoutWrite_Is403()
     {
         Probe.Grant(Set, ActionId, AccessRights.Read);
 
-        var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var response = await PostAsync(ActionId, "preview", PreviewBody);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
         NothingTouched();
     }
 
-    [Theory(DisplayName = "408 AC6 (uac-r2): a caller with no Read on the Action gets the uniform 404, identical to an Action that does not exist")]
-    [MemberData(nameof(Verbs))]
-    public async Task NoRead_IsTheUniform404_SameAsAnAbsentAction(string verb)
+    [Fact(DisplayName = "408 AC6 (uac-r2): a caller with no Read on the Action gets the uniform 404, identical to an Action that does not exist")]
+    public async Task NoRead_IsTheUniform404_SameAsAnAbsentAction()
     {
         var absent = Guid.NewGuid();
-        var body = verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64));
+        var body = PreviewBody;
 
-        var denied = await PostAsync(ActionId, verb, body);
-        var missing = await PostAsync(absent, verb, body);
+        var denied = await PostAsync(ActionId, "preview", body);
+        var missing = await PostAsync(absent, "preview", body);
 
         denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -309,13 +287,12 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         NothingTouched();
     }
 
-    [Theory(DisplayName = "408 (fail closed): a rights probe that faults denies with the uniform 404 and nothing is evaluated")]
-    [MemberData(nameof(Verbs))]
-    public async Task ProbeFault_FailsClosed(string verb)
+    [Fact(DisplayName = "408 (fail closed): a rights probe that faults denies with the uniform 404 and nothing is evaluated")]
+    public async Task ProbeFault_FailsClosed()
     {
         Probe.ThrowOnEveryCall = new HttpRequestException("dataverse down");
 
-        var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var response = await PostAsync(ActionId, "preview", PreviewBody);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         NothingTouched();
@@ -332,25 +309,22 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         Probe.RightsCalls.Should().OnlyContain(c => c.Set == Set && c.Id == ActionId && c.HasToken);
     }
 
-    [Theory(DisplayName = "408 AC6 (uac-r2): a writable Action whose right the caller cannot read is the SAME uniform 404 as a denied Action, and nothing is executed")]
-    [MemberData(nameof(Verbs))]
-    public async Task UnreadableRight_IsTheUniform404(string verb)
+    [Fact(DisplayName = "408 AC6 (uac-r2): a writable Action whose right the caller cannot read is the SAME uniform 404 as a denied Action")]
+    public async Task UnreadableRight_IsTheUniform404()
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
         FactsUnreadable = true;
-        RightKnown = true; // the walled-right answer of a commit is reached only once the server knows the Action's right (option 1)
-        var denied = await PostAsync(Guid.NewGuid(), verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var denied = await PostAsync(Guid.NewGuid(), "preview", PreviewBody);
 
-        var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var response = await PostAsync(ActionId, "preview", PreviewBody);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await Normalised(response)).Should().Be(await Normalised(denied));
-        Executor.Requests.Should().BeEmpty();
         FactRequests.Should().ContainSingle("the facts were asked, as the caller, and not found");
     }
 
-    [Fact(DisplayName = "408 AC1 + review F1 (option 2): a caller with Write previews (200); the commit of that plan is 503 commit_unavailable and nothing is executed or written")]
-    public async Task Writer_Previews_AndTheCommitIsUnavailable()
+    [Fact(DisplayName = "408 AC1: a caller with Write previews (200), and there is no route that applies the previewed plan")]
+    public async Task Writer_Previews_AndNothingAppliesThePlan()
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
 
@@ -358,19 +332,11 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
 
         preview.StatusCode.Should().Be(HttpStatusCode.OK);
         var plan = JsonNode.Parse(await preview.Content.ReadAsStringAsync())!.AsObject();
-        var hash = plan["planHash"]!.GetValue<string>();
         plan["intents"]!.AsArray().Should().NotBeEmpty();
         plan["intents"]!.AsArray().Should().OnlyContain(i => i!["explanation"]!.GetValue<string>().Length > 0);
-        Executor.Requests.Should().BeEmpty("a preview executes nothing");
         FactRequests.Should().ContainSingle().Which.Caller.Kind.Should().Be(FactCallerKind.User, "the facts are the caller's, never the background identity");
 
-        var commit = await PostAsync(ActionId, "commit", CommitBody(hash, plan["asOfDate"]!.GetValue<string>()));
-
-        commit.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        commit.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
-        JsonNode.Parse(await commit.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(InteractiveCodes.CommitUnavailable);
-        Executor.Requests.Should().BeEmpty("nothing is executed");
-        FactRequests.Should().ContainSingle("the refused commit reads no fact");
+        (await PostAsync(ActionId, "commit", new { rightId = _rightId, planHash = plan["planHash"]!.GetValue<string>() })).StatusCode.Should().Be(HttpStatusCode.NotFound);
         _rig.Rows.Runs.Should().BeEmpty("no run is recorded");
     }
 
@@ -394,67 +360,30 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         Status.Asked.Should().Be(1);
     }
 
-    [Fact(DisplayName = "408 review F1 (option 2): a caller without Write still gets the uniform 404 or 403 FIRST; only an authorized caller sees commit_unavailable")]
-    public async Task CommitUnavailable_IsReachedOnlyAfterTheRouteFilter()
-    {
-        var body = CommitBody("sha256:" + new string('a', 64));
-
-        var denied = await PostAsync(ActionId, "commit", body);
-        Probe.Grant(Set, ActionId, AccessRights.Read);
-        var forbidden = await PostAsync(ActionId, "commit", body);
-        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
-        var allowed = await PostAsync(ActionId, "commit", body);
-
-        denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await Normalised(denied)).Should().Be(await Normalised(await PostAsync(Guid.NewGuid(), "commit", body)), "the uniform 404, as for an absent Action");
-        forbidden.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        allowed.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
-        JsonNode.Parse(await allowed.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(InteractiveCodes.CommitUnavailable);
-        Executor.Requests.Should().BeEmpty();
-        FactRequests.Should().BeEmpty();
-        _rig.Rows.Runs.Should().BeEmpty();
-    }
-
-    [Fact(DisplayName = "408 AC3: a commit with a stale hash is 409 ProblemDetails with a stable errorCode, and nothing is executed")]
-    public async Task StaleHash_Is409ProblemDetails()
-    {
-        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
-        RightKnown = true; // the stale check is reached only once the server knows the Action's right (option 1)
-
-        var response = await PostAsync(ActionId, "commit", CommitBody("sha256:" + new string('0', 64)));
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
-        var problem = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
-        problem["errorCode"]!.GetValue<string>().Should().Be(InteractiveCodes.StalePreview);
-        Executor.Requests.Should().BeEmpty();
-    }
-
     [Fact(DisplayName = "408: a body that is not a request is a 400 ProblemDetails AFTER the authorization filter (a denied caller never sees it)")]
     public async Task MalformedBody_Is400_OnlyForAnAuthorizedCaller()
     {
-        var denied = await PostAsync(ActionId, "commit", new { rightId = Guid.Empty });
+        var denied = await PostAsync(ActionId, "preview", new { rightId = Guid.Empty });
         denied.StatusCode.Should().Be(HttpStatusCode.NotFound, "no Read: the uniform 404 comes before any validation");
 
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
-        var allowed = await PostAsync(ActionId, "commit", new { rightId = Guid.Empty });
+        var allowed = await PostAsync(ActionId, "preview", new { rightId = Guid.Empty });
 
         allowed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         JsonNode.Parse(await allowed.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(InteractiveCodes.InvalidRequest);
     }
 
-    [Theory(DisplayName = "408: when the engine's services cannot be built here, an authorized caller gets 503 not_configured; a denied caller still gets 403/404, never a 500")]
-    [MemberData(nameof(Verbs))]
-    public async Task ServiceNotConfigured_Is503_ForAnAuthorizedCaller_AndNeverMasksADenial(string verb)
+    [Fact(DisplayName = "408: when the engine's services cannot be built here, an authorized caller gets 503 not_configured; a denied caller still gets 403/404, never a 500")]
+    public async Task ServiceNotConfigured_Is503_ForAnAuthorizedCaller_AndNeverMasksADenial()
     {
         ServiceBuildFails = true;
-        var body = verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64));
+        var body = PreviewBody;
 
-        var denied = await PostAsync(ActionId, verb, body);
+        var denied = await PostAsync(ActionId, "preview", body);
         Probe.Grant(Set, ActionId, AccessRights.Read);
-        var forbidden = await PostAsync(ActionId, verb, body);
+        var forbidden = await PostAsync(ActionId, "preview", body);
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
-        var allowed = await PostAsync(ActionId, verb, body);
+        var allowed = await PostAsync(ActionId, "preview", body);
 
         denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
         forbidden.StatusCode.Should().Be(HttpStatusCode.Forbidden);

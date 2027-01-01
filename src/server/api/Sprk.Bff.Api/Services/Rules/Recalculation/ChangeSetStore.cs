@@ -302,6 +302,7 @@ internal sealed class ChangeSetStore
             Renewals = report.Renewals,
             Omitted = report.Omitted,
             NotCalculated = report.NotCalculated,
+            LeftOutByPerson = report.LeftOutByPerson,
             SecureWaiting = null,
         };
         return changeSet.Problem() is null && !changeSet.IsTooLarge && SameChangeSet(row, changeSet)

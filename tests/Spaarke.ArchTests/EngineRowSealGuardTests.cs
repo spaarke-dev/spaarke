@@ -206,7 +206,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Evaluation.EvaluateActionJobHandler.ReadActionAsync"] = "the job's read; ActionRightOfAsync checks the same row before anything is used",
         [Rules + "Execution.Intake.CandidateActionCheck.ReadAllAsync"] = "a query's filter by claim (task 500b): CandidateOf proves every row it answers, and only the candidates of proven ones are read",
         [Rules + "Execution.Intake.CandidateRegisterCheck.ActionsOfAsync"] = "reads the rows with a candidate's derived ids and prefers the one with its claim (task 500b); CandidateActionCheck proves the row before it is compared",
-        [Rules + "Evaluation.EvaluateActionJobHandler.RecordChangedActionAsync"] = "refuses only (task 500b): the claim names the candidate whose register entry keeps why the Action was refused; CandidateActionCheck proved the row",
+        [Rules + "Evaluation.EvaluateActionJobHandler.ChangeEntryOfAsync"] = "names a register entry only (tasks 500b, 408b-2): the entry of the candidate the claim names, and only when the Action has one of that candidate's derived ids; nothing else is decided from it",
         [Rules + "Provenance.ProvenanceService.GetAsync"] = "display only: what a row says of its origin; nothing is decided from it",
         [Rules + "Provenance.ProvenanceService.OriginOf"] = "display only",
         [Rules + "Provenance.ReportByVersionService.IsSystemRow"] = "display only",
@@ -387,6 +387,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.OwnMissActionBesideAsync",
             Rules + "Execution.Intake.CandidateRow..cctor", // task 500b: the columns a candidate row is checked with
+            Rules + "Execution.Outcomes.Events.TaskCloseRecord..cctor", // task 408b-2: a closed Task, verified by each method that reads these
             Rules + "Execution.Outcomes.Events.CompletionRegarding..cctor",
             Rules + "Execution.Outcomes.Events.RightNotice.ReadTasksAsync", // task 405d: a right's notices of one kind
             Rules + "Execution.Outcomes.Events.TaskMissedRegarding..cctor",

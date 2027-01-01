@@ -1,6 +1,8 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -47,6 +49,11 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// apply was compared with; the period has no outcome (its row is read last, under the lease); and the Task still holds the value and the run id of the apply.
 /// Otherwise it is left as it is and shown with its code, and no held change is raised for it. All but the comparison of the facts hold also while the renewal
 /// switch is off. Items of other rules are not concerned.</para>
+/// <para><b>Tasks a person left out (task 408b-2).</b> When every item is decided, the date the set gave such a Task is put back in the choice of its Action to what it was before
+/// the set (<see cref="RunRecorder.RestoreTaskChoiceDatesAsync"/>), only while the choice still names the set's run. The date of an earlier set is put back under the rollback's own
+/// run id, as a Task's is, so rolling that earlier set back afterwards ends the same for both (<see cref="RecalculationCodes.RollbackSuperseded"/>). A row changed in between is read again, as for the items, and
+/// is then <see cref="RecalculationCodes.StillChanging"/>; a fault has the rollback tried again (<see cref="RecalculationWriteResult.RetryCode"/>). Every such date is in
+/// <see cref="RecalculationWriteResult.LeftOutDates"/> with its outcome.</para>
 /// <para><b>Preview (<see cref="PreviewAsync"/>).</b> The same method runs with nothing written, so the two answers come from the same checks. The rollback
 /// decides again, under the lease: an item whose answer has changed since is left and shown.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="UpdateFieldHandler.WriteFieldAsync"/> (reused as-is),
@@ -61,17 +68,19 @@ internal sealed class RollbackService
     private readonly RenewalRightGuard _renewals;
     private readonly RuleStore _releases;
     private readonly AnsweringPair _pair;
+    private readonly RunRecorder _runs;
     private readonly ILogger<RollbackService> _logger;
 
     public RollbackService(
         IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, RuleStore releases,
-        CorrectedCompletionActions corrected, ILogger<RollbackService> logger)
+        CorrectedCompletionActions corrected, RunRecorder runs, ILogger<RollbackService> logger)
     {
         _pair = new AnsweringPair(dataverse, corrected);
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _fields = fields ?? throw new ArgumentNullException(nameof(fields));
         _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
         _releases = releases ?? throw new ArgumentNullException(nameof(releases));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -205,6 +214,8 @@ internal sealed class RollbackService
         }
 
         var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open, Omitted = changeSet.Omitted, NotCalculated = changeSet.NotCalculated };
+        if (result.RetryCode is null)
+            result = result with { LeftOutDates = await RestoreLeftOutAsync(changeSet, rollbackRunId, lookOnly, ct).ConfigureAwait(false) };
         _logger.LogInformation(
             "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}{Look}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
             rollbackRunId, changeSet.RunId, lookOnly ? " (preview)" : string.Empty,
@@ -216,6 +227,50 @@ internal sealed class RollbackService
             result.OpenHeldChangeIds.Count);
         return result;
     }
+
+    /// <summary>Task 408b-2: puts the dates the set gave left-out Tasks back, or says what a rollback would do (see the class remarks).</summary>
+    private async Task<IReadOnlyList<LeftOutDateOutcome>> RestoreLeftOutAsync(RecalculationChangeSet changeSet, Guid rollbackRunId, bool lookOnly, CancellationToken ct)
+    {
+        var outcomes = new List<LeftOutDateOutcome>();
+        foreach (var action in changeSet.LeftOutByPerson.Where(l => l.After != l.Before).GroupBy(l => (l.Key.SourceActionId, l.RightId)))
+        {
+            var left = action.ToList();
+            var asked = left.Select(l => new TaskChoiceRestore(
+                l.RightId, l.Key.RuleKey, l.Key.MemberKey, LocalDate.FromDateOnly(l.Before), l.BeforeIsSeenDate, l.BeforeRunId)).ToList();
+            var answer = new TaskChoiceRestoreAnswer(TaskChoiceRefreshOutcome.Conflict, []);
+            for (var attempt = 1; answer.Outcome == TaskChoiceRefreshOutcome.Conflict && attempt <= RecalculationService.MaxWriteAttempts; attempt++)
+            {
+                answer = await _runs.RestoreTaskChoiceDatesAsync(action.Key.SourceActionId, action.Key.RightId, changeSet.RunId, rollbackRunId, asked, lookOnly, ct).ConfigureAwait(false);
+            }
+
+            for (var i = 0; i < left.Count; i++)
+            {
+                var outcome = OutcomeOf(left[i], answer.Outcome, answer.States.Count == 0 ? null : answer.States[i], lookOnly);
+                outcomes.Add(outcome);
+                if (outcome.Code is { } code)
+                {
+                    _logger.LogWarning("[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: Action {ActionId}: the date of a Task that is not created was not put back ({Code}).",
+                        rollbackRunId, changeSet.RunId, action.Key.SourceActionId, code);
+                }
+            }
+        }
+
+        return outcomes;
+    }
+
+    private static LeftOutDateOutcome OutcomeOf(LeftOutTaskDate task, TaskChoiceRefreshOutcome written, TaskChoiceDateState? state, bool lookOnly) => state switch
+    {
+        null when written == TaskChoiceRefreshOutcome.Unavailable => new(task, RecalculationItemState.Unavailable, RecalculationCodes.TaskChoiceUnavailable),
+        null or TaskChoiceDateState.NoTask => new(task, RecalculationItemState.NotFound, RecalculationCodes.TaskChoiceNotFound),
+        TaskChoiceDateState.OfAnotherRun => new(task, RecalculationItemState.Refused, RecalculationCodes.RollbackSuperseded),
+        // A preview of a set that is rolled back already: nothing would be put back, and the item of a Task that is there says the same. (In a rollback it is its own repeat.)
+        TaskChoiceDateState.AsBefore when lookOnly => new(task, RecalculationItemState.Refused, RecalculationCodes.RollbackSuperseded),
+        TaskChoiceDateState.BeforeNotKnown => new(task, RecalculationItemState.Refused, RecalculationCodes.RollbackBeforeNotKnown),
+        TaskChoiceDateState.OfTheRun when written == TaskChoiceRefreshOutcome.Conflict => new(task, RecalculationItemState.Conflict, RecalculationCodes.StillChanging),
+        TaskChoiceDateState.OfTheRun when written == TaskChoiceRefreshOutcome.Unavailable =>
+            new(task, RecalculationItemState.Unavailable, RecalculationCodes.TaskChoiceUnavailable),
+        _ => new(task, lookOnly ? RecalculationItemState.WouldBeWritten : RecalculationItemState.Written),
+    };
 
     /// <summary>A held change the change set's run raised: its row, the Task, column and proposed value from its key, and whether it is open.</summary>
     private sealed record HeldByTheRun(Guid Id, Guid TaskId, string Column, string Proposed, bool Open);
@@ -237,8 +292,8 @@ internal sealed class RollbackService
         };
         // uac-r2 pass 2 K2: the creator filter is in the query, before TopCount, so rows a person made cannot crowd the app's out of the page;
         // the same check is asked again of each row below.
-        query.Criteria.AddCondition(Evaluation.RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
-        query.Criteria.AddCondition(Evaluation.RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
+        query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+        query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
         query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, sourceActionId);
         query.Criteria.AddCondition(EngineEventColumns.RunId, ConditionOperator.Equal, runId.ToString("D"));

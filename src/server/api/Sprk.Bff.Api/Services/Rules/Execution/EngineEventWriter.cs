@@ -32,7 +32,8 @@ internal enum EngineRunKind
     HeldChangeAccept = 5,
 
     /// <summary>
-    /// A person closing a Task (task 409a, design D1): the run id is <c>ClosureRunId.For</c>(Task, outcome), and the write is the person's
+    /// A person closing a Task (task 409a, design D1): the run id is <c>ClosureRunId.For</c>(Task, outcome), or the close's own id
+    /// when Tasks were left out at it (<see cref="EngineEventUpdate.CloseId"/>), and the write is the person's
     /// (<see cref="EngineEventUpdate.ClosedBy"/> is required). Only <see cref="EngineEventWriter.CloseAsync"/> takes this route;
     /// <see cref="EngineEventWriter.UpdateAsync"/> refuses it.
     /// </summary>
@@ -292,9 +293,15 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// </summary>
     public DateOnly? ClosedOn { get; init; }
 
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only, and only the Task a person closed with a list of Tasks to leave out (task 408b-2): the id of that close, recorded in the outcome's field
+    /// provenance. It is then the close's run id too, and the close record is in the same transaction; anything else is a malformed close.
+    /// </summary>
+    public Guid? CloseId { get; init; }
+
     /// <summary>Whether this update names any closure member (those are <see cref="EngineEventWriter.CloseAsync"/>'s alone).</summary>
     internal bool NamesClosure =>
-        CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null || ClosedOn is not null
+        CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null || ClosedOn is not null || CloseId is not null
         || ExpectedSourceActionId is not null || ExpectedRightId is not null;
 
     /// <summary>
@@ -859,7 +866,8 @@ internal sealed class EngineEventWriter
         }
 
         if (closes.Count == 0 || closes.Any(c => c is null || !IsCloseShape(c)) || closes.Select(c => c.EventId).Distinct().Count() != closes.Count
-            || closureRecord is not null && !Evaluation.RunRecorder.IsClosureCompletion(closureRecord))
+            || closureRecord is not null && !Evaluation.RunRecorder.IsClosureCompletion(closureRecord)
+            || !AreCloseIds(route, closes, closureRecord))
         {
             _logger.LogWarning("[RULES-WRITE] Refused a malformed close: run {RunId}.", route.RunId);
             return EngineEventWriteResult.Refused(CloseShapeCode);
@@ -1406,6 +1414,7 @@ internal sealed class EngineEventWriter
               {
                   ClosedBy = close.ClosedBy!.Value.ToString("D"),
                   ClosedOn = close.ClosedOn!.Value.ToString(ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
+                  CloseId = close.CloseId?.ToString("D"),
               })]);
         return fields;
     }
@@ -1699,6 +1708,13 @@ internal sealed class EngineEventWriter
         && close.ClosedOn is { } closedOn && (close.CompletedDate is null || close.CompletedDate == closedOn)
         && close.FinalDueDate is null && close.BaseDate is null && close.DueDate is null
         && close.ExpectedCurrent is null && close.AcceptedBy is null && close.RaisedOver is null;
+
+    /// <summary>
+    /// Task 408b-2: only the first close (the person's own Task) may have a close id, and then it is the run's id and the close record goes in the same transaction: a Task never names a close
+    /// that no record holds.
+    /// </summary>
+    private static bool AreCloseIds(EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes, UpdateRequest? closureRecord) =>
+        closes.Skip(1).All(c => c.CloseId is null) && (closes[0].CloseId is not { } id || id == route.RunId && closureRecord is not null);
 
     /// <summary>The row version as text, from the SDK row version or <c>versionnumber</c>; null when the row carries neither.</summary>
     internal static string? VersionOf(Entity row)

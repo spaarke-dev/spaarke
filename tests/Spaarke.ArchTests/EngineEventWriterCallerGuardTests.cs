@@ -3,7 +3,6 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
-using Sprk.Bff.Api.Services.Rules.Interactive;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -115,13 +114,11 @@ public class EngineEventWriterCallerGuardTests
         var outside = callers.Where(c => !AllowedPlanRunners.Contains(c)).ToArray();
 
         Assert.True(outside.Length == 0,
-            "Only the rules evaluation job (task 401) and the interactive service (task 408, which evaluates the plan itself, never takes one from a request) " +
-            "may run a plan; the executor writes engine rows app-only under the plan's Action. Found:\n" +
+            "Only the rules evaluation job (task 401) may run a plan; the executor writes engine rows app-only under the plan's Action. Found:\n" +
             string.Join("\n", outside.Select(c => c.FullName)));
 
-        // The guard is armed: both allowed callers are found calling it.
+        // The guard is armed: the allowed caller is found calling it.
         Assert.Contains(typeof(EvaluateActionJobHandler), callers);
-        Assert.Contains(typeof(InteractiveRulesService), callers);
     }
 
     [Fact(DisplayName = "408 guard controls: a plan run from any other class fires; naming the executor does not")]
@@ -132,8 +129,8 @@ public class EngineEventWriterCallerGuardTests
         Assert.DoesNotContain(typeof(PlanRunnerControlOutsider), AllowedPlanRunners);
     }
 
-    /// <summary>The only classes that hand a plan to the executor: the background job (401) and the interactive service (408).</summary>
-    private static readonly Type[] AllowedPlanRunners = [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService)];
+    /// <summary>The only class that hands a plan to the executor: the background job (401).</summary>
+    private static readonly Type[] AllowedPlanRunners = [typeof(EvaluateActionJobHandler)];
 
     private static Type[] PlanRunners(IEnumerable<Type> types)
     {

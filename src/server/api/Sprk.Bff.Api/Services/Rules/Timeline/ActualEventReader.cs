@@ -45,7 +45,14 @@ public sealed record ActualEvent(
     string? BlockId,
     Guid? SourceActionId,
     string? IntentKey = null,
-    string? ReleaseId = null);
+    string? ReleaseId = null)
+{
+    /// <summary>
+    /// Whether the application verified the row as the engine's, of the right <see cref="RightId"/>. False: it says it is the engine's and was not verified so; null: it says nothing of the engine.
+    /// In no response.
+    /// </summary>
+    internal bool? Verified { get; init; }
+}
 
 /// <summary>How an actual-events read ended.</summary>
 public enum ActualEventsOutcome
@@ -252,7 +259,7 @@ public sealed class ActualEventReader
             {
                 if (requested.Contains(right))
                 {
-                    shown.Add(row.Event with { RightId = right });
+                    shown.Add(row.Event with { RightId = right, Verified = true });
                 }
                 else
                 {
@@ -261,7 +268,7 @@ public sealed class ActualEventReader
             }
             else if (row.ByItsLinks)
             {
-                shown.Add(row.Event);
+                shown.Add(row.SaysEngine ? row.Event with { Verified = false } : row.Event);
             }
         }
 

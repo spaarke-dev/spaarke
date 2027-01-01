@@ -83,7 +83,7 @@ internal sealed partial class RenewalCheckReader
 
     /// <summary>
     /// The trusted evaluation runs that the right's Actions and Tasks lead to, each once, in the order they were evaluated. One a Task records may be another right's. A
-    /// closure, a confirmation and a docket candidate have run rows of their own, which plan nothing. <c>IsAnswered</c>: the run is of one of the Actions that lead to what the
+    /// closure, a confirmation, a docket candidate and what a person left out have run rows of their own, which plan nothing. <c>IsAnswered</c>: the run is of one of the Actions that lead to what the
     /// comparison is told, and not only of a completion Action with a failed run.
     /// </summary>
     private async Task<IReadOnlyList<(StoredRun Run, RulesRunState State, bool IsAnswered)>> TrustedRunsAsync(RenewalCheckRight right, CompiledRuleIndex release, CancellationToken ct)
@@ -127,9 +127,9 @@ internal sealed partial class RenewalCheckReader
         return runs.Count <= RunRecorder.MaxRunsOfAction ? runs : throw new InvalidOperationException("An Action has more runs than one read gives.");
     }
 
-    /// <summary>The row holds a trusted evaluation run, and not a closure, a confirmation or a docket candidate.</summary>
+    /// <summary>The row holds a trusted evaluation run, and not a closure, a confirmation, a docket candidate or what a person left out (task 408b-2).</summary>
     private static bool IsEvaluation(Guid rowId, StoredRun run) =>
-        run.State is { Confirmation: null, Closure: null, Candidate: null } state && state.RunId == rowId
+        run.State is { Confirmation: null, Closure: null, Candidate: null, TaskChoice: null, CloseChoice: null } state && state.RunId == rowId
         && RunRecorder.IsTrustedRunOf(run, state.ActionEventId, state.RightId, state.PassKey);
 
     /// <summary>The Actions about the right, by either link, of a type that a renewal rule of <paramref name="release"/> answers. A filter only: an Action found here leads to its runs and

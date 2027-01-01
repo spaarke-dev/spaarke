@@ -3,6 +3,7 @@
  *
  *   GET  /api/rules/review-queue                      GET  /api/rules/review-queue/{id}
  *   GET  /api/rules/review-queue/attention            POST /api/rules/review-queue/{id}/confirm | correct | reassign | dismiss
+ *                                                     POST /api/rules/review-queue/{id}/preview (writes nothing)
  *
  * and of the two notification routes the screen's notices use, both of which act on the caller's own rows only:
  *
@@ -18,14 +19,16 @@
  * This client sends a decision once and never repeats it by itself.
  *
  * ADR-028: the fetch is injected (`@spaarke/auth`'s `authenticatedFetch`, which throws; a fetch that returns failures is read too).
- * ADR-015: the log carries ids, the status and the codes only.
+ * ADR-015: the log carries ids, the status and the codes only. The reasons for Tasks left out are in the request's body and nowhere else.
  */
 
-import { OFFICE_ANSWER_WAITING } from './DocketReviewQueueWidgetModel';
+import { isDocketTaskPreview, type DocketLeaveOut, type DocketTaskPreview } from '@spaarke/ui-components';
+import { kindHasSuggestion } from './DocketReviewQueueWidgetModel';
 import type {
   AttentionPage,
   CorrectionRequest,
   PendingNotices,
+  PreviewAsk,
   ReviewCall,
   ReviewCard,
   ReviewDisposition,
@@ -46,13 +49,24 @@ export interface ReviewQueueService {
   ): Promise<ReviewCall<ReviewQueuePage>>;
   attention(continuation: string | null): Promise<ReviewCall<AttentionPage>>;
   card(candidateId: string): Promise<ReviewCall<ReviewCard>>;
-  /** `version` is that of the card the person saw, on every decision. Another version answers 409 `rules.candidate.conflict`. */
+  /** What confirming would bring, or correcting to the type and date asked for. */
+  preview(candidateId: string, ask: PreviewAsk): Promise<ReviewCall<DocketTaskPreview>>;
+  /**
+   * `version` is that of the card the person saw, on every decision. Another version answers 409 `rules.candidate.conflict`.
+   * `leaveOut` names the Tasks that are not created; without any, the request does not mention them.
+   */
   confirm(
     candidateId: string,
     version: string,
-    knownActionEventIds: string[] | null
+    knownActionEventIds: string[] | null,
+    leaveOut?: DocketLeaveOut[]
   ): Promise<ReviewCall<ReviewDisposition>>;
-  correct(candidateId: string, version: string, correction: CorrectionRequest): Promise<ReviewCall<ReviewDisposition>>;
+  correct(
+    candidateId: string,
+    version: string,
+    correction: CorrectionRequest,
+    leaveOut?: DocketLeaveOut[]
+  ): Promise<ReviewCall<ReviewDisposition>>;
   reassign(candidateId: string, version: string, ownerId: string): Promise<ReviewCall<ReviewDisposition>>;
   dismiss(candidateId: string, version: string): Promise<ReviewCall<ReviewDisposition>>;
   /** The caller's own pending rules notices, of every outcome kind. */
@@ -122,7 +136,8 @@ const isItem = (value: unknown): boolean =>
 const isPage = (json: unknown): boolean => isRecord(json) && isList(json.items) && json.items.every(isItem);
 const isCase = (value: unknown): boolean =>
   isRecord(value) &&
-  (typeof value.candidateId === 'string' || (value.candidateId === null && value.kind === OFFICE_ANSWER_WAITING));
+  (typeof value.candidateId === 'string' ||
+    (value.candidateId === null && typeof value.kind === 'string' && !kindHasSuggestion(value.kind)));
 const isAttention = (json: unknown): boolean => isRecord(json) && isList(json.cases) && json.cases.every(isCase);
 const isCard = (json: unknown): boolean =>
   isRecord(json) && isItem(json.candidate) && isList(json.sources) && isList(json.facts) && isList(json.evidence);
@@ -146,14 +161,22 @@ export function createReviewQueueService(options: {
   const get = <T>(label: string, address: string, accept: (json: unknown) => boolean) =>
     call<T>(fetchFn, label, address, { method: 'GET', headers: { Accept: 'application/json' } }, accept);
 
-  const post = (label: string, address: string, body: Record<string, unknown>) => {
+  const send = <T>(
+    label: string,
+    address: string,
+    body: Record<string, unknown>,
+    accept: (json: unknown) => boolean
+  ) => {
     const init: RequestInit = {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     };
-    return call<ReviewDisposition>(fetchFn, label, address, init, isDisposition);
+    return call<T>(fetchFn, label, address, init, accept);
   };
+  const post = (label: string, address: string, body: Record<string, unknown>) =>
+    send<ReviewDisposition>(label, address, body, isDisposition);
+  const without = (leaveOut?: DocketLeaveOut[]) => (leaveOut && leaveOut.length > 0 ? { leaveOut } : {});
 
   return {
     list: (filters, currentUserId, continuation) => {
@@ -171,13 +194,21 @@ export function createReviewQueueService(options: {
       return get<AttentionPage>('attention', withQuery(`${base}/attention`, query), isAttention);
     },
     card: candidateId => get<ReviewCard>('card', one(candidateId), isCard),
-    confirm: (candidateId, version, knownActionEventIds) =>
+    preview: (candidateId, { version, actionTypeCode, officeDate }) =>
+      send<DocketTaskPreview>(
+        'preview',
+        `${one(candidateId)}/preview`,
+        { version, ...(actionTypeCode ? { actionTypeCode } : {}), ...(officeDate ? { officeDate } : {}) },
+        isDocketTaskPreview
+      ),
+    confirm: (candidateId, version, knownActionEventIds, leaveOut) =>
       post('confirm', `${one(candidateId)}/confirm`, {
         version,
         ...(knownActionEventIds ? { knownActionEventIds } : {}),
+        ...without(leaveOut),
       }),
-    correct: (candidateId, version, correction) =>
-      post('correct', `${one(candidateId)}/correct`, { ...correction, version }),
+    correct: (candidateId, version, correction, leaveOut) =>
+      post('correct', `${one(candidateId)}/correct`, { ...correction, version, ...without(leaveOut) }),
     reassign: (candidateId, version, ownerId) => post('reassign', `${one(candidateId)}/reassign`, { ownerId, version }),
     dismiss: (candidateId, version) => post('dismiss', `${one(candidateId)}/dismiss`, { version }),
     notices: () => get<PendingNotices>('notices', `${api}/notifications/pending?kind=rules-notice`, isNotices),

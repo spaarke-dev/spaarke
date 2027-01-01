@@ -215,11 +215,10 @@ public partial class RouteAuthorizationGuardTests
             + "(SystemAdmin, then the docketing administrator marker RequireDocketingAdministrator, task 418; per-reader counts, aggregate only) under the "
             + "/api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
         new GovernedFile("Api/Rules/RulesInteractiveEndpoints.cs", Scope.GroupGated,
-            "/api/rules/actions/{actionId}/preview and /commit — internal users only first (the closure routes' RequireInternalCallerAsync; a contact, a flagged or "
-            + "unresolvable caller or a lookup fault is 403; uac-r2 pre-master ruling 2026-12-13), then each carries RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
+            "/api/rules/actions/{actionId}/preview — internal users only first (the closure routes' RequireInternalCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403; uac-r2 pre-master ruling 2026-12-13), then RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
             + "rights on the Action's sprk_event row (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), BEFORE anything is read or "
-            + "evaluated; the right's facts are then read as the caller (an unreadable right: the same uniform 404). The commit executes only the plan that hashes to "
-            + "the previewed hash (409 otherwise) through the one executor (spaarke-rules-engine-r1 task 408, FR-16). 401/403/404 proven by "
+            + "evaluated; the right's facts are then read as the caller (an unreadable right: the same uniform 404). Writes nothing (spaarke-rules-engine-r1 task 408, FR-16). 401/403/404 proven by "
             + "tests/integration/auth/Rules/InteractiveAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesFieldOutcomesEndpoints.cs", Scope.GroupGated,
             "/api/rules/events/{targetId}/held-changes/{heldChangeId}/accept — three endpoint filters before the handler, all as the caller and failing closed "
@@ -235,18 +234,19 @@ public partial class RouteAuthorizationGuardTests
             + "Read without Write: 403). The person a snooze belongs to is the systemuserid the first filter resolved, never the request's (spaarke-rules-engine-r1 #4473). "
             + "401/403/404 proven by tests/integration/auth/Rules/ReminderRequestAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesReviewQueueEndpoints.cs", Scope.GroupGated,
-            "/api/rules/review-queue: the docket candidate review queue (spaarke-rules-engine-r1 task 501, FR-28, FR-29). The list, the card and the four dispositions "
+            "/api/rules/review-queue: the docket candidate review queue (spaarke-rules-engine-r1 task 501, FR-28, FR-29). The list, the card, the preview and the four dispositions "
             + "are internal users only (RequireInternalCallerAsync). The card adds RequireReadableCandidate (the caller reads the candidate's right, else the uniform 404) "
-            + "reassign and dismiss RequireWritableCandidate (also the caller's Write on that right: Read without Write is 403), confirm and correct RequireConfirmableCandidate (also the event create check and every fact value readable); the list checks each candidate in its "
+            + "reassign and dismiss RequireWritableCandidate (also the caller's Write on that right: Read without Write is 403), confirm, correct and the preview of either (which writes nothing) RequireConfirmableCandidate (also the event create check and every fact value readable); the list checks each candidate in its "
             + "handler path (HandlerDecisions); the labelled-example export is administrators only (AdminOnlyRoutes). 401/403/404 proven by "
             + "tests/integration/auth/Rules/ReviewQueueAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
-            "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
-            + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
+            "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/close/preview, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close, its preview (which writes nothing) and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
             + "sprk_events, taskId) (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), the bulk close asks the same decision "
             + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
             + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the source Action check, then the origin check, then the right check). "
-            + "Every close, bulk item and confirm also asks it for the row's source Action, before the origin check (task 409c: an absent Action, no Read, no Write or a fault is one 403). "
+            + "The preview makes the checks of a close that leaves Tasks out, in one function with it, so it also needs Write on the right (task 408b-2). "
+            + "Every close, preview, bulk item and confirm also asks it for the row's source Action, before the origin check (task 409c: an absent Action, no Read, no Write or a fault is one 403). "
             + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesTimelineEndpoints.cs", Scope.GroupGated,
             "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in), internal users only (AddEndpointFilter(RequireInternalCallerAsync), the shared uac-r2 filter: a contact, an external or a lookup fault is a 403 before anything is read; TimelineAuthTests must-fire). The right is then read AS THE CALLER, with no "
@@ -254,7 +254,10 @@ public partial class RouteAuthorizationGuardTests
             + "(an unreadable right: the same uniform 404 as an absent one, before anything else is read), its recorded Actions and Tasks through IDataverseUserClient "
             + "(the caller's own security context: an event the caller cannot read is in no entry and no count; their refusal is 403), and a family's members listed as the caller "
             + "(IFamilyMemberSource; none registered today: 503). Nothing is written (spaarke-rules-engine-r1 task 420, FR-20, FR-37). 401/403/404 proven by "
-            + "tests/integration/auth/Rules/TimelineAuthTests.cs."),
+            + "tests/integration/auth/Rules/TimelineAuthTests.cs. "
+            + "/api/rules/actions/{actionId}/left-out-reason (task 408b-2): the same internal-caller filter, then the caller's Read on the Action through the shared record-route filter "
+            + "(AddRecordRouteAccessAuthorizationFilter(\"read\", \"sprk_events\", \"actionId\")), then in the handler LeftOutTaskVisibility for the Action and the right of the query, as the caller; only after "
+            + "its yes is the stored choice read as the application. Every no is the uniform 404. 401/403/404 proven by tests/integration/auth/Rules/LeftOutReasonAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -2693,11 +2696,11 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("GET /api/rules/rights/{id:guid}/timeline", "GetRightTimeline", "IDataverseUserClient", new[] { "TimelineService.GetRightAsync", "ActualEventReader.ReadAsync" },
             "spaarke-rules-engine-r1 task 420: the route names one IP right. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
             + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:165, row security decides: an event the "
-            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). With projected items the Tasks a person left out of the returned Actions are read as the application too; one is in the answer only when LeftOutTaskVisibility finds that the caller can read the Action and the right, and otherwise the answer is the one without it. Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("GET /api/rules/families/{id:guid}/timeline", "GetFamilyTimeline", "IDataverseUserClient", new[] { "TimelineService.GetFamilyAsync", "ActualEventReader.ReadAsync" },
             "spaarke-rules-engine-r1 task 420: the route names a family; its members are listed as the caller (IFamilyMemberSource) and each member right is read as the caller, so a member the caller cannot read is omitted. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
             + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:165, row security decides: an event the "
-            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+            + "caller cannot read is in no entry; their refusal is 403). As the application one question is asked, about returned engine rows only: verified or not, and of which right (ActualEventReader.cs:232). With projected items the Tasks a person left out of the returned Actions are read as the application too; one is in the answer only when LeftOutTaskVisibility finds that the caller can read the Action and the right, and otherwise the answer is the one without it. Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("GET /api/rules/review-queue", "ListReviewQueue", "ICandidateAccess", new[] { "ReviewQueueService.ListAsync" },
             "spaarke-rules-engine-r1 task 501: the list names no record. ReviewQueueService.ListAsync asks ICandidateAccess.CanCallerReadAsync, as the caller, for a "
             + "candidate's right before the candidate is shown (ReviewQueueService.cs:101). A candidate of an unreadable right is left out with no count or flag; a "

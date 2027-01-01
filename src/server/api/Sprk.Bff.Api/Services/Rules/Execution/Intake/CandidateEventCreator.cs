@@ -147,7 +147,7 @@ internal sealed class CandidateEventCreator
     }
 
     /// <summary>Whether the refusal says that the row has no owner: none could be decided, or the decision faulted.</summary>
-    private static bool NoOwner(RecordCreationRefusal refusal) =>
+    internal static bool NoOwner(RecordCreationRefusal refusal) =>
         refusal.Kind == RecordCreationRefusalKind.OwnerUnresolved || refusal.Code == RecordCreationRefusal.OwnerUnavailableCode;
 
     /// <summary>Logs a refused create and answers it. An owner that could not be decided has one code here (<see cref="OwnerNotDecidedCode"/>).</summary>

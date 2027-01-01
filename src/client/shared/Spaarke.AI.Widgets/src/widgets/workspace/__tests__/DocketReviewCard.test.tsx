@@ -1083,8 +1083,8 @@ describe('keyboard focus after a control has gone', () => {
     await loaded();
     await user.click(button('Confirm'));
     await user.click(button('Load again'));
-    expect(queryButton('Load again')).not.toBeInTheDocument();
-    expect(notice()).toHaveFocus();
+    await waitFor(() => expect(queryButton('Load again')).not.toBeInTheDocument());
+    await waitFor(() => expect(notice()).toHaveFocus());
   });
 });
 
