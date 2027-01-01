@@ -4335,3 +4335,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5165 landed eb11eeb4f4, same content as agreed; job stays disabled.
 - 2027-01-01: IP, lock of the family columns of a right: shape agreed with conditions (private notes). Two passes, full SHA due; dev step on the owner's go here.
 - 2027-01-01: IP family lock: three more points answered (private notes). The rules PR for it: full SHA to me before it merges.
+- 2027-01-01: IP: a renewal decision needs the right's family: own small PR, full SHA to me; live before `Rules:IpRenewals:Enabled` in any environment.
