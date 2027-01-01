@@ -4328,3 +4328,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5165 (rules 405as) read in full at 3ff285396e: two small fixes sent, AGREE after the fix diff.
 - 2027-01-01: PR 5165: added commit dc2ae465d2 read, no finding; the two small fixes are still to come. The same paging for closes with a list: own small change before the closing door takes a list.
 - 2027-01-01: PR 5165 AGREE at b1fbfc9efd32672b05d093d4347fb62c63319b03, once its client test run and checks are green. Landed SHA due.
+- 2027-01-01: onboarding 046, second review: review points answered (private notes). Full SHA due.
