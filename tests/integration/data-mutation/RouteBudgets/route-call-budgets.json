@@ -11,8 +11,8 @@
     },
     "document-attach": { "dataverse": 7, "graph": 1, "serviceBus": 1, "metadataReads": 0, "duplicateMetadataReads": 0 },
     "communication-send": {
-      "_reason": "19 = 11 for the send, and 8 reads of the after-create step a communication created directly runs (#4948): its own row, its row once more for its core record, and one list each of sprk_todo, sprk_event, sprk_analysis, sprk_memo, sprk_signal and sprk_decisionrecord rows filed under it. The host's double answers the created row, so these reads are counted.",
-      "dataverse": 19,
+      "_reason": "20 = 12 for the send, and 8 reads of the after-create step a communication created directly runs (#4948): its own row, its row once more for its core record, and one list each of sprk_todo, sprk_event, sprk_analysis, sprk_memo, sprk_signal and sprk_decisionrecord rows filed under it. The host's double answers the created row, so these reads are counted. One of the send's 12 asks whether the mailbox is set not to send (#5147): only when no account on Yes was found, as in this host, and cached for 5 minutes.",
+      "dataverse": 20,
       "graph": 1,
       "serviceBus": 1,
       "metadataReads": 0,
