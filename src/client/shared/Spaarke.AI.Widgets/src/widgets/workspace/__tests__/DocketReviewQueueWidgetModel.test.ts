@@ -168,9 +168,11 @@ describe('sentences', () => {
     ['choiceNotUsed', 'already_recorded', MAY_BE_MISSING],
     ['closeNotFinished', 'not_trusted', ALL_CREATED],
     ['closeNotFinished', 'closed_again', ALL_CREATED],
+    ['closeNotFinished', 'close_record_gone', ALL_CREATED],
     ['closeNotFinished', 'other_choice', MAY_BE_MISSING],
     ['closeNotFinished', 'tries_spent', MAY_BE_MISSING],
     ['closeNotFinished', 'task_gone', MAY_BE_MISSING],
+    ['closeNotFinished', 'closer_may_not', MAY_BE_MISSING],
   ])('words %s with the reason %s, without its code', (kind, reason, words) => {
     expect(caseText(kind, reason)).toBe(words);
     expect(caseReason({ candidateId: null, rightId: RIGHT, kind, reason })).toBeNull();

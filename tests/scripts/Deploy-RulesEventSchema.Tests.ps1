@@ -4,6 +4,7 @@
 # environment and no network: the shared module's single request function (Invoke-Dv) is replaced inside the module by an in-memory
 # Dataverse, and the real script runs against it end to end. A second -Apply run must create nothing and publish only sprk_event.
 # Task 405h slice 1: the field-secured column sprk_engineseal, its grant, and the start of sealing (sprk_RulesSealStartedOn).
+# Task 405as: the start of finishing closes (sprk_RulesCloseFinishStartedOn), by the same rule.
 # Task 405h slice 6: -SecureChangingValues, the field security of the five values that change, a part of its own and off by default.
 
 BeforeAll {
@@ -78,7 +79,7 @@ BeforeAll {
                 if ($Path -match '^fieldsecurityprofiles\((?<id>[^)]+)\)/teamprofiles_association') { return [pscustomobject]@{ value = @($f.TeamMembers) } }
                 if ($Path -match "^fieldpermissions\?.*entityname eq 'sprk_event' and attributelogicalname eq '(?<c>[a-z_]+)'") { return [pscustomobject]@{ value = @($f.Permissions | Where-Object { $_.Column -eq $Matches.c }) } }
                 if ($Path -match '^principalobjectattributeaccessset\?.*\$filter=attributeid eq (?<id>\S+)$') { return [pscustomobject]@{ value = @($f.Shares | Where-Object { $_.attributeid -eq $Matches.id }) } }
-                if ($Path -match "^environmentvariabledefinitions\?.*schemaname eq 'sprk_RulesSealStartedOn'") { return [pscustomobject]@{ value = @($f.Definitions) } }
+                if ($Path -match "^environmentvariabledefinitions\?.*schemaname eq '(?<n>sprk_RulesSealStartedOn|sprk_RulesCloseFinishStartedOn)'") { return [pscustomobject]@{ value = @($f.Definitions | Where-Object { $_.schemaname -eq $Matches.n }) } }
                 throw "fake: unexpected GET $Path"
             }
             if ($Method -eq 'PUT' -and $Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)/Attributes\(LogicalName='(?<c>[a-z_]+)'\)/Microsoft\.Dynamics\.CRM\.(?<k>\w+)AttributeMetadata$") {
@@ -117,7 +118,7 @@ BeforeAll {
                 $f.Writes.Add("permission $($Body.entityname).$($Body.attributelogicalname) $id r=$($Body.canread) c=$($Body.cancreate) u=$($Body.canupdate)"); return $null
             }
             if ($Path -eq 'environmentvariabledefinitions') {
-                $f.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; schemaname = $Body.schemaname; type = $Body.type; defaultvalue = $Body.defaultvalue })
+                $f.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = $(if ($Body.schemaname -eq 'sprk_RulesSealStartedOn') { 'def-1' } else { 'def-close' }); schemaname = $Body.schemaname; type = $Body.type; defaultvalue = $Body.defaultvalue })
                 $f.Writes.Add("definition $($Body.schemaname) solution=$($ExtraHeaders['MSCRM.SolutionUniqueName'])"); return $null
             }
             if ($Path -eq 'RelationshipDefinitions') {
@@ -136,7 +137,7 @@ BeforeAll {
             if ($Path -eq 'PublishXml') { $f.Publishes.Add($Body.ParameterXml); return $null }
             throw "fake: unexpected $Method $Path"
         }
-        # Only -Verify and -RecordSealStart ask for one, for the requests that Invoke-WebRequest (below) answers: the rest is Invoke-Dv.
+        # Only -Verify and the two that record a start ask for one, for the requests that Invoke-WebRequest (below) answers: the rest is Invoke-Dv.
         function script:Get-DataverseToken { if ($global:Fake.AllowToken) { return 'fake-token' }; throw 'fake: a token must never be requested in these tests' }
     }
 
@@ -150,14 +151,15 @@ BeforeAll {
         if ("$Method $path" -eq 'POST environmentvariablevalues') {
             $row = $Body | ConvertFrom-Json -AsHashtable
             $text = [System.Text.Json.JsonDocument]::Parse($Body).RootElement.GetProperty('value').GetString()
-            if ($f.OtherRunRecords) { $f.Values.Add([pscustomobject]@{ Id = $row.environmentvariablevalueid; DefinitionId = 'def-1'; Value = $f.OtherRunRecords; CreatedOn = $f.OtherRunRecords; ModifiedOn = $f.OtherRunRecords }); $f.OtherRunRecords = $null }
+            $definition = $row.'EnvironmentVariableDefinitionId@odata.bind' -replace '^/environmentvariabledefinitions\(|\)$', ''
+            if ($f.OtherRunRecords) { $f.Values.Add([pscustomobject]@{ Id = $row.environmentvariablevalueid; DefinitionId = $definition; Value = $f.OtherRunRecords; CreatedOn = $f.OtherRunRecords; ModifiedOn = $f.OtherRunRecords }); $f.OtherRunRecords = $null }
             if (@($f.Values | Where-Object { $_.Id -eq $row.environmentvariablevalueid }).Count -gt 0) {
                 # The code is in the body of the answer, not in the exception's own message, as Invoke-WebRequest gives it.
                 $refusal = [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('Response status code does not indicate success: 412 (Precondition Failed).'), 'fake', 'InvalidOperation', $null)
                 $refusal.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"0x80040237","message":"Operation failed due to a SQL integrity violation."}}')
                 throw $refusal
             }
-            $f.Values.Add([pscustomobject]@{ Id = $row.environmentvariablevalueid; DefinitionId = ($row.'EnvironmentVariableDefinitionId@odata.bind' -replace '^/environmentvariabledefinitions\(|\)$', ''); Value = $text; CreatedOn = $f.RowCreatedOn; ModifiedOn = $f.RowCreatedOn })
+            $f.Values.Add([pscustomobject]@{ Id = $row.environmentvariablevalueid; DefinitionId = $definition; Value = $text; CreatedOn = $f.RowCreatedOn; ModifiedOn = $f.RowCreatedOn })
             $f.Writes.Add("value $text solution=$($Headers['MSCRM.SolutionUniqueName'])")
         }
         elseif ($path -match '^environmentvariablevalues\?.*_environmentvariabledefinitionid_value eq (?<id>\S+)$') {
@@ -209,7 +211,7 @@ BeforeAll {
 
     # Runs the real script in this process (against the in-memory Dataverse); returns its output text and exit code.
     function Invoke-Script([hashtable]$Arguments) {
-        $global:Fake.AllowToken = [bool]($Arguments.Verify -or $Arguments.RecordSealStart)
+        $global:Fake.AllowToken = [bool]($Arguments.Verify -or $Arguments.RecordSealStart -or $Arguments.RecordCloseFinishStart)
         $out = & $script:ScriptPath @Arguments *>&1 | Out-String
         return [pscustomobject]@{ Out = $out; Exit = $LASTEXITCODE }
     }
@@ -258,6 +260,11 @@ Describe 'modes' {
         { & $script:ScriptPath -PlanOnly -Apply } | Should -Throw '*separate modes*'
         { & $script:ScriptPath -RecordSealStart -Apply } | Should -Throw '*separate modes*'
         { & $script:ScriptPath -RecordSealStart -WhatIf } | Should -Throw '*separate modes*'
+        { & $script:ScriptPath -RecordCloseFinishStart -Apply } | Should -Throw '*separate modes*'
+        { & $script:ScriptPath -RecordCloseFinishStart -WhatIf } | Should -Throw '*separate modes*'
+        { & $script:ScriptPath -RecordCloseFinishStart -RecordSealStart } | Should -Throw '*separate modes*'
+        { & $script:ScriptPath -RecordCloseFinishStart -SecureChangingValues } | Should -Throw '*never with -RecordCloseFinishStart*'
+        { & $script:ScriptPath -RecordCloseFinishStart -SecureCandidatePayload } | Should -Throw '*-SecureCandidatePayload is used with*'
     }
 }
 
@@ -320,7 +327,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $r.Exit | Should -Be 0
         $global:Fake.Writes.Count | Should -Be 0 -Because 'every item exists'
         $r.Out | Should -Match 'created : 0'
-        $r.Out | Should -Match 'skipped : 31' # with the permissions of the payload and the finished column (task 500b); 25 columns (task 500b-1 added sprk_candidatepayload, task 500b sprk_candidatefinished, task 411-pre sprk_officetimezone, task 411c sprk_engineright, task 405h sprk_engineseal), the key, the option, the seal's permission and the environment variable definition
+        $r.Out | Should -Match 'skipped : 32' # with the permissions of the payload and the finished column (task 500b); 25 columns (task 500b-1 added sprk_candidatepayload, task 500b sprk_candidatefinished, task 411-pre sprk_officetimezone, task 411c sprk_engineright, task 405h sprk_engineseal), the key, the option, the seal's permission and the two environment variable definitions (task 405as added the second)
         $global:Fake.Publishes.Count | Should -Be 2 -Because 'a re-run publishes again so a first run whose publish did not finish is healed'
     }
 
@@ -697,8 +704,8 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
         @{ Case = 'an incomplete permission of the writers'; Change = { Add-FakePermission $script:WriterId 'Spaarke Rules Engine Field Writers' 4 0 0 }; Says = 'read=4 create=0 update=0, expected' }
         @{ Case = 'another profile with a permission'; Change = { Add-FakePermission 'other' 'Another Profile' 4 0 0 }; Says = "profile 'Another Profile'" }
         @{ Case = 'the column there and shared on a record'; Change = { $global:Fake.Attrs['sprk_event.sprk_engineseal'] = @{ Type = 'String'; Max = 100; IsSecured = $true; IsAuditEnabled = $true }; $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_engineseal' }) }; Says = 'is shared on single records' }
-        @{ Case = 'a definition with a default value'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; type = 100000000; defaultvalue = '2020-01-01T00:00:00Z' }) }; Says = 'has a default value' }
-        @{ Case = 'a definition of another type'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; type = 100000001; defaultvalue = $null }) }; Says = 'has type 100000001' }
+        @{ Case = 'a definition with a default value'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; schemaname = 'sprk_RulesSealStartedOn'; type = 100000000; defaultvalue = '2020-01-01T00:00:00Z' }) }; Says = 'has a default value' }
+        @{ Case = 'a definition of another type'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; schemaname = 'sprk_RulesSealStartedOn'; type = 100000001; defaultvalue = $null }) }; Says = 'has type 100000001' }
     ) {
         foreach ($mode in 'WhatIf', 'Apply') {
             New-Fake -NoStart
@@ -727,6 +734,7 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
         $r.Out | Should -Match 'sprk_engineseal: text, max length 100, audited, field-secured at create'
         $r.Out | Should -Match "WOULD GRANT permission of 'Spaarke Rules Engine Field Writers' on sprk_event.sprk_engineseal"
         $r.Out | Should -Match 'WOULD CREATE environment variable definition sprk_RulesSealStartedOn'
+        $r.Out | Should -Match 'WOULD CREATE environment variable definition sprk_RulesCloseFinishStartedOn'
         $global:Fake.Writes.Count | Should -Be 0
     }
 }
@@ -833,7 +841,7 @@ Describe '-Verify part 2, the start of sealing (task 405h)' {
         @{ Case = 'a time in another zone'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:30:15+02:00' }; Says = 'is not a valid UTC instant' }
         @{ Case = 'a day that does not exist'; Change = { $global:Fake.Values[0].Value = '2027-02-30T09:30:15Z' }; Says = 'is not a valid UTC instant' }
         @{ Case = 'two values'; Change = { $global:Fake.Values.Add([pscustomobject]@{ Id = 'v2'; DefinitionId = 'def-1'; Value = '2027-01-06T00:00:00Z'; CreatedOn = '2027-01-06T00:00:00Z'; ModifiedOn = '2027-01-06T00:00:00Z' }) }; Says = 'has 2 values, expected 1' }
-        @{ Case = 'two definitions'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-2'; type = 100000000; defaultvalue = $null }) }; Says = '2 environment variable definitions are named sprk_RulesSealStartedOn' }
+        @{ Case = 'two definitions'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-2'; schemaname = 'sprk_RulesSealStartedOn'; type = 100000000; defaultvalue = $null }) }; Says = '2 environment variable definitions are named sprk_RulesSealStartedOn' }
         @{ Case = 'a value with parts of a second'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:30:15.0Z' }; Says = 'is not a valid UTC instant' }
         @{ Case = 'a value row with another id'; Change = { $global:Fake.Values[0].Id = '00000000-0000-0000-0000-0000000000f2' }; Says = 'does not have the id -RecordSealStart gives it' }
         @{ Case = 'a row modified after it was created'; Change = { $global:Fake.Values[0].ModifiedOn = '2027-01-05T09:30:17Z' }; Says = 'was modified after it was created' }
@@ -898,13 +906,15 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
         $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:15 GMT'
     }
 
-    It '-Apply creates the definition in the solution, with no default and no value' {
+    It '-Apply creates the two definitions in the solution, with no default and no value' {
         New-Fake -NoStart
         $null = Invoke-Script @{ Apply = $true }
-        @($global:Fake.Writes | Where-Object { $_ -like 'definition *' }) | Should -Be @('definition sprk_RulesSealStartedOn solution=SpaarkeMaster')
-        $global:Fake.Definitions.Count | Should -Be 1
-        $global:Fake.Definitions[0].type | Should -Be 100000000
-        $global:Fake.Definitions[0].defaultvalue | Should -BeNullOrEmpty
+        @($global:Fake.Writes | Where-Object { $_ -like 'definition *' }) | Should -Be @('definition sprk_RulesSealStartedOn solution=SpaarkeMaster', 'definition sprk_RulesCloseFinishStartedOn solution=SpaarkeMaster')
+        $global:Fake.Definitions.Count | Should -Be 2
+        foreach ($definition in $global:Fake.Definitions) {
+            $definition.type | Should -Be 100000000
+            $definition.defaultvalue | Should -BeNullOrEmpty
+        }
         $global:Fake.Values.Count | Should -Be 0
     }
 
@@ -956,7 +966,7 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
     It 'writes nothing while the definition is not as required and there is no value row: <Case> (must fire)' -TestCases @(
         @{ Case = 'a default value'; Change = { $global:Fake.Definitions[0].defaultvalue = '2027-01-05T09:30:15Z' }; Says = 'has a default value' }
         @{ Case = 'another type'; Change = { $global:Fake.Definitions[0].type = 100000001 }; Says = 'has type 100000001' }
-        @{ Case = 'two definitions'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-2'; type = 100000000; defaultvalue = $null }) }; Says = '2 environment variable definitions' }
+        @{ Case = 'two definitions'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-2'; schemaname = 'sprk_RulesSealStartedOn'; type = 100000000; defaultvalue = $null }) }; Says = '2 environment variable definitions' }
     ) {
         & $Change
         $r = Invoke-Script @{ RecordSealStart = $true }
@@ -1023,6 +1033,102 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
         $r = Invoke-Script @{ RecordSealStart = $true }
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'Run -Apply first'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+}
+
+Describe 'the start of finishing closes (task 405as)' {
+    BeforeEach {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Writes.Clear()
+        $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:15 GMT'
+        $script:CloseStartValueId = '405a5c10-0000-4000-8000-000000000001'
+        function Add-CloseStart([string]$Id = $script:CloseStartValueId, [string]$ModifiedOn = '2027-01-05T09:30:16Z') {
+            $global:Fake.Values.Add([pscustomobject]@{ Id = $Id; DefinitionId = 'def-close'; Value = $script:FirstStart; CreatedOn = '2027-01-05T09:30:16Z'; ModifiedOn = $ModifiedOn; OverriddenCreatedOn = $null })
+        }
+    }
+
+    It '-PlanOnly names both definitions' {
+        $r = Invoke-Script @{ PlanOnly = $true }
+        $r.Out | Should -Match 'environment variable definition sprk_RulesSealStartedOn'
+        $r.Out | Should -Match 'environment variable definition sprk_RulesCloseFinishStartedOn'
+    }
+
+    It '-Verify reads NOT RECORDED while there is none, with or without the definition, and still passes (must not fire)' {
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'Part 4, start of finishing closes: NOT RECORDED'
+        $null = $global:Fake.Definitions.Remove(($global:Fake.Definitions | Where-Object { $_.schemaname -eq 'sprk_RulesCloseFinishStartedOn' }))
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'Part 4, start of finishing closes: NOT RECORDED\. .*no value and no definition'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+
+    It 'writes the time of Dataverse''s answer once, in a value row of its own, and -Verify then reports it; a second run keeps it' {
+        $r = Invoke-Script @{ RecordCloseFinishStart = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'RECORDED: finishing closes started on 2027-01-05T09:30:15Z'
+        @($global:Fake.Writes) | Should -Be @('value 2027-01-05T09:30:15Z solution=') -Because 'one write, and the value is never put in a solution'
+        $row = @($global:Fake.Values | Where-Object { $_.DefinitionId -eq 'def-close' })
+        $row.Count | Should -Be 1
+        $row[0].Id | Should -Be $script:CloseStartValueId
+        $verify = Invoke-Script @{ Verify = $true }
+        $verify.Exit | Should -Be 0 -Because $verify.Out
+        $verify.Out | Should -Match 'Part 4, start of finishing closes: PASS\. Recorded: 2027-01-05T09:30:15Z'
+
+        $global:Fake.Date = 'Fri, 05 Mar 2027 12:00:00 GMT'
+        $global:Fake.Writes.Clear()
+        (Invoke-Script @{ RecordCloseFinishStart = $true }).Out | Should -Match 'ALREADY RECORDED: finishing closes started on 2027-01-05T09:30:15Z'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+
+    It 'the two starts are apart: recording one leaves the other as it is' {
+        New-Fake -NoStart
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:15 GMT'
+        (Invoke-Script @{ RecordCloseFinishStart = $true }).Exit | Should -Be 0
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'Part 2, start of sealing: FAIL\. the start of sealing is not recorded'
+        $r.Out | Should -Match 'Part 4, start of finishing closes: PASS'
+    }
+
+    It '-Verify fails for a start that is not valid, and the record switch does not replace it: <Case> (must fire)' -TestCases @(
+        @{ Case = 'another id'; Change = { Add-CloseStart -Id '405b5ea1-0000-4000-8000-000000000001' }; Says = 'does not have the id -RecordCloseFinishStart gives it' }
+        @{ Case = 'modified'; Change = { Add-CloseStart -ModifiedOn '2027-01-05T10:00:00Z' }; Says = 'the value row of sprk_RulesCloseFinishStartedOn was modified after it was created' }
+        @{ Case = 'two values'; Change = { Add-CloseStart; Add-CloseStart -Id 'v2' }; Says = 'sprk_RulesCloseFinishStartedOn has 2 values, expected 1' }
+    ) {
+        & $Change
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'Part 2, start of sealing: PASS'
+        $r.Out | Should -Match 'Part 4, start of finishing closes: FAIL'
+        $r.Out | Should -Match ([regex]::Escape($Says))
+        $record = Invoke-Script @{ RecordCloseFinishStart = $true }
+        $record.Exit | Should -Be 1
+        $record.Out | Should -Match 'never replaces or deletes a value'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+
+    It '-Verify fails when the definition has a default value or the value cannot be read (must fire)' {
+        $global:Fake.Definitions[1].defaultvalue = '2027-01-05T09:30:15Z'
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'Part 4, start of finishing closes: FAIL\. environment variable sprk_RulesCloseFinishStartedOn has a default value'
+        $global:Fake.Definitions[1].defaultvalue = $null
+        $global:Fake.Fail['^GET environmentvariablevalues.*def-close'] = 'denied'
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'Part 4, start of finishing closes: FAIL\. It could not be read'
+    }
+
+    It 'is refused until the column checks pass, and writes nothing (must fire)' {
+        $global:Fake.Permissions.Clear()
+        $r = Invoke-Script @{ RecordCloseFinishStart = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'REFUSED: the start of finishing closes is recorded only when the column checks pass'
         $global:Fake.Writes.Count | Should -Be 0
     }
 }
@@ -1646,27 +1752,27 @@ Describe 'sprk_candidatepayload is field-secured (task 500b)' {
     }
 }
 
-Describe 'the start of sealing in the repository (task 405h)' {
+Describe 'the recorded starts in the repository (tasks 405h and 405as)' {
     BeforeAll {
         # Files that name the variable and also hold a write call. Textual: a name built at run time is not seen.
         function Get-SealStartWriter([string[]]$Files) {
-            return @($Files | Where-Object { $_ } | Where-Object { $t = Get-Content -Raw -LiteralPath $_; $t -match 'RulesSealStartedOn' -and $t -match '\b(Create|Update|Upsert|Delete|Execute)\w*\s*\(|HttpMethod\.(Post|Patch|Put|Delete)|-Method\s+\W?(POST|PATCH|PUT|DELETE)' })
+            return @($Files | Where-Object { $_ } | Where-Object { $t = Get-Content -Raw -LiteralPath $_; $t -match 'Rules(Seal|CloseFinish)StartedOn' -and $t -match '\b(Create|Update|Upsert|Delete|Execute)\w*\s*\(|HttpMethod\.(Post|Patch|Put|Delete)|-Method\s+\W?(POST|PATCH|PUT|DELETE)' })
         }
         function Get-FilesNamingIt([string[]]$Paths) {
-            return @(git -C $script:RepoRoot grep -l --untracked 'RulesSealStartedOn' -- @Paths | ForEach-Object { Join-Path $script:RepoRoot $_ })
+            return @(git -C $script:RepoRoot grep -l --untracked -E 'Rules(Seal|CloseFinish)StartedOn' -- @Paths | ForEach-Object { Join-Path $script:RepoRoot $_ })
         }
     }
 
-    It 'the solution folder holds the definition with no default and no value' {
-        $folder = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'environmentvariabledefinitions' 'sprk_RulesSealStartedOn'
+    It 'the solution folder holds the definition <Name> with no default and no value' -TestCases @(@{ Name = 'sprk_RulesSealStartedOn' }, @{ Name = 'sprk_RulesCloseFinishStartedOn' }) {
+        $folder = Join-Path $script:RepoRoot 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'environmentvariabledefinitions' $Name
         @(Get-ChildItem $folder -Recurse -File | ForEach-Object Name) | Should -Be @('environmentvariabledefinition.xml')
         $definition = ([xml](Get-Content -Raw (Join-Path $folder 'environmentvariabledefinition.xml'))).environmentvariabledefinition
-        $definition.schemaname | Should -Be 'sprk_RulesSealStartedOn'
+        $definition.schemaname | Should -Be $Name
         $definition.type | Should -Be '100000000'
         $definition.SelectNodes('defaultvalue').Count | Should -Be 0
     }
 
-    It 'no BFF, provisioning or script code but this script writes it (must not fire)' {
+    It 'no BFF, provisioning or script code but this script writes one (must not fire)' {
         Get-SealStartWriter (Get-FilesNamingIt @('src/server/*.cs')) | Should -BeNullOrEmpty
         Get-FilesNamingIt @('scripts/*') | Should -Be @(Join-Path $script:RepoRoot 'scripts/rules/Deploy-RulesEventSchema.ps1')
     }
@@ -1674,7 +1780,7 @@ Describe 'the start of sealing in the repository (task 405h)' {
     It 'the scan reports a file that writes it, and not one that only reads it (controls)' {
         $writes = Join-Path $TestDrive 'Writes.cs'
         $reads = Join-Path $TestDrive 'Reads.cs'
-        Set-Content $writes 'const string V = "sprk_RulesSealStartedOn"; await service.CreateAsync(row, ct);'
+        Set-Content $writes 'const string V = "sprk_RulesCloseFinishStartedOn"; await service.CreateAsync(row, ct);'
         Set-Content $reads 'const string V = "sprk_RulesSealStartedOn"; await service.RetrieveMultipleAsync(query, ct);'
         Get-SealStartWriter @($writes, $reads) | Should -Be @($writes)
     }

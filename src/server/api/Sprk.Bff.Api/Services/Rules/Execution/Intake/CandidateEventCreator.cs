@@ -163,7 +163,7 @@ internal sealed class CandidateEventCreator
     {
         try
         {
-            await _register.OpenCandidateAsync(stored.Id, stored.RightId, ProcessingJobType.RulesEvaluation, _configuration, ct).ConfigureAwait(false);
+            await _register.OpenCandidateAsync(stored.Id, stored.RightId, _configuration, ct).ConfigureAwait(false);
             return true;
         }
         catch (RulesRunRefusedException ex)

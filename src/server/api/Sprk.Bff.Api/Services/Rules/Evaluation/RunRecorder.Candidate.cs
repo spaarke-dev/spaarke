@@ -146,18 +146,12 @@ public partial class RunRecorder
     /// <exception cref="RulesRunOwnerRefusedException">The Secure Record owner team is not exactly one; nothing was written.</exception>
     /// <exception cref="RulesRunRefusedException">Another row is at the entry's id; it is left as it is.</exception>
     internal virtual async Task OpenCandidateAsync(
-        Guid candidateId, Guid rightId, ProcessingJobType jobType, IConfiguration configuration, CancellationToken ct)
+        Guid candidateId, Guid rightId, IConfiguration configuration, CancellationToken ct)
     {
         if (candidateId == Guid.Empty || rightId == Guid.Empty)
             throw new ArgumentException("An entry names its candidate and its right.");
 
         var runId = CandidateRunIdFor(candidateId);
-        var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(_entities, configuration, ct).ConfigureAwait(false);
-        if (refusal is not null)
-            throw new RulesRunOwnerRefusedException(runId, OwnerTeamAmbiguousCode);
-        if (teamId is not { } ownerTeamId || ownerTeamId == Guid.Empty)
-            throw new RulesRunOwnerRefusedException(runId, OwnerTeamNotFoundCode);
-
         var seed = new RulesRunState
         {
             RunId = runId,
@@ -166,22 +160,47 @@ public partial class RunRecorder
             EvaluatedAt = RulesRunState.FormatInstant(NodaTime.Instant.FromDateTimeOffset(_time.GetUtcNow())),
             Candidate = new RunCandidate { CandidateId = candidateId },
         };
-        var row = new Entity(RunEntity, runId)
+        try
+        {
+            await OpenSecureTeamRowAsync(seed, $"{CandidateNamePrefix}{candidateId:N}", candidateId.ToString("N"), ProcessingJobType.RulesEvaluation, configuration, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
+        {
+            if (!await IsOpenEntryOfAsync(runId, candidateId, rightId, ProcessingJobType.RulesEvaluation, ct).ConfigureAwait(false))
+                throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates a row of this recorder that the Secure Record owner team owns, alone and before what it is about: the one method that does, for the register and for the tries of a close (task 405as).
+    /// A seed with an end (<see cref="RulesRunStatus.Completed"/>) is stored as an ended row, any other one as an open row. A row that is already at the id is the caller's to judge.
+    /// </summary>
+    /// <exception cref="RulesRunOwnerRefusedException">The Secure Record owner team is not exactly one; nothing was written.</exception>
+    private async Task OpenSecureTeamRowAsync(
+        RulesRunState seed, string name, string correlationId, ProcessingJobType jobType, IConfiguration configuration, CancellationToken ct)
+    {
+        var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(_entities, configuration, ct).ConfigureAwait(false);
+        if (refusal is not null)
+            throw new RulesRunOwnerRefusedException(seed.RunId, OwnerTeamAmbiguousCode);
+        if (teamId is not { } ownerTeamId || ownerTeamId == Guid.Empty)
+            throw new RulesRunOwnerRefusedException(seed.RunId, OwnerTeamNotFoundCode);
+
+        var ended = seed.Status == RulesRunStatus.Completed;
+        var row = new Entity(RunEntity, seed.RunId)
         {
             [JobTypeColumn] = new OptionSetValue((int)jobType),
             ["ownerid"] = new EntityReference("team", ownerTeamId),
         };
-        FillNewRow(row, seed, $"{CandidateNamePrefix}{candidateId:N}", candidateId.ToString("N"));
-        try
+        FillNewRow(row, seed, name, correlationId);
+        if (ended)
         {
-            // a row of the application's own store, created before the candidate it is about
-            await _entities.CreateAsync(row, ct).ConfigureAwait(false);
+            seed.Status = RulesRunStatus.Completed;
+            foreach (var (column, value) in FinishFields(seed).Where(f => f.Value is not DBNull))
+                row[column] = value;
         }
-        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
-        {
-            if (!await IsOpenEntryOfAsync(runId, candidateId, rightId, jobType, ct).ConfigureAwait(false))
-                throw;
-        }
+
+        // a row of the application's own store, created before what it is about: the candidate, or the first try of a close
+        await _entities.CreateAsync(row, ct).ConfigureAwait(false);
     }
 
     /// <summary>Whether the row at <paramref name="runId"/> is this candidate's open entry; false when there is no row, refused when it is another one.</summary>

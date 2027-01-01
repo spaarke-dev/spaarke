@@ -238,6 +238,9 @@ public sealed class CandidateReviewFixTests
         public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadManyAsync(
             IReadOnlyCollection<Guid> rightIds, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) => throw new InvalidOperationException("resolver fault");
 
+        public Task<IReadOnlyDictionary<Guid, bool?>> CanCallerReadTasksAsync(
+            IReadOnlyCollection<Guid> taskIds, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) => throw new InvalidOperationException("resolver fault");
+
         public Task<bool> CanCallerRecordAsync(Guid rightId, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct) =>
             throw new InvalidOperationException("resolver fault");
 

@@ -11,11 +11,15 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 internal sealed record UnfinishedClose(Guid Id, TaskCloseRecord Close, Guid SourceActionId, Guid RightId, int Tries);
 
 /// <summary>What a source has to finish. <paramref name="LeftOut"/>: there is more, or something it cannot answer with.</summary>
-internal sealed record UnfinishedCloses(IReadOnlyList<UnfinishedClose> Closes, bool LeftOut);
+internal sealed record UnfinishedCloses(IReadOnlyList<UnfinishedClose> Closes, bool LeftOut)
+{
+    /// <summary>Task 405as: a part could not be read, which the closes here do not need. They are worked on, and the run throws at its end as for a source that could not be read.</summary>
+    internal bool PartNotRead { get; init; }
+}
 
 /// <summary>
 /// Where <see cref="TaskCloseFinisher"/> gets closes to finish (spaarke-rules-engine-r1 task 408b-2). A source only says which closes there are and keeps the tries and the end of each; it never
-/// records, submits or judges a Task.
+/// records or submits anything. One without records of its own (task 405as) also decides which closed Tasks are such closes, and has to verify each of them for that.
 /// </summary>
 /// <remarks>
 /// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>ICandidateStore</c>, whose work is a candidate and not a Task. (2) Extension: a close has no candidate; both only share the
@@ -27,7 +31,7 @@ internal interface ITaskCloseSource
     string Name { get; }
 
     /// <summary>
-    /// The closes to finish that nobody wrote since <paramref name="before"/>, longest ago first, at most <paramref name="most"/>. Every one from a row the source has verified. A fault, and an answer
+    /// The closes to finish that nobody wrote since <paramref name="before"/>, longest ago first, at most <paramref name="most"/>. Every one from a record or a Task the source has verified. A fault, and an answer
     /// that is not whole, are thrown: never "none".
     /// </summary>
     Task<UnfinishedCloses> ReadAsync(DateTimeOffset before, int most, CancellationToken ct);
@@ -86,7 +90,7 @@ internal sealed class TaskCloseFinisher
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>One run. Throws when a source could not be read, after the others were worked on.</summary>
+    /// <summary>One run. Throws when a source could not be read whole, after everything else was worked on.</summary>
     internal async Task<TaskCloseFinishRun> RunAsync(string correlationId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
@@ -107,13 +111,15 @@ internal sealed class TaskCloseFinisher
             }
 
             run = run with { LeftOut = run.LeftOut || work.LeftOut };
+            if (work.PartNotRead)
+                unread.Add(source.Name);
             foreach (var close in work.Closes.Take(PerSource))
                 run = await TryAsync(source, close, run, correlationId, ct).ConfigureAwait(false);
         }
 
         _logger.LogInformation("[RULES-CLOSE] finish run: {Met} met, {Finished} finished, {Stopped} stopped ({Listed} for an administrator), {Failed} to try again, more or unusable: {LeftOut}, sources not read: {Unread}.",
             run.Met, run.Finished, run.Stopped, run.Listed, run.Failed, run.LeftOut, unread.Count);
-        return unread.Count == 0 ? run : throw new InvalidOperationException($"The closes of {string.Join(", ", unread)} could not be read.");
+        return unread.Count == 0 ? run : throw new InvalidOperationException($"The closes of {string.Join(", ", unread)} could not be read whole.");
     }
 
     private async Task<TaskCloseFinishRun> TryAsync(ITaskCloseSource source, UnfinishedClose close, TaskCloseFinishRun run, string correlationId, CancellationToken ct)
