@@ -1,20 +1,20 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-31
+> **Last Updated**: 2027-01-01
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`: docs after 041 (97b55cfca3, pushed) and task 043 (d218fada38 plus the fixes of its first review, not pushed, no PR yet). Merged: all code of 041 and the 012 amendment (#5090, #5092, #5110, #5120 e2a60d2f2c, #5114 8ebd0689bb, #5134 d5ad0a454a). |
-| **Active** | Task 043 (Don't Monitor lock, Monitoring administrators): built, both reviews done, in PR. Note: `notes/043-dont-monitor-lock.md`. The lock itself came with 041. |
-| **Next action** | 1. 043: both Opus passes done (no code defect left), complete run at 3bb3648487; PR with Auto-fix; full SHA to uac-r2 (its questions: shared notes); merge on its AGREE and green checks. Creating the team per environment needs the owner's OK. 2. After dev build 127 with #5114 (the Release coordinator tells): worklist configuration row again (owner's go), measured times (one trigger, one on-demand run) to ontology-r1, then 041's live check with our own marked test record (owner's go, step 7.5). No record on dev is flagged before that build. 3. Then 046 (now unblocked by 043), 044 after its deps, 045 with the conditions in its file; private reasons in the shared note `uac-r2-onboarding-041c2-baseline-2026-12-31-PRIVATE.md`. 4. Before the first approval per environment: rights on the storage account, result to uac-r2. |
+| **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`, from master 43358e7b7b. Merged: all code of 041 and the 012 amendment (#5090, #5092, #5110, #5120, #5114, #5134) and 043 (#5144). |
+| **Active** | Between tasks: 043 is merged; 046 is next (not started). |
+| **Next action** | 1. DEV, only on the owner's yes in chat (asked 2027-01-01, no answer yet), one word to the Release coordinator right before: (a) `scripts/Apply-WorklistGridConfiguration.ps1` on dev (`-WhatIf` showed one UPDATE of the worklist row, `-Verify` DRIFT), then `-Verify -RequireRow`; (b) 041's live check (step 7.5): two marked test To Dos past due, one flagged, one run of the job `signal-reevaluation` by hand (rule POL-TODO-OVERDUE), only the unflagged one may raise; unflag, complete both, count flagged rows on all ten tables (0) and tell the Release coordinator. No flag on across 02:20Z to 02:45Z unless agreed with it. Times of one trigger and one on-demand run to ontology-r1. 2. Task 046: its POML holds all conditions; uac-r2 at a full SHA, two review passes. 3. 044 after its deps, 045 with the conditions in its file. 4. Before the first approval per environment: rights on the storage account, result to uac-r2. |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
 | **Uncommitted** | See `git status`. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
-| **Open owner questions** | None now. Later: the worklist configuration row and the live check of 041 after build 127; the Monitoring administrators team per environment (043). Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
+| **Open owner questions** | Asked 2027-01-01: the worklist configuration row and the live check of 041 on dev. Later: the Monitoring administrators team per environment (043). Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
 ## For later tasks
 

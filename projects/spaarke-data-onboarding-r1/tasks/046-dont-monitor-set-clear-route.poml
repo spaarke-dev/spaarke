@@ -68,6 +68,8 @@
     <constraint source="ADR-038">Scope: tests. Module-boundary route tests with fakes for the access probe, membership, baseline API and entity service.</constraint>
     <constraint source="uac-r2 2026-12-31">Scope: `BaselineRecordAsync`. A record that the read does not return is Failed, or has an answer of its own; never Completed. The flag is not cleared on it.</constraint>
     <constraint source="ontology-r1, uac-r2 2026-12-31">Scope: what the person sees. Before the flag is cleared, the person is shown `WillRaise`, `Refused` and `PassedOver`. Completed alone does not clear the flag. Uses 045's proof for field-secured columns of a live rule.</constraint>
+    <constraint source="uac-r2 2027-01-01">Scope: the Monitoring administrators team, per environment, in this order: the owner's yes; `-Apply`; the owner sets the members; `-Verify` by the account that ran `-Apply`; its output to uac-r2; only then `MonitoringAdmin__TeamId`, with its own yes. When `-Verify` still says that account is a member, stop, unless the owner said the account is wanted (`-Verify` passes in that case, a person reads the line). `MonitoringAdmin__TeamName` is set in every environment. On DEV no `-Apply` before this task is close; the owner is asked for both steps together.</constraint>
+    <constraint source="uac-r2 2027-01-01">Scope: the filter. Membership alone is not enough: the person's own rights on the record are asked as well. The user comes from the person's own token; the filter sets the time limit around WhoAmI and `IsMemberAsync`. A path that reads the flag past the caller's own view goes to uac-r2 first.</constraint>
   </constraints>
 
   <knowledge>
