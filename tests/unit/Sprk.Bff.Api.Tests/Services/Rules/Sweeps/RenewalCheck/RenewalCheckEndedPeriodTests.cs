@@ -619,6 +619,21 @@ public sealed class RenewalCheckEndedPeriodTests
         (await SaidAsync(world)).Should().Equal(Of(Own.RenewalRunFailed, 2, "x"));
     }
 
+    [Theory(DisplayName = "405o: a check pass that was not current leaves the earlier failed run of its Action standing; a pass that ended well settles it")]
+    [InlineData(EvaluateActionJobHandler.CheckPassNotCurrentCode, true)]
+    [InlineData(null, false)]
+    public async Task FailedRun_BeforeACheckPassThatAppliedNothing(string? code, bool isListed)
+    {
+        var world = await WithAsync((1, NotPayable));
+        world.Stored.AddClaim(1);
+        var action = world.Stored.AddCompletion(1, Rights.NotPayableAction).Id;
+        world.Stored.AddRun(action: action, status: RulesRunStatus.Failed, error: "x", planned: false);
+        world.Stored.AddRun(action: action, planned: false, pass: RenewalCheckPassKey.Of(1, 3, new string('0', 32), 1)!.ToString(), status: RulesRunStatus.CompletedWithDiagnostics,
+            execution: new RunExecution(EvaluateActionJobHandler.NothingToExecute, code), evaluatedAt: "2026-12-02T09:00:00Z");
+
+        (await SaidAsync(world)).Any(f => f.Code == Own.RenewalRunFailed && f.Reason == "x").Should().Be(isListed);
+    }
+
     [Fact(DisplayName = "405l: the outcome of the period the run was for settles its failure; the outcome of the period whose completion Action started it does not")]
     public async Task FailedRun_WhoseOutcomeSettlesIt()
     {

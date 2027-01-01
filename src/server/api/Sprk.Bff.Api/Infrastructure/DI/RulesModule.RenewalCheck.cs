@@ -31,6 +31,7 @@ public static partial class RulesModule
         services.AddScoped<RenewalCheckIdentity>();
         services.AddScoped<RenewalCheckReader>();
         services.AddScoped<RenewalCheckService>();
+        services.AddScoped<RenewalStartActions>();
         services.AddScoped<RenewalFindingAssignee>();
         services.AddScoped<RenewalFindingTasks>();
         services.AddScoped<RenewalCheckSweep>();

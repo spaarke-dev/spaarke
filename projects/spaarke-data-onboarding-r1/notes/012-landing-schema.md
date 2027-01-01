@@ -66,8 +66,8 @@ Preconditions: the owner's OK in chat; **task 011 applied in DEV first** (`Setup
 
 ```
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun    # once more, after 011 is applied: the batch note disappears
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1            # live; waits up to 180 min for every key to be Active
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1            # 2nd run: must print "Nothing to create or change", exit 0
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply     # live; waits up to 180 min for every key to be Active
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply     # 2nd run: must print "Nothing to create or change", exit 0
 ```
 
 Then: copy the "Key build report" (per-table elapsed time and row count) and the empty-pair lines into this file (evidence for M-ON-5), read back one table with `describe`, update `docs/data-model/onboarding-landing-contract.md` status from Draft to Current, TASK-INDEX row 012 to `✅ [done]` and the POML status to `complete`.
