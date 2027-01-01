@@ -584,6 +584,11 @@ public sealed class CoreAncestorRestamper
                 continue; // a report-only table of the job: its stale rows are reported by the job's own scan, never written here
             }
 
+            if (report.NotInstalledTables.Contains(childTable))
+            {
+                continue; // found not installed earlier in this cascade: asked once, not again below each row
+            }
+
             IReadOnlySet<string> host;
             try
             {

@@ -70,14 +70,29 @@ public class CoreAncestorRestamperTests
     [Fact(DisplayName = "#5150: a child table that is not installed holds no row: the cascade skips and names it, re-stamps the other tables and is complete")]
     public async Task Cascade_SkipsAndNamesAChildTableThatIsNotInstalled()
     {
+        // The event under the communication is gone below too, where a memo could be filed as well.
         var world = CommunicationWithChildren(communicationMatter: MatterB, childCopy: MatterA).NotInstalled("sprk_memo");
 
         var report = await world.Restamper.AfterWriteAsync("sprk_communication", Communication, ["sprk_regardingmatter"]);
 
         report.Complete.Should().BeTrue();
         report.NotInstalledTables.Should().Equal("sprk_memo");
+        world.Probes.Where(p => p == "sprk_memo").Should().ContainSingle("a table that is not installed is asked for once in a cascade");
         foreach (var (entity, id) in new[] { ("sprk_todo", TodoUnderComm), ("sprk_event", EventUnderComm), ("sprk_analysis", AnalysisUnderComm) })
             world.Lookup(entity, id, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
+    [Fact(DisplayName = "#5150: a table that is not installed holds no row, so it takes nothing from 'nothing is filed under the record'")]
+    public async Task FoundNothingUnder_IsTrue_WhereAChildTableIsNotInstalled()
+    {
+        var world = new StampWorld()
+            .Row("sprk_document", Document, [("sprk_matter", "sprk_matter", MatterB)])
+            .NotInstalled("sprk_todo");
+
+        var report = await world.Restamper.AfterWriteAsync("sprk_document", Document, ["sprk_matter"]);
+
+        report.NotInstalledTables.Should().Equal("sprk_todo");
+        report.FoundNothingUnder("sprk_document", Document).Should().BeTrue();
     }
 
     [Fact(DisplayName = "#5150: a child table whose columns can't be read for another reason is a failure, and is not named as not installed")]
