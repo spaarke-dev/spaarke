@@ -427,18 +427,20 @@ public class CommunicationQueueFeedServiceTests
     }
 
     [Theory]
-    [InlineData("__attach_action__:abcd1234")]
-    [InlineData("__create_task__:abcd1234")]
-    [InlineData("sprk_closingdate")]
-    public async Task GetQueueFeedAsync_ExternalCaller_GetsNoProposalTakenFromAnAttachment(string targetField)
+    [InlineData("__attach_action__:abcd1234", ",\"fromEmailAlone\":false")]
+    [InlineData("__create_task__:abcd1234", ",\"fromEmailAlone\":false")]
+    [InlineData("sprk_closingdate", ",\"fromEmailAlone\":false")]
+    [InlineData("__create_task__:abcd1234", "")] // stored before the mark existed
+    public async Task GetQueueFeedAsync_ExternalCaller_GetsOnlyProposalsMarkedAsFromTheEmailAlone(string targetField, string mark)
     {
         var commId = Guid.NewGuid();
         SetupCandidates(CandidateRow(commId, "Notice", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6, threadId: OpenThread));
         SetupThreadPrivacy((OpenThread, PrivacyOpen));
         SetupReviewLog(
-            ProposedRow(commId, "sprk_matter", targetField, confidence: 0.8m, suggestionJson: AttachmentTaskJson),
+            ProposedRow(commId, "sprk_matter", targetField, confidence: 0.8m,
+                suggestionJson: $$"""{"subject":"Other","newValue":"x","citation":{"source":"body","quotedText":"q"}{{mark}}}"""),
             ProposedRow(commId, "sprk_matter", "__create_task__:eeee1234", confidence: 0.8m,
-                suggestionJson: "{\"kind\":\"create-task\",\"subject\":\"From the email\",\"citation\":{\"source\":\"body\"}}"));
+                suggestionJson: "{\"kind\":\"create-task\",\"subject\":\"From the email\",\"citation\":{\"source\":\"body\"},\"fromEmailAlone\":true}"));
 
         var result = await Sut(isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
 

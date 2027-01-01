@@ -145,6 +145,24 @@ public sealed class EmailCreateTaskSeamTests
         suggestion.GetProperty("requireConfirm").GetBoolean().Should().BeTrue();
         suggestion.GetProperty("citation").GetProperty("quotedText").GetString()
             .Should().Be("please circle back with the client about the invoice discrepancy");
+        suggestion.GetProperty("fromEmailAlone").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenTheModelAlsoReadAnAttachment_TheProposalIsNotMarkedFromTheEmailAlone_WhateverSourceItNames()
+    {
+        var capturedCreates = new List<Entity>();
+        var createTaskAi = CreateTaskAiReturning(new TaskCandidate(
+            "Countersign", "Sign and return it.", null, new ProposalCitation("body", "body: sentence 1", "countersign by Friday"), "Asked for.", 0.85));
+        var sut = CreateService(CreateEntityService(capturedCreates).Object, createTaskAi.Object);
+
+        await sut.EnrichAsync(
+            Guid.NewGuid(), CommunicationDirection.Incoming,
+            Message("Notice", "Please see the attachment.") with { AttachmentText = "Please countersign by Friday." },
+            archivedDocumentId: null, CancellationToken.None);
+
+        var row = capturedCreates.Should().ContainSingle().Subject;
+        JsonDocument.Parse((string)row["sprk_aisuggestion"]).RootElement.GetProperty("fromEmailAlone").GetBoolean().Should().BeFalse();
     }
 
     // ── (b) a deadline-bearing candidate does NOT auto-finalize (NFR-06/ADR-015) ──

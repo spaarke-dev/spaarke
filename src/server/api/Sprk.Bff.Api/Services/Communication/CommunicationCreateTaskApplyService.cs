@@ -185,6 +185,9 @@ public sealed record UndoCreateTaskResult(Guid TaskId, int NewStatus);
 /// <inheritdoc />
 public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTaskApplyService
 {
+    /// <summary>An attachment the task may have been taken from could not be read. The Tasks tab words this code.</summary>
+    internal const string AttachmentUnreadableCode = "ATTACHMENT_UNREADABLE";
+
     // As-built sprk_emailreviewlog option-set integers (task 012 verification; mirrors the production constants in
     // CommunicationProposalApplyService / CommunicationQueueFeedService / CommunicationEnrichmentService).
     private const int ReviewActionProposed = 100000001;
@@ -326,14 +329,13 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
         //     deadline-bearing is finalized without a still-verifiable citation).
         var (message, _) = await _envelopeReader.ReconstructEnvelopeAsync(communicationRef.Id, ct).ConfigureAwait(false);
         var sourceText = CitationVerifier.BuildSourceText(message.Subject, message.BodyText, message.AttachmentText);
-        if (!CitationVerifier.IsCitedTextPresent(sourceText, suggestion.Citation?.QuotedText)
-            && !await IsCitedInAnAttachmentAsync(communicationRef.Id, suggestion.Citation?.QuotedText, readAttachments, ct).ConfigureAwait(false))
+        if (!CitationVerifier.IsCitedTextPresent(sourceText, suggestion.Citation?.QuotedText))
         {
-            throw new SdapProblemException(
-                code: "CITATION_NOT_FOUND",
-                title: "Citation Not Verifiable",
-                detail: "The proposal's cited source text was not found in the communication or in an attachment the caller can read; the apply is refused (NFR-06).",
-                statusCode: 422);
+            await RequireCitedInAnAttachmentAsync(communicationRef.Id, sentinelField, suggestion.Citation?.QuotedText, readAttachments, ct)
+                .ConfigureAwait(false);
+
+            // Reading the attachments takes long enough for somebody else to confirm or dismiss the same proposal.
+            await EnsureStillOpenAsync(reviewLogId, communicationRef.Id, targetEntity!, sentinelField, ct).ConfigureAwait(false);
         }
 
         // Task 146: the audit row is owned like its communication. Resolved BEFORE the task is created, so a refusal
@@ -348,7 +350,7 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
             new CreateTaskRequest
             {
                 Subject = Truncate(suggestion.Subject!, 200),
-                Description = suggestion.Description,
+                Description = DescriptionWithSource(suggestion, communicationRef.Id),
                 DueDate = dueDate?.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
                 RegardingObjectId = regardingRecordId,
                 RegardingObjectType = targetEntity,
@@ -775,18 +777,41 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
     }
 
     /// <summary>
-    /// Whether the quote is in the text of one of the email's attachments, read as the confirming person sees them. The rebuilt email carries no
+    /// Refuses unless the quote is in the text of one of the email's attachments, read as the confirming person sees them. The rebuilt email carries no
     /// attachment text, so without this a task found in an attachment could never be confirmed. Asked only when the email itself does not hold it.
     /// </summary>
-    private static async Task<bool> IsCitedInAnAttachmentAsync(
-        Guid communicationId, string? quotedText,
+    private static async Task RequireCitedInAnAttachmentAsync(
+        Guid communicationId, string sentinelField, string? quotedText,
         Func<Guid, CancellationToken, Task<CommunicationAttachmentTextResponse>> readAttachments, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(quotedText))
-            return false;
+        IReadOnlyList<CommunicationAttachmentTextItem> attachments = string.IsNullOrWhiteSpace(quotedText)
+            ? []
+            : (await readAttachments(communicationId, ct).ConfigureAwait(false)).Attachments;
+        if (attachments.Any(a => CitationVerifier.IsCitedTextPresent(a.Text, quotedText)))
+            return;
 
-        var response = await readAttachments(communicationId, ct).ConfigureAwait(false);
-        return response.Attachments.Any(a => CitationVerifier.IsCitedTextPresent(a.Text, quotedText));
+        // "Could not be read" is not "is not there": the person is told which, because trying again helps only for the first.
+        var unread = !string.IsNullOrWhiteSpace(quotedText)
+            && (attachments.Any(a => !a.Extractable) || (attachments.Count == 0 && EmailTaskProposal.IsFromAttachment(sentinelField)));
+        throw unread
+            ? new SdapProblemException(
+                code: AttachmentUnreadableCode,
+                title: "Attachment Not Readable",
+                detail: "The proposal's cited source text was not found in the communication, and an attachment could not be read; the apply is refused (NFR-06).",
+                statusCode: 422)
+            : new SdapProblemException(
+                code: "CITATION_NOT_FOUND",
+                title: "Citation Not Verifiable",
+                detail: "The proposal's cited source text was not found in the communication or in an attachment the caller can read; the apply is refused (NFR-06).",
+                statusCode: 422);
+    }
+
+    /// <summary>The created task says which email it came from and quotes the sentence, after the proposal's own description.</summary>
+    private static string DescriptionWithSource(CreateTaskSuggestion suggestion, Guid communicationId)
+    {
+        var locator = suggestion.Citation?.Locator ?? suggestion.Citation?.Source ?? "email";
+        var provenance = $"Provenance: source communication {communicationId:D}; {locator}. \"{suggestion.Citation?.QuotedText}\"";
+        return string.IsNullOrWhiteSpace(suggestion.Description) ? provenance : $"{suggestion.Description}\n\n{provenance}";
     }
 
     /// <summary>

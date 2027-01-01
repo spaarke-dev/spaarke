@@ -344,10 +344,11 @@ public sealed class CommunicationQueueFeedService
             var targetEntity = row.GetAttributeValue<string>(ReviewTargetEntityField);
             var targetRecordId = row.GetAttributeValue<string>(ReviewTargetRecordIdField);
 
-            // An external caller's feed holds only proposals taken from the email itself.
+            // An external caller's feed holds only proposals taken from the email itself. A row stored without the mark is left out. "Submit as
+            // request" quotes nothing.
             if (isExternal
-                && (EmailTaskProposal.IsFromAttachment(targetField)
-                    || string.Equals(suggestion?.Citation?.Source, "attachment", StringComparison.OrdinalIgnoreCase)))
+                && suggestion?.FromEmailAlone != true
+                && !string.Equals(targetField, SubmitAsRequest.TargetField, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -663,7 +664,8 @@ public sealed class CommunicationQueueFeedService
         string? Kind = null,
         string? Subject = null,
         string? Description = null,
-        string? DueDate = null);
+        string? DueDate = null,
+        bool? FromEmailAlone = null);
 
     private sealed record ProposalCitation(string? Source, string? Locator, string? QuotedText);
 

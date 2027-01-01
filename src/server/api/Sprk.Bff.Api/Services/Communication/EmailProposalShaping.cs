@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Services.Communication.Models;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -164,6 +165,12 @@ internal static class EmailTaskProposal
 
     /// <summary>A task found in one attachment (FR-13).</summary>
     public const string FromAttachmentPrefix = "__attach_action__:";
+
+    /// <summary>
+    /// Whether everything the model was given came from the email itself. Stored with each proposal as <c>fromEmailAlone</c>, in code: the source
+    /// the model names for its quote is not evidence.
+    /// </summary>
+    public static bool IsFromEmailAlone(NormalizedMessage message) => string.IsNullOrWhiteSpace(message.AttachmentText);
 
     public static bool IsFromAttachment(string? targetField) =>
         targetField?.StartsWith(FromAttachmentPrefix, StringComparison.Ordinal) == true;

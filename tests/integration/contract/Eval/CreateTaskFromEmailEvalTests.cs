@@ -280,6 +280,11 @@ public class CreateTaskFromEmailEvalTests
 
         DependenciesOf(typeof(CommunicationEnrichmentService)).Should().NotContain(typeof(IActionSeam),
             "every candidate, with or without a due date, is stored as a proposal that waits for a person");
+        // The service can resolve others from a scope, so its source is read too.
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Services",
+            "Communication", "CommunicationEnrichmentService.cs"));
+        source.Should().NotContain("IActionSeam").And.NotContain(".CreateTaskAsync(");
+
         DependenciesOf(typeof(CommunicationCreateTaskApplyService)).Should().Contain(typeof(IActionSeam),
             "the confirmed task is created through the shipped create-task write core (FR-14/ADR-039)");
     }

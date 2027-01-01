@@ -1072,7 +1072,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
 
             await StoreProposedRowAsync(
                 communicationId, entityLogicalName, recordId, allowRow, candidate,
-                oldValue, coercedValue, privilegeFlagged, ct, ownerLookups).ConfigureAwait(false);
+                oldValue, coercedValue, privilegeFlagged, EmailTaskProposal.IsFromEmailAlone(message), ct, ownerLookups).ConfigureAwait(false);
             storedCount++;
         }
 
@@ -1265,6 +1265,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string? oldValue,
         string coercedValue,
         bool privilegeFlagged,
+        bool fromEmailAlone,
         CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
@@ -1283,6 +1284,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             confidence = candidate.Confidence,
             requireConfirm = allowRow.RequireConfirm,
             privilegeFlagged, // ADR-015: carried as a flag, never a suppress/auto-act decision
+            fromEmailAlone,
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -1448,7 +1450,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
 
                 // Owner 2027-01-01: every task found in an email waits for a person. The Proposed row stays open; nothing is created here.
                 await StoreCreateTaskProposedRowAsync(
-                    communicationId, entityLogicalName, recordId, sentinelField, candidate, ct, ownerLookups).ConfigureAwait(false);
+                    communicationId, entityLogicalName, recordId, sentinelField, candidate, EmailTaskProposal.IsFromEmailAlone(message), ct, ownerLookups)
+                    .ConfigureAwait(false);
                 pendingCount++;
             }
 
@@ -1488,6 +1491,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         Guid recordId,
         string sentinelField,
         TaskCandidate candidate,
+        bool fromEmailAlone,
         CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
@@ -1507,6 +1511,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             reason = candidate.Reason,
             confidence = candidate.Confidence,
             requireConfirm = true,
+            fromEmailAlone,
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -1632,6 +1637,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             // The reviewer's choices (r5 renders); r1 supplies the data (C-3). Nothing auto-finalizes.
             options = new[] { "create-new-record", "file-onto-referenced", "dismiss" },
             requireConfirm = true, // ADR-015: never auto-finalized
+            fromEmailAlone = true, // the detector reads the subject and the body only
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -1875,6 +1881,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             reason = candidate.Reason,
             confidence = candidate.Confidence,
             requireConfirm = true,
+            fromEmailAlone = false,
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 

@@ -79,7 +79,7 @@ public sealed class CreateTaskApplySeamTests
         {
             Attachments =
             [
-                new() { AttachmentId = Guid.NewGuid(), FileName = "scan.png", Extractable = false },
+                new() { AttachmentId = Guid.NewGuid(), FileName = "other.pdf", Extractable = true, Text = "Something else." },
                 new() { AttachmentId = Guid.NewGuid(), FileName = "notice.pdf", Extractable = _attachmentText is not null, Text = _attachmentText },
             ],
         });
@@ -162,17 +162,38 @@ public sealed class CreateTaskApplySeamTests
 
         await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
-        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        _actionSeam.Verify(s => s.CreateTaskAsync(
+            It.Is<CreateTaskRequest>(r => r.Description!.Contains($"Provenance: source communication {CommunicationId:D};")),
+            It.IsAny<CancellationToken>()), Times.Once);
         _generic.Verify(g => g.CreateAsync(
             It.Is<Entity>(e => e.LogicalName == "sprk_emailreviewlog" && (string)e["sprk_targetfield"] == targetField
                 && ((OptionSetValue)e["sprk_action"]).Value == ActionApplied),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task ApplyAsync_WhenTheProposalIsResolvedWhileTheAttachmentsAreRead_Returns409_AndCreatesNothing()
+    {
+        var sut = BuildSut();
+        _targetField = "__attach_action__:abcd1234";
+        _reviewLogWalk = new(new List<Entity> { ProposedRow(_targetField) });
+        _bodyText = "Please see the attached notice.";
+        _attachmentText = "Please file the discovery responses by September 1.";
+
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), (id, ct) =>
+        {
+            _reviewLogWalk = new(new List<Entity>());
+            return ReadAttachments(id, ct);
+        }, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("PROPOSAL_ALREADY_RESOLVED");
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Theory]
-    [InlineData(null)] // the caller may not read it
-    [InlineData("Another text.")]
-    public async Task ApplyAsync_WhenNoReadableAttachmentHoldsTheQuote_Returns422_AndCreatesNothing(string? attachmentText)
+    [InlineData(null, "ATTACHMENT_UNREADABLE")] // the caller may not read it, or its text could not be taken
+    [InlineData("Another text.", "CITATION_NOT_FOUND")]
+    public async Task ApplyAsync_WhenNoReadableAttachmentHoldsTheQuote_Returns422_AndCreatesNothing(string? attachmentText, string code)
     {
         var sut = BuildSut();
         _targetField = "__attach_action__:abcd1234";
@@ -182,7 +203,7 @@ public sealed class CreateTaskApplySeamTests
 
         var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
-        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("CITATION_NOT_FOUND");
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(code);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -210,6 +231,8 @@ public sealed class CreateTaskApplySeamTests
     {
         var sut = BuildSut();
         TheStoredEmailIsHtml("<html><body><p>The discovery responses were filed.</p></body></html>");
+
+        _attachmentText = "Another text."; // every attachment was read, and none holds the quote
 
         var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 

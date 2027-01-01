@@ -169,6 +169,7 @@ public sealed class EmailAttachmentActionSeamTests
 
         var proposed = JsonDocument.Parse((string)row["sprk_aisuggestion"]).RootElement;
         proposed.GetProperty("requireConfirm").GetBoolean().Should().BeTrue();
+        proposed.GetProperty("fromEmailAlone").GetBoolean().Should().BeFalse();
         proposed.GetProperty("kind").GetString().Should().Be("attachment-action");
         var citation = proposed.GetProperty("citation");
         citation.GetProperty("source").GetString().Should().Be("attachment");
