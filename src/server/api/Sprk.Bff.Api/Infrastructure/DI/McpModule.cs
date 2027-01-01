@@ -4,6 +4,7 @@ using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Server;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.CardTest;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
@@ -102,6 +103,7 @@ public static class McpModule
                         RecordCardWidgetResource.Instance,
                         RecordCreateWidgetResource.Instance,
                         SubmitRequestWidgetResource.Instance,
+                        CardTestWidgetResource.Instance,
                     };
                 }
             };

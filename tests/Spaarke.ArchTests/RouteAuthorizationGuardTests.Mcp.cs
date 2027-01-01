@@ -94,6 +94,7 @@ public partial class RouteAuthorizationGuardTests
         ("Agreements", McpToolsAgreements),
         ("Rules", McpToolsRules), // spaarke-rules-engine-r1 task 604
         ("Intake", McpToolsIntake), // spaarke-intake-pipeline-r1 task 044
+        ("CardTest", McpToolsCardTest), // throwaway test branch
     ];
 
     private static readonly Regex McpToolClass = new(
@@ -968,6 +969,7 @@ public partial class RouteAuthorizationGuardTests
             "Api/Mcp/LegalOperations/Records/RecordCardWidgetResource.cs",
             "Api/Mcp/LegalOperations/Records/RecordCreateWidgetResource.cs",
             "Api/Mcp/LegalOperations/Intake/SubmitRequestWidgetResource.cs",
+            "Api/Mcp/LegalOperations/CardTest/CardTestWidgetResource.cs", // throwaway test branch
         }
             .Select(p => new SourceUnit(p, ReadRepoFile("src/server/api/Sprk.Bff.Api/" + p)!))
             .ToArray();
@@ -978,7 +980,7 @@ public partial class RouteAuthorizationGuardTests
         }
 
         Assert.Contains("ConfigureSessionOptions", ReadRepoFile("src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs")!, StringComparison.Ordinal);
-        Assert.Matches(@"ResourceCollection = new McpServerResourceCollection\s*\{\s*DecisionsWidgetResource\.Instance,\s*BriefingWidgetResource\.Instance,\s*SearchResultsWidgetResource\.Instance,\s*PlaybookRunWidgetResource\.Instance,\s*EmailComposeWidgetResource\.Instance,\s*RecordCardWidgetResource\.Instance,\s*RecordCreateWidgetResource\.Instance,\s*SubmitRequestWidgetResource\.Instance,?\s*\}",
+        Assert.Matches(@"ResourceCollection = new McpServerResourceCollection\s*\{\s*DecisionsWidgetResource\.Instance,\s*BriefingWidgetResource\.Instance,\s*SearchResultsWidgetResource\.Instance,\s*PlaybookRunWidgetResource\.Instance,\s*EmailComposeWidgetResource\.Instance,\s*RecordCardWidgetResource\.Instance,\s*RecordCreateWidgetResource\.Instance,\s*SubmitRequestWidgetResource\.Instance,\s*CardTestWidgetResource\.Instance,?\s*\}",
             ReadRepoFile("src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs")!);
 
         // Task 030 widget exception (2026-11-14). Sanctioned: McpModule, a static Api/Mcp class, one Create(Read, ...), Read().

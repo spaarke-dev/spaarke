@@ -468,6 +468,8 @@ public sealed class McpHostContractTests :
                 "spaarke_compute_deadlines", // rules-engine-r1 task 604
                 "spaarke_list_applicable_rules", // rules-engine-r1 task 604
                 "spaarke_explain_deadline", // rules-engine-r1 task 604
+                "spaarke_show_card_test", // throwaway test branch
+                "spaarke_get_card_test_reply", // throwaway test branch (app-only)
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 

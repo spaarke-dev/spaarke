@@ -357,6 +357,8 @@ public sealed class McpCallerPathTests
             ["spaarke_compute_deadlines"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
             ["spaarke_list_applicable_rules"] = ["actionId", "asOfDate", "familyId", "rightId"], // rules-engine-r1 task 604
             ["spaarke_explain_deadline"] = ["taskId"], // rules-engine-r1 task 604
+            ["spaarke_show_card_test"] = [], // throwaway test branch
+            ["spaarke_get_card_test_reply"] = ["value"], // throwaway test branch
         }, options => options.WithStrictOrdering());
     }
 
