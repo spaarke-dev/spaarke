@@ -430,6 +430,40 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         h.Created.Should().BeEmpty();
     }
 
+    /// <summary>The question before a write has the answer of the write: the same rights can be filed.</summary>
+    [Theory]
+    [InlineData("one family", true)]
+    [InlineData("the family's own column only", true)]
+    [InlineData("none", false)]
+    [InlineData("two different ones", false)]
+    [InlineData("the right is gone", false)]
+    [InlineData("a failed read", null)]
+    public async Task WhetherTheRightIsUnderOneFamily_IsAnsweredAsTheWriteWould(string families, bool? filed)
+    {
+        var (h, writer) = World();
+        var right = h.Rows[("sprk_ipright", Right)];
+        switch (families)
+        {
+            case "the family's own column only": right.Attributes.Remove("sprk_regardingipfamily"); break;
+            case "none": right.Attributes.Clear(); break;
+            case "two different ones": right["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", Guid.NewGuid()); break;
+            case "the right is gone":
+                h.RowReadFault = new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "gone");
+                break;
+            case "a failed read": h.RowReadFault = new TimeoutException("later"); break;
+        }
+
+        string? writes = null, asked = null;
+        try { await WriteAsync(writer, Close()); }
+        catch (DecisionRecordRefusedException refused) { writes = refused.Reason; }
+
+        try { asked = await writer.IsIpRightUnderOneFamilyAsync(Right, default) ? null : DecisionRecordRefusalReason.SubjectUnfileable; }
+        catch (DecisionRecordRefusedException refused) { asked = refused.Reason; }
+
+        asked.Should().Be(writes).And.Be(filed switch { true => null, false => DecisionRecordRefusalReason.SubjectUnfileable, null => DecisionRecordRefusalReason.FilingFailed });
+        h.Created.Should().HaveCount(filed == true ? 1 : 0);
+    }
+
     public static TheoryData<string> Invalid => new()
     {
         "facts of another period", "facts without the row's creation", "a creation that is no whole second",

@@ -4713,6 +4713,26 @@ public sealed class DecisionRecordWriter
         return WriteIpPeriodRecordAsync(facts, facts.ChangedBy, reason, reference: null, facts.PriorDecidedOn, identities, ct);
     }
 
+    /// <summary>
+    /// Whether a Decision Record about IP right <paramref name="rightId"/> can be filed: the right is there and names exactly one family. By the derivation that
+    /// the entries above file by. Writes nothing. For a route that answers before it writes.
+    /// </summary>
+    /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: the filing step of the entries above. Extension: it runs inside a write. Cost of
+    /// doing nothing: a form offers an answer that cannot be recorded, and the person is told to try again.</remarks>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.FilingFailed"/>: it could not be read; a retry may answer.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<bool> IsIpRightUnderOneFamilyAsync(Guid rightId, CancellationToken ct)
+    {
+        var subject = new DecisionRecordRef(IpRightTable, rightId);
+        var derived = await _coreAncestors.ResolveStampsAsync(subject.Entity, subject.Id, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
+        if (!derived.Succeeded)
+        {
+            return derived.IsPermanent ? false : throw FilingFailed(subject, derived.Error);
+        }
+
+        return derived.Stamps is [var own] && string.Equals(own.EntityType, IpFamilyTable, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<DecisionRecordWriteResult> WriteIpPeriodRecordAsync(
         Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string? reason, string? reference, DateTime? rowDecidedOn, ApplicationRecordIdentities identities,
         CancellationToken ct)

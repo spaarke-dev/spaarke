@@ -16,7 +16,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Order, the same for each route.</b> (1) The request's shape. (2) The caller: who they are, and their rights on the renewal's right, asked as the
 /// caller. For that only the row's lookup to its right is read, as the application. A renewal that is not there and a right the caller may not use give ONE
 /// answer (404), whatever comes after. (3) <see cref="IpRenewalCloseAvailability"/>, with the outcome the person chose. Then the caller's rights on the renewal
-/// rows (<see cref="IpRenewalReadRights"/>), with the same 404. (4) Only now the row's content, and the rules. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
+/// rows (<see cref="IpRenewalReadRights"/>), with the same 404. (4) Only now the row's content, the rules, and for a close or a decision whether the right is under one
+/// family. (5) The Decision Record. (6) W5 (<see cref="IpRenewalDecisionWriter"/>), the only writer of the row, which judges everything again under the right's
 /// lease and asks there again whether the caller may change the row. (7) The raise to the rules engine. Nothing is written before (5).</para>
 /// <para><b>From (5) on the request's cancellation is not used</b>: a person who leaves the page stops neither the write nor the raise that follows it. And from
 /// there a fault is never answered with "the period was not changed" (<see cref="FromTheWriteOnAsync"/>). A refusal by W5 is: its Decision Record exists then, and
@@ -201,6 +202,7 @@ internal sealed partial class IpRenewalByHand
         IpRenewalDecisionRules.PaymentUnderWayCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPaymentUnderWay,
             $"A payment for this period is under way, {NotChanged} This page cannot stop the payment."),
         IpRenewalDecisionRules.ReasonRequiredCode => ReasonRequired,
+        IpRenewalDecisionRules.FamilyMissingCode => FamilyMissing,
         IpRenewalDecisionRules.MistakeStatedCode => AlreadyStated,
         IpRenewalDecisionRules.StatementsUnreadableCode => MistakeUnreadable,
         IpRenewalDecisionRules.PaidDateInFutureCode => CorrectionInvalid("The date the fee was paid cannot be in the future."),
@@ -212,6 +214,9 @@ internal sealed partial class IpRenewalByHand
     private static Refusal Changed { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
         $"The renewal changed in between, {NotChanged} Reload it and try again.");
 
+    private static Refusal FamilyMissing { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.FamilyMissing,
+        "The family of this right could not be read or is missing.");
+
     private static Refusal NotConfirmed { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalCloseNotConfirmed,
         "The change could not be confirmed, so the period may already be changed. Send the same request again: it is never recorded twice.");
 
@@ -221,6 +226,11 @@ internal sealed partial class IpRenewalByHand
     // =====================================================================================
     // Shared steps
     // =====================================================================================
+
+    /// <summary>The refusal for a right that is not under exactly one family, so no change of its renewals can be recorded; null when it is. Asked only after the
+    /// caller's rights on the right and on its renewals. A fault propagates: it is a retry.</summary>
+    private async Task<Refusal?> FamilyRefusalAsync(Caller caller, CancellationToken ct) =>
+        await _records.IsIpRightUnderOneFamilyAsync(caller.RightId, ct).ConfigureAwait(false) ? null : FamilyMissing;
 
     /// <summary>
     /// The answer of <paramref name="work"/>, as HTTP. A fault that reaches this comes from before the first write, or is a Decision Record that was certainly not
@@ -241,7 +251,7 @@ internal sealed partial class IpRenewalByHand
             // The fault itself is not logged: it may carry what was sent (ADR-015).
             _logger.LogError("{Tag} fault | RenewalId: {RenewalId} | Exception: {ExceptionType} | Reason: {Reason} | TraceId: {TraceId}",
                 Tag, renewalId, ex.GetType().Name, (ex as DecisionRecordRefusedException)?.Reason ?? "none", traceId);
-            refusal = CheckFailed;
+            refusal = ex is DecisionRecordRefusedException { Reason: DecisionRecordRefusalReason.SubjectUnfileable } ? FamilyMissing : CheckFailed;
         }
 
         _logger.LogWarning("{Tag} refused | RenewalId: {RenewalId} | Status: {Status} | Code: {Code} | TraceId: {TraceId}",

@@ -268,6 +268,10 @@ const TEXTS: Readonly<Record<string, IText>> = {
     title: 'Your access could not be checked',
     body: `${NOTHING} ${SOON}`,
   },
+  ip_family_missing: {
+    title: 'The family of this right could not be read or is missing',
+    body: `${NOTHING} ${ASK_ADMIN}`,
+  },
   ip_renewal_payment_under_way: {
     title: 'A payment for this period is under way',
     body: `${NOTHING} This page cannot stop the payment.`,

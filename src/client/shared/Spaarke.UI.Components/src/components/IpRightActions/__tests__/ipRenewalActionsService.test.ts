@@ -208,6 +208,16 @@ describe('what a refusal says of the change', () => {
     expect(byHand).toContain('"so the period was not changed."');
   });
 
+  it.each(['close', 'decision'] as const)(
+    'a right without one family, for %s: the words of the server, and no retry',
+    action => {
+      const text = renewalProblemText({ status: 409, code: 'ip_family_missing', detail: 'x' }, false, action);
+      expect(byHand).toContain(`"${text.title}."`);
+      expect(text.body).toBe('The period was not changed. Ask an administrator to look at it.');
+      expect(settlesRenewalRequest({ status: 409, code: 'ip_family_missing' } as never)).toBe(true);
+    }
+  );
+
   it.each(['ip_renewal.busy', 'ip_renewal.lease_lost'])('%s: the same request finishes it', code => {
     expect(renewalProblemText({ status: 503, code }).body).toBe(
       'The period was not changed. Wait a moment. Send the same request again to finish it.'

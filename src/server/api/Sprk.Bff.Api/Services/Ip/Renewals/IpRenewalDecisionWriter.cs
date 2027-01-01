@@ -915,6 +915,11 @@ internal sealed partial class IpRenewalDecisionWriter
         {
             return (null, Refused(input, IpRenewalDecisionRules.DecisionRecordInvalidCode));
         }
+        catch (DecisionRecordRefusedException refused) when (refused.Reason == DecisionRecordRefusalReason.SubjectUnfileable)
+        {
+            // Refused before the create, by what the right names: no record was written, and none is there.
+            return (null, Refused(input, IpRenewalDecisionRules.FamilyMissingCode));
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // A create that timed out may have landed: the read below decides.

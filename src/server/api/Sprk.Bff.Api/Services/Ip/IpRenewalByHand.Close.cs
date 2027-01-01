@@ -193,11 +193,12 @@ internal sealed partial class IpRenewalByHand
     private static Refusal AlreadyClosed { get; } = new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalAlreadyClosed,
         $"This period is already closed, {NotChanged} Reload it to see how.");
 
-    /// <summary>Why the period cannot be closed now: W5's own rules, then a Task of it that somebody is closing. Null when nothing stands in the way.</summary>
+    /// <summary>Why the period cannot be closed now: W5's own rules, then the right's family, then a Task of it that somebody is closing. Null when nothing stands
+    /// in the way.</summary>
     private async Task<Refusal?> NotOpenNowAsync(IpRenewalLook look, Caller caller, CancellationToken ct) =>
         await _decisions.PersonCloseProblemAsync(look, caller.RightId, ct).ConfigureAwait(false) is { } problem
             ? RefusalOf(problem)
-            : await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false);
+            : await FamilyRefusalAsync(caller, ct).ConfigureAwait(false) ?? await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false);
 
     /// <summary>
     /// A Task of the period that somebody is closing now. Its name and the person are shown only when it is certain that THIS caller may read the Task; the log

@@ -351,6 +351,10 @@ internal static class IpRenewalDecisionRules
     /// <summary>Retryable (change of the decision): whether the period is stated as closed by mistake could not be read.</summary>
     internal const string StatementsUnreadableCode = "ip_renewal.statements_unreadable";
 
+    /// <summary>Final (change of the decision): the right is not under exactly one family, so the change cannot be recorded. Not
+    /// <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>, which a retry can answer.</summary>
+    internal const string FamilyMissingCode = "ip_renewal.family_missing";
+
     /// <summary>Final: a payment of the period is under way (<see cref="IsPaymentUnderWay"/>), so neither a Hold nor an Abandon is stored.</summary>
     internal const string PaymentUnderWayCode = "ip_renewal.payment_under_way";
 

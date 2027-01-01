@@ -89,12 +89,12 @@ internal sealed partial class IpRenewalByHand
 
         var ofThePeriod = NotDecidable(look);
         IpDecisionChangeGround? ground = null;
-        Refusal? closing = null;
+        Refusal? inTheWay = null;
         if (ofThePeriod is null)
         {
             ground = await _decisions.DecisionChangeGroundAsync(look, caller.RightId, ct).ConfigureAwait(false);
             ofThePeriod = ground.PeriodProblem is { } problem ? DecisionRefusalOf(problem)
-                : closing = await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false);
+                : inTheWay = await FamilyRefusalAsync(caller, ct).ConfigureAwait(false) ?? await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false);
         }
 
         if (ofThePeriod is { Status: >= StatusCodes.Status500InternalServerError })
@@ -103,7 +103,7 @@ internal sealed partial class IpRenewalByHand
         // Each answer with what the change would say of it. A reason that is missing is the form's to ask for.
         PreviewRefusal? Of(string decision) => ShownOf(ground is null ? ofThePeriod
             : ground.ProblemOf(decision, reason: null) is { } problem and not IpRenewalDecisionRules.ReasonRequiredCode ? DecisionRefusalOf(problem, ground)
-            : closing);
+            : inTheWay);
 
         var decision = IpRenewalDecisionKey.PriorText(row.Decision);
         var decidedBy = IpRenewalDecisionRules.ActorTextOf(row);
@@ -156,8 +156,8 @@ internal sealed partial class IpRenewalByHand
         var ground = await _decisions.DecisionChangeGroundAsync(look, caller.RightId, ct).ConfigureAwait(false);
         if (ground.ProblemOf(request.Decision, request.Reason) is { } problem)
             return (null, DecisionRefusalOf(problem, ground));
-        if (await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false) is { } closing)
-            return (null, closing);
+        if ((await FamilyRefusalAsync(caller, ct).ConfigureAwait(false) ?? await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false)) is { } inTheWay)
+            return (null, inTheWay);
 
         return await FromTheWriteOnAsync(renewalId, () => WriteChangeAsync(caller, request, IpRenewalDecisionRules.IsAbandoned(row))).ConfigureAwait(false);
     }, ct);
