@@ -4404,3 +4404,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: data-onboarding: an import never updates a sprk_communication through a match (flag and skip stay); refused when the mapping is loaded and again by the writer, in task 037.
 - 2027-01-01: PR 5174 LANDED 99a4bf10f38b62945b4f43fc05388ff00a7fa4d1 (tree = agreed head merged in). Not in build 129. Before a rules release outside dev: rows 182, 185 and the list to uac-r2.
 - 2027-01-01: 063h LANDED as PR 5196, e8ab05f7c8aeae497e35b093c84fbdaeeac2a0ed (agreed c51345e82b plus a clean merge of master). Nothing starts a run; conditions for 063i stand (private notes).
+- 2027-01-01: build 129 (e59661bb02) live on dev since 18:50Z, Console 70daef9d3969, four pages; watch until 19:21Z, then the look of uac-r2 on PR 5187.
