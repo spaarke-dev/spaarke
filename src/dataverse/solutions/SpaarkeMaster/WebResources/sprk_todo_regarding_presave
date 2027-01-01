@@ -116,6 +116,9 @@
  *
  * # Version
  *
+ * v1.5.1 — the payload is read from, and removed in, the window the control runs in.
+ *          Dataverse runs form scripts in an inner frame, so that is this window or
+ *          one above it (2027-01-01, #5200)
  * v1.5.0 — the payload is taken only when the form being saved confirms it: the
  *          lookup it names or sprk_regardingrecordid holds its record on THIS
  *          form. The choice then wins as a whole, also over a lookup changed by
@@ -149,7 +152,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
 
     /** Version for diagnostic logging. */
-    ns.VERSION = "1.5.0";
+    ns.VERSION = "1.5.1";
 
     /**
      * Resolver text/url fields written verbatim from the pending payload.
@@ -191,7 +194,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     /**
      * Form OnSave handler. On a CREATE (formType === 1) save, reads the
      * RegardingResolver PCF's pending payload from
-     * `window.__sprk_regarding_pending__` and stages all five resolver fields
+     * `__sprk_regarding_pending__` (see `findPendingWindow`) and stages all five resolver fields
      * onto the form via `getAttribute(fieldName).setValue(...)` so they ride
      * the INSERT transaction.
      *
@@ -224,14 +227,15 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
             if (formType === 3 || formType === 4) {
                 // Defensive: clear any stale pending payload so a subsequent
                 // edit-mode load does not pick it up.
-                try { delete window[PENDING_GLOBAL]; } catch (_) { window[PENDING_GLOBAL] = undefined; }
+                clearPending(findPendingWindow());
                 return;
             }
             if (formType !== 1) {
                 return;
             }
 
-            var pending = window[PENDING_GLOBAL];
+            var pendingWindow = findPendingWindow();
+            var pending = pendingWindow ? pendingWindow[PENDING_GLOBAL] : null;
             if (!pending || typeof pending !== "object") {
                 // No pending payload — either no selection made in PCF, or this is
                 // a saved-record update path where the PCF wrote via webApi directly.
@@ -354,12 +358,8 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
                 }
             );
 
-            // 4. Clear the pending global so a subsequent re-save does not re-apply.
-            try {
-                delete window[PENDING_GLOBAL];
-            } catch (_) {
-                window[PENDING_GLOBAL] = undefined;
-            }
+            // 6. Clear the pending global so a subsequent re-save does not re-apply.
+            clearPending(pendingWindow);
         } catch (err) {
             // NEVER block the save — log and let the form proceed.
             console.error("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] onSave error:", err);
@@ -369,6 +369,40 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    /**
+     * v1.5.1 (#5200) — the nearest window, from this one upwards, that holds a pending
+     * payload; null when none does. The control runs in the page's window, this script
+     * in a frame inside it. A window of another origin cannot be read and ends the walk.
+     */
+    function findPendingWindow() {
+        var current = window;
+        for (;;) {
+            try {
+                if (current[PENDING_GLOBAL]) {
+                    return current;
+                }
+            } catch (_) {
+                return null;
+            }
+            if (!current.parent || current.parent === current) {
+                return null;
+            }
+            current = current.parent;
+        }
+    }
+
+    /** Removes the pending payload from the window that holds it. */
+    function clearPending(holder) {
+        if (!holder) {
+            return;
+        }
+        try {
+            delete holder[PENDING_GLOBAL];
+        } catch (_) {
+            holder[PENDING_GLOBAL] = undefined;
+        }
+    }
 
     /**
      * v1.5.0 (#5193) — whether the form being saved holds the payload's record, in the

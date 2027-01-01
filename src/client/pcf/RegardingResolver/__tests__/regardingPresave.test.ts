@@ -1,5 +1,5 @@
 /**
- * `sprk_todo_regarding_presave.js` (v1.5.0) — CREATE-mode staging bridge tests.
+ * `sprk_todo_regarding_presave.js` (v1.5.1) — CREATE-mode staging bridge tests.
  *
  * This web resource is the ONLY thing that gets the FR-26 core-ancestor stamp
  * onto a brand-new child record's INSERT. If it silently skips a stamp the row
@@ -15,6 +15,9 @@
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
+
+import * as fs from 'fs';
+import * as path from 'path';
 
 const presave = require('../../../webresources/js/sprk_todo_regarding_presave.js');
 
@@ -133,8 +136,8 @@ describe('sprk_todo_regarding_presave (FR-26 CREATE-mode staging)', () => {
     delete (window as any)[PENDING_GLOBAL];
   });
 
-  test('version is 1.5.0 (the payload is taken only when the form confirms it)', () => {
-    expect(presave.VERSION).toBe('1.5.0');
+  test('version is 1.5.1 (the payload is found in the window the control runs in)', () => {
+    expect(presave.VERSION).toBe('1.5.1');
   });
 
   // -------------------------------------------------------------------------
@@ -731,4 +734,115 @@ describe('sprk_todo_regarding_presave v1.5.0 — the form confirms the payload',
       expect(calls).toHaveLength(0);
     }
   );
+});
+
+// ---------------------------------------------------------------------------
+// v1.5.1 (#5200) — the control runs in the page's window, the script in a frame inside it. Every suite above runs both
+// in one window, so this one gives the script a window of its own.
+// ---------------------------------------------------------------------------
+
+describe('sprk_todo_regarding_presave v1.5.1 — the payload is found in the window the control runs in', () => {
+  const SOURCE = fs.readFileSync(
+    path.resolve(__dirname, '../../../webresources/js/sprk_todo_regarding_presave.js'),
+    'utf8'
+  );
+
+  /** Runs the real script with `scriptWindow` as its `window`. */
+  function loadIn(scriptWindow: any) {
+    const mod: { exports: any } = { exports: {} };
+    new Function('window', 'module', SOURCE)(scriptWindow, mod);
+    return mod.exports;
+  }
+
+  /** A page window with `depth` nested frames; returns the page window and the innermost frame. */
+  function nestedFrames(depth: number) {
+    const page: any = {};
+    page.parent = page;
+    let inner = page;
+    for (let i = 0; i < depth; i++) inner = { parent: inner };
+    return { page, inner };
+  }
+
+  const payload = (recordId = MATTER, recordName = 'Smith v. Jones') => ({
+    hostEntity: 'sprk_todo',
+    entityType: 'sprk_matter',
+    lookupAttribute: 'sprk_regardingmatter',
+    recordId,
+    recordName,
+    recordUrl: 'https://x/',
+    recordNumber: 'MAT-1',
+    ancestorStamps: [],
+    clearLookups: [],
+  });
+  const ownForm = (formType = 1) => makeFormContext(FULL_FORM, formType, 'spy', { sprk_regardingrecordid: MATTER });
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([0, 1, 2])('staged and removed there, %i frame(s) up', depth => {
+    const { page, inner } = nestedFrames(depth);
+    page[PENDING_GLOBAL] = payload();
+    const { formContext, calls } = ownForm();
+
+    loadIn(inner).onSave(execCtx(formContext));
+
+    expect(lastValueFor(calls, 'sprk_regardingrecordname')).toBe('Smith v. Jones');
+    expect(lastValueFor(calls, 'sprk_regardingrecordnumber')).toBe('MAT-1');
+    expect(PENDING_GLOBAL in page).toBe(false);
+  });
+
+  test('the nearest window that holds one wins', () => {
+    const { page, inner } = nestedFrames(1);
+    page[PENDING_GLOBAL] = payload(PROJECT, 'Another');
+    inner[PENDING_GLOBAL] = payload();
+    const { formContext, calls } = ownForm();
+
+    loadIn(inner).onSave(execCtx(formContext));
+
+    expect(lastValueFor(calls, 'sprk_regardingrecordname')).toBe('Smith v. Jones');
+    expect(PENDING_GLOBAL in inner).toBe(false);
+    expect(page[PENDING_GLOBAL].recordId).toBe(PROJECT);
+  });
+
+  test('a form that does not confirm it takes nothing from a window above either', () => {
+    const { page, inner } = nestedFrames(1);
+    page[PENDING_GLOBAL] = payload();
+    const { formContext, calls } = makeFormContext(FULL_FORM, 1, 'spy', {});
+
+    loadIn(inner).onSave(execCtx(formContext));
+
+    expect(calls).toHaveLength(0);
+  });
+
+  test('a read-only form stages nothing and removes it there', () => {
+    const { page, inner } = nestedFrames(1);
+    page[PENDING_GLOBAL] = payload();
+    const { formContext, calls } = ownForm(3);
+
+    loadIn(inner).onSave(execCtx(formContext));
+
+    expect(calls).toHaveLength(0);
+    expect(PENDING_GLOBAL in page).toBe(false);
+  });
+
+  test('a window of another origin ends the search; the save goes on', () => {
+    const foreign = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('Blocked a frame from accessing a cross-origin frame.');
+        },
+      }
+    );
+    const { formContext, calls } = ownForm();
+
+    loadIn({ parent: foreign }).onSave(execCtx(formContext));
+
+    expect(calls).toHaveLength(0);
+    expect(console.error).not.toHaveBeenCalled();
+  });
 });
