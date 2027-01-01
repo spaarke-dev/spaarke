@@ -4416,3 +4416,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5201 (RegardingResolver 1.6.17, pre-save script 1.5.1, #5200): AGREE at 0d16bf5ed9ae0886a779f45fa760850a42aca9b3, by reading; one measurement on dev before the merge (values of visible read-only lookups are saved), checks green. Result and landed SHA to come. Control first, then the script.
 - 2027-01-01: PR 5201: the measurement on dev passed (Event, read from the server); may merge at 0d16bf5ed9 once checks are green. Message main form is looked at after the dev release.
 - 2027-01-01: consolidation-r1 "the active tab and the local messages belong to one chat": AGREE at 1c1ae4a30143f6b3ace92e32cc6d9852bdccd519, by reading; one test asked before the push, complete online run green. Landed SHA to come.
+- 2027-01-01: active tab change: the asked test found a fault, fixed; AGREE now at 8d7df7967e950606df8c6ad2692b23b37c59a3dc (replaces 1c1ae4a301), same terms.
