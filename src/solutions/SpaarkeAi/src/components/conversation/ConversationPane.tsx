@@ -2952,12 +2952,13 @@ export function ConversationPane(): React.JSX.Element {
   } | null>(null);
 
   const handleSelectHistorySession = React.useCallback(
-    (sessionId: string) => {
+    (sessionId: string, tab?: "stays-open") => {
       // `onSessionCreated` does not fire for a resumed session, so the previous session's suggestions, file ids and
       // pending cards are cleared here. Compared with the state, not the ref: two callers below set the ref first.
       if (sessionId !== chatSessionId) {
-        // The tab stamp belongs to the chat left behind; the workspace announces the active tab of the one opened.
-        activeTabFocusRef.current = null;
+        // The tab stamp belongs to the chat left behind; the workspace announces the active tab of the one opened. A Compose
+        // open that brings its own chat keeps its tab, which is the active one: the workspace may have announced it already.
+        if (tab !== "stays-open") activeTabFocusRef.current = null;
         openMessageChat(sessionId);
         resetPerSessionState();
         setPendingDraftDocument(null);
@@ -3187,7 +3188,7 @@ export function ConversationPane(): React.JSX.Element {
       // Synchronous ref update FIRST (ensureChatSession's documented pattern) so any same-tick
       // getSessionId() reader sees the adopted session before the re-render lands.
       chatSessionIdRef.current = composeSessionId;
-      handleSelectHistorySession(composeSessionId);
+      handleSelectHistorySession(composeSessionId, "stays-open");
       return;
     }
 
@@ -3199,7 +3200,7 @@ export function ConversationPane(): React.JSX.Element {
       // Synchronous ref update FIRST (ensureChatSession's own documented pattern) so any
       // same-tick getSessionId() reader sees the adopted session before the re-render lands.
       chatSessionIdRef.current = composeSessionId;
-      handleSelectHistorySession(composeSessionId);
+      handleSelectHistorySession(composeSessionId, "stays-open");
     }
 
     if (seed?.autoRunReview === true && seed.subDomain) {
