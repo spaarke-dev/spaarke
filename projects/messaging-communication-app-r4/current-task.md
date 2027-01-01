@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | Two fixes of the RegardingResolver control wait for checks. PR #5190 (#5080, D39, 1.6.15) at e87dc04b189bf7861dea59a3267da71c9fb397b1, agreed by uac-r2 at that head. PR #5195 (#5193, D45, 1.6.16 with pre-save script 1.5.0) at 17c8fe347c3749d95e48f30e0dd1f9eda9fc702a, Opus review and uac-r2's first look done and their findings fixed, uac-r2's yes for this head asked. Worktree `C:/wt/r4f5080`, now on branch `work/messaging-communication-app-r4-5193` |
-| **Next action** | Merge #5190 pinned to its head once every check is green and the Router log says UNIT_TESTS: pass; then merge master into #5195, and merge that one after uac-r2's yes and green checks. Landed SHAs to uac-r2 and the coordinator. One release request for 1.6.16: control and script in one import, else the control first; way back 1.6.15 with script 1.4.0; SpaarkeMaster 1.6.0.1 needs both |
+| **Current step** | Two fixes of the RegardingResolver control wait for checks. PR #5190 (#5080, D39, 1.6.15) at e87dc04b189bf7861dea59a3267da71c9fb397b1, agreed by uac-r2 at that head. PR #5195 (#5193, D45, 1.6.16 with pre-save script 1.5.0) at 17c8fe347c3749d95e48f30e0dd1f9eda9fc702a, Opus review and uac-r2's first look done and their findings fixed, agreed by uac-r2 at that head (a clean merge of master keeps it; any other change to the control, the script or bffWrites goes back). Worktree `C:/wt/r4f5080`, now on branch `work/messaging-communication-app-r4-5193` |
+| **Next action** | Merge #5190 pinned to its head once every check is green and the Router log says UNIT_TESTS: pass; then merge master into #5195, and merge that one on green checks. Landed SHAs to uac-r2 and the coordinator. One release request for 1.6.16: control and script in one import, else the control first; way back 1.6.15 with script 1.4.0; SpaarkeMaster 1.6.0.1 needs both |
 
 ## Checks on dev after the release
 - A saved email and a saved event: open, wait, close; Modified On and Modified By unchanged, no filing request.
