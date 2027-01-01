@@ -55,6 +55,7 @@ public sealed class RenewalFindingTasksTests
     public async Task TheJob_KeepsATask_OnlyInRaiseWithTheSwitchOn(string mode, bool on, bool made)
     {
         var job = await RenewalCheckJobWorld.CreateAsync();
+        job.ExpectRenewals(RenewalCheckReaderWorld.RightB, false);
         await AddOtherDateAsync(job.World);
         job.Options.Mode = mode;
         job.Finding.Renewals.Enabled = on;

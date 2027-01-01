@@ -577,6 +577,7 @@ internal sealed class RenewalCheckReaderWorld
             ConditionOperator.GreaterThan => ((Guid)plain!).CompareTo((Guid)condition.Values[0]) > 0,
             ConditionOperator.Like => plain is string text && text.StartsWith(((string)condition.Values[0]).TrimEnd('%'), StringComparison.Ordinal),
             ConditionOperator.BeginsWith => plain is string text && text.StartsWith((string)condition.Values[0], StringComparison.Ordinal),
+            ConditionOperator.DoesNotBeginWith => plain is string text && !text.StartsWith((string)condition.Values[0], StringComparison.Ordinal),
             ConditionOperator.OlderThanXMinutes => true,
             _ => throw new InvalidOperationException($"Unexpected operator {condition.Operator} on {condition.AttributeName}"),
         };

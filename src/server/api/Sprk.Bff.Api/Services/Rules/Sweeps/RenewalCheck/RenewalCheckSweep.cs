@@ -2,6 +2,7 @@ using Microsoft.Extensions.Options;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -103,6 +104,9 @@ internal static class RenewalTickCodes
 /// Task without a seal, and the pass says that not every seal was checked.</para>
 /// <para><b>System alerts</b> (task 405m). Raised after the state of a complete pass is kept, with the pass's own id (<see cref="PassIdOf"/>) and no other. They change neither the pass
 /// nor the result of the tick. What a "look" alert stands for, and every count, is in the log line with the same id (<see cref="RenewalCheckEvents.PassAlerts"/>).</para>
+/// <para><b>The close records</b> (task 405o) that hold a start are read once at the end of the pass, before it is kept (<see cref="RunRecorder.LookAtCloseChoicesAsync"/>): one that cannot be used is
+/// a case of the "look" alert, whether or not its right has anything to start, and each is named in the log (<see cref="RenewalCheckEvents.CloseRecords"/>). When they cannot be read the tick ends and
+/// the next one ends the pass; a pass that does not end has its own alert (<see cref="RenewalCheckLateness"/>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="RenewalCheckService"/> checks one page; <c>MissSweepService</c> is the same shape for another
 /// sweep. (2) Extension: the page service has no state between pages, which its own tests hold, and a job type decides nothing (ADR-036). (3) Cost of doing nothing: no pass opens,
 /// goes on or ends, and nothing calls the page service.</para>
@@ -119,6 +123,9 @@ internal sealed class RenewalCheckSweep
 
     internal const int TasksPerPage = 200;
 
+    /// <summary>The most close records that one line of the log names.</summary>
+    internal const int RecordsPerLine = 50;
+
     private readonly IGenericEntityService _dataverse;
     private readonly RenewalCheckIdentity _identity;
     private readonly RenewalCheckStore _store;
@@ -127,6 +134,7 @@ internal sealed class RenewalCheckSweep
     private readonly RenewalFindingTasks _findingTasks;
     private readonly RenewalStartActions _startActions;
     private readonly RenewalCheckStarter _starter;
+    private readonly RunRecorder _runs;
     private readonly OfficeReleaseLoad _load;
     private readonly SystemAlertService _alerts;
     private readonly RenewalCheckOptions _options;
@@ -135,7 +143,7 @@ internal sealed class RenewalCheckSweep
 
     public RenewalCheckSweep(
         IGenericEntityService dataverse, RenewalCheckIdentity identity, RenewalCheckStore store, RenewalCheckReader reader, RenewalCheckService service,
-        RenewalFindingTasks findingTasks, RenewalStartActions startActions, RenewalCheckStarter starter, OfficeReleaseLoad load, SystemAlertService alerts,
+        RenewalFindingTasks findingTasks, RenewalStartActions startActions, RenewalCheckStarter starter, RunRecorder runs, OfficeReleaseLoad load, SystemAlertService alerts,
         IOptions<RenewalCheckOptions> options, TimeProvider clock, ILogger<RenewalCheckSweep> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -146,6 +154,7 @@ internal sealed class RenewalCheckSweep
         _findingTasks = findingTasks ?? throw new ArgumentNullException(nameof(findingTasks));
         _startActions = startActions ?? throw new ArgumentNullException(nameof(startActions));
         _starter = starter ?? throw new ArgumentNullException(nameof(starter));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _load = load ?? throw new ArgumentNullException(nameof(load));
         _alerts = alerts ?? throw new ArgumentNullException(nameof(alerts));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value;
@@ -213,6 +222,7 @@ internal sealed class RenewalCheckSweep
         private readonly HashSet<(RenewalCheckKey Right, int? Period)> _dueSoon = [];
         private readonly Dictionary<RenewalStartKind, int> _starts = [];
         private RenewalStartCounts? _started;
+        private CloseChoiceLook? _closeRecords;
         private int _rightsAsked;
         private int _tasksAsked;
         private int _toAskAgain;
@@ -321,7 +331,7 @@ internal sealed class RenewalCheckSweep
 
             // A row of the state that is not this application's own is replaced by the write that follows.
             var notOwn = _stored.Rows.ById.Values.Where(r => !r.Used).ToList();
-            var replaced = notOwn.Count(r => r.Integrity is Evaluation.RunIntegrity.ForeignCreated or Evaluation.RunIntegrity.ForeignModified && (r.Id == Column.RunStateId || r.Key is not null));
+            var replaced = notOwn.Count(r => r.Integrity is RunIntegrity.ForeignCreated or RunIntegrity.ForeignModified && (r.Id == Column.RunStateId || r.Key is not null));
             var sealStart = _seal!.StartedOn is { } start ? Column.ToSecond(start) : _state.SealStart;
             _sealStartChanged = _state.SealStart is not null && _state.SealStart != sealStart;
             if (_sealStartChanged)
@@ -521,6 +531,8 @@ internal sealed class RenewalCheckSweep
         /// <summary>Clears what this walk did not see and ends the pass.</summary>
         private async Task<string> EndAsync()
         {
+            // First, so that a fault leaves all that follows to the next tick.
+            _closeRecords = _tick!.FindingTasks is not null ? await sweep._runs.LookAtCloseChoicesAsync(ct).ConfigureAwait(false) : null;
             var gone = await _store.ReadTasksNotSeenAsync(_state.PassStartedOn, identity, ct).ConfigureAwait(false);
             var replaced = 0;
             foreach (var some in gone.ById.Values.OrderBy(r => r.Id).Chunk(TasksPerPage))
@@ -552,23 +564,42 @@ internal sealed class RenewalCheckSweep
 
             var counts = _state.Counts;
             var seals = IsOverTheThreshold(counts);
-            var look = seals || counts.RowsReplaced > 0;
+            var closes = _closeRecords ?? throw new InvalidOperationException("The close records were not looked at before the end of the pass.");
+            var look = seals || counts.RowsReplaced > 0 || closes.IsNeeded;
             var pass = PassIdOf(_state.PassStartedOn);
             if (look || counts.FindingTasksUnassigned > 0)
             {
                 sweep._logger.LogWarning(RenewalCheckEvents.PassAlerts,
                     "[RENEWAL-CHECK] The complete pass {PassId} needs a look: {Look}. Tasks with no seal over the threshold: {SealCase} ({MadeBeforeSeal} made before the seal, {HasNoSeal} without one). "
-                    + "Rows replaced: {ReplacedCase} ({RowsReplaced}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
-                    pass, look, seals, counts.MadeBeforeSeal, counts.HasNoSeal, counts.RowsReplaced > 0, counts.RowsReplaced, counts.FindingTasksUnassigned,
+                    + "Rows replaced: {ReplacedCase} ({RowsReplaced}). "
+                    + "Close records not used: {CloseCase} ({NotTrusted} not trusted, {NotRead} not readable, more than are read: {More}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
+                    pass, look, seals, counts.MadeBeforeSeal, counts.HasNoSeal, counts.RowsReplaced > 0, counts.RowsReplaced,
+                    closes.IsNeeded, closes.NotTrusted.Count, closes.NotRead.Count, closes.More, counts.FindingTasksUnassigned,
                     counts.FindingAssigneesNone, counts.FindingAssigneesRefused, counts.FindingAssigneesNotAnswered);
             }
 
+            SayCloseRecords(closes, pass);
             if (look)
                 await sweep._alerts.RaiseAsync(SystemAlertCode.RulesRenewalCheckLook, correlationId: pass, ct: ct).ConfigureAwait(false);
             if (counts.FindingTasksUnassigned > 0)
                 await sweep._alerts.RaiseAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, affected: counts.FindingTasksUnassigned, correlationId: pass, ct: ct).ConfigureAwait(false);
             else if (counts is { CouldNotCheck: 0, FindingTasksNotDone: 0, FindingTasksNotOwn: 0, FindingTasksWithoutOwner: 0 })
                 await sweep._alerts.ResolveAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, ct: ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Names each close record that cannot be used, with the right it names, in as many lines as it takes: the one place where an administrator finds which they are.</summary>
+        private void SayCloseRecords(CloseChoiceLook closes, string pass)
+        {
+            IReadOnlyList<string> records = [.. closes.NotTrusted.Select(r => $"{r.RecordId:D} (right {r.RightId:D})"), .. closes.NotRead.Select(id => $"{id:D} (right not readable)")];
+            var parts = records.Chunk(RecordsPerLine).ToList();
+            for (var i = 0; i < parts.Count; i++)
+            {
+                sweep._logger.LogError(RenewalCheckEvents.CloseRecords, "[RENEWAL-CHECK] The complete pass {PassId} cannot use {Count} close records, part {Part} of {Parts}: {Records}.",
+                    pass, records.Count, i + 1, parts.Count, string.Join(", ", parts[i]));
+            }
+
+            if (closes.More)
+                sweep._logger.LogError(RenewalCheckEvents.CloseRecords, "[RENEWAL-CHECK] The complete pass {PassId} found more close records than the {Read} that one pass reads.", pass, closes.Read);
         }
 
         /// <summary>

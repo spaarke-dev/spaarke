@@ -174,9 +174,34 @@ internal sealed class RenewalCheckService
         {
             var decisions = await starts.DecideAsync(right, records, runs, completions, stored, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
             records = [.. records.Select(r => r with { Start = decisions[r.Key.Slot ?? string.Empty] })];
+            records = [.. records.Select(r => r with { Own = [.. r.Own, .. OfTheStart(r, records, right.HeldItems)] })];
         }
 
         return new Compared(null, check, records, runs);
+    }
+
+    /// <summary>
+    /// What a person is to know of the decision about one slot (<see cref="RenewalOwnCodes.StartNeedsPerson"/>), said of the period it is about: the expected one, or the one of an item that is
+    /// not needed. Not what a finding says already: a code of the comparison, or one a run ended with.
+    /// </summary>
+    internal static IEnumerable<RenewalOwnFinding> OfTheStart(RenewalCheckRecord record, IReadOnlyList<RenewalCheckRecord> ofTheRight, IReadOnlyList<RenewalHeldItem> items)
+    {
+        var start = record.Start!;
+        bool IsNotApplied(RenewalCheckResult result) => result.Code == RenewalCheckCodes.RunNotApplied && result.Period == record.Period;
+        if (start.IsShown ? !record.Outcome.Results.Any(IsNotApplied) : start is { NeedsPerson: true, Code: { } code and not RenewalItemCodes.NotNeeded } && !IsSaid(code))
+            yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = record.Period, Reason = start.Code };
+
+        if (start.Code == RenewalItemCodes.NotNeeded || start.Beside == RenewalItemCodes.NotNeeded)
+        {
+            foreach (var period in items.Where(i => i.Slot == record.Key.Slot && i.Period != record.Period).Select(i => i.Period).Distinct().Order())
+                yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = period, Reason = RenewalItemCodes.NotNeeded };
+        }
+
+        bool IsSaid(string code) =>
+            record.Outcome.Results.Any(r => r.Code == code || (r.Reason == code && IsNotApplied(r)))
+            || ofTheRight.SelectMany(r => r.Own).Any(f => f.Period == record.Period
+                ? f.Code == code || (f.Code == RenewalOwnCodes.RenewalRunFailed && f.Reason == code)
+                : f is { Code: RenewalOwnCodes.RenewalRunFailed, Period: null } && f.Reason == code);
     }
 
     /// <summary>
@@ -189,9 +214,10 @@ internal sealed class RenewalCheckService
     internal async Task<RenewalDecidedAgain> DecideAgainAsync(Guid rightId, RenewalCheckTick tick, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(tick);
+        var stored = new RenewalCheckRows([]);
         try
         {
-            var stored = await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
+            stored = await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
             var read = (await _reader.ReadRightsAsync([rightId], tick.Release, tick.Seal, tick.Caller, ct).ConfigureAwait(false)).Single();
             if (read.Right is not { } right)
             {
@@ -211,7 +237,7 @@ internal sealed class RenewalCheckService
         catch (Exception ex) when (!IsCancelled(ex, ct))
         {
             _logger.LogWarning(RenewalCheckEvents.NotRead, "[RENEWAL-CHECK] What right {RightId} would start could not be decided again ({ExceptionType}).", rightId, ex.GetType().Name);
-            return new RenewalDecidedAgain(RenewalStartCodes.ReadUnavailable, [], new RenewalCheckRows([]));
+            return new RenewalDecidedAgain(RenewalStartCodes.ReadUnavailable, [], stored);
         }
     }
 
