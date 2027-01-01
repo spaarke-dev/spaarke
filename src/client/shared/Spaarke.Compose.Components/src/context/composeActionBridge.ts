@@ -240,7 +240,7 @@ export interface ComposeActionBridgeValue {
   hasComposeSaveHandler: boolean;
 
   /**
-   * Stable delegate to the currently-registered host save-completed handler (FIX #7a). No-op when
+   * Delegate to the host save-completed handler registered now (FIX #7a). No-op when
    * none is registered — the editor gates on {@link hasComposeSaveCompletedHandler} via
    * {@link useComposeSaveCompleted}.
    */
@@ -304,8 +304,8 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
   const saveHandlerRef = React.useRef<ComposeSaveHandler | null>(null);
   const [hasComposeSaveHandler, setHasComposeSaveHandler] = React.useState<boolean>(false);
 
-  const saveCompletedHandlerRef = React.useRef<ComposeSaveCompleted | null>(null);
-  const [hasComposeSaveCompletedHandler, setHasComposeSaveCompletedHandler] = React.useState<boolean>(false);
+  const [saveCompletedHandler, setSaveCompletedHandler] = React.useState<ComposeSaveCompleted | null>(null);
+  const hasComposeSaveCompletedHandler = saveCompletedHandler !== null;
 
   const anchoredDocTextRef = React.useRef<ComposeAnchoredDocumentTextProvider | null>(null);
   const [hasComposeAnchoredDocumentTextProvider, setHasComposeAnchoredDocumentTextProvider] =
@@ -388,15 +388,18 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
   }, []);
 
   const setComposeSaveCompletedHandler = React.useCallback((handler: ComposeSaveCompleted | null): void => {
-    saveCompletedHandlerRef.current = handler;
-    setHasComposeSaveCompletedHandler(handler !== null);
+    setSaveCompletedHandler(() => handler);
   }, []);
 
-  const notifyComposeSaveCompleted = React.useCallback<ComposeSaveCompleted>(info => {
-    // No host handler (standalone LegalWorkspace mount) → inert no-op; the editor's own Saved ✓
-    // banner remains the only confirmation surface there.
-    saveCompletedHandlerRef.current?.(info);
-  }, []);
+  // Bound to the handler registered now: an editor that takes this when a save starts reports to that handler.
+  const notifyComposeSaveCompleted = React.useCallback<ComposeSaveCompleted>(
+    info => {
+      // No host handler (standalone LegalWorkspace mount) → inert no-op; the editor's own Saved ✓
+      // banner remains the only confirmation surface there.
+      saveCompletedHandler?.(info);
+    },
+    [saveCompletedHandler]
+  );
 
   const setComposeAnchoredDocumentTextProvider = React.useCallback(
     (provider: ComposeAnchoredDocumentTextProvider | null): void => {
@@ -648,8 +651,8 @@ export function useRegisterComposeSaveCompletedHandler(handler: ComposeSaveCompl
 }
 
 /**
- * Workspace-side consumer hook (FIX #7a). Returns the stable {@link ComposeSaveCompleted} delegate
- * when a host handler is registered, else `null` (standalone mount / isolated test) — ComposeWorkspace
+ * Workspace-side consumer hook (FIX #7a). Returns the {@link ComposeSaveCompleted} delegate of the
+ * handler registered now when there is one, else `null` (standalone mount / isolated test) — ComposeWorkspace
  * calls it on Save success so the Assistant posts the persistent confirmation, and skips it when null.
  */
 export function useComposeSaveCompleted(): ComposeSaveCompleted | null {

@@ -158,6 +158,29 @@ describe('composeActionBridge', () => {
       expect(hostHandler).toHaveBeenCalledWith({ documentRecordId: 'doc-123', fileName: 'Brief.docx' });
     });
 
+    it('a delegate taken earlier reaches the handler registered then, not a later one', async () => {
+      const first = jest.fn();
+      const second = jest.fn();
+      const { result, rerender } = renderHook(
+        ({ handler }) => {
+          const notify = useComposeSaveCompleted();
+          useRegisterComposeSaveCompletedHandler(handler);
+          return notify;
+        },
+        { wrapper, initialProps: { handler: first } }
+      );
+      await waitFor(() => expect(result.current).not.toBeNull());
+      const taken = result.current!;
+      rerender({ handler: second });
+
+      act(() => taken({ documentRecordId: 'doc-1' }));
+      expect(first).toHaveBeenCalledWith({ documentRecordId: 'doc-1' });
+      expect(second).not.toHaveBeenCalled();
+
+      act(() => result.current!({ documentRecordId: 'doc-2' }));
+      expect(second).toHaveBeenCalledWith({ documentRecordId: 'doc-2' });
+    });
+
     it('useComposeSaveCompleted is null with NO registered host handler (standalone mount)', () => {
       const { result } = renderHook(() => useComposeSaveCompleted(), { wrapper });
       expect(result.current).toBeNull();

@@ -96,7 +96,7 @@ public sealed class Pillar9PrivacyFilterTests
 
         // Assert — Tab 1 IS in the prompt (by identity — R3 task 011 FR-03 trims content).
         block.Should().NotBeEmpty();
-        block.Should().Contain("Tab 1 (active): widgetType=Summary",
+        block.Should().Contain("Tab 1: widgetType=Summary",
             because: "Tab 1 satisfies visibleToAssistant=true AND has derivable Summary state");
         // FR-03: the Summary's content (tldr/body) is NO LONGER emitted — only {type,label,active}.
         block.Should().NotContain("Tab1_TLDR_INCLUDE",
