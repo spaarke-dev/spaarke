@@ -4332,3 +4332,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5166 (IP, new kind on the administrators' list) read in full: AGREE at 82d9622eefff0e67eef90439d8ce2ca1705e02cb once its complete online run is green. Landed SHA due.
 - 2027-01-01: PR 5166 landed ed766b2f0f, same content as agreed.
 - 2027-01-01: PR 5164 landed f50e0117c8, same content as agreed.
+- 2027-01-01: PR 5165 landed eb11eeb4f4, same content as agreed; job stays disabled.
