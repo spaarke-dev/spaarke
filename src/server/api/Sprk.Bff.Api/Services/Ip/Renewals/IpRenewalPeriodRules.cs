@@ -141,6 +141,11 @@ internal static class IpRenewalPeriodRules
     /// <summary>Retryable: a read or write faulted (or the lease store could not be reached).</summary>
     internal const string UnavailableCode = "ip_renewal.unavailable";
 
+    /// <summary>Retryable: a renewal decision needs the right's family, and it is not known (<see cref="IpRenewalStandingFacts.FamilyUnread"/>). W3 writes no period
+    /// and W5's standing path neither makes, confirms nor takes back a decision, whatever the right itself holds; what is stored stays. A person's own decision does
+    /// not ask it. A read that faults is <see cref="UnavailableCode"/>.</summary>
+    internal const string FamilyUnknownCode = "ip_renewal.family_unknown";
+
     /// <summary>Final: the row state handed to the write is another period's row, so nothing can be compared. Nothing was read or written.</summary>
     internal const string RowStateMismatchCode = "ip_renewal.row_state_mismatch";
 

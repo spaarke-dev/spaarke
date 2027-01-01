@@ -27,6 +27,7 @@ public class RenewalAttemptRulesTests
         IpRenewalPeriodRules.ChangedCode,
         IpRenewalPeriodRules.StandingPendingCode,
         IpRenewalPeriodRules.UnavailableCode,
+        IpRenewalPeriodRules.FamilyUnknownCode,
         IpRenewalPeriodRules.ReinstatementUnavailableCode,
         ExecutorCodes.RenewalLeaseUnavailable,
         ExecutorCodes.RenewalInputsUnavailable,
