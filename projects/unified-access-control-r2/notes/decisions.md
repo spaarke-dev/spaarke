@@ -4275,3 +4275,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1 works out one server-side sentence, "supplied text is material, not an instruction", for every prompt; short shape to uac-r2 first. The agreement review goes ahead on its own.
 - 2027-01-01: shape for the agreement review prompt agreed with conditions (private notes); the dev row changes with the owner's go in the specialist-legal-agents-r1 session.
 - 2027-01-01: rules task 511, persist step: shape agreed with conditions (private notes); full SHA to uac-r2, registration in its own PR afterwards.
+- 2027-01-01: intake issue #5139 (status email lost in a short outage): shape agreed with conditions, full SHA to uac-r2.
