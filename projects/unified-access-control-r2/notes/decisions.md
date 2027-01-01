@@ -4310,3 +4310,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5149 LANDED 16b451d140e3906810ab233057c6329fc8e32b5d, content checked. PR 5160 (#5150) AGREE at eabfeac553f9f8521e4b75ae72eabda886d29091; before ReportOnlyTables is changed anywhere, the report's notInstalledTables is read too.
 - 2027-01-01: mcp-r2, the saved matter summary is made from the matter's own records: AGREE at 0f7ce537ba, conditions in private notes.
 - 2027-01-01: PR 5157 AGREE at its new head d51c67e050. Row 164: answers given on the first build, full read at the reviewed head (private notes).
+- 2027-01-01: PR 5161 (rules 511, persist step, not registered): AGREE at 54465b8031 once its checks are green; conditions for the registration PR in private notes.
