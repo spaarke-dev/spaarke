@@ -187,7 +187,7 @@ The simplest non-trivial playbook: a Daily Briefing narration that takes a list 
   // Node 1 — Start (structural anchor; pure)
   {
     "name": "Start",
-    "sprk_executortype": 0,                       // Start
+    "sprk_executortype": 33,                       // Start
     "sprk_actionid": null,
     "outputVariable": "start",
     "configJson": {}
@@ -210,7 +210,7 @@ The simplest non-trivial playbook: a Daily Briefing narration that takes a list 
   // Node 3 — ReturnResponse (structural delivery; pure)
   {
     "name": "Return narration",
-    "sprk_executortype": 11,                      // ReturnResponse
+    "sprk_executortype": 143,                      // ReturnResponse
     "sprk_actionid": null,
     "outputVariable": "response",
     "configJson": { "outputBinding": "{{narrative.output.structuredData}}" }
@@ -244,12 +244,12 @@ A realistic Insights playbook: "summarize a matter — load knowledge sources, f
 ```jsonc
 [
   // Node 1 — Start
-  { "name": "Start", "sprk_executortype": 0, "sprk_actionid": null, "outputVariable": "start", "configJson": {} },
+  { "name": "Start", "sprk_executortype": 33, "sprk_actionid": null, "outputVariable": "start", "configJson": {} },
 
   // Node 2 — LoadKnowledge (pure; knowledge scope attached via N:N)
   {
     "name": "Load matter knowledge",
-    "sprk_executortype": 4,                     // LoadKnowledge
+    "sprk_executortype": 142,                     // LoadKnowledge
     "sprk_actionid": null,
     "outputVariable": "matterKnowledge",
     "configJson": { "knowledgeRefs": ["{matter-summary-kb-id}", "{matter-correspondence-kb-id}"] }
@@ -258,7 +258,7 @@ A realistic Insights playbook: "summarize a matter — load knowledge sources, f
   // Node 3 — QueryDataverse (pure data-I/O)
   {
     "name": "Recent activity",
-    "sprk_executortype": 10,                    // QueryDataverse
+    "sprk_executortype": 51,                    // QueryDataverse
     "sprk_actionid": null,
     "outputVariable": "activity",
     "configJson": {
@@ -270,7 +270,7 @@ A realistic Insights playbook: "summarize a matter — load knowledge sources, f
   // Node 4 — AiAnalysis (PROMPT-DRIVEN; Action FK REQUIRED)
   {
     "name": "Summarize matter",
-    "sprk_executortype": 1500,                  // AiAnalysis
+    "sprk_executortype": 0,                  // AiAnalysis
     "sprk_actionid": "{MATTER-SUMMARIZE-V2}",
     "outputVariable": "summary",
     "configJson": {
@@ -289,7 +289,7 @@ A realistic Insights playbook: "summarize a matter — load knowledge sources, f
   // Node 5 — DeliverComposite (pure delivery)
   {
     "name": "Compose response",
-    "sprk_executortype": 21,                    // DeliverComposite
+    "sprk_executortype": 42,                    // DeliverComposite
     "sprk_actionid": null,
     "outputVariable": "composite",
     "configJson": {
@@ -302,7 +302,7 @@ A realistic Insights playbook: "summarize a matter — load knowledge sources, f
   },
 
   // Node 6 — ReturnResponse
-  { "name": "Return summary", "sprk_executortype": 11, "sprk_actionid": null, "outputVariable": "response", "configJson": { "outputBinding": "{{composite.output.assembled}}" } }
+  { "name": "Return summary", "sprk_executortype": 143, "sprk_actionid": null, "outputVariable": "response", "configJson": { "outputBinding": "{{composite.output.assembled}}" } }
 ]
 ```
 
@@ -331,12 +331,12 @@ A control-flow playbook that branches on a deterministic condition. Use case: "s
 
 ```jsonc
 [
-  { "name": "Start", "sprk_executortype": 0, "sprk_actionid": null, "outputVariable": "start", "configJson": {} },
+  { "name": "Start", "sprk_executortype": 33, "sprk_actionid": null, "outputVariable": "start", "configJson": {} },
 
   // Fetch matter priority
   {
     "name": "Fetch matter",
-    "sprk_executortype": 10,                    // QueryDataverse
+    "sprk_executortype": 51,                    // QueryDataverse
     "sprk_actionid": null,
     "outputVariable": "matter",
     "configJson": {
@@ -361,7 +361,7 @@ A control-flow playbook that branches on a deterministic condition. Use case: "s
   // True branch — CreateNotification
   {
     "name": "Notify attorney",
-    "sprk_executortype": 25,                    // CreateNotification
+    "sprk_executortype": 50,                    // CreateNotification
     "sprk_actionid": null,
     "outputVariable": "notification",
     "configJson": {
@@ -375,10 +375,10 @@ A control-flow playbook that branches on a deterministic condition. Use case: "s
   },
 
   // False branch — no-op exit
-  { "name": "Log silently", "sprk_executortype": 11, "sprk_actionid": null, "outputVariable": "noop", "configJson": { "outputBinding": "logged" } },
+  { "name": "Log silently", "sprk_executortype": 143, "sprk_actionid": null, "outputVariable": "noop", "configJson": { "outputBinding": "logged" } },
 
   // Terminal
-  { "name": "Return", "sprk_executortype": 11, "sprk_actionid": null, "outputVariable": "response", "configJson": { "outputBinding": "{{notification.output.notificationId}}" } }
+  { "name": "Return", "sprk_executortype": 143, "sprk_actionid": null, "outputVariable": "response", "configJson": { "outputBinding": "{{notification.output.notificationId}}" } }
 ]
 ```
 
@@ -861,7 +861,7 @@ Three pre-R3 playbooks shared a common defect class: their "user's matters" filt
 {
   "name": "Query New Documents",
   "canvasType": "updateRecord",
-  "sprk_executortype": 10,                       // QueryDataverse (R7 single-hop)
+  "sprk_executortype": 51,                       // QueryDataverse (R7 single-hop)
   "sprk_actionid": null,                         // pure executor
   "outputVariable": "newDocsQuery",
   "configJson": {

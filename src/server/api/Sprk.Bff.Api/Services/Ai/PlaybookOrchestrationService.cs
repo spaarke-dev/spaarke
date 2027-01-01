@@ -1096,6 +1096,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         // Every node run comes through here, whoever started it. Disabled steps are left out of a run, so they do not stop it.
         if (nodes.Any(n => n.IsActive && IsRemovedStep(n)))
         {
+            _logger.LogWarning("Playbook {PlaybookId} has an active step that is no longer available; run {RunId} did not start", context.PlaybookId, context.RunId);
             context.MarkFailed(RemovedStepMessage, PlaybookFailureCategories.RemovedStepCode);
             await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
                 context.RunId, context.PlaybookId, RemovedStepMessage, failureCode: context.FailureCode), cancellationToken);
