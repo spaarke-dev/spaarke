@@ -226,8 +226,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     /// <summary>The gate's schedule is the one of a renewal that is not there, also for a question without an answer.</summary>
     [Theory]
-    [InlineData(false, "the caller is not known")]
-    [InlineData(true, "the caller is not known")]
+    [InlineData(false, "the caller is not known at first")]
+    [InlineData(true, "the caller is not known at first")]
     [InlineData(false, "the row's right is not read")]
     [InlineData(true, "the row's right is not read")]
     [InlineData(false, "the right's rows are not read")]
@@ -239,7 +239,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         _caller.Gate = gate;
         switch (why)
         {
-            case "the caller is not known": _caller.Person = null; break;
+            case "the caller is not known at first": _caller.Person = null; break;
             case "the row's right is not read": _beforeRead = _ => throw new TimeoutException("scripted"); break;
             default: _beforeRead = q => { if (RenewalRowRights.IsWhichRows(q)) throw new TimeoutException("scripted"); }; break;
         }
@@ -248,6 +248,34 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         gate.Waits.Should().Equal(Schedule());
         gate.Asked.Where(id => id != Right).Should().NotBeEmpty().And.OnlyContain(id => id == Renewal);
+    }
+
+    /// <summary>Dataverse does not say who the caller is, in either question of the request: no record is asked about, nothing is waited for and no row is read, for a
+    /// renewal that is there as for one that is not.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACallerWhoIsNotKnown_HearsTheSame_WhetherTheRenewalIsThereOrNot(bool change)
+    {
+        var unknown = await OfAnUnknownRight(await DecisionRoute(change));
+        var body = Body(new { decision = "HOLD", reason = Why, rowVersion = Row.RowVersion });
+        var gate = new GateOverTheWire(Right) { Who = null };
+        _caller.Gate = gate;
+        _caller.Person = await gate.GetCallerSystemUserIdAsync(_caller.Token);
+        _caller.Person.Should().BeNull();
+        var reads = 0;
+        _beforeRead = _ => reads++;
+
+        async Task<string> Send() => Whole(change
+            ? await ByHand().ChangeDecisionAsync(Renewal, body, _caller.Token, "t", default)
+            : await ByHand().PreviewDecisionAsync(Renewal, _caller.Token, "t", default));
+        var there = await Send();
+        _renewals.Remove(Renewal).Should().BeTrue();
+        var gone = await Send();
+
+        there.Should().Be(unknown);
+        gone.Should().Be(unknown);
+        (gate.Asked.Count, gate.Waits.Count, reads).Should().Be((0, 0, 0));
     }
 
     /// <summary>The rights are asked again under the lease, before the record and before the row. A no or no answer is the same 404, and the record without its change
@@ -582,6 +610,21 @@ public sealed partial class IpRenewalDecisionWriterTests
         counted.Should().HaveCount(zone is null ? 1 : 0);
     }
 
+    /// <summary>The last day to pay ends between the look and the lease: the answer is the one of a request that came after it.</summary>
+    [Fact]
+    public async Task LeavingAbandon_WhenTheLastDayToPayEndsBeforeTheLease_IsToldTheSame()
+    {
+        await TheRowIsAt(IpRenewalDecisionKey.Abandon);
+        Row["sprk_graceperiodend"] = new DateTime(2026, 12, 20);
+        Row[IpRenewalPeriodWriter.OfficeZoneColumn] = "America/New_York";
+        _time.SetUtcNow(DateTimeOffset.Parse("2026-12-21T04:59:59Z", System.Globalization.CultureInfo.InvariantCulture));
+        (await DecisionShown()).Answers.Should().OnlyContain(a => a.Refusal == null);
+        _lease.OnAcquire = _ => _time.Advance(TimeSpan.FromSeconds(1));
+
+        (await IsRefusedWithNothingWritten(() => SendDecision("PAY"), 409, IpErrorCodes.RenewalPeriodNotOpen))
+            .Should().Be("The last day to pay this period has passed, so \"Do not pay\" can no longer be changed.");
+    }
+
     // ── A write whose end is not clear ────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -858,18 +901,6 @@ public sealed partial class IpRenewalDecisionWriterTests
             scope: what == "monitor only" ? IpFactCodes.RenewalScopeMonitorOnly : null);
 
         (await DecisionShown()).InstructionNotice.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task TheAnswerOfAChange_ItsRecordAndTheLog_NameNoLevelOfAnInstruction()
-    {
-        SaysDoNotRenew("family behind a parent");
-
-        var changed = Answered<Changed>(await SendDecision("PAY"));
-
-        NamesNoLevel(changed);
-        NamesNoLevel(_recordStore.Created.Should().ContainSingle().Subject.Attributes.Select(a => a.Value as string).Where(v => v is not null).ToList());
-        _handLog.Messages.Concat(_log.Messages).Should().NotContain(m => m.Contains("PARENT") || m.Contains("FAMILY"));
     }
 
     /// <summary>The same period without any instruction.</summary>

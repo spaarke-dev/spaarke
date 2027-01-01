@@ -241,6 +241,9 @@ public sealed partial class IpRenewalDecisionWriterTests
             Options.Create(new CredentialSelectionOptions { Order = ["ManagedIdentityFederated"] }), new ConfigurationBuilder().Build(),
             NullLogger<OrderedCredentialClientProvider>.Instance))
     {
+        /// <summary>The person behind the token; null: Dataverse does not say.</summary>
+        public Guid? Who { get; set; } = Ann;
+
         public List<Guid> Asked { get; } = [];
 
         public List<TimeSpan> Waits { get; } = [];
@@ -254,7 +257,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         protected override Task<string?> ExchangeForDataverseTokenAsync(string callerBearerToken, string context, CancellationToken ct) =>
             Task.FromResult<string?>("dataverse-token");
 
-        protected override Task<Guid?> ResolveCallerSystemUserIdAsync(string dataverseToken, CancellationToken ct) => Task.FromResult<Guid?>(Ann);
+        protected override Task<Guid?> ResolveCallerSystemUserIdAsync(string dataverseToken, CancellationToken ct) => Task.FromResult(Who);
 
         protected override Task<(HttpStatusCode Status, string Body)> SendPrincipalAccessRequestAsync(string url, string dataverseToken, CancellationToken ct)
         {

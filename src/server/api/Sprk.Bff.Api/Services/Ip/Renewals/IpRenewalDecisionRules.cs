@@ -351,6 +351,9 @@ internal static class IpRenewalDecisionRules
     /// <summary>Retryable (change of the decision): whether the period is stated as closed by mistake could not be read.</summary>
     internal const string StatementsUnreadableCode = "ip_renewal.statements_unreadable";
 
+    /// <summary>Final (change of the decision): the period is abandoned, and its last day to pay has passed.</summary>
+    internal const string LapseDatePassedCode = "ip_renewal.lapse_date_passed";
+
     /// <summary>Final (change of the decision): the right is not under exactly one family, so the change cannot be recorded. Not
     /// <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>, which a retry can answer.</summary>
     internal const string FamilyMissingCode = "ip_renewal.family_missing";
@@ -1180,8 +1183,10 @@ internal static class IpRenewalDecisionRules
     {
         ArgumentNullException.ThrowIfNull(row);
         var leavesAbandon = decision != IpRenewalDecisionKey.Abandon && IsAbandoned(row);
-        if (IsClosedForAChange(row, skippedThroughPeriod) || (leavesAbandon && LapseDatePassed(row, nowUtc)))
+        if (IsClosedForAChange(row, skippedThroughPeriod))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
+        if (leavesAbandon && LapseDatePassed(row, nowUtc))
+            return IpRenewalDecisionVerdict.Refuse(LapseDatePassedCode);
         if (hasLaterPeriod)
             return IpRenewalDecisionVerdict.Refuse(LaterPeriodExistsCode);
         if (row.Decision == OptionOf(decision) && row.DecisionActor == ActorUser)

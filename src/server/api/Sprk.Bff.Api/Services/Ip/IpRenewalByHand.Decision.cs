@@ -102,7 +102,7 @@ internal sealed partial class IpRenewalByHand
 
         // Each answer with what the change would say of it. A reason that is missing is the form's to ask for.
         PreviewRefusal? Of(string decision) => ShownOf(ground is null ? ofThePeriod
-            : ground.ProblemOf(decision, reason: null) is { } problem and not IpRenewalDecisionRules.ReasonRequiredCode ? DecisionRefusalOf(problem, ground)
+            : ground.ProblemOf(decision, reason: null) is { } problem and not IpRenewalDecisionRules.ReasonRequiredCode ? DecisionRefusalOf(problem)
             : inTheWay);
 
         var decision = IpRenewalDecisionKey.PriorText(row.Decision);
@@ -155,7 +155,7 @@ internal sealed partial class IpRenewalByHand
             return (null, PeriodChanged);
         var ground = await _decisions.DecisionChangeGroundAsync(look, caller.RightId, ct).ConfigureAwait(false);
         if (ground.ProblemOf(request.Decision, request.Reason) is { } problem)
-            return (null, DecisionRefusalOf(problem, ground));
+            return (null, DecisionRefusalOf(problem));
         if ((await FamilyRefusalAsync(caller, ct).ConfigureAwait(false) ?? await TaskBeingClosedAsync(caller, look.Period, ct).ConfigureAwait(false)) is { } inTheWay)
             return (null, inTheWay);
 
@@ -221,16 +221,13 @@ internal sealed partial class IpRenewalByHand
             : NoDueDate(look.Row));
 
     /// <summary>What the person is told for a code of W5 (<see cref="RefusalOf"/>), with the words of a decision where those of a close do not fit.</summary>
-    /// <param name="ground">What the code was judged by; null when it is W5's own answer.</param>
-    private static Refusal DecisionRefusalOf(string code, IpDecisionChangeGround? ground = null) => code switch
+    private static Refusal DecisionRefusalOf(string code) => code switch
     {
         IpRenewalDecisionRules.ChangedCode => PeriodChanged,
         IpRenewalDecisionRules.LaterPeriodExistsCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalDecisionLaterPeriod,
             $"This right has a later renewal period, {NotChanged}"),
-        // The period itself is open, so only the day for leaving Abandon is over.
-        IpRenewalDecisionRules.DecisionClosedCode when ground is not null && ground.PeriodProblem != IpRenewalDecisionRules.DecisionClosedCode =>
-            new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
-                "The last day to pay this period has passed, so \"Do not pay\" can no longer be changed."),
+        IpRenewalDecisionRules.LapseDatePassedCode => new(StatusCodes.Status409Conflict, IpErrorCodes.RenewalPeriodNotOpen,
+            "The last day to pay this period has passed, so \"Do not pay\" can no longer be changed."),
         _ => RefusalOf(code),
     };
 

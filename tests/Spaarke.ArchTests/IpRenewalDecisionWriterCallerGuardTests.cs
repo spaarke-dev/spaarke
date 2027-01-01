@@ -33,6 +33,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>A changed decision</b> (<c>RecordDecisionChangeAsync</c>, <c>IpRenewalDecisionInput.ForDecisionChange</c>): the change of a decision for a person
 /// ONLY (<c>IpRenewalByHand.WriteChangeAsync</c>), after the same check of the caller.</item>
 /// <item><b>The look</b> (<c>LookAsync</c>, which writes nothing): the same class ONLY. It reads as the application, so its caller has decided who may ask.</item>
+/// <item><b>What a change would be judged by</b> (<c>DecisionChangeGroundAsync</c>) and <b>the instruction for a person</b> (<c>InstructionLookAsync</c>), which write nothing:
+/// the routes of a decision for a person ONLY, after the same check of the caller; the second asks about the records above the right itself.</item>
 /// </list>
 /// <para><c>InteractiveRulesService</c> is NEVER listed. The payload has one private constructor, reached only from its seven
 /// factories (<c>newobj</c> scan; three build it in one private method); only the seven entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
@@ -90,6 +92,24 @@ public class IpRenewalDecisionWriterCallerGuardTests
 
     private static readonly MemberSig Look = Sig(Writer, "LookAsync", "System.Guid", "System.Guid", Ct);
 
+    private const string LookOfARow = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalLook";
+    private static readonly MemberSig ChangeGround = Sig(Writer, "DecisionChangeGroundAsync", LookOfARow, "System.Guid", Ct);
+    private static readonly MemberSig InstructionLook = Sig(Writer, "InstructionLookAsync", LookOfARow, "System.Guid", Ct);
+
+    private static readonly MemberSig PreviewDecision =
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewDecisionAsync", "System.Guid", "System.String", "System.String", Ct);
+    private static readonly MemberSig ChangeDecision = Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "ChangeDecisionAsync",
+        "System.Guid", "System.Text.Json.JsonElement", "System.String", "System.String", Ct);
+
+    /// <summary>What a change would be judged by: the form of a decision and its change, each after the access check.</summary>
+    private static readonly IReadOnlySet<MemberSig> AllowedChangeGroundCallers = new HashSet<MemberSig> { PreviewDecision, ChangeDecision };
+
+    /// <summary>The instruction: the one method that asks whether the person may read the records it comes from.</summary>
+    private static readonly IReadOnlySet<MemberSig> AllowedInstructionLookCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "InstructionNoticeAsync", "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/Caller", LookOfARow, Ct),
+    };
+
     /// <summary>W5's look at a row for a person: the close, the statement of a mistake, the true outcome, the change of a decision, what their forms show, and what stands
     /// after a refusal or after a write whose end is not clear,
     /// each after the access check; nothing else.</summary>
@@ -99,8 +119,8 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewCloseAsync", "System.Guid", "System.String", "System.String", Ct),
         IpPeriodCloseCallerGuardTests.MistakeRoute,
         IpPeriodCloseCallerGuardTests.TrueOutcomeStep,
-        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewDecisionAsync", "System.Guid", "System.String", "System.String", Ct),
-        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "ChangeDecisionAsync", "System.Guid", "System.Text.Json.JsonElement", "System.String", "System.String", Ct),
+        PreviewDecision,
+        ChangeDecision,
         Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "LookAgainAsync", "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/Caller",
             "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/DecisionRequest"),
         Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewMistakeAsync", "System.Guid", "System.String", "System.String", Ct),
@@ -247,17 +267,27 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.DoesNotContain(allowed, a => a.Name == "CommitAsync");
     }
 
-    [Fact(DisplayName = "IP renewal W5: its look at a row, read as the application, is taken only by the routes that checked the caller; the control fires")]
-    public void TheLookIsTakenOnlyAfterAnAccessCheck()
+    [Theory(DisplayName = "IP renewal W5: each of its looks, read as the application, is taken only by the routes that checked the caller; the control fires")]
+    [InlineData("the row", nameof(IpRenewalDecisionGuardControlFixtures.LookLambda))]
+    [InlineData("the ground of a change", nameof(IpRenewalDecisionGuardControlFixtures.ChangeGroundLambda))]
+    [InlineData("the instruction", nameof(IpRenewalDecisionGuardControlFixtures.InstructionLookLambda))]
+    public void EachLookIsTakenOnlyAfterAnAccessCheck(string look, string control)
     {
+        var (target, allowed) = look switch
+        {
+            "the row" => (Look, AllowedLookCallers),
+            "the ground of a change" => (ChangeGround, AllowedChangeGroundCallers),
+            "the instruction" => (InstructionLook, AllowedInstructionLookCallers),
+            _ => throw new ArgumentOutOfRangeException(nameof(look)),
+        };
         using var module = Bff();
-        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), Look, AllowedLookCallers, callers: module);
-        problems.AddRange(DeclarationProblems(module, Look, "pinned target"));
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), target, allowed, callers: module);
+        problems.AddRange(DeclarationProblems(module, target, "pinned target"));
         Assert.True(problems.Count == 0, "W5's look checks no caller:\n  " + string.Join("\n  ", problems));
 
         using var controls = Controls();
-        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(controls).Where(r => r.Outer == Fixtures).ToList(), Look, AllowedLookCallers),
-            p => p.StartsWith($"{Fixtures}::{nameof(IpRenewalDecisionGuardControlFixtures.LookLambda)}(", StringComparison.Ordinal));
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(controls).Where(r => r.Outer == Fixtures).ToList(), target, allowed),
+            p => p.StartsWith($"{Fixtures}::{control}(", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "IP renewal W5: whether a period is settled is asked only where a period stated as closed by mistake was judged; the controls fire")]
@@ -522,6 +552,12 @@ internal static class IpRenewalDecisionGuardControlFixtures
         () => IpRenewalDecisionInput.ForDecisionChange(id, IpRenewalDecisionKey.Pay, id, null, "1");
 
     internal static Func<Task<IpRenewalLook>> LookLambda(IpRenewalDecisionWriter writer, Guid id) => () => writer.LookAsync(id, id, CancellationToken.None);
+
+    internal static Func<Task<IpDecisionChangeGround>> ChangeGroundLambda(IpRenewalDecisionWriter writer, IpRenewalLook look, Guid id) =>
+        () => writer.DecisionChangeGroundAsync(look, id, CancellationToken.None);
+
+    internal static Func<Task<IpInstructionLook>> InstructionLookLambda(IpRenewalDecisionWriter writer, IpRenewalLook look, Guid id) =>
+        () => writer.InstructionLookAsync(look, id, CancellationToken.None);
 
     internal static string NameOnly() =>
         nameof(IpRenewalDecisionWriter.RecordPersonCloseAsync) + nameof(IpRenewalDecisionWriter.RecordCorrectedOutcomeAsync)
