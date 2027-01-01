@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 using Spaarke.Rules.Tests.Evaluation.Fixtures;
 using Spaarke.Rules.Tests.Explanation;
 using Xunit;
@@ -31,6 +32,13 @@ public sealed class LeftOutTasksTests
         Assert.Equal(Keys(onMissOrOutcome), later.OnMissOrOutcome);
         Assert.Empty(later.OnCompletionDate);
     }
+
+    [Theory(DisplayName = "A rule has later Tasks when one starts on an Action, a miss or an outcome; a rule whose Tasks all start on the trigger, or that has none, has not")]
+    [InlineData("drafts/rules/US/TM/US-TM-L595.json", true)]
+    [InlineData("schema/examples/rule.valid.deadline-family-closed-by-action.json", true)]
+    [InlineData("rules/US/PAT/US-PAT-OA-NONFINAL.json", false)]
+    [InlineData("rules/US/TM/US-TM-RENEWAL.json", false)]
+    public void HasLaterTasks_OfContentRules(string file, bool expected) => Assert.Equal(expected, LeftOutTasks.HasLaterTasks(RuleOf(file)));
 
     [Theory(DisplayName = "Later Tasks whose formula reads the completion date of a left-out Task, as its anchor or as a bound, are named; one that reads its due date is not")]
     [InlineData("""{ "op": "anchor", "kind": "memberDate", "member": "ssp", "date": "completion" }""", null, true)]
@@ -75,6 +83,102 @@ public sealed class LeftOutTasksTests
         }
 
         Assert.Equal(85, checkedMembers);
+    }
+
+    // ── later Tasks of a plan ───────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The non-final rejection with ssp, ext1 and bar on the trigger and seven later members: two that need only that a Task is open, one on a miss of ssp, two more that each start on the one before, one
+    /// that reads bar's completion date, and one that reads the completion date of the one on ssp's miss.
+    /// </summary>
+    private static CompiledRule WithLaterTasks() => Compile(Variant(NonFinal(), "US-PAT-OA-NONFINAL", rule =>
+    {
+        var members = rule["members"]!.AsArray();
+        members.RemoveAt(2);
+        void Add(string key, string activation, string? anchor = null)
+        {
+            var member = members[0]!.DeepClone();
+            member["key"] = key;
+            member["activation"] = JsonNode.Parse(activation);
+            if (anchor is not null)
+            {
+                member["formula"]![0] = JsonNode.Parse($$"""{ "op": "anchor", "kind": "memberDate", "member": "{{anchor}}", "date": "completion" }""");
+            }
+
+            members.Add(member);
+        }
+
+        const string Interview = """{ "on": "action", "actionTypeCode": "US.PAT.INTERVIEW.HELD" }""";
+        Add("interview", Interview);
+        Add("onMiss", """{ "on": "missed", "member": "ssp" }""");
+        Add("afterMiss", """{ "on": "outcome", "member": "onMiss", "outcome": "Extended" }""");
+        Add("afterBar", Interview, "bar");
+        Add("afterOnMiss", Interview, "onMiss");
+        Add("interview2", Interview);
+        Add("last", """{ "on": "outcome", "member": "afterMiss", "outcome": "Extended" }""");
+    }));
+
+    private static OutcomePlan PlanOf(params CompiledRule[] rules) => Evaluator.Evaluate(Context(Action(NonFinalAction, Mailed), UsPatent(), rules, []));
+
+    private static string IdOf(OutcomePlan plan, string member) => plan.Intents.OfType<CreateTaskIntent>().Single(task => task.MemberKey == member).IntentId;
+
+    [Theory(DisplayName = "Later Tasks of a plan: a Task that needs one that never comes itself never comes either; with nothing of the block left it never opens")]
+    [InlineData("ssp", false, "interview,afterBar,interview2", "onMiss,afterMiss,last", "afterOnMiss")]
+    [InlineData("bar", false, "interview,onMiss,afterMiss,afterOnMiss,interview2,last", "", "afterBar")]
+    [InlineData("ext1", false, "interview,onMiss,afterMiss,afterBar,afterOnMiss,interview2,last", "", "")]
+    [InlineData("ssp,ext1,bar", true, "interview,interview2", "onMiss,afterMiss,last", "afterBar,afterOnMiss")]
+    public void LaterTasksOfPlan_FollowsTheRule(string leftOut, bool neverOpens, string onlyWhileOpen, string onMissOrOutcome, string onCompletionDate)
+    {
+        var rule = WithLaterTasks();
+        var plan = PlanOf(rule);
+
+        var block = Assert.Single(LeftOutTasks.LaterTasksOfPlan(plan, [rule], Keys(leftOut).Select(key => IdOf(plan, key)).ToList()));
+
+        Assert.Equal(neverOpens, block.NeverOpens);
+        Assert.Equal(Keys(onlyWhileOpen), block.Later.OnlyWhileAnotherIsOpen);
+        Assert.Equal(Keys(onMissOrOutcome), block.Later.OnMissOrOutcome);
+        Assert.Equal(Keys(onCompletionDate), block.Later.OnCompletionDate);
+    }
+
+    [Fact(DisplayName = "The relations of a plan, put together for every set of left-out Tasks as a reader does it, say what the function says of that set")]
+    public void Relations_PutTogether_AreTheFunction()
+    {
+        CompiledRule[] rules = [WithLaterTasks(), Compile(Variant(NonFinal(), "US-PAT-NO-LATER", rule => rule["slot"] = "OTHER"))];
+        var plan = PlanOf(rules);
+        var relations = LeftOutTasks.RelationsOfPlan(plan, rules);
+        var tasks = plan.Intents.OfType<CreateTaskIntent>().Select(task => task.IntentId).ToList();
+        Assert.Equal(7, tasks.Count);
+        Assert.Equal(3, Assert.Single(relations).TaskIds.Count); // the rule without later Tasks has none
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var set = 0; set < 1 << tasks.Count; set++)
+        {
+            var leftOut = tasks.Where((_, i) => (set & (1 << i)) != 0).ToHashSet(StringComparer.Ordinal);
+
+            // What a reader of the relations does.
+            var read = relations.Where(block => block.TaskIds.Any(leftOut.Contains)).SelectMany(block => block.Later.Select(later => (later.Member.Key,
+                Never: block.TaskIds.All(leftOut.Contains) || later.OnMissOrOutcomeOf.Any(leftOut.Contains) || later.OnCompletionDateOf.Any(leftOut.Contains)))).ToList();
+
+            var said = LeftOutTasks.LaterTasksOfPlan(plan, rules, leftOut).SelectMany(block => WithLaterTasks().Document.Members!.Where(m => m.Activation is not TriggerActivation)
+                .Select(member => (member.Key, Never: block.NeverOpens || !block.Later.OnlyWhileAnotherIsOpen.Contains(member.Key)))).ToList();
+            Assert.Equal(said, read);
+            seen.UnionWith(read.Select(r => r.ToString()));
+        }
+
+        Assert.Equal(14, seen.Count); // each of the seven was seen both ways
+    }
+
+    [Fact(DisplayName = "Nothing left out, an id the plan does not have, and a rule without later Tasks: no later Task is named")]
+    public void LaterTasksOfPlan_OfNothing_IsEmpty()
+    {
+        var rule = WithLaterTasks();
+        var plan = PlanOf(rule);
+        var none = Compile(NonFinal());
+
+        Assert.Empty(LeftOutTasks.LaterTasksOfPlan(plan, [rule], []));
+        Assert.Empty(LeftOutTasks.LaterTasksOfPlan(plan, [rule], ["no-such-task"]));
+        Assert.Empty(LeftOutTasks.LaterTasksOfPlan(PlanOf(none), [none], [IdOf(PlanOf(none), "ssp")]));
+        Assert.Empty(LeftOutTasks.RelationsOfPlan(PlanOf(none), [none]));
     }
 
     // ── needs a reason ──────────────────────────────────────────────────────────────────────────────────────────────

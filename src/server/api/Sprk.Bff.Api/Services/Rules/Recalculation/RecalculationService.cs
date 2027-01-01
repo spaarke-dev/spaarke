@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -129,6 +130,20 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string AnsweringActionChanged = "rules.recalc.answering_action_changed";
 
+    /// <summary>
+    /// Task 408b-2: it could not be read which Tasks a person left out when recording an Action. The recalculation is not made and is tried again; never taken for "none".
+    /// </summary>
+    /// <remarks>Also a rollback that could not read or store the date of such a Task: it is tried again.</remarks>
+    internal const string TaskChoiceUnavailable = "rules.recalc.task_choice_unavailable";
+
+    /// <summary>Task 408b-2: rollback of the date of a left-out Task that the stored, trusted choice of its Action does not have (any more). Nothing is written.</summary>
+    internal const string TaskChoiceNotFound = "rules.recalc.task_choice_not_found";
+
+    /// <summary>
+    /// Task 408b-2: rollback of the date of a left-out Task of a change set that does not say which run had given the date before (one stored before that was kept). The date stays.
+    /// </summary>
+    internal const string RollbackBeforeNotKnown = "rules.recalc.rollback_before_not_known";
+
     /// <summary>What a person reads beside a change set, and beside its result, when it leaves Actions out (<see cref="RecalculationChangeSet.Omitted"/>).</summary>
     internal const string IncompleteText =
         "This recalculation is incomplete: for some renewal periods it could not be checked which outcome holds, so their Tasks are not in it.";
@@ -142,7 +157,8 @@ internal static class RecalculationCodes
     internal static readonly IReadOnlyList<string> All =
         [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated,
             TaskEngineRightUntrusted, TaskNotFound, TaskEngineRightMismatch, RollbackReleaseInForce, RollbackCorrectedDate, CalculateAgain,
-            DuplicateTasks, TaskOtherType, TaskOfLaterVersion, TaskStampsUnusable, AnsweringPlanDiffers, AnsweringActionChanged];
+            DuplicateTasks, TaskOtherType, TaskOfLaterVersion, TaskStampsUnusable, AnsweringPlanDiffers, AnsweringActionChanged, TaskChoiceUnavailable,
+            TaskChoiceNotFound, RollbackBeforeNotKnown];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -222,6 +238,16 @@ internal sealed record RecalculationItemOutcome(Guid TaskId, string Column, Reca
     public DateOnly? DatePlanned { get; init; }
 }
 
+/// <summary>
+/// A rollback only (task 408b-2): where the date of one left-out Task ended. <see cref="RecalculationItemState.Written"/> is put back, or as it was before the set already; every
+/// other state says with its code why the date was not put back. It is no item and in no count. An output that shows it asks <c>LeftOutTaskVisibility</c> first.
+/// </summary>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="RecalculationItemOutcome"/>, whose states and codes are used here. (2) Extension: it names a Task
+/// row and a column, and a left-out Task has neither. (3) Cost of doing nothing: a rollback ends as finished and does not say that such a date was not put back.
+/// </remarks>
+internal sealed record LeftOutDateOutcome(LeftOutTaskDate Task, RecalculationItemState State, string? Code = null);
+
 /// <summary>The new-version claim apply wrote for a matched Task (D7): the create outcome and the row holding the claim.</summary>
 internal sealed record RecalculationClaimOutcome(Guid TaskId, EngineEventCreateOutcome Outcome, Guid? ClaimEventId, string? Code = null);
 
@@ -263,7 +289,14 @@ internal sealed record RecalculationWriteResult(
     /// Task 405n: the code of the first item that could not be decided now, or <see langword="null"/>. The caller tries the whole apply or rollback again: every
     /// write it made is a repeat then.
     /// </summary>
-    internal string? RetryCode => Items.FirstOrDefault(i => i.State == RecalculationItemState.Unavailable)?.Code;
+    internal string? RetryCode => Items.FirstOrDefault(i => i.State == RecalculationItemState.Unavailable)?.Code
+                                  ?? LeftOutDates.FirstOrDefault(l => l.State == RecalculationItemState.Unavailable)?.Code;
+
+    /// <summary>
+    /// A rollback only (task 408b-2): every left-out Task the change set gave another date, and whether that was put back. Empty while an item is still to be tried again: the
+    /// dates come last.
+    /// </summary>
+    internal IReadOnlyList<LeftOutDateOutcome> LeftOutDates { get; init; } = [];
 
     internal int Count(RecalculationItemState state) => Items.Count(i => i.State == state);
 }
@@ -313,6 +346,11 @@ internal sealed record RecalculationWriteResult(
 /// and at each write, and each write asks again whether the same Action answers (<see cref="AnsweringPair"/>). Actions it cannot be told for are left out with their
 /// period (<see cref="RecalculationChangeSet.Omitted"/>). A right with a record that is not trusted and does not say its period has no renewal date, Task to come or
 /// superseded Task in the set, whichever Actions it is calculated for; those Actions are named among the omitted ones, and their other Tasks go on.</para>
+/// <para><b>Tasks a person left out when recording an Action (task 408b-2).</b> A Task the plan would create, and that the Action's own trusted choice leaves out
+/// (<see cref="TaskChoices.Apply"/>), is no Created item and in no count: it is one of <see cref="RecalculationChangeSet.LeftOutByPerson"/>. A choice that is not trusted leaves out
+/// nothing (the read logs it); one that cannot be read ends the calculation (<see cref="RecalculationCodes.TaskChoiceUnavailable"/>, tried again, nothing stored). An apply that
+/// has decided every item then stores the new dates with the choices (<see cref="RunRecorder.RefreshTaskChoiceAsync"/>). A row changed in between is read again, as for the
+/// items; after that, and after a fault, the apply stands as it is and the next recalculation of the Action finds the date again.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the evaluation job and the interactive commit (they create through
 /// the executor, never move an existing Task), <see cref="UpdateFieldHandler.WriteFieldAsync"/> (the field write, reused as-is),
 /// <see cref="ChangeSetStore"/> (storage). (2) Extension: the executor only claims and creates; moving a stamped Task's dates with an expected
@@ -330,12 +368,14 @@ internal sealed class RecalculationService
     private readonly RenewalRightGuard _renewals;
     private readonly CorrectedCompletionActions _corrected;
     private readonly AnsweringPair _pair;
+    private readonly RunRecorder _runs;
     private readonly ILogger<RecalculationService> _logger;
 
     public RecalculationService(
         IGenericEntityService dataverse, UpdateFieldHandler fields, IEngineEventCreator claims, RenewalRightGuard renewals, CorrectedCompletionActions corrected,
-        ILogger<RecalculationService> logger)
+        RunRecorder runs, ILogger<RecalculationService> logger)
     {
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _corrected = corrected ?? throw new ArgumentNullException(nameof(corrected));
         _pair = new AnsweringPair(dataverse, corrected);
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -400,10 +440,12 @@ internal sealed class RecalculationService
         corrections = await corrections.WithoutRightsAsync(_corrected, inputs.Where(i => HasRenewalPeriod(i, rows[i.ActionId], app))
             .Select(i => (i.ActionId, i.ActionRightId)).ToList(), ct).ConfigureAwait(false);
         var rights = inputs.ToDictionary(i => i.ActionId, i => (Guid?)i.ActionRightId);
+        var leftOut = new List<LeftOutTaskDate>();
         foreach (var (actionId, asked, action) in Diffs(inputs, rows, corrections, app))
         {
+            var leftOutHere = await TakeLeftOutAsync(inputs.FirstOrDefault(i => i.ActionId == actionId), action, ct).ConfigureAwait(false);
             if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0
-                && action.RightMismatch.Count == 0)
+                && action.RightMismatch.Count == 0 && leftOutHere.Count == 0)
                 continue;
 
             // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting. Task 405ad: so are those whose dates
@@ -442,6 +484,7 @@ internal sealed class RecalculationService
             }
 
             errors += action.Errors;
+            leftOut.AddRange(leftOutHere);
 
             // uac-r2 pass 1 F4-1: an error about a Task is K3-checked too; one about a secure Task is counted only as waiting, never in the
             // stored error count (which would tell a reader a secure Task exists under the Action). The log names the code and the Tasks only after
@@ -615,6 +658,7 @@ internal sealed class RecalculationService
             Renewals = RenewalsOf(ordered, inputs),
             Omitted = omitted,
             NotCalculated = notCalculated.Select(n => new NotCalculatedActions(n.Key, n.Value)).ToList(),
+            LeftOutByPerson = leftOut,
         };
 
         if (notCalculated.Count > 0)
@@ -640,6 +684,56 @@ internal sealed class RecalculationService
         return inputs.OrderBy(i => i.ActionId).Select(i => i.Renewal).OfType<ActionRenewalInputs>()
             .Select(r => r with { Inputs = r.Inputs with { Periods = r.Inputs.Periods.Where(p => periods.Contains((r.ActionId, p.RuleKey, p.Period))).ToList() } })
             .Where(r => r.Inputs.Periods.Count > 0).ToList();
+    }
+
+    /// <summary>
+    /// Task 408b-2: takes the Tasks out of <paramref name="diff"/>'s Created items that a person left out when recording the Action, and answers them. Asked only when the plan has
+    /// a Task to create: one that is there is matched, whatever the choice says.
+    /// </summary>
+    private async Task<IReadOnlyList<LeftOutTaskDate>> TakeLeftOutAsync(RecalculationInput? input, ActionDiff diff, CancellationToken ct)
+    {
+        if (input is null || !diff.Items.Exists(i => i.Kind == ChangeSetItemKind.Created))
+            return [];
+
+        var answer = await _runs.ReadTaskChoiceAsync(input.ActionId, input.ActionRightId, ct).ConfigureAwait(false);
+        if (answer.Outcome == TaskChoiceReadOutcome.Unavailable)
+            throw new RenewalGuardUnavailableException(RecalculationCodes.TaskChoiceUnavailable);
+        if (answer.Found is not { } found)
+            return [];
+
+        var taken = new List<LeftOutTaskDate>();
+        foreach (var (task, entry) in TaskChoices.Apply(input.Plan, found.ToChoice(), input.ActionRightId.ToString("D", CultureInfo.InvariantCulture), firstRun: false).LeftOut)
+        {
+            if (diff.Items.Find(i => i.Kind == ChangeSetItemKind.Created && string.Equals(i.NewIntentId, task.IntentId, StringComparison.Ordinal)) is not { } created)
+                continue;
+            diff.Items.Remove(created);
+            var stored = found.TaskOf(entry);
+            taken.Add(new LeftOutTaskDate(created.Key, input.ActionRightId, stored.DueDate.ToDateOnly(), task.DueDate!.Value.ToDateOnly())
+            {
+                BeforeIsSeenDate = stored.NewerDueDateRunId is null,
+                BeforeRunId = stored.NewerDueDateRunId,
+            });
+        }
+
+        return taken;
+    }
+
+    /// <summary>Task 408b-2: stores the dates that moved with the choices of their Actions (see the class remarks). Never fails the apply.</summary>
+    private async Task RefreshLeftOutAsync(RecalculationChangeSet changeSet, CancellationToken ct)
+    {
+        foreach (var action in changeSet.LeftOutByPerson.Where(l => l.After != l.Before).GroupBy(l => (l.Key.SourceActionId, l.RightId)))
+        {
+            var dates = action.Select(l => new TaskChoiceDate(l.RightId, l.Key.RuleKey, l.Key.MemberKey, LocalDate.FromDateOnly(l.Before), LocalDate.FromDateOnly(l.After))).ToList();
+            var outcome = TaskChoiceRefreshOutcome.Conflict;
+            for (var attempt = 1; outcome == TaskChoiceRefreshOutcome.Conflict && attempt <= MaxWriteAttempts; attempt++)
+                outcome = await _runs.RefreshTaskChoiceAsync(action.Key.SourceActionId, action.Key.RightId, changeSet.RunId, dates, ct).ConfigureAwait(false);
+
+            if (outcome is not (TaskChoiceRefreshOutcome.Written or TaskChoiceRefreshOutcome.NothingToWrite))
+            {
+                _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId}: a date of a Task that is not created was not stored ({Outcome}); the next recalculation finds it again.",
+                    changeSet.RunId, action.Key.SourceActionId, outcome);
+            }
+        }
     }
 
     /// <summary>Applies <paramref name="changeSet"/>'s date changes and writes the new-version claims (see the class remarks).</summary>
@@ -749,7 +843,10 @@ internal sealed class RecalculationService
             outcomes.Count(o => o.State == RecalculationItemState.HeldChangeClosed),
             outcomes.Count(o => o.State is RecalculationItemState.NotFound or RecalculationItemState.Refused or RecalculationItemState.Conflict or RecalculationItemState.Unavailable),
             claims.Count);
-        return new RecalculationWriteResult(null, outcomes, claims) { Omitted = changeSet.Omitted, NotCalculated = changeSet.NotCalculated };
+        var result = new RecalculationWriteResult(null, outcomes, claims) { Omitted = changeSet.Omitted, NotCalculated = changeSet.NotCalculated };
+        if (result.RetryCode is null)
+            await RefreshLeftOutAsync(changeSet, ct).ConfigureAwait(false);
+        return result;
     }
 
     /// <summary>

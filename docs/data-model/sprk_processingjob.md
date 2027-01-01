@@ -1,6 +1,6 @@
 # sprk_processingjob — Processing Job (run record)
 
-> **Last updated**: 2026-11-26
+> **Last updated**: 2026-12-30
 > **Projects**: SDAP Office integration (the Office save job); spaarke-intake-pipeline-r1 task 011 (intake pipeline runs, FR-06)
 > **Schema scripts**: the Office columns were created in the maker portal and are in the solution XML (`src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ProcessingJob/Entity.xml`). The intake-run extension is [`scripts/Add-ProcessingJobIntakeRunColumns.ps1`](../../scripts/Add-ProcessingJobIntakeRunColumns.ps1) (idempotent, `-WhatIf`).
 > **Ownership**: user-owned. Primary name `sprk_name`.
@@ -72,6 +72,18 @@ Created by [`Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-Onb
 |---|---|---|---|---|
 | `sprk_importbatch` | Lookup → `sprk_importbatch` | Optional | Delete = RemoveLink | The onboarding batch this stage run belongs to (job type 8). One batch, many stage runs; stage names go in `sprk_currentstage` / `sprk_stages` as for intake runs. Web API bind name `sprk_ImportBatch@odata.bind`. See [`sprk_importbatch.md`](sprk_importbatch.md). |
 
+### Column added for the reasons of Tasks left out (rules engine task 408b-2)
+
+Created by [`Deploy-RulesTaskChoiceReasonColumn.ps1`](../../scripts/rules/Deploy-RulesTaskChoiceReasonColumn.ps1), which only the release coordinator runs. Written **only by the BFF as the application**. Not applied in any environment yet.
+
+| Column | Type | Required | Length / values | Purpose |
+|---|---|---|---|---|
+| `sprk_taskchoicereasons` | Multiline text, **field-secured**, not audited | Optional | 50 000 | The reasons a person gave for leaving out Tasks when recording an Action (job type 9): JSON with the rule key, the member key, the right and the reason of each such Task. Written in the same create as the choice and never changed. `sprk_result` of the same row says only whether a reason was given. |
+
+- **Security.** Only the profile `Spaarke Rules Engine Field Writers` holds a permission on it (Read, Create, Update), and its only members are the BFF application users. A person gets a reason only from the BFF, which asks first whether that person can read the Action and the right (`LeftOutTaskVisibility`).
+- **Order.** The switch for leaving out Tasks is a constant of the build. In **every** environment the script is applied and its `-Verify` ends with exit code 0 before a server with the switch on is deployed there. Without the column, or when it is not field-secured, the server accepts no list of Tasks to leave out.
+- **Clean-up.** The text is in no other row, so it goes when the row is deleted. It reaches `src/dataverse/solutions/SpaarkeMaster` with the next release export after the script ran.
+
 ## Job types
 
 `sprk_jobtype` is a local choice (`new_sprk_processingjob_sprk_jobtype`).
@@ -119,6 +131,8 @@ One row per change of a right's filing date, national-phase entry date, parent, 
 ## No content (ADR-015)
 
 `sprk_payload`, `sprk_result`, `sprk_harnesskey`, `sprk_engineexecutionid`, `sprk_stagingblobprefix`, `sprk_errormessage` and `sprk_name` carry **ids, keys, prefixes, stage names and metadata only**: never document text, file names taken from a document, redline or clause content, or playbook/prompt text. Document bytes travel by blob staging; queue messages carry ids (NFR-03).
+
+One column is an exception and is field-secured for that reason: `sprk_taskchoicereasons` holds text a person typed.
 
 ## Related
 

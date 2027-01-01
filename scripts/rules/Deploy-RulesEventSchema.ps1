@@ -5,7 +5,8 @@
     read-only dry run against the environment, -Apply writes, -Verify checks. Task 405h adds the field-secured column
     sprk_engineseal and the start of sealing, which -RecordSealStart records once per environment, and the field security of the five
     changing values, a part of its own that runs only with -SecureChangingValues. Task 500b makes sprk_candidatepayload a field-secured
-    column and adds the field-secured sprk_candidatefinished; -SecureCandidatePayload secures the two where they exist without it.
+    column and adds the field-secured sprk_candidatefinished; -SecureCandidatePayload secures the two where they exist without it. Task
+    408b-2 makes sprk_candidatepayload a column that is not audited; the same switch turns its auditing off where it exists.
 
 .DESCRIPTION
     WRITTEN ONLY IN TASK 300; NEVER RUN BY IT. The live apply is task 700, with the owner's go. Task 500b-1 added one column,
@@ -96,6 +97,24 @@
       - IF THE GRANT FAILS THE COLUMN STAYS SECURED, as the seal column does; a re-run grants what is missing.
       - -Verify checks both columns in part 1, always.
 
+    Not audited (task 408b-2): sprk_candidatepayload is created with its own auditing off, on purpose: it holds the text of a candidate only
+    while it is needed. The rest of the table keeps its auditing.
+      - -SecureCandidatePayload turns it off where the column exists with it, after the field security. It changes this one setting of this
+        one column: not its field security, no other column, not the table. It then reads both settings back, and stops with exit 2 when the
+        column does not read as field-secured and not audited. A second run changes nothing. It does not need the column to be empty.
+      - It changes no audit history: what was recorded before stays as it is.
+      - -Apply without the switch leaves the setting of an existing column as it is. -Verify part 1 fails while the column is audited, and
+        also when the setting cannot be read.
+
+    RELEASE ORDER for the reasons people give for leaving out Tasks (task 408b-2), IN EVERY ENVIRONMENT:
+      1. This script: -Apply -SecureCandidatePayload where sprk_candidatepayload exists (-WhatIf with it shows what it would do), then
+         -Apply. Where the column does not exist, -Apply alone creates it as required.
+      2. This script: -Verify with exit code 0. Part 1 asks that sprk_candidatepayload is field-secured AND not audited. Importing a
+         solution can set both again, so run it after each import too.
+      3. Deploy-RulesTaskChoiceReasonColumn.ps1: -Apply, then -Verify with exit code 0.
+      4. Only then a server build in which leaving out Tasks is switched on (TaskChoiceDoor.AppliedByTheExecutor), so before the first
+         list with a reason is stored there.
+
     The five changing values (task 405h slice 6): sprk_runid, sprk_confirmationstate, sprk_confidenceband, sprk_completionoutcome and
     sprk_fieldprovenance change during an event's life, so the seal does not cover them. -SecureChangingValues gives them the same field
     security as the seal column: secured, with Read, Create and Update for the writer profile and for no other profile, no shares.
@@ -158,7 +177,8 @@
 
 .PARAMETER SecureCandidatePayload
     Used with -PlanOnly, -WhatIf or -Apply: do only the field security of the existing sprk_candidatepayload and sprk_candidatefinished (see
-    above). Not a mode of its own, and refused with -Verify, -RecordSealStart and -SecureChangingValues.
+    above), and turn the auditing of sprk_candidatepayload off ("Not audited" above). Not a mode of its own, and refused with -Verify,
+    -RecordSealStart and -SecureChangingValues.
 
 .PARAMETER RecordSealStart
     Write: record the start of sealing, once. Runs the column checks of -Verify first and is refused until they pass. Run it after the
@@ -168,7 +188,7 @@
 
 .PARAMETER Verify
     Read-only check with a pass / fail exit code; names every gap. Three parts, each reported on its own: 1 the column checks (columns,
-    key, option, field security), 2 the start of sealing, 3 the field security of the five changing values. Part 2 is judged only when
+    key, option, field security, auditing), 2 the start of sealing, 3 the field security of the five changing values. Part 2 is judged only when
     sprk_engineseal exists. Before the start is recorded, part 2 is the only part that may fail. Part 3 says which columns are applied and
     which are not. While none is, it reads NOT APPLIED and does not change the exit code, unless -SecureChangingValues is given; applied in
     part, or not as required, fails. Run it as a System Administrator of the environment: the answer counts only for
@@ -267,6 +287,7 @@ $CallerStatement = 'The answer below counts only when the signed-in account is a
 # Kind: String (Max), Memo (Max), Boolean (Yes/No, default No), Choice (Labels, values 100000000 upward in this order), Lookup (self-lookup to sprk_event).
 # Secured (String, Memo and Boolean): the column is created field-secured, and only $WriterProfileName is granted it (tasks 405h and 500b).
 # Audited: the column is created audited too, and -Verify asks for it.
+# Unaudited: the create request turns the auditing of the column off, -SecureCandidatePayload does so for an existing one, and -Verify asks for it.
 # Changing: one of the five values the seal does not cover; -SecureChangingValues secures the existing column with the same grant (slice 6).
 $Specs = @(
     @{ Group = 'provenance'; Kind = 'String'; Column = 'sprk_rulekey'; Schema = 'sprk_RuleKey'; Display = 'Rule Key'; Max = 200
@@ -328,7 +349,7 @@ $Specs = @(
         Desc = 'Where an intake candidate stands at the confirmation gate: Pending (yellow or red, awaiting review), Confirmed, Corrected (confirmed after a change), Auto-created (green, logged) or Dismissed (FR-28, FR-36).' }
     # Task 500b-1 (main-session decision 2026-12-11, task 500 open item 1): the candidate's JSON payload. Its width is
     # CandidatePayload.MaxLength (Services/Rules/Intake/Gate/CandidatePayload.cs); a payload over it is refused, never truncated.
-    @{ Group = 'intake'; Kind = 'Memo'; Column = 'sprk_candidatepayload'; Schema = 'sprk_CandidatePayload'; Display = 'Candidate Payload'; Max = 100000; Secured = $true
+    @{ Group = 'intake'; Kind = 'Memo'; Column = 'sprk_candidatepayload'; Schema = 'sprk_CandidatePayload'; Display = 'Candidate Payload'; Max = 100000; Secured = $true; Unaudited = $true
         Desc = 'JSON written only by the intake gate: the docket candidate (sources by id, resolved Action code, office date, fact values with grounding spans, band reasons, dry-run plan, disposition). Never a copy of a document. Field-secured: read and written only by the BFF as the application (tasks 500 and 500b, FR-28).' }
     @{ Group = 'intake'; Kind = 'Boolean'; Column = 'sprk_candidatefinished'; Schema = 'sprk_CandidateFinished'; Display = 'Candidate Finished'; Secured = $true
         Desc = 'Yes when the docket candidate in the payload is final and nothing is left to do; the list of open candidates leaves it out. Written only with the payload. Field-secured: read and written only by the BFF as the application (task 500b, FR-28).' }
@@ -367,7 +388,7 @@ function Get-SpecAttributeType($Spec) {
 function Get-SpecText($Spec) {
     switch ($Spec.Kind) {
         'String' { return "text, max length $($Spec.Max)$(if ($Spec.Audited) { ', audited' })$(if ($Spec.Secured) { ', field-secured at create' })" }
-        'Memo' { return "multiline text, max length $($Spec.Max)$(if ($Spec.Audited) { ', audited' })$(if ($Spec.Secured) { ', field-secured at create' })" }
+        'Memo' { return "multiline text, max length $($Spec.Max)$(if ($Spec.Audited) { ', audited' })$(if ($Spec.Secured) { ', field-secured at create' })$(if ($Spec.Unaudited) { ', not audited' })" }
         'Boolean' { return "yes/no, default No$(if ($Spec.Secured) { ', field-secured at create' })" }
         'Choice' {
             $pairs = for ($i = 0; $i -lt $Spec.Labels.Count; $i++) { '{0}={1}' -f (100000000 + $i), $Spec.Labels[$i] }
@@ -396,7 +417,7 @@ function Write-Plan {
     Write-Host ("  Field security on {0}: '{1}' read=4 create=4 update=4, no other profile. Its only members: the BFF application user(s) {2}" -f (($SecuredSpecs | ForEach-Object { $_.Column }) -join ', '), $WriterProfileName, ($BffApplicationIds -join ', '))
     Write-Host "  Publish: PublishXml for $Table only, on every -Apply run."
     Write-Host "  A part of its own, not in this plan: field security of $ChangingNames (add -SecureChangingValues)"
-    Write-Host "  A part of its own, not in this plan: field security of a $PayloadColumn or $FinishedColumn that exists without it (add -SecureCandidatePayload)"
+    Write-Host "  A part of its own, not in this plan: field security of a $PayloadColumn or $FinishedColumn that exists without it, and the auditing of a $PayloadColumn that exists with it (add -SecureCandidatePayload)"
 }
 
 # The plan of -SecureCandidatePayload, with no connection at all. Pure.
@@ -405,6 +426,7 @@ function Write-CandidatePayloadPlan {
     Write-Host "   1. check that no row holds a value in $PayloadColumn or Yes in $FinishedColumn (read only); rows that do are listed by id and nothing is written"
     $n = 1
     foreach ($s in $CandidateSpecs) { $n++; Write-Host "   $n. $($s.Column) field-secured, then '$WriterProfileName' read=4 create=4 update=4, no other profile" }
+    foreach ($s in @($CandidateSpecs | Where-Object { $_.Unaudited })) { $n++; Write-Host "   $n. $($s.Column) not audited: this setting of this column only; both settings are read back" }
     Write-Host "  A missing $FinishedColumn is not created here: the next -Apply without a switch creates it field-secured."
     Write-Host "  The only members of '$WriterProfileName': the BFF application user(s) $($BffApplicationIds -join ', ')"
     Write-Host '  If the grant fails, the column stays field-secured; a re-run grants what is missing.'
@@ -489,6 +511,7 @@ function Add-SpecColumn($Spec) {
         'Memo' {
             $def = New-MemoDef $Spec.Schema $Spec.Display $Spec.Desc $Spec.Max
             if ($Spec.Secured) { $def.IsSecured = $true }
+            if ($Spec.Unaudited) { $def.IsAuditEnabled = @{ Value = $false; CanBeChanged = $true; ManagedPropertyLogicalName = 'canmodifyauditsettings' } }
             Add-Column $Spec.Column $def 'Memo'
         }
         'Boolean' {
@@ -637,6 +660,11 @@ function Assert-FieldSecurityReady($Columns = $SecuredSpecs) {
         $attr = Get-SecurityState $s.Column
         if ($s.Changing -or $SecureCandidatePayload) { $unfit = Get-ChangingColumnProblem $s $attr; if ($unfit) { $problems += $unfit } }
         elseif ($attr -and $attr.IsSecured -ne $true) { $problems += "$Table.$($s.Column) exists and is not field-secured; $(if ($s.Column -in $PayloadColumn, $FinishedColumn) { 'run -Apply -SecureCandidatePayload first' } else { 'it must be secured from the moment it is created' })" }
+        if ($attr -and $SecureCandidatePayload -and $s.Unaudited) {
+            # A failed read is an error (exit 1, nothing written, re-run), not an owner decision.
+            if ($attr.IsAuditEnabled.Value -isnot [bool]) { throw "$(Get-AuditGap $s $attr). Nothing was written; re-run when the metadata is readable" }
+            if ($attr.IsAuditEnabled.Value -and $attr.IsAuditEnabled.CanBeChanged -eq $false) { $problems += "the audit setting of $Table.$($s.Column) cannot be changed" }
+        }
         if ($attr) { $shareGap = Get-ColumnShareGap $s.Column $attr; if ($shareGap) { $problems += $shareGap } }
         $problems += @((Get-ColumnGrantState $s.Column $writer.Id).Problems)
     }
@@ -744,15 +772,21 @@ function Write-ChangingValueUse {
     Write-Host ''
 }
 
-# IsSecured on an existing column: the attribute as it is read, sent back with that one value changed.
-function Set-ColumnSecured($Spec, [bool]$Value) {
+# One setting of an existing column, IsSecured or IsAuditEnabled: the attribute as it is read, sent back with that one value changed.
+function Set-ColumnSetting($Spec, [ValidateSet('IsSecured', 'IsAuditEnabled')][string]$Setting, [bool]$Value) {
     $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$($Spec.Column)')/Microsoft.Dynamics.CRM.$(Get-SpecAttributeType $Spec)AttributeMetadata"
     # The options of a choice or a yes/no are a navigation property the plain read leaves out. If the platform refuses the attribute without them, send it once
     # more with them, as Deploy-EbillingProcedureSchema.ps1 does.
     foreach ($query in @('') + @(if ($Spec.Kind -in 'Choice', 'Boolean') { '?$expand=OptionSet' })) {
         $attribute = Get-DvOrNull "$path$query" -Retries 4
         if (-not $attribute) { throw "$Table.$($Spec.Column) was not found" }
-        $attribute.IsSecured = $Value
+        if ($Setting -eq 'IsSecured') { $attribute.IsSecured = $Value }
+        else {
+            # The whole definition is sent, so a late answer from before the column was secured would take that back: wait for one that has it.
+            for ($i = 0; $i -lt 12 -and $attribute.IsSecured -ne $true; $i++) { Start-Sleep -Seconds 5; $attribute = Get-DvOrNull "$path$query" -Retries 4 }
+            if ($attribute.IsSecured -ne $true) { throw "$Table.$($Spec.Column) does not read as field-secured, so its audit setting was not changed" }
+            $attribute.IsAuditEnabled.Value = $Value
+        }
         try { Invoke-Dv -Path $path -Method 'PUT' -Body $attribute -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null; return }
         catch { $refusal = $_ }
     }
@@ -775,13 +809,13 @@ function Protect-ExistingColumn($Spec) {
     }
     if ($DryRun) { $script:Changed.Add($what); Write-Host "  WOULD SET $what" -ForegroundColor Cyan; Grant-SecuredColumn $Spec; return }
     try {
-        Set-ColumnSecured $Spec $true
+        Set-ColumnSetting $Spec 'IsSecured' $true
         Assert-ColumnSecured $Spec
         Grant-SecuredColumn $Spec
     } catch {
         $cause = $_
         $undoError = $null
-        try { Set-ColumnSecured $Spec $false } catch { $undoError = $_.Exception.Message }
+        try { Set-ColumnSetting $Spec 'IsSecured' $false } catch { $undoError = $_.Exception.Message }
         try { Publish-Table; $now = (Get-SecurityState $Spec.Column).IsSecured } catch { $now = $null; $undoError = $_.Exception.Message }
         if ($now -eq $false) { Write-Host "  SET BACK $Table.$($Spec.Column) as it was before this run: not field-secured" -ForegroundColor Yellow }
         else { Write-Host "  RECOVERY REQUIRED: $Table.$($Spec.Column) could not be set back as it was$(if ($undoError) { " ($undoError)" }). Re-run -Apply -SecureChangingValues, which grants what is missing, or clear column security on it and publish $Table." -ForegroundColor Red }
@@ -813,11 +847,32 @@ function Protect-CandidateColumn($Spec) {
     if ((Get-SecurityState $Spec.Column).IsSecured -eq $true) { $script:Skipped.Add($what); Write-Host "  skipped  $what (is so already)" -ForegroundColor Yellow }
     elseif ($DryRun) { $script:Changed.Add($what); Write-Host "  WOULD SET $what" -ForegroundColor Cyan }
     else {
-        Set-ColumnSecured $Spec $true
+        Set-ColumnSetting $Spec 'IsSecured' $true
         Assert-ColumnSecured $Spec
         $script:Changed.Add($what); Write-Host "  SET      $what" -ForegroundColor Green
     }
     Grant-SecuredColumn $Spec
+}
+
+# Pure. What is wrong with the auditing of a column that is not to be audited, or $null. A setting that was not read is never taken for "off".
+function Get-AuditGap($Spec, $Attribute) {
+    if ($Attribute.IsAuditEnabled.Value -isnot [bool]) { return "the audit setting of $Table.$($Spec.Column) could not be read" }
+    if ($Attribute.IsAuditEnabled.Value) { return "$Table.$($Spec.Column) is audited, expected not audited (-Apply -SecureCandidatePayload turns it off)" }
+    return $null
+}
+
+# Turns the auditing of one existing column off, and nothing else, then reads the column back: field-secured still, and not audited.
+function Disable-ColumnAudit($Spec) {
+    $what = "$Table.$($Spec.Column) not audited"
+    if ((Get-SecurityState $Spec.Column).IsAuditEnabled.Value -eq $false) { $script:Skipped.Add($what); Write-Host "  skipped  $what (is so already)" -ForegroundColor Yellow; return }
+    if ($DryRun) { $script:Changed.Add($what); Write-Host "  WOULD SET $what" -ForegroundColor Cyan; return }
+    Set-ColumnSetting $Spec 'IsAuditEnabled' $false
+    for ($i = 0; $i -lt 12; $i++) {
+        $now = Get-SecurityState $Spec.Column
+        if ($now.IsSecured -eq $true -and -not (Get-AuditGap $Spec $now)) { $script:Changed.Add($what); Write-Host "  SET      $what (field-secured still)" -ForegroundColor Green; return }
+        Start-Sleep -Seconds 5
+    }
+    throw [EscalationException]::new("the auditing of $Table.$($Spec.Column) was turned off, but the column does not read as field-secured and not audited. Run -Verify. Owner decision needed.")
 }
 
 # Part 3 of -Verify: 'applied', 'not applied' (none of the five is field-secured), or 'gaps', with each gap. Read only.
@@ -959,6 +1014,7 @@ function Set-SealStart {
 function Get-SecurityGaps($Spec, $Attribute, [string]$WriterId) {
     if ($Attribute.IsSecured -ne $true) { "$Table.$($Spec.Column) is not field-secured" }
     if ($Spec.Audited -and $Attribute.IsAuditEnabled.Value -ne $true) { "$Table.$($Spec.Column) is not audited" }
+    if ($Spec.Unaudited) { $auditGap = Get-AuditGap $Spec $Attribute; if ($auditGap) { $auditGap } }
     $grants = Get-ColumnGrantState $Spec.Column $WriterId
     if ($WriterId -and -not $grants.Granted) { "'$WriterProfileName' has no permission on $Table.$($Spec.Column)" }
     foreach ($p in $grants.Problems) { $p }
@@ -1045,7 +1101,7 @@ if ($Verify -or $RecordSealStart) {
         if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=LogicalName" -Retries 4)) { throw "$Table does not exist in $EnvironmentUrl." }
         $gaps = Get-SchemaGaps
         if ($gaps.Count -eq 0) {
-            Write-Host "Part 1, column checks: PASS. $($Specs.Count) columns, alternate key $IntentKeySchema (Active), $SourceColumn option $EngineValue and the field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') are as specified, as the signed-in account reads them." -ForegroundColor Green
+            Write-Host "Part 1, column checks: PASS. $($Specs.Count) columns, alternate key $IntentKeySchema (Active), $SourceColumn option $EngineValue and the field security and auditing of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') are as specified, as the signed-in account reads them." -ForegroundColor Green
         } else {
             Write-Host "Part 1, column checks: FAIL. GAPS:" -ForegroundColor Red
             foreach ($g in $gaps) { Write-Host "  $g" -ForegroundColor Red }
@@ -1129,6 +1185,9 @@ try {
         $step++
         Write-Host "$step. $Table field security of $(($candidateColumns | ForEach-Object { $_.Column }) -join ' and ')" -ForegroundColor Cyan
         foreach ($s in $candidateColumns) { Protect-CandidateColumn $s }
+        $step++
+        Write-Host "$step. $Table.$PayloadColumn auditing (this setting of this column only)" -ForegroundColor Cyan
+        foreach ($s in @($candidateColumns | Where-Object { $_.Unaudited })) { Disable-ColumnAudit $s }
     }
     else {
         Assert-ExistingChoicesMatch

@@ -14,6 +14,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
+using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Intake;
@@ -35,6 +36,7 @@ internal sealed partial class CandidateWorld
         Mock = new Mock<IGenericEntityService>(MockBehavior.Strict);
         Mock.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => Identity);
         Mock.Setup(d => d.GetColumnMetadataAsync("sprk_event", It.IsAny<CancellationToken>())).Returns(() => Task.FromResult(Metadata()));
+        Mock.Setup(d => d.GetColumnMetadataAsync("sprk_processingjob", It.IsAny<CancellationToken>())).Returns(() => Task.FromResult(RunRowsFake.Reasons(ReasonsSecured)));
         Mock.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns(async (QueryExpression q, CancellationToken _) =>
             {
@@ -62,6 +64,9 @@ internal sealed partial class CandidateWorld
 
     /// <summary>What the column metadata read answers.</summary>
     internal Func<IReadOnlyDictionary<string, ColumnMetadata>> Metadata { get; set; } = () => Column(true);
+
+    /// <summary>Whether the column of the reasons is field-secured; null when it is not there (task 408b-2).</summary>
+    internal bool? ReasonsSecured { get; set; } = true;
 
     /// <summary>What the event type catalog answers for the candidate's code.</summary>
     internal Func<EntityCollection> EventTypes { get; set; } = () => new EntityCollection();
@@ -162,7 +167,7 @@ internal sealed partial class CandidateWorld
     /// <summary>The row Dataverse would hold after a create with <paramref name="body"/> (a Web API body).</summary>
     internal static Entity RowOf(Guid id, IReadOnlyDictionary<string, object?> body)
     {
-        var row = new Entity("sprk_event", id) { ["createdby"] = new EntityReference("systemuser", App) };
+        var row = new Entity("sprk_event", id) { ["createdby"] = new EntityReference("systemuser", App), ["modifiedby"] = new EntityReference("systemuser", App) };
         foreach (var (key, raw) in body)
         {
             var value = raw is JsonElement json ? Plain(json) : raw;
@@ -322,6 +327,8 @@ internal sealed partial class CandidateWorld
                 throw new DBConcurrencyException("changed");
             foreach (var (column, value) in fields)
                 row[column] = value;
+            row["modifiedby"] = new EntityReference("systemuser", Identity);
+            row["modifiedonbehalfby"] = null;
             _versions[id]++;
             Updates.Add((id, version, new Dictionary<string, object>(fields)));
         }

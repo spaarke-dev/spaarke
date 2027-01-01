@@ -443,7 +443,7 @@ public sealed partial class DoNotRenewExecutionTests
             // What the delete's read asks beyond reads by id.
             events.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit" || q.EntityName == "team"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) => new EntityCollection([new Entity(q.EntityName, SecureTeam)]));
-            events.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity), It.IsAny<CancellationToken>()))
+            events.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity && !RunRowsFake.IsTaskChoiceRead(q)), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
                     new EntityCollection(events.Rows.Values.Where(r => r.LogicalName == RunRecorder.RunEntity && DeletionDocket.Matches(r, q.Criteria)).ToList()));
             events.Mock.Setup(e => e.RetrieveMultipleAsync(
@@ -606,7 +606,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         private CompletionActionEnqueuer Actions() => new(_close.Dataverse.Object, _world, _close.Jobs.Object,
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), TrustedRightTestSupport.Over(_close.Dataverse.Object),
-            NullLogger<CompletionActionEnqueuer>.Instance)
+            _close.Runs(), NullLogger<CompletionActionEnqueuer>.Instance)
         {
             ReleaseSource = (_, _) => Task.FromResult(new ReleaseContentRead(ReleaseContentState.Found, _content)),
         };

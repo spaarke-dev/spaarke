@@ -21,7 +21,7 @@ public sealed class CandidateReviewFixTests
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero));
 
     private CandidateDispositions Dispositions(ICandidateAccess? access = null) =>
-        new(_store, access ?? _access, _recorder, _time, NullLogger<CandidateDispositions>.Instance);
+        new(_store, access ?? _access, _recorder, ClosedDoor.New(), _time, NullLogger<CandidateDispositions>.Instance);
 
     private async Task<DocketCandidate> Seed(CandidateSignal signal) =>
         (await new CandidateIntake(_store, NullLogger<CandidateIntake>.Instance).SubmitAsync(signal, CancellationToken.None)).Candidate!;

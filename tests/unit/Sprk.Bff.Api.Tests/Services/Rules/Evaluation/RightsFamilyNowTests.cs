@@ -210,7 +210,7 @@ public sealed class RightsFamilyNowTests
         if (surface == "preview")
         {
             var rig = await JobRigAsync(Facts(access));
-            var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Recorder, rig.Time,
+            var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, rig.Time,
                 NullLogger<InteractiveRulesService>.Instance);
             var preview = await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right, family), person, CancellationToken.None);
             (preview.Value is null).Should().Be(preview.Refusal is not null);

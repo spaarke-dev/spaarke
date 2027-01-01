@@ -77,6 +77,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return _candidates.Store(logger: _storeLog);
     }
 
+    /// <summary>The check of the Tasks to leave out: off, unless a test opens it.</summary>
+    private TaskChoiceDoor _door = ClosedDoor.New();
+
     private CandidateActionRecorder Recorder()
     {
         var jobs = new Mock<JobSubmissionService>(MockBehavior.Strict,
@@ -91,11 +94,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
                     _evaluations.Add(job);
                 return Task.CompletedTask;
             });
-        return new CandidateActionRecorder(Service(), _candidates.Mock.Object, ActionStore(), jobs.Object, _candidates.Lease, _clock, _recorderLog);
+        return new CandidateActionRecorder(Service(), _candidates.Mock.Object, ActionStore(), Runs(), jobs.Object, _candidates.Lease, _clock, _recorderLog);
     }
 
     private CandidateDispositions CandidateDispositionsOver(CandidateActionRecorder recorder) =>
-        new(ActionStore(), _candidateAccess, recorder, _clock, NullLogger<CandidateDispositions>.Instance);
+        new(ActionStore(), _candidateAccess, recorder, _door, _clock, NullLogger<CandidateDispositions>.Instance);
 
     private Task<DispositionResult> Confirm(Guid id, int version = 1) =>
         CandidateDispositionsOver(Recorder()).ConfirmAsync(id, version, Cand.User(), Cand.Person, "corr", CancellationToken.None);

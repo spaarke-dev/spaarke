@@ -111,7 +111,7 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
             .AddScoped(_ => ServiceBuildFails
                 ? throw new InvalidOperationException("the fact source is not configured")
                 : Status?.Service() ?? new InteractiveRulesService(
-                    _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, _rig.Executor, _rig.Recorder, _rig.Time,
+                    _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, _rig.Time,
                     NullLogger<InteractiveRulesService>.Instance))
             .BuildServiceProvider();
 

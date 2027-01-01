@@ -34,10 +34,10 @@ public sealed partial class CandidateNoticeTests
     private CandidateNotifier Notifier() => _world.Notifier(_otherAccess ?? _access, _log);
 
     private CandidateActionRecorder Recorder() => new(
-        (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(),
+        (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(), _world.Register,
         (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, _world.Clock, NullLogger<CandidateActionRecorder>.Instance);
 
-    private CandidateDispositions Dispositions() => new(_world.Store(), _access, Recorder(), _world.Clock, NullLogger<CandidateDispositions>.Instance);
+    private CandidateDispositions Dispositions() => new(_world.Store(), _access, Recorder(), ClosedDoor.New(), _world.Clock, NullLogger<CandidateDispositions>.Instance);
 
     /// <summary>One run of the resumer. No right is in the world, so a confirmation it tries is stopped: the right is gone.</summary>
     private Task<CandidateResumeRun> ResumeAsync() =>

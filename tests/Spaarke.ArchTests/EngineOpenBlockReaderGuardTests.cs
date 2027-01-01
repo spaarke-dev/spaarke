@@ -1,9 +1,11 @@
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Spaarke.Rules.Evaluation;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Services.Rules.Timeline;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -18,9 +20,9 @@ namespace Spaarke.ArchTests;
 /// <item>No type outside the reader and the decision sites declares a field, property, parameter or return of the reader or its result, and no
 /// endpoint type or response shape (a <c>*Response</c>, <c>*View</c> or <c>*Dto</c>, or any type of the <c>Sprk.Bff.Api.Api</c> namespaces)
 /// carries an <see cref="OpenBlock"/>: a response cannot carry what the reader read.</item>
-/// <item>No type of the interactive namespace (<c>*.Rules.Interactive</c>: <see cref="InteractiveRulesService"/>, the person's preview and commit)
-/// uses the reader: preview and commit both evaluate with no open blocks (uac-r2 ruling 1, revised to (c), 2026-12-15; any change comes back to
-/// uac-r2).</item>
+/// <item>No type of the interactive namespace (<c>*.Rules.Interactive</c>: <see cref="InteractiveRulesService"/>, the person's preview and draft)
+/// uses the reader: the person's draft uses only blocks from the caller's own read (task 408b-2, 2026-12-30, in place of uac-r2 ruling 1 (c), no open blocks; the preview of a recorded Action
+/// still evaluates with none). Any change comes back to uac-r2.</item>
 /// <item>One hop out: <see cref="ActionPlanEvaluator.EvaluateAsync"/> (which reads) is called only by <see cref="RecalculationJobHandler"/>, a queue
 /// consumer, so no endpoint reaches the reader through the recalculation evaluator either.</item>
 /// </list>
@@ -29,8 +31,12 @@ namespace Spaarke.ArchTests;
 /// </summary>
 public sealed class EngineOpenBlockReaderGuardTests
 {
-    /// <summary>The reader and the result it answers.</summary>
-    private static readonly Type[] ReaderTypes = [typeof(EngineOpenBlockReader), typeof(EngineOpenBlocksResult)];
+    /// <summary>The reader and the result it answers; and (task 408b-2) those of the Tasks people left out, read as app-only for the same two sites.</summary>
+    private static readonly Type[] ReaderTypes =
+        [typeof(EngineOpenBlockReader), typeof(EngineOpenBlocksResult), typeof(EngineLeftOutTaskReader), typeof(EngineLeftOutTasksResult)];
+
+    /// <summary>What no response shape carries.</summary>
+    private static readonly Type[] BlockTypes = [typeof(OpenBlock), typeof(OpenBlockMember), typeof(LeftOutBlock), typeof(LeftOutMember)];
 
     /// <summary>The engine decision sites (task 403's <c>OpenBlocks = []</c> sites that are not on a person's path).</summary>
     private static readonly Type[] DecisionSites = [typeof(EvaluateActionJobHandler), typeof(ActionPlanEvaluator)];
@@ -69,7 +75,10 @@ public sealed class EngineOpenBlockReaderGuardTests
 
         // Armed, and not stale: every decision site calls ReadAsync.
         foreach (var site in DecisionSites)
+        {
             Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(site)), r => r.Target.DeclaringType == typeof(EngineOpenBlockReader) && r.Target.Name == nameof(EngineOpenBlockReader.ReadAsync));
+            Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(site)), r => r.Target.DeclaringType == typeof(EngineLeftOutTaskReader) && r.Target.Name == nameof(EngineLeftOutTaskReader.ReadAsync));
+        }
     }
 
     // ── 2. What carries it ──
@@ -111,7 +120,7 @@ public sealed class EngineOpenBlockReaderGuardTests
         types
             .Where(t => !ReaderTypes.Contains(IlCallScan.Outermost(t)) && !DecisionSites.Contains(IlCallScan.Outermost(t)))
             .SelectMany(t => SignatureTypes(t)
-                .Where(s => Mentions(s.Type, ReaderTypes) || (IsResponseShape(t) && Mentions(s.Type, [typeof(OpenBlock), typeof(OpenBlockMember)])))
+                .Where(s => Mentions(s.Type, ReaderTypes) || (IsResponseShape(t) && Mentions(s.Type, BlockTypes)))
                 .Select(s => (Type: t, s.Member)))
             .Distinct()
             .OrderBy(c => c.Type.FullName, StringComparer.Ordinal)
@@ -138,13 +147,18 @@ public sealed class EngineOpenBlockReaderGuardTests
             .Distinct()
             .ToArray();
 
-    [Fact(DisplayName = "411c ruling 1 (c): no type of the interactive service (the person's preview and commit) uses the app-only open-block reader")]
+    [Fact(DisplayName = "411c/408b-2: the person's draft uses only blocks from the caller's own read; no type of the interactive service uses the app-only open-block reader")]
     public void TheInteractiveService_NeverUsesTheReader()
     {
         var users = InteractiveUsers(BffTypes.Value);
         Assert.True(users.Length == 0,
-            "The interactive preview and commit evaluate with no open blocks (uac-r2 ruling 1 (c)); a change here goes back to uac-r2. Used by:\n" +
+            "The person's draft uses only blocks from the caller's own read; a change here goes back to uac-r2. Used by:\n" +
             string.Join("\n", users.Select(t => t.FullName)));
+
+        // The one read of them is the caller's: the timeline's reader, built over the caller's own Dataverse client.
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(InteractiveRulesService))),
+            r => r.Target.DeclaringType == typeof(ActualEventReader) && r.Target.Name == nameof(ActualEventReader.ReadAsync));
+        Assert.Contains(typeof(ActualEventReader).GetConstructors().Single().GetParameters(), p => p.ParameterType == typeof(IDataverseUserClient));
 
         // Armed: the real service is in the namespace the pin reads.
         Assert.EndsWith(InteractiveNamespaceSuffix, typeof(InteractiveRulesService).Namespace, StringComparison.Ordinal);
@@ -183,6 +197,8 @@ public sealed class EngineOpenBlockReaderGuardTests
         Assert.Contains(UsesOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlTypeToken))), u => u.Type == typeof(OpenBlockReaderControlTypeToken));
         Assert.Contains(CarriersOutside([typeof(OpenBlockReaderControlResponse)]), c => c.Member == nameof(OpenBlockReaderControlResponse.Blocks));
         Assert.Contains(CarriersOutside([typeof(OpenBlockControlView)]), c => c.Member == nameof(OpenBlockControlView.Blocks));
+        Assert.Contains(UsesOutside(IlCallScan.WithNested(typeof(LeftOutReaderControlCaller))), u => u.Type == typeof(LeftOutReaderControlCaller));
+        Assert.Contains(CarriersOutside([typeof(LeftOutControlView)]), c => c.Member == nameof(LeftOutControlView.Blocks));
 
         // Must not fire: the reader named (nameof) and its codes used (constants are folded in), an open block on a non-response service type.
         Assert.Empty(UsesOutside(IlCallScan.WithNested(typeof(OpenBlockReaderControlNameOnly))));
@@ -214,6 +230,15 @@ internal sealed record OpenBlockReaderControlResponse(EngineOpenBlocksResult Blo
 
 /// <summary>MUST FIRE (2): a view carrying open blocks.</summary>
 internal sealed record OpenBlockControlView(IReadOnlyList<OpenBlock> Blocks);
+
+/// <summary>MUST FIRE (1): a call to the reader of the left-out Tasks.</summary>
+internal static class LeftOutReaderControlCaller
+{
+    internal static Task<EngineLeftOutTasksResult> Run(EngineLeftOutTaskReader reader) => reader.ReadAsync([Guid.NewGuid()], Guid.NewGuid(), null, [], CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (2): a view carrying left-out Tasks.</summary>
+internal sealed record LeftOutControlView(IReadOnlyList<LeftOutBlock> Blocks);
 
 /// <summary>MUST NOT FIRE: the reader's name and its code constants.</summary>
 internal static class OpenBlockReaderControlNameOnly

@@ -67,6 +67,9 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
             var registeredAccess = RegisteredDefault.Of<ICandidateAccess>(services);
             services.RemoveAll<ICandidateAccess>();
             services.AddScoped(sp => CandidateAccess ?? registeredAccess(sp));
+            var registeredRuns = RegisteredDefault.Of<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>(services);
+            services.RemoveAll<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>();
+            services.AddScoped(sp => Candidates is null ? registeredRuns(sp) : new Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue.FakeCloseRecords()); // no close that was not finished
             services.RemoveAll<ReleaseImporter>();
             services.RemoveAll<RuleStore>();
             services.AddScoped(_ => Rig.Importer);

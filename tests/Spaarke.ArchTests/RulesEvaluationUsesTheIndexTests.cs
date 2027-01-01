@@ -76,5 +76,5 @@ internal static class EvaluatesWithEveryRuleControl
 internal static class EvaluatesWithTheIndexControl
 {
     internal static object Run(CompiledRuleIndex index, EvaluationContext context) =>
-        index.RulesForAction(context.Action.TypeCode, context.OpenBlocks).Count > 0 ? Evaluator.Evaluate(context) : index;
+        index.RulesForAction(context.Action.TypeCode, context.OpenBlocks, context.LeftOut).Count > 0 ? Evaluator.Evaluate(context) : index;
 }

@@ -99,12 +99,9 @@ internal sealed class StatusPreviewWorld : IFactResolver
     /// <summary>Makes the Action a grant, whose maintenance fee rules start only at some stages.</summary>
     public void RecordGrant() => Rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc));
 
-    /// <summary>The service as production builds it, except that the server knows the Action's right, so a commit is evaluated.</summary>
+    /// <summary>The service as production builds it.</summary>
     public InteractiveRulesService Service() =>
-        new(Rig.Rows.Service, this, Rig.Store.Store, Rig.Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance, callers: Callers())
-        {
-            RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches),
-        };
+        new(Rig.Rows.Service, this, Rig.Store.Store, Rig.Time, NullLogger<InteractiveRulesService>.Instance, callers: Callers());
 
     public async Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default)
     {
