@@ -87,6 +87,8 @@ import { deriveActiveTabFocusStamp, type ActiveTabFocusStamp } from "./activeTab
 import {
   useRegisterComposeActionDispatcher,
   useRegisterComposeActiveDocumentHandler,
+  type ComposeActiveDocument,
+  type ComposeActiveDocumentWithdrawal,
   useComposeRedlineAccept,
   useComposeInsertSuggestion,
   useComposeSave,
@@ -371,6 +373,17 @@ function readActiveEmailDocId(compactState: unknown): string | null {
   }
   return null;
 }
+
+/** A file the chat session has been pointed at, with what a `POST /api/compose/active-document` body needs. */
+interface PointedDocument {
+  sessionId: string;
+  sessionFileId: string;
+  fileName: string;
+  documentSessionId?: string;
+}
+
+/** How long a pointer request may wait for its answer. The next one is held until then. */
+const POINTER_REQUEST_TIMEOUT_MS = 15_000;
 
 export function ConversationPane(): React.JSX.Element {
   const styles = useConversationPaneLayoutStyles();
@@ -2052,7 +2065,7 @@ export function ConversationPane(): React.JSX.Element {
   // message from the Event path. `registerComposeActiveDocument` runs on load AND on every tab_change
   // AND on visibility toggles, so the ceremony MUST fire ONCE per newly-loaded file. This set is the
   // once-per-file gate keyed by the promoted `sessionFileId` (the id the `/documents` upload minted);
-  // a re-register / tab switch / withdraw for the same file finds the id already present and skips
+  // a re-register / tab switch for the same file finds the id already present and skips
   // both messages + the classify fire. Cleared per-session by the session-created reset below.
   const composeIngestCeremonyFiredRef = React.useRef<Set<string>>(new Set());
 
@@ -2110,38 +2123,95 @@ export function ConversationPane(): React.JSX.Element {
     }
   }, []);
 
-  const registerComposeActiveDocument = React.useCallback(
-    async function register(
-      {
-        docxBytes,
-        fileName,
-        documentSessionId,
-        sourceDocumentId,
-        visible,
-      }: {
-        docxBytes: ArrayBuffer;
-        fileName?: string;
-        documentSessionId?: string;
-        // The stored document the bytes were loaded from; the server keeps one entry per stored document.
-        sourceDocumentId?: string;
-        // R3 ("Visible to assistant"): omitted / true = register visible (every auto-register path);
-        // false = the toggle turned OFF → withdraw (POST active-document with visible:false so the
-        // sibling server agent clears ChatSession.ActiveDocument).
-        visible?: boolean;
-      },
+  // What the server's session points at is decided here alone. Registrations and withdrawals are numbered as they are
+  // asked for, so one that a newer one has overtaken is not sent; the pointer requests go out one at a time.
+  const activeDocRequestRef = React.useRef(0);
+  const newestShareRequestRef = React.useRef(0);
+  // The files the server may be pointing at, in any session of this page. A file is listed when it is uploaded or its
+  // registration is sent, and leaves the list when a later registration in its session, or its withdrawal, succeeds.
+  const mayBePointedRef = React.useRef<PointedDocument[]>([]);
+  const pointerChainRef = React.useRef<Promise<unknown>>(Promise.resolve());
+
+  const listPointedDocument = React.useCallback((target: PointedDocument): void => {
+    mayBePointedRef.current = [
+      ...mayBePointedRef.current.filter(
+        (file) => file.sessionId !== target.sessionId || file.sessionFileId !== target.sessionFileId
+      ),
+      target,
+    ];
+  }, []);
+
+  const sendInTurn = React.useCallback(<T,>(step: () => Promise<T>): Promise<T> => {
+    const turn = pointerChainRef.current.then(step);
+    pointerChainRef.current = turn.catch(() => undefined);
+    return turn;
+  }, []);
+
+  const postActiveDocument = React.useCallback(
+    async (target: PointedDocument, visible: boolean): Promise<Response> => {
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), POINTER_REQUEST_TIMEOUT_MS);
+      try {
+        return await authenticatedFetch(`${bffBaseUrl}/api/compose/active-document`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: target.sessionId,
+            sessionFileId: target.sessionFileId,
+            source: "compose-direct",
+            fileName: target.fileName,
+            documentSessionId: target.documentSessionId,
+            visible,
+          }),
+          signal: abort.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    [bffBaseUrl, authenticatedFetch]
+  );
+
+  // No Compose file is in view: the session stops pointing at one. Every listed file is withdrawn, since the server
+  // clears its pointer only for the one it holds. It uploads nothing, creates no session, and leaves the chat's source
+  // document as it is.
+  const withdrawPointedDocument = React.useCallback(
+    (request: number): Promise<void> =>
+      sendInTurn(async () => {
+        // A newer registration replaces the file.
+        if (newestShareRequestRef.current > request) return;
+        const sessionId = getSessionId();
+        for (const target of mayBePointedRef.current.filter((file) => file.sessionId === sessionId)) {
+          if (newestShareRequestRef.current > request || getSessionId() !== sessionId) return;
+          try {
+            await postActiveDocument(target, false);
+            mayBePointedRef.current = mayBePointedRef.current.filter((file) => file !== target);
+            // eslint-disable-next-line no-restricted-syntax -- the file stays listed, so the next tab change asks again
+          } catch {
+            // Still listed.
+          }
+        }
+      }),
+    [sendInTurn, postActiveDocument, getSessionId]
+  );
+
+  const shareComposeDocument = React.useCallback(
+    async function share(
+      document: ComposeActiveDocument,
+      // The number this registration was asked for with.
+      request: number,
       // True for the one repeat made when the session does not list a cached id.
       isResend = false
     ): Promise<void> {
+      const { docxBytes, fileName, documentSessionId, sourceDocumentId } = document;
       if (!bffBaseUrl) return;
       // spaarkeai-compose-r2 (cold Workspaces-menu Compose bug): a Compose tab opened COLD from the
       // Workspaces menu has no chat session yet. Do NOT early-return (that left the Browse-mounted
       // file invisible to the Assistant) — LAZILY create/obtain the pane's session BEFORE the upload +
       // active-document POST so the bytes land as a ChatSessionFile the Assistant can see. The created
-      // session becomes the pane's ACTIVE session (ensureChatSession → setChatSessionId). A WITHDRAW
-      // (visible === false) has nothing to withdraw with no session → skip the create and return.
+      // session becomes the pane's ACTIVE session (ensureChatSession → setChatSessionId).
       let sessionId = getSessionId();
       if (!sessionId) {
-        if (visible === false) return;
         sessionId = await ensureChatSession();
         if (!sessionId) return;
       }
@@ -2190,9 +2260,19 @@ export function ConversationPane(): React.JSX.Element {
                   classified?: boolean;
                 };
                 const id = uploaded?.documentId;
+                // An upload points its session at the file.
+                if (id) {
+                  listPointedDocument({ sessionId: capturedSessionId, sessionFileId: id, fileName: name, documentSessionId });
+                }
                 // The user has opened another session: the file belongs to the one it was sent to.
                 if (getSessionId() !== capturedSessionId) return undefined;
-                if (id) activeDocUploadCacheRef.current.set(cacheKey, id);
+                if (id) {
+                  activeDocUploadCacheRef.current.set(cacheKey, id);
+                  // Everything left view while it was uploading. Here, so that one upload is withdrawn once.
+                  if (activeDocRequestRef.current > newestShareRequestRef.current) {
+                    void withdrawPointedDocument(activeDocRequestRef.current);
+                  }
+                }
                 if (id && sourceDocumentId) {
                   const earlierId = activeDocFileIdBySourceRef.current.get(sourceDocumentId);
                   if (earlierId && earlierId !== id) forgetCachedFileId(earlierId);
@@ -2224,10 +2304,9 @@ export function ConversationPane(): React.JSX.Element {
           //   (2) the "Classified 'X' as <type> (N% confidence)" message via the Event path — the file
           //       already lives in session.UploadedFiles (this /documents call added it), so the
           //       server's classify rule resolves it and streams event_classification.
-          // A WITHDRAW (visible === false) is NOT an ingest — never run the ceremony for it. The
-          // ceremony set is a once-per-file guard so a re-register that somehow reaches a fresh upload
-          // still can't double-emit.
-          if (visible !== false && !composeIngestCeremonyFiredRef.current.has(sessionFileId)) {
+          // The ceremony set is a once-per-file guard so a re-register that somehow reaches a fresh upload
+          // still can't double-emit. The file is in the session even when this registration is overtaken below.
+          if (!composeIngestCeremonyFiredRef.current.has(sessionFileId)) {
             composeIngestCeremonyFiredRef.current.add(sessionFileId);
             // UAT 2026-07-24: a file opened/uploaded in the Compose widget IS now a ChatSessionFile
             // (this upload added it) — the Assistant can act on it — but the user only saw the two
@@ -2244,6 +2323,8 @@ export function ConversationPane(): React.JSX.Element {
             eventBatch.fireForPromotedFile(sessionFileId);
           }
         }
+        // A newer registration or withdrawal overtook this one: it decides what the session points at.
+        if (request !== activeDocRequestRef.current) return;
         // Wave 3 Part 1: remember this as the session's ACTIVE source document so "Open in Compose"
         // opens THAT document (compose.upload seed) rather than seeding the assistant message prose.
         // Set BEFORE the active-document POST so a POST failure (chat-visibility loss) does NOT leave
@@ -2267,21 +2348,18 @@ export function ConversationPane(): React.JSX.Element {
         // Wave 3 Part 2 (DEF-11 TEXT-path close): thread the tab's `documentSessionId` so the server
         // sets ChatSession.ActiveDocument.DocumentSessionId → BindingCapabilityTool routes a typed
         // revise/draft into THIS document session (redline in the open doc), not the chat session.
-        const pointerResp = await authenticatedFetch(`${bffBaseUrl}/api/compose/active-document`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sessionId,
-            sessionFileId,
-            source: "compose-direct",
-            fileName: name,
-            documentSessionId,
-            // R3: default ON (every auto-register path omits it) — the sibling server agent maps a
-            // false here to withdrawing this document from the session's active-document / chat context.
-            visible: visible ?? true,
-          }),
+        const target: PointedDocument = { sessionId, sessionFileId, fileName: name, documentSessionId };
+        const pointerResp = await sendInTurn(async () => {
+          if (request !== activeDocRequestRef.current || getSessionId() !== sessionId) return null;
+          const earlier = mayBePointedRef.current.filter((file) => file.sessionId === sessionId);
+          // Listed before sending: a request that fails may still have reached the server.
+          listPointedDocument(target);
+          const response = await postActiveDocument(target, true);
+          // This file replaces the earlier ones. One that an upload has listed in the meantime stays.
+          mayBePointedRef.current = mayBePointedRef.current.filter((file) => !earlier.includes(file));
+          return response;
         });
-        if (getSessionId() !== sessionId) return;
+        if (!pointerResp || getSessionId() !== sessionId) return;
         // Wave 4 (end-to-end revise): publish the document session id REACTIVELY so the named-intent
         // revise effect can fire the dispatch the moment the mount establishes the session (the chip
         // path reads the same value at click time). Only a registration carrying a real document
@@ -2291,18 +2369,40 @@ export function ConversationPane(): React.JSX.Element {
         }
         // A cached id can name a file the session has since replaced. For a stored document it is forgotten and
         // the bytes are sent once more, which points the session at the file it lists.
-        if (cachedFileId && sourceDocumentId && visible !== false && !isResend) {
+        if (cachedFileId && sourceDocumentId && !isResend) {
           const pointer = (await pointerResp.json()) as { fileNotInSession?: boolean };
           if (pointer.fileNotInSession) {
             forgetCachedFileId(cachedFileId);
-            await register({ docxBytes, fileName, documentSessionId, sourceDocumentId, visible }, true);
+            if (request === activeDocRequestRef.current) await share(document, request, true);
           }
         }
       } catch {
         // Non-fatal: the direct upload just won't be chat-visible; the Compose Save path is unaffected.
       }
     },
-    [getSessionId, bffBaseUrl, authenticatedFetch, ensureChatSession, forgetCachedFileId, injection, eventBatch]
+    [
+      getSessionId,
+      bffBaseUrl,
+      authenticatedFetch,
+      ensureChatSession,
+      forgetCachedFileId,
+      injection,
+      eventBatch,
+      listPointedDocument,
+      sendInTurn,
+      postActiveDocument,
+      withdrawPointedDocument,
+    ]
+  );
+
+  const registerComposeActiveDocument = React.useCallback(
+    (info: ComposeActiveDocument | ComposeActiveDocumentWithdrawal): Promise<void> => {
+      const request = (activeDocRequestRef.current += 1);
+      if (info.visible === false) return withdrawPointedDocument(request);
+      newestShareRequestRef.current = request;
+      return shareComposeDocument(info, request);
+    },
+    [shareComposeDocument, withdrawPointedDocument]
   );
   useRegisterComposeActiveDocumentHandler(registerComposeActiveDocument);
   // ADR-015: structural signal only (queue depth + in-flight correlation id —
