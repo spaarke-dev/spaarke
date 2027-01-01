@@ -410,8 +410,8 @@ public sealed class EventRoutesContractBaselineTests
         observed.Status.Should().Be(409, observed.Body);
         var detail = JsonDocument.Parse(observed.Body).RootElement.GetProperty("detail").GetString();
         detail.Should().Be(actionGone
-            ? "The event was not completed: this renewal task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it."
-            : "The event was not completed: a renewal task is completed in the docket task list with Close, so that its payment is recorded and its next period is planned.");
+            ? "This task was not completed: this renewal task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it."
+            : "This task was not completed: a renewal task is completed in the docket task list with Close, so that its payment is recorded and its next period is planned.");
         NotCompleted(host);
     }
 
@@ -430,14 +430,14 @@ public sealed class EventRoutesContractBaselineTests
         problem.GetProperty("reasonCode").GetString().Should().Be("rules.close.use_closure_route.notice");
         problem.GetProperty("title").GetString().Should().Be("Task closed in the docket");
         problem.GetProperty("detail").GetString().Should().Be(
-            "The event was not completed: this task is completed in the docket task list with Close, so that its close is recorded.");
+            "This task was not completed: this task is completed in the docket task list with Close, so that its close is recorded.");
         NotCompleted(host);
     }
 
     [Theory(DisplayName = "#4428 must-fire: completing an engine Task whose type records an Action is 409 rules.close.use_closure_route, in both positions of the renewals switch, with a title and words that do not speak of a renewal; nothing is written")]
     [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, false, true, "This task was not completed. It has to be completed in the docket task list in Spaarke with Close, so that its next steps are started.")]
     [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, false, false, "This task was not completed. It has to be completed in the docket task list in Spaarke with Close, so that its next steps are started.")]
-    [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, true, true, "The event was not completed: this task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it.")]
+    [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, true, true, "This task was not completed: this task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it.")]
     [InlineData(null, false, true, "This task was not completed. It has no task type, so it can't be completed.")]
     public async Task Complete_ATaskThatRecordsAnAction_Is409(string? type, bool actionGone, bool renewalsOn, string detail)
     {

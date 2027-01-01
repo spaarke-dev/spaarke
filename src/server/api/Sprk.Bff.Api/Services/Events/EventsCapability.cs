@@ -1226,7 +1226,7 @@ internal sealed class EventsCapability : IEventsCapability
     private static string CompletionRefusedMessage(Dataverse.RecordOwnerResolution refusal) =>
         Rules.Execution.RenewalTaskCloseGuard.HasNoTaskType(refusal) ? NoTaskTypeMessage
         : Rules.Execution.RenewalTaskCloseGuard.IsAnotherTask(refusal.RefusalCode, refusal.Reason) && !Rules.Execution.RenewalTaskCloseGuard.ActionIsGone(refusal) ? CompleteInDocketMessage
-        : $"The event was not completed: {refusal.Reason}.";
+        : $"This task was not completed: {refusal.Reason}.";
 
     /// <summary>
     /// Checks if an event can be completed based on its current status.
