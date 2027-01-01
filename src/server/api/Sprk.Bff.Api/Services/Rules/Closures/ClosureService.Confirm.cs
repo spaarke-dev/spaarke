@@ -129,6 +129,10 @@ internal sealed partial class ClosureService
                 "Confirming this item creates its Task under the Action it was raised by, and you cannot change that Action.");
         }
 
+        // Task 408b-2: a confirmation never takes a list.
+        if (TaskChoiceDoor.Asks(request.LeaveOut))
+            return ConfirmResult.Refused(LeaveOutNotAccepted(BulkTakesNoList).Refusal!);
+
         // (4) The stamps are writer-only on BFF paths only (not field-secured): before anything acts on the source Action, re-derive its link from what a
         // person cannot set natively (uac-r2 409a K3): created by this application for nobody, an intent key that is a CreateTask intent of that Action.
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);

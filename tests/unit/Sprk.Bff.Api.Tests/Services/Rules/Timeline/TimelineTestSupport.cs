@@ -434,6 +434,9 @@ internal sealed class TimelineHarness
             new ReleaseRulesReader(Rig.Store.Store, new Sprk.Bff.Api.Services.Rules.Provenance.VerifiedReleaseCache(), NullLogger<ReleaseRulesReader>.Instance).ReadReleaseContentAsync,
             Moq.Mock.Of<Sprk.Bff.Api.Services.Rules.Execution.IEngineEventCreator>(Moq.MockBehavior.Strict),
             NullLogger<CorrectedCompletionActions>.Instance),
+        Rig.Recorder,
+        LeftOutTaskVisibilityTests.Over(Facts, User),
+        User,
         Rig.Time,
         NullLogger<TimelineService>.Instance);
 

@@ -15,6 +15,9 @@
  *   and is there again when the card has been off the page meanwhile (`DocketReviewQueueWidgetDrafts`).
  * - While a recording still runs, nothing is offered; once it has stopped, the reason is said.
  * - A waiting suggestion that has a stop reason says it above its decisions.
+ * - The Tasks a person leaves out go with confirm and correct, and only when there are some. Nothing is sent while a needed reason is
+ *   missing, or while the Tasks on screen are not those of a valid preview. Without a cleared Task the preview decides nothing. When the
+ *   server says that the Tasks are others now, they are read again with the person's choices kept, and nothing is sent by itself.
  * - Keyboard focus is never left on a control that has gone away.
  *
  * ADR-021: Fluent v9 and tokens only. ADR-012: everything outside the card comes through `ReviewHost`. React 19, NOT PCF-safe.
@@ -30,19 +33,23 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
-import { ConfirmModal } from '@spaarke/ui-components';
+import { ConfirmModal, leaveOutOf, leftOutExtent, reasonProblems, type DocketLeaveOut } from '@spaarke/ui-components';
 import {
   ACTION_EXISTS_TEXT,
   ACTION_NOT_FOUND_TEXT,
   ALREADY_DONE_TEXT,
   CLOSE_CORRECTION_FIRST_TEXT,
   CODE_ACTION_EXISTS,
+  CODE_CHOICE_NOT_AS_PLANNED,
+  CODE_CHOICE_REASON_NEEDED,
   CODE_DATE_ON_RIGHT,
   DISMISSED_TEXT,
   FINISHING_TEXT,
   NEEDS_REVIEWER_TEXT,
   REASSIGNED_TEXT,
+  RECORDED_NONE_TEXT,
   RECORDED_TEXT,
+  RECORDED_WITHOUT_TEXT,
   REVIEWER_ASSIGNED_TEXT,
   REVIEWER_UNKNOWN_TEXT,
   UNDECIDABLE_TEXT,
@@ -57,8 +64,11 @@ import {
   draftOf,
   draftStillFits,
   hasWithheld,
+  isChoiceRefusal,
   isTyped,
   methodLabel,
+  previewAskOf,
+  previewFailureText,
   readFailureText,
   statusLabel,
   stoppedCard,
@@ -80,6 +90,7 @@ import {
 } from './DocketReviewQueueWidgetDrafts';
 import type { ReviewQueueService } from './DocketReviewQueueWidgetService';
 import { useName, type ReviewNames } from './DocketReviewQueueWidgetNames';
+import { useCardPreview } from './DocketReviewCardPreview';
 import { CardFacts, CardPlan, CardSource } from './DocketReviewCardParts';
 import { DocketReviewCardCorrection } from './DocketReviewCardCorrection';
 
@@ -209,7 +220,9 @@ const useStyles = makeStyles({
   },
 });
 
-function successText(decision: ReviewDecision, disposition: ReviewDisposition): string {
+type LeftOut = ReturnType<typeof leftOutExtent>;
+
+function successText(decision: ReviewDecision, disposition: ReviewDisposition, leftOut: LeftOut): string {
   if (disposition.outcome === 'alreadyDone') {
     return decision === 'confirm' && disposition.status === 'corrected'
       ? `${ALREADY_DONE_TEXT} It was recorded as corrected.`
@@ -217,7 +230,8 @@ function successText(decision: ReviewDecision, disposition: ReviewDisposition): 
   }
   if (decision === 'dismiss') return DISMISSED_TEXT;
   if (decision === 'reassign') return REASSIGNED_TEXT;
-  return RECORDED_TEXT;
+  if (leftOut === 'all') return RECORDED_NONE_TEXT;
+  return leftOut === 'some' ? RECORDED_WITHOUT_TEXT : RECORDED_TEXT;
 }
 
 const EventRow: React.FC<{ eventId: string; host: ReviewHost }> = ({ eventId, host }) => {
@@ -251,6 +265,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const styles = useStyles();
   const reasonId = React.useId();
   const formReasonId = React.useId();
+  const previewStateId = React.useId();
   const { service, names, currentUserId } = host;
 
   const [card, setCard] = React.useState<ReviewCard | null>(null);
@@ -271,6 +286,12 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const [closed, setClosed] = React.useState(0);
   /** Another value brings keyboard focus to the correction form. */
   const [formFocus, setFormFocus] = React.useState(0);
+
+  /** The Tasks at which a missing reason is said, since the person last asked to record. */
+  const [missingAt, setMissingAt] = React.useState<readonly string[]>([]);
+  const [reasonFocus, setReasonFocus] = React.useState<{ taskId: string; count: number } | null>(null);
+  /** True from the server's answer that a reason is needed until the Tasks have been read again. */
+  const reasonRefused = React.useRef(false);
 
   const sending = React.useRef(false);
   /** Numbers the reads of the card: only the answer to the latest one is taken. */
@@ -364,12 +385,45 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const typeName = useName(typeCode, () => names.type(typeCode as string));
   const ownerName = useName(ownerId, () => names.user(ownerId as string));
 
+  // A card that is about to be read again is not asked about in between.
+  const ask = previewAskOf(card, draft);
+  const tasks = useCardPreview(service, candidateId, ask && stale ? { ...ask, incomplete: true } : ask);
+  /** Cleared Tasks can only be sent against the preview of what is on screen. */
+  const tasksOff = tasks.choices.size > 0 && !tasks.upToDate;
+
+  /** Says at its field which reason is missing or too long, and goes to the first. True when there is one. */
+  const askForReasons = (): boolean => {
+    const problems = tasks.preview ? reasonProblems(tasks.choices, tasks.preview) : [];
+    setMissingAt(problems.map(one => one.taskId));
+    if (problems.length === 0) return false;
+    setReasonFocus(last => ({ taskId: problems[0].taskId, count: (last?.count ?? 0) + 1 }));
+    return true;
+  };
+
+  // The server needs a reason that the Tasks on screen did not ask for: it is asked for once they have been read again.
+  const askLater = React.useRef(askForReasons);
+  askLater.current = askForReasons;
+  React.useEffect(() => {
+    if (!reasonRefused.current || !tasks.upToDate || stale) return;
+    reasonRefused.current = false;
+    askLater.current();
+  }, [tasks.upToDate, tasks.preview, stale]);
+
+  /** The Tasks to leave out, or null when a decision can't be sent with them as they are. */
+  const leftOut = (): DocketLeaveOut[] | null => {
+    if (tasks.choices.size === 0) return [];
+    if (tasksOff || !tasks.preview || askForReasons()) return null;
+    return leaveOutOf(tasks.choices, tasks.preview);
+  };
+
   const decide = async (
     decision: ReviewDecision,
     /** The version the call sends. */
     seen: string,
     send: () => Promise<ReviewCall<ReviewDisposition>>,
-    correction: CorrectionRequest | null = null
+    correction: CorrectionRequest | null = null,
+    /** What the call leaves out. */
+    left: LeftOut = 'nothing'
   ) => {
     if (sending.current || stale || draftSaving) return;
     sending.current = true;
@@ -405,7 +459,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
       const recorded = result.value.status === 'confirmed' || result.value.status === 'corrected';
       setNotice({
         intent: 'success',
-        text: successText(decision, result.value),
+        text: successText(decision, result.value, left),
         timeline: recorded && (decision === 'confirm' || decision === 'correct'),
         rightLink: false,
       });
@@ -433,6 +487,10 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
     }
 
     await load();
+    if (!result.ok && isChoiceRefusal(result.code)) {
+      reasonRefused.current = result.code === CODE_CHOICE_REASON_NEEDED;
+      tasks.readAgain(result.code === CODE_CHOICE_NOT_AS_PLANNED);
+    }
     sending.current = false;
     setBusy(false);
     setEnded(count => count + 1);
@@ -440,11 +498,17 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
 
   // Every decision carries the version of the card on screen; only a repeated call keeps the one it was first made on.
   const version = card?.version || null;
+  const extent = (): LeftOut => (tasks.preview ? leftOutExtent(tasks.choices, tasks.preview) : 'nothing');
   const confirm = (ids: string[] | null, seen = version) => {
-    if (seen) void decide('confirm', seen, () => service.confirm(candidateId, seen, ids));
+    const without = seen ? leftOut() : null;
+    if (!seen || !without) return;
+    void decide('confirm', seen, () => service.confirm(candidateId, seen, ids, without), null, extent());
   };
   const correct = (correction: CorrectionRequest, seen = version) => {
-    if (seen) void decide('correct', seen, () => service.correct(candidateId, seen, correction), correction);
+    const without = seen ? leftOut() : null;
+    if (!seen || !without) return;
+    const send = () => service.correct(candidateId, seen, correction, without);
+    void decide('correct', seen, send, correction, extent());
   };
   const reassign = (userId: string) => {
     if (version) void decide('reassign', version, () => service.reassign(candidateId, version, userId));
@@ -528,14 +592,26 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const withheld = hasWithheld(card);
   const saving = busy || draftSaving;
   const blocked = saving || stale;
-  const confirmReasons = [withheld ? reasonId : null, formOpen ? formReasonId : null].filter(Boolean).join(' ');
-  const confirmOff = blocked || withheld || formOpen;
+  const confirmReasons = [withheld ? reasonId : null, formOpen ? formReasonId : null, tasksOff ? previewStateId : null]
+    .filter(Boolean)
+    .join(' ');
+  const confirmOff = blocked || withheld || formOpen || tasksOff;
   /** "Record another one" repeats a call: a confirm like any confirm, a correction only while its values still fit the card. */
   const recordOff =
-    pending?.decision === 'correct' ? blocked || withheld || !draft || !draftStillFits(draft, card) : confirmOff;
+    pending?.decision === 'correct'
+      ? blocked || withheld || tasksOff || !draft || !draftStillFits(draft, card)
+      : confirmOff;
   const question = asked.current ? QUESTIONS[asked.current] : null;
   const reasons = bandReasonTexts(candidate.bandReasons);
   const status = statusLabel(candidate.status);
+  /** A refusal that the card as it is explains is not worth another try; one of a card that has moved on is, with the card. */
+  const refused = tasks.failure?.status ?? null;
+  const retryTasks =
+    refused === 409 || refused === 404
+      ? () => void load().then(() => tasks.readAgain())
+      : refused === null || refused === 401 || refused >= 500
+        ? () => tasks.readAgain()
+        : undefined;
   const openRight = host.openRecord ? () => host.openRecord?.('sprk_ipright', candidate.rightId) : null;
 
   return (
@@ -613,13 +689,28 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
 
       <CardSource card={card} openRecord={host.openRecord} />
       <CardFacts card={card} />
-      <CardPlan card={card} names={names} />
+      <CardPlan
+        card={card}
+        names={names}
+        tasks={tasks}
+        stateId={previewStateId}
+        failureText={
+          tasks.failure
+            ? // Gone after it was there: that is said, because cleared Tasks can't be sent any more.
+              (previewFailureText(tasks.failure) ?? (tasks.preview ? readFailureText(tasks.failure) : null))
+            : null
+        }
+        onRetry={retryTasks}
+        disabled={blocked}
+        missingAt={missingAt}
+        focusOn={reasonFocus}
+      />
 
       {draft ? (
         <DocketReviewCardCorrection
           draft={draft}
           editable={open && !withheld && version !== null && draftStillFits(draft, card)}
-          busy={blocked}
+          busy={blocked || tasksOff}
           saving={saving}
           focusKey={formFocus}
           onChange={next => {

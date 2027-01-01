@@ -98,10 +98,10 @@ internal sealed partial class CandidateWorld
         }
     }
 
-    internal void RemoveEntry(Guid candidateId)
+    internal void RemoveEntry(Guid id, bool isRunId = false)
     {
         lock (_lock)
-            _entries.Remove(RunRecorder.CandidateRunIdFor(candidateId));
+            _entries.Remove(isRunId ? id : RunRecorder.CandidateRunIdFor(id));
     }
 
     private void SetUpRegister()

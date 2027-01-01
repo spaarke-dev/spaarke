@@ -1,5 +1,5 @@
 /**
- * docketClosingService (spaarke-rules-engine-r1 task 602, FR-19): the wire contract of the three closure routes and the plain sentence for
+ * docketClosingService (spaarke-rules-engine-r1 task 602, FR-19): the wire contract of the closure routes and the plain sentence for
  * every documented error code.
  *
  * Pinned:
@@ -10,6 +10,8 @@
  *  - a failure arrives both ways: a thrown ApiError / AuthError and a returned non-2xx Response; a network fault is its own sentence;
  *  - a 200 that is not the contract's shape is never a success;
  *  - "Missed" is never user wording;
+ *  - Tasks left out at a close (task 408b-2): the request names them only when there are some; the preview is accepted only in its shape; no
+ *    reason is logged; which failures say that the Task is closed;
  *  - a held renewal item (task 405n): the version is sent only when given; the members of a 409 are kept only in their expected shape; every
  *    `RenewalItemCodes` code has its own sentence, and a confirmation's note has wording of its own.
  */
@@ -24,8 +26,12 @@ import {
   messageForFailure,
   outcomeLabel,
   closeNotes,
+  closePreviewFailure,
+  readsTasksAgain,
+  saysTaskIsClosed,
 } from '../docketClosingService';
-import type { DocketBulkItemResult } from '../docketClosingService';
+import type { DocketBulkItemResult, DocketFailure } from '../docketClosingService';
+import { preview } from '../../DocketTaskChoice/__tests__/taskChoiceKit';
 
 const BASE = 'https://bff.example.test/';
 const TASK = '10000000-0000-4000-8000-000000000001';
@@ -64,6 +70,35 @@ describe('docketClosingService wire contract', () => {
       rightId: RIGHT,
       completedDate: '2026-12-10',
     });
+  });
+
+  it('close names the Tasks to leave out only when there are some', async () => {
+    const fetchFn = jest.fn().mockResolvedValue(json(200, {}));
+    const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+    const close = { taskId: TASK, outcome: 'Completed', rightId: RIGHT };
+    const leaveOut = [{ taskId: 'a', dueDate: '2099-03-01', reason: 'Settled' }];
+    await service.close({ ...close, leaveOut });
+    await service.close({ ...close, leaveOut: [] });
+    expect(fetchFn.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { outcome: 'Completed', rightId: RIGHT, leaveOut },
+      { outcome: 'Completed', rightId: RIGHT },
+    ]);
+  });
+
+  it('previewClose posts the outcome, the right and the date to the preview of that close', async () => {
+    const plan = preview();
+    const fetchFn = jest.fn().mockResolvedValue(json(200, plan));
+    const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+    const ask = { taskId: TASK, outcome: 'Completed', rightId: RIGHT };
+    expect(await service.previewClose(ask)).toEqual({ ok: true, value: plan });
+    await service.previewClose({ ...ask, completedDate: '2026-12-10' });
+    expect(fetchFn.mock.calls.map(([url]) => url)).toEqual(
+      Array(2).fill(`https://bff.example.test/api/rules/tasks/${TASK}/close/preview`)
+    );
+    expect(fetchFn.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { outcome: 'Completed', rightId: RIGHT },
+      { outcome: 'Completed', rightId: RIGHT, completedDate: '2026-12-10' },
+    ]);
   });
 
   it('closeBulk posts { items } to /api/rules/tasks/close-bulk', async () => {
@@ -250,6 +285,32 @@ describe('docketClosingService failures', () => {
       baseUrl: BASE,
     }).closeBulk([]);
     expect(bulk.ok).toBe(false);
+  });
+
+  it('an answer that is not a preview is no preview', async () => {
+    const answer = await createDocketClosingService({
+      fetch: jest.fn().mockResolvedValue(json(200, { canLeaveOut: true, tasks: 'none' })),
+      baseUrl: BASE,
+    }).previewClose({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
+    expect(answer.ok).toBe(false);
+  });
+
+  it('no reason for a Task left out is in a log line or in an address', async () => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(level =>
+      jest.spyOn(console, level).mockImplementation(() => undefined)
+    );
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(json(422, { errorCode: 'rules.closure.leave_out_too_large' }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
+    const leaveOut = [{ taskId: 'a', dueDate: '2099-03-01', reason: 'Words-of-a-person' }];
+    for (let call = 0; call < 2; call += 1)
+      await service.close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT, leaveOut });
+    expect(fetchFn.mock.calls[0][1].body).toContain('Words-of-a-person');
+    expect(logs[2]).toHaveBeenCalledTimes(2);
+    for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain('Words-of-a-person');
+    for (const [url] of fetchFn.mock.calls) expect(url).not.toContain('Words-of-a-person');
   });
 
   it("a body that is not JSON still gives the status's sentence", async () => {
@@ -448,6 +509,18 @@ describe('documented codes', () => {
     'source_action_unproven',
     'closed_by_mistake',
     'renewal_mistake_stated',
+    'leave_out_not_available',
+    'leave_out_not_accepted',
+    'right_not_writable',
+    'leave_out_invalid',
+    'leave_out_duplicate',
+    'leave_out_not_as_planned',
+    'leave_out_reason_needed',
+    'leave_out_too_large',
+    'leave_out_owner_not_decided',
+    'leave_out_too_late',
+    'leave_out_already_closed',
+    'leave_out_unavailable',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -585,11 +658,99 @@ describe('documented codes', () => {
     expect(messageForFailure(400, 'rules.closure.completed_date_required', null)).toMatch(/Enter the completion date/);
   });
 
-  // Each code whose sentence says the Task is closed is shown as closed and not finished, and no other code is. The four codes that are already
+  const NO_LEAVE_OUT = "You can't leave out Tasks when closing this Task. Nothing was closed.";
+  const INCOMPLETE = 'This request is incomplete. Reload the page and try again.';
+  it.each([
+    ['leave_out_not_available', NO_LEAVE_OUT],
+    ['leave_out_not_accepted', NO_LEAVE_OUT],
+    ['right_not_writable', NO_LEAVE_OUT],
+    ['leave_out_owner_not_decided', NO_LEAVE_OUT],
+    ['leave_out_too_late', 'The next Tasks were already created. Nothing was changed.'],
+    ['leave_out_not_as_planned', 'The Tasks changed since you opened this. Nothing was closed. Check them again.'],
+    ['leave_out_unavailable', "The Tasks can't be shown now. Nothing was closed. Try again."],
+    ['leave_out_reason_needed', 'Give a reason. This Task has a legal deadline.'],
+    ['leave_out_already_closed', 'This Task was already closed, so this selection changed nothing.'],
+    ['leave_out_invalid', INCOMPLETE],
+    ['leave_out_duplicate', INCOMPLETE],
+    ['invalid_request', INCOMPLETE],
+    ['leave_out_too_large', 'This is too long to store. Shorten the values.'],
+  ])('%s reads: %s', (code, sentence) => {
+    expect(messageForFailure(409, `rules.closure.${code}`, null)).toBe(sentence);
+  });
+
+  it('a list for a closed Task reads as the server says it', () => {
+    if (!hasServerSource) return;
+    const source = fs.readFileSync(path.join(closuresDir, 'ClosureService.LeaveOut.cs'), 'utf8');
+    const text = /AlreadyClosedTakesNoListText = "([^"]+)"/.exec(source)?.[1];
+    expect(text).toBeTruthy();
+    expect(messageForFailure(409, 'rules.closure.leave_out_already_closed', null)).toBe(text);
+  });
+
+  const failureWith = (status: number | null, errorCode: string | null): DocketFailure => ({
+    ok: false,
+    status,
+    errorCode,
+    message: '',
+  });
+
+  it('these failed closes say that the Task is closed, and no other does', () => {
+    const says = closureCodes.filter(code => saysTaskIsClosed(failureWith(409, code)));
+    expect(says.map(code => code.replace('rules.closure.', '')).sort()).toEqual([
+      'closed_without_renewal_record',
+      'completed_date_mismatch',
+      'completion_not_enqueued',
+      'completion_refused',
+      'leave_out_already_closed',
+      'record_mismatch',
+      'record_missing',
+      'record_untrusted',
+      'renewal_not_recorded',
+      'renewal_refused',
+    ]);
+    // Found after the close with this status only.
+    expect(saysTaskIsClosed(failureWith(422, 'rules.closure.renewal_mistake_stated'))).toBe(true);
+    for (const status of [null, 500, 503]) expect(saysTaskIsClosed(failureWith(status, null))).toBe(false);
+  });
+
+  it.each([
+    [400, 'rules.closure.leave_out_not_accepted', 'cannotLeaveOut'],
+    [403, 'rules.closure.right_not_writable', 'cannotLeaveOut'],
+    [503, 'rules.closure.leave_out_unavailable', 'unavailable'],
+    [500, null, 'unavailable'],
+    [null, null, 'unavailable'],
+    // A 200 that is not a preview.
+    [200, null, 'unavailable'],
+    [401, null, 'later'],
+    [408, null, 'later'],
+    [429, null, 'later'],
+    [503, 'rules.closure.release_unavailable', 'later'],
+    [400, 'rules.closure.completed_date_required', 'date'],
+    [400, 'rules.closure.future_completion', 'date'],
+    [400, 'rules.closure.completion_before_task', 'date'],
+    [409, 'rules.closure.leave_out_too_late', 'other'],
+    [503, 'rules.closure.not_configured', 'other'],
+    [404, 'rules.closure.not_found', 'other'],
+  ])('a preview answered %s %s is %s', (status, code, shown) => {
+    expect(closePreviewFailure(failureWith(status, code))).toBe(shown);
+  });
+
+  it('three refusals make the Tasks that would come be read again', () => {
+    expect(closureCodes.filter(code => readsTasksAgain(failureWith(409, code))).sort()).toEqual([
+      'rules.closure.already_closed',
+      'rules.closure.leave_out_not_as_planned',
+      'rules.closure.leave_out_too_late',
+    ]);
+  });
+
+  // Each code whose sentence says the Task is closed is shown as closed and not finished, and no other code is. The five codes that are already
   // closed or not confirmed are pinned below.
-  const ownState = ['completed_date_mismatch', 'already_closed', 'close_unconfirmed', 'finish_changed'].map(
-    c => `rules.closure.${c}`
-  );
+  const ownState = [
+    'completed_date_mismatch',
+    'already_closed',
+    'leave_out_already_closed',
+    'close_unconfirmed',
+    'finish_changed',
+  ].map(c => `rules.closure.${c}`);
   it.each(closureCodes.filter(code => !ownState.includes(code)))(
     '%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is, or may be, closed',
     code => {
@@ -608,6 +769,7 @@ describe('documented codes', () => {
       'This Task is already closed, with another completion date. This attempt changed nothing.',
     ],
     ['already_closed', 'This Task is already closed with another outcome.'],
+    ['leave_out_already_closed', 'This Task was already closed, so this selection changed nothing.'],
   ])('%s: the Task was closed before another way: it is already closed, and there is no retry', (code, sentence) => {
     const item: DocketBulkItemResult = {
       taskId: 't',

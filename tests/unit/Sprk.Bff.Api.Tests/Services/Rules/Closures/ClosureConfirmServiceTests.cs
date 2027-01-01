@@ -150,7 +150,8 @@ public sealed class ClosureConfirmServiceTests
     [Fact(DisplayName = "409b binding for 406: the confirmer is the authenticated caller argument; the request body has no field that could carry one")]
     public async Task TheConfirmer_IsTheCaller_NeverTheBody()
     {
-        typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId", "Version"], "task 405n adds the version the person looked at, and nobody");
+        typeof(TaskConfirmRequest).GetProperties().Select(p => p.Name).Should().Equal(["RightId", "Version", "LeaveOut"], "task 405n adds the version the person looked at, task 408b-2 a list the route refuses, and nobody");
+        typeof(Sprk.Bff.Api.Services.Rules.Evaluation.LeaveOutRequest).GetProperties().Select(p => p.Name).Should().Equal(["TaskId", "DueDate", "Reason"], "and that list names nobody");
 
         var result = await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(ClosureTestRig.Forger), CancellationToken.None);
 

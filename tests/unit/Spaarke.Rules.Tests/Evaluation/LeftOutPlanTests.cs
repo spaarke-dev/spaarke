@@ -140,6 +140,35 @@ public sealed class LeftOutPlanTests
         Assert.Equal(["member.bar.due.rolled"], Assert.Single(plan.Diagnostics).MissingFacts); // this block: the date is as unknown as without the entry
     }
 
+    [Theory(DisplayName = "What was left out earlier takes no Task from a later Action while the block is open, whatever its class: every Task planned without the entry is planned with it")]
+    [InlineData("Mandatory")]
+    [InlineData("Recommended")]
+    [InlineData("Optional")]
+    public void OpenBlock_TakesNoTaskAway(string taskClass)
+    {
+        CompiledRule[] rules = [Rule(taskClass, ("report", OnLater, FromTheAction, null), ("second", OnLater, FromTheAction, "bar"), ("third", OnLater, FromBar, null))];
+
+        var without = Tasks(Plan(rules, [Open(Real("ssp", SspDue))], []));
+        var with = Tasks(Plan(rules, [Open(Real("ssp", SspDue))], [LeftOut(("bar", BarDue))]));
+
+        Assert.Equal(["report", "second"], without.Select(MemberOf));
+        Assert.Equal(["report", "second", "third"], with.Select(MemberOf)); // the third is only known with the entry, and is planned
+
+        static string MemberOf(CreateTaskIntent task) => task.MemberKey[(task.MemberKey.LastIndexOf('/') + 1)..];
+    }
+
+    [Fact(DisplayName = "From a block that is not open a Mandatory Task is not planned with or without the entry; with it the plan names the Task")]
+    public void NotOpen_AMandatoryTaskIsNamed()
+    {
+        CompiledRule[] rules = [Rule("Mandatory", ("report", OnLater, FromTheAction, null))];
+
+        Assert.Empty(Plan(rules, [], []).Intents);
+        var named = Plan(rules, [], [LeftOut(("bar", BarDue))]);
+
+        Assert.Empty(named.Intents);
+        Assert.Equal((PlanDiagnosticKind.LeftOutByPerson, "report"), (Assert.Single(named.Diagnostics).Kind, named.Diagnostics[0].MemberKey));
+    }
+
     // ── the block is not open ───────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "Every base Task was left out: a later Action plans nothing from the block and names each member it would have added, in declared order, with no text and no date")]
@@ -211,11 +240,14 @@ public sealed class LeftOutPlanTests
         Assert.Equal(PlanJson.Hash(plan), PlanJson.Hash(Plan(rules, [], [.. entries.Reverse()])));
     }
 
-    private static CompiledRule Rule(params (string Key, string Activation, string Formula, string? FinalDue)[] later) => Compile(Variant(NonFinal(), Key, rule =>
+    private static CompiledRule Rule(params (string Key, string Activation, string Formula, string? FinalDue)[] later) => Rule("Optional", later);
+
+    private static CompiledRule Rule(string taskClass, params (string Key, string Activation, string Formula, string? FinalDue)[] later) => Compile(Variant(NonFinal(), Key, rule =>
     {
         foreach (var (key, activation, formula, finalDue) in later)
         {
             var member = JsonNode.Parse("""{ "taskType": "PAT.REPORT.CLIENT", "class": "Optional", "closureGroup": "RESPONSE", "closeMode": "quick", "gate": "Auto" }""")!.AsObject();
+            member["class"] = taskClass;
             member["key"] = key;
             member["activation"] = JsonNode.Parse(activation);
             member["formula"] = JsonNode.Parse(formula);

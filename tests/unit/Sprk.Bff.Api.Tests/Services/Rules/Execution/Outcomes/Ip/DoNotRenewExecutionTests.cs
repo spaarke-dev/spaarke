@@ -694,7 +694,8 @@ public sealed partial class DoNotRenewExecutionTests
     /// <summary>The completion Actions of a period paid by another channel; no plan here has one, so every collaborator is unused.</summary>
     private static CompletionActionEnqueuer Actions(World world) =>
         new(world.Entities.Object, world, RenewalReleaseTestData.Jobs([], () => false), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
-            Tests.Services.Rules.Evaluation.TrustedRightTestSupport.Over(world.Entities.Object), NullLogger<CompletionActionEnqueuer>.Instance);
+            Tests.Services.Rules.Evaluation.TrustedRightTestSupport.Over(world.Entities.Object),
+            new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(world.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance);
 
     /// <summary>Brings the period to the state <paramref name="exists"/> names, by running the plan as run <see cref="Run"/>.</summary>
     private async Task SeedAsync(OutcomePlan plan, string exists)

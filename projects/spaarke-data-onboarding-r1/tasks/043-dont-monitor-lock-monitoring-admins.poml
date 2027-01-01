@@ -4,7 +4,7 @@
     <title>Don't Monitor server-only lock and the "Monitoring administrators" team</title>
     <phase>4 Cutover</phase>
     <gate>after 012 (Don't Monitor section); uac-r2 gate before merge; team creation on each environment needs the owner's OK; the owner sets membership</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags bff-api and auth: adds server-only access columns on 10 tables, a duty team and its membership check.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -126,7 +126,7 @@ Under (b), the `AccessColumns` entry and its refusal test are the whole lock, so
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the lock (a missing entry silently allows monitoring to be turned off). The deployment guide entry "who can change the Monitoring administrators membership now holds the power to silence monitoring" is written in task 046 with the route.</notes>
+  <notes>The lock came with task 041: server-owned and writer-only, not `AccessColumns`; codes and other deviations in `notes/043-dont-monitor-lock.md`. Seeding proof requested for the lock (a missing entry silently allows monitoring to be turned off). The deployment guide entry "who can change the Monitoring administrators membership now holds the power to silence monitoring" is written in task 046 with the route.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

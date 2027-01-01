@@ -32,7 +32,7 @@ namespace Spaarke.ArchTests;
 /// after the same check of the caller; the second behind the IP Administrator role as well. Two entries, so neither takes what is the other's.</item>
 /// <item><b>The look</b> (<c>LookAsync</c>, which writes nothing): the same class ONLY. It reads as the application, so its caller has decided who may ask.</item>
 /// </list>
-/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, reached only from its six
+/// <para><c>InteractiveRulesService</c> is NEVER listed. The payload has one private constructor, reached only from its six
 /// factories (<c>newobj</c> scan; the last three build it in one private method); only the six entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
 /// that writes Dataverse or reaches the Will-lapse seam.</para>
 /// Enforced by: this guard, with must-fire controls (a call, an await, a method group, a lambda, for each entry and factory; a second
@@ -218,7 +218,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         problems.AddRange(DeclarationProblems(module, target, "pinned target"));
 
         Assert.True(problems.Count == 0, $"uac-r2 U1: W5's {pin} is app-only and takes no principal; a caller is added only under uac-r2 review "
-                                         + "(rules task 410's route; never InteractiveRulesService.CommitAsync):\n  "
+                                         + "(rules task 410's route; never InteractiveRulesService):\n  "
                                          + string.Join("\n  ", problems));
         if (EmptyPins.Contains(pin))
             Assert.Empty(allowed);

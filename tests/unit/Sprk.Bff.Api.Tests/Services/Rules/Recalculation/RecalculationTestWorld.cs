@@ -356,7 +356,7 @@ internal sealed class RecalculationWorld
     /// <paramref name="check"/>. <see cref="EvaluateAsync"/>'s guards see an empty environment.
     /// </summary>
     public Task<PlanExecutionResult> RunAsync(OutcomePlan plan, Guid run, RenewalCheckPeriod? check = null, Guid? action = null) =>
-        RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator, entities: _dataverse.Object, inputs: new WorldInputs(this), lease: Lease, tasks: _dataverse.Object, reinstatements: ReinstatementReader())
+        RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator, entities: _dataverse.Object, inputs: new WorldInputs(this), lease: Lease, tasks: _dataverse.Object, runs: Recorder(), reinstatements: ReinstatementReader())
             .ExecuteAsync(new PlanExecutionRequest(run, action ?? Action, Right, Family, plan.Release!, "settings-1", "corr-405n", plan,
                 RenewalInputs: RenewalOf(plan)?.Inputs, Caller: FactCaller.ForBackgroundRun(), CheckPeriod: check), CancellationToken.None);
 
@@ -371,10 +371,15 @@ internal sealed class RecalculationWorld
                 new ConfigurationBuilder().Build(), NullLogger<SecureChildShareSynchronizer>.Instance),
             NullLogger<UpdateFieldHandler>.Instance);
 
-    public RecalculationService Service() => new(_dataverse.Object, Fields(), Creator, Guard(), Judge(), Log.For<RecalculationService>());
+    /// <summary>The run rows, which hold what a person left out when recording an Action (task 408b-2). None unless a test adds one.</summary>
+    public Evaluation.RunRowsFake Runs { get; init; } = new() { Identity = App };
+
+    public RunRecorder Recorder() => new(Runs.Service, Mock.Of<IRecordOwnershipResolver>(MockBehavior.Strict), TimeProvider.System, Log.For<RunRecorder>());
+
+    public RecalculationService Service() => new(_dataverse.Object, Fields(), Creator, Guard(), Judge(), Recorder(), Log.For<RecalculationService>());
 
     public RollbackService Rollback() => new(_dataverse.Object, Fields(), Guard(),
-        new Sprk.Bff.Api.Services.Rules.Store.RuleStore(_dataverse.Object, null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.RuleStore>.Instance), Judge(), Log.For<RollbackService>());
+        new Sprk.Bff.Api.Services.Rules.Store.RuleStore(_dataverse.Object, null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.RuleStore>.Instance), Judge(), Recorder(), Log.For<RollbackService>());
 
     /// <summary>
     /// The real undo (task 403) of the Action as a completion Action, over this table (D9). The Action is made an engine row, and its

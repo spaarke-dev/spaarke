@@ -990,7 +990,7 @@ public sealed partial class IpRenewalCompletionIntakeTests
         rig.Rig.Dataverse.Object, rig.Rig.Writer(),
         new CompletionActionEnqueuer(rig.Rig.Dataverse.Object, rig.Rig.Claims, rig.Rig.Jobs.Object,
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
-            Evaluation.TrustedRightTestSupport.Over(rig.Rig.Dataverse.Object), NullLogger<CompletionActionEnqueuer>.Instance)
+            Evaluation.TrustedRightTestSupport.Over(rig.Rig.Dataverse.Object), new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(rig.Rig.Dataverse.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance)
         {
             ReleaseSource = (_, _) => Task.FromResult(
                 RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, rig.Rig.CatalogOverride, EventOutcomeTestData.RenewalTaskType)),

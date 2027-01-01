@@ -10,8 +10,10 @@ using Moq;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.DualPath;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
@@ -41,7 +43,9 @@ public sealed partial class ReviewQueueTests
     private readonly ListLogger<ReviewQueueService> _log = new();
     private ReviewQueueRelease _release = _ => Task.FromResult(new ReleaseContentRead(ReleaseContentState.NotFound));
 
-    private ReviewQueueService Service(ICandidateStore? store = null) => new(store ?? _store, _access, _release, new ConnectorCursorStore(_cache), _protection, _time, _log);
+    private readonly FakeCloseRecords _runs = new();
+
+    private ReviewQueueService Service(ICandidateStore? store = null) => new(store ?? _store, _access, _release, new ConnectorCursorStore(_cache), _runs, _protection, _time, _log);
 
     private static ClaimsPrincipal Person(string objectId = "oid-a", string tenant = "tenant-a") =>
         new(new ClaimsIdentity([new Claim("oid", objectId), new Claim("tid", tenant)], "test"));

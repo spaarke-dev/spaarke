@@ -58,7 +58,8 @@ internal sealed class RunRowsFake
                 Calls.Enqueue($"create {entity.LogicalName}");
                 if (Rows.ContainsKey(entity.Id))
                 {
-                    return Task.FromException<Guid>(new InvalidOperationException("Cannot insert duplicate key"));
+                    return Task.FromException<Guid>(new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = Sprk.Bff.Api.Services.Notifications.OutboxService.DuplicateRowFault, Message = "Cannot insert duplicate key" }));
                 }
 
                 Rows[entity.Id] = Stamp(Clone(entity), Identity, created: true);
@@ -103,6 +104,8 @@ internal sealed class RunRowsFake
                 return Task.CompletedTask;
             });
 
+        Mock.Setup(e => e.GetColumnMetadataAsync(RunRecorder.RunEntity, It.IsAny<CancellationToken>())).Returns(() => Task.FromResult(ReasonColumn()));
+
         // Task 411c R3 S3: the engine open-block reader's two reads (engine rows by sprk_engineright; creating Actions by id), answered from the
         // rows held here, one page. Not recorded in Calls. A test's own RetrieveMultipleAsync setup made later takes precedence.
         Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsOpenBlockRead(q)), It.IsAny<CancellationToken>()))
@@ -113,10 +116,47 @@ internal sealed class RunRowsFake
                     .OrderBy(r => r.Id).Select(Clone).ToList();
                 return Task.FromResult(new EntityCollection(matched) { MoreRecords = false });
             });
+
+        // Task 408b-2: the search of the choice rows (what a person left out). Not recorded in Calls either.
+        Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsTaskChoiceRead(q)), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) => Task.FromResult(TaskChoicesFor(query)));
+    }
+
+    /// <summary>Whether <paramref name="query"/> is <see cref="RunRecorder.FindTaskChoicesAsync"/>'s.</summary>
+    internal static bool IsTaskChoiceRead(QueryExpression query) =>
+        query.EntityName == RunRecorder.RunEntity && TaskChoiceNames(query).Any();
+
+    private static IEnumerable<string> TaskChoiceNames(QueryExpression query) => query.Criteria.Filters.SelectMany(f => f.Conditions)
+        .Where(c => c is { AttributeName: RunRecorder.NameColumn, Operator: ConditionOperator.BeginsWith }).Select(c => (string)c.Values[0])
+        .Where(name => name.StartsWith(RunRecorder.TaskChoiceNamePrefix, StringComparison.Ordinal));
+
+    /// <summary>The rows a page of the choice search gives, when it is to be another number than the query asks for.</summary>
+    public int? TaskChoicePageSize { get; set; }
+
+    /// <summary>The choice rows <paramref name="query"/> finds, page by page, as Dataverse gives them: by the start of the name, and by who created them.</summary>
+    internal EntityCollection TaskChoicesFor(QueryExpression query)
+    {
+        var app = (Guid)query.Criteria.Conditions.Single(c => c is { AttributeName: RunRecorder.CreatedByColumn, Operator: ConditionOperator.Equal }).Values[0];
+        query.Criteria.Conditions.Should().Contain(c => c.AttributeName == RunRecorder.CreatedOnBehalfByColumn && c.Operator == ConditionOperator.Null);
+        var found = Rows.Values
+            .Where(r => r.LogicalName == RunRecorder.RunEntity && r.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id == app
+                        && r.GetAttributeValue<EntityReference>(RunRecorder.CreatedOnBehalfByColumn) is null
+                        && TaskChoiceNames(query).Any(name => (r.GetAttributeValue<string>(RunRecorder.NameColumn) ?? "").StartsWith(name, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(r => r.Id).Select(Clone).ToList();
+        var size = TaskChoicePageSize ?? query.PageInfo.Count;
+        return new EntityCollection(found.Skip((query.PageInfo.PageNumber - 1) * size).Take(size).ToList()) { MoreRecords = query.PageInfo.PageNumber * size < found.Count, PagingCookie = "c" };
     }
 
     /// <summary>The application every read and write runs as; a test that shares rows with another rig sets that one's.</summary>
     public Guid Identity { get; set; } = AppIdentity;
+
+    /// <summary>What the metadata of the run table says about the column of the reasons (task 408b-2).</summary>
+    public Func<IReadOnlyDictionary<string, ColumnMetadata>> ReasonColumn { get; set; } = () => Reasons(true);
+
+    /// <summary>The metadata with that column, field-secured as given; null for a table without it.</summary>
+    internal static IReadOnlyDictionary<string, ColumnMetadata> Reasons(bool? secured) => secured is not { } isSecured
+        ? new Dictionary<string, ColumnMetadata>()
+        : new Dictionary<string, ColumnMetadata> { [TaskChoiceReasons.Column] = new(TaskChoiceReasons.Column, "Memo", true, isSecured, TaskChoiceReasons.MaxLength) };
 
     private int _openBlockReads;
 

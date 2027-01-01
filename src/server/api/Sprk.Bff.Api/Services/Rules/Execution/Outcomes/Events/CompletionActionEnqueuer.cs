@@ -12,6 +12,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -67,9 +68,20 @@ internal static class CompletionCodes
     /// <summary>Task 405an: no Action holds the key, and whether a person deleted it could not be read, or the mark cannot be trusted. Nothing recorded; the caller retries.</summary>
     internal const string DeletedUnreadable = "rules.completion.deleted_unreadable";
 
+    /// <summary>Task 408b-2: the Task does not have the close any more that is to be finished (<see cref="RecordedTaskOutcome.ExpectedClose"/>). Nothing recorded.</summary>
+    internal const string OtherClose = "rules.completion.other_close";
+
+    /// <summary>
+    /// Task 408b-2: what the person left out at the close could not be read, or is not kept as the Action's own choice yet, so its evaluation is not submitted; the caller retries.
+    /// </summary>
+    internal const string ChoiceUnavailable = "rules.completion.choice_unavailable";
+
+    /// <summary>Task 408b-2: the Task names a close with a list and Dataverse has no record of it. No answer has this code, only the log: every Task of the Action is created.</summary>
+    internal const string CloseRecordGone = "rules.completion.close_record_gone";
+
     /// <summary>Every code: the length test, and the close's refusals that closing again does not help (task 409c).</summary>
     internal static readonly IReadOnlyList<string> All =
-        [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch, DeletedByPerson, DeletedUnreadable];
+        [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch, DeletedByPerson, DeletedUnreadable, OtherClose, ChoiceUnavailable, CloseRecordGone];
 }
 
 /// <summary>
@@ -765,7 +777,41 @@ internal sealed record RecordedTaskOutcome(
     /// (<see cref="CompletionCodes.StampMismatch"/>). Null for the app-only callers, which check no caller.
     /// </summary>
     public required Guid? ExpectedSourceAction { get; init; }
+
+    /// <summary>
+    /// Task 408b-2: the close that is finished. When set, a Task that has another close, or none, in the read its Action is recorded from records nothing (<see cref="CompletionCodes.OtherClose"/>).
+    /// Null for a close that was written just now and for a person's repeat, which compares the date itself.
+    /// </summary>
+    public TaskCloseRecord? ExpectedClose { get; init; }
 }
+
+/// <summary>Whether the completion Action of a close can still be recorded (<see cref="CompletionActionEnqueuer.LookAheadAsync"/>). <see cref="Unavailable"/> is the default on purpose.</summary>
+internal enum CompletionStanding
+{
+    /// <summary>It could not be read. The same question may be asked again.</summary>
+    Unavailable = 0,
+
+    /// <summary>The close records no Action.</summary>
+    NothingToRecord,
+
+    /// <summary>The engine's own Action has the key.</summary>
+    Recorded,
+
+    /// <summary>A row has the key that is not verified as the engine's. Nothing can be recorded under it, and it is no Action of the close either.</summary>
+    HeldUnverified,
+
+    /// <summary>No row has it, and a person deleted the Action that had it.</summary>
+    DeletedByPerson,
+
+    /// <summary>No row has it and none was deleted: a close would record it.</summary>
+    Free,
+}
+
+/// <summary>What a close of a Task would record.</summary>
+/// <param name="Standing">Whether it can still be recorded.</param>
+/// <param name="Action">The Action, with an id no row has: the one a plan is made with before the Action exists. Null when the close records none.</param>
+/// <param name="RecordedId">The Action that is there, only for <see cref="CompletionStanding.Recorded"/>.</param>
+internal sealed record CompletionLookAhead(CompletionStanding Standing, EvaluationAction? Action, Guid? RecordedId = null);
 
 /// <summary>
 /// Task 405b part 2: a renewal period's recorded outcome, given to <see cref="CompletionActionEnqueuer.RecordPeriodAsync"/>. Ids, a code and a date only
@@ -857,6 +903,9 @@ internal sealed record CompletionRecordResult(CompletionRecordState State, strin
 /// <para><b>Rows and identity.</b> The Action is filed under the completed Task's source Action (uac-r2 condition C4: the one parent an engine
 /// row is filed under) and carries the completed Task's rule stamps (the rule whose Task recorded it). App-only, background (PersonLessWriters:
 /// no person is recorded; the person who closed the Task is the closing route's to record, task 409).</para>
+/// <para><b>What a person left out</b> (task 408b-2). When the Task names a close with a list, <see cref="RecordAsync"/> reads the record of that close before the claim and writes the Action's choice row
+/// directly before the submit, whoever asks and however often; only then the evaluation is submitted, and only after that the record says so. A record that cannot be read now, or a row that is not
+/// kept, submits nothing. No other method of this class does any of it: a period and a miss have no list.</para>
 /// <para><b>Renewal periods (task 405b).</b> <see cref="RecordPeriodAsync"/> records a period's completion Action when no Task close did, under the same
 /// key and through the same claim and enqueue. IP's own state of the period is recorded first (the W5 outcome before a close's record; IP's row before
 /// the intake's).</para>
@@ -879,17 +928,19 @@ internal sealed class CompletionActionEnqueuer
     private readonly JobSubmissionService _jobs;
     private readonly ReleaseRulesReader _releases;
     private readonly ActionPlanEvaluator _rights;
+    private readonly RunRecorder _runs;
     private readonly ILogger<CompletionActionEnqueuer> _logger;
 
     public CompletionActionEnqueuer(
         IGenericEntityService dataverse, IEngineEventCreator creator, JobSubmissionService jobs, ReleaseRulesReader releases,
-        ActionPlanEvaluator rights, ILogger<CompletionActionEnqueuer> logger)
+        ActionPlanEvaluator rights, RunRecorder runs, ILogger<CompletionActionEnqueuer> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _creator = creator ?? throw new ArgumentNullException(nameof(creator));
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         _releases = releases ?? throw new ArgumentNullException(nameof(releases));
         _rights = rights ?? throw new ArgumentNullException(nameof(rights));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -911,11 +962,19 @@ internal sealed class CompletionActionEnqueuer
         if (outcome.RightId == Guid.Empty || outcome.TaskEventId == Guid.Empty)
             throw new ArgumentException("The right and the Task are required.", nameof(outcome));
 
-        var task = await ReadTaskAsync(outcome.TaskEventId, ct).ConfigureAwait(false);
+        var task = await ReadRowAsync(outcome.TaskEventId, TaskCloseRecord.Columns, ct).ConfigureAwait(false);
         if (task is null)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.TaskNotFound);
         if (!EngineEventColumns.IsEngineStamped(task))
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NotEngineTask);
+
+        // Task 408b-2: what is finished is that close, not one the Task has instead.
+        var close = TaskCloseRecord.Of(task);
+        if (outcome.ExpectedClose is { } finished && finished != close)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: it does not have the close any more that is finished ({Code}); nothing recorded.", outcome.TaskEventId, CompletionCodes.OtherClose);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.OtherClose);
+        }
 
         // Task 409c (review F1): the Action the close checked the caller against must still be the one this records under. Asked of the row as it is,
         // so a changed one keeps this code; it only refuses.
@@ -936,23 +995,10 @@ internal sealed class CompletionActionEnqueuer
         }
 
         // Review F1: a blank code is a refusal, never an exception from Decide.
-        if (own.TypeCode is not { } taskTypeCode)
+        if (own.TypeCode is null)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoTaskType);
 
-        var blockId = own.BlockId;
-        var memberKey = own.MemberKey;
-        var hasMember = blockId is not null && memberKey is not null;
-        var decision = CompletionActions.Decide(new TaskCompletion
-        {
-            TaskId = outcome.TaskEventId.ToString("D", CultureInfo.InvariantCulture),
-            TaskTypeCode = taskTypeCode,
-            Outcome = outcome.Outcome,
-            CompletionDate = outcome.CompletionDate,
-            Cause = outcome.Cause,
-            BlockId = hasMember ? blockId : null,
-            MemberKey = hasMember ? memberKey : null,
-        }, catalog);
-        if (decision.Action is not { } action)
+        if (ActionOf(own, outcome.Outcome, outcome.CompletionDate, outcome.Cause, catalog) is not { } action)
             return new CompletionRecordResult(CompletionRecordState.NothingToRecord, CompletionCodes.RecordsNothing);
 
         // uac-r2 409a pass 2 K2: the engine's writer-only source Action only, never the person-editable regarding lookup (the close agrees).
@@ -985,11 +1031,201 @@ internal sealed class CompletionActionEnqueuer
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.RightMismatch);
         }
 
+        // Task 408b-2: what the person left out at this close, before the claim. Not known now: no Action, so that none is evaluated without it.
+        CloseWithList? left = null;
+        Guid? gone = null;
+        var submittedBefore = false;
+        if (close?.CloseId is { } closeId)
+        {
+            var stored = await _runs.ReadCloseChoiceAsync(closeId, ct).ConfigureAwait(false);
+            if (stored.Outcome == TaskChoiceReadOutcome.Unavailable)
+                return new CompletionRecordResult(CompletionRecordState.Unavailable, CompletionCodes.ChoiceUnavailable);
+            // A record of another Task is no record of this one, and is left as it is. One that says "submitted" has its row already.
+            if (stored.Found is { } found && found.Choice.TaskId == outcome.TaskEventId)
+            {
+                submittedBefore = found.Choice.Started;
+                left = submittedBefore ? null : new CloseWithList(found, NotUsed(found, close, parent, rightId, action));
+            }
+            else if (stored.Outcome == TaskChoiceReadOutcome.None)
+                gone = closeId;
+            else
+                _logger.LogError("[RULES-COMPLETION] Task {TaskId}: the record of its close {CloseId} is not used ({Outcome}); every Task of its Action is created.",
+                    outcome.TaskEventId, closeId, stored.Outcome);
+        }
+
         var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
-        return await ClaimAndEnqueueAsync(
-                key, outcome.TaskEventId.ToString("D"), parent, rightId, action.TypeCode, action.BaseDate, own.Stamp, "Task " + outcome.TaskEventId.ToString("D"),
-                correlationId, ct)
+        var recorded = await ClaimAndEnqueueAsync(
+                key, RecorderOf(outcome.TaskEventId), parent, rightId, action.TypeCode, action.BaseDate, own.Stamp, "Task " + outcome.TaskEventId.ToString("D"),
+                correlationId, ct, left: left, dropsChoice: left is null && !submittedBefore)
             .ConfigureAwait(false);
+        if (gone is { } id && recorded.ActionEventId is { } actionId)
+            _logger.LogError("[RULES-COMPLETION] {Code}: Task {TaskId}, close {CloseId}, Action {ActionId}.", CompletionCodes.CloseRecordGone, outcome.TaskEventId, id, actionId);
+        return recorded;
+    }
+
+    private static string RecorderOf(Guid taskId) => taskId.ToString("D");
+
+    /// <summary>The Action the verified Task <paramref name="own"/> records when it is closed so; null when it records none.</summary>
+    private static EvaluationAction? ActionOf(VerifiedEngineRow own, ContentCompletionOutcome outcome, LocalDate closedOn, CompletionCause cause, CatalogSet catalog)
+    {
+        if (own.TypeCode is not { } taskTypeCode)
+            return null;
+        var hasMember = own.BlockId is not null && own.MemberKey is not null;
+        return CompletionActions.Decide(new TaskCompletion
+        {
+            TaskId = own.EventId.ToString("D", CultureInfo.InvariantCulture),
+            TaskTypeCode = taskTypeCode,
+            Outcome = outcome,
+            CompletionDate = closedOn,
+            Cause = cause,
+            BlockId = hasMember ? own.BlockId : null,
+            MemberKey = hasMember ? own.MemberKey : null,
+        }, catalog).Action;
+    }
+
+    /// <summary>
+    /// Task 408b-2: what a person's close of <paramref name="own"/> would record, and whether that is possible, without writing anything. The key and the question about a deleted Action are those of
+    /// <see cref="RecordAsync"/>. For a Task without a renewal period. Never throws but for the caller's own cancellation.
+    /// </summary>
+    internal async Task<CompletionLookAhead> LookAheadAsync(VerifiedEngineRow own, ContentCompletionOutcome outcome, LocalDate closedOn, CatalogSet catalog, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(own);
+        ArgumentNullException.ThrowIfNull(catalog);
+        if (ActionOf(own, outcome, closedOn, CompletionCause.Person, catalog) is not { } action || own.SourceActionId is not { } parent)
+            return new CompletionLookAhead(CompletionStanding.NothingToRecord, null);
+
+        // The id a plan is made with: derived as the run of the Action's own create, so the same close always has the same one.
+        var planned = new EvaluationAction
+        {
+            ActionId = CompletionActionKey.RunIdFor(action.ActionId, RecorderOf(own.EventId)).ToString("D", CultureInfo.InvariantCulture),
+            TypeCode = action.TypeCode,
+            BaseDate = action.BaseDate,
+            Facts = action.Facts,
+            Regarding = action.Regarding,
+        };
+        try
+        {
+            if (await _creator.FindClaimAsync(action.ActionId, ct).ConfigureAwait(false) is { } holder)
+                return holder.Verified ? new CompletionLookAhead(CompletionStanding.Recorded, planned, holder.EventId) : new CompletionLookAhead(CompletionStanding.HeldUnverified, planned);
+            var deleted = await DeletedOutcomeAsync(new ActionDeletionOutcome(action.ActionId, parent, RunId: null), "Task " + own.EventId.ToString("D"), ct).ConfigureAwait(false);
+            return new CompletionLookAhead(
+                deleted is null ? CompletionStanding.Free : deleted.Code == CompletionCodes.DeletedByPerson ? CompletionStanding.DeletedByPerson : CompletionStanding.Unavailable, planned);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: whether its completion Action is recorded could not be read ({ExceptionType}).", own.EventId, ex.GetType().Name);
+            return new CompletionLookAhead(CompletionStanding.Unavailable, planned);
+        }
+    }
+
+    /// <summary>The record of a close with a list, and why it is not used (a <see cref="TaskChoiceNotUsed"/>); null: it is.</summary>
+    private sealed record CloseWithList(StoredCloseChoice Record, string? NotUsed);
+
+    /// <summary>
+    /// Why the choice of <paramref name="record"/> does not count for the close the Task has, or null: it does. One that was ended because the Task was open or had another close never counts again,
+    /// also when the Task has that close again; one that was ended for another reason does.
+    /// </summary>
+    private static string? NotUsed(StoredCloseChoice record, TaskCloseRecord close, Guid sourceAction, Guid rightId, EvaluationAction action) =>
+        !IsOf(record, close, sourceAction, rightId, action) ? TaskChoiceNotUsed.NotTrusted
+        : record.Choice.Ended is CloseFinishCodes.TaskOpen or CloseFinishCodes.OtherClose or TaskChoiceNotUsed.ClosedAgain ? TaskChoiceNotUsed.ClosedAgain
+        : null;
+
+    /// <summary>Whether <paramref name="record"/> is of the very close the Task has, and of the Action that is recorded for it.</summary>
+    private static bool IsOf(StoredCloseChoice record, TaskCloseRecord close, Guid sourceAction, Guid rightId, EvaluationAction action) =>
+        record.IsClosed && CloseOf(record) == close && record.Choice.SourceActionId == sourceAction && record.RightId == rightId
+        && string.Equals(record.ActionTypeCode, action.TypeCode, StringComparison.Ordinal) && action.BaseDate == LocalDate.FromDateOnly(close.ClosedOn);
+
+    /// <summary>The close <paramref name="record"/> is of.</summary>
+    internal static TaskCloseRecord CloseOf(StoredCloseChoice record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        return new TaskCloseRecord(record.Choice.TaskId, Enum.Parse<ContentCompletionOutcome>(record.Choice.Outcome),
+            DateOnly.ParseExact(record.Choice.ClosedOn, "yyyy-MM-dd", CultureInfo.InvariantCulture), record.Choice.ClosedBy, record.Choice.CloseId);
+    }
+
+    /// <summary>
+    /// Directly before the submit: the Action's own choice row, from the record of the close. <paramref name="left"/> as it is then, or null when the row is not known to be kept: then nothing is
+    /// submitted.
+    /// </summary>
+    private async Task<CloseWithList?> KeepChoiceAsync(CloseWithList left, Guid actionId, CancellationToken ct)
+    {
+        if (left.NotUsed is not null)
+            return await NotCountedAsync(left, actionId, ct).ConfigureAwait(false);
+        var kept = await _runs.RecordTaskChoiceOfCloseAsync(left.Record, actionId, ct).ConfigureAwait(false);
+        switch (kept)
+        {
+            case TaskChoiceWriteOutcome.Stored or TaskChoiceWriteOutcome.AlreadyStored:
+                return left;
+            case TaskChoiceWriteOutcome.ExistsWithOtherContent:
+                return left with { NotUsed = TaskChoiceNotUsed.OtherChoice };
+            case TaskChoiceWriteOutcome.NotTrusted:
+                return left with { NotUsed = TaskChoiceNotUsed.NotTrusted };
+            default:
+                _logger.LogWarning("[RULES-COMPLETION] close {CloseId}: the choice of Action {ActionId} is not kept ({Outcome}); it is not evaluated yet.", left.Record.Choice.CloseId, actionId, kept);
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// The close's choice does not count, but the Action may have one already: it is dropped (<see cref="RunRecorder.DropTaskChoiceAsync"/>). When the Action has a run already, its Tasks are as
+    /// they are, and a person has to look. Null when that is not known or not stored: then nothing is submitted.
+    /// </summary>
+    private async Task<CloseWithList?> NotCountedAsync(CloseWithList left, Guid actionId, CancellationToken ct)
+    {
+        switch (await _runs.DropTaskChoiceAsync(actionId, left.Record.RightId, ct).ConfigureAwait(false))
+        {
+            case TaskChoiceDropOutcome.Dropped:
+                return left;
+            case TaskChoiceDropOutcome.HasRun:
+                return left with { NotUsed = TaskChoiceNotUsed.AlreadyRecorded };
+            default:
+                _logger.LogWarning("[RULES-COMPLETION] close {CloseId}: the choice of Action {ActionId} is not marked; it is not evaluated yet.", left.Record.Choice.CloseId, actionId);
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// After the submit: the record says so, and is on the administrators' list when its choice was not used. When this write does not happen the record still waits, and the same steps are made
+    /// again: the row is there then, and the evaluation has the same run id.
+    /// </summary>
+    private async Task MarkAsync(CloseWithList left, Guid actionId, bool started, string? ended, CancellationToken ct)
+    {
+        if (ended is not null)
+            _logger.LogError("[RULES-COMPLETION] close {CloseId}: what was left out at it is not used as it was ({Reason}); a person has to check the Tasks of Action {ActionId}.",
+                left.Record.Choice.CloseId, ended, actionId);
+        try
+        {
+            if (await _runs.WriteCloseChoiceAsync(left.Record, choice => choice with { Started = started, Ended = ended, Listed = ended is not null }, ct).ConfigureAwait(false) is null)
+                _logger.LogInformation("[RULES-COMPLETION] close {CloseId}: its record was changed in between; it is looked at again.", left.Record.Choice.CloseId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] close {CloseId}: its record could not be written ({ExceptionType}); it is looked at again.", left.Record.Choice.CloseId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// The completion Action is there and is not resumed: somebody changed it since. The record is finished when the Action has its choice row and its run; otherwise a person has to look, because
+    /// nothing is submitted here. A read that fails leaves the record as it is.
+    /// </summary>
+    private async Task SettleRecordedAsync(CloseWithList left, Guid actionId, Guid rightId, CancellationToken ct)
+    {
+        bool evaluated;
+        try
+        {
+            var row = (await _runs.ReadTaskChoiceAsync(actionId, rightId, ct).ConfigureAwait(false)).Outcome;
+            if (row == TaskChoiceReadOutcome.Unavailable)
+                return;
+            evaluated = row == TaskChoiceReadOutcome.Choice
+                        && await _runs.ReadAsync(RunRecorder.RunIdFor(actionId, rightId, EvaluateActionJobHandler.DefaultPassKey), ct).ConfigureAwait(false) is { IsIntact: true };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] close {CloseId}: the run of Action {ActionId} could not be read ({ExceptionType}).", left.Record.Choice.CloseId, actionId, ex.GetType().Name);
+            return;
+        }
+
+        await MarkAsync(left, actionId, started: evaluated, ended: evaluated ? null : TaskChoiceNotUsed.AlreadyRecorded, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -1078,11 +1314,12 @@ internal sealed class CompletionActionEnqueuer
     /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
     /// Every completion Action also keeps its source Action's id in its provenance, in this create only (task 405h); an Action that is already recorded is left
     /// as it is. <paramref name="submitsHeld"/> (task 405ad): a true outcome, decided at <paramref name="settledAt"/>: the evaluation of a verified holder that is another recorder's is
-    /// submitted too, and the mark of an Action deleted before that time is passed.
+    /// submitted too, and the mark of an Action deleted before that time is passed. <paramref name="left"/> (task 408b-2): the Tasks left out at the close, for <see cref="RecordAsync"/> alone. <paramref name="dropsChoice"/>: nothing that counts was left out at the close, so an Action that is
+    /// resumed loses the choice an earlier close gave it.
     /// </summary>
     private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
         string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
-        string correlationId, CancellationToken ct, bool submitsHeld = false, Instant? settledAt = null)
+        string correlationId, CancellationToken ct, bool submitsHeld = false, Instant? settledAt = null, CloseWithList? left = null, bool dropsChoice = false)
     {
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, recorder));
         var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
@@ -1144,20 +1381,40 @@ internal sealed class CompletionActionEnqueuer
                 {
                     _logger.LogInformation("[RULES-COMPLETION] {Subject}: its completion Action is already recorded ({ActionId}); nothing new.",
                         subject, holder.EventId);
+                    if (left is not null)
+                        await SettleRecordedAsync(left, holder.EventId, rightId, ct).ConfigureAwait(false);
                     if (!submitsHeld)
                         return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
                     state = CompletionRecordState.AlreadyRecorded;
                 }
 
                 actionEventId = holder.EventId;
+                if (dropsChoice)
+                {
+                    switch (await _runs.DropTaskChoiceAsync(actionEventId, rightId, ct).ConfigureAwait(false))
+                    {
+                        case TaskChoiceDropOutcome.Unavailable:
+                            return new CompletionRecordResult(CompletionRecordState.Unavailable, CompletionCodes.ChoiceUnavailable, actionEventId);
+                        case TaskChoiceDropOutcome.HasRun:
+                            _logger.LogWarning("[RULES-COMPLETION] {Subject}: its Action {ActionId} was evaluated with the choice of an earlier close, which stands.", subject, actionEventId);
+                            break;
+                    }
+                }
+
                 break;
             default:
                 // A refused create too: a record number collision or an owner an administrator can set does not make the completion final.
                 return new CompletionRecordResult(CompletionRecordState.Unavailable, created.Code);
         }
 
+        var kept = left is null ? null : await KeepChoiceAsync(left, actionEventId, ct).ConfigureAwait(false);
+        if (left is not null && kept is null)
+            return new CompletionRecordResult(CompletionRecordState.Unavailable, CompletionCodes.ChoiceUnavailable, actionEventId);
+
         await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId), correlationId), ct)
             .ConfigureAwait(false);
+        if (kept is not null)
+            await MarkAsync(kept, actionEventId, started: true, ended: kept.NotUsed, ct).ConfigureAwait(false);
         _logger.LogInformation("[RULES-COMPLETION] {Subject}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
             subject, actionEventId, rightId);
         return new CompletionRecordResult(state, null, actionEventId);
