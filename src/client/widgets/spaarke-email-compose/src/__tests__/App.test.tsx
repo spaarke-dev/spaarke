@@ -613,8 +613,33 @@ describe('the compose widget: an email body the server sent back', () => {
     mount(connection);
     await pressSend();
     fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
+    const text = await dialogText();
+    expect(text).toContain(EMAIL_BODY_TEXT.notSentTitle);
+    expect(text).toContain(EMAIL_BODY_TEXT.ownVersionKept);
+    expect(text).not.toContain(EMAIL_BODY_TEXT.reduced); // nothing in the editor was changed
+    expect(text).toContain('Reference: corr-body');
     await dismissFailure();
     expect(await screen.findByRole('textbox', { name: 'Message body' })).toHaveValue(BODY_TEXT);
+  });
+
+  it('still lists the links when the person changed the email while the send ran: the next Send says they were shown', async () => {
+    const { connection, calls } = host(draftResult(), {
+      spaarke_send_email: [
+        bodyRefusal('mcp.email_body_reduced', { reducedBody: '<p>Only this text</p>', links: LINKS }),
+        SENT,
+      ],
+    });
+    mount(connection);
+    await pressSend();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
+    const text = await dialogText();
+    expect(text).toContain(`${EMAIL_BODY_TEXT.ownVersionKept} ${EMAIL_BODY_TEXT.linksToo}`);
+    for (const { target } of LINKS) expect(text).toContain(target);
+    await dismissFailure();
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    expect(sendCalls(calls)[1].args.acknowledgedLinks).toEqual(LINKS);
+    expect(sendCalls(calls)[1].args.body).toBe(BODY_TEXT);
   });
 
   it('does not add the lines of a linked document a second time to the reduced body', async () => {

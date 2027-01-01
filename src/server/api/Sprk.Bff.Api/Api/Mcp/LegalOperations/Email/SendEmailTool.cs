@@ -165,7 +165,9 @@ internal sealed class SendEmailTool : McpToolDefinition
     /// <summary>The <c>reasonCode</c> of a body with links the person has not been shown; the links are in <c>review</c>.</summary>
     internal const string LinksNotAcknowledgedReasonCode = "mcp.email_links_not_acknowledged";
 
-    /// <summary>The <c>reasonCode</c> of an HTML body past a limit of <see cref="DraftedEmailHtml"/>.</summary>
+    /// <summary>
+    /// The <c>reasonCode</c> of an HTML body past a limit of <see cref="DraftedEmailHtml"/>, or whose review does not fit in one result.
+    /// </summary>
     internal const string BodyTooLargeReasonCode = "mcp.email_body_too_large";
 
     /// <summary>The <c>reasonCode</c> of an HTML body <see cref="DraftedEmailHtml"/> cannot read.</summary>
@@ -487,8 +489,8 @@ internal sealed class SendEmailTool : McpToolDefinition
         if (reduced.HasRemovals)
         {
             logger.LogInformation(
-                "MCP tool {ToolName}: {ReasonCode}, left out {RemovedCounts}. CorrelationId={CorrelationId}",
-                ToolName, BodyReducedReasonCode, string.Join(", ", reduced.Removed.OrderBy(part => part.Key).Select(part => $"{part.Key}={part.Value}")),
+                "MCP tool {ToolName}: left out of the body {RemovedCounts}. CorrelationId={CorrelationId}",
+                ToolName, string.Join(", ", reduced.Removed.OrderBy(part => part.Key).Select(part => $"{part.Key}={part.Value}")),
                 http.TraceIdentifier);
             refusal = ReviewNeeded(BodyReduced, reduced.Html, reduced.DifferingLinks, http);
             return false;
@@ -507,7 +509,8 @@ internal sealed class SendEmailTool : McpToolDefinition
 
     /// <summary>
     /// An error with <c>review</c> in its <c>structuredContent</c>, for the widget to show. The model never reads it: the tool is app-only,
-    /// so its result goes to the widget alone.
+    /// so its result goes to the widget alone. NFR-02: a review that would take the whole result to 64 KiB as the wire writes it is
+    /// <see cref="BodyTooLarge"/> without one, never a cut one: the person must see all of the body and of its links, or none of them.
     /// </summary>
     private static CallToolResult ReviewNeeded(McpToolError error, string? reducedBody, IReadOnlyList<DraftedEmailLink> links, HttpContext http)
     {
@@ -515,7 +518,9 @@ internal sealed class SendEmailTool : McpToolDefinition
         var body = JsonObject.Create(result.StructuredContent!.Value)!;
         body["review"] = JsonSerializer.SerializeToNode(new BodyReview(reducedBody, links), DecisionToolCall.Json);
         result.StructuredContent = JsonSerializer.SerializeToElement(body);
-        return result;
+        return ComposeEmailTool.WireBytes(result) < DocumentToolSupport.ResultLimitBytes
+            ? result
+            : DocumentToolSupport.Failure(BodyTooLarge, http);
     }
 
     /// <summary>

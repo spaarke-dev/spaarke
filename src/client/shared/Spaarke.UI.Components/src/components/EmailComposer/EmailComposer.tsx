@@ -85,7 +85,7 @@ import {
   toSendRequestError,
   type ISendFailureDescription,
 } from './describeSendFailure';
-import { EMAIL_BODY_TEXT, EmailBodyReviewError } from './emailBodyReview';
+import { EMAIL_BODY_TEXT, EmailBodyReviewError, describeOwnVersionKept } from './emailBodyReview';
 import {
   DOCUMENT_LOGICAL_NAME,
   pickedDocumentToAttachmentItem,
@@ -1328,15 +1328,13 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
       if (!mayHaveBeenSent(failure)) releaseCarried();
       else maybeSentRef.current = true;
       // The server gave back the body as it can be sent: it goes into the editor for the person to check. Only the person
-      // sends it. Text typed while the send ran is kept instead, and the next Send judges that.
+      // sends it. Text typed while the send ran is kept instead (and the message says so), and the next Send judges that.
       const current = stateRef.current;
-      if (
-        failure instanceof EmailBodyReviewError &&
-        failure.reducedBody !== undefined &&
-        current.body === attempted.body &&
-        current.bodyFormat === attempted.bodyFormat
-      ) {
-        dispatch({ type: 'SET_FIELD', field: 'body', value: failure.reducedBody });
+      const reduced =
+        failure instanceof EmailBodyReviewError && failure.reducedBody !== undefined ? failure.reducedBody : undefined;
+      const changedSince = current.body !== attempted.body || current.bodyFormat !== attempted.bodyFormat;
+      if (reduced !== undefined && !changedSince) {
+        dispatch({ type: 'SET_FIELD', field: 'body', value: reduced });
         // It already holds the "Linked documents" lines this attempt added, so the next Send must not add them again.
         current.attachments
           .filter(a => a.linkSelected === true && linkedInBody.includes(a.id))
@@ -1344,7 +1342,10 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
       }
       props.onError?.(failure);
       if (props.sendFailureDisplay !== 'host' && mountedRef.current) {
-        setFailureNotice(describeSendFailure(failure));
+        const notice = describeSendFailure(failure);
+        setFailureNotice(
+          reduced !== undefined && changedSince ? { ...notice, ...describeOwnVersionKept(notice.links ?? []) } : notice
+        );
       }
       throw failure;
     }

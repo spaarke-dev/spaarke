@@ -23,8 +23,16 @@ is refused (`mcp.idempotency_key_reused`, 409).
 
 ## Tool contract (fixed here; server and widget both build to it)
 - `spaarke_send_email` (011 D4): arguments `{ to: string[], cc?: string[], subject, body, bodyFormat: 'HTML'|'PlainText' (the REST BodyFormat enum), regardingEntityType: 'sprk_matter',
-  regardingId, attachmentDocumentIds?: string[], idempotencyKey }`; success `structuredContent.communicationId`; failure isError with
+  regardingId, attachmentDocumentIds?: string[], idempotencyKey, acknowledgedLinks?: { text, target }[] }`; success `structuredContent.communicationId`; failure isError with
   `structuredContent = { reasonCode, message, status (int 400-599), correlationId? }`. Visibility `["app"]`.
+  - A drafted email's formatting is limited to text: an HTML body is replaced with `DraftedEmailHtml.Reduce`'s output before the fingerprint,
+    the key and the authorization. The body is at most 100,000 characters in both formats (`sprk_communication.sprk_body`).
+  - Five refusals about the body, each a 400 that sends nothing and keeps nothing under the key: `mcp.email_body_reduced` (something was left
+    out), `mcp.email_links_not_acknowledged` (a link's words are not its address and the person has not been shown it),
+    `mcp.email_body_too_large` (HTML past a limit, or a review that does not fit in one result), `mcp.email_body_unreadable` (HTML that cannot
+    be read) and `mcp.email_body_too_long` (plain text over the limit).
+  - The first two carry `structuredContent.review = { reducedBody?, links: [{ text, target }] }` for the widget to show. `acknowledgedLinks`
+    is the list the person was shown, as the server gave it; the server works the links out again and refuses when one is missing from it.
 - `spaarke_compose_email`: model-visible, readOnlyHint true, no write. Arguments `{ matterId (required), to?: string[], cc?: string[], subject?, body?,
   suggestedDocumentIds?: string[] }`. Result `_meta.ui.resourceUri = ui://spaarke/email-compose.html` and
   `structuredContent = { draft: { to: string[], cc: string[], subject: string, body: string, bodyFormat: 'HTML',

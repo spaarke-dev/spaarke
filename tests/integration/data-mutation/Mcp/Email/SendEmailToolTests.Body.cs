@@ -7,11 +7,14 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Xrm.Sdk;
 using ModelContextProtocol.Protocol;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Services.Communication.Models;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Mcp.Email;
@@ -68,6 +71,7 @@ public sealed partial class SendEmailToolTests
 
         TextOf(sent).Should().Be(SentUnfiled, "the reduced body has nothing more to leave out");
         SentBody().Should().Be(reducedBody);
+        StoredRow().GetAttributeValue<string>("sprk_body").Should().Be(reducedBody, "the record holds the body that went out");
         _world.Host.Probe.Calls.Should().NotBeEmpty("the reduced body is authorized like any other");
         (await StoredAsync(KeyOf(arguments)))!.CommunicationId.Should().NotBeNull();
         TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(ReplayedUnfiled);
@@ -297,7 +301,7 @@ public sealed partial class SendEmailToolTests
         arguments["body"] = body;
 
         TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(SentUnfiled);
-        SentBody().Should().Be(body);
+        SentBody(Enum.Parse<BodyFormat>(format)).Should().Be(body);
     }
 
     [Fact]
@@ -309,10 +313,66 @@ public sealed partial class SendEmailToolTests
         arguments["body"] = body;
 
         TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(SentUnfiled);
-        SentBody().Should().Be(body);
+        SentBody(BodyFormat.PlainText).Should().Be(body);
     }
 
-    // ---- 15. logs carry none of a refused body ----------------------------------------------------------------------------------------------
+    // ---- 15. a refusal the person must look at fits in one result (NFR-02) -------------------------------------------------------------------
+
+    public static TheoryData<string> BodiesWhoseReviewDoesNotFit => new() { "a long body", "a long body in another script", "many links", "many links and a removal" };
+
+    [Theory]
+    [MemberData(nameof(BodiesWhoseReviewDoesNotFit))]
+    public async Task SendEmail_WhenWhatThePersonMustCheckDoesNotFitInOneResult_IsTooLarge_WithoutAReview_AndNothingIsSent(string what)
+    {
+        var links = "<p>" + string.Concat(Enumerable.Range(0, 1_200).Select(i => $"<a href=\"https://example.test/{i}\">the matter</a> ")) + "</p>";
+        var arguments = Arguments();
+        arguments["body"] = what switch
+        {
+            "a long body" => "<div>" + new string('x', 70_000) + "</div>",
+            "a long body in another script" => "<div>" + new string('\u8A9E', 12_000) + "</div>",
+            "many links" => links,
+            _ => "<div>" + links + "</div>",
+        };
+        _world.Host.Probe.Calls.Clear();
+
+        var result = await _world.SendAsync(_world.CallerContext(), arguments);
+
+        ErrorOf(result).Should().Be((SendEmailTool.BodyTooLargeReasonCode, StatusCodes.Status400BadRequest, SendEmailTool.BodyTooLarge.Message));
+        TextOf(result).Should().Be(SendEmailTool.BodyTooLarge.Message);
+        result.StructuredContent!.Value.TryGetProperty("review", out _).Should().BeFalse("part of a body or of its links is never shown as all of it");
+        ComposeEmailTool.WireBytes(result).Should().BeLessThan(DocumentToolSupport.ResultLimitBytes);
+        await NothingHappenedAsync(arguments);
+    }
+
+    [Theory]
+    [InlineData("<div>", "</div>", "mcp.email_body_reduced")]
+    [InlineData("<p><a href=\"https://example.test/", "\">the matter</a></p>", "mcp.email_links_not_acknowledged")]
+    public async Task SendEmail_AtThe64KiBBoundary_CarriesTheReviewJustUnderAndRefusesAtTheLimit(string before, string after, string reasonCode)
+    {
+        Task<CallToolResult> SendLetters(int count)
+        {
+            var arguments = Arguments();
+            arguments["body"] = before + new string('x', count) + after;
+            return _world.SendAsync(_world.CallerContext(), arguments);
+        }
+
+        // The smallest number of letters (one wire byte each) whose review does not fit.
+        int low = 1, high = 70_000;
+        while (low < high)
+        {
+            var middle = (low + high) / 2;
+            if (ErrorOf(await SendLetters(middle)).ReasonCode == reasonCode) { low = middle + 1; } else { high = middle; }
+        }
+
+        var carried = await SendLetters(low - 1);
+        ErrorOf(await SendLetters(low)).ReasonCode.Should().Be(SendEmailTool.BodyTooLargeReasonCode);
+        ErrorOf(carried).ReasonCode.Should().Be(reasonCode);
+        ReviewOf(carried).GetRawText().Should().Contain(new string('x', low - 1), "the review is whole");
+        ComposeEmailTool.WireBytes(carried).Should().Be(DocumentToolSupport.ResultLimitBytes - 1, "one letter more would reach the limit");
+        _world.SendCalls.Should().Be(0);
+    }
+
+    // ---- 16. logs carry none of a refused body ----------------------------------------------------------------------------------------------
 
     [Theory]
     [InlineData("<div>ZQ-BODY-7731</div><img src=\"https://zq-pixel-7731.test/a\"><a href=\"https://zq-target-7731.test/a\">zq-words-7731</a>", "HTML", "mcp.email_body_reduced")]
@@ -355,7 +415,18 @@ public sealed partial class SendEmailToolTests
         (await StoredAsync(KeyOf(arguments))).Should().BeNull("a refused body keeps nothing under the key");
     }
 
-    private string SentBody() => _world.Host.EmailSender.Sent.Should().ContainSingle().Subject.Communication.Body;
+    /// <summary>The body of the one email that went out, which has <paramref name="format"/>; the record holds the same body and format.</summary>
+    private string SentBody(BodyFormat format = BodyFormat.HTML)
+    {
+        var sent = _world.Host.EmailSender.Sent.Should().ContainSingle().Subject.Communication;
+        sent.BodyFormat.Should().Be(format);
+        StoredRow().GetAttributeValue<string>("sprk_body").Should().Be(sent.Body);
+        StoredRow().GetAttributeValue<OptionSetValue>("sprk_bodyformat").Value.Should().Be((int)format);
+        return sent.Body;
+    }
+
+    private Entity StoredRow() =>
+        _world.Host.CreatedRows.Values.Should().ContainSingle(row => row.LogicalName == "sprk_communication").Subject;
 
     private static JsonElement ReviewOf(CallToolResult result) => result.StructuredContent!.Value.GetProperty("review");
 

@@ -26,6 +26,9 @@ export const EMAIL_BODY_TEXT = {
   linksToo: 'The words of these links do not show where they go, so check each address too.',
   linkWithoutWords: '(a link with no words)',
   notSentTitle: 'Email not sent',
+  /** Instead of `reduced` when the person changed the email while it was being sent, so the editor keeps their version. */
+  ownVersionKept:
+    'You changed this email while it was being sent, so Spaarke kept your version. Check it, then press Send again.',
   tooLarge: 'This email is too long or its formatting is too complex. Shorten or simplify it, then press Send again.',
   unreadable: "Spaarke could not read this email's formatting. Switch it to plain text, then press Send again.",
   tooLong: 'This email is too long. Shorten it to 100,000 characters or fewer, then press Send again.',
@@ -54,6 +57,18 @@ export class EmailBodyReviewError extends SendCommunicationError {
     // The base class sets its own prototype (see there).
     Object.setPrototypeOf(this, EmailBodyReviewError.prototype);
   }
+}
+
+/**
+ * The words for a refusal whose reduced body did not go into the editor, because the person had changed the email by then. Its links are
+ * still listed: the next Send says they were shown.
+ */
+export function describeOwnVersionKept(links: readonly IEmailReviewLink[]): { title: string; message: string } {
+  const text = EMAIL_BODY_TEXT;
+  return {
+    title: text.notSentTitle,
+    message: links.length > 0 ? `${text.ownVersionKept} ${text.linksToo}` : text.ownVersionKept,
+  };
 }
 
 /** The words for a send refused because of its body, or `undefined` for any other failure. */
