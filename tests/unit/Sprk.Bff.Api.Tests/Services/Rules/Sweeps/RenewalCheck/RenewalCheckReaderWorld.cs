@@ -441,6 +441,28 @@ internal sealed class RenewalCheckReaderWorld
         return outcome == TaskChoiceWriteOutcome.Stored ? Put(written.Runs.Single()) : throw new InvalidOperationException(outcome.ToString());
     }
 
+    /// <summary>The record of a close that left Tasks out, as the real writer stores it, before its completion Action of the type is used: the choice row is still to come.</summary>
+    internal async Task<Entity> AddWrittenCloseChoiceAsync(string type = PaidAction, Guid? right = null, Func<RunCloseChoice, RunCloseChoice>? later = null)
+    {
+        var written = new RunRowsFake();
+        var writer = new RunRecorder(written.Service, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
+        var (close, planned) = (Guid.NewGuid(), Guid.NewGuid());
+        var opened = await writer.OpenCloseChoiceAsync(
+            new RunCloseChoice { CloseId = close, TaskId = Guid.NewGuid(), SourceActionId = Action, Outcome = "Completed", ClosedOn = "2026-12-01", ClosedBy = Person, PlannedActionId = planned },
+            right ?? RightA, type, [TaskChoiceRowTests.Entry(planned, right ?? RightA, CycleMemberKeys.Of(2) + "/due", ruleKey: FeeRule)], CancellationToken.None);
+        var row = written.Runs.Single();
+        foreach (var (column, value) in writer.CloseChoiceCompletion(opened.Opened ?? throw new InvalidOperationException(opened.Outcome.ToString())).Target.Attributes)
+            row[column] = value;
+        if (later is not null)
+        {
+            var closed = (await writer.ReadCloseChoiceAsync(close, CancellationToken.None)).Found!;
+            _ = await writer.WriteCloseChoiceAsync(closed, later, CancellationToken.None) ?? throw new InvalidOperationException("The record was not written.");
+            row = written.Runs.Single();
+        }
+
+        return Put(row);
+    }
+
     private static OutcomePlan PlanOf(Guid action, int period)
     {
         var rule = RenewalWorld.RuleOf(FeeRule, 1);

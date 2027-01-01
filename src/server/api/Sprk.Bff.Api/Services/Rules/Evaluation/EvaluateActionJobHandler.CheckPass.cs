@@ -35,8 +35,8 @@ public sealed partial class EvaluateActionJobHandler
     private sealed record CheckPass(RunCheckPass Applies, RuleFacts Facts);
 
     /// <summary>
-    /// The job of a check pass. The one way to make a pass key of the renewal check (<see cref="CreateJob"/> refuses it), for the check's own starter: it is pinned that nothing else
-    /// calls it (<c>EvaluateActionProducerGuardTests</c>).
+    /// The job of a check pass. The one way to make a pass key of the renewal check (<see cref="CreateJob"/> refuses it), for the check's own starter
+    /// (<see cref="RenewalCheckStarter"/>): it is pinned that nothing else calls it (<c>EvaluateActionProducerGuardTests</c>).
     /// </summary>
     /// <param name="actionEventId">The Action the pass evaluates.</param>
     /// <param name="rightId">The Action's right.</param>
