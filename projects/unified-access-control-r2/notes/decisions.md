@@ -4417,3 +4417,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5201: the measurement on dev passed (Event, read from the server); may merge at 0d16bf5ed9 once checks are green. Message main form is looked at after the dev release.
 - 2027-01-01: consolidation-r1 "the active tab and the local messages belong to one chat": AGREE at 1c1ae4a30143f6b3ace92e32cc6d9852bdccd519, by reading; one test asked before the push, complete online run green. Landed SHA to come.
 - 2027-01-01: active tab change: the asked test found a fault, fixed; AGREE now at 8d7df7967e950606df8c6ad2692b23b37c59a3dc (replaces 1c1ae4a301), same terms.
+- 2027-01-01: consolidation-r1 "the general record tools do not change the content or the sender data of a message": AGREE at 1da6ab51c65b7d3337f7c2a99efe39edad0c048b, by reading; valid once all checks are green. Landed SHA to come.
