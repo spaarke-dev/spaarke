@@ -4388,3 +4388,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5186 (answers show the address of a picture as text) LANDED as 6ca4012de3fb0e40e845efb7293cea58c2f47bb5. Own PR 5187 (a task found in an email is created only after a person confirms it) opened.
 - 2027-01-01: PR 5182 LANDED as a5024b1952872f8d97a82b6f179fa8cee7246fb2, PR 5183 as a872e6ac850afe6af71ef258aaf1b95c4721334b (trees equal the agreed heads merged in). Follow-up issues #5188 (field update that quotes an attachment) and #5189 (proposals of a re-filed email). Owner asked here: list emails with a waiting task in Needs Review.
 - 2027-01-01: PR 5185 (063g): AGREE carried to 126a578a8c611a163ec93986fa6a1e41eb002535 (clean master merge).
+- 2027-01-01: PR 5180 LANDED as 29380d1ebea7e5d45903a7eb0a718c6b9b9d5871 (tree equals the agreed head merged in). Onboarding 046: the one added role line is live on dev since 17:01:56Z, read back.
