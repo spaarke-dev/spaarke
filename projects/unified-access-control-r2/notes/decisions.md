@@ -4413,3 +4413,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1 drafted-email helper: AGREE at e519182457f5ae7c8a92cf8e3a195dd174c13db8, once the complete online run is green. Landed SHA to come.
 - 2027-01-01: messaging-r4 #5200 (RegardingResolver 1.6.17 with pre-save script 1.5.1): direction agreed with six points (by message); replaces 1.6.16/1.5.0 as the condition for a SpaarkeMaster package. Exact head to come.
 - 2027-01-01: PR 5199: AGREE carried to 85dda5852e7e57b8f30e71370ea21e89ab177564 (one line in a test inventory, briefs); valid once all checks are green. Landed SHA to come.
+- 2027-01-01: PR 5201 (RegardingResolver 1.6.17, pre-save script 1.5.1, #5200): AGREE at 0d16bf5ed9ae0886a779f45fa760850a42aca9b3, by reading; one measurement on dev before the merge (values of visible read-only lookups are saved), checks green. Result and landed SHA to come. Control first, then the script.
