@@ -36,7 +36,7 @@ $script:Writer = 'Spaarke BFF-Managed Field Writers'
 
 # The script's name of a column, as a regex, and the script that secures a person column.
 function Get-Tag([string]$Column) { return $(if ($Column -like 'run_*') { "sprk_processingjob\.$($Column -replace '^run_', 'sprk_')" } else { "sprk_importbatch\.$Column" }) }
-function Get-Owner([string]$Column) { return $(if ($Column -like 'run_*') { 'scripts/Set-ChildRecordCreatorPersonSchema\.ps1' } else { 'Setup-OnboardingBatchSchema\.ps1' }) }
+function Get-Owner([string]$Column) { return $(if ($Column -like 'run_*') { 'scripts/Set-ChildRecordCreatorPersonSchema\.ps1' } else { 'Setup-OnboardingBatchSchema\.ps1 -Apply' }) }
 
 # $More: the fixture's own parameters, e.g. '-Runs', '2'.
 function Invoke-AgainstFake([string]$World, [string]$Mode, [string]$With = '', [string[]]$More = @()) {
@@ -229,9 +229,9 @@ Describe '-Apply: conflicts are refused before any write' {
         @{ With = 'NoColumn:sprk_triggerpolicyhash'; Why = 'sprk_triggerpolicyhash does not exist' }
         @{ With = 'NoColumn:sprk_triggerpolicyrequest'; Why = 'sprk_triggerpolicyrequest does not exist' }
         @{ With = 'Type:sprk_triggerpolicyrequest:String'; Why = 'sprk_triggerpolicyrequest is String, expected Memo' }
-        @{ With = 'Unsecured:sprk_stagedby'; Why = 'sprk_stagedby is not field-secured: run Setup-OnboardingBatchSchema.ps1 first' }
-        @{ With = 'NoColumn:sprk_stagedby'; Why = 'sprk_stagedby does not exist: run Setup-OnboardingBatchSchema.ps1 first' }
-        @{ With = 'NoPerm:prof-writer:sprk_stagedby'; Why = "Field Writers' has no permission on sprk_importbatch.sprk_stagedby: run Setup-OnboardingBatchSchema.ps1 first" }
+        @{ With = 'Unsecured:sprk_stagedby'; Why = 'sprk_stagedby is not field-secured: run Setup-OnboardingBatchSchema.ps1 -Apply first' }
+        @{ With = 'NoColumn:sprk_stagedby'; Why = 'sprk_stagedby does not exist: run Setup-OnboardingBatchSchema.ps1 -Apply first' }
+        @{ With = 'NoPerm:prof-writer:sprk_stagedby'; Why = "Field Writers' has no permission on sprk_importbatch.sprk_stagedby: run Setup-OnboardingBatchSchema.ps1 -Apply first" }
         @{ With = 'Perm:prof-mig:sprk_stagedby:404'; Why = "Migration Field Readers' on sprk_importbatch.sprk_stagedby is read=4 create=0 update=4; expected read=4 create=0 update=0" }
         @{ With = 'Type:sprk_reporthash:Memo'; Why = 'sprk_reporthash is Memo, expected String' }
         @{ With = 'Type:sprk_statuschangedon:String'; Why = 'sprk_statuschangedon is String, expected DateTime' }
@@ -558,7 +558,7 @@ Describe '-Verify' {
         @{ With = 'OrdinaryIsApp'; Why = 'is an application user' }
         @{ With = 'OrdinaryAdmin'; Why = 'holds the System Administrator role' }
         @{ With = 'OrdinaryAdminByTeam'; Why = 'holds the System Administrator role' }
-        @{ With = 'Unsecured:sprk_stagedby'; Why = 'sprk_stagedby is not field-secured: run Setup-OnboardingBatchSchema.ps1 first' }
+        @{ With = 'Unsecured:sprk_stagedby'; Why = 'sprk_stagedby is not field-secured: run Setup-OnboardingBatchSchema.ps1 -Apply first' }
         @{ With = 'NoPerm:prof-mig:sprk_stagedby'; Why = "Migration Field Readers' has no permission on sprk_importbatch\.sprk_stagedby" }
         @{ With = 'NoPerm:prof-mig:sprk_stagedby,NoPerm:prof-reader:sprk_stagedby'; Why = 'the platform answers read=unknown create=unknown update=unknown for the migration identity on sprk_importbatch\.sprk_stagedby' }
         @{ With = 'OtherProfile,Perm:prof-else:sprk_stagedby:404,Member:prof-else:u-mig'; Why = 'update=yes for the migration identity on sprk_importbatch\.sprk_stagedby' }

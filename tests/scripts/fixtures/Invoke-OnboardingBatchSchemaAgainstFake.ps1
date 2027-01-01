@@ -103,6 +103,9 @@
 .PARAMETER Runs
     How many times the script runs in this process, against the same (mutating) world.
 
+.PARAMETER Apply
+    Pass -Apply to the script. Without it the script is called with no mode switch.
+
 .PARAMETER DryRun
     Pass -DryRun to the script.
 
@@ -130,6 +133,7 @@ param(
     [switch]$Audited,
     [string]$AuditOffKey = '',
     [int]$Runs = 1,
+    [switch]$Apply,
     [switch]$DryRun,
     [switch]$VerifyOnly,
     [switch]$MigrationClientId,
@@ -141,7 +145,8 @@ $global:FakeReads = [System.Collections.Generic.List[string]]::new()
 
 $global:FakeWrites = [System.Collections.Generic.List[string]]::new()
 
-function global:az { $global:LASTEXITCODE = 0; 'fake-token' }
+$global:FakeTokenCalls = 0
+function global:az { $global:FakeTokenCalls++; $global:LASTEXITCODE = 0; 'fake-token' }
 function global:Start-Sleep { }
 
 $MigrationAppId = '5b3a1f10-0000-4000-8000-0000000000aa'
@@ -455,6 +460,7 @@ function global:Invoke-RestMethod {
 }
 
 $extra = @{}
+if ($Apply) { $extra.Apply = $true }
 if ($DryRun) { $extra.DryRun = $true }
 if ($VerifyOnly) { $extra.VerifyOnly = $true }
 if ($IncludeDecisionRecordBudgetLookups) { $extra.IncludeDecisionRecordBudgetLookups = $true }
@@ -473,6 +479,7 @@ for ($run = 1; $run -le $Runs; $run++) {
     "RUNNER-RUN-$run-PUBLISHED: $($global:FakePublished -join ',')"
 }
 "RUNNER-EXIT: $LASTEXITCODE"
+"RUNNER-CALLS: $($global:FakeTokenCalls + $global:FakeReads.Count + $global:FakeWrites.Count)"
 "RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
 "RUNNER-BUDGETREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingbudget|sprk_recordtype_ref' }).Count)"
 "RUNNER-SIGNALREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_signal' }).Count)"

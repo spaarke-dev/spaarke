@@ -17,7 +17,7 @@ No route, filter, service, Decision Record entry, regarding map or lineage row y
 | Column auditing | on | on |
 | Field security | none | none |
 
-- **Script:** `Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups`, section G. `-DryRun`, a second run and `-VerifyOnly` work as in section D.
+- **Script:** `Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups`, section G. A run writes only with `-Apply`; the dry run (the default), a second run and `-VerifyOnly` work as in section D.
 - **Solution source:** `Entities/sprk_DecisionRecord/Entity.xml`, `Other/Relationships.xml`, `Other/Relationships/sprk_Budget.xml`, `Other/Relationships/sprk_BudgetRevision.xml` (new). Written by hand, as the task says; `IntroducedVersion` is 1.6.0.0, the version of the source. After the live run, compare a fresh export with them.
 - `DecisionRecordBudgetLookupsGuardTests` compares script and source, casing included.
 
@@ -59,9 +59,11 @@ Each rule was broken once, the named test failed, and the file was restored. The
 | Script: the two lookups are not audited | section G, the dry run, the live run, "fails when one of them is not audited" |
 | Script: the row is always created | section G, the second run, two rows, other values, an inactive row |
 | Script: the cascade check passes over the two | section G, "-VerifyOnly fails on another cascade" |
+| Script: writes with no mode switch | mode switches, "with no mode switch is a dry run" and "does not say an existing table was completed" |
+| Script: `-Apply` is not refused with `-DryRun` or `-VerifyOnly` | mode switches, "refuses -Apply with -DryRun" and "with -VerifyOnly" |
 
 `DecisionRecordBudgetLookupsGuardTests.GuardFires` changes one value at a time in the real files (in memory): casing, target, relationship name, cascade.
 
 ### Open
 
-- **Role grant.** `OntologyWriterAppendToGuardTests.WriterRoleHoldsAppendToOnEveryLookupTarget` fails: the role "Spaarke Ontology Service" has no `prvAppendTosprk_BudgetRevision`. The grant, in the role source and live, is not part of slice 1.
+- **Role grant.** The role source holds `prvAppendTosprk_BudgetRevision`. The live grant is not applied (`projects/spaarke-ontology-platform-r1/notes/security-roles.md` section 21).

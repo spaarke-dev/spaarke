@@ -6,9 +6,14 @@
 
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
-    skipped and publishes nothing (section F excepted, see there). RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every table, column,
-    option, lookup and field-security change. The live run needs the owner's OK in chat (project CLAUDE.md section 5); never run it
-    from an agent session.
+    skipped and publishes nothing (section F excepted, see there).
+
+    DRY RUN BY DEFAULT. With no mode switch it makes only read calls and prints a WOULD line for every table, column, option,
+    lookup and field-security change.
+      -Apply       writes. It needs the owner's OK in chat (project CLAUDE.md section 5); never run it from an agent session.
+      -VerifyOnly  read-only; every item must already exist (see -VerifyOnly below).
+      -DryRun      the default, named.
+    -Apply together with -DryRun or -VerifyOnly is refused (exit 2) before any call.
 
     Sections:
       A  sprk_importbatch (user-owned like sprk_processingjob, audited, primary sprk_name text 200) with the fixed column contract
@@ -67,8 +72,8 @@
     Consistency: Strong). Components are added to the existing unmanaged solution -SolutionUniqueName; no new solution is created.
     Publish is entity-scoped (never tenant-wide).
 
-    Exit codes: 0 = done (created / skipped), 1 = error or a security finding, 2 = escalation (a conflicting existing item; nothing
-    further changed).
+    Exit codes: 0 = done (created / skipped, or a dry run's plan), 1 = error or a security finding, 2 = refused switches, or escalation
+    (a conflicting existing item; nothing further changed).
 
     NOT here: the landing columns, alternate keys and sprk_sourceasof (task 012); the C# mirrors ProcessingJobType, StoredFilePurpose
     and the parent kind (task 036 / the stored-file code change); the status machine (code, task 036).
@@ -76,8 +81,11 @@
 .PARAMETER DataverseUrl
     Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. Any other URL is refused (exit 2).
 
+.PARAMETER Apply
+    Write. Without it the run is a dry run. Needs the owner's OK in chat.
+
 .PARAMETER DryRun
-    Read-only preview: prints WOULD lines, writes nothing, publishes nothing.
+    The default: read-only preview that prints WOULD lines, writes nothing, publishes nothing.
 
 .PARAMETER VerifyOnly
     The deploy pattern for an environment where SpaarkeMaster already carries these items (D-242): after the DEV apply, the solution
@@ -122,13 +130,13 @@
     Field security profile that creates / updates the secured lookups. Default: uac-r2's "Spaarke BFF-Managed Field Writers".
 
 .EXAMPLE
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile -IncludeDecisionRecordLookup
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -IncludeDecisionRecordLookup
 
 .EXAMPLE
-    # Live (needs the owner's OK; run it twice - the second run must report nothing to do):
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile
+    # Writes (needs the owner's OK; run it twice - the second run must report nothing to do):
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -Apply
 
 .EXAMPLE
     # After the SpaarkeMaster export merges (customer stamps; read-only, any environment):
@@ -145,6 +153,7 @@ using module ./OnboardingFieldSecurity.psm1
 [CmdletBinding()]
 param(
     [string]$DataverseUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
+    [switch]$Apply,
     [switch]$DryRun,
     [switch]$VerifyOnly,
     [switch]$IncludeStoredFile,
@@ -158,11 +167,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Apply -and ($DryRun -or $VerifyOnly)) {
+    Write-Host 'REFUSED - nothing was read or written: -Apply and -DryRun / -VerifyOnly are exclusive.' -ForegroundColor Red
+    exit 2
+}
 $DataverseUrl = $DataverseUrl.TrimEnd('/')
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
-# -VerifyOnly is the read-only mode: every write helper below already stops at -DryRun, so it runs the same checks as a dry run and
-# then turns anything a live run would have created or changed into a failure.
-if ($VerifyOnly) { $DryRun = [switch]$true }
+# Writes only with -Apply: every write helper below stops at $DryRun, which is on in every other run. -VerifyOnly runs the same
+# checks and then turns anything a live run would have created or changed into a failure.
+if (-not $Apply) { $DryRun = [switch]$true }
 
 # ---------------------------------------------------------------------------------------------------------------
 # Constants (the column contract is fixed: tasks 034, 036-038 and 054 cite these names)
@@ -587,7 +600,7 @@ function Publish-Changes {
 Write-Host ''
 Write-Host 'Onboarding batch schema - sprk_importbatch, processingjob job type + lookup, stored-file report parent (task 011)' -ForegroundColor Cyan
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
-Write-Host "Mode        : $(if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
+Write-Host "Mode        : $(if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (the default: read calls only; nothing is written or published)' } else { 'APPLY (writes)' })"
 Write-Host "Stored file : $(if ($IncludeStoredFile) { 'INCLUDED (-IncludeStoredFile; ebilling-r1 owns sprk_storedfile)' } else { 'SKIPPED (pass -IncludeStoredFile to include section C)' })"
 Write-Host "Decision Rec: $(if ($IncludeDecisionRecordLookup) { 'INCLUDED (-IncludeDecisionRecordLookup; task 036a subject lookup)' } else { 'SKIPPED (pass -IncludeDecisionRecordLookup to include section D)' })"
 Write-Host "DR budgets  : $(if ($IncludeDecisionRecordBudgetLookups) { 'INCLUDED (-IncludeDecisionRecordBudgetLookups; task 046 subject lookups)' } else { 'SKIPPED (pass -IncludeDecisionRecordBudgetLookups to include section G)' })"
@@ -620,7 +633,7 @@ try {
 
     $batchEntity = Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName,OwnershipType,PrimaryNameAttribute"
     if ($batchEntity) {
-        Write-Host "  NOTE: table $Batch ALREADY EXISTS - verified and completed, not recreated." -ForegroundColor Yellow
+        Write-Host "  NOTE: table $Batch ALREADY EXISTS - $(if ($DryRun -and -not $VerifyOnly) { 'WOULD BE verified and completed' } else { 'verified and completed' }), not recreated." -ForegroundColor Yellow
         if ($batchEntity.OwnershipType -ne 'UserOwned' -or $batchEntity.PrimaryNameAttribute -ne 'sprk_name') {
             throw [EscalationException]::new("$Batch exists as $($batchEntity.OwnershipType) with primary name '$($batchEntity.PrimaryNameAttribute)'; expected UserOwned and sprk_name. Nothing was changed.")
         }
@@ -986,7 +999,10 @@ catch {
 }
 finally {
     Write-Host ''
-    Write-Host "Summary: created $($script:Created.Count), changed $($script:Changed.Count), skipped $($script:Skipped.Count)$(if ($VerifyOnly) { ' (verify-only: nothing was written; created / changed are what is MISSING)' } elseif ($DryRun) { ' (dry run: created / changed are what a live run WOULD do)' })" -ForegroundColor White
+    $planOnly = $DryRun -and -not $VerifyOnly
+    $counts = if ($planOnly) { "WOULD CREATE $($script:Created.Count), WOULD CHANGE $($script:Changed.Count)" } else { "created $($script:Created.Count), changed $($script:Changed.Count)" }
+    Write-Host "Summary: $counts, skipped $($script:Skipped.Count)$(if ($VerifyOnly) { ' (verify-only: nothing was written; created / changed are what is MISSING)' })" -ForegroundColor White
     if ($script:Created.Count -eq 0 -and $script:Changed.Count -eq 0 -and $exit -eq 0) { Write-Host 'Nothing to create or change.' -ForegroundColor Green }
+    if ($planOnly) { Write-Host "DRY RUN: nothing was written. -Apply writes, after the owner's OK." -ForegroundColor Cyan }
 }
 exit $exit
