@@ -66,7 +66,8 @@ public sealed record RowFacts(
     /// <param name="policy">The policy the facts are for; its <see cref="ImportTriggerPolicy.Columns"/> check them as in <see cref="Create"/>.</param>
     /// <param name="table">The table's logical name.</param>
     /// <param name="columns">The columns to read, with their kinds.</param>
-    /// <param name="valueOf">The row's value of a column: an SDK value or a text; null when it has none.</param>
+    /// <param name="valueOf">The row's value of a column: an SDK value or a text. Null means that the record holds nothing, which is
+    /// missing: a caller that cannot read a column, or did not ask for it, refuses before it calls.</param>
     /// <param name="texts">The texts the caller read for the lookups of <c>codeColumns</c>.</param>
     /// <param name="unreadable">The caller's exception for a column whose value is no fact: a type that has none, a lookup without an id, or a
     /// lookup of <c>codeColumns</c> whose row has no text.</param>
