@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2027-01-01 20:45Z (#5200: second version of the script, in review)
+> **Last Updated**: 2027-01-01 21:55Z (form checks on dev done, except the Message main form)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,26 +8,22 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | PR 5201 (branch work/messaging-communication-app-r4-d47, in the main worktree) for #5200 / D47: RegardingResolver 1.6.17 and pre-save script 1.5.1. Live on dev: 1.6.16 with 1.5.0, which stays (coordinator and uac-r2). Dev write slot handed back |
-| **Next action** | uac-r2 reads PR 5201 at the exact head (asked), then merge when green, dev request to the release coordinator with a slot for form checks (control first, then script). Then D39, D45, D47 to done |
+| **Current step** | RegardingResolver 1.6.17 with script 1.5.1 is live on dev and checked as Test User 1. The dev slot is returned. #5080, #5193 and #5200 are closed |
+| **Next action** | #5206 (D48): a saved Event refuses another related record. Start it on the owner's word; uac-r2 was asked about the direction and the review. Then the Message main form check by an account that gets that form (the owner's), at a time the coordinator gives |
 
 ## #5200 in short
 - Control 1.6.17: getOutputs reports only the record type. Script 1.5.1: finds the payload in its own window or one above, takes it only for its own table and record id, writes only what differs, forces no column, removes the payload after a successful save (PostSave).
 - Order of release: control first or both together. The new script with the old control can keep the name and number of an earlier record, as today.
 - The release condition for packages and imports outside dev is 1.6.17 with 1.5.1 (coordinator, provisioning-r1).
 
-## Checks on dev after the release of 1.6.17 with 1.5.1
-Passed with 1.6.16 already: a saved To Do opened changes nothing; a new To Do from a matter; a blank Event after an earlier pick; a second pick on a Report Card (not saved).
-1. Pick a matter on a blank new To Do, Event and Message, save: record id, lookup, stamp, name and number read from the server all name it. As an ordinary user (Test User 1); the Message main form needs a user who gets it.
-2. Pick A, then set another lookup by script, save: the row is all of A. And the other way round.
-3. Pick, save, keep the form open, pick another record: the row names the second one, also after the refresh.
-4. A save that is refused, then saved again: the choice is complete.
-5. Two new forms with different picks; a quick create over an open form.
-6. A pick on a blank new Report Card, saved.
-7. A saved To Do, Event and email opened and closed: version unchanged.
-Seen once, cause unknown: a new To Do from a matter right after saving another had only its matter lookup; six later tries were fine.
+## Checks on dev with 1.6.17 and 1.5.1 (2027-01-01)
+Passed, read from the server: a pick on a blank To Do and a new Event; a stopped save, then saved; on an Event, pick A, then another lookup by script; a saved To Do picked again, then saved again; a waiting pick of another new form and a leftover pick (both simulated by script); a saved To Do and Event opened, versions unchanged; a pick on a new Report Card.
+Failed: another pick on a saved Event (#5206).
+Not done: the Message main form (the pair does not count as checked for outside dev before that); another lookup first, then a pick; a quick create over an open form; a saved email opened after this release; a save by a user who may not write one of the columns.
+Report Card: the record url stays empty, noted on #5194.
+Seen once with 1.6.16, cause unknown: a new To Do from a matter right after saving another had only its matter lookup; six later tries were fine.
 
-Own test rows on dev: To Do d342a0b9-1b06-f211-b017-7c1e528151de and 308dab56-1c06-f211-b015-6045bdd5f95c, Event 12df322b-1d06-f211-b015-6045bdd5f95c (keep until the new pair is checked) and 2fbb723a-1d06-f211-b015-6045bdd5f95c ("TEST 5193-…"). Scratchpad scripts: rows.sh, full.sh, ver.sh, mix.js, forms.js.
+Own test rows on dev, names start with "TEST 5193-" or "TEST 5200-": To Do d342a0b9-1b06-f211-b017-7c1e528151de, 308dab56-1c06-f211-b015-6045bdd5f95c, 74fc3ece-2b06-f211-b015-6045bdd5f95c, 79910689-2c06-f211-b015-6045bdd5f95c, 20f8a3c4-2c06-f211-b015-6045bdd5f95c; Event 12df322b-1d06-f211-b015-6045bdd5f95c, 2fbb723a-1d06-f211-b015-6045bdd5f95c, 8186d6ca-2206-f211-b015-6045bdd5f95c, ee67bdf8-2b06-f211-b015-6045bdd5f95c; Report Card 97dc7ff1-2c06-f211-b015-6045bdd5f95c.
 
 ## Landed, still to follow
 - #5148: a mailbox that is not enabled for sending sends nothing. Live on dev since 2027-01-01 12:29Z, not yet used by a real send. Before an environment gets its first BFF build with it, the accounts on No are counted there (the column's default is No). Dev: 2 accounts, ACME: 1, all on Yes.
