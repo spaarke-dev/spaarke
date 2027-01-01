@@ -4302,3 +4302,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5148 LANDED 80a7e303e266ca4881893a3404b0b8f45e56c13d, content equal to the agreed head on its master. Not deployed.
 - 2027-01-01: onboarding 046: its schema step ran on dev at 02:37Z before the go (two empty lookups on sprk_decisionrecord, one record type row); checked read only, as agreed; the owner is asked by onboarding whether it stays. Role line in source agreed; live role = own owner question here. The script gets dry run as its default.
 - 2027-01-01: build 127 watch closed: first nightly Signal evaluation passed 02:30Z (8 policies, 0 refused; reported by the release coordinator).
+- 2027-01-01: PR 5155 LANDED c9332d7bae15860d504540f7c568ddb617388db9, content equal to the agreed head on its master.
