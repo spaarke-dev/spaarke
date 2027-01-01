@@ -2543,6 +2543,7 @@ internal static class OwnedChildWrite
     /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
     /// way. Null or empty: nothing is added.</param>
     /// <param name="renewals">The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>; null asks as if it were on.</param>
+    /// <param name="releases">#4428: the rules release in force, for the same check; null: an engine Task that needs it is not completed.</param>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
         IRecordOwnershipResolver ownership,
@@ -2560,6 +2561,7 @@ internal static class OwnedChildWrite
         string? traceId = null,
         IReadOnlyDictionary<string, object?>? serverMarks = null,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases = null,
         RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false,
         Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
@@ -2641,10 +2643,10 @@ internal static class OwnedChildWrite
         if (lockRefusal is not null)
             return new RefileOutcome { OwnerRefusal = lockRefusal };
 
-        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. A row the caller
-        // cannot read is not refused here: their own PATCH goes on and Dataverse answers it, as before. An update that completes no event reads nothing.
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action when it is
+        // completed, is completed on the closure route only. A row the caller cannot read is not refused here: their own PATCH goes on and Dataverse answers it, as before. An update that completes no event reads nothing.
         if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
-                appOnlyEntities, renewals, table, recordId, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.FieldsOf(table, item.JsonBody),
+                appOnlyEntities, renewals, releases, table, recordId, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.FieldsOf(table, item.JsonBody),
                 async token =>
                 {
                     var asCaller = await user.GetAsync($"{entitySetName}({recordId:D})", token).ConfigureAwait(false);

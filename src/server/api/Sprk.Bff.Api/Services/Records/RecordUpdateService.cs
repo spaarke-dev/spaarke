@@ -66,6 +66,9 @@ internal sealed class RecordUpdateService
     /// <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</summary>
     private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
 
+    /// <summary>The rules release in force, for the same check (#4428). Registered by the host; absent, an engine Task that needs it is not completed.</summary>
+    private readonly Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? _releases;
+
     /// <summary>The DI constructor (scoped, as the caller's <see cref="IDataverseUserClient"/> it holds).</summary>
     public RecordUpdateService(
         IDataverseUserClient dataverse,
@@ -77,8 +80,9 @@ internal sealed class RecordUpdateService
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         IHttpContextAccessor? requests = null,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
-        : this(dataverse, restamp, (ILogger)logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests, renewals)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases = null)
+        : this(dataverse, restamp, (ILogger)logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests, renewals, releases)
     {
     }
 
@@ -96,7 +100,8 @@ internal sealed class RecordUpdateService
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner,
         IHttpContextAccessor? requests,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases)
     {
         // ADR-028: the caller's own client, never an app-only fallback.
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -109,6 +114,7 @@ internal sealed class RecordUpdateService
         _directOwner = directOwner;
         _requests = requests;
         _renewals = renewals;
+        _releases = releases;
     }
 
     // ── checks asked before the confirm dialog ───────────────────────────────
@@ -878,7 +884,7 @@ internal sealed class RecordUpdateService
         var callerOid = Guid.TryParse(callerUserId, out var oid) && oid != Guid.Empty ? oid : (Guid?)null;
         var outcome = await OwnedChildWrite.RefileAsync(
             _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities,
-            _directOwner, lockedFields, _logger, serverMarks: serverMarks, renewals: _renewals)
+            _directOwner, lockedFields, _logger, serverMarks: serverMarks, renewals: _renewals, releases: _releases)
             .ConfigureAwait(false);
 
         // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find gets the tool error a normal update of

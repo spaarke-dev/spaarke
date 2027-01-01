@@ -68,12 +68,12 @@ public enum DurableRunCreateOutcome
     /// <summary>A row with that id exists and is not the run the caller means: nothing was written.</summary>
     AnotherRun = 2,
 
-    /// <summary>No owner team resolves from the run's parents, or a run may not be filed under one of them: nothing was written.</summary>
+    /// <summary>No owner team resolves for the run, or what it names is not accepted (the refusal code says which): nothing was written.</summary>
     OwnerRefused = 3,
 }
 
 /// <summary>A create: its outcome and, when <see cref="DurableRunCreateOutcome.OwnerRefused"/>, the stable refusal code (the resolver's, or
-/// <see cref="DurableRunRowStore{TState}.ParentNotAccepted"/>).</summary>
+/// <see cref="DurableRunRowStore{TState}.ParentNotAccepted"/>, or a <see cref="DurableRunCodes"/> code of a run over documents).</summary>
 public sealed record DurableRunCreation(DurableRunCreateOutcome Outcome, string? OwnerRefusal = null);
 
 /// <summary>What <see cref="DurableRunRowStore{TState}.TryClaimAsync"/> found. Nothing was written unless <see cref="Claimed"/>.</summary>

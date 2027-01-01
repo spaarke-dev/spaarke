@@ -1203,6 +1203,7 @@ public static class ChildRecordEndpoints
                 lockedFields, logger, httpContext.TraceIdentifier,
                 serverMarks: serverMarks,
                 renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                releases: httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce>(),
                 ownerLookups: ownerLookups, parallelFamilyProbes: parallelFamilyProbes, deferredWalks: deferredWalks)
                 .ConfigureAwait(false);
 

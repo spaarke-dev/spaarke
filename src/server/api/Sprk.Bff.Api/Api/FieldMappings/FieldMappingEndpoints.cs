@@ -1032,7 +1032,8 @@ public static class FieldMappingEndpoints
                 confirmItems: confirmList,
                 hiddenSourceFields: hiddenFields,
                 budget: budget,
-                renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>());
+                renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                releases: httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce>());
 
             if (notAttemptedChildIds.Count > 0)
             {
@@ -1749,7 +1750,8 @@ public static class FieldMappingEndpoints
         IList<PushConfirmItem>? confirmItems = null,
         IReadOnlySet<string>? hiddenSourceFields = null,
         PushChildBudget? budget = null,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -2305,17 +2307,21 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
-                    // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only.
+                    // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action
+                    // when it is completed, is completed on the closure route only.
                     // The child ids are ones the caller read. A refused child is not written; the push goes on to the next child.
                     if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
-                            appOnlyEntities, renewals, targetEntity, childRecordId, updatePayload, personCanRead: null, logger, ct) is { } renewalRefusal)
+                            appOnlyEntities, renewals, releases, targetEntity, childRecordId, updatePayload, personCanRead: null, logger, ct) is { } renewalRefusal)
                     {
                         LogRefileRefusal(logger, "renewal-task check", targetEntity, childRecordId, renewalRefusal);
                         failed++;
                         errors.Add(new PushFieldMappingsError
                         {
                             RecordId = childRecordId,
-                            Error = $"Not written: {renewalRefusal.Reason} ({renewalRefusal.RefusalCode}).",
+                            // #4428: a person reads this text, and the code is its own member, so the newer words go without it.
+                            Error = Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.IsAnotherTask(renewalRefusal.RefusalCode, renewalRefusal.Reason)
+                                ? $"Not written: {renewalRefusal.Reason}."
+                                : $"Not written: {renewalRefusal.Reason} ({renewalRefusal.RefusalCode}).",
                             ReasonCode = renewalRefusal.RefusalCode,
                         });
                         continue;
