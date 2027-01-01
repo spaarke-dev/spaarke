@@ -64,6 +64,9 @@ public class DraftedEmailHtmlTests
         // Elements. An unknown wrapper leaves its text, on a line of its own where it had one.
         { "a<font color=red>b</font>c", "abc", "Element=1" },
         { "<div>one</div><div>two <b>bold</b></div>three", "one<br>two <b>bold</b><br>three", "Element=2" },
+        { "<pre>one\ntwo</pre>", "one<br>two", "Element=1" },
+        { "a<pre>\none\r\n\n<b>two\nthree</b>\n</pre>b\nc", "a<br>one<br><br><b>two<br>three</b><br>b\nc", "Element=1" },
+        { "<pre>one <a href=https://example.test/a>two\nthree</a></pre>", "one <a href=\"https://example.test/a\">two\nthree</a>", "Element=1" },
         { "<section><p>one</p></section><p>two</p>", "<p>one</p><p>two</p>", "Element=1" },
         { "<table><tr><td>Invoice 0</td><td>12,500</td></tr><tr><th>Sum<th>300</table>End", "Invoice 0 12,500<br>Sum 300<br>End", "Element=1" },
         { "x<hr>y", "x<br>y", "Element=1" },

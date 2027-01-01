@@ -301,6 +301,7 @@ public static class DraftedEmailHtml
         private bool _lineHasText;
         private Gap _gap;
         private int _openLinks;
+        private int _openPreformatted;
 
         /// <summary>The links that were written, in order.</summary>
         internal List<WrittenLink> Links { get; } = [];
@@ -340,7 +341,31 @@ public static class DraftedEmailHtml
             }
         }
 
+        /// <summary>The text, with a line break for each line end when it is preformatted. In the words of a link it is one text.</summary>
         private void WriteText(string text, INode to)
+        {
+            if (_openPreformatted == 0 || _openLinks > 0)
+            {
+                WriteLine(text, to);
+                return;
+            }
+
+            var isFirst = true;
+            foreach (var line in text.Split('\n'))
+            {
+                if (!isFirst)
+                {
+                    to.AppendChild(document.CreateElement("br"));
+                    _lineHasText = false;
+                    _gap = Gap.None;
+                }
+
+                isFirst = false;
+                WriteLine(line, to);
+            }
+        }
+
+        private void WriteLine(string text, INode to)
         {
             if (_openLinks > 0)
             {
@@ -424,7 +449,9 @@ public static class DraftedEmailHtml
 
             var gap = EndsALine(element.LocalName) ? Gap.Line : IsCell(element.LocalName) ? Gap.Space : Gap.None;
             _gap = Max(_gap, gap);
+            _openPreformatted += element.LocalName == "pre" ? 1 : 0;
             WriteChildren(element, to);
+            _openPreformatted -= element.LocalName == "pre" ? 1 : 0;
             _gap = Max(_gap, gap);
         }
 
