@@ -280,7 +280,7 @@ public class ImportBatchStore
     private const string RowVersionColumn = "versionnumber";
 
     /// <summary>The ObjectDoesNotExist fault code (0x80040217) as a signed 32-bit integer.</summary>
-    private const int ObjectDoesNotExistErrorCode = -2147220969;
+    internal const int ObjectDoesNotExistErrorCode = -2147220969;
 
     private static readonly string[] CoreColumns =
     [
