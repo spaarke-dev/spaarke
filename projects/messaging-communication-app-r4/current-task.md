@@ -8,13 +8,14 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | Two fixes of the RegardingResolver control wait for checks. PR #5190 (#5080, D39, 1.6.15) at e87dc04b189bf7861dea59a3267da71c9fb397b1, agreed by uac-r2 at that head. PR #5195 (#5193, D45, 1.6.16 with pre-save script 1.5.0) at 05c691661dd4ec7a18afd55b52e1af7c8f4fdb2e, Opus review done and its findings fixed, sent to uac-r2. Worktree `C:/wt/r4f5080`, now on branch `work/messaging-communication-app-r4-5193` |
-| **Next action** | Merge #5190 pinned to its head once every check is green and the Router log says UNIT_TESTS: pass; then merge master into #5195, and merge that one after uac-r2's yes and green checks. Landed SHAs to uac-r2 and the coordinator. One release request for 1.6.16: the control first, then the script (or together); way back 1.6.14; SpaarkeMaster 1.6.0.1 needs both |
+| **Current step** | Two fixes of the RegardingResolver control wait for checks. PR #5190 (#5080, D39, 1.6.15) at e87dc04b189bf7861dea59a3267da71c9fb397b1, agreed by uac-r2 at that head. PR #5195 (#5193, D45, 1.6.16 with pre-save script 1.5.0) at 17c8fe347c3749d95e48f30e0dd1f9eda9fc702a, Opus review and uac-r2's first look done and their findings fixed, uac-r2's yes for this head asked. Worktree `C:/wt/r4f5080`, now on branch `work/messaging-communication-app-r4-5193` |
+| **Next action** | Merge #5190 pinned to its head once every check is green and the Router log says UNIT_TESTS: pass; then merge master into #5195, and merge that one after uac-r2's yes and green checks. Landed SHAs to uac-r2 and the coordinator. One release request for 1.6.16: control and script in one import, else the control first; way back 1.6.15 with script 1.4.0; SpaarkeMaster 1.6.0.1 needs both |
 
 ## Checks on dev after the release
 - A saved email and a saved event: open, wait, close; Modified On and Modified By unchanged, no filing request.
 - A new to do from a matter's list still gets its related-record fields.
 - A new to do from a matter, closed without saving, then a blank new to do, saved: no related record. A pick on a blank new to do is saved.
+- A new to do or event: pick invoice A, put invoice B in the Invoice field, save: all of A is saved.
 - A new report card: pick one matter, then another, save; the number, name and lookup are the second matter's.
 - These make and change test records only (root CLAUDE.md §6), never saved emails or events of others.
 
