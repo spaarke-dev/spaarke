@@ -1052,9 +1052,10 @@ public sealed class CoreAncestorRestamper
                 await _entityService.RetrieveAsync(intermediate, pairId, [], ct).ConfigureAwait(false);
                 hits.Add(intermediate);
             }
-            catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(ex))
+            catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(ex)
+                                       || DataverseSchemaFaults.IsMissingTableFault(ex, intermediate))
             {
-                // Not this table.
+                // Not this table: it holds no such row, or the environment has no such table, which holds no row at all.
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, ct))
             {
