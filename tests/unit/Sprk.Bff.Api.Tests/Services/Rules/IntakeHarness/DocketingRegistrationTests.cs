@@ -40,6 +40,16 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.IntakeHarness;
 public sealed class DocketingRegistrationTests
 {
     private static readonly Guid Above = Guid.Parse("51100000-0000-4000-8000-0000000000f1");
+    private static readonly Guid OwnFamily = Guid.Parse("51100000-0000-4000-8000-0000000000f2");
+
+    /// <summary>Rights that are filed under an ordinary family of their own, as every ordinary right is.</summary>
+    private static OdpWorld FiledRights()
+    {
+        var rights = new OdpWorld();
+        rights.Rights[0]["sprk_familyid"] = new EntityReference("sprk_ipfamily", OwnFamily);
+        rights.Parents.Add(Parent("sprk_ipfamily", isSecure: false, level: null, OwnFamily));
+        return rights;
+    }
 
     private static OrdinaryRightCheck Check(OdpWorld rights) => new(
         rights.Rows.Mock.Object,
@@ -48,17 +58,20 @@ public sealed class DocketingRegistrationTests
             SecureChildShareWorld.Configuration(), NullLogger<SecureChildShareSynchronizer>.Instance),
         NullLogger.Instance);
 
-    private static Entity Parent(string table, bool isSecure, int? level)
+    private static Entity Parent(string table, bool isSecure, int? level, Guid? id = null)
     {
-        var row = new Entity(table, Above) { ["sprk_issecure"] = isSecure, ["owningteam"] = new EntityReference("team", isSecure ? SecureTeam : OrdinaryTeam) };
+        var row = new Entity(table, id ?? Above) { ["sprk_issecure"] = isSecure, ["owningteam"] = new EntityReference("team", isSecure ? SecureTeam : OrdinaryTeam) };
         if (level is { } value)
             row[InheritedAccessPermission.Column] = new OptionSetValue(value);
+        if (table == "sprk_ipright")
+            row["sprk_familyid"] = new EntityReference("sprk_ipfamily", OwnFamily);
         return row;
     }
 
     [Theory]
     [InlineData("ordinary", true)]
     [InlineData("secure itself", false)]
+    [InlineData("without a family", false)]
     [InlineData("in a secure family", false)]
     [InlineData("in an ordinary family", true)]
     [InlineData("in a restricted family", false)]
@@ -67,12 +80,15 @@ public sealed class DocketingRegistrationTests
     [InlineData("below an ordinary right", true)]
     public async Task ARight_IsUsed_WhenTheRealCheckFindsItOrdinary(string right, bool isFiled)
     {
-        using var rights = new OdpWorld();
+        using var rights = FiledRights();
         var row = rights.Rights[0];
         switch (right)
         {
             case "secure itself":
                 row["sprk_issecure"] = true;
+                break;
+            case "without a family":
+                row.Attributes.Remove("sprk_familyid");
                 break;
             case not "ordinary":
                 var (column, table) = right.StartsWith("in ", StringComparison.Ordinal) ? ("sprk_familyid", "sprk_ipfamily") : ("sprk_parentrightid", "sprk_ipright");
@@ -92,7 +108,7 @@ public sealed class DocketingRegistrationTests
     [Fact]
     public async Task ACitedMatter_DoesNotDecideWhetherARightIsUsed_ByDecision()
     {
-        using var rights = new OdpWorld();
+        using var rights = FiledRights();
         rights.Rights[0]["sprk_matterid"] = new EntityReference("sprk_matter", Above);
         rights.Parents.Add(Parent("sprk_matter", isSecure: true, level: null));
         var world = World(rights);
@@ -105,7 +121,7 @@ public sealed class DocketingRegistrationTests
     [Fact]
     public async Task ASecureSetupThatCannotBeTold_Throws_AndIsNeverRightNotFound()
     {
-        using var rights = new OdpWorld();
+        using var rights = FiledRights();
         var world = World(rights);
         var match = await world.RunMatchAsync();
         rights.SecureTeams.Clear();
