@@ -43,6 +43,11 @@
          lineage (the batch is a non-secure core, RecordOwnershipResolver.NonSecureCoreRoots). No sprk_recordtype_ref catalog row is
          created: the shared regarding builder writes an untyped pair for a table the catalog does not name. Without the switch the
          section is only reported as SKIPPED and nothing about the lookup is read or written.
+      G  sprk_decisionrecord (ONLY with -IncludeDecisionRecordBudgetLookups; task 046): the subject lookups sprk_regardingbudget -> sprk_budget
+         and sprk_regardingbudgetrevision -> sprk_budgetrevision (list $DecisionBudgetLookups), on the Decision Record ONLY, in section D's
+         shape, and the sprk_recordtype_ref row of sprk_budgetrevision ($BudgetRevisionRecordType), created only when no row names the table.
+         Two rows, or one with other values, stop the run with exit 2 before any write. Without the switch the section is only reported as
+         SKIPPED and nothing about it is read or written.
       F  sprk_signal (ONLY with -IncludeSignalBaselinedValue; task 041): the option 100000005 "Closed - before monitoring" (in code: Baselined) on
          the local choice sprk_resolutiontype, by an option insert. Values 100000000-100000004 are never touched; exit 2 before any write when 100000005
          holds another label or "Closed - before monitoring" stands at another value. Without the switch the section is only reported as SKIPPED and
@@ -52,7 +57,7 @@
     Column auditing (owner decision 2026-12-08): every lookup this script creates or relies on is audited at the column level
     (IsAuditEnabled; section E, list $AuditedLookups): the seven batch lookups sprk_approval, sprk_crosswalksignoff and the five person
     lookups, sprk_processingjob.sprk_importbatch, and (with their section switches) sprk_storedfile.sprk_importbatch and
-    sprk_decisionrecord.sprk_regardingimportbatch. A live run switches it on where off; -VerifyOnly fails when it is off.
+    sprk_decisionrecord.sprk_regardingimportbatch, .sprk_regardingbudget and .sprk_regardingbudgetrevision. A live run switches it on where off; -VerifyOnly fails when it is off.
 
     Writers (ADR-002): every column and lookup is written only by the BFF or the onboarding job through the server write path.
     No plugin, business rule, workflow, calculated column, form or view is created. ADR-015: text and memo columns hold ids, codes,
@@ -81,7 +86,7 @@
     -DryRun); checks that every item exists with the right type, choice values, lookup target and delete behaviour, that the person
     lookups are field-secured with their profile rows, that each audited lookup has column auditing on, and (with -MigrationClientId) the migration identity against the same profile rule.
     Anything missing or different fails loudly: exit 1 for a missing item (every one is listed), exit 2 for a conflicting one; nothing is
-    created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup) the DEV apply used.
+    created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup, -IncludeDecisionRecordBudgetLookups) the DEV apply used.
     Unlike the create path, it may target a customer environment (it writes nothing): pass that environment's -DataverseUrl.
 
 .PARAMETER MigrationClientId
@@ -98,6 +103,10 @@
     Also run section D (sprk_decisionrecord.sprk_regardingimportbatch). Needs the task 036a code (TodoRegardingBuilder's Decision
     Record map, the import batch ownership rule) in the same release and the role edit prvAppendTosprk_importbatch on
     "Spaarke Ontology Service".
+
+.PARAMETER IncludeDecisionRecordBudgetLookups
+    Also run section G (the budget and budget revision lookups of sprk_decisionrecord, and the record type row of sprk_budgetrevision).
+    Applied in an environment before any BFF build that writes or reads the lookups is active there.
 
 .PARAMETER IncludeSignalBaselinedValue
     Also run section F (option 100000005 "Closed - before monitoring" on sprk_signal.sprk_resolutiontype). Applied in an environment before any BFF build
@@ -140,6 +149,7 @@ param(
     [switch]$VerifyOnly,
     [switch]$IncludeStoredFile,
     [switch]$IncludeDecisionRecordLookup,
+    [switch]$IncludeDecisionRecordBudgetLookups,
     [switch]$IncludeSignalBaselinedValue,
     [string]$MigrationClientId,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
@@ -169,6 +179,24 @@ $DecisionBatchLookup = 'sprk_regardingimportbatch'
 $DecisionBatchCascade = @{
     Assign = 'NoCascade'; Delete = 'RemoveLink'; Archive = 'RemoveLink'; Merge = 'NoCascade'; Reparent = 'NoCascade'
     Share = 'NoCascade'; Unshare = 'NoCascade'; RollupView = 'NoCascade'
+}
+
+# Section G (task 046): the Decision Record's budget subjects, with section D's cascade. The solution source declares the same values
+# (Enforced by: DecisionRecordBudgetLookupsGuardTests).
+$DecisionBudgetLookups = @(
+    @{ Column = 'sprk_regardingbudget'; Schema = 'sprk_RegardingBudget'; Relationship = 'sprk_decisionrecord_regbudget'; Target = 'sprk_budget'; Display = 'Regarding Budget'; Description = 'The budget a Decision Record is about (its subject; ADR-024 pair). Decision Record only. REMOVELINK. Written only by the BFF (DecisionRecordWriter through the shared regarding builder).' }
+    @{ Column = 'sprk_regardingbudgetrevision'; Schema = 'sprk_RegardingBudgetRevision'; Relationship = 'sprk_decisionrecord_regbudgetrevision'; Target = 'sprk_budgetrevision'; Display = 'Regarding Budget Revision'; Description = 'The budget revision a Decision Record is about (its subject; ADR-024 pair). Decision Record only. REMOVELINK. Written only by the BFF (DecisionRecordWriter through the shared regarding builder).' }
+)
+# The record type row of sprk_budgetrevision (sprk_budget has one). Provisioning seeds the same values (Enforced by:
+# DataverseWebApiRecordTypeSeederTests). A budget revision has no number column, so its record number field stays empty.
+$BudgetRevisionRecordType = [ordered]@{
+    sprk_recordlogicalname          = 'sprk_budgetrevision'
+    sprk_recordtypename             = 'Budget Revision'
+    sprk_recorddisplayname          = 'Budget Revision'
+    sprk_recordtypecode             = 'BDRV'
+    sprk_recorddisplaynamefield     = 'sprk_name'
+    sprk_regardingfield             = 'sprk_regardingbudgetrevision'
+    sprk_regardingrecordnumberfield = $null
 }
 
 # Section F (task 041): the system resolution of a baselined Signal, appended to the local choice.
@@ -213,8 +241,8 @@ $PersonLookups = @(
 $JobPersonColumns = @('sprk_createdbyperson', 'sprk_initiatedby')
 
 # Owner decision 2026-12-08: every lookup this script creates is audited at the column level. ONE ordered list: section E switches it on,
-# the Verify step and -VerifyOnly check the same list. Section C / D entries exist only with -IncludeStoredFile / -IncludeDecisionRecordLookup
-# (the same conditions that create those lookups). The person lookups come from $PersonLookups so the two cannot drift.
+# the Verify step and -VerifyOnly check the same list. Section C / D / G entries exist only with -IncludeStoredFile /
+# -IncludeDecisionRecordLookup / -IncludeDecisionRecordBudgetLookups (the same conditions that create those lookups). The person lookups come from $PersonLookups so the two cannot drift.
 $AuditedLookups = @(
     @{ Table = $Batch; Column = 'sprk_approval'; Section = '' }
     @{ Table = $Batch; Column = 'sprk_crosswalksignoff'; Section = '' }
@@ -222,7 +250,7 @@ $AuditedLookups = @(
     @{ Table = $Job; Column = $Batch; Section = '' }
     @{ Table = $StoredFile; Column = $Batch; Section = 'C' }
     @{ Table = $Decision; Column = $DecisionBatchLookup; Section = 'D' }
-)
+) + @($DecisionBudgetLookups | ForEach-Object { @{ Table = $Decision; Column = $_.Column; Section = 'G' } })
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $DataverseUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -Entity $Batch
 $script:Created = $State.Created
@@ -499,9 +527,22 @@ function Add-SecuredPersonLookup($Spec) {
     Invoke-LookupSecurity $Batch $Spec.Column
 }
 
-# The audited lookups this run covers: section C / D entries only when their switch is on (same conditions that create them).
+# 'Insert' when no sprk_recordtype_ref row names the table of $BudgetRevisionRecordType, 'Skip' when one active row holds its values.
+function Get-RecordTypeDecision {
+    $table = $BudgetRevisionRecordType.sprk_recordlogicalname
+    $select = (@($BudgetRevisionRecordType.Keys) + 'statecode') -join ','
+    $rows = @((Invoke-Dv "sprk_recordtype_refs?`$select=$select&`$filter=sprk_recordlogicalname eq '$table'").value)
+    if ($rows.Count -eq 0) { return 'Insert' }
+    if ($rows.Count -gt 1) { throw [EscalationException]::new("$($rows.Count) sprk_recordtype_ref rows name $table; there must be one. Owner decision needed. Nothing was changed.") }
+    $diff = @($BudgetRevisionRecordType.Keys | Where-Object { [string]$rows[0].$_ -cne [string]$BudgetRevisionRecordType[$_] })
+    if ($rows[0].statecode -ne 0) { $diff += 'statecode' }
+    if ($diff.Count -gt 0) { throw [EscalationException]::new("The sprk_recordtype_ref row of $table has other values ($($diff -join ', ')). Owner decision needed. Nothing was changed.") }
+    return 'Skip'
+}
+
+# The audited lookups this run covers: section C / D / G entries only when their switch is on (same conditions that create them).
 function Get-ActiveAuditedLookups {
-    return @($AuditedLookups | Where-Object { $_.Section -eq '' -or ($_.Section -eq 'C' -and $IncludeStoredFile) -or ($_.Section -eq 'D' -and $IncludeDecisionRecordLookup) })
+    return @($AuditedLookups | Where-Object { $_.Section -eq '' -or ($_.Section -eq 'C' -and $IncludeStoredFile) -or ($_.Section -eq 'D' -and $IncludeDecisionRecordLookup) -or ($_.Section -eq 'G' -and $IncludeDecisionRecordBudgetLookups) })
 }
 
 # Column-level auditing of ONE lookup: read and, when off, switched on with a full PUT of the column (as Set-LookupSecured does).
@@ -549,6 +590,7 @@ Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
 Write-Host "Mode        : $(if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
 Write-Host "Stored file : $(if ($IncludeStoredFile) { 'INCLUDED (-IncludeStoredFile; ebilling-r1 owns sprk_storedfile)' } else { 'SKIPPED (pass -IncludeStoredFile to include section C)' })"
 Write-Host "Decision Rec: $(if ($IncludeDecisionRecordLookup) { 'INCLUDED (-IncludeDecisionRecordLookup; task 036a subject lookup)' } else { 'SKIPPED (pass -IncludeDecisionRecordLookup to include section D)' })"
+Write-Host "DR budgets  : $(if ($IncludeDecisionRecordBudgetLookups) { 'INCLUDED (-IncludeDecisionRecordBudgetLookups; task 046 subject lookups)' } else { 'SKIPPED (pass -IncludeDecisionRecordBudgetLookups to include section G)' })"
 Write-Host "Baselined   : $(if ($IncludeSignalBaselinedValue) { "INCLUDED (-IncludeSignalBaselinedValue; option $BaselinedValue on $Signal.$ResolutionColumn)" } else { 'SKIPPED (pass -IncludeSignalBaselinedValue to include section F)' })"
 Write-Host ''
 
@@ -568,7 +610,7 @@ try {
 
     # --- 0. Pre-flight: every refusal that can be known before the first write ----------------------------------------------
     Write-Section '0. Pre-flight (read-only)'
-    foreach ($ref in @($Job, $Decision) + $(if ($IncludeStoredFile) { @($StoredFile) } else { @() })) {
+    foreach ($ref in @($Job, $Decision) + $(if ($IncludeStoredFile) { @($StoredFile) } else { @() }) + $(if ($IncludeDecisionRecordBudgetLookups) { @($DecisionBudgetLookups.Target) } else { @() })) {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$ref')?`$select=LogicalName,OwnershipType" -Retries 2
         if (-not $e) { throw [EscalationException]::new("$ref does not exist in $DataverseUrl. Nothing was changed.") }
         Write-Host "  $ref exists ($($e.OwnershipType))"
@@ -624,6 +666,13 @@ try {
         elseif (Get-DvOrNull "RelationshipDefinitions(SchemaName='$sfRel')") {
             throw [EscalationException]::new("Relationship $sfRel already exists but $StoredFile.$Batch does not: the name is taken with another meaning. Nothing was changed.")
         }
+    }
+
+    # Section G: the record type row of the budget revision.
+    $recordTypeDecision = $null
+    if ($IncludeDecisionRecordBudgetLookups) {
+        $recordTypeDecision = Get-RecordTypeDecision
+        Write-Host "  record type row of $($BudgetRevisionRecordType.sprk_recordlogicalname): $(if ($recordTypeDecision -eq 'Skip') { 'present' } else { 'absent (will be created)' })"
     }
 
     # Section F: the Signal resolution option.
@@ -807,6 +856,26 @@ try {
             -Cascade $DecisionBatchCascade -MenuBehavior 'UseCollectionName'
     }
 
+    # --- G. sprk_decisionrecord (task 046) ---------------------------------------------------------------------------------------
+    Write-Section "G. $Decision : subject lookups $($DecisionBudgetLookups.Column -join ', ') and a record type row"
+    if (-not $IncludeDecisionRecordBudgetLookups) {
+        Write-Host '  SKIPPED  section G is off; pass -IncludeDecisionRecordBudgetLookups to run it.' -ForegroundColor Yellow
+    }
+    else {
+        Set-EbEntity $Decision
+        foreach ($l in $DecisionBudgetLookups) {
+            Add-Lookup -Column $l.Column -SchemaName $l.Schema -RelSchema $l.Relationship -Target $l.Target -Display $l.Display -Description $l.Description `
+                -Cascade $DecisionBatchCascade -MenuBehavior 'UseCollectionName'
+        }
+        $tally = "sprk_recordtype_ref[$($BudgetRevisionRecordType.sprk_recordlogicalname)]"
+        if ($recordTypeDecision -eq 'Skip') { $script:Skipped.Add($tally); Write-Host "  skipped  $tally (exists, active)" -ForegroundColor Yellow }
+        elseif ($DryRun) { $script:Created.Add($tally); Write-Host "  WOULD CREATE $tally ('$($BudgetRevisionRecordType.sprk_recorddisplayname)')" -ForegroundColor Cyan }
+        else {
+            Invoke-Dv -Path 'sprk_recordtype_refs' -Method POST -Body $BudgetRevisionRecordType | Out-Null
+            $script:Created.Add($tally); Write-Host "  CREATED  $tally ('$($BudgetRevisionRecordType.sprk_recorddisplayname)')" -ForegroundColor Green
+        }
+    }
+
     # --- E. column-level auditing of the lookups (owner decision 2026-12-08), after every lookup and its field security exists -----
     Write-Section 'E. Column auditing of the lookups'
     foreach ($l in Get-ActiveAuditedLookups) { Set-LookupAudit $l.Table $l.Column }
@@ -848,7 +917,7 @@ try {
                 if (-not $lk -or $lk.Targets -notcontains $x.Target) { $bad.Add("$($x.Table).$($x.Column) does not target $($x.Target)") }
                 $rel = @((Get-DvOrNull "EntityDefinitions(LogicalName='$($x.Table)')/ManyToOneRelationships?`$select=SchemaName,CascadeConfiguration&`$filter=ReferencingAttribute eq '$($x.Column)'").value) | Select-Object -First 1
                 if (-not $rel -or [string]$rel.CascadeConfiguration.Delete -ne 'RemoveLink') { $bad.Add("$($x.Table).$($x.Column) delete behaviour is '$($rel.CascadeConfiguration.Delete)', expected RemoveLink") }
-                if ($x.Table -eq $Decision -and $x.Column -eq $DecisionBatchLookup) {
+                if ($x.Table -eq $Decision -and $x.Column -in @($DecisionBatchLookup) + $DecisionBudgetLookups.Column) {
                     foreach ($k in $DecisionBatchCascade.Keys) {
                         if ([string]$rel.CascadeConfiguration.$k -ne $DecisionBatchCascade[$k]) { $bad.Add("$($x.Table).$($x.Column) cascade $k is '$($rel.CascadeConfiguration.$k)', expected $($DecisionBatchCascade[$k])") }
                     }
@@ -877,6 +946,7 @@ try {
             $sa = Get-Attr $StoredFile $Batch 'LogicalName,IsSecured'
             if (-not $sa -or -not $sa.IsSecured) { $bad.Add("$StoredFile.$Batch is not IsSecured") }
         }
+        if ($IncludeDecisionRecordBudgetLookups -and (Get-RecordTypeDecision) -ne 'Skip') { $bad.Add("the sprk_recordtype_ref row of $($BudgetRevisionRecordType.sprk_recordlogicalname) is missing") }
         if ($IncludeSignalBaselinedValue) {
             # Every option read before the write is still there, and the new one is.
             $now = @(Get-LocalOptions $Signal $ResolutionColumn | ForEach-Object { "$($_.Value)=$($_.Label)" })

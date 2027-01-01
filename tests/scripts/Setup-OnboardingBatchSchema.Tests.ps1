@@ -10,6 +10,7 @@
 #     a processingjob person column that is missing) exits 2 before any write;
 #   - -VerifyOnly (D-242, the customer stamp after the SpaarkeMaster export): read calls only; passes on a complete world, fails loudly
 #     (exit 1, every missing item listed) on any missing column, option, secured lookup or permission row, and works on a non-DEV URL;
+#   - section G (task 046), the Decision Record's budget subjects and the record type row of sprk_budgetrevision, only behind its switch;
 #   - section F (task 041), the Baselined option of sprk_signal.sprk_resolutiontype, only behind its switch.
 #
 # Pester 3.4 under pwsh 7 (not Windows PowerShell 5.1, not Pester 6):  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Setup-OnboardingBatchSchema.Tests.ps1
@@ -22,13 +23,15 @@ $script:CustomerUrl = 'https://customer1.crm.dynamics.com'
 # Column auditing (owner decision 2026-12-08) is part of the world "as planned": the fake starts the ten audited lookups ON (-Audited)
 # unless the caller passes -AuditOff (DEV today), so every older test keeps asserting what it always did. -AuditOffKey 'table.column'
 # starts ONE audited lookup off.
-function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '', [switch]$IncludeSignalBaselinedValue, [string]$SignalWorld = 'Five') {
+function Invoke-AgainstFake([string]$Scenario, [switch]$IncludeDecisionRecordLookup, [switch]$IncludeStoredFile, [switch]$AuditOff, [string]$AuditOffKey = '', [int]$Runs = 1, [switch]$DryRun, [switch]$VerifyOnly, [switch]$MigrationClientId, [string]$Url = '', [switch]$IncludeSignalBaselinedValue, [string]$SignalWorld = 'Five', [switch]$IncludeDecisionRecordBudgetLookups, [string]$BudgetWorld = 'Absent') {
     $fixture = Join-Path $PSScriptRoot 'fixtures/Invoke-OnboardingBatchSchemaAgainstFake.ps1'
     $extra = @(
         if ($IncludeDecisionRecordLookup) { '-IncludeDecisionRecordLookup' }
         if ($IncludeStoredFile) { '-IncludeStoredFile' }
         if ($IncludeSignalBaselinedValue) { '-IncludeSignalBaselinedValue' }
         '-SignalWorld'; $SignalWorld
+        if ($IncludeDecisionRecordBudgetLookups) { '-IncludeDecisionRecordBudgetLookups' }
+        '-BudgetWorld'; $BudgetWorld
         if (-not $AuditOff) { '-Audited' }
         if ($AuditOffKey) { '-AuditOffKey'; $AuditOffKey }
         if ($DryRun) { '-DryRun' }
@@ -142,6 +145,116 @@ Describe 'section D: the Decision Record subject lookup (-IncludeDecisionRecordL
         $text = Get-Content -LiteralPath $script:ScriptPath -Raw
         $text | Should Match "Delete = 'RemoveLink'; Archive = 'RemoveLink'"
         $text | Should Match "-RelSchema 'sprk_decisionrecord_regimportbatch' -Target \`$Batch"
+    }
+}
+
+# Task 046: section G, the budget and budget revision lookups of sprk_decisionrecord and the record type row of sprk_budgetrevision.
+Describe 'section G: the budget subjects of a Decision Record (-IncludeDecisionRecordBudgetLookups)' {
+    $table = 'sprk_decisionrecord'
+    function Get-Reads($r, [string]$of) { return [regex]::Match($r.Text, "RUNNER-${of}READS: (\d+)").Groups[1].Value }
+    function Get-Planned([string]$text) { return @([regex]::Matches($text, 'WOULD (CREATE|SET|INSERT|SECURE) ([^\r\n]+)') | ForEach-Object { $_.Value.Trim() }) }
+    function Get-Sent([string]$text, [string]$what) { return @([regex]::Matches($text, "RUNNER-${what}: (\{.*\})") | ForEach-Object { $_.Groups[1].Value | ConvertFrom-Json }) }
+
+    It 'is SKIPPED without the switch and reads nothing about its items' {
+        $r = Invoke-AgainstFake 'Ok'
+        $r.Exit | Should Be '0'
+        $r.Text | Should Match 'SKIPPED\s+section G is off'
+        Get-Reads $r 'BUDGET' | Should Be '0'
+    }
+
+    It 'a dry run lists exactly the two lookups with their auditing, and the record type row; it writes nothing and touches no Signal table' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -DryRun
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $cascade = ', custom cascade: delete RemoveLink, assign/share/unshare/reparent NoCascade/NoCascade/NoCascade/NoCascade'
+        (Get-Planned $r.Text) -join '|' | Should BeExactly (@(
+                "WOULD CREATE sprk_regardingbudget (Lookup -> sprk_budget$cascade)"
+                "WOULD CREATE sprk_regardingbudgetrevision (Lookup -> sprk_budgetrevision$cascade)"
+                "WOULD CREATE sprk_recordtype_ref[sprk_budgetrevision] ('Budget Revision')"
+                "WOULD SET auditing on $table.sprk_regardingbudget (after the create)"
+                "WOULD SET auditing on $table.sprk_regardingbudgetrevision (after the create)") -join '|')
+        Get-Reads $r 'SIGNAL' | Should Be '0'
+        $r.Text | Should Match 'Summary: created 3, changed 2'
+    }
+
+    Context 'a live run on the world without them, twice' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -Runs 2
+
+        It 'the first run creates and audits them, and the verify step passes' {
+            Get-RunExit $r 1 | Should Be '0'
+            Get-RunWrites $r 1 | Should Be '6'   # two lookups, the row, two audit updates, the publish
+            $r.RunText[1] | Should Match 'Summary: created 3, changed 2'
+            $r.RunText[1] | Should Match 'all columns, options, lookups and field security read back as planned'
+            foreach ($c in 'sprk_regardingbudget', 'sprk_regardingbudgetrevision') { $r.Text | Should Match "RUNNER-AUDIT: $table\.$c on" }
+            Get-RunPublished $r 1 | Should Not Match 'sprk_signal'
+            Get-Reads $r 'SIGNAL' | Should Be '0'
+        }
+
+        It 'sends the names, targets and cascade of the list' {
+            $sent = Get-Sent $r.RunText[1] 'RELATIONSHIP'
+            $sent.Count | Should Be 2
+            ($sent | ForEach-Object { "$($_.SchemaName) $($_.ReferencingEntity).$($_.Lookup.SchemaName) -> $($_.ReferencedEntity)" }) -join '|' | Should BeExactly (
+                "sprk_decisionrecord_regbudget $table.sprk_RegardingBudget -> sprk_budget|sprk_decisionrecord_regbudgetrevision $table.sprk_RegardingBudgetRevision -> sprk_budgetrevision")
+            foreach ($s in $sent) {
+                (@($s.CascadeConfiguration.PSObject.Properties | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ',') |
+                    Should BeExactly 'Archive=RemoveLink,Assign=NoCascade,Delete=RemoveLink,Merge=NoCascade,Reparent=NoCascade,RollupView=NoCascade,Share=NoCascade,Unshare=NoCascade'
+            }
+        }
+
+        It 'sends one record type row, without a record number field' {
+            $sent = Get-Sent $r.RunText[1] 'RECORDTYPE'
+            $sent.Count | Should Be 1
+            $sent[0].sprk_recordlogicalname | Should BeExactly 'sprk_budgetrevision'
+            $sent[0].sprk_recordtypecode | Should BeExactly 'BDRV'
+            $sent[0].sprk_regardingfield | Should BeExactly 'sprk_regardingbudgetrevision'
+            $sent[0].sprk_regardingrecordnumberfield | Should Be $null
+        }
+
+        It 'the second run changes nothing' {
+            Get-RunExit $r 2 | Should Be '0'
+            Get-RunWrites $r 2 | Should Be '0'
+            $r.RunText[2] | Should Match 'Nothing to create or change'
+        }
+    }
+
+    It 'stops before any write on <World>' -TestCases @(
+        @{ World = 'TwoRows'; Why = '2 sprk_recordtype_ref rows name sprk_budgetrevision' }
+        @{ World = 'OtherRow'; Why = 'has other values \(sprk_regardingrecordnumberfield\)' }
+        @{ World = 'InactiveRow'; Why = 'has other values \(statecode\)' }
+        @{ World = 'OtherTarget'; Why = "sprk_regardingbudget already exists as a lookup to 'sprk_matter'" }
+    ) {
+        param($World, $Why)
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -BudgetWorld $World
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match $Why
+    }
+
+    It '-VerifyOnly passes on the complete world, read calls only (must-not-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -BudgetWorld 'Present' -VerifyOnly -Url $script:CustomerUrl
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'VERIFY-ONLY OK: every item exists as planned'
+    }
+
+    It '-VerifyOnly names every missing item (must-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Writes | Should Be '0'
+        foreach ($m in "$table\.sprk_regardingbudget", "$table\.sprk_regardingbudgetrevision", 'sprk_recordtype_ref\[sprk_budgetrevision\]') { $r.Text | Should Match "- $m\s" }
+    }
+
+    It '-VerifyOnly fails on another cascade (must-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -BudgetWorld 'BadArchive' -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Text | Should Match "$table\.sprk_regardingbudgetrevision cascade Archive is 'NoCascade', expected RemoveLink"
+    }
+
+    It '-VerifyOnly fails when one of them is not audited (must-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeDecisionRecordBudgetLookups -BudgetWorld 'Present' -AuditOffKey "$table.sprk_regardingbudget" -VerifyOnly
+        $r.Exit | Should Be '1'
+        $r.Text | Should Match 'VERIFY-ONLY FAILED: 1 item\(s\)'
+        $r.Text | Should Match "- $table\.sprk_regardingbudget auditing"
     }
 }
 

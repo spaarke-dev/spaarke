@@ -65,6 +65,16 @@
     Task 036a: pass -IncludeDecisionRecordLookup to the script (section D), and the world holds the Decision Record subject lookup.
     Without it the world has no such lookup: any read of it would answer 404, and the script must not read it.
 
+.PARAMETER IncludeDecisionRecordBudgetLookups
+    Task 046: pass -IncludeDecisionRecordBudgetLookups to the script (section G). "RUNNER-BUDGETREADS: count" counts the reads of the two
+    lookups and of the record type catalog. Each relationship create prints "RUNNER-RELATIONSHIP: json", each record type row create
+    "RUNNER-RECORDTYPE: json".
+
+.PARAMETER BudgetWorld
+    Absent (neither lookup, no record type row of sprk_budgetrevision), Present (both lookups and the row), BadArchive (Present, but the
+    revision lookup has Archive NoCascade), OtherTarget (Present, but the budget lookup targets sprk_matter), TwoRows, OtherRow (the row has
+    a record number field) and InactiveRow.
+
 .PARAMETER IncludeSignalBaselinedValue
     Task 041: pass -IncludeSignalBaselinedValue to the script (section F). The world always holds sprk_signal.sprk_resolutiontype with the
     five values in use, so a read or write of it without the switch would be answered, and is counted: "RUNNER-SIGNALREADS: count".
@@ -112,6 +122,8 @@ param(
         'WriterHumanLater', 'WriterMembersCut', 'WriterMembersNoList', 'WriterTeamsCut', 'MigrationOnWriter', 'MigrationOnReader', 'MigrationByWriterTeam', 'MigrationByTeam', 'MigrationByOtherUnit', 'MigrationByPlainTeam', 'MigrationByTwoTeams',
         'MigrationReaderWrites', 'MigrationReaderEmpty', 'MigrationTeamsUnread', 'MigrationReaderRow', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
+    [switch]$IncludeDecisionRecordBudgetLookups,
+    [ValidateSet('Absent', 'Present', 'BadArchive', 'OtherTarget', 'TwoRows', 'OtherRow', 'InactiveRow')][string]$BudgetWorld = 'Absent',
     [switch]$IncludeSignalBaselinedValue,
     [ValidateSet('Five', 'Present', 'Taken', 'Elsewhere', 'Global', 'Missing', 'LosesOption', 'PublishStops')][string]$SignalWorld = 'Five',
     [switch]$IncludeStoredFile,
@@ -198,6 +210,19 @@ if ($IncludeDecisionRecordLookup) {
     $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'] = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Archive = 'RemoveLink' }
     if ($Scenario -eq 'BadDecisionArchive') { $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'].Archive = 'NoCascade' }
 }
+$global:FakeRecordTypes = [System.Collections.Generic.List[object]]::new()
+if ($BudgetWorld -ne 'Absent') {
+    foreach ($n in 'budget', 'budgetrevision') { $global:FakeAttrs["sprk_decisionrecord.sprk_regarding$n"] = @{ Type = 'Lookup'; Target = "sprk_$n"; Delete = 'RemoveLink'; Archive = 'RemoveLink' } }
+    if ($BudgetWorld -eq 'BadArchive') { $global:FakeAttrs['sprk_decisionrecord.sprk_regardingbudgetrevision'].Archive = 'NoCascade' }
+    if ($BudgetWorld -eq 'OtherTarget') { $global:FakeAttrs['sprk_decisionrecord.sprk_regardingbudget'].Target = 'sprk_matter' }
+    foreach ($i in 1..$(if ($BudgetWorld -eq 'TwoRows') { 2 } else { 1 })) {
+        $global:FakeRecordTypes.Add([pscustomobject]@{
+                sprk_recordlogicalname = 'sprk_budgetrevision'; sprk_recordtypename = 'Budget Revision'; sprk_recorddisplayname = 'Budget Revision'; sprk_recordtypecode = 'BDRV'
+                sprk_recorddisplaynamefield = 'sprk_name'; sprk_regardingfield = 'sprk_regardingbudgetrevision'
+                sprk_regardingrecordnumberfield = $(if ($BudgetWorld -eq 'OtherRow') { 'sprk_name' } else { $null }); statecode = $(if ($BudgetWorld -eq 'InactiveRow') { 1 } else { 0 })
+            })
+    }
+}
 if ($IncludeStoredFile) {
     $global:FakeAttrs['sprk_storedfile.sprk_importbatch'] = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Secured = $true }
     Add-FakePerm 'prof-writer' 'sprk_storedfile' $b 4 4 4
@@ -251,9 +276,9 @@ if ($Scenario -eq 'MissingColumn') { $global:FakeAttrs.Remove("$b.sprk_willraise
 # The batch table's Web API entity set: what the C# pins, or (DerivedEntitySet) what Dataverse derives when the create sets none.
 $global:FakeBatchEntitySet = if ($Scenario -eq 'DerivedEntitySet') { 'sprk_importbatchs' } else { 'sprk_importbatches' }
 
-# Column auditing: the ten lookups the script audits start ON with -Audited, else OFF (DEV today). Every other column, and any lookup the
+# Column auditing: the lookups the script audits start ON with -Audited, else OFF (DEV today). Every other column, and any lookup the
 # fake creates, starts off. $FakeAuditPuts records each PUT that turned auditing on (cleared per run).
-$global:FakeAuditKeys = @("$b.sprk_approval", "$b.sprk_crosswalksignoff") + @($personCols | ForEach-Object { "$b.$_" }) + @("$j.sprk_importbatch", 'sprk_storedfile.sprk_importbatch', 'sprk_decisionrecord.sprk_regardingimportbatch')
+$global:FakeAuditKeys = @("$b.sprk_approval", "$b.sprk_crosswalksignoff") + @($personCols | ForEach-Object { "$b.$_" }) + @("$j.sprk_importbatch", 'sprk_storedfile.sprk_importbatch', 'sprk_decisionrecord.sprk_regardingimportbatch', 'sprk_decisionrecord.sprk_regardingbudget', 'sprk_decisionrecord.sprk_regardingbudgetrevision')
 foreach ($k in $global:FakeAuditKeys) { if ($global:FakeAttrs.ContainsKey($k)) { $global:FakeAttrs[$k].Audit = [bool]$Audited } }
 if ($AuditOffKey) {
     if (-not $global:FakeAttrs.ContainsKey($AuditOffKey)) { throw "FAKE: -AuditOffKey '$AuditOffKey' is not a column of the world" }
@@ -296,7 +321,13 @@ function global:Invoke-RestMethod {
         }
         # An accepted relationship create: the lookup column now exists on the referencing table.
         elseif ($Method -eq 'POST' -and $p -eq 'RelationshipDefinitions') {
-            $global:FakeAttrs["$($json.ReferencingEntity).$(([string]$json.Lookup.SchemaName).ToLowerInvariant())"] = @{ Type = 'Lookup'; Target = $json.ReferencedEntity; Delete = $json.CascadeConfiguration.Delete }
+            $global:FakeAttrs["$($json.ReferencingEntity).$(([string]$json.Lookup.SchemaName).ToLowerInvariant())"] = @{ Type = 'Lookup'; Target = $json.ReferencedEntity; Delete = $json.CascadeConfiguration.Delete; Archive = $json.CascadeConfiguration.Archive }
+            Write-Host "RUNNER-RELATIONSHIP: $($json | ConvertTo-Json -Depth 20 -Compress)"
+        }
+        elseif ($Method -eq 'POST' -and $p -eq 'sprk_recordtype_refs') {
+            Write-Host "RUNNER-RECORDTYPE: $($json | ConvertTo-Json -Compress)"
+            $json | Add-Member -NotePropertyName statecode -NotePropertyValue 0
+            $global:FakeRecordTypes.Add($json)
         }
         elseif ($Method -eq 'POST' -and $p -eq 'PublishXml') {
             if ($global:FakeSignalWorld -eq 'PublishStops' -and $global:FakeRun -eq 1) { throw 'FAKE: 403 the publish is refused' }
@@ -369,7 +400,7 @@ function global:Invoke-RestMethod {
     }
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)(\?.*)?$") {
         $t = $Matches[1]
-        if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord', 'systemuser' -or ($global:FakeIncludeStoredFile -and $t -eq 'sprk_storedfile')) {
+        if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord', 'sprk_budget', 'sprk_budgetrevision', 'systemuser' -or ($global:FakeIncludeStoredFile -and $t -eq 'sprk_storedfile')) {
             return [pscustomobject]@{ LogicalName = $t; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; IsAuditEnabled = [pscustomobject]@{ Value = $true }; MetadataId = "meta-$t"; EntitySetName = $(if ($t -eq 'sprk_importbatch') { $global:FakeBatchEntitySet } else { "${t}s" }) }
         }
         New-FakeNotFound
@@ -382,6 +413,10 @@ function global:Invoke-RestMethod {
         if ($Scenario -eq 'RulesPurposeRelabelled') { $purposes[100000006] = 'Something else' }
         if ($Scenario -eq 'UnknownPurpose') { $purposes[100000007] = 'Mystery' }
         return [pscustomobject]@{ Options = @($purposes.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ Value = $_; Label = (New-FakeLabel $purposes[$_]) } }) }
+    }
+    if ($p -match "^sprk_recordtype_refs\?.*sprk_recordlogicalname eq '(\w+)'$") {
+        $name = $Matches[1]
+        return [pscustomobject]@{ value = @($global:FakeRecordTypes | Where-Object { $_.sprk_recordlogicalname -eq $name }) }
     }
     # Field security: the profile pair, its members and the permission rows.
     if ($p -match "^fieldsecurityprofiles\?.*name eq '([^']+)'") {
@@ -422,6 +457,7 @@ function global:Invoke-RestMethod {
 $extra = @{}
 if ($DryRun) { $extra.DryRun = $true }
 if ($VerifyOnly) { $extra.VerifyOnly = $true }
+if ($IncludeDecisionRecordBudgetLookups) { $extra.IncludeDecisionRecordBudgetLookups = $true }
 if ($IncludeSignalBaselinedValue) { $extra.IncludeSignalBaselinedValue = $true }
 if ($MigrationClientId) { $extra.MigrationClientId = $MigrationAppId }
 for ($run = 1; $run -le $Runs; $run++) {
@@ -438,6 +474,7 @@ for ($run = 1; $run -le $Runs; $run++) {
 }
 "RUNNER-EXIT: $LASTEXITCODE"
 "RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
+"RUNNER-BUDGETREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingbudget|sprk_recordtype_ref' }).Count)"
 "RUNNER-SIGNALREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_signal' }).Count)"
 if ($global:FakeAttrs.ContainsKey('sprk_signal.sprk_resolutiontype')) { @($global:FakeAttrs['sprk_signal.sprk_resolutiontype'].OptionList) | Sort-Object Value | ForEach-Object { "RUNNER-RESOLUTION: $($_.Value)=$($_.Label)" } }
 "RUNNER-NONGET: $($global:FakeWrites.Count)"

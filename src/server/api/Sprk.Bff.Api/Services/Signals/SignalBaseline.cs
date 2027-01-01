@@ -37,6 +37,9 @@ public sealed class SignalBaseline
     /// <summary>The batch does not exist.</summary>
     public const string BatchNotFound = "batch_not_found";
 
+    /// <summary>The read did not return the record.</summary>
+    public const string RecordNotReturned = "record_not_returned";
+
     /// <summary>The batch is not in Baselining.</summary>
     public const string BatchNotBaselining = "batch_not_baselining";
 
@@ -138,8 +141,8 @@ public sealed class SignalBaseline
 
     /// <summary>
     /// Baselines what would raise once the Don't Monitor flag of one record is cleared: the policies are evaluated as if that one record were
-    /// not flagged, for the subjects that depend on it only. A record that is not flagged is left alone. The flag stays as it is: the caller
-    /// clears it afterwards.
+    /// not flagged, for the subjects that depend on it only. A record that is not flagged is left alone, and one that the read does not
+    /// return is Failed (<see cref="RecordNotReturned"/>). The flag stays as it is: the caller clears it afterwards.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="table"/> has no Don't Monitor flag, or <paramref name="id"/> is empty.</exception>
     /// <exception cref="SignalEvaluationRefusedException">The run's reads are not proven; nothing was written.</exception>
@@ -152,9 +155,15 @@ public sealed class SignalBaseline
         {
             var record = (Table: table, Id: id);
             var run = await _evaluator.BeginRunAsync(token, despiteFlag: record).ConfigureAwait(false);
+            var judged = await _evaluator.JudgeAsync(run, table, [id], dueColumn: null, token).ConfigureAwait(false);
+            if (judged.Count == 0)
+            {
+                _logger.LogWarning("Baseline pass of {Table} {RecordId}: the read did not return the record; nothing was evaluated.", table, id);
+                return new SignalBaselineResult(SignalBaselineOutcome.Failed, RecordNotReturned);
+            }
+
             // Its conditions count already, so its new ones are real work and not a starting point.
-            var leftOut = await _evaluator.LeftOutAsync(run, table, [id], dueColumn: null, token).ConfigureAwait(false);
-            if (!leftOut.Any(row => row.Verdict == SignalGuardVerdict.Flagged))
+            if (!judged.Any(row => row.Verdict == SignalGuardVerdict.Flagged))
             {
                 return new SignalBaselineResult(SignalBaselineOutcome.Completed);
             }
@@ -342,7 +351,8 @@ public sealed class SignalBaseline
         protected abstract bool OpenFutureDoItemsAreLive(string table);
     }
 
-    /// <summary>One flagged record: it is not live, wherever it counts.</summary>
+    /// <summary>One flagged record: it is not live, wherever it counts. It reads no column of a live rule, so it needs no proof that one can be
+    /// read.</summary>
     private sealed class RecordScope(SignalEvaluator evaluator, ScheduledJobLeaseHold hold, (string Table, Guid Id) record, DateTime today) : Scope(hold, today)
     {
         public override async Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct) =>

@@ -1166,6 +1166,18 @@ public partial class SignalReevaluationJobTests
     }
 
     [Fact]
+    public async Task BaselineRecord_ThatTheReadDoesNotReturn_IsFailed_AndWritesNothing()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", Guid.NewGuid())).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Failed, "record_not_returned"));
+
+        ShouldHaveWrittenNothing(h);
+        h.Sysadmin.Fetches.Should().BeEmpty("no policy is evaluated");
+    }
+
+    [Fact]
     public async Task BaselineRecord_OfATableWithoutTheFlag_IsAnError() =>
         await FluentActions.Awaiting(() => BaselineOf(new Harness()).BaselineRecordAsync("account", Guid.NewGuid())).Should().ThrowAsync<ArgumentException>();
 }
