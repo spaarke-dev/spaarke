@@ -4368,3 +4368,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5173: AGREE carried over to 0cfb9f6f2037f7fdf728244b823c888c18a30ddd (script and docs only). Order per environment: columns, record type row, role line, build.
 - 2027-01-01: consolidation-r1 063h: AGREE now at 30b2a0ee026d23e4bfd9928d25388af69ef5c4b4 (one more commit, asked for by intake), with its complete ArchTests run.
 - 2027-01-01: PR 5175 landed: ad79acde559a685712015060348b746e6807d84f (same content as the agreed head).
+- 2027-01-01: PR 5176 (IP documents): AGREE at 9b31e9b1429a105bde4637fcfa060096c758d0ce.
