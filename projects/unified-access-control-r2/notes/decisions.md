@@ -4380,3 +4380,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5178 (rules 405o S2c-1) landed as c897ba375d377218543411ef00d1bb0b0eb36aa2.
 - 2027-01-01: PR 5179 (rules 414c follow-up): AGREE at 70cb64a2d72bad1397aeea11c7db226414a76dfe, with green checks.
 - 2027-01-01, owner, verbatim, in the release coordinator's session (read there): "3. Yes to both uac-r2 questions" = (1) every task the AI finds in a received email waits for a person's yes, also without a due date; (2) PR 5156 may be merged. Built by uac-r2; messaging merges 5156.
+- 2027-01-01: PR 5156 (messaging-r4) landed as 765b4db0911bdb091fe9f9584c39607770ca8001.
+- 2027-01-01: PR 5174 (rules row 178): AGREE carried to 44326540030434308abfdc32d8ded63e248a7ded.
