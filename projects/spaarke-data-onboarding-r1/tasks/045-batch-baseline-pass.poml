@@ -61,6 +61,7 @@
     <constraint source="uac-r2 2026-12-31">Scope: the batch during the pass. Either nothing can move the batch or change its rows while the pass holds the lease, or its status and hash are read again before each policy. Tell uac-r2 which, before the code.</constraint>
     <constraint source="uac-r2 2026-12-31">Scope: who sees the counts and the past-due ids, and whether as ids or numbers, is asked of uac-r2 with the route. The pass runs in the job pipeline, never inside a request, and does not start around the start of the nightly run. Any other holder of a job lease through `ScheduledJobLeaseHold` goes to uac-r2 first.</constraint>
     <constraint source="review gate">Scope: merge. uac-r2 and ontology-r1 each agree at the full SHA.</constraint>
+    <constraint source="uac-r2 2027-01-01 (review of task 044)">Scope: before the first load can write, here or in validation if that comes first. A stamp rule whose tested column is a lookup by the column metadata blocks the report, with a code, until codes on reference lookups are built. For every other code type (bool, decimal, whole number, id): one test per type shows that validation and the writer get the same code, or the type blocks the report too.</constraint>
   </constraints>
 
   <knowledge>
