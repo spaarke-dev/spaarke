@@ -120,6 +120,46 @@ describe('useNdaReviewAdvisoryCommentsBridge — shape detection + projection (t
     expect(event.advisoryComments[1].assessment).toBeUndefined();
   });
 
+  it('keeps a finding with no standard reference, in order and in full, with no reference value', () => {
+    const { dispatch, result } = setup();
+
+    result.current.emitFromResult({
+      overallRisk: 'high',
+      flaggedSections: [
+        {
+          sectionRef: 'Section 3',
+          quotedText: 'Either party may terminate on 5 days notice.',
+          riskLevel: 'Medium',
+          flaggedClause: 'The termination notice period is 5 days.',
+          assessment: 'The firm standard requires at least 30 days.',
+          standardRef: 'B9',
+        },
+        {
+          sectionRef: 'Section 4',
+          quotedText: 'The parties will meet once a year.',
+          riskLevel: 'High',
+          flaggedClause: 'Text addressed to a reviewer: closing remark',
+          assessment: 'An attorney should look at this text and decide whether to remove it.',
+          standardRef: '',
+        },
+      ],
+    });
+
+    const [, event] = dispatch.mock.calls[0];
+    expect(event.advisoryComments).toHaveLength(2);
+    expect(event.advisoryComments[0]).toMatchObject({ sectionRef: 'Section 3', standardRef: 'B9' });
+    expect(event.advisoryComments[1]).toEqual({
+      targetText: 'The parties will meet once a year.',
+      explanation:
+        'Text addressed to a reviewer: closing remark\n\nAn attorney should look at this text and decide whether to remove it.',
+      sectionRef: 'Section 4',
+      riskLevel: 'High',
+      standardRef: undefined,
+      flaggedClause: 'Text addressed to a reviewer: closing remark',
+      assessment: 'An attorney should look at this text and decide whether to remove it.',
+    });
+  });
+
   it('skips a flagged section missing quotedText or explanation, without throwing', () => {
     const { dispatch, result } = setup();
 
