@@ -54,6 +54,7 @@ let capturedInsert: ((content: string, messageId?: string) => void) | null = nul
 let capturedAnchoredDocText: (() => { text: string; paraIds: readonly string[] } | null) | null = null;
 jest.mock('../context/composeActionBridge', () => ({
   useComposeActiveDocumentRegistration: () => registerActiveDocumentSpy,
+  useWithdrawComposeActiveDocument: () => () => undefined,
   useRegisterComposeRedlineAcceptHandler: (h: (ledgerRef: string) => void) => {
     capturedAccept = h;
   },

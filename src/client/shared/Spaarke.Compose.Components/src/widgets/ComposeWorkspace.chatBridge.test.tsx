@@ -1,12 +1,10 @@
 /**
  * ComposeWorkspace.chatBridge.test.tsx — spaarkeai-compose-r2 R3 + R4.
  *
- * R3 ("Visible to assistant" toggle → active-document conduit): the toggle lives on the WORKSPACE
- * tab strip, but the loaded document bytes live in ComposeWorkspace. Toggling ON drives the editor's
- * visibility handler → the SAME active-document registrar the Browse/stored/upload paths use, with
- * `visible: true` (register the doc into chat context). Toggling OFF passes `visible: false`
- * (withdraw). Proven by capturing the handler ComposeWorkspace registers on the bridge and asserting
- * the active-document registrar receives the doc bytes + session + the right `visible` flag.
+ * R3 (active-document conduit): the workspace pane knows which tab is in view, but the loaded document bytes
+ * live in ComposeWorkspace. The pane drives the editor's visibility handler, which registers the document with
+ * the SAME active-document registrar the Browse/stored/upload paths use. Proven by capturing the handler
+ * ComposeWorkspace registers on the bridge and asserting the registrar receives the doc bytes + session.
  *
  * R4 ("Insert into document"): an Assistant suggestion routed through the bridge materializes as a
  * pending redline via the EXISTING `materializeComposeDraft` — a live selection → strike+replace
@@ -59,12 +57,13 @@ function fire(channel: string, event: { type: string; [k: string]: unknown }): v
 
 // ── Bridge — capture the visibility + insert handlers ComposeWorkspace registers ─────────────
 const registerActiveDocumentSpy = jest.fn();
-let capturedVisibility: ((visible: boolean) => void) | null = null;
+let capturedVisibility: (() => void) | null = null;
 let capturedInsert: ((content: string, messageId?: string) => void) | null = null;
 jest.mock('../context/composeActionBridge', () => ({
   useComposeActiveDocumentRegistration: () => registerActiveDocumentSpy,
+  useWithdrawComposeActiveDocument: () => () => undefined,
   useRegisterComposeRedlineAcceptHandler: () => undefined,
-  useRegisterComposeVisibilityHandler: (h: (visible: boolean) => void) => {
+  useRegisterComposeVisibilityHandler: (h: () => void) => {
     capturedVisibility = h;
   },
   useRegisterComposeInsertSuggestionHandler: (h: (content: string, messageId?: string) => void) => {
@@ -161,39 +160,25 @@ beforeEach(() => {
   for (const k of Object.keys(handlersByChannel)) delete handlersByChannel[k];
 });
 
-describe('R3 — "Visible to assistant" toggle drives the active-document conduit', () => {
-  it('ON registers the loaded document into chat context with visible:true', async () => {
+describe('R3 — the visibility conduit drives the active-document registrar', () => {
+  it('registers the loaded document into chat context', async () => {
     stubStoredDocumentLoad();
     renderStoredDoc();
 
     await waitFor(() => expect(screen.getByTestId('compose-editor-stub')).toBeInTheDocument());
-    // The DEF-10 auto-register fires once on load; clear it so we assert only the toggle-driven call.
+    // The DEF-10 auto-register fires once on load; clear it so we assert only the conduit-driven call.
     await waitFor(() => expect(registerActiveDocumentSpy).toHaveBeenCalled());
     registerActiveDocumentSpy.mockClear();
 
     expect(capturedVisibility).toBeInstanceOf(Function);
-    capturedVisibility!(true);
+    capturedVisibility!();
 
     expect(registerActiveDocumentSpy).toHaveBeenCalledTimes(1);
     const arg = registerActiveDocumentSpy.mock.calls[0][0];
-    expect(arg.visible).toBe(true);
     expect(arg.documentSessionId).toBe('sess-doc-1');
     expect(arg.sourceDocumentId).toBe('spe-item-1');
     expect(arg.fileName).toBe('CIPO.docx');
     expect(arg.docxBytes).toBeInstanceOf(ArrayBuffer);
-  });
-
-  it('OFF withdraws the document with visible:false', async () => {
-    stubStoredDocumentLoad();
-    renderStoredDoc();
-
-    await waitFor(() => expect(registerActiveDocumentSpy).toHaveBeenCalled());
-    registerActiveDocumentSpy.mockClear();
-
-    capturedVisibility!(false);
-
-    expect(registerActiveDocumentSpy).toHaveBeenCalledTimes(1);
-    expect(registerActiveDocumentSpy.mock.calls[0][0].visible).toBe(false);
   });
 });
 
