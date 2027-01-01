@@ -785,7 +785,8 @@ export function ConversationPane(): React.JSX.Element {
   const [focusInputSignal, setFocusInputSignal] = React.useState<number>(0);
 
   // ── Behaviour hooks (see module map in the header) ────────────────────────
-  const injection = useInjectionQueue();
+  const injection = useInjectionQueue(chatSessionId);
+  const { openChat: openMessageChat } = injection;
 
   // task 022 (NDA review card): the classified upload waiting on the "Review an NDA" card,
   // if any. Set by handleNdaClassified (below) purely from the ONE existing classifier's
@@ -1928,10 +1929,13 @@ export function ConversationPane(): React.JSX.Element {
           // it as the one-shot decorate handle, and arm SprkChat's host→send slot. SprkChat sends
           // "Summarize this email" once → handleDecorateOutboundBodyWithRevise attaches
           // `documentId=emlDocumentId` to THAT turn only → the server injects the .eml body for that
-          // turn (ADR-015 on-demand, never every-turn). Guard: no emlDocumentId ⇒ do nothing (the
-          // chip is not offered without one, but this is belt-and-braces — never a null send).
+          // turn (ADR-015 on-demand, never every-turn). Guard: no emlDocumentId ⇒ say that no email
+          // is open (the chip can outlive its tab) — never a null send.
           const emlDocId = readActiveEmailDocId(activeTabFocusRef.current?.compactState);
-          if (!emlDocId) return;
+          if (!emlDocId) {
+            injection.enqueue(makeLocalAssistantMessage("No email is open. Open the email you want summarized."));
+            return;
+          }
           pendingEmailDocRef.current = emlDocId;
           setPendingOutboundMessage("Summarize this email");
           return;
@@ -1967,13 +1971,15 @@ export function ConversationPane(): React.JSX.Element {
   // calls it after a successful create-on-save with the persisted document's id + filename. We inject
   // a PERSISTENT local Assistant message ("Saved '{filename}' to the DMS.") carrying `savedPreview`
   // metadata so SprkChat renders an "Open preview" button, and remember the id so the modal can open.
+  // The editor keeps the handler it had when the save started, so the message goes to that chat.
+  const { enqueue: enqueueSaveMessage } = injection;
   const handleComposeSaveCompleted = React.useCallback(
     ({ documentRecordId, fileName }: { documentRecordId: string; fileName?: string }): void => {
       if (!documentRecordId) return;
       setSavedPreview({ documentId: documentRecordId, fileName });
-      injection.enqueue(makeSavedToDmsMessage(fileName, documentRecordId));
+      enqueueSaveMessage(makeSavedToDmsMessage(fileName, documentRecordId));
     },
-    [injection]
+    [enqueueSaveMessage]
   );
   useRegisterComposeSaveCompletedHandler(handleComposeSaveCompleted);
 
@@ -2462,11 +2468,14 @@ export function ConversationPane(): React.JSX.Element {
   const resetPerSessionStateRef = React.useRef<() => void>(() => undefined);
   const adoptCommandSession = React.useCallback(
     (sessionId: string): void => {
+      // The tab stamp belongs to the chat left behind; the workspace announces the active tab of the one opened.
+      activeTabFocusRef.current = null;
+      openMessageChat(sessionId);
       resetPerSessionStateRef.current();
       chatSessionIdRef.current = sessionId;
       setChatSessionId(sessionId);
     },
-    [setChatSessionId]
+    [setChatSessionId, openMessageChat]
   );
   const commands = useCommandRouting({
     bffBaseUrl,
@@ -2475,6 +2484,7 @@ export function ConversationPane(): React.JSX.Element {
     setChatSessionId: adoptCommandSession,
     entityContext,
     inject: injection.inject,
+    injectInOpenChat: injection.enqueueInOpenChat,
     openLibraryModal: playbookOptions.handleOpenLibraryModal,
   });
   const selection = useSelectionChip();
@@ -2946,6 +2956,9 @@ export function ConversationPane(): React.JSX.Element {
       // `onSessionCreated` does not fire for a resumed session, so the previous session's suggestions, file ids and
       // pending cards are cleared here. Compared with the state, not the ref: two callers below set the ref first.
       if (sessionId !== chatSessionId) {
+        // The tab stamp belongs to the chat left behind; the workspace announces the active tab of the one opened.
+        activeTabFocusRef.current = null;
+        openMessageChat(sessionId);
         resetPerSessionState();
         setPendingDraftDocument(null);
       }
@@ -3013,7 +3026,15 @@ export function ConversationPane(): React.JSX.Element {
         }
       })();
     },
-    [chatSessionId, resetPerSessionState, setChatSessionId, startNewSession, bffBaseUrl, authenticatedFetch]
+    [
+      chatSessionId,
+      resetPerSessionState,
+      openMessageChat,
+      setChatSessionId,
+      startNewSession,
+      bffBaseUrl,
+      authenticatedFetch,
+    ]
   );
 
   // ai-advanced-capabilities-analysis-hub-r1 task 031 (FR-11): a DIFFERENT pane (the
@@ -3074,6 +3095,12 @@ export function ConversationPane(): React.JSX.Element {
       setOpenLayoutIds((prev) =>
         prev.size === ids.length && ids.every((id) => prev.has(id)) ? prev : new Set(ids)
       );
+      return;
+    }
+
+    // With no tab open, no tab is active.
+    if (event.type === "tab_count_change" && event.tabCount === 0) {
+      activeTabFocusRef.current = null;
       return;
     }
 

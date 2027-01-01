@@ -132,39 +132,13 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         var factory = CreateFactory();
         var tabs = new[] { MakeTab("t1", widgetType: "Summary", displayName: "My Summary") };
 
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
+        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: "t1");
 
         result.Should().Contain("## Workspace State");
+        result.Should().Contain("currently focused on");
         // {type, active} + {label}. No matter, no pinned marker, no content.
         result.Should().Contain("Tab 1 (active): widgetType=Summary label=\"My Summary\"");
         result.Should().NotContain("matter=");
-    }
-
-    [Fact]
-    public void BuildWorkspaceStateBlock_MultipleVisible_MostRecentLabeledActive()
-    {
-        var factory = CreateFactory();
-        var tabs = new[]
-        {
-            MakeTab("older", widgetType: "DocumentViewer", updatedAt: "2026-06-09T10:00:00Z",
-                widgetData: new DocumentViewerTabWidgetData
-                {
-                    DocumentId = "doc-1",
-                    Filename = "engagement-letter.docx",
-                    MimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    SizeBytes = 12345,
-                }),
-            MakeTab("newer", widgetType: "Summary", updatedAt: "2026-06-10T15:00:00Z",
-                widgetData: new SummaryTabWidgetData { Body = "agent summary body", Tldr = "tldr line" }),
-        };
-
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
-
-        // First listed (Tab 1) = active = most recent UpdatedAt = "Summary".
-        result.Should().Contain("Tab 1 (active): widgetType=Summary");
-        // Second listed = non-active = "DocumentViewer".
-        result.Should().Contain("Tab 2: widgetType=DocumentViewer");
-        result.Should().NotContain("Tab 2 (active)");
     }
 
     [Fact]
@@ -177,7 +151,7 @@ public class SprkChatAgentFactoryWorkspaceStateTests
 
         var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
 
-        result.Should().Contain("Tab 1 (active): widgetType=Summary label=\"Pinned Tab\"");
+        result.Should().Contain("Tab 1: widgetType=Summary label=\"Pinned Tab\"");
         result.Should().NotContain("user-pinned");
     }
 
@@ -512,10 +486,10 @@ public class SprkChatAgentFactoryWorkspaceStateTests
                 widgetData: new SummaryTabWidgetData { Body = $"summary body {i}", Tldr = $"tldr-{i}" }))
             .ToList();
 
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
+        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: "t49");
 
         result.Length.Should().BeLessOrEqualTo(SprkChatAgentFactory.WorkspaceStateBlockMaxCharsRich + 200);
-        result.Should().Contain("Tab 1 (active)");
+        result.Should().Contain("Tab 1 (active): widgetType=Summary label=\"Summary Tab 49\"");
     }
 
     // ---------------------------------------------------------------------
@@ -539,10 +513,16 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("Tab 1 (active): widgetType=DocumentViewer label=\"focused-doc.pdf\"");
         result.Should().Contain("Tab 2: widgetType=Summary");
         result.Should().NotContain("Tab 2 (active)");
+        result.Should().NotContain("ask which one");
     }
 
-    [Fact]
-    public void BuildWorkspaceStateBlock_NoFocusStamp_FallsBackToUpdatedAtMostRecent()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("tab-of-another-chat")]
+    [InlineData("unlisted")]
+    public void BuildWorkspaceStateBlock_StampNamesNoListedTab_ListsMostRecentFirstWithNoneActive(string? stamp)
     {
         var factory = CreateFactory();
         var tabs = new[]
@@ -551,13 +531,19 @@ public class SprkChatAgentFactoryWorkspaceStateTests
                 widgetData: new DocumentViewerTabWidgetData { DocumentId = "doc-1", Filename = "engagement-letter.docx", MimeType = "application/pdf", SizeBytes = 12345 }),
             MakeTab("newer", widgetType: "Summary", updatedAt: "2026-06-10T15:00:00Z",
                 widgetData: new SummaryTabWidgetData { Body = "agent summary body", Tldr = "tldr line" }),
+            // Passed in, not listed: no derivable state and no title.
+            MakeTab("unlisted", updatedAt: "2026-06-11T15:00:00Z",
+                widgetData: new SummaryTabWidgetData { Body = "", Tldr = null }),
         };
 
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: null);
+        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: stamp);
 
-        result.Should().Contain("Tab 1 (active): widgetType=Summary");
-        result.Should().Contain("Tab 2: widgetType=DocumentViewer");
-        result.Should().NotContain("Tab 2 (active)");
+        result.Should().Contain("- Tab 1: widgetType=Summary");
+        result.Should().Contain("- Tab 2: widgetType=DocumentViewer");
+        result.Should().NotContain("(active)");
+        result.Should().NotContain("focused");
+        result.Should().NotContain("which one is active");
+        result.Should().Contain("without naming it, ask which one");
     }
 
     [Fact]

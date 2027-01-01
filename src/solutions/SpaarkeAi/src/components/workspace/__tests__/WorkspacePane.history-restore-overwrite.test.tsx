@@ -361,6 +361,22 @@ describe('WorkspacePane — FR-D1 History reopen overwrite hazard', () => {
     }
   });
 
+  it('says which tab is active once the tabs of the reopened session are back', async () => {
+    const { rerender, bus } = renderPane();
+    const active: Array<string | undefined> = [];
+    bus.subscribe('workspace', (event) => {
+      if (event.type === 'active_widget_changed') active.push(event.displayName);
+    });
+    await screen.findByRole('tab', { name: /alpha ws/i }, { timeout: 3000 });
+    await waitFor(() => expect(active[active.length - 1]).toBe('Alpha WS'), { timeout: 3000 });
+
+    mockChatSessionId = 'session-B';
+    rerender();
+
+    await screen.findByRole('tab', { name: /bravo ws/i }, { timeout: 3000 });
+    await waitFor(() => expect(active[active.length - 1]).toBe('Bravo WS'), { timeout: 3000 });
+  });
+
   it('holds the same rich reopen under a dark Fluent theme (ADR-021 — no regression)', async () => {
     const { rerender } = renderPane(webDarkTheme);
 

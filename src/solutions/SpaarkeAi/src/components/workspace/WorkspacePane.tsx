@@ -1532,6 +1532,18 @@ export function WorkspacePane({
       // auto-open effects below can proceed.
       setTabRestoreSettled(true);
       setSettledSessionId(chatSessionId ?? null);
+
+      // A restore selects a tab without announcing it: the other panes are told here which tab is active.
+      const active = manager.getActiveTab();
+      if (active) {
+        activeTabChangeRef.current?.({
+          tabId: active.id,
+          widgetType: active.widgetType,
+          widgetData: active.widgetData,
+          displayName: active.displayName,
+          kind: active.kind,
+        });
+      }
     };
 
     /**
