@@ -691,6 +691,11 @@ public partial class RouteAuthorizationGuardTests
             + "entries of a users map are, behind AddOwnerAnswersAuthorizationFilter and the owner-answers route's own batch gate "
             + "(OwnerAnswersEndpoints.OpenAsync); every other batch is the same one 404. Reads only; answers a contact id, a user id or "
             + "a code, never a name, and one code for a user that is missing, ambiguous, an application or outside the customer's units."),
+        new GovernedFile("Api/Monitoring/DontMonitorEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/monitoring/records/{table}/{id}/dont-monitor (spaarke-data-onboarding-r1 task 046): sets or clears Don't Monitor on the "
+            + "record the path names, behind AddDontMonitorAuthorizationFilter (the caller's own Read and Write on that record, then membership of "
+            + "Monitoring administrators). A table without the flag, an unknown record and an unreadable one are one 404; an unanswered question "
+            + "is a 503. The flag and its Decision Record are written by the application; the person is the filter's, never the body's."),
         new GovernedFile("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/v1/external-access/remove-person and /reinstate-person: person-level removal and reinstatement of external "
             + "access, behind AddExternalAccessAdministratorAuthorizationFilter (membership of the standing-grant administrators "
@@ -1613,7 +1618,10 @@ public partial class RouteAuthorizationGuardTests
     // 179 -> 180 (2026-12-29, admin-monitoring-list-r1 task 023b, FR-22). Net +1: Api/Admin/HeldEmailAdminEndpoints.cs ADDED --
     // the /api/admin/communications/held group. Classified by GovernedFiles (RouteLevelGate: the group carries
     // RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
-    private const int ExpectedEndpointFileCount = 180;
+    // 180 -> 181 (2027-01-01, spaarke-data-onboarding-r1 task 046). Net +1: Api/Monitoring/DontMonitorEndpoints.cs ADDED --
+    // POST /api/monitoring/records/{table}/{id:guid}/dont-monitor. Classified by GovernedFiles (RouteLevelGate) and CreditedForms
+    // (AddDontMonitorAuthorizationFilter); the filter consults DontMonitorAccess (DecisionServices).
+    private const int ExpectedEndpointFileCount = 181;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1832,6 +1840,11 @@ public partial class RouteAuthorizationGuardTests
             + "InvoiceDecided rule (fix round 2): a submission's invoice that does not exist yet passes UNDECIDED (:218), the decision is "
             + "stored with the admitted id (:168), and the projection then reads nothing of that invoice "
             + "(in progress: no billed total; Accepted: 503)."),
+        new CreditedForm("AddDontMonitorAuthorizationFilter", "Api/Filters/DontMonitorAuthorizationFilter.cs",
+            "spaarke-data-onboarding-r1 task 046: asks DontMonitorAccess.DecideAsync (DontMonitorAuthorizationFilter.cs:38) on the route's table and id before the body is read: a table "
+            + "without the flag is the 404 of an unknown record; then CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync with "
+            + "the caller's token (DontMonitorAccess.cs:81; no Read 404, no Write 403), then membership of Monitoring administrators (:88; 403); an unanswered question and the "
+            + "10-second limit are a 503, never a pass."),
         new CreditedForm("AddInsightsAskAuthorizationFilter", "Api/Insights/InsightEndpoints.cs",
             "Task 163 f1: the shared playbook-parameter policy, registered insights-ask playbooks only, then Read on the subject "
             + "matter (Write when a node that can write reaches it) and each record parameter, as the caller, through "
@@ -3556,6 +3569,8 @@ public partial class RouteAuthorizationGuardTests
                                          // on the request), then owning-team membership and the caller's own contact; every fault denies
         "OnboardingCapabilityAuthority", // spaarke-data-onboarding-r1 task 036c: WhoAmI through CallerRecordAccessProbe over the caller's
                                          // token, the configured team, one app-only teammembership read; every fault and timeout denies
+        "DontMonitorAccess",             // spaarke-data-onboarding-r1 task 046: CallerRecordAccessProbe (Read AND Write on the record), then one
+                                         // app-only teammembership read; every fault and timeout denies
     };
 
     /// <summary>

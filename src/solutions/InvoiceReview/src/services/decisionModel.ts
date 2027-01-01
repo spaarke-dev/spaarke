@@ -256,6 +256,8 @@ const ACTION_VERB: Readonly<Record<string, { verb: string; tone: StatusBadgeTone
   'reject-invoice': { verb: 'Rejected', tone: 'critical' },
   'return-to-firm': { verb: 'Returned to firm', tone: 'warning' },
   'override-submission': { verb: 'Overridden', tone: 'warning' },
+  'monitoring.flag.set': { verb: "Don't Monitor set", tone: 'neutral' },
+  'monitoring.flag.clear': { verb: "Don't Monitor cleared", tone: 'neutral' },
 };
 
 /** The badge label and tone of a Decision Record (the eBilling words, through RecordRow's `statusOverride`). */
@@ -269,6 +271,7 @@ export function recordBadge(record: Pick<ReviewDecisionRecord, 'actionCode' | 'o
 
 export function recordTitle(record: ReviewDecisionRecord, lineSequence: number | null): string {
   const { label } = recordBadge(record);
+  if (record.actionCode?.startsWith('monitoring.flag.')) return `${label} on the invoice`;
   if (record.subject === 'line') return `Line ${lineSequence ?? '?'} ${label.toLowerCase()}`;
   return `Invoice ${label.toLowerCase()}`;
 }

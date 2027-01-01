@@ -27,7 +27,7 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// and no other, past the flag's term, as a subject and in an <c>exists</c> clause. The other terms hold for it as for any row.</para>
 /// <para><b>Two lists in code.</b> The flag's tables equal the tables whose <c>RecordTableRule</c> refuses the flag (a unit test pins it), and
 /// the batch's tables are the landing tables a rule can read (<see cref="MigrationGuard.LandingTables"/>,
-/// pinned the same way). This file is the one place that reads the flag column
+/// pinned the same way). This file is the one place of the Signal evaluation that reads the flag column
 /// (Enforced by: <c>SignalGuardTermsGuardTests</c>).</para>
 /// <para>§11: <i>Existing</i> - <c>MigrationGuard</c> judges a row already read, against one batch at a time, and knows no flag.
 /// <i>Extension</i> - it builds SDK queries for consumers in <c>Spaarke.Dataverse</c>; the compiler emits FetchXML and must stay free of I/O.
