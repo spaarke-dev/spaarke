@@ -4399,3 +4399,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5191 (contracts-r2, agreement review) landed 9775eb839e; read, as agreed. Per environment: a build with it first, then the prompt row (owner go each). One further condition before customers (private notes).
 - 2027-01-01: PR 5190 LANDED as 2a247966f0d8178ba6d276ea5acaeb3781c338fb (tree equals the agreed head merged in). PR 5195 (1.6.16 with script 1.5.0) follows.
 - 2027-01-01: PR 5195: AGREE carried to 9e1d7594f92e9dcf361eb61a5975e802129342d0. SpaarkeMaster source then holds script 1.5.0 beside control 1.6.14: no package is packed or imported before its control is 1.6.16 or later.
+- 2027-01-01: PR 5118: AGREE carried to 1a78ef8f339016eafff3ffc470eaa8ef07a55210 (clean merge, test formatting, one names-only line in the event reader inventory). Merge conditions unchanged.
