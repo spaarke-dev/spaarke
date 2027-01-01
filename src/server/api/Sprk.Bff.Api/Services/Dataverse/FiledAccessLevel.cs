@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <remarks>
 /// <para><b>The level only.</b> Whether the record is under a secure record is a separate question that this class does not ask: the container
 /// rules answer it (<see cref="RecordContainerResolver"/>), or <c>SecureChildShareSynchronizer.SecureRootsAboveEachAsync</c>. Read as the app;
-/// every call reads again.</para>
+/// every call reads the records again.</para>
 /// <para><b>Complete or not.</b> The answer says when a record that a row names was not read (<see cref="Answer.Told.IsComplete"/>). A citation is
 /// no filing: the matter an IP right cites is neither read nor reported. Neither is a person: a regarding pair that names one is not
 /// reported. A table without an Access Permission counts as Standard.</para>
@@ -206,6 +206,9 @@ internal static class FiledAccessLevel
             var next = new List<(string Table, Guid Id)>();
             foreach (var (table, id) in level)
             {
+                // Asked before the row is read, so that a right given in between proves nothing about it.
+                var isReadable = await SecuredColumnReads.AreProvenAsync(
+                    dataverse, table, await walk.ColumnsForAsync(table, ct).ConfigureAwait(false), logger, ct).ConfigureAwait(false);
                 if ((await walk.RowsAsync(table, [id], ct).ConfigureAwait(false)).FirstOrDefault() is not { } row)
                     return Ended(new Answer.NotTold(RecordMissing));
 
@@ -214,8 +217,7 @@ internal static class FiledAccessLevel
                     : row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
                 if (InheritedAccessPermission.RanksAsRestricted(stored))
                     return Ended(new Answer.Restricted());
-                if (!await SecuredColumnReads.AreProvenAsync(
-                        dataverse, table, await walk.ColumnsForAsync(table, ct).ConfigureAwait(false), logger, ct).ConfigureAwait(false))
+                if (!isReadable)
                     return Ended(new Answer.NotTold(ColumnsNotProven));
                 if (stored == InheritedAccessPermission.Limited)
                     strictest = InheritedAccessPermission.Limited;

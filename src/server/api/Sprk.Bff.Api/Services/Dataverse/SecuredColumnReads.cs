@@ -8,11 +8,12 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <summary>Whether an empty value of a table's columns, read as the application, means "not set".</summary>
 /// <remarks>
 /// <para>A column that the table's metadata says is not field-secured needs no proof. Every other one, a column the metadata does not name too,
-/// has to be proven by <see cref="SecuredColumnReadProof"/>. An answer "proven" holds for <see cref="SecuredColumnReadProof.ProofLifetime"/>, for
-/// the connection it was asked of; any other answer is not kept.</para>
+/// has to be proven by <see cref="SecuredColumnReadProof"/>. A yes, for either reason, holds for <see cref="SecuredColumnReadProof.ProofLifetime"/> and
+/// for the connection it was asked of; any other answer is not kept.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="SecuredColumnReadProof"/>, for a set of columns fixed at start and
 /// known to be secured. Extension: a walk learns its tables, and which of their columns are secured, as it goes, so it needs the metadata question
-/// and one proof per table. Cost of doing nothing: an empty value would be decided on without the proof, or each reader would carry this rule.</para>
+/// and one proof per table. <c>IpRenewalReadRights.MayReadColumnsAsync</c> asks the same about a named person, and keeps nothing.
+/// Cost of doing nothing: an empty value would be decided on without the proof, or each reader would carry this rule.</para>
 /// </remarks>
 internal static class SecuredColumnReads
 {

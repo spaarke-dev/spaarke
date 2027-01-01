@@ -2,7 +2,9 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
@@ -212,6 +214,30 @@ public sealed class IntakeMailboxStepFiledLevelTests
         var ask = () => Door(world, down).MayBeAcceptedAsync(World.Email, [], CancellationToken.None);
 
         (await ask.Should().ThrowAsync<IntakeMailUnfinishedException>()).Which.Outcome.Should().Be(IntakeSubmitOutcome.ContainerRefused);
+    }
+
+    [Theory(DisplayName = "A document whose columns the application is not proven to read: neither taken nor refused for good; taken once it is proven")]
+    [InlineData("sprk_accesspermission")]
+    [InlineData("sprk_parentdocument")]
+    public async Task ADocumentWithoutAProof(string column)
+    {
+        var world = new World();
+        var isAdministrator = false;
+        world.Dataverse.Mock.Setup(d => d.GetColumnMetadataAsync(IntakeRunStore.DocumentEntity, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(UnsecuredFilingColumns.With(new Dictionary<string, ColumnMetadata> { [column] = new(column, "Lookup", true, true, null) }));
+        world.Dataverse.Mock.Setup(d => d.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.EqualUserId)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("systemuser", Guid.NewGuid())]));
+        world.Dataverse.Mock.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "fieldpermission"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        world.Dataverse.Mock.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "role"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(isAdministrator ? [new Entity("role", Guid.NewGuid())] : []));
+        var ask = () => Door(world).MayBeAcceptedAsync(World.Email, [World.FirstDocument], CancellationToken.None);
+
+        await ask.Should().ThrowAsync<IntakeMailUnfinishedException>();
+
+        isAdministrator = true;
+        (await ask()).Should().BeTrue();
     }
 
     [Fact(DisplayName = "A work assignment made from the email names the email back: the email has been read, so nothing is unread")]
