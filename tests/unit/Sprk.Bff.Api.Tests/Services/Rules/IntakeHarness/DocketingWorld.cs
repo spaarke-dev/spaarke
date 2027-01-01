@@ -156,7 +156,7 @@ internal sealed class DocketingWorld
     public int FilingAsked { get; private set; }
 
     /// <summary>Whether the application can read the rights' levels.</summary>
-    public bool LevelIsReadable { get; set; } = true;
+    public bool ProtectionIsReadable { get; set; } = true;
 
     /// <summary>The real check, in place of <see cref="Unusable"/>.</summary>
     public UsableRights? RightCheck { get; set; }
@@ -249,6 +249,24 @@ internal sealed class DocketingWorld
     /// <summary>Match and persist.</summary>
     public async Task<IntakeHarnessPersistResult> RunAsync() => await PersistAsync(await RunMatchAsync());
 
+    /// <summary>Every column that protects rights and families is there and open, but for one: null for a column that is not there.</summary>
+    public static void SetUpProtection(Mock<IGenericEntityService> entities, (string Table, string Column, ColumnMetadata? Metadata)? except = null)
+    {
+        string[] both = ["sprk_accesspermission", "sprk_issecure"];
+        foreach (var (table, names) in new[] { ("sprk_ipright", [.. both, "sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"]), ("sprk_ipfamily", both) })
+        {
+            var columns = names.ToDictionary(name => name, name => new ColumnMetadata(name, "Picklist", true, false, null));
+            if (except is { } other && other.Table == table)
+            {
+                columns.Remove(other.Column);
+                if (other.Metadata is { } metadata)
+                    columns[other.Column] = metadata;
+            }
+
+            entities.Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>())).ReturnsAsync(columns);
+        }
+    }
+
     private DocketingAccess Access() => new(
         (id, ct) =>
         {
@@ -262,7 +280,7 @@ internal sealed class DocketingWorld
                 throw new RegexMatchTimeoutException("the text of the letter", "the pattern", TimeSpan.FromSeconds(1));
             return RightCheck?.Invoke(ids, ct) ?? Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
         },
-        _ => Task.FromResult(LevelIsReadable),
+        _ => Task.FromResult(ProtectionIsReadable),
         _entities.Object, new LogLines<DocketingAccess>(Logs));
 
     private DocketingMatchStep MatchStep() => new(

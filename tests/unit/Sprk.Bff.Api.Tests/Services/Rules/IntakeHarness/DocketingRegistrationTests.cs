@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
@@ -11,6 +12,7 @@ using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
@@ -18,6 +20,7 @@ using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Intake.Engine;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 using Sprk.Bff.Api.Services.Intake.Harnesses.Docketing;
+using Sprk.Bff.Api.Services.Intake.Harnesses.Nda;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Notifications;
@@ -26,6 +29,7 @@ using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.Finance.Files;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
+using Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 using Sprk.Bff.Api.Tests.Services.Rules.Connectors.Odp;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Connectors.FeedWorld;
@@ -200,20 +204,7 @@ public sealed class DocketingRegistrationTests
     [InlineData("true", true)]
     public async Task TheModuleMakesTheHarness_AndTheSettingDecidesWhetherItReads(string? setting, bool reads)
     {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Rules:DocketCandidates:Enabled"] = setting }).Build());
-        services.AddRulesModule();
-        services.AddSingleton(new Mock<IGenericEntityService>().Object);
-        services.AddSingleton(new Mock<IRecordOwnershipResolver>().Object);
-        foreach (var type in new[] { typeof(IntakeContentTextReader), typeof(IntakeFilingQuestion), typeof(IpRightNumberMatcher), typeof(SecureChildShareSynchronizer),
-            typeof(RecordCreationService), typeof(JobSubmissionService), typeof(ContactUserRepresentation), typeof(OutboxService), typeof(SignalRDeliveryService) })
-            services.AddSingleton(type, RuntimeHelpers.GetUninitializedObject(type));
-        services.AddSingleton(new Mock<ISystemUserIdentityResolver>().Object);
-        services.AddSingleton(new Mock<IScheduledJobLease>().Object);
-        services.AddSingleton(new IntakeEngineStaging(new InMemoryBlobGateway(), "staging", NullLogger<IntakeEngineStaging>.Instance));
-        using var provider = services.BuildServiceProvider();
+        using var provider = Provider(setting, new Mock<IGenericEntityService>());
         using var scope = provider.CreateScope();
 
         var harness = scope.ServiceProvider.GetRequiredService<DocketingIntakeHarness>();
@@ -221,5 +212,94 @@ public sealed class DocketingRegistrationTests
         var outcome = await harness.RunStepAsync(harness.Steps[0], noDocument, new Dictionary<string, IntakeHarnessResultReference>(), CancellationToken.None);
 
         outcome.HoldCode.Should().Be(reads ? IntakeRunCodes.ContentInvalid : DocketingReasons.CandidatesOff);
+    }
+
+    /// <summary>The real questions behind the registered harness: a document that is filed as ordinary, in an environment with Secure Records.</summary>
+    [Fact]
+    public async Task TheModulesHarness_IsHeld_WhenTheSecureSetupCannotBeTold()
+    {
+        using var provider = Provider("true", Environment(hasSecureTeam: false));
+        using var scope = provider.CreateScope();
+        var harness = scope.ServiceProvider.GetRequiredService<DocketingIntakeHarness>();
+
+        var outcome = await harness.RunStepAsync(
+            harness.Steps[0], DocketingWorld.Request(), new Dictionary<string, IntakeHarnessResultReference>(), CancellationToken.None);
+
+        outcome.HoldCode.Should().Be(DocketingReasons.SecureSetupUnknown);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheModulesAccess_Throws_WhenWhatProtectsARightCannotBeRead(bool isMasked)
+    {
+        var entities = Environment(hasSecureTeam: true);
+        if (isMasked)
+            DocketingWorld.SetUpProtection(entities, ("sprk_ipright", "sprk_parentrightid", new ColumnMetadata("sprk_parentrightid", "Lookup", true, true, null)));
+        using var provider = Provider("true", entities);
+        using var scope = provider.CreateScope();
+        var access = scope.ServiceProvider.GetRequiredService<DocketingAccess>();
+
+        var asked = async () => await access.OfDocumentAsync(DocketingWorld.DocumentId, CancellationToken.None);
+
+        if (isMasked)
+            await asked.Should().ThrowAsync<InvalidOperationException>().WithMessage("*what protects*");
+        else
+            await asked.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public void TheHarnessesOfTheApplication_AreNdaAndDocketing()
+    {
+        var harnesses = ContractEngineRegistrationTests.ProductionServices().Where(d => d.ServiceType == typeof(IIntakeHarness)).ToList();
+
+        harnesses.Should().HaveCount(2);
+        harnesses.Should().ContainSingle(d => d.ImplementationType == typeof(NdaIntakeHarness));
+        var docketing = (DocketingIntakeHarness)RuntimeHelpers.GetUninitializedObject(typeof(DocketingIntakeHarness));
+        using var provider = new ServiceCollection().AddSingleton(docketing).BuildServiceProvider();
+        harnesses.Single(d => d.ImplementationFactory is not null).ImplementationFactory!(provider).Should().BeSameAs(docketing);
+    }
+
+    private static Mock<IGenericEntityService> Environment(bool hasSecureTeam)
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id));
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => query.EntityName switch
+            {
+                "businessunit" => new EntityCollection([new Entity("businessunit", SecureUnit)]),
+                "team" when hasSecureTeam => new EntityCollection([new Entity("team", SecureTeam)]),
+                "team" => new EntityCollection(),
+                _ => new EntityCollection([.. query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>().Select(id => new Entity(query.EntityName, id))]),
+            });
+        DocketingWorld.SetUpProtection(entities);
+        return entities;
+    }
+
+    private static ServiceProvider Provider(string? setting, Mock<IGenericEntityService> entities)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Rules:DocketCandidates:Enabled"] = setting }).Build());
+        services.AddRulesModule();
+        services.AddSingleton(entities.Object);
+        var records = new RecordContainerResolver(new Mock<ISecurableEntityRegistry>().Object, entities.Object, NullLogger<RecordContainerResolver>.Instance);
+        services.AddSingleton(new IntakeFilingQuestion(
+            entities.Object,
+            new CommunicationContainerResolver(records, new Mock<ISecurableEntityRegistry>().Object, NullLogger<CommunicationContainerResolver>.Instance),
+            records, SecureChildShareWorld.ColumnProbe(), NullLogger.Instance));
+        services.AddSingleton(new SecureChildShareSynchronizer(
+            entities.Object, Mock.Of<IDataverseRecordShareService>(MockBehavior.Strict), null!,
+            SecureChildShareWorld.Configuration(), NullLogger<SecureChildShareSynchronizer>.Instance));
+        services.AddSingleton(new Mock<IRecordOwnershipResolver>().Object);
+        foreach (var type in new[] { typeof(IntakeContentTextReader), typeof(IpRightNumberMatcher),
+            typeof(RecordCreationService), typeof(JobSubmissionService), typeof(ContactUserRepresentation), typeof(OutboxService), typeof(SignalRDeliveryService) })
+            services.AddSingleton(type, RuntimeHelpers.GetUninitializedObject(type));
+        services.AddSingleton(new Mock<ISystemUserIdentityResolver>().Object);
+        services.AddSingleton(new Mock<IScheduledJobLease>().Object);
+        services.AddSingleton(new IntakeEngineStaging(new InMemoryBlobGateway(), "staging", NullLogger<IntakeEngineStaging>.Instance));
+        return services.BuildServiceProvider();
     }
 }

@@ -25,7 +25,7 @@ public static partial class RulesModule
         services.AddScoped(sp => new DocketingAccess(
             (documentId, ct) => sp.GetRequiredService<IntakeFilingQuestion>().AskDocumentAsync(documentId, ct),
             OrdinaryRights(sp).OrdinaryAsync,
-            ct => DocketingAccess.LevelIsReadableAsync(
+            ct => DocketingAccess.ProtectionIsReadableAsync(
                 sp.GetRequiredService<IGenericEntityService>(), sp.GetRequiredService<ILogger<DocketingAccess>>(), ct),
             sp.GetRequiredService<IGenericEntityService>(),
             sp.GetRequiredService<ILogger<DocketingAccess>>()));

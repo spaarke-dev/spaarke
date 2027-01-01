@@ -1,6 +1,8 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Reading;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -20,37 +22,59 @@ internal sealed class DocketingAccess
 {
     private const string RightTable = "sprk_ipright";
 
-    /// <summary>The tables whose level decides whether a right may be used: the right and its parents, and their families.</summary>
-    private static readonly string[] LevelTables = [RightTable, "sprk_ipfamily"];
+    /// <summary>What decides whether a right may be used, of the right and its parents and of their families. An owner that is not read is none of it:
+    /// a row without one is never ordinary.</summary>
+    private static readonly (string Table, string[] Columns)[] Protection =
+    [
+        (RightTable, [IpRightParents.SecureColumn, InheritedAccessPermission.Column, .. IpRightParents.FilingLookups.Select(l => l.Column)]),
+        ("sprk_ipfamily", [IpRightParents.SecureColumn, InheritedAccessPermission.Column]),
+    ];
 
     private readonly DocumentFiling _filing;
     private readonly UsableRights _usable;
-    private readonly LevelIsReadable _levelIsReadable;
+    private readonly ProtectionIsReadable _protectionIsReadable;
     private readonly IGenericEntityService _entities;
     private readonly ILogger<DocketingAccess> _logger;
 
     public DocketingAccess(
-        DocumentFiling filing, UsableRights usable, LevelIsReadable levelIsReadable, IGenericEntityService entities, ILogger<DocketingAccess> logger)
+        DocumentFiling filing, UsableRights usable, ProtectionIsReadable protectionIsReadable, IGenericEntityService entities, ILogger<DocketingAccess> logger)
     {
         _filing = filing ?? throw new ArgumentNullException(nameof(filing));
         _usable = usable ?? throw new ArgumentNullException(nameof(usable));
-        _levelIsReadable = levelIsReadable ?? throw new ArgumentNullException(nameof(levelIsReadable));
+        _protectionIsReadable = protectionIsReadable ?? throw new ArgumentNullException(nameof(protectionIsReadable));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    /// <summary>The day (UTC) the document was filed here, not the day it was received; null only when there is no such document. Any other fault
+    /// throws, and so does a row without the date.</summary>
+    internal async Task<DateOnly?> FiledOnAsync(Guid documentId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _entities.RetrieveAsync("sprk_document", documentId, ["createdon"], ct).ConfigureAwait(false);
+            return row?.GetAttributeValue<DateTime?>("createdon") is { } created
+                ? DateOnly.FromDateTime(created)
+                : throw new InvalidOperationException($"The created date of document {documentId:D} could not be read.");
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// The rights that may be used for the document. To be asked before anything the document names is looked up. Throws when it cannot be told how
-    /// the document is filed, or whether the levels of rights and families can be read: a column that is not readable comes back empty, and empty counts as Standard.
+    /// the document is filed, or whether what protects rights and families can be read: a column that is not readable comes back empty, like one without a value.
     /// </summary>
     internal async Task<UsableRights> OfDocumentAsync(Guid documentId, CancellationToken ct)
     {
         switch (await _filing(documentId, ct).ConfigureAwait(false))
         {
             case IntakeFilingAnswer.Yes { Level: var level }:
-                if (!await _levelIsReadable(ct).ConfigureAwait(false))
+                if (!await _protectionIsReadable(ct).ConfigureAwait(false))
                 {
-                    throw new InvalidOperationException("It cannot be told whether the Access Permission of IP rights and families is readable.");
+                    throw new InvalidOperationException("It cannot be told whether what protects IP rights and families is readable.");
                 }
 
                 return (rightIds, token) => UsableAsync(level, rightIds, token);
@@ -90,15 +114,17 @@ internal sealed class DocketingAccess
             .Select(row => row.Id).Where(asked.Contains).ToHashSet();
     }
 
-    /// <summary>On every table the column is there and is not field-secured, or the application is proven to read it.</summary>
-    internal static async Task<bool> LevelIsReadableAsync(IGenericEntityService entities, ILogger logger, CancellationToken ct)
+    /// <summary>On both tables every column of <see cref="Protection"/> is there and is not field-secured, or the application is proven to read it.</summary>
+    internal static async Task<bool> ProtectionIsReadableAsync(IGenericEntityService entities, ILogger logger, CancellationToken ct)
     {
-        foreach (var table in LevelTables)
+        foreach (var (table, columns) in Protection)
         {
-            var columns = await entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
-            if (!columns.TryGetValue(InheritedAccessPermission.Column, out var level)
-                || (level.IsSecured is not false
-                    && !await new SecuredColumnReadProof(entities, table, InheritedAccessPermission.Column, logger).IsProvenAsync(ct).ConfigureAwait(false)))
+            var known = await entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+            if (!columns.All(known.ContainsKey))
+                return false;
+            string[] toProve = [.. columns.Where(column => known[column].IsSecured is not false)];
+            if (toProve.Length > 0
+                && !await new SecuredColumnReadProof(new SdkColumnReadPermissionSource(entities), table, toProve, logger).IsProvenAsync(ct).ConfigureAwait(false))
                 return false;
         }
 

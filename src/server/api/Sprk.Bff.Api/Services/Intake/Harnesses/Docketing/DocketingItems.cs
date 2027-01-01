@@ -12,8 +12,8 @@ internal delegate Task<IReadOnlySet<Guid>> UsableRights(IReadOnlyCollection<Guid
 /// <summary>Whether this environment's Secure Record setup can be told (<c>OrdinaryRightCheck.SecureTeamAsync</c>).</summary>
 internal delegate Task<bool> SecureSetupIsKnown(CancellationToken ct);
 
-/// <summary>Whether an empty Access Permission of a right means that none is set (<see cref="DocketingAccess.LevelIsReadableAsync"/>).</summary>
-internal delegate Task<bool> LevelIsReadable(CancellationToken ct);
+/// <summary>Whether an empty column that protects a right means that nothing is set (<see cref="DocketingAccess.ProtectionIsReadableAsync"/>).</summary>
+internal delegate Task<bool> ProtectionIsReadable(CancellationToken ct);
 
 /// <summary>Whether docket candidates are stored in this environment (<c>Rules:DocketCandidates:Enabled</c>).</summary>
 internal delegate bool CandidatesAreStored();

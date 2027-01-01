@@ -39,8 +39,15 @@ internal sealed class DocketingPersistStep
         ArgumentNullException.ThrowIfNull(completedSteps);
         var found = await ReadAsync(request, completedSteps, ct).ConfigureAwait(false);
 
-        // A document that names no right needs no answer, and one that was deleted has none.
+        // A document that names no right needs no answer. One that was deleted since it was matched has none: it is one item for a person, as in the
+        // match step, and the request's other documents go on.
         IReadOnlyCollection<Guid> named = [.. found.Items.SelectMany(RightsOf).Distinct()];
+        if (named.Count > 0 && await _access.FiledOnAsync(found.DocumentId, ct).ConfigureAwait(false) is null)
+        {
+            found = found with { Items = [DocketingMatchStep.NotReadWhole(1)] };
+            named = [];
+        }
+
         IReadOnlySet<Guid> usable = new HashSet<Guid>();
         if (named.Count > 0)
         {

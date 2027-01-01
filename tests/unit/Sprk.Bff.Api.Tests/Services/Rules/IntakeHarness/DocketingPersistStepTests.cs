@@ -403,7 +403,7 @@ public sealed class DocketingPersistStepTests
         var world = World();
         world.Add(app: Norm(1));
         var match = await world.RunMatchAsync();
-        world.LevelIsReadable = false;
+        world.ProtectionIsReadable = false;
         world.Queries.Clear();
 
         var atMatch = async () => await world.RunMatchAsync();
@@ -415,29 +415,54 @@ public sealed class DocketingPersistStepTests
         world.Store.All.Should().BeEmpty();
     }
 
-    public enum LevelColumn { Open, Secured, NotToldWhetherSecured, Missing }
+    /// <summary>The columns that decide whether a right may be used. Each one alone stops docketing while it cannot be told that it is read.</summary>
+    public static TheoryData<string, string> ProtectionColumns => new()
+    {
+        { "sprk_ipright", "sprk_accesspermission" },
+        { "sprk_ipright", "sprk_issecure" },
+        { "sprk_ipright", "sprk_familyid" },
+        { "sprk_ipright", "sprk_regardingipfamily" },
+        { "sprk_ipright", "sprk_parentrightid" },
+        { "sprk_ipfamily", "sprk_accesspermission" },
+        { "sprk_ipfamily", "sprk_issecure" },
+    };
 
-    /// <summary>Neither table's column is proven here, so each has to be known as open.</summary>
     [Theory]
-    [InlineData(LevelColumn.Open, LevelColumn.Open, true)]
-    [InlineData(LevelColumn.Secured, LevelColumn.Open, false)]
-    [InlineData(LevelColumn.NotToldWhetherSecured, LevelColumn.Open, false)]
-    [InlineData(LevelColumn.Missing, LevelColumn.Open, false)]
-    [InlineData(LevelColumn.Open, LevelColumn.Secured, false)]
-    [InlineData(LevelColumn.Open, LevelColumn.NotToldWhetherSecured, false)]
-    [InlineData(LevelColumn.Open, LevelColumn.Missing, false)]
-    public async Task Levels_AreReadable_OnlyWhenBothTablesAre(LevelColumn right, LevelColumn family, bool isReadable)
+    [MemberData(nameof(ProtectionColumns))]
+    public async Task Protection_IsReadable_OnlyWhenEveryColumnIs(string table, string column)
     {
         var entities = new Mock<IGenericEntityService>();
-        foreach (var (table, column) in new[] { ("sprk_ipright", right), ("sprk_ipfamily", family) })
+        Task<bool> Asked() => DocketingAccess.ProtectionIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None);
+
+        DocketingWorld.SetUpProtection(entities);
+        (await Asked()).Should().BeTrue();
+        foreach (bool? isSecured in new bool?[] { true, null })
         {
-            bool? isSecured = column switch { LevelColumn.Open => false, LevelColumn.Secured => true, _ => null };
-            entities.Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>())).ReturnsAsync(column == LevelColumn.Missing
-                ? []
-                : new Dictionary<string, ColumnMetadata> { ["sprk_accesspermission"] = new("sprk_accesspermission", "Picklist", true, isSecured, null) });
+            DocketingWorld.SetUpProtection(entities, except: (table, column, new ColumnMetadata(column, "Picklist", true, isSecured, null)));
+            (await Asked()).Should().BeFalse("nothing proves the read");
         }
 
-        (await DocketingAccess.LevelIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None)).Should().Be(isReadable);
+        DocketingWorld.SetUpProtection(entities, except: (table, column, null));
+        (await Asked()).Should().BeFalse("the column is not there");
+    }
+
+    /// <summary>The items it had are not kept: how the document was filed can no longer be told.</summary>
+    [Fact]
+    public async Task ADocumentDeletedAfterTheMatch_IsOneItemForAPerson()
+    {
+        var world = World();
+        world.Add(app: Norm(1));
+        var match = await world.RunMatchAsync();
+        world.DocumentFault = DocketingWorld.Gone();
+        world.Filing = new IntakeFilingAnswer.NotTold();
+
+        var result = await world.PersistAsync(match);
+
+        result.UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.NotReadWhole));
+        world.Store.All.Should().BeEmpty();
+        world.DocumentFault = new TimeoutException();
+        var persist = async () => await world.PersistAsync(match);
+        await persist.Should().ThrowAsync<TimeoutException>("only a deleted document is gone");
     }
 
     [Fact]

@@ -83,14 +83,15 @@
     <criterion testable="true">Negative: no match from text alone is ever yellow or created without a person.</criterion>
     <criterion testable="true">A client instruction routes to the Docketing harness.</criterion>
     <criterion testable="true">The NDA harness tests still pass unchanged.</criterion>
-    <criterion testable="true">Negative: git diff shows no change under Services/Intake/ other than the new Docketing folder and one line in IntakeHarnessRegistry.</criterion>
+    <criterion testable="true">Negative: git diff shows no change under Services/Intake/ other than the new Docketing folder, one line for the request type (IntakeRunJobHandler) and one for the files it reads (IntakeSubjectClassifier), both agreed with intake-pipeline-r1. The harness line is in JobProcessingModule, beside the NDA one.</criterion>
   </acceptance-criteria>
 
   <notes>Brief section 511. Cross-project dependency: intake-pipeline-r1.
 Scope 2026-12-28 (agreed with rules-engine-r1 and unified-access-control-r2): this task ships matching only. Asking the docketing interpreter about an open item is task 511b; until then such an item goes to a person. No acceptance criterion moves to 511b.
 A match from a document's text always gives a red candidate, because numbers in real letters are rarely unambiguous (changed from yellow on 2026-12-28 with rules-engine-r1).
 Order 2026-12-31: the three changes are on master (the third is PR 5122). The task lands in two PRs: first the persist step and the harness class, which register nothing; then the registration (request-type token, harness line, binding row, RulesModule.IntakeHarness.cs). The request type itself is created by a deployment.
-Persist 2026-12-31: everything is asked before the first candidate is stored, a repeat changes nothing, and the day the document was filed here is the source's day only, never a fact of the Action. A letter about more than one right gives no office date for any of them, because a date counts only on a line of its own; its items go to a person.</notes>
+Persist 2026-12-31: everything is asked before the first candidate is stored, a repeat changes nothing, and the day the document was filed here is the source's day only, never a fact of the Action. A letter about more than one right gives no office date for any of them, because a date counts only on a line of its own; its items go to a person.
+Registration 2027-01-01: the binding row is committed as disabled, and the request type exists in no environment; each needs its own go. The option, both columns that carry it and the schema script follow in one later PR.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

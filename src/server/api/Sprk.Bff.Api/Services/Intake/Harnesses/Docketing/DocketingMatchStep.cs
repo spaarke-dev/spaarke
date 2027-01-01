@@ -84,7 +84,7 @@ internal sealed class DocketingMatchStep
         }
 
         // A document that was deleted since is one item for a person: how it is filed can no longer be told, and the request's other documents go on.
-        var filedOn = await _reading.FiledOnAsync(documentId, ct).ConfigureAwait(false);
+        var filedOn = await _access.FiledOnAsync(documentId, ct).ConfigureAwait(false);
         var items = filedOn is { } day
             ? await ItemsAsync(request.RunId, documentId, day, await _access.OfDocumentAsync(documentId, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
             : [NotReadWhole(1)];
@@ -191,7 +191,7 @@ internal sealed class DocketingMatchStep
         return items;
     }
 
-    private static DocketingItem NotReadWhole(int number) => new() { Number = number, Reason = DocketingReasons.NotReadWhole };
+    internal static DocketingItem NotReadWhole(int number) => new() { Number = number, Reason = DocketingReasons.NotReadWhole };
 }
 
 /// <summary>The scanned text of a document and what it names.</summary>
@@ -250,23 +250,6 @@ internal sealed class DocketingReading
     internal OfficeNoticePatterns Patterns { get; }
 
     internal Task<string?> TextAsync(Guid documentId, CancellationToken ct) => _content.ReadTextAsync(documentId, ct);
-
-    /// <summary>The day (UTC) the document was filed here, not the day it was received; null only when there is no such document. Any other fault
-    /// throws, and so does a row without the date.</summary>
-    internal async Task<DateOnly?> FiledOnAsync(Guid documentId, CancellationToken ct)
-    {
-        try
-        {
-            var row = await _entities.RetrieveAsync("sprk_document", documentId, ["createdon"], ct).ConfigureAwait(false);
-            return row?.GetAttributeValue<DateTime?>("createdon") is { } created
-                ? DateOnly.FromDateTime(created)
-                : throw new InvalidOperationException($"The created date of document {documentId:D} could not be read.");
-        }
-        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-        {
-            return null;
-        }
-    }
 
     /// <summary>The release in force. Throws when none is loaded.</summary>
     internal async Task<SignalMapResolver> ReleaseAsync(CancellationToken ct)
