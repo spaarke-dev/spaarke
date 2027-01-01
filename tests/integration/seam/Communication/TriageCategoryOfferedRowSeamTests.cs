@@ -96,7 +96,6 @@ public sealed class TriageCategoryOfferedRowSeamTests
             entityService.Object,
             new ConfigurationBuilder().Build(),
             new Mock<ICommunicationAssessedProducer>(MockBehavior.Loose).Object,
-            new Mock<IActionSeam>(MockBehavior.Loose).Object,
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<IFieldMappingDataverseService>(),

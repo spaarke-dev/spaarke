@@ -378,7 +378,10 @@ export const FieldUpdateReconcileTab: React.FC<FieldUpdateReconcileTabProps> = (
     }
     setState('loading');
     try {
-      const res = await authenticatedFetch(`/communications/queue-feed?regarding=${encodeURIComponent(scope)}`);
+      // Scoped to this email too: the record's feed is a page of its first items, and a waiting one could fall off it.
+      const res = await authenticatedFetch(
+        `/communications/queue-feed?regarding=${encodeURIComponent(scope)}&communicationId=${encodeURIComponent(communicationId)}`
+      );
       const data = (await res.json()) as RawQueueFeedResult;
       const mapped = (data.items ?? [])
         .filter(i => i.kind === PENDING_PROPOSAL_KIND && i.communicationId === communicationId && i.reviewLogId)

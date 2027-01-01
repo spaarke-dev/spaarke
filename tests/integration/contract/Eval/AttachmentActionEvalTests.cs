@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Tests.Eval.AttachmentAction;
 /// gate (<see cref="AttachmentActionGate.VerifyAgainstAttachment"/>) — an action present ONLY in an attachment
 /// is verified to that attachment + page; (2) the NFR-08 cost gate
 /// (<see cref="AttachmentActionGate.IsLikelyActionTrigger"/>); (3) reuse-not-fork (grep-verifiable — no new
-/// Action / facade / ConsumerType / create mechanism); (4) the NFR-06/ADR-015 deadline-bearing → confirm reuse.
+/// Action / facade / ConsumerType / create mechanism); (4) every candidate waits for a person.
 /// </para>
 /// </remarks>
 [Trait("Category", "GoldenUtteranceEval")]
@@ -171,8 +171,6 @@ public class AttachmentActionEvalTests
         // facade reuse is unchanged; only the accessor form changed field→scoped-local.
         enrichmentSource.Should().Contain("createTaskAi.ExtractAsync",
             "FR-13 REUSES the create-task-from-email extraction facade — no new extraction facade");
-        enrichmentSource.Should().Contain("_actionSeam.CreateTaskAsync",
-            "FR-13 REUSES the shipped IActionSeam create leg — no forked create mechanism");
         enrichmentSource.Should().NotContain("new Entity(\"task\"",
             "the Communication layer must never construct a task Entity directly (would bypass IActionSeam/TaskActionCore)");
 
@@ -191,20 +189,17 @@ public class AttachmentActionEvalTests
             "FR-13 introduces NO new closed-catalog ConsumerType — routing reuses EmailCreateTask");
     }
 
-    // ── deadline-confirm family — NFR-06/ADR-015 reuse of the DueDate.HasValue branch ──
+    // ── deadline-confirm family — one shared kind of proposal for the email's and the attachment's tasks ──
 
-    [Fact]
-    public void AttachmentActionStep_RoutesDeadlineBearingCandidates_ThroughTheConfirmBranch()
+    [Theory]
+    [InlineData(EmailTaskProposal.FromEmailPrefix)]
+    [InlineData(EmailTaskProposal.FromAttachmentPrefix)]
+    public void ATaskProposal_IsRecognisedAsATask_WhereverItWasFound(string prefix)
     {
-        var enrichmentSource = File.ReadAllText(Path.Combine(
-            FindRepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Services", "Communication",
-            "CommunicationEnrichmentService.cs"));
-
-        // The attachment step reuses the same deadline-bearing guarantee: a candidate.DueDate.HasValue is
-        // stored PENDING and never reaches the create leg.
-        enrichmentSource.Should().Contain("candidate.DueDate.HasValue",
-            "NFR-06/ADR-015: a deadline-bearing attachment candidate is routed to human-confirm, never auto-finalized");
-        _output.WriteLine("ATTACHACTION-004: deadline-bearing attachment candidate -> PENDING confirm branch (reused).");
+        // The confirm route and the work list take exactly these rows; the step itself has no way to create a task
+        // (CreateTaskFromEmailEvalTests.CommunicationEnrichmentService_HasNoWayToCreateATask_TheConfirmPathHas).
+        EmailTaskProposal.IsTask(prefix + "0011aabb").Should().BeTrue();
+        EmailTaskProposal.IsTask("sprk_description").Should().BeFalse();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────

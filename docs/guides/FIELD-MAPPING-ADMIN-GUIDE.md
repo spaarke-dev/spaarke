@@ -206,7 +206,7 @@ A mapped subject longer than 2,000 characters, or a body longer than 100,000, is
 
 Field mapping only fires when the wizard already knows the **parent** record — that parent is the mapping's *source*. That linkage comes from the **RegardingResolver** control (the "set-regarding" picker), not from this framework:
 
-- **RegardingResolver** (a PCF on the child form) lets a user pick, or auto-detects from a subgrid, the polymorphic parent and writes the `sprk_regarding*` fields. That parent's entity + id become the field-mapping engine's `sourceEntity`/`sourceId`.
+- **RegardingResolver** (a PCF on the child form) lets a user pick, or on a new record auto-detects from a subgrid, the polymorphic parent and writes the `sprk_regarding*` fields. Opening a saved record's form changes nothing on it; a saved record is filed by a pick. That parent's entity + id become the field-mapping engine's `sourceEntity`/`sourceId`.
 - **This framework** then copies field *values* from that parent onto the new child at creation time.
 
 So: RegardingResolver decides *which* parent; field mapping decides *what carries over*. If a child is created with no regarding parent (no source), there is nothing to map and the wizard proceeds normally. (The older **AssociationResolver** control was retired in 2026-07 — RegardingResolver replaced it; ignore any older doc that references it.)

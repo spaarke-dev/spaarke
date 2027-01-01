@@ -81,6 +81,7 @@ import {
   type ReviewLine,
 } from '../services/invoiceReviewApi';
 import {
+  adjustmentMoney,
   CORE_ENTITY,
   CORE_KIND_LABEL,
   FIRM_FIRST_WORDS,
@@ -100,7 +101,6 @@ import {
   reviewAccess,
   setFirmSuccessWords,
   shortDate,
-  signedMoney,
   sortLines,
   type AddLineForm,
   type LineFilterKey,
@@ -1193,8 +1193,8 @@ export function InvoiceReviewPage(props: InvoiceReviewPageProps) {
 
       <div className={s.strip} aria-label="Totals">
         <Stat label="Billed" value={money(totals.billed)} testId="total-billed" />
-        <Stat label="Line adjustments" value={signedMoney(totals.lineAdjustments)} testId="total-line-adj" />
-        <Stat label="Invoice adjustments" value={signedMoney(totals.invoiceAdjustments)} testId="total-invoice-adj" />
+        <Stat label="Line adjustments" value={adjustmentMoney(totals.lineAdjustments)} testId="total-line-adj" />
+        <Stat label="Invoice adjustments" value={adjustmentMoney(totals.invoiceAdjustments)} testId="total-invoice-adj" />
         <Stat label="Approved total" value={money(totals.approved)} big testId="total-approved" />
       </div>
 

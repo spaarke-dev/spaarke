@@ -117,6 +117,38 @@ public static class RunInputContext
         }
     }
 
+    /// <summary>
+    /// <paramref name="inputContextJson"/> with its <see cref="OnBehalfOfScopeMember"/> changed from <see cref="FullScopeValue"/> to
+    /// <see cref="StatusScopeValue"/> and every other character as it is, or <see langword="null"/> when there is nothing to change: the
+    /// scope is not full, or the text is not readable (which reads as status). It only lowers.
+    /// </summary>
+    internal static string? LowerScopeToStatus(string? inputContextJson)
+    {
+        if (Read(inputContextJson).OnBehalfOfScope != RunOnBehalfOfScope.Full)
+        {
+            return null;
+        }
+
+        var json = Encoding.UTF8.GetBytes(inputContextJson!);
+        var reader = new Utf8JsonReader(json);
+        reader.Read();
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            // The member the reader above answered from: the first one with this name, at the top level.
+            var isScope = string.Equals(reader.GetString(), OnBehalfOfScopeMember, StringComparison.OrdinalIgnoreCase);
+            reader.Read();
+            if (isScope)
+            {
+                return $"{Encoding.UTF8.GetString(json.AsSpan(0, (int)reader.TokenStartIndex))}\"{StatusScopeValue}\""
+                    + Encoding.UTF8.GetString(json.AsSpan((int)reader.BytesConsumed));
+            }
+
+            reader.Skip();
+        }
+
+        return null;
+    }
+
     private static string Write(
         IReadOnlyList<Guid> documentIds, RunArguments args, StoredReviewKeys? review, RunOnBehalfOfScope? onBehalfOfScope, bool includeArguments)
     {

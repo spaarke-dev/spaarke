@@ -134,6 +134,10 @@ public static class ComposeSummaryPageGenerator
                 "Recommend attorney review and negotiation of the High-risk finding(s) before signature.",
             "medium" =>
                 "Recommend incorporating the noted edits before signature.",
+            // A finding can be High without raising the overall risk (text in the document addressed to a reviewer), so a low overall
+            // risk alone must not read as "safe to proceed".
+            _ when counts.Critical + counts.High > 0 =>
+                "An attorney should look at the Critical/High finding(s) above before signature.",
             _ => counts.Total == 0
                 ? "No material concerns identified; safe to proceed, subject to standard review."
                 : "Minor drafting-integrity items noted above; safe to proceed once addressed.",

@@ -45,6 +45,7 @@ import {
   isCorrectable,
   isDecidable,
   isDecided,
+  lineAmountText,
   lineFindingText,
   lineStatusView,
   lineSuggestion,
@@ -551,7 +552,7 @@ export function LineReviewPane(props: LineReviewPaneProps) {
         <StatusBadge label={view.label} tone={view.tone} />
       </div>
       <Caption1 className={s.muted}>
-        {shortDate(line.date)} · {line.timekeeper?.name ?? line.timekeeperAsBilled ?? '—'} · {money(line.amount)}
+        {shortDate(line.date)} · {line.timekeeper?.name ?? line.timekeeperAsBilled ?? '—'} · {lineAmountText(line)}
       </Caption1>
       {line.narrative && <Text>{line.narrative}</Text>}
       {line.type === 'Fee' && !line.timekeeper && (
