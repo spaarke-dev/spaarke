@@ -4402,3 +4402,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5118: AGREE carried to 1a78ef8f339016eafff3ffc470eaa8ef07a55210 (clean merge, test formatting, one names-only line in the event reader inventory). Merge conditions unchanged.
 - 2027-01-01: PR 5198 (511 registration): AGREE at 71e66cf72731a947a809ae9570b51f6fd41881e3 by reading. Merges after the owner has approved the texts; the text commit comes to uac-r2. Stays off; every switch is its own owner step.
 - 2027-01-01: data-onboarding: an import never updates a sprk_communication through a match (flag and skip stay); refused when the mapping is loaded and again by the writer, in task 037.
+- 2027-01-01: PR 5174 LANDED 99a4bf10f38b62945b4f43fc05388ff00a7fa4d1 (tree = agreed head merged in). Not in build 129. Before a rules release outside dev: rows 182, 185 and the list to uac-r2.
