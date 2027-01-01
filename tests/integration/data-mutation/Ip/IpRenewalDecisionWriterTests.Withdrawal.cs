@@ -219,37 +219,18 @@ public sealed partial class IpRenewalDecisionWriterTests
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
     }
 
-    public static TheoryData<string, bool> LevelsNotFound => new()
-    {
-        { "the parent, in front of the family that decides", false },
-        { "the family, whose scope applies", false },
-        { "the parent, behind the right that decides", true },
-        { "the family, behind the right that decides with its own scope", true },
-        { "the parent, behind the right, with the family's scope read", true },
-    };
-
-    /// <summary>An unread level counts only where the answer rests on it, for a new decision and for one the row already holds.</summary>
+    /// <summary>An unread parent counts only where the answer rests on it, for a new decision and for one the row already holds. A family that is not known counts
+    /// always (<see cref="WhileTheFamilyIsNotKnown_NothingIsDecided_WhateverTheRightHolds"/>).</summary>
     [Theory]
-    [MemberData(nameof(LevelsNotFound))]
-    public async Task ALevelThatIsNotFound_DecidesNothing_WhereTheAnswerRestsOnIt(string kind, bool decided)
+    [InlineData(false)] // in front of the family that decides
+    [InlineData(true)] // behind the right that decides
+    public async Task AParentThatIsNotFound_DecidesNothing_WhereTheAnswerRestsOnIt(bool decided)
     {
         ParentRow();
-        FamilyRow();
-        switch (kind)
-        {
-            case "the parent, in front of the family that decides": Instruct(FamilyRow(), DoNotRenew); break;
-            case "the family, behind the right that decides with its own scope": Instruct(_rights[Right], DoNotRenew, scope: IpFactCodes.RenewalScopeEngineManaged); break;
-            default: Instruct(_rights[Right], DoNotRenew); break;
-        }
+        Instruct(decided ? _rights[Right] : FamilyRow(), DoNotRenew);
 
-        var (parent, family) = (_rights[Parent], _families[Family]);
-        void Lose()
-        {
-            if (kind.StartsWith("the parent", StringComparison.Ordinal))
-                _rights.Remove(Parent);
-            else
-                _families.Remove(Family);
-        }
+        var parent = _rights[Parent];
+        void Lose() => _rights.Remove(Parent);
 
         var unavailable = new IpRenewalWriteResult(
             IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode, IpRenewalPeriodStanding.Open);
@@ -267,7 +248,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Writes.Should().Be((0, 0));
 
         // The row holds the decision already: it is not confirmed either.
-        (_rights[Parent], _families[Family]) = (parent, family);
+        _rights[Parent] = parent;
         (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         Lose();
         var writes = Writes;
