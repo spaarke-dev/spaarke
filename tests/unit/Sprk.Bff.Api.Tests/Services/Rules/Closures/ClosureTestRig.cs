@@ -718,7 +718,9 @@ internal sealed class ClosureTestRig
 
         if (query.EntityName == RunRecorder.RunEntity && query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.BeginsWith))
         {
-            var matching = ConfirmRuns.Values.Where(r => Meets(r, query.Criteria)).OrderBy(r => r.GetAttributeValue<DateTime>("modifiedon")).Select(r => r.To(query.ColumnSet));
+            var byId = query.Orders.Any(o => o.AttributeName == RunRecorder.RunEntity + "id");
+            var met = ConfirmRuns.Values.Where(r => Meets(r, query.Criteria));
+            var matching = (byId ? met.OrderBy(r => r.Id) : met.OrderBy(r => r.GetAttributeValue<DateTime>("modifiedon"))).Select(r => r.To(query.ColumnSet));
             return new EntityCollection((query.TopCount is { } most ? matching.Take(most) : matching).ToList());
         }
 

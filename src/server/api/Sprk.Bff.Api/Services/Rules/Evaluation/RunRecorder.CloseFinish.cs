@@ -102,16 +102,49 @@ public partial class RunRecorder
     /// <summary>The most rows of one state that are read at once.</summary>
     internal const int MaxCloseFinishRows = 500;
 
+    /// <summary>The most listed rows that are read for one answer, as many as the cases of the candidates' register (<see cref="MaxCandidateCases"/>).</summary>
+    internal const int MaxListedCloseFinishes = 5_000;
+
     /// <summary>The id of the row of the Task <paramref name="taskId"/>.</summary>
     internal static Guid CloseFinishIdFor(Guid taskId) => RunIdFor(Guid.Empty, Guid.Empty, CloseFinishPassKey(taskId));
 
     private static string CloseFinishPassKey(Guid taskId) => $"{CloseFinishPassKeyPrefix}{taskId:N}";
 
     /// <summary>The rows that wait, those written longest ago first. A fault, and an answer that is not whole, are thrown.</summary>
-    internal virtual Task<CloseFinishPage> CloseFinishesWaitingAsync(CancellationToken ct) => CloseFinishesAsync(CloseFinishWaitingCode, ct);
+    internal virtual async Task<CloseFinishPage> CloseFinishesWaitingAsync(CancellationToken ct)
+    {
+        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
 
-    /// <summary>The rows a docketing administrator has to look at. A fault, and an answer that is not whole, are thrown.</summary>
-    internal virtual Task<CloseFinishPage> CloseFinishCasesAsync(CancellationToken ct) => CloseFinishesAsync(CloseFinishListedCode, ct);
+        // One row more than is used, so that "there are others" is known.
+        var query = CloseFinishRowsIn(CloseFinishWaitingCode, app, MaxCloseFinishRows + 1);
+        query.AddOrder(ModifiedOnColumn, OrderType.Ascending);
+        var rows = await RowsAsync(query, ct).ConfigureAwait(false);
+        return await CloseFinishesAsync(rows.Take(MaxCloseFinishRows), rows.Count > MaxCloseFinishRows, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The rows a docketing administrator has to look at, a page after the other by id: who sees which of them is decided later, so none may stand in front of the others. At most
+    /// <see cref="MaxListedCloseFinishes"/>; with that many there may be more. A fault, and an answer that is not whole, are thrown.
+    /// </summary>
+    internal virtual async Task<CloseFinishPage> CloseFinishCasesAsync(CancellationToken ct)
+    {
+        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
+        var rows = new List<Entity>();
+        bool whole;
+        do
+        {
+            var query = CloseFinishRowsIn(CloseFinishListedCode, app, MaxCloseFinishRows);
+            if (rows.Count > 0)
+                query.Criteria.AddCondition(RunIdColumn, ConditionOperator.GreaterThan, rows[^1].Id);
+            query.AddOrder(RunIdColumn, OrderType.Ascending);
+            var page = await RowsAsync(query, ct).ConfigureAwait(false);
+            rows.AddRange(page);
+            whole = page.Count < MaxCloseFinishRows;
+        }
+        while (!whole && rows.Count < MaxListedCloseFinishes);
+
+        return await CloseFinishesAsync(rows, !whole, app, ct).ConfigureAwait(false);
+    }
 
     /// <summary>The rows of the Tasks <paramref name="taskIds"/>, whatever their state. A fault, and an answer that is not whole, are thrown.</summary>
     internal async Task<CloseFinishPage> CloseFinishesOfAsync(IReadOnlyCollection<Guid> taskIds, CancellationToken ct)
@@ -188,18 +221,18 @@ public partial class RunRecorder
     private async Task<StoredCloseFinish?> ReadCloseFinishAsync(Guid taskId, CancellationToken ct) =>
         (await CloseFinishesOfAsync([taskId], ct).ConfigureAwait(false)).Rows.SingleOrDefault();
 
-    private async Task<CloseFinishPage> CloseFinishesAsync(string code, CancellationToken ct)
+    private static QueryExpression CloseFinishRowsIn(string code, Guid app, int most)
     {
-        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
-
-        // One row more than is used, so that "there are others" is known.
-        var query = CloseFinishRowsCreatedBy(app, MaxCloseFinishRows + 1);
+        var query = CloseFinishRowsCreatedBy(app, most);
         query.Criteria.AddCondition(ErrorCodeColumn, ConditionOperator.Equal, code);
         query.Criteria.AddCondition(ModifiedByColumn, ConditionOperator.Equal, app);
         query.Criteria.AddCondition(ModifiedOnBehalfByColumn, ConditionOperator.Null);
-        var rows = await RowsAsync(query, ct).ConfigureAwait(false);
+        return query;
+    }
 
-        // A row that somebody else changed is in no query above, and what it says is not known.
+    private async Task<CloseFinishPage> CloseFinishesAsync(IEnumerable<Entity> rows, bool more, Guid app, CancellationToken ct)
+    {
+        // A row that somebody else changed is in no query of a state, and what it says is not known.
         var changed = CloseFinishRowsCreatedBy(app, 1);
         var other = changed.Criteria.AddFilter(LogicalOperator.Or);
         other.AddCondition(ModifiedByColumn, ConditionOperator.NotEqual, app);
@@ -207,7 +240,7 @@ public partial class RunRecorder
         var others = (await RowsAsync(changed, ct).ConfigureAwait(false)).Count > 0;
         if (others)
             _logger.LogError("[RULES-CLOSE] a row with the tries of a close was changed by somebody else; it is not used.");
-        return PageOf(rows.Take(MaxCloseFinishRows), app, taskOf: null, more: others || rows.Count > MaxCloseFinishRows);
+        return PageOf(rows, app, taskOf: null, more: others || more);
     }
 
     private CloseFinishPage PageOf(IEnumerable<Entity> rows, Guid app, Func<Guid, Guid>? taskOf, bool more)
@@ -238,7 +271,6 @@ public partial class RunRecorder
         query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, CloseFinishNamePrefix);
         query.Criteria.AddCondition(CreatedByColumn, ConditionOperator.Equal, app);
         query.Criteria.AddCondition(CreatedOnBehalfByColumn, ConditionOperator.Null);
-        query.AddOrder(ModifiedOnColumn, OrderType.Ascending);
         return query;
     }
 

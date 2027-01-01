@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -1178,6 +1179,34 @@ public sealed class RowCloseSourceTests
         NothingRecorded(rig);
         rig.Rows.OnMany = null;
         (await rig.RunAsync()).Should().Be(OneFinished);
+    }
+
+    [Fact(DisplayName = "405as must-fire: every listed close is read, a page after the other, also by the run, which ends all of those whose Task is gone")]
+    public async Task ListedCloses_AreReadPageByPage()
+    {
+        var rig = await RowCloseRig.CreateAsync();
+        var runs = rig.Rows.Runs();
+        for (var i = 1; i <= RunRecorder.MaxCloseFinishRows + 1; i++)
+        {
+            var task = new Guid(i, 0, 0, new byte[8]);
+            await runs.OpenCloseFinishAsync(
+                new RunCloseFinish { TaskId = task, Close = RunCloseFinish.ValueOf(task, null, null), Ended = CloseFinishCodes.MarksApart, Listed = true }, Right, new ConfigurationBuilder().Build(), default);
+        }
+
+        var pages = 0;
+        rig.Rows.OnMany = (query, answer) =>
+        {
+            pages += KindOf(query) == "listed" ? 1 : 0;
+            return answer();
+        };
+        var cases = await runs.CloseFinishCasesAsync(default);
+        cases.Rows.Select(c => c.Finish.TaskId).Distinct().Should().HaveCount(RunRecorder.MaxCloseFinishRows + 1);
+        cases.LeftOut.Should().BeFalse();
+        pages.Should().Be(2);
+
+        await rig.RunAsync();
+
+        rig.Kept.Should().OnlyContain(k => k.Ended == CloseFinishCodes.TaskGone && !k.Listed);
     }
 
     [Fact(DisplayName = "405as must-fire: when the application's own identity is not known, the run throws")]
