@@ -49,7 +49,10 @@ public class SecureFamilyConsistencyTests
                 + "(RecordOwnershipResolver.IsReparentableChild; SecureChildLineage 'Deliberately absent', D-36), so the run "
                 + "takes its owner once, at create, from IRecordOwnershipResolver over its lookups (secure-if-any: a request "
                 + "resolved as secure gives the Secure Record Owners team), exactly as its request does, and is never re-owned "
-                + "or share-mirrored by the reconciler. sprk_outputdocument is an output link, not a parent. Office "
+                + "or share-mirrored by the reconciler. sprk_outputdocument is an output link, not a parent. "
+                + "spaarke-ai-platform-consolidation-r1 task 063h: a workflow's run over documents (job type 7, harness key wf:{key}) "
+                + "has no filing parent: its documents are in its state, in no lookup. Its rule is: always the Secure Record owner "
+                + "team, given at create, whatever its documents are, so there is nothing to re-own or mirror. Office "
                 + "job-tracking rows of the table are never team-owned (census waiver).",
         };
 
