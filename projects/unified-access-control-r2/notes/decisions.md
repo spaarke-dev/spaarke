@@ -4376,3 +4376,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1 063h: AGREE carried to c51345e82be8bea87253d101c2e6c86ee1f63b7f (comments only).
 - 2027-01-01: PR 5177 (rules 414c c3a): AGREE at 9e164eb24fb54a1043921dea2bab0a596b45e247, with green checks; one condition for the next slice (private notes).
 - 2027-01-01: PR 5178 (rules 405o S2c-1): AGREE at 261ef71f07ad3e7a1f9113c7bb2742667ffbb840, with a clean complete run and green checks; conditions before Raise in the private notes.
+- 2027-01-01: PR 5177 (rules 414c c3a) landed as 2598402ab180b254b6c3573ea7f9c0408fcef94c.
