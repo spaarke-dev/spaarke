@@ -25,10 +25,10 @@
 | DEF-67 | The renewal routes for a person follow the caller's rights on the renewal rows. **Before `TakesClosedByMistake` or `TakesReinstatement` goes true** | IP module, own small slice | #4943 |
 | DEF-68 | Stamped rows that are created directly run the step after the create. **Before moving a right to another family is offered in any environment, DEV included** | IP module, own slice; the owners of the files agree | #4948 |
 | DEF-69 | Choose the first filing right of an IP family, or leave it empty. **Before moving a right to another family is offered in any environment** | IP module, own slice | #4958 |
-| DEF-70 | Stamp reconciliation job: a table that is not installed is skipped, every other fault stays a failure | IP module with uac-r2 | #4969 |
+| DEF-70 | Stamp reconciliation job: a table that is not installed is skipped, every other fault stays a failure. Done, PR #5149, master 16b451d140 | IP module with uac-r2 | #4969 |
 | DEF-71 | After a conflict on a sent write the stored record decides the answer: stage change, filing type administration. Done, PR #5100 | IP module | #4980 |
 | DEF-73 | A reinstatement found stored runs the steps after its commit. **Before the reinstatement route is switched on anywhere** | IP module | #5101 |
-| DEF-74 | Key-fields: an unknown option sent with a parent, filing type or family change is 400, as when it is sent alone | IP module | #5112 |
+| DEF-74 | Key-fields: an unknown option sent with a parent, filing type or family change is 400, as when it is sent alone. Done, PR #5149, master 16b451d140 | IP module | #5112 |
 | DEF-75 | The cascade of the ancestor stamps skips and names a child table that is not installed. **Before a BFF with these tables runs in an environment that lacks one** | IP module, uac-r2 reviews | #5150 |
 | DEF-76 | The log line and the exception text for a failed Dataverse transaction carry codes and ids only. Not urgent | IP module | #5152 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |

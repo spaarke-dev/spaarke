@@ -146,3 +146,7 @@ Notes:
 - **Log category.** With #5048 (on DEV by build 120), the reinstatement reader logs under `Spaarke.Rules.Data.IpReinstatementReader`. A log filter or alert that names the old category is changed with the release.
 - **Before `IpRulesEngineCapabilities.TakesReinstatement` goes true:** DEF-73 (#5101) is live.
 - **Before the first IP role in an environment:** a check that the BFF application user has organisation-wide Read on `sprk_decisionrecord`, and can read `sprk_confirmedby` and `sprk_actioncode` where a column profile covers them (PR #5100).
+
+## Added 2027-01-01
+
+- **Before `CoreAncestor:StampReconciliation:ReportOnlyTables` is changed in an environment:** read `notInstalledTables` in the stamp reconciliation job's report as well. A table that the environment has must not be named there (PR #5149, #5160).
