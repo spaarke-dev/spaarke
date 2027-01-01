@@ -175,9 +175,15 @@ internal sealed record RenewalRightResult(Guid RightId)
 /// <param name="ToStart">The period would be started.</param>
 internal sealed record RenewalSlotResult(string? Slot, string State, string? Reason, int? Period, RenewalStoredInputs Inputs, bool ToStart)
 {
-    /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing. It is in this answer only: not stored, and nothing is started.</summary>
+    /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing. It is kept on the row of the slot; <see cref="RenewalCheckStarter"/> starts it.</summary>
     public RenewalStartDecision? Start { get; init; }
 }
+
+/// <summary>What one right would start, decided again (task 405o).</summary>
+/// <param name="Code">Why it could not be decided; null when it was.</param>
+/// <param name="Records">One record for each slot, with its decision.</param>
+/// <param name="Stored">The check's rows as they were read before anything else: a write about the decision is conditional on them.</param>
+internal sealed record RenewalDecidedAgain(string? Code, IReadOnlyList<RenewalCheckRecord> Records, RenewalCheckRows Stored);
 
 /// <summary>One finding as it is stored, with what the table does not hold.</summary>
 /// <param name="Row">The stored finding.</param>

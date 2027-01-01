@@ -35,6 +35,9 @@ namespace Spaarke.ArchTests;
 /// or a shared rule that reads one (<see cref="PathsToTheDates"/>).</item>
 /// <item><b>No write.</b> The writer's one update of a right carries <see cref="IpStageChange.NonRoutineCloseColumns"/>, without the dates.</item>
 /// </list>
+/// <para><b>A right's family</b> (<c>sprk_familyid</c>) and its stamp of it (<c>sprk_regardingipfamily</c>), for the target <c>IpRightFamily</c>: items 1, 2 and 4
+/// hold for both, so the writer's own connection reads no right and writes neither. Item 3 is not asked of them: many tables
+/// have columns of these names, and the walks over a record's parents, which name them, run on the application's client.</para>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with controls that fire and controls that do not.
 /// </summary>
 /// <remarks>
@@ -389,6 +392,19 @@ public class OntologyWriterBaseDateGuardTests
         Assert.Equal("sprk_filingtypeid, sprk_parentrightid", string.Join(", ", TypeAndParent));
         Assert.Empty(IpStageChange.NonRoutineCloseColumns.Intersect(TypeAndParent, StringComparer.OrdinalIgnoreCase));
         foreach (var column in TypeAndParent)
+            Assert.Equal([column], DecisionRecordWriter.IpCloseStrayAttributes(new Entity("sprk_ipright", Guid.NewGuid()) { [column] = new EntityReference("sprk_x", Guid.NewGuid()) }));
+    }
+
+    // The questions about every application that reads a right leave the Ontology writer out because of this fact. If a read of sprk_ipright is ever added to
+    // Reads for the writer's connection, that exclusion ends and goes back to unified-access-control-r2 for a decision.
+    [Fact(DisplayName = "Ontology writer and a right's family: its connection reads no right, and its one update of a right carries neither the family nor its stamp")]
+    public void TheWritersConnectionUsesNeitherTheFamilyNorItsStamp()
+    {
+        string[] family = [IpNumbering.FamilyColumn, IpFamilyInvariant.StampColumn];
+        Assert.Equal("sprk_familyid, sprk_regardingipfamily", string.Join(", ", family));
+        Assert.Equal(["sprk_decisionrecord", Signal], Reads.Values.Distinct().Order(StringComparer.Ordinal)); // EveryReadIsListed proves the list
+        Assert.Empty(IpStageChange.NonRoutineCloseColumns.Intersect(family, StringComparer.OrdinalIgnoreCase));
+        foreach (var column in family)
             Assert.Equal([column], DecisionRecordWriter.IpCloseStrayAttributes(new Entity("sprk_ipright", Guid.NewGuid()) { [column] = new EntityReference("sprk_x", Guid.NewGuid()) }));
     }
 

@@ -7,14 +7,14 @@ namespace Spaarke.Dataverse.Ip;
 /// <summary>
 /// Whether an IP right is ordinary as far as its chain tells: the right, every parent right up to the top and every family one of them is filed under
 /// (<see cref="IpRightParents"/>). Each of them has a secure flag that reads "No" (an empty one does not), does not rank as Restricted, has an owner that could be
-/// read and is not owned by the Secure Record owner team. Pure: it judges the rows it is given.
+/// read and is not owned by the Secure Record owner team. Each right of the chain names its family. Pure: it judges the rows it is given.
 /// </summary>
 /// <remarks>
 /// <para><b>It answers for the chain only.</b> The BFF's <c>OrdinaryRightCheck</c> is the whole answer there: it asks the secure-root walk as well.</para>
-/// <para><b>Never by guess.</b> A parent that did not come back, a loop and more than <see cref="IpRightParents.MaxParentRights"/> parent rights cannot be told, and
-/// what cannot be told is not ordinary. Dataverse says nothing about a column it leaves out, so whoever reads the rows has to ask for <see cref="Columns"/> and be
-/// allowed to read them. An Access Permission that could not be read looks like an empty one, and a parent or family lookup that could not be read makes the right look
-/// topmost, so nothing above it is judged. <see cref="Of"/> cannot notice either.</para>
+/// <para><b>Never by guess.</b> A parent that did not come back, a right without a family, a loop and more than <see cref="IpRightParents.MaxParentRights"/> parent
+/// rights cannot be told, and what cannot be told is not ordinary. Dataverse says nothing about a column it leaves out, so whoever reads the rows has to ask for <see cref="Columns"/> and be
+/// allowed to read them. An Access Permission that could not be read looks like an empty one, and a parent lookup or family stamp that could not be read makes
+/// the right look topmost, so nothing above it is judged. <see cref="Of"/> cannot notice either.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: the rule of the BFF's <c>OrdinaryRightCheck</c>, moved; that class calls it. Extension: it
 /// cannot stay there, because the rules job may not reference the BFF. Cost of doing nothing: a second copy of the rule that says which rights are protected.</para>
 /// </remarks>
@@ -58,7 +58,7 @@ public sealed class OrdinaryIpRightChain
 
         for (var walk = parents.From(right); ;)
         {
-            if (!Passes(walk.Current))
+            if (!Passes(walk.Current) || IdOf(walk.Current, IpNumbering.FamilyColumn) is null)
                 return null;
             foreach (var (column, table) in IpRightParents.FilingLookups)
             {

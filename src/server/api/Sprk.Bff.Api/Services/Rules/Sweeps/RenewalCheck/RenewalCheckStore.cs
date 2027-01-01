@@ -85,6 +85,7 @@ internal sealed class RenewalCheckStore
             slot[Column.Period] = record.Outcome.Remember.ExpectedPeriod;
             slot[Column.DueDate] = record.DueDate;
             slot[Column.TaskId] = record.LastTaskId;
+            SetStart(slot, record.Key.RightId, record.Start);
             if (record.Key.Slot is null)
                 slot[Column.PassStartedOn] = null;
             if (record.Fingerprint is { } fingerprint)
@@ -141,6 +142,71 @@ internal sealed class RenewalCheckStore
 
         return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The slots with a start that is made or still to be made, or that could not be decided about (task 405o), by the rows this application wrote.</summary>
+    internal async Task<IReadOnlyList<RenewalDueStart>> ReadStartsAsync(RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var kinds = new ConditionExpression(Column.StartKind, ConditionOperator.In, [.. RenewalStartKinds.Due.Cast<object>()]);
+        var rows = new RenewalCheckRows(await AllRowsAsync([new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.Slot), kinds], app, ct).ConfigureAwait(false));
+        return
+        [
+            .. rows.ById.Values.Where(r => r.Used)
+                .Select(r => rows.Slot(new RenewalCheckKey(Column.IdIn(r.Row, Column.RightId)!.Value, Column.CodeIn(r.Row, Column.Slot), Column.IdIn(r.Row, Column.DesignItemId))))
+                .Where(s => s?.Start is not null).Select(s => new RenewalDueStart(s!.Key, s.Start!, s.LastStart, s.DueDate)),
+        ];
+    }
+
+    /// <summary>
+    /// Keeps what was decided again for one right (task 405o), on the rows its slots have. Nothing else of them is changed: what the slots were found with is the walk's to record. A decision
+    /// that could not be made leaves the one that is stored.
+    /// </summary>
+    internal async Task<RenewalWriteResult> RecordStartsAsync(IReadOnlyList<RenewalCheckRecord> ofOneRight, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        var wanted = new WantedRows();
+        foreach (var record in ofOneRight)
+        {
+            if (read.Slot(record.Key) is { } slot && record.Start is { IsUnread: false } start)
+                SetStart(wanted.AddStored(read.ById[slot.Id]), record.Key.RightId, start);
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Keeps that the start <paramref name="record"/> says is made now (task 405o), before it is made: conditional on the row as it was read for the decision, so of two writers one
+    /// makes it. A run that is started once more is counted here, for the inputs and the Action of the decision.
+    /// </summary>
+    /// <remarks>
+    /// It holds for the whole right: the same transaction writes every other slot row the right has, each conditional on its version in that read and with the values it has. So of two writers
+    /// that decided about two slots of the right one is refused, by the row the other changed. A slot row that is not this application's own cannot be written so: nothing is kept, and the walk
+    /// puts that row right first. The rows are written in the order of their ids, so that two writers do not wait for each other.
+    /// </remarks>
+    internal async Task<RenewalWriteResult> ClaimStartAsync(RenewalCheckRecord record, DateTimeOffset now, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+    {
+        var app = identity.Confirmed();
+        if (record.Start is not { Starts: true } start || start.RunOf(record.Key.RightId) is not { } run)
+            throw new ArgumentException("There is nothing to start.", nameof(record));
+        var ofTheRight = read.Of(new RenewalCheckKey(record.Key.RightId, null), RenewalCheckRowKind.Slot).OrderBy(r => r.Id).ToList();
+        if (read.Slot(record.Key) is not { } slot || ofTheRight.Exists(r => !r.Used))
+            return new RenewalWriteResult(RenewalWriteOutcome.Conflict, []);
+
+        var wanted = new WantedRows();
+        var row = ofTheRight.Select(r => (r.Id, Values: wanted.AddStored(r, always: true))).ToList().Single(r => r.Id == slot.Id).Values;
+        SetStart(row, record.Key.RightId, new RenewalStartDecision(RenewalStartKind.Started));
+        (row[Column.LastRunId], row[Column.LastAttemptOn]) = (run, now);
+        if (start.Kind == RenewalStartKind.Resend || slot.LastStart?.RunId == run)
+        {
+            var of = record.StartInputsOf(start.ActionId!.Value);
+            (row[Column.Attempts], row[Column.AttemptsOf]) = (slot.AttemptsFor(of) + 1, of);
+        }
+
+        return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    private static void SetStart(Values row, Guid rightId, RenewalStartDecision? start) =>
+        (row[Column.StartKind], row[Column.StartCode], row[Column.StartRunId]) = (RenewalStartKinds.CodeOf(start), start?.Code, start?.RunOf(rightId));
 
     /// <summary>
     /// Keeps that a right could not be checked, with why, on the row it has with no slot. Everything else that is known about it stays as it is. When that row says so
@@ -587,6 +653,9 @@ internal sealed class RenewalCheckStore
                     changes[column] = value;
             }
 
+            // A row that is written in any case is written with its kind, which no write changes.
+            if (changes.Attributes.Count == 0 && wanted.Always.Contains(id))
+                changes[Column.Kind] = Column.ValueOf(Column.Kind, kind);
             if (changes.Attributes.Count > 0)
                 requests.Add(new UpdateRequest { Target = changes, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches });
         }
@@ -700,6 +769,9 @@ internal sealed class RenewalCheckStore
         private static RenewalCheckKey KeyIn(IReadOnlyDictionary<string, object?> values) => new(
             Guid.Parse((string)values[Column.RightId]!), values[Column.Slot] as string, values[Column.DesignItemId] is string item ? Guid.Parse(item) : null);
 
+        /// <summary>The rows that are written, each conditional on its version, also when nothing of them changes.</summary>
+        internal HashSet<Guid> Always { get; } = [];
+
         internal bool Has(Guid id) => _rows.ContainsKey(id);
 
         internal Values Add(RenewalCheckRowKind kind, Dictionary<string, object?> key) => Add(Column.IdOf(kind, key), kind, key);
@@ -707,7 +779,12 @@ internal sealed class RenewalCheckStore
         internal Values AddRunState() => Add(Column.RunStateId, RenewalCheckRowKind.RunState, []);
 
         /// <summary>A stored row at its own id, to be left with its key and the values set.</summary>
-        internal Values AddStored(StoredCheckRow stored) => Add(stored.Id, stored.Kind!.Value, new(stored.Key!, StringComparer.Ordinal));
+        internal Values AddStored(StoredCheckRow stored, bool always = false)
+        {
+            if (always)
+                Always.Add(stored.Id);
+            return Add(stored.Id, stored.Kind!.Value, new(stored.Key!, StringComparer.Ordinal));
+        }
 
         private Values Add(Guid id, RenewalCheckRowKind kind, Dictionary<string, object?> values)
         {

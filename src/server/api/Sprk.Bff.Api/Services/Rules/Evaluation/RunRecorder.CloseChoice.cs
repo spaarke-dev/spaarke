@@ -357,6 +357,56 @@ public partial class RunRecorder
         return await CloseChoicesAsync(rows, more, app, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Whether a close left out Tasks of an Action of the type <paramref name="actionTypeCode"/> on the right, and its choice has not been used yet (task 405o):
+    /// <see cref="TaskChoiceReadOutcome.Choice"/> when one has, whether it is finished by itself or listed for an administrator; <see cref="TaskChoiceReadOutcome.None"/> when none has. A fault is
+    /// thrown.
+    /// </summary>
+    /// <remarks>
+    /// <para>The answer is about the one right. A record that is not trusted, because somebody else changed it or it is not as this recorder writes one, counts for the right it names and for no
+    /// other: <see cref="TaskChoiceReadOutcome.NotTrusted"/>, whatever it says of itself, finished or not, and of whichever type.</para>
+    /// <para>A record that cannot be read at all names no right. While there is one the answer is <see cref="TaskChoiceReadOutcome.Unavailable"/> for every right, as it is when there are more
+    /// records than are read for one answer. Both are logged as errors.</para>
+    /// <para>All of them are found by one query, a page after the other by id, so a record that changes how it stands while they are read is not passed over.</para>
+    /// </remarks>
+    internal virtual async Task<TaskChoiceReadOutcome> CloseChoiceToComeAsync(Guid rightId, string actionTypeCode, CancellationToken ct)
+    {
+        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
+        var (rows, more) = await ListedRowsAsync(most => CloseChoiceRowsToCome(app, most), ct).ConfigureAwait(false);
+        var (found, notTrusted, notRead) = (false, 0, 0);
+        foreach (var row in rows)
+        {
+            if (CloseChoiceOf(row.Id, row, app).Found is { IsClosed: true } close)
+                found |= close.RightId == rightId && !close.Choice.Started && string.Equals(close.ActionTypeCode, actionTypeCode, StringComparison.Ordinal);
+            else if (RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn))?.RightId is not { } named || named == Guid.Empty)
+                notRead++;
+            else if (named == rightId)
+                notTrusted++;
+        }
+
+        if (notTrusted > 0 || notRead > 0 || more)
+        {
+            _logger.LogError("[RULES-CHOICE] right {RightId}: {NotTrusted} close record(s) of it are not trusted; of all rights {NotRead} cannot be read, and there are more than were read: {More}.",
+                rightId, notTrusted, notRead, more);
+        }
+
+        return notTrusted > 0 ? TaskChoiceReadOutcome.NotTrusted
+            : found ? TaskChoiceReadOutcome.Choice
+            : notRead > 0 || more ? TaskChoiceReadOutcome.Unavailable
+            : TaskChoiceReadOutcome.None;
+    }
+
+    /// <summary>The records that wait or are listed, and every one that somebody else changed, whatever it says.</summary>
+    private static QueryExpression CloseChoiceRowsToCome(Guid app, int most)
+    {
+        var query = CloseChoiceRowsCreatedBy(app, most);
+        var which = query.Criteria.AddFilter(LogicalOperator.Or);
+        which.AddCondition(ErrorCodeColumn, ConditionOperator.In, CloseChoiceWaitingCode, CloseChoiceListedCode);
+        which.AddCondition(ModifiedByColumn, ConditionOperator.NotEqual, app);
+        which.AddCondition(ModifiedOnBehalfByColumn, ConditionOperator.NotNull);
+        return query;
+    }
+
     private static QueryExpression CloseChoiceRowsIn(string code, Guid app, int most)
     {
         var query = CloseChoiceRowsCreatedBy(app, most);

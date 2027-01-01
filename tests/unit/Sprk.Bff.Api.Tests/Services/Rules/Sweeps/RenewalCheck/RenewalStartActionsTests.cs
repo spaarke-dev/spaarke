@@ -1079,7 +1079,7 @@ public class RenewalStartActionsTests
         (await Passed(quiet)).Should().Be((RenewalStartDecision.None, 0));
     }
 
-    [Theory(DisplayName = "405o: only a tick that raises, with the switch of the renewals on, decides; it logs the counts by kind and submits no job")]
+    [Theory(DisplayName = "405o: only a tick that raises, with the switch of the renewals on, decides, and starts what it decided; it logs the counts by kind")]
     [InlineData("Off", true, null)]
     [InlineData("ReportOnly", true, false)]
     [InlineData("Raise", false, false)]
@@ -1098,12 +1098,12 @@ public class RenewalStartActionsTests
 
         var lines = world.Log.Entries.Select(e => e.Text).Where(t => t.Contains("slots by decision", StringComparison.Ordinal)).ToList();
         if (decides is { } decided)
-            lines[0].Should().Contain(decided ? "Evaluate=1, Resend=0, CheckPass=0, Wait=0, Show=1" : "slots by decision: not decided");
+            lines[0].Should().Contain(decided ? "Evaluate=1, Resend=0, CheckPass=0, Wait=0, Show=1, Started=0, evaluations started: Evaluate=1," : "slots by decision: not decided");
         else
             (lines.Count, world.Calls).Should().Be((0, 0), "a tick that is off reads nothing");
         lines.Should().NotContain(t => t.Contains(grant.ToString("D", CultureInfo.InvariantCulture)));
 
         // An evaluation is started by a job on the queue, and by nothing else.
-        world.Submitted.Should().BeEmpty();
+        world.Submitted.Should().HaveCount(decides == true ? 1 : 0);
     }
 }
