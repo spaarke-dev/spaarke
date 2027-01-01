@@ -35,12 +35,6 @@ const initial = (summary: string): ICreateMatterFormState => ({
   practiceAreaId: '',
   practiceAreaName: 'Employment',
   matterName: 'Acme v. Beta',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   summary,
 });
 

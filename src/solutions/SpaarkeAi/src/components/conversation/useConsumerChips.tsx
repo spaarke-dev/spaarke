@@ -346,7 +346,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           // The transcript gets a short confirmation instead of the raw draft.
           const isCorrespondence = !isSurfaceLaunch && isCorrespondenceDraft(dispatched.result);
           // R7-4 (UAT 2026-07-21): a `compose-draft-document` result (substantial output — a brief /
-          // memo / analysis) carries editor-ready `body_html`. Route it INTO a Compose tab (verbatim
+          // memo / analysis) carries editor-ready `body_html`. Route it INTO a Compose tab (draft
           // seed) and show only a short confirmation in the transcript — never dump the full document
           // into chat. Same `compose.draft.html` seed the correspondence route uses (no shared-lib change).
           const isDraftDocument =
