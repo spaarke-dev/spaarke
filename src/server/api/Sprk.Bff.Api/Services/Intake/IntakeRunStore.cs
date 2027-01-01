@@ -285,8 +285,8 @@ public class IntakeRunStore
     // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// One page of intake runs, newest first, optionally of one status and one current stage. Only rows of job type Intake run are ever
-    /// read (an Office row never appears, FR-06b); <see cref="IntakeRunAdminView.State"/> is not read.
+    /// One page of intake runs, newest first, optionally of one status and one current stage. Only rows of job type Intake run that name a
+    /// service request are ever read (an Office row, FR-06b, and a workflow's run never appear); <see cref="IntakeRunAdminView.State"/> is not read.
     /// </summary>
     /// <param name="status">A <see cref="ProcessingJobStatus"/> value, or null for every status.</param>
     /// <param name="stage">An <see cref="IntakeRunStage"/> name (<c>sprk_currentstage</c>), or null for every stage.</param>
@@ -299,6 +299,7 @@ public class IntakeRunStore
             PageInfo = new PagingInfo { Count = pageSize, PageNumber = page },
         };
         query.Criteria.AddCondition(RunJobType, ConditionOperator.Equal, (int)ProcessingJobType.IntakeRun);
+        query.Criteria.AddCondition(RunRequest, ConditionOperator.NotNull);
         if (status is { } s)
         {
             query.Criteria.AddCondition(RunStatus, ConditionOperator.Equal, s);
@@ -354,11 +355,13 @@ public class IntakeRunStore
     /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>
     private const int MaxWithoutRunRead = 500;
 
-    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
+    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row, and a workflow's
+    /// run, which names no service request, are never returned).</summary>
     public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
     {
         var row = await RetrieveOrNullAsync(RunEntity, runId, AdminDetailColumns, ct).ConfigureAwait(false);
         return row is null || row.GetAttributeValue<OptionSetValue>(RunJobType)?.Value != (int)ProcessingJobType.IntakeRun
+            || (row.GetAttributeValue<EntityReference>(RunRequest) is null && DurableRunIds.IsWorkflowHarnessKey(row.GetAttributeValue<string>(RunHarnessKey)))
             ? null
             : ToAdminView(row, withState: true);
     }

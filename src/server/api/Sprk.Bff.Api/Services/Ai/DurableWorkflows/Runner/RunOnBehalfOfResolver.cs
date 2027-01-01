@@ -145,27 +145,13 @@ public class RunOnBehalfOfResolver
         bound.CancelAfter(CheckBudget);
         try
         {
-            var query = new QueryExpression(SystemUserEntity)
-            {
-                ColumnSet = new ColumnSet(EligibilityColumns),
-                TopCount = 1,
-            };
-            query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, userId);
-
-            var rows = await _dataverse.RetrieveMultipleAsync(query, bound.Token)
-                .WaitAsync(CheckBudget, cancellationToken).ConfigureAwait(false);
-            if (rows?.Entities?.FirstOrDefault() is not { } user)
+            if (await ClassifyPersonAsync(_dataverse, userId, bound.Token)
+                .WaitAsync(CheckBudget, cancellationToken).ConfigureAwait(false) is not { } eligibility)
             {
                 LogNone(runId, "user_not_found", errorType: null);
                 return null;
             }
 
-            var eligibility = InternalShareEndpoints.ClassifyEligibility(
-                user.GetAttributeValue<bool?>("isdisabled"),
-                user.GetAttributeValue<OptionSetValue>("accessmode")?.Value,
-                user.GetAttributeValue<Guid?>("applicationid") is { } applicationId && applicationId != Guid.Empty ? applicationId : null,
-                isExternal: null,
-                rootIsRestricted: false);
             if (eligibility != InternalShareEndpoints.ShareEligibility.Eligible)
             {
                 LogNone(runId, "ineligible_" + eligibility.ToString().ToLowerInvariant(), errorType: null);
@@ -178,6 +164,31 @@ public class RunOnBehalfOfResolver
             LogNone(runId, "user_read_failed", ex.GetType().Name);
             return null;
         }
+    }
+
+    /// <summary>
+    /// The one eligibility rule (the type remarks, "Who") over one app-only <c>systemuser</c> read; <see langword="null"/> when there is no such
+    /// user. Also asked by <see cref="DurableRunAccessCheck"/>. Unbounded: a fault is the caller's, and so is the time limit.
+    /// </summary>
+    internal static async Task<InternalShareEndpoints.ShareEligibility?> ClassifyPersonAsync(
+        IGenericEntityService dataverse, Guid userId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(SystemUserEntity)
+        {
+            ColumnSet = new ColumnSet(EligibilityColumns),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, userId);
+
+        var rows = await dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        return rows?.Entities?.FirstOrDefault() is not { } user
+            ? null
+            : InternalShareEndpoints.ClassifyEligibility(
+                user.GetAttributeValue<bool?>("isdisabled"),
+                user.GetAttributeValue<OptionSetValue>("accessmode")?.Value,
+                user.GetAttributeValue<Guid?>("applicationid") is { } applicationId && applicationId != Guid.Empty ? applicationId : null,
+                isExternal: null,
+                rootIsRestricted: false);
     }
 
     /// <summary>

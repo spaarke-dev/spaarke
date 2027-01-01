@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -105,6 +106,13 @@ public static class PlaybookFailureCategories
                 or "intake.harness_disabled"
                 or "intake.ai_disabled"
                 or "intake.harness_contract"
+                // A workflow run: its workflow is switched off, broke its own declaration, or its stored run is not one it can go on from.
+                or DurableRunCodes.WorkflowDisabled
+                or DurableRunCodes.StepContract
+                or DurableRunCodes.ResultNotAccepted
+                or DurableRunCodes.StateNotSound
+                or DurableRunCodes.ArgumentsChanged
+                or DurableRunCodes.RecordMismatch
                 or PlaybookRunReasonCodes.Unavailable => Configuration,
 
             // Temporary: a timeout, throttling, a dependency fault, back-pressure, or the run was stopped (a shutdown). The shared values of
@@ -120,6 +128,10 @@ public static class PlaybookFailureCategories
                 or "intake.enqueue_failed"
                 or "intake.triage_trigger_not_queued"
                 or "intake.approval_trigger_not_queued"
+                // A workflow run that could not ask or read something it needs, or whose delivery failed.
+                or DurableRunCodes.AccessNotChecked
+                or DurableRunCodes.ArgumentsNotReadable
+                or DurableRunCodes.ProcessingFailed
                 or PlaybookRunReasonCodes.HostStopping
                 or PlaybookRunReasonCodes.NotAccepted
                 or PlaybookRunReasonCodes.RunLimit
@@ -129,6 +141,7 @@ public static class PlaybookFailureCategories
             // user, or Dataverse refused it (#4179).
             PlaybookRunReasonCodes.AuthUnavailable
                 or PlaybookRunReasonCodes.AuthExpired
+                or DurableRunCodes.AccessRefused
                 or NodeErrorCodes.QueryNoRunUser
                 or NodeErrorCodes.QueryNoReadAccess
                 or NodeErrorCodes.QueryIdentityRefused

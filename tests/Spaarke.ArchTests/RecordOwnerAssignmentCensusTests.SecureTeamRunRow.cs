@@ -72,6 +72,10 @@ public partial class RecordOwnerAssignmentCensusTests
         new RunRowLine("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
             [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
             "in the transaction of the change it is about"),
+        // spaarke-ai-platform-consolidation-r1 task 063h: a workflow's run over documents, which has no parent record of its own.
+        new RunRowLine("DurableRunStore.cs", "OpenDocumentRunRowAsync", RunRowRoute.AloneBeforeTheChange, [ProcessingJobType.IntakeRun],
+            [new RunRowCaller("DurableRunStore.cs", "TryCreateDocumentRunAsync")],
+            "a row of the application's own store, created before the run it records"),
     };
 
     private const string RunRowTable = "sprk_processingjob";
