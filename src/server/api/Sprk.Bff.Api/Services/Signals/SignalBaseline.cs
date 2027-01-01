@@ -170,8 +170,9 @@ public sealed class SignalBaseline
 
             var result = await PassAsync(run, new RecordScope(_evaluator, hold, record, Today()), cursor: null, int.MaxValue, token).ConfigureAwait(false);
             _logger.LogInformation(
-                "Baseline pass of {Table} {RecordId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} willRaise={WillRaise} refused={Refused}.",
-                table, id, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused);
+                "Baseline pass of {Table} {RecordId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} standsBaselined={StandsBaselined} " +
+                "willRaise={WillRaise} refused={Refused}.",
+                table, id, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.StandsBaselined, result.WillRaise, result.Refused);
             return result;
         }, ct);
     }
@@ -243,7 +244,12 @@ public sealed class SignalBaseline
                         passedOver.Add(policy.Code);
                         break;
                     case PolicyBaselineState.Done:
-                        total = total with { WillRaise = total.WillRaise + part.WillRaise, Refused = total.Refused + part.Refused };
+                        total = total with
+                        {
+                            WillRaise = total.WillRaise + part.WillRaise,
+                            Refused = total.Refused + part.Refused,
+                            StandsBaselined = total.StandsBaselined + part.BaselinedSubjects.Count,
+                        };
                         pastDue.AddRange(scope.PastDue.Where(row => part.BaselinedSubjects.Contains(row.Id))
                             .Select(row => new SignalBaselineItem(policy.Code, row.Table, row.Id)));
                         break;
@@ -488,6 +494,11 @@ public sealed record SignalBaselineResult(SignalBaselineOutcome Outcome, string?
 {
     /// <summary>The Signals written as Baselined.</summary>
     public int Baselined { get; init; }
+
+    /// <summary>The hits that are not live and whose latest Signal stands as Baselined at the end of the call: those in <see cref="Baselined"/> and
+    /// those of an earlier call, also one for a batch. A hit with evidence dated after the pass can be in this number and in
+    /// <see cref="WillRaise"/>.</summary>
+    public int StandsBaselined { get; init; }
 
     /// <summary>At most how many of the hits raise a Signal once the rows count: the live ones, also while a mute or a quiet window holds them back
     /// or when their core record is refused, and those that are not live but whose evidence is dated after the pass, or whose open Signal is of

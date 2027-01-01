@@ -2167,7 +2167,12 @@ by itself.
 `POST /api/monitoring/records/{table}/{id}/dont-monitor`, on records that they may write themselves; the team gives no right on a record. Every
 call gives a reason of 10 to 500 characters and writes one Decision Record about the record, with the person and the reason. Everyone who may
 read that Decision Record can read the reason, and for an invoice everyone who may open its review, so it must not state what those people
-may not know. For a budget or a budget revision, they are the same people as for a Decision Record about its matter or project.
+may not know. For a budget or a budget revision, they are the same people as for a Decision Record about its matter or project. A screen that
+offers this must show who can read the reason next to the field, before typing.
+
+A record must be filed first, for example under its matter: a communication that is filed under nothing is refused, and so is a To Do, an event
+or a service request that is filed under nothing and owned by a person. A flagged record that has lost its filing can be cleared after it is
+filed again.
 
 A clear first runs the monitoring rules for the record. It can take 90 seconds, and it is refused while a nightly evaluation runs. When
 Signals may rise anyway, the answer says how many, and the caller confirms these numbers.

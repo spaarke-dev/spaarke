@@ -474,15 +474,16 @@ public static class DontMonitorDecisionKey
 public sealed record DontMonitorDecisionRecordRequest(
     DecisionRecordRef Subject, Guid RequestId, bool DontMonitor, string Reason, Guid ConfirmedByUserId)
 {
-    /// <summary>What the pass before a clear counted, as the person confirmed it; null when no pass ran.</summary>
+    /// <summary>What the pass before a clear counted; null when no pass ran.</summary>
     public DontMonitorPassCounts? Pass { get; init; }
 
     /// <summary>True when the flag had the value before this request: the record then says so, and not that this person changed it.</summary>
     public bool HadTheValue { get; init; }
 }
 
-/// <summary>The counts of a baseline pass in the facts of a clear. <paramref name="PassedOver"/> is the number of policies, without their codes.</summary>
-public sealed record DontMonitorPassCounts(int WillRaise, int Refused, int Baselined, int PassedOver);
+/// <summary>The counts of a baseline pass in the facts of a clear. <paramref name="StandsBaselined"/> is what stands as baselined when the flag was
+/// cleared, by an earlier pass too; <paramref name="PassedOver"/> is the number of policies, without their codes.</summary>
+public sealed record DontMonitorPassCounts(int WillRaise, int Refused, int StandsBaselined, int PassedOver);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
@@ -906,6 +907,10 @@ public static class DecisionRecordEvents
     /// <summary>Warning (task 042b, D-169): a filed communication's gate record could not be re-owned, read back, or have its shares
     /// revoked. Ids only; the filing stands.</summary>
     public static readonly EventId FilingReownFailed = new(50317, nameof(FilingReownFailed));
+
+    /// <summary>Error (spaarke-data-onboarding-r1 task 046): Don't Monitor was changed and its Decision Record was not written. Table, record id,
+    /// request id, value and the refusal reason only, never the person or their reason.</summary>
+    public static readonly EventId DontMonitorNotRecorded = new(50389, nameof(DontMonitorNotRecorded));
 }
 
 /// <summary>Thrown when the writer refuses a review. NOTHING was written. The commit route reports it and writes no record.</summary>
@@ -3189,7 +3194,7 @@ public sealed class DecisionRecordWriter
 
     /// <summary>What a record says when the flag had the value before the request.</summary>
     internal const string DontMonitorHadTheValue =
-        "the flag already had this value when this request ran, and no decision was recorded for it";
+        "the flag already had this value when this request ran";
 
     private static readonly object[] DontMonitorLookupCodes =
         [.. DecisionActionCatalog.MonitoringActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
@@ -3223,30 +3228,6 @@ public sealed class DecisionRecordWriter
                 isOtherContent: true);
     }
 
-    /// <summary>The newest Don't Monitor decision about a record and the value it decided; null when there is none.</summary>
-    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.DontMonitorLookupFailed"/>: the lookup faulted.</exception>
-    public async Task<(Guid RecordId, bool DontMonitor)?> NewestDontMonitorDecisionAsync(DecisionRecordRef subject, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(subject);
-        try
-        {
-            var query = new QueryExpression(Table) { ColumnSet = new ColumnSet("sprk_actioncode"), TopCount = 1, NoLock = true };
-            query.Criteria.AddCondition(SubjectLookupByEntity[subject.Entity], ConditionOperator.Equal, subject.Id);
-            await AddWriterFilterAsync(query, DontMonitorLookupCodes, ct).ConfigureAwait(false);
-            query.AddOrder("createdon", OrderType.Descending);
-            return (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault() is { } newest
-                ? (newest.Id, newest.GetAttributeValue<string>("sprk_actioncode") == DecisionActionCatalog.SetDontMonitorCode)
-                : null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            throw new DecisionRecordRefusedException(
-                DecisionRecordRefusalReason.DontMonitorLookupFailed,
-                "The newest Don't Monitor decision of the record could not be read, so nothing was written.",
-                innerException: ex);
-        }
-    }
-
     /// <summary>
     /// Everything that can refuse the Decision Record of this request for good, asked before the flag is written: the request, the column sizes, the
     /// subject, the core and the owner. <see cref="WriteDontMonitorDecisionAsync"/> takes the answer and files and owns the record by it without a
@@ -3260,6 +3241,7 @@ public sealed class DecisionRecordWriter
         {
             var plan = ValidateDontMonitor(request);
             _ = Content(DontMonitorReview(request, plan, core: null), plan);
+            await RequireFiledAsync(request.Subject, ct).ConfigureAwait(false);
             var (core, derived) = await DontMonitorCoreAsync(request.Subject, ct).ConfigureAwait(false);
             var (_, owner) = await FiledAndOwnedAsync(DontMonitorReview(request, plan, core), handed: null, ct, derived).ConfigureAwait(false);
             return new DontMonitorFiling(core, owner);
@@ -3309,6 +3291,43 @@ public sealed class DecisionRecordWriter
         {
             LogRefusal(request.RequestId, ex);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// A communication that is filed under nothing is refused; so is a To Do, an event or a service request that is filed under nothing and owned by
+    /// no team. What a record is filed under is the ownership resolver's answer for its row (<see cref="RecordOwnershipContext.OrderedParentsOf"/>).
+    /// </summary>
+    private async Task RequireFiledAsync(DecisionRecordRef subject, CancellationToken ct)
+    {
+        if (subject.Entity is not (GateSubjectEntity or "sprk_todo" or "sprk_event" or "sprk_servicerequest"))
+        {
+            return;
+        }
+
+        Entity? row;
+        try
+        {
+            var query = new QueryExpression(subject.Entity) { ColumnSet = new ColumnSet(true), TopCount = 1, NoLock = true };
+            query.Criteria.AddCondition($"{subject.Entity}id", ConditionOperator.Equal, subject.Id);
+            row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.DontMonitorLookupFailed,
+                "What the record the decision is about is filed under could not be read, so nothing was written.",
+                innerException: ex);
+        }
+
+        var isFiled = row is not null
+            && RecordOwnershipContext.OrderedParentsOf(row).Any(parent => parent != new RecordOwnershipParent(subject.Entity, subject.Id));
+        var mayBeUnfiled = subject.Entity != GateSubjectEntity && row?.GetAttributeValue<EntityReference>("owningteam") is { Id: var team } && team != Guid.Empty;
+        if (!isFiled && !mayBeUnfiled)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.SubjectUnfileable,
+                "The record the decision is about is filed under nothing; nothing was written.");
         }
     }
 
@@ -3386,6 +3405,7 @@ public sealed class DecisionRecordWriter
             ["recordId"] = r.Subject.Id,
             ["dontMonitor"] = r.DontMonitor,
             ["person"] = r.ConfirmedByUserId,
+            ["flagChanged"] = !r.HadTheValue,
         };
         if (r.HadTheValue)
         {
@@ -3396,8 +3416,12 @@ public sealed class DecisionRecordWriter
         {
             facts["willRaise"] = pass.WillRaise;
             facts["refused"] = pass.Refused;
-            facts["baselined"] = pass.Baselined;
+            facts["standAsBaselinedWhenCleared"] = pass.StandsBaselined;
             facts["passedOverPolicies"] = pass.PassedOver;
+        }
+        else if (!r.DontMonitor)
+        {
+            facts["baselineRan"] = false;
         }
 
         return new DecisionRecordRequest(

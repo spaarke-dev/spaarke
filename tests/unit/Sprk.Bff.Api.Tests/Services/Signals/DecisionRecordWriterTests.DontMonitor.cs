@@ -79,6 +79,8 @@ public sealed partial class DecisionRecordWriterTests
         var h = DmHarness(budgetMatter: MatterId);
         if (matterColumn is not null)
             h.Rows[(table, DmRecord)] = new Entity(table, DmRecord) { [matterColumn] = Link("sprk_matter", MatterId) };
+        else if (table == "sprk_servicerequest")
+            h.Rows[(table, DmRecord)] = new Entity(table, DmRecord) { ["owningteam"] = Link("team", Guid.NewGuid()) };
 
         var written = await WriteAsync(h, DontMonitor(table));
 
@@ -120,12 +122,13 @@ public sealed partial class DecisionRecordWriterTests
         h.Row.GetAttributeValue<string>("sprk_actioncode").Should().Be("monitoring.flag.clear");
         var facts = DmFacts(h.Row);
         facts.EnumerateObject().Select(f => f.Name).Should().BeEquivalentTo(
-            "table", "recordId", "dontMonitor", "person", "willRaise", "refused", "baselined", "passedOverPolicies");
+            "table", "recordId", "dontMonitor", "person", "flagChanged", "willRaise", "refused", "standAsBaselinedWhenCleared", "passedOverPolicies");
         facts.GetProperty("table").GetString().Should().Be("sprk_matter");
         facts.GetProperty("recordId").GetGuid().Should().Be(DmRecord);
         facts.GetProperty("dontMonitor").GetBoolean().Should().BeFalse();
         facts.GetProperty("person").GetGuid().Should().Be(DmPerson);
-        new[] { "willRaise", "refused", "baselined", "passedOverPolicies" }.Select(n => facts.GetProperty(n).GetInt32()).Should().Equal(1, 2, 3, 4);
+        facts.GetProperty("flagChanged").GetBoolean().Should().BeTrue();
+        new[] { "willRaise", "refused", "standAsBaselinedWhenCleared", "passedOverPolicies" }.Select(n => facts.GetProperty(n).GetInt32()).Should().Equal(1, 2, 3, 4);
     }
 
     [Theory]
@@ -137,8 +140,11 @@ public sealed partial class DecisionRecordWriterTests
 
         await WriteAsync(h, DontMonitor(value: value) with { HadTheValue = true });
 
-        DmFacts(h.Row).GetProperty("note").GetString().Should()
-            .Be("the flag already had this value when this request ran, and no decision was recorded for it");
+        var facts = DmFacts(h.Row);
+        facts.GetProperty("note").GetString().Should().Be("the flag already had this value when this request ran");
+        facts.GetProperty("flagChanged").GetBoolean().Should().BeFalse();
+        facts.EnumerateObject().Select(f => f.Name).Should().NotContain("willRaise", "no baseline ran, so there is no number of one");
+        if (!value) facts.GetProperty("baselineRan").GetBoolean().Should().BeFalse();
         h.Row.GetAttributeValue<string>("sprk_steps").Should().Contain("Unchanged");
     }
 
@@ -356,29 +362,12 @@ public sealed partial class DecisionRecordWriterTests
     }
 
     [Fact]
-    public async Task DontMonitor_TheNewestDecision_IsTheWritersLastOneAboutTheRecord()
-    {
-        var h = DmHarness();
-        var subject = new DecisionRecordRef("sprk_matter", DmRecord);
-        (await h.Writer.NewestDontMonitorDecisionAsync(subject)).Should().BeNull();
-        var written = await WriteAsync(h, DontMonitor());
-
-        (await h.Writer.NewestDontMonitorDecisionAsync(subject)).Should().Be((written.RecordId, true));
-        (await h.Writer.NewestDontMonitorDecisionAsync(new DecisionRecordRef("sprk_matter", MatterId))).Should().BeNull();
-
-        var query = h.Lookups[^1];
-        query.Orders.Should().ContainSingle().Which.Should().Match<OrderExpression>(o => o.AttributeName == "createdon" && o.OrderType == OrderType.Descending);
-        query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "createdby").And.Contain(c => c.AttributeName == "createdonbehalfby");
-    }
-
-    [Fact]
     public async Task DontMonitor_ALookupThatFaults_IsAFault_AndNotNoDecision()
     {
         var h = DmHarness();
         h.LookupFault = new TimeoutException();
 
         (await RefusedAsync(() => h.Writer.FindDontMonitorDecisionAsync(DontMonitor()))).Reason.Should().Be(DecisionRecordRefusalReason.DontMonitorLookupFailed);
-        (await RefusedAsync(() => h.Writer.NewestDontMonitorDecisionAsync(DontMonitor().Subject))).Reason.Should().Be(DecisionRecordRefusalReason.DontMonitorLookupFailed);
     }
 
     // ── The two walls ────────────────────────────────────────────────────────────────────────────────────────────────────

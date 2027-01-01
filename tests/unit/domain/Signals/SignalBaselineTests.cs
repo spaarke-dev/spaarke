@@ -259,7 +259,7 @@ public partial class SignalReevaluationJobTests
         };
 
         (await BatchPassAsync(h, MattersAndCommunications, batch, lease: lease)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 });
 
         others.Should().NotBeEmpty().And.OnlyContain(s => s == ScheduledJobLeaseStatus.HeldElsewhere);
         (await lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, null, RenewalStep, default)).Status
@@ -303,7 +303,7 @@ public partial class SignalReevaluationJobTests
 
         h.Org.CreateFaultFor = null;
         (await BatchPassAsync(h, MattersAndCommunications, batch, busy.Cursor)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 2, Refused = 1 });
     }
 
     [Fact]
@@ -371,7 +371,7 @@ public partial class SignalReevaluationJobTests
 
         var result = await BatchPassAsync(h, MattersAndCommunications, batch);
 
-        result.Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+        result.Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 });
         var signal = h.Org.CreatedPayloads.Should().ContainSingle().Subject;
         signal.LogicalName.Should().Be("sprk_signal", "no Work Item and no Decision Record");
         signal.GetAttributeValue<OptionSetValue>("sprk_signalstatus").Value.Should().Be(SignalWriter.SignalStatusResolved);
@@ -413,11 +413,11 @@ public partial class SignalReevaluationJobTests
         var (h, batch) = WithBatchMatter(live: false, (future ? RunAt.UtcDateTime.AddDays(3) : Old, true));
         var willRaise = future ? 1 : 0;
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, WillRaise = willRaise });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1, WillRaise = willRaise });
         h.Clock.Advance(TimeSpan.FromMinutes(5));
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = willRaise });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { StandsBaselined = 1, WillRaise = willRaise });
 
         h.Org.Rows.Should().ContainSingle();
         await ReleaseAndRunAsync(h, batch);
@@ -646,7 +646,7 @@ public partial class SignalReevaluationJobTests
 
         h.Org.RetrieveFault = null;
         (await BatchPassAsync(h, MattersAndCommunications, batch, failed.Cursor)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 }, "the calls add up");
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 2, Refused = 1 }, "the calls add up");
         h.Org.Rows.Should().HaveCount(2);
     }
 
@@ -663,7 +663,7 @@ public partial class SignalReevaluationJobTests
 
         h.Org.OwnerReadBack = null;
         (await BatchPassAsync(h, MattersAndCommunications, batch, failed.Cursor)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 2 }, "the calls add up");
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 2, StandsBaselined = 3 }, "the calls add up");
     }
 
     [Fact]
@@ -713,7 +713,7 @@ public partial class SignalReevaluationJobTests
         h.Sysadmin.FetchFaultOn = table => table == "sprk_todo" ? MissingColumnFault("sprk_todo", "sprk_duedate") : null;
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, PassedOver = ["A-TODO"] });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1, PassedOver = ["A-TODO"] });
 
         h.Sysadmin.AddPolicy("B-INVALID", SignalWriter.LaneDo, true, "{}", "x");
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should().BeEquivalentTo(
@@ -734,7 +734,7 @@ public partial class SignalReevaluationJobTests
         h.Sysadmin.SetMatterScope("B-TODO", MatterId); // a matter scope on a rule that is not about matters
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, PassedOver = ["A-TENANT", "B-TODO"] });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1, PassedOver = ["A-TENANT", "B-TODO"] });
         h.Org.CreatedPayloads.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_dedupekey").Should().StartWith(PolicyCode + "|");
     }
 
@@ -1073,10 +1073,10 @@ public partial class SignalReevaluationJobTests
         SubjectOf(h, OtherMatterId)[SignalGuardTerms.FlagColumn] = true;
 
         (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 });
         h.Clock.Advance(TimeSpan.FromMinutes(5));
         (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed));
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { StandsBaselined = 1 });
 
         h.Org.Rows.Values.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_dedupekey").Should().Be(Key(PolicyCode, "sprk_matter", MatterId, 1));
         h.Org.Updates.Should().BeEmpty();
@@ -1107,6 +1107,59 @@ public partial class SignalReevaluationJobTests
         h.Org.Rows.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task BaselineRecord_ABudgetRevisionBesideALiveOne_LeavesAnOlderBaselinedSignalUncounted(bool liveOne, int stands)
+    {
+        const string body = """{"type":"Existence","subject":"sprk_matter","when":{},"all":[{"exists":"sprk_budgetrevision","path":"sprk_matter","filter":{"sprk_revisedon":{">=":"now-30d"}}}]}""";
+        var h = new Harness().WithMatterHit(MatterId);
+        h.Sysadmin.AddPolicy(PolicyCode, SignalWriter.LaneDecide, true, body, "A budget was revised.");
+        Entity Revision(bool flagged) => new("sprk_budgetrevision", Guid.NewGuid())
+        {
+            ["sprk_matter"] = new EntityReference("sprk_matter", MatterId),
+            ["sprk_revisedon"] = Old,
+            [SignalGuardTerms.FlagColumn] = flagged,
+        };
+        var revision = Revision(flagged: true);
+        h.Sysadmin.Stub(revision);
+        h.Sysadmin.WitnessRows["sprk_budgetrevision"] = liveOne ? [revision, Revision(flagged: false)] : [revision];
+        h.Org.SeedSignal(Key(PolicyCode, "sprk_matter", MatterId, 1), SignalWriter.SignalStatusResolved, SignalWriter.ResolutionBaselined,
+            coreId: MatterId, policyId: h.Sysadmin.PolicyIdOf(PolicyCode), versionId: h.Sysadmin.CurrentVersionOf(PolicyCode));
+
+        var result = await BaselineOf(h).BaselineRecordAsync("sprk_budgetrevision", revision.Id);
+
+        (result.Outcome, result.Baselined, result.StandsBaselined).Should().Be((SignalBaselineOutcome.Completed, 0, stands));
+    }
+
+    [Fact]
+    public async Task BaselineRecord_RunTwiceAroundAConfirmation_ReportsTheSameNumberStanding()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+        h.Sysadmin.WitnessRows["sprk_communication"].Clear();
+        AddCommunication(h, MatterId, RunAt.UtcDateTime.AddDays(2), batch: null); // dated in the future: it can raise, so a person confirms
+        SubjectOf(h, MatterId)[SignalGuardTerms.FlagColumn] = true;
+
+        var first = await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId);
+        var second = await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId);
+
+        (first.Baselined, first.StandsBaselined, first.WillRaise).Should().Be((1, 1, 1));
+        (second.Baselined, second.StandsBaselined, second.WillRaise).Should().Be((0, 1, 1));
+    }
+
+    [Fact]
+    public async Task BaselineRecord_ABaselinedConditionThatNoLongerHolds_IsNotCounted()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+        SubjectOf(h, MatterId)[SignalGuardTerms.FlagColumn] = true;
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).StandsBaselined.Should().Be(1);
+
+        h.Sysadmin.WitnessRows["sprk_communication"].Clear();
+
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed));
+    }
+
     [Fact]
     public async Task BaselineRecord_LeavesTheSignalsOfOtherSubjectsAlone()
     {
@@ -1118,7 +1171,7 @@ public partial class SignalReevaluationJobTests
         h.WithMatterHit(third); // raises on its own
 
         (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 }, "the pass is about the one record");
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 }, "the pass is about the one record");
 
         h.Org.Updates.Should().BeEmpty();
         h.Org.ConditionalUpdates.Should().BeEmpty();

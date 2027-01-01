@@ -99,7 +99,7 @@ In the BFF (`bff-extensions.md`): the record's rights are asked with the caller'
 | `MONITORING_CONFIRMATION_REQUIRED` | 409 | With `confirm` (`willRaise`, `refused`, `passedOver`, `passedOverOthers`) and `pastDue` |
 | `MONITORING_REQUEST_ID_USED` | 409 | The `requestId` is recorded with another value, reason or person |
 | `MONITORING_RECORD_CHANGED` | 409 | The row version changed twice |
-| `MONITORING_DECISION_REFUSED` | 409 | No Decision Record can be filed about the record; asked before the pass and the flag |
+| `MONITORING_DECISION_REFUSED` | 409 | No Decision Record can be filed about the record, which must be filed first; asked before the pass and the flag |
 | `MONITORING_UNAVAILABLE` | 503 | A question or the flag write was not answered |
 | `MONITORING_DECISION_NOT_RECORDED` | 503 | The flag was changed, its record was not written; the same request writes it |
 
@@ -109,11 +109,48 @@ The last five are not in the task file. They keep ends apart that need different
 
 The reason is in `sprk_reason` of the Decision Record and nowhere else: not in the facts, not in a log.
 
-- **Owner.** `DecisionRecordWriter.OwnershipContextOf` asks for the owner with the core record first, then the subject, then every stamp. A record about a budget or a revision names the same matter or project as one about that matter or project, so it has the same owner. Tests: `DontMonitor_TheOwnerOfABudgetOrRevisionsRecord_IsThatOfItsMatter` (secure and ordinary, both tables) and `DontMonitor_AMatterAndAProjectOfWhichOneIsSecure_AreOwnedAsSecure`.
-- **Lineage.** `SecureChildLineage` has both lookups on `sprk_decisionrecord`, beside `sprk_matter` and `sprk_project`; `ExternalMarker` stays None.
-- **Routes of the BFF.** The worklist reads a Decision Record as the caller (`WorklistDecisionRecord`). The review of an invoice is the exception: `InvoiceReviewReadService.ReadHistoryAsync` reads the records about the invoice as the application, with the reason. So the reason of a decision about an **invoice** is also shown to everyone who may open its review. The external outcome of an invoice takes the reason from the record of a line decision only (`FirmFindingsProjection`), so never from this one. No route shows the records of a budget or a revision.
+- **Budget and budget revision:** the same people as for a Decision Record about its matter or project. Tests:
+  `DontMonitor_TheOwnerOfABudgetOrRevisionsRecord_IsThatOfItsMatter`, `DontMonitor_AMatterAndAProjectOfWhichOneIsSecure_AreOwnedAsSecure`.
+- **Invoice:** also everyone who may open its review. The external outcome of the invoice does not change:
+  `AMonitoringDecisionAboutTheInvoice_ChangesNothingInTheAnswer`.
 
-Answer: for a budget or a revision, the same people as for the same record about its matter. The guide and the route's help text say so, and name the invoice.
+A screen that offers this shows who can read the reason next to the field, before typing. The guide and the route's description say so.
+
+### What a request id does
+
+- Once its Decision Record is written, a request id writes nothing again: the same value, reason and person is 200, anything else 409. It is
+  looked for first, and once more directly before the flag write.
+- Every new request id writes a Decision Record, also when the flag has the value already. That record has `flagChanged: false`, the outcome
+  Unchanged and the text "the flag already had this value when this request ran". A clear that finds the flag off runs no pass; its record has
+  `baselineRan: false` and no numbers.
+- A request id whose record was never written counts as unused: repeating it is decided anew and leaves a record. So a screen keeps a request
+  id only for one open form and its retries.
+- After the flag write the Decision Record is tried twice under one derived record id, within the 30 seconds of the flag write. Then it is
+  `MONITORING_DECISION_NOT_RECORDED`, whatever the fault, with the error event 50389 (table, record id, request id, value, fault).
+
+### The number of baselined conditions
+
+`baselined` in the answer and `standAsBaselinedWhenCleared` in the facts are `SignalBaselineResult.StandsBaselined`: the hits that are not live
+and stand as baselined when the flag was cleared. Those of an earlier clear or a batch count too, so it is never what this clear baselined. A
+hit with evidence dated in the future can be in this number and in `willRaise`. `confirm` compares `willRaise`, `refused` and the passed-over
+policies only.
+
+### Records filed under nothing
+
+| Table | Filed under nothing |
+|---|---|
+| Communication | Refused |
+| To Do, event, service request | Refused when a person owns it; taken when a team does |
+| Budget, budget revision | Refused without a matter or project |
+| Matter, project, work assignment, invoice | No such rule |
+
+What a record is filed under is the ownership resolver's answer for its row (`RecordOwnershipContext.OrderedParentsOf`), read as the
+application. Refused is `MONITORING_DECISION_REFUSED`, a fault `MONITORING_UNAVAILABLE`; both before the pass and the flag, for set and clear. A
+flagged record that has lost its filing can be cleared after it is filed again.
+
+### Criterion 5 of the task
+
+`MonitoringFlagWriteRefusalTests` proves that the generic writers refuse the flag; the tests of this route do not repeat it.
 
 ### Deviations
 
@@ -128,8 +165,7 @@ Answer: for a budget or a revision, the same people as for the same record about
 - The stamps of a record about a budget revision do not follow a later move of the budget. A record about a budget is repaired by the stamp job, when its writes to Decision Records are released.
 - `monitoring.flag.*` is not shown in the Decided tab.
 - A record whose pass needs more than 90 seconds in one go does not complete by itself: the pass has no cursor, and a repeat starts at the first policy and skips only what is written. Measure one record on DEV before the live step.
-- A record that gets no owner for a Decision Record, such as an unfiled one without an owning unit, is refused before the flag.
-- Two calls at the same time with one `requestId` and opposite values: both can pass the lookup. The second then finds the other's record and answers `MONITORING_DECISION_NOT_RECORDED`; its repeat is `MONITORING_REQUEST_ID_USED`.
+- A record that gets no owner for a Decision Record is refused before the flag.
 - A flag write whose answer is lost is `MONITORING_UNAVAILABLE`. The repeat finds the value and writes the record with the sentence that the flag had it already.
 - No build with these lines runs in an environment before the two columns exist there; the way back takes the build first. Deleting a budget or a revision removes the link of its records only.
 - The two lookups and the `BDRV` row are on DEV since 2027-01-01. The owner decides whether they stay; nothing here relies on them.
@@ -146,8 +182,24 @@ Each rule was broken once, the named test failed, and the file was restored.
 | `Refused` above 0 needs no confirmation | `EachOfTheThree_NeedsAConfirmation` |
 | The rights are not asked again after the pass | `ARightLostDuringThePass_ClearsNothing_AlsoWithAConfirm` |
 | The key is not looked up first | `ARepeat_WritesNothing_AlsoWhenTheFlagWasChangedSince` |
-| The newest decision counts with either value | `AFlagThatWasChangedWithoutADecision_IsRecorded_AlsoWhenTheNewestDecisionSaysTheOther` |
-| The oldest decision counts as the newest | `DontMonitor_TheNewestDecision_IsTheWritersLastOneAboutTheRecord` |
+| The key is not looked up again before the flag write | `ARecordOfTheSameRequestId_WrittenMeanwhile_IsFoundBeforeTheFlagWrite` |
+| The Decision Record is tried once | `ADecisionWhoseFirstTryTimesOut_IsTriedOnceMore_AndIs200_WithOneRecord` |
+| A try waits for a Dataverse that does not answer | `ACreateThatNeverAnswers_IsGivenUp_AndBothTriesEndWithinTheWriteLimit` |
+| Only the writer's refusal counts as a failed try | the same test |
+| A record that was not written is answered as done | `AnyFaultAfterTheFlagWrite_IsNotRecorded_AndNeverUnavailable`, `ARequestWhoseDecisionWasNeverWritten_IsDecidedAnew_AfterAnotherOne` |
+| The error line has no code of its own | `ADecisionThatCannotBeWritten_Is503_AndTheSameRequestWritesIt` |
+| A failed flag write is not logged when the caller has gone | `AFlagWriteThatIsNotAnswered_IsUnavailable_AndLoggedOnce_AlsoWhenTheCallerHasGone` |
+| A flag that has the value writes no record | `AFlagThatHasTheValue_IsNotWritten_AndEachRequestIdHasItsOwnDecision` |
+| `flagChanged` is always true; `baselineRan` is true without a pass | `DontMonitor_AFlagThatHadTheValue_IsNotSaidToBeThisPersonsChange` |
+| A flag that another person cleared during the pass loses the numbers | `AFlagThatSomebodyElseClearedDuringThePass_IsNotSaidToBeThisPersonsChange` |
+| A live subject's older baseline counts as standing | `BaselineRecord_ABudgetRevisionBesideALiveOne_LeavesAnOlderBaselinedSignalUncounted` |
+| Standing is what this call wrote | `BaselineRecord_RunTwiceAroundAConfirmation_ReportsTheSameNumberStanding` |
+| The answer, or the record, holds what this call wrote | `WhatThePassCouldNotTake_Is409_AndExactlyItsConfirmClears` |
+| An unfiled To Do, event or service request of a person is taken; an unfiled communication of a team is taken | `ARecordFiledUnderNothing_Is409_BeforeTheFlagAndThePass` |
+| An unfiled record of a team is refused | `ARecordThatIsFiled_OrIsATeamsAndNoCommunication_IsTaken` |
+| A filing that cannot be read is no filing | `AFilingThatCannotBeRead_Is503_AndNothingIsWritten` |
+| The firm's outcome takes the reason of any record with the line's link | `AMonitoringDecisionAboutTheInvoice_ChangesNothingInTheAnswer` (the two with a line link) |
+| The review page has no words for the two codes, and counts them as decisions | `decisionModel.test.ts`, the three tests of Don't Monitor |
 | The owner is not asked before the flag | `ARecordWithoutAnOwnerForItsDecision_Is409_BeforeTheFlagAndThePass` |
 | The caller's cancellation counts after the flag write | `ACallerWhoGoesAwayAtTheFlagWrite_LeavesNoFlagWithoutItsDecision` (strengthened: it passed at first) |
 | A changed row version is not read again | `ARecordWrittenMeanwhile_IsDecidedAgainOnce_AndThenIs409` |
@@ -183,6 +235,9 @@ Entries for the new surface, each with its reason; no rule was widened and no ba
   22461 passed, 7 skipped (live), 0 failed.
 - ArchTests, 113 affected classes: 2471 passed, 4 failed for missing list entries; after the entries, the six classes concerned: 225 passed.
 - The client's adapter tests: 115 passed. Neither complete suite was run.
+- After the first review: Monitoring, Signals, Decision Records, firm findings and invoice review: 8723 passed, 7 skipped (live), 0 failed.
+  The client of the invoice review: 788 passed. ArchTests, 31 affected classes: 629 passed, 1 failed (the number of the new error event was
+  taken); with another number, that class and four others: 83 passed.
 
 ### Open
 

@@ -19,7 +19,7 @@ using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 namespace Sprk.Bff.Api.Tests.Api.Monitoring;
 
 /// <summary>
-/// One flagged (or unflagged) matter, its Decision Records, the team and the caller's rights, for the Don't Monitor route
+/// One flagged (or unflagged) record, a matter unless a test says otherwise, its Decision Records, the team and the caller's rights, for the Don't Monitor route
 /// (spaarke-data-onboarding-r1 task 046). The access checks, the service, the writer and the team resolution are the real ones; doubled are the
 /// Dataverse reads and writes, the questions asked with the caller's token, and the baseline pass.
 /// </summary>
@@ -34,21 +34,25 @@ internal sealed class DontMonitorWorld
 
     private readonly Directory _directory = Directory.Standard();
     private readonly Mock<IGenericEntityService> _teamReads = new(MockBehavior.Strict);
+    private readonly string _table;
     private long _version = 7;
+    private int _standsBaselined;
 
-    public DontMonitorWorld(bool flagged, RecordOwnerResolution? owner = null)
+    public DontMonitorWorld(bool flagged, RecordOwnerResolution? owner = null, string table = Table, IRecordOwnershipResolver? owners = null)
     {
-        Writer = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness(owner));
-        Writer.Rows[(Table, Record)] = new Entity(Table, Record) { ["sprk_dontmonitor"] = flagged, ["versionnumber"] = _version };
-        Writer.BeforeCreate = _ =>
+        _table = table;
+        Writer = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness(owner, owners));
+        Row = new Entity(table, Record) { ["sprk_dontmonitor"] = flagged, ["versionnumber"] = _version };
+        Writer.Rows[(table, Record)] = Row;
+        Writer.BeforeCreate = row =>
         {
             Steps.Add("decision");
-            if (DecisionFault is { } fault) throw fault;
+            if ((DecisionFault ?? OnDecision?.Invoke(row)) is { } fault) throw fault;
         };
         Writer.QueryFault = (query, _) =>
         {
-            if (query.EntityName == "sprk_decisionrecord" && query.TopCount != 1) Steps.Add("key");
-            return null;
+            if (query.EntityName == "sprk_decisionrecord") Steps.Add("key");
+            return ReadFault?.Invoke(query);
         };
         Writer.Entities.Setup(e => e.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, CancellationToken _) => table == "sprk_policy" ? "sprk_policies" : table + "s");
@@ -102,7 +106,8 @@ internal sealed class DontMonitorWorld
     /// <summary>What was asked and written, in order: rights, membership, key, pass, flag, decision.</summary>
     public List<string> Steps { get; } = [];
     public List<(string Table, Guid Id, Dictionary<string, object> Fields)> FlagWrites { get; } = [];
-    public bool Flag => Writer.Rows[(Table, Record)].GetAttributeValue<bool>("sprk_dontmonitor");
+    public Entity Row { get; }
+    public bool Flag => Row.GetAttributeValue<bool>("sprk_dontmonitor");
 
     /// <summary>The caller's rights on a record; null is no answer.</summary>
     public Func<Guid, AccessRights?> Rights { get; set; } = id => id == Record ? AccessRights.Read | AccessRights.Write : AccessRights.None;
@@ -112,16 +117,20 @@ internal sealed class DontMonitorWorld
     public bool MembershipNeverAnswers { get; set; }
     public HashSet<Guid> ReadablePolicies { get; } = [];
 
+    /// <summary>What a pass finds; its <see cref="SignalBaselineResult.Baselined"/> is what it writes when nothing stands as baselined yet.</summary>
     public Func<CancellationToken, Task<SignalBaselineResult>> Pass { get; set; } = _ => Task.FromResult(new SignalBaselineResult(SignalBaselineOutcome.Completed));
     public Action? BeforeFlagWrite { get; set; }
     public Exception? DecisionFault { get; set; }
 
+    /// <summary>Runs inside each create of a Decision Record; the create fails with what it returns.</summary>
+    public Func<Entity, Exception?>? OnDecision { get; set; }
+    public Func<QueryExpression, Exception?>? ReadFault { get; set; }
+
     /// <summary>Someone else writes the record, with the flag as it is or another.</summary>
     public void SetFlag(bool flag)
     {
-        var row = Writer.Rows[(Table, Record)];
-        row["sprk_dontmonitor"] = flag;
-        row["versionnumber"] = ++_version;
+        Row["sprk_dontmonitor"] = flag;
+        Row["versionnumber"] = ++_version;
     }
 
     /// <summary>A policy that the pass could not judge.</summary>
@@ -138,12 +147,18 @@ internal sealed class DontMonitorWorld
 
     public Task<DontMonitorResult> ApplyAsync(
         bool value, DontMonitorConfirmation? confirm = null, Guid? requestId = null, string reason = "Agreed with the client", CancellationToken ct = default) =>
-        Service.ApplyAsync(Request(value, requestId, reason), confirm, Token, ct);
+        Service.ApplyAsync(Request(value, requestId, reason) with { Subject = new DecisionRecordRef(_table, Record) }, confirm, Token, ct);
 
-    private Task<SignalBaselineResult> PassAsync(string table, Guid id, CancellationToken ct)
+    private async Task<SignalBaselineResult> PassAsync(string table, Guid id, CancellationToken ct)
     {
         Steps.Add("pass");
-        return table == Table && id == Record && Flag ? Pass(ct) : throw new InvalidOperationException("The pass runs on the flagged record.");
+        if (table != _table || id != Record || !Flag) throw new InvalidOperationException("The pass runs on the flagged record.");
+
+        // As the real one: what stands as baselined is not written again.
+        var found = await Pass(ct);
+        var written = Math.Max(0, found.Baselined - _standsBaselined);
+        _standsBaselined += written;
+        return found with { Baselined = written, StandsBaselined = _standsBaselined };
     }
 
     /// <summary>The questions asked as the caller.</summary>
