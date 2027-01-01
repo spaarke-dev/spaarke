@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
@@ -71,6 +72,7 @@ public sealed class BindingCapabilityTool : AIFunction
     private readonly ILogger _logger;
     private readonly Func<Api.Ai.ChatSseEvent, CancellationToken, Task>? _sseWriter;
     private readonly AiModelTier? _modelTierOverride;
+    private readonly SafetyPerimeterSignal? _safetyPerimeter;
     private readonly string _name;
     private readonly string _description;
     private readonly JsonElement _schema;
@@ -93,6 +95,11 @@ public sealed class BindingCapabilityTool : AIFunction
     /// on <see cref="SessionDispatchRequest.ModelTierOverride"/> at invoke time; null (the default) is a
     /// no-op — the dispatched Binding's own tier composition governs unchanged.
     /// </param>
+    /// <param name="safetyPerimeter">
+    /// The agent's per-turn answer of the message check, the one that <see cref="SideEffectGateAIFunction"/> reads. It is read when the
+    /// tool is called, because it is set after the tools are made. When it says that there is no answer, only a capability of
+    /// <see cref="StartsWithoutAnswer"/> starts. Null when the check is switched off: every capability starts.
+    /// </param>
     public BindingCapabilityTool(
         Binding binding,
         IServiceProvider rootServices,
@@ -100,10 +107,12 @@ public sealed class BindingCapabilityTool : AIFunction
         string sessionId,
         ILogger logger,
         Func<Api.Ai.ChatSseEvent, CancellationToken, Task>? sseWriter = null,
-        AiModelTier? modelTierOverride = null)
+        AiModelTier? modelTierOverride = null,
+        SafetyPerimeterSignal? safetyPerimeter = null)
     {
         _sseWriter = sseWriter;
         _modelTierOverride = modelTierOverride;
+        _safetyPerimeter = safetyPerimeter;
         _binding = binding ?? throw new ArgumentNullException(nameof(binding));
         _rootServices = rootServices ?? throw new ArgumentNullException(nameof(rootServices));
         _tenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : throw new ArgumentException("tenantId required", nameof(tenantId));
@@ -214,6 +223,29 @@ public sealed class BindingCapabilityTool : AIFunction
     /// </summary>
     internal const string ComposeReviseDocumentConsumerType = ConsumerTypes.ComposeReviseDocument;
 
+    /// <summary>
+    /// Whether a capability starts in a turn whose message check gave no answer: only when everything that it does is known to write
+    /// nothing. That holds for its disposition, for its workflow when its Action is coded, and for its target: a Binding that names a
+    /// playbook does not start. Whatever is not known does not start.
+    /// </summary>
+    /// <param name="binding">The Binding.</param>
+    /// <param name="workflow">The registered workflow of its <see cref="Binding.WorkflowClass"/>, or null when there is none.</param>
+    internal static bool StartsWithoutAnswer(Binding binding, ICodedWorkflow? workflow) =>
+        binding.HasKnownDisposition
+        && DispositionRoutability.WritesNothing(binding.Disposition)
+        && binding.PlaybookId is null
+        && binding.ActionKind switch
+        {
+            ActionKind.Prompted => true,
+            ActionKind.Coded => workflow is { OnlyReads: true },
+            _ => false,
+        };
+
+    /// <summary>What the model is told of a capability that did not start; the person gets <see cref="PromptShieldChatMiddleware.NotStartedMessage"/>.</summary>
+    internal const string NotStarted =
+        "The capability was not run, and the user is told so. Do not try it again in this turn, also not with another tool, and do not "
+        + "say that it was started or done.";
+
     /// <inheritdoc />
     protected override async ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments,
@@ -247,6 +279,17 @@ public sealed class BindingCapabilityTool : AIFunction
         if (orchestrator is null)
         {
             return "This capability is not available in the current environment (dispatch service disabled).";
+        }
+
+        // Before anything is dispatched, stored or left waiting.
+        if (_safetyPerimeter is { Degraded: true } perimeter
+            && !StartsWithoutAnswer(_binding, RegisteredWorkflow(scope.ServiceProvider)))
+        {
+            perimeter.MarkNotStarted();
+            _logger.LogInformation(
+                "[agent-turn.capability] not started, the message check gave no answer — binding={BindingId} disposition={Disposition} session={SessionId}",
+                _binding.BindingId, _binding.Disposition, _sessionId);
+            return NotStarted;
         }
 
         // ── FR-P2-03 loop-native elicitation ─────────────────────────────────────
@@ -367,13 +410,17 @@ public sealed class BindingCapabilityTool : AIFunction
             string? disposition = null;
             JsonElement? launchPayload = null;
             var files = string.Empty;
+            var ended = false;
+            var hasChips = false;
             await foreach (var chunk in orchestrator.DispatchAsync(request, cancellationToken).ConfigureAwait(false))
             {
+                hasChips |= chunk.Chips is { Count: > 0 };
                 if (!chunk.Done)
                 {
                     continue;
                 }
 
+                ended = true;
                 error = chunk.Error;
                 errorCode = chunk.ErrorCode;
                 summary = chunk.Summary ?? chunk.Content;
@@ -383,6 +430,15 @@ public sealed class BindingCapabilityTool : AIFunction
                 {
                     launchPayload = resultElement.Clone();
                 }
+            }
+
+            // Chips follow the result of a capability that ran. Chips without a result are the confirmation that the dispatch waits for.
+            if (hasChips && !ended)
+            {
+                _logger.LogInformation(
+                    "[agent-turn.capability] not run, the dispatch waits for a confirmation — binding={BindingId} session={SessionId}",
+                    _binding.BindingId, _sessionId);
+                return NotRun(WaitsForConfirmation);
             }
 
             if (error is not null)
@@ -543,6 +599,17 @@ public sealed class BindingCapabilityTool : AIFunction
     }
 
     private static string NotRun(string sentence) => $"The capability was not run. {sentence}";
+
+    /// <summary>What the model is told of a dispatch that waits for a confirmation: the chip that gives it is not shown in a turn.</summary>
+    internal const string WaitsForConfirmation =
+        "It is waiting for a confirmation that this conversation can't show, and nothing was made. Tell the user both, and do not try it "
+        + "again in this turn.";
+
+    /// <summary>The registered workflow of a coded Binding; null for every other Binding, and for a class that is not registered.</summary>
+    private ICodedWorkflow? RegisteredWorkflow(IServiceProvider services) =>
+        _binding is { ActionKind: ActionKind.Coded, WorkflowClass: { Length: > 0 } workflowClass }
+            ? services.GetService<ICodedWorkflowRegistry>()?.GetWorkflow(workflowClass)
+            : null;
 
     /// <summary>
     /// FR-P2-03: suspends a missing-required-args invocation — pending Gate marker to the

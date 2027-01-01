@@ -884,8 +884,9 @@ public class SprkChatAgentFactory
                     // (elicitation_modal event); null on non-chat surfaces (degrades to
                     // loop elicitation inside the tool). modelTierOverride (task 011) rides
                     // along the same way — captured once per turn, forwarded verbatim.
+                    // safetyPerimeterSignal is the holder that the gate above reads; null when the shield is off.
                     tools.Add(new BindingCapabilityTool(
-                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride));
+                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride, safetyPerimeterSignal));
                 }
 
                 _logger.LogInformation(

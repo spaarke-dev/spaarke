@@ -61,6 +61,12 @@ public static class DispositionRoutability
         public required bool Routable { get; init; }
 
         /// <summary>
+        /// Whether the routing leg writes, sends or creates something on the server. The session ledger entry that every disposition gets
+        /// does not count. True for a disposition whose leg is not built.
+        /// </summary>
+        public required bool Writes { get; init; }
+
+        /// <summary>
         /// For a NOT-routable disposition (<see cref="Routable"/>=false), a one-line rationale naming
         /// the missing side-effect leg — surfaced in both the admit-gate rejection and the router's
         /// loud post-store stub. Null for routable dispositions.
@@ -72,15 +78,15 @@ public static class DispositionRoutability
     private static readonly IReadOnlyDictionary<BindingDisposition, Entry> Registry = new[]
     {
         // Realized legs (routable ⇒ admissible on the dispatch path).
-        new Entry { Disposition = BindingDisposition.Informational, LedgerValue = "informational", Routable = true },
-        new Entry { Disposition = BindingDisposition.WorkProduct,   LedgerValue = "work_product",  Routable = true },
-        new Entry { Disposition = BindingDisposition.Email,         LedgerValue = "email",         Routable = true },
-        new Entry { Disposition = BindingDisposition.Compose,       LedgerValue = ComposeDisposition.DispositionValue, Routable = true },
+        new Entry { Disposition = BindingDisposition.Informational, LedgerValue = "informational", Routable = true, Writes = false },
+        new Entry { Disposition = BindingDisposition.WorkProduct,   LedgerValue = "work_product",  Routable = true, Writes = true },
+        new Entry { Disposition = BindingDisposition.Email,         LedgerValue = "email",         Routable = true, Writes = true },
+        new Entry { Disposition = BindingDisposition.Compose,       LedgerValue = ComposeDisposition.DispositionValue, Routable = true, Writes = false },
         // SurfaceLaunch (assistant-enhancements-r1 — the create-flow fix): a routable PASS-THROUGH like
         // Compose. The dispatch stores the capability's drafted launch payload; the client re-materializes
         // it into a pre-seeded wizard/OOB-form/workspace-tab launch (no server side-effect). Routable ⇒
         // admissible on the dispatch path (ADR-043 §3), so the admit-gate follows automatically.
-        new Entry { Disposition = BindingDisposition.SurfaceLaunch, LedgerValue = "surface_launch", Routable = true },
+        new Entry { Disposition = BindingDisposition.SurfaceLaunch, LedgerValue = "surface_launch", Routable = true, Writes = false },
 
         // Notification (spaarke-notification-spine-r1 task 033 / FR-14 — ADR-043 Path C): realized as a
         // routable side-effecting leg. OutputRouter's Notification case calls the Layer-A seam
@@ -89,19 +95,19 @@ public static class DispositionRoutability
         // surface. Routable ⇒ admissible on the dispatch path (ADR-043 §3), so the admit-gate follows
         // automatically. The 032 "what lights up" audit (notes/what-lights-up-audit.md) confirmed zero
         // shipped Bindings resolve to this disposition, so the flip is a no-op for existing capabilities.
-        new Entry { Disposition = BindingDisposition.Notification, LedgerValue = "notification", Routable = true },
+        new Entry { Disposition = BindingDisposition.Notification, LedgerValue = "notification", Routable = true, Writes = true },
 
         // Not-yet-routable legs (routable=false ⇒ LOUD rejection, never a silent drop). Realizing any
         // of these requires a NEW side-effect mechanism (out of E-20 scope per the ADR-043 escalation
         // rule — single-source the registry + register loud rather than invent an unscoped side effect).
         new Entry
         {
-            Disposition = BindingDisposition.Overlay, LedgerValue = "overlay", Routable = false,
+            Disposition = BindingDisposition.Overlay, LedgerValue = "overlay", Routable = false, Writes = true,
             NotRoutableReason = "the bidirectional widget-overlay annotation side-effect leg is not yet built — lands in a later wave",
         },
         new Entry
         {
-            Disposition = BindingDisposition.Record, LedgerValue = "record", Routable = false,
+            Disposition = BindingDisposition.Record, LedgerValue = "record", Routable = false, Writes = true,
             NotRoutableReason = "a generic Dataverse record-write side-effect leg (distinct from the work_product host-record persistence) is not yet built — lands in a later wave",
         },
     }.ToDictionary(e => e.Disposition);
@@ -126,6 +132,10 @@ public static class DispositionRoutability
     /// routability — there is no separate admission list.
     /// </summary>
     public static bool IsAdmissible(BindingDisposition disposition) => For(disposition).Routable;
+
+    /// <summary>Whether the disposition is registered as one that writes nothing on the server (<see cref="Entry.Writes"/>).</summary>
+    public static bool WritesNothing(BindingDisposition disposition) =>
+        Registry.TryGetValue(disposition, out var entry) && !entry.Writes;
 
     /// <summary>The one-line rationale for a not-yet-routable disposition (null for routable ones).</summary>
     public static string? NotRoutableReason(BindingDisposition disposition) => For(disposition).NotRoutableReason;

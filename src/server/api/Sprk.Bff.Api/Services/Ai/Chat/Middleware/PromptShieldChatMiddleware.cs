@@ -82,6 +82,10 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
     internal const string MessageNotCheckedMessage =
         "Your message could not be checked, so it was not answered. Please change it or try again.";
 
+    /// <summary>What is said when a capability was not started, because the check of the message gave no answer.</summary>
+    internal const string NotStartedMessage =
+        "I couldn't check your message just now, so I haven't started this. Please send it again.";
+
     /// <summary>What is said of an attached text that can be checked by itself, but not in one message with the others.</summary>
     internal static string LeftOutTogetherNote(string fileName) =>
         $"\"{ModelFileName.Of(fileName)}\" is too long to go into one message together with the rest, so this answer does not use it. Ask about it in a message of its own.";
@@ -233,12 +237,34 @@ public sealed class PromptShieldChatMiddleware : ISprkChatAgent
             yield return note;
         }
 
-        // Pass every token through UNCHANGED (the middleware never mutates the inner stream).
+        // Pass every token through UNCHANGED (the middleware never mutates the inner stream). When a capability was not started, the
+        // person is told here and not by the model: once in a turn, before what the model says next.
+        var notStartedSaid = false;
+        var afterText = false;
         await foreach (var update in _inner.SendMessageAsync(turn.ComposedMessage, history, cancellationToken).ConfigureAwait(false))
         {
+            if (_signal.NotStarted && !notStartedSaid)
+            {
+                notStartedSaid = true;
+                yield return NotStartedUpdate(afterText);
+            }
+
+            afterText |= !string.IsNullOrEmpty(update.Text);
             yield return update;
         }
+
+        if (_signal.NotStarted && !notStartedSaid)
+        {
+            yield return NotStartedUpdate(afterText);
+        }
     }
+
+    /// <summary>
+    /// <see cref="NotStartedMessage"/> as a paragraph of its own. It is not marked as plain words: the page counts those from the
+    /// start of the answer, and this can come after text of the model.
+    /// </summary>
+    private static ChatResponseUpdate NotStartedUpdate(bool afterText) =>
+        TextUpdate((afterText ? "\n\n" : string.Empty) + NotStartedMessage + "\n\n");
 
     private static ChatResponseUpdate TextUpdate(string text) => new(ChatRole.Assistant, text);
 
