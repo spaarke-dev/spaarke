@@ -938,6 +938,12 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   and fails closed — nothing moves — until they exist; the field-security script grants the BFF-managed reader / writer
   profiles on them, and until it does, a BFF application user that does not hold System Administrator cannot write them,
   so relocations keep failing closed (retried) in between.
+- ⚠️ **Document links: field security on every environment** (unified-access-control-r2 task 188). `sprk_document.sprk_parentdocument`
+  and `sprk_document.sprk_relatedcommunication` are written only by the BFF and read by every user. SpaarkeMaster secures both from
+  **1.3.7.0**. Before a BFF build is deployed to an environment, run
+  `scripts/Set-DocumentNarrowingFieldSecurity.ps1 -EnvironmentUrl <org> -BffApplicationIds <ids> -Verify` (read-only); it must exit 0
+  and names each gap. `Set-DocumentPointerFieldSecurity.ps1` without a target does not check these two. If it names a gap: dry run
+  (no switch), then `-Apply` with the owner's go, then `-Verify` again. After an `-Apply` that is undone, restart the BFF.
 - `ExternalAccess__ImpersonatedRootSets__Enabled` — **leave unset (false) at deployment** (unified-access-control-r2
   task 036, FR-20). Off, an internal user's (systemuser's) access on the SPA and Teams comes from the BFF's membership
   rules, exactly as before the setting existed. On, Dataverse decides it: the user sees what Dataverse lets them read, and
