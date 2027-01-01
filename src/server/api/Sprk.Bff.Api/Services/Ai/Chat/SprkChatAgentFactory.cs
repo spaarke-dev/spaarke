@@ -1628,7 +1628,9 @@ public class SprkChatAgentFactory
             sb.Append("\n\n## Workspace State\n");
             sb.Append(hasActiveTab
                 ? "The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n"
-                : "The tabs the user has marked visible to the assistant. Each tab is IDENTITY ONLY — type + label (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool. None of them is marked as the active one: when the user means one of these tabs without naming it, ask which one.\n");
+                : "The tabs the user has marked visible to the assistant. Each tab is IDENTITY ONLY — type + label (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            if (!hasActiveTab && activeItem is null)
+                sb.Append("None of them is marked as the active one: when the user means one of these tabs without naming it, ask which one.\n");
 
             var truncatedAt = -1;
             for (var i = 0; i < ordered.Count; i++)

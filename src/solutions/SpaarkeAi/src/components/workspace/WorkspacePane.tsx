@@ -750,6 +750,8 @@ export function WorkspacePane({
   // pattern as persistTabsRef — keeps the manager construction stable while
   // letting the dispatch closure capture the latest `dispatch` reference.
   const activeTabChangeRef = React.useRef<((snapshot: ActiveTabSnapshot) => void) | null>(null);
+  /** The tab last announced as active. */
+  const announcedTabIdRef = React.useRef<string | null>(null);
 
   /** The tabs whose Compose editor holds unsaved work now, each with the logical id of the unsaved draft that the editor shows. */
   const unsavedTabsRef = React.useRef(new Map<string, string | undefined>());
@@ -1259,7 +1261,10 @@ export function WorkspacePane({
   );
 
   React.useEffect(() => {
-    activeTabChangeRef.current = broadcastActiveTabChange;
+    activeTabChangeRef.current = snapshot => {
+      announcedTabIdRef.current = snapshot.tabId;
+      broadcastActiveTabChange(snapshot);
+    };
   }, [broadcastActiveTabChange]);
 
   // task 023 (FR-06) — broadcast the open embedded-layout id set for sibling-pane
@@ -1533,9 +1538,12 @@ export function WorkspacePane({
       setTabRestoreSettled(true);
       setSettledSessionId(chatSessionId ?? null);
 
-      // A restore selects a tab without announcing it: the other panes are told here which tab is active.
+      // A restore selects a tab without announcing it: the other panes are told here which tab is active. A tab that stays
+      // open and active while its chat begins is known to them; tab ids repeat across chats, so a switch always tells.
       const active = manager.getActiveTab();
-      if (active) {
+      if (!active) {
+        announcedTabIdRef.current = null;
+      } else if ((opening.isSwitch && !isComposeAdoption) || active.id !== announcedTabIdRef.current) {
         activeTabChangeRef.current?.({
           tabId: active.id,
           widgetType: active.widgetType,

@@ -603,6 +603,8 @@ public class SprkChatAgentFactoryWorkspaceStateTests
 
         var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeItem: handle);
 
+        result.Should().NotContain("ask which one", "the active item names what the user is acting on");
+
         // Exactly one active-item section.
         System.Text.RegularExpressions.Regex.Matches(result, "### Active Item").Count.Should().Be(1);
         result.Should().Contain("- id: email-789");

@@ -4054,8 +4054,7 @@ public record ChatActiveItem(
 ///
 /// <para>
 /// Server-side contract: <see cref="TabId"/> matches <c>WorkspaceTab.id</c> and is used ONLY to
-/// prefer the explicit focus-stamp over the <c>UpdatedAt</c>-most-recent heuristic when labeling
-/// the "(active)" tab (FR-A3). The remaining fields are carried for wire-fidelity with the client
+/// label the "(active)" tab (FR-A3). The remaining fields are carried for wire-fidelity with the client
 /// stamp; <see cref="CompactState"/> is deliberately NOT injected into the agent prompt — the
 /// agent-visible content is derived server-side from persisted tab state (ADR-015: the server is
 /// the authority on what content is visible, never client-supplied bytes). This keeps the field
