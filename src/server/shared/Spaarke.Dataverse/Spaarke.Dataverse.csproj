@@ -49,6 +49,8 @@
     <!-- data-onboarding task 015 slice 4a (uac-r2 pass 3): RecordColumnSets.NeverDerivedColumns is internal; the ArchTests'
          IL reader pin needs a compiled must-fire fixture that reads it. -->
     <InternalsVisibleTo Include="Spaarke.ArchTests" />
+    <!-- data-onboarding task 044: the job's tests compare what validation decides of a staged row with what the bulk writer decides. -->
+    <InternalsVisibleTo Include="Sprk.Onboarding.Job.Tests" />
   </ItemGroup>
 
 </Project>

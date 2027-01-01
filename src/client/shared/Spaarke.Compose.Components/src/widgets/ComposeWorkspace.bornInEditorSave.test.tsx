@@ -310,6 +310,52 @@ describe('ComposeWorkspace — born-in-editor 2nd save re-authors via contentMod
     expect(onDraftSaved).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a save to the host handler that was registered when it started', async () => {
+    const atStart = jest.fn();
+    const later = jest.fn();
+    let registerLater: () => void = () => undefined;
+    const Host = (): null => {
+      const [handler, setHandler] = React.useState(() => atStart);
+      registerLater = () => setHandler(() => later);
+      useRegisterComposeSaveCompletedHandler(handler);
+      return null;
+    };
+    const answer = authenticatedFetchMock.getMockImplementation()!;
+    let release: (() => void) | undefined;
+    authenticatedFetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes('create-on-save')) await new Promise<void>(resolve => (release = resolve));
+      return answer(url, init);
+    });
+    try {
+      render(
+        <FluentProvider theme={webLightTheme}>
+          <ComposeActionBridgeProvider>
+            <Host />
+            <ComposeWorkspace
+              initialDraftRef={{ html: '<p>x</p>', fileName: 'draft.docx' }}
+              bffBaseUrl="https://bff.example.test"
+              driveId=""
+              tenantId="tenant-1"
+              containerId="bu-container-1"
+            />
+          </ComposeActionBridgeProvider>
+        </FluentProvider>
+      );
+      await waitFor(() => expect(editorProps.current.canSave).toBe(true));
+      await clickSave();
+      await confirmSaveName();
+      await waitFor(() => expect(release).toBeDefined());
+
+      act(() => registerLater());
+      await act(async () => release!());
+
+      await waitFor(() => expect(atStart).toHaveBeenCalledTimes(1));
+      expect(later).not.toHaveBeenCalled();
+    } finally {
+      authenticatedFetchMock.mockImplementation(answer);
+    }
+  });
+
   it.each([
     ['a name', 'Synthetic memo', 'Synthetic memo.docx'],
     ['a name with the extension', 'Synthetic memo.docx', 'Synthetic memo.docx'],

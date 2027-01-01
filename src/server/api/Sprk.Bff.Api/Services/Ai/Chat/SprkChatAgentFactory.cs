@@ -335,10 +335,8 @@ public class SprkChatAgentFactory
     /// spaarkeai-assistant-enhancements-r2 FR-A3 (Active-tab awareness / focus-stamp): the
     /// <c>WorkspaceTab.Id</c> of the tab the user has explicitly focused, sourced from the client
     /// focus-stamp (<c>ChatSendMessageRequest.ActiveContext.TabId</c>). Forwarded to
-    /// <see cref="BuildWorkspaceStateBlock"/> so the "(active)" label prefers the explicit focus-stamp
-    /// over the legacy <c>UpdatedAt</c>-most-recent heuristic. The active tab then contributes its
-    /// COMPACT content shape while background tabs stay metadata-only (FR-A4, ADR-015 Path A). Default
-    /// <c>null</c> = no focus-stamp → the <c>UpdatedAt</c> fallback governs unchanged (backward compatible).
+    /// <see cref="BuildWorkspaceStateBlock"/>, which labels that tab "(active)". Default
+    /// <c>null</c> = no focus-stamp: no tab is labeled.
     /// </param>
     /// <param name="liveTabs">
     /// spaarkeai-assistant-enhancements-r3 task 011 (FR-03 re-point): the LIVE open workspace tabs,
@@ -1565,12 +1563,9 @@ public class SprkChatAgentFactory
     /// </para>
     /// <para>
     /// <b>Active tab convention</b> (spaarkeai-assistant-enhancements-r2 FR-A3/A4): when a
-    /// client focus-stamp is supplied (<paramref name="activeContextTabId"/> matching a visible
-    /// tab's <c>Id</c>), THAT tab is labeled "(active)" — preferred over the legacy
-    /// <c>UpdatedAt</c>-most-recent heuristic. When no focus-stamp is present (or it matches no
-    /// visible tab), the <c>UpdatedAt</c>-max tab is labeled active (backward-compatible fallback,
-    /// preserved from task 053). The active tab contributes its COMPACT content shape; background
-    /// tabs contribute metadata-only fields (FR-A4, ADR-015 Path A exception).
+    /// client focus-stamp names a listed tab (<paramref name="activeContextTabId"/> matching its
+    /// <c>Id</c>), that tab is listed first and labeled "(active)". Otherwise no tab is labeled.
+    /// The other tabs are listed by <c>UpdatedAt</c>, most recent first.
     /// </para>
     /// </remarks>
     internal const int WorkspaceStateBlockMaxChars = 500;
@@ -1618,26 +1613,20 @@ public class SprkChatAgentFactory
 
         if (visible.Count == 0 && activeItem is null) return string.Empty;
 
-        // Default ordering: most-recent UpdatedAt first (preserved from task 053 v1).
+        // Most recent UpdatedAt first.
         var ordered = visible.OrderByDescending(p => p.Tab.UpdatedAt).ToList();
 
-        // spaarkeai-assistant-enhancements-r2 FR-A3: prefer the explicit client focus-stamp over
-        // the UpdatedAt-most-recent heuristic. When the stamp's tabId matches a visible tab, hoist
-        // it to the front so it becomes "Tab 1 (active)". When there is no stamp — or the stamp
-        // matches no visible tab (stale/closed tab) — the UpdatedAt-max tab stays active (backward-
-        // compatible fallback). Deterministic labeling only; no intent classification (ADR-039).
-        // After this hoist, the active tab is ALWAYS at index 0.
-        if (!string.IsNullOrWhiteSpace(activeContextTabId))
+        // The active tab is the listed one that the client focus-stamp names; it goes first. A missing, blank or
+        // unmatched stamp leaves no tab active. Deterministic labeling only; no intent classification (ADR-039).
+        var stampIndex = string.IsNullOrWhiteSpace(activeContextTabId)
+            ? -1
+            : ordered.FindIndex(p => string.Equals(p.Tab.Id, activeContextTabId, StringComparison.Ordinal));
+        var hasActiveTab = stampIndex >= 0;
+        if (stampIndex > 0)
         {
-            var stampIndex = ordered.FindIndex(p =>
-                string.Equals(p.Tab.Id, activeContextTabId, StringComparison.Ordinal));
-            if (stampIndex > 0)
-            {
-                var active = ordered[stampIndex];
-                ordered.RemoveAt(stampIndex);
-                ordered.Insert(0, active);
-            }
-            // stampIndex == 0 → already active; stampIndex < 0 → no match → UpdatedAt fallback.
+            var active = ordered[stampIndex];
+            ordered.RemoveAt(stampIndex);
+            ordered.Insert(0, active);
         }
 
         var sb = new System.Text.StringBuilder();
@@ -1645,13 +1634,17 @@ public class SprkChatAgentFactory
         if (ordered.Count > 0)
         {
             sb.Append("\n\n## Workspace State\n");
-            sb.Append("The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            sb.Append(hasActiveTab
+                ? "The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n"
+                : "The tabs the user has marked visible to the assistant. Each tab is IDENTITY ONLY — type + label (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            if (!hasActiveTab && activeItem is null)
+                sb.Append("None of them is marked as the active one: when the user means one of these tabs without naming it, ask which one.\n");
 
             var truncatedAt = -1;
             for (var i = 0; i < ordered.Count; i++)
             {
                 var (tab, state) = ordered[i];
-                var isActive = i == 0;
+                var isActive = hasActiveTab && i == 0;
                 var activeMarker = isActive ? " (active)" : "";
 
                 // R3 task 011 (FR-03): the per-tab emission is TRIMMED to EXACTLY

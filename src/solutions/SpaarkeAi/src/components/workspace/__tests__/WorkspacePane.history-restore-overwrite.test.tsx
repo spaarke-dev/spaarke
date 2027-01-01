@@ -37,7 +37,7 @@ import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 // jest.mock factory); flipping it + rerendering models an in-place History reopen.
 // ---------------------------------------------------------------------------
 
-let mockChatSessionId = 'session-A';
+let mockChatSessionId: string | null = 'session-A';
 
 interface StoredTab {
   id: string;
@@ -359,6 +359,46 @@ describe('WorkspacePane — FR-D1 History reopen overwrite hazard', () => {
       expect(layoutIds).not.toContain('layout-c');
       expect(patch.tabs.length).toBeGreaterThan(0);
     }
+  });
+
+  it('says which tab is active once the tabs of the reopened session are back', async () => {
+    const { rerender, bus } = renderPane();
+    const active: Array<string | undefined> = [];
+    bus.subscribe('workspace', (event) => {
+      if (event.type === 'active_widget_changed') active.push(event.displayName);
+    });
+    await screen.findByRole('tab', { name: /alpha ws/i }, { timeout: 3000 });
+    await waitFor(() => expect(active[active.length - 1]).toBe('Alpha WS'), { timeout: 3000 });
+
+    mockChatSessionId = 'session-B';
+    rerender();
+
+    await screen.findByRole('tab', { name: /bravo ws/i }, { timeout: 3000 });
+    await waitFor(() => expect(active[active.length - 1]).toBe('Bravo WS'), { timeout: 3000 });
+  });
+
+  it('does not announce the open tab again while a new chat begins and gets its id', async () => {
+    const { rerender, bus } = renderPane();
+    await screen.findByRole('tab', { name: /alpha ws/i }, { timeout: 3000 });
+    const active: Array<string | undefined> = [];
+    bus.subscribe('workspace', (event) => {
+      if (event.type === 'active_widget_changed') active.push(event.displayName);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    active.length = 0;
+
+    for (const id of [null, 'session-new']) {
+      mockChatSessionId = id;
+      rerender();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+    }
+
+    expect(screen.getByRole('tab', { name: /alpha ws/i })).toBeInTheDocument();
+    expect(active).toEqual([]);
   });
 
   it('holds the same rich reopen under a dark Fluent theme (ADR-021 — no regression)', async () => {

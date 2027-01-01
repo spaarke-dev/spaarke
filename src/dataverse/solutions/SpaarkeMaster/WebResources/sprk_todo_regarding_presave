@@ -47,8 +47,8 @@
  *                                        //   (populated by SRFR-020/032)
  *
  *     // v1.3.0 (FR-26) — the access edge. See "Core-ancestor stamps" below.
- *     clearLookups: ["sprk_regardingproject"],          // nulled BEFORE the sets
- *     ancestorStamps: [                                  // set AFTER the clears
+ *     clearLookups: ["sprk_regardingproject"],          // emptied
+ *     ancestorStamps: [
  *       { entityType: "sprk_matter", entitySet: "sprk_matters",
  *         lookupAttribute: "sprk_regardingmatter",
  *         recordId: "00000000-0000-0000-0000-000000000000" }
@@ -71,9 +71,7 @@
  * `clearLookups` is the reparent half. A user can pick parent A and then parent
  * B before ever saving; without staging A's clear the INSERT would carry both
  * lookups (an FR-13 violation) and both ancestor stamps (the stale-stamp
- * over-grant). **Clears are applied BEFORE sets** — the chosen lookup is often
- * itself a core-ancestor column (picking a Matter directly), so the reverse
- * order would null the very stamp it just wrote.
+ * over-grant). A column that is also the chosen lookup or a stamp is never cleared.
  *
  * ## Form-composition prerequisite (read this before blaming the code)
  *
@@ -116,6 +114,18 @@
  *
  * # Version
  *
+ * v1.5.1 — the script completes what the control already put on the form, and nothing
+ *          more (2027-01-01, #5200):
+ *          - the payload is looked for in this window and the ones above it, because
+ *            Dataverse runs form scripts in an inner frame;
+ *          - it must be made for this table, and the record id on the form must be its
+ *            record (the lookup decides only while that column is empty). Any other
+ *            payload is ignored and stays where it is;
+ *          - only what differs is written: a form that is complete is left as it is;
+ *          - no column is forced into the save any more (v1.4.0). A value set by script is
+ *            sent because it changed, on a locked control too; a forced column would be
+ *            sent again with every later save of the open form;
+ *          - the payload is removed after a successful save, not before.
  * v1.5.0 — the payload is taken only when the form being saved confirms it: the
  *          lookup it names or sprk_regardingrecordid holds its record on THIS
  *          form. The choice then wins as a whole, also over a lookup changed by
@@ -149,7 +159,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
 
     /** Version for diagnostic logging. */
-    ns.VERSION = "1.5.0";
+    ns.VERSION = "1.5.1";
 
     /**
      * Resolver text/url fields written verbatim from the pending payload.
@@ -178,6 +188,9 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
                 return;
             }
             formContext.data.entity.addOnSave(ns.onSave);
+            if (typeof formContext.data.entity.addOnPostSave === "function") {
+                formContext.data.entity.addOnPostSave(ns.onPostSave);
+            }
             console.log("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] OnSave handler registered");
         } catch (err) {
             console.error("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] onLoad error:", err);
@@ -189,22 +202,21 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
 
     /**
-     * Form OnSave handler. On a CREATE (formType === 1) save, reads the
-     * RegardingResolver PCF's pending payload from
-     * `window.__sprk_regarding_pending__` and stages all five resolver fields
-     * onto the form via `getAttribute(fieldName).setValue(...)` so they ride
-     * the INSERT transaction.
+     * Form OnSave handler. On a CREATE (formType === 1) save, completes the form from
+     * the RegardingResolver PCF's pending payload, so all resolver fields ride the
+     * INSERT transaction. Only what differs from the payload is written.
      *
      * No-op when:
-     *   - formType is not CREATE (PCF already wrote via webApi.updateRecord)
-     *   - pending payload is absent (no selection was made, or selection was
-     *     made on a saved record where the PCF persisted directly)
+     *   - formType is not CREATE (the PCF already wrote a saved record; a read-only or
+     *     disabled form is never written)
+     *   - no window holds a payload made on this form
      *
      * Never blocks the save: any failure logs to console and returns silently.
      *
      * @param {object} executionContext - Form execution context
      */
     ns.onSave = function (executionContext) {
+        applied = null;
         try {
             var formContext = executionContext.getFormContext();
             if (!formContext) {
@@ -212,124 +224,51 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
             }
 
             // FormType 1 = Create. Other values: 2=Update, 3=Read-Only, 4=Disabled,
-            // 6=Bulk Edit, 0=Undefined. Pre-save staging is only meaningful on Create.
-            //
-            // FR-24 / R4-052 — Defensive read-only gate: explicitly skip when the
-            // form is in Read-Only (3) or Disabled (4) state. The PCF will not have
-            // populated `__sprk_regarding_pending__` in either case (its UI is
-            // disabled and its write handlers short-circuit per R4-052), but this
-            // belt-and-suspenders check prevents any stale-global edge case from
-            // staging field writes onto a read-only form.
+            // 6=Bulk Edit, 0=Undefined.
             var formType = (formContext.ui && formContext.ui.getFormType) ? formContext.ui.getFormType() : null;
-            if (formType === 3 || formType === 4) {
-                // Defensive: clear any stale pending payload so a subsequent
-                // edit-mode load does not pick it up.
-                try { delete window[PENDING_GLOBAL]; } catch (_) { window[PENDING_GLOBAL] = undefined; }
-                return;
-            }
             if (formType !== 1) {
                 return;
             }
 
-            var pending = window[PENDING_GLOBAL];
-            if (!pending || typeof pending !== "object") {
-                // No pending payload — either no selection made in PCF, or this is
-                // a saved-record update path where the PCF wrote via webApi directly.
+            var holder = findPendingWindow(formContext);
+            if (!holder) {
                 return;
             }
+            var pending = holder[PENDING_GLOBAL];
+            var chosenLookup = pending.lookupAttribute || deriveLookupAttribute(pending.entityType);
+            var changed = [];
 
-            // Defensive validation — refuse to stage incomplete payloads.
-            if (!pending.entityType || !pending.recordId) {
-                console.warn(
-                    "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Pending payload missing required keys (entityType, recordId); skipping",
-                    pending
-                );
-                return;
-            }
-
-            // v1.5.0 (#5193) — a new record takes only the choice made on its own form.
-            if (!isConfirmedByForm(formContext, pending)) {
-                console.warn(
-                    "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] The form being saved does not hold the pending " +
-                        "related record; nothing staged"
-                );
-                return;
-            }
-
-            // 1. Stage the three text/url fields.
+            // 1. Text/url fields. With the record id on the form they were put there together with it, perhaps
+            //    more completely than in the payload: only an empty one is filled.
             for (var i = 0; i < TEXT_FIELDS.length; i++) {
-                var fieldName = TEXT_FIELDS[i];
-                var sourceKey = textKeyForField(fieldName);
-                var value = pending[sourceKey];
-                if (value === undefined || value === null) {
-                    // Allow explicit null to clear, but skip undefined (key not present).
-                    if (!(sourceKey in pending)) {
-                        continue;
-                    }
-                }
-                setAttributeIfPresent(formContext, fieldName, value === undefined ? null : value);
+                fillTextIfEmpty(formContext, TEXT_FIELDS[i], pending[textKeyForField(TEXT_FIELDS[i])], changed);
             }
 
-            // 2. FR-26 (v1.3.0) — CLEAR staged lookups BEFORE any set.
-            //
-            //    Ordering is load-bearing and easy to get backwards: the chosen
-            //    lookup is frequently itself a core-ancestor column (the user
-            //    picked a Matter directly), so clearing after setting would null
-            //    the very stamp we just wrote. The shared payload builder applies
-            //    the same order server-side; this mirrors it on the form.
-            //
-            //    A cleared column that is not on the form is harmless — there is
-            //    nothing staged to clear — so this stays at warn level (inside
-            //    setLookupIfPresent), unlike the stamp SETS below.
-            var clearLookups = Array.isArray(pending.clearLookups) ? pending.clearLookups : [];
-            var clearedCount = 0;
-            for (var c = 0; c < clearLookups.length; c++) {
-                if (typeof clearLookups[c] !== "string" || !clearLookups[c]) {
-                    continue;
+            // 2. Lookups of an earlier choice. Never one that step 3 or 4 sets.
+            var allStamps = (Array.isArray(pending.ancestorStamps) ? pending.ancestorStamps : []).filter(function (stamp) {
+                return stamp && stamp.lookupAttribute && stamp.recordId;
+            });
+            var stamps = allStamps.filter(function (stamp) { return stamp.lookupAttribute !== chosenLookup; });
+            (Array.isArray(pending.clearLookups) ? pending.clearLookups : []).forEach(function (column) {
+                var isSet = column === chosenLookup || stamps.some(function (stamp) { return stamp.lookupAttribute === column; });
+                if (typeof column === "string" && column && !isSet) {
+                    clearLookupIfPresent(formContext, column, changed);
                 }
-                if (clearLookupIfPresent(formContext, clearLookups[c])) {
-                    clearedCount++;
-                }
-            }
+            });
 
-            // 3. Stage the chosen sprk_regarding<entity> lookup.
-            //    The lookup attribute name comes from the catalog entry surfaced
-            //    by the PCF as `lookupAttribute` (preferred) or is derived from
-            //    `entityType` by convention (`sprk_regarding<entitysuffix>`).
-            var lookupAttr = pending.lookupAttribute || deriveLookupAttribute(pending.entityType);
-            if (lookupAttr) {
-                setLookupIfPresent(
-                    formContext,
-                    lookupAttr,
-                    pending.recordId,
-                    pending.recordName || "",
-                    pending.entityType
-                );
-            } else {
-                console.warn(
-                    "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Could not derive lookup attribute for entityType",
-                    pending.entityType
-                );
-            }
+            // 3. The chosen sprk_regarding<entity> lookup.
+            var chosenHeld = setLookupIfPresent(
+                formContext, chosenLookup, pending.recordId, pending.recordName || "", pending.entityType, changed
+            );
 
-            // 4. FR-26 (v1.3.0) — stage the core-ancestor stamps LAST, so a stamp
-            //    can never be nulled by step 2.
-            //
-            //    This is the access edge. A stamp that cannot be staged (its
-            //    column is not an attribute on this form) means the child saves
-            //    looking perfectly correct while being invisible to everyone whose
-            //    access comes from that ancestor — so it is an ERROR, not a warn,
-            //    and there is deliberately NO post-create update fallback.
-            var stamps = Array.isArray(pending.ancestorStamps) ? pending.ancestorStamps : [];
-            var stampedCount = 0;
-            for (var s = 0; s < stamps.length; s++) {
-                var stamp = stamps[s];
-                if (!stamp || !stamp.lookupAttribute || !stamp.recordId) {
-                    continue;
-                }
-                if (setLookupIfPresent(formContext, stamp.lookupAttribute, stamp.recordId, "", stamp.entityType)) {
-                    stampedCount++;
-                } else {
+            // 4. FR-26 — the core-ancestor stamps. This is the access edge: a stamp whose column is
+            //    not on this form is an ERROR, not a warn. There is NO post-create update fallback.
+            //    A core record chosen directly is its own stamp, set in step 3 with its name.
+            allStamps.forEach(function (stamp) {
+                var held = stamp.lookupAttribute === chosenLookup
+                    ? chosenHeld
+                    : setLookupIfPresent(formContext, stamp.lookupAttribute, stamp.recordId, "", stamp.entityType, changed);
+                if (!held) {
                     console.error(
                         "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] FR-26: could not stage core-ancestor stamp \"" +
                             stamp.lookupAttribute + "\" (" + stamp.entityType + " " + stamp.recordId + ") — the column " +
@@ -337,32 +276,45 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
                             "form (hidden is fine). This record will NOT inherit that ancestor's access."
                     );
                 }
-            }
+            });
 
             // 5. The sprk_regardingrecordtype lookup is already set by the PCF
             //    via notifyOutputChanged() (bound output). No staging needed here.
 
-            console.log(
-                "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Staged resolver fields for INSERT",
-                {
-                    entityType: pending.entityType,
-                    recordId: pending.recordId,
-                    textFields: TEXT_FIELDS.length,
-                    chosenLookup: lookupAttr || null,
-                    ancestorStampsStaged: stampedCount + "/" + stamps.length,
-                    lookupsCleared: clearedCount + "/" + clearLookups.length
-                }
-            );
-
-            // 4. Clear the pending global so a subsequent re-save does not re-apply.
-            try {
-                delete window[PENDING_GLOBAL];
-            } catch (_) {
-                window[PENDING_GLOBAL] = undefined;
-            }
+            console.log("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Form completed for INSERT", {
+                entityType: pending.entityType,
+                recordId: pending.recordId,
+                changed: changed
+            });
+            applied = { holder: holder, pending: pending };
         } catch (err) {
             // NEVER block the save — log and let the form proceed.
             console.error("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] onSave error:", err);
+        }
+    };
+
+    /** The payload the last OnSave used, and its window: what a successful save removes. */
+    var applied = null;
+
+    /**
+     * Form PostSave handler (v1.5.1, #5200). Removes the payload once its record is saved. After a save that did
+     * not go through it stays: the same new form still needs it.
+     *
+     * @param {object} executionContext - Form execution context
+     */
+    ns.onPostSave = function (executionContext) {
+        try {
+            var args = executionContext.getEventArgs();
+            if (!applied || !args || !args.getIsSaveSuccess()) {
+                return;
+            }
+            var done = applied;
+            applied = null;
+            if (done.holder[PENDING_GLOBAL] === done.pending && isOfThisForm(executionContext.getFormContext(), done.pending)) {
+                delete done.holder[PENDING_GLOBAL];
+            }
+        } catch (err) {
+            console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] onPostSave error:", err);
         }
     };
 
@@ -371,21 +323,60 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
     // -----------------------------------------------------------------------
 
     /**
-     * v1.5.0 (#5193) — whether the form being saved holds the payload's record, in the
-     * lookup the payload names or in sprk_regardingrecordid. Either one shows that the
-     * choice was made on this form; a lookup changed by hand afterwards does not undo it.
-     * Neither column on the form means it cannot be told: false.
+     * v1.5.1 (#5200) — the nearest window, from this one upwards, whose payload was made on the form being saved;
+     * null when there is none. A window of another origin cannot be read and ends the walk.
      */
-    function isConfirmedByForm(formContext, pending) {
+    function findPendingWindow(formContext) {
+        var current = window;
+        var other = false;
+        for (;;) {
+            var pending;
+            var parent;
+            try {
+                pending = current[PENDING_GLOBAL];
+                parent = current.parent;
+            } catch (_) {
+                break;
+            }
+            if (pending && typeof pending === "object") {
+                if (isOfThisForm(formContext, pending)) {
+                    return current;
+                }
+                other = true;
+            }
+            if (!parent || parent === current) {
+                break;
+            }
+            current = parent;
+        }
+        if (other) {
+            console.warn(
+                "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] The form being saved does not hold the pending " +
+                    "related record; nothing staged"
+            );
+        }
+        return null;
+    }
+
+    /**
+     * Whether the payload was made on the form being saved (#5193, #5200): made for its table, and the record id on
+     * the form is the payload's record. A lookup changed by hand after the pick does not undo the choice. Only while
+     * the record id is empty or not on the form does the lookup the payload names decide.
+     */
+    function isOfThisForm(formContext, pending) {
         try {
+            if (!pending.entityType || !pending.recordId || pending.hostEntity !== formContext.data.entity.getEntityName()) {
+                return false;
+            }
+            var recordId = formContext.getAttribute("sprk_regardingrecordid");
+            var held = recordId ? recordId.getValue() : null;
+            if (held) {
+                return sameId(held, pending.recordId);
+            }
             var lookupName = pending.lookupAttribute || deriveLookupAttribute(pending.entityType);
             var lookup = lookupName ? formContext.getAttribute(lookupName) : null;
             var value = lookup ? lookup.getValue() : null;
-            if (value && value[0] && sameId(value[0].id, pending.recordId)) {
-                return true;
-            }
-            var recordId = formContext.getAttribute("sprk_regardingrecordid");
-            return Boolean(recordId) && sameId(recordId.getValue(), pending.recordId);
+            return Boolean(value && value[0]) && sameId(value[0].id, pending.recordId);
         } catch (err) {
             console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Could not read the form:", err);
             return false;
@@ -439,122 +430,73 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
         return "sprk_regarding" + t;
     }
 
-    /**
-     * Set a string / text attribute if it exists on the form. Logs and skips
-     * if not present (the field may be hidden on certain form variants).
-     */
-    function setAttributeIfPresent(formContext, fieldName, value) {
+    /** Fills a text attribute that is on the form and empty. A value already there stays. */
+    function fillTextIfEmpty(formContext, fieldName, value, changed) {
         try {
             var attr = formContext.getAttribute(fieldName);
             if (!attr) {
-                console.warn(
-                    "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Attribute not on form: " + fieldName
-                );
+                console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Attribute not on form: " + fieldName);
                 return;
             }
-            attr.setValue(value);
+            if (value && !attr.getValue()) {
+                attr.setValue(value);
+                changed.push(fieldName);
+            }
         } catch (err) {
-            console.warn(
-                "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Failed to set " + fieldName + ":",
-                err
-            );
+            console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Failed to set " + fieldName + ":", err);
         }
     }
 
     /**
-     * Set a polymorphic-style lookup attribute (single-entity lookup) if it
-     * exists on the form.
+     * Puts a record in a lookup attribute, unless the lookup already holds it.
      *
-     * @returns {boolean} true when the value was staged onto a real form
-     *   attribute; false when the attribute is absent or the set threw. The
-     *   caller decides how loud that is — cosmetic for the chosen lookup,
-     *   an FR-26 access hole for a core-ancestor stamp (v1.3.0).
+     * @returns {boolean} true when the form holds the record afterwards; false when the
+     *   attribute is absent or the set threw. The caller decides how loud that is —
+     *   cosmetic for the chosen lookup, an FR-26 access hole for a core-ancestor stamp.
      */
-    function setLookupIfPresent(formContext, fieldName, recordId, recordName, entityType) {
+    function setLookupIfPresent(formContext, fieldName, recordId, recordName, entityType, changed) {
         try {
-            var attr = formContext.getAttribute(fieldName);
+            var attr = fieldName ? formContext.getAttribute(fieldName) : null;
             if (!attr) {
                 console.warn(
                     "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Lookup attribute not on form: " + fieldName
                 );
                 return false;
             }
-            var cleanId = String(recordId || "").replace(/[{}]/g, "");
-            if (!cleanId) {
-                attr.setValue(null);
-                forceSubmit(attr, fieldName);
+            var value = attr.getValue();
+            if (value && value[0] && sameId(value[0].id, recordId)) {
                 return true;
             }
             attr.setValue([
-                {
-                    id: cleanId,
-                    name: recordName || "",
-                    entityType: entityType
-                }
+                { id: String(recordId).replace(/[{}]/g, ""), name: recordName || "", entityType: entityType }
             ]);
-            forceSubmit(attr, fieldName);
+            changed.push(fieldName);
             return true;
         } catch (err) {
-            console.warn(
-                "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Failed to set lookup " + fieldName + ":",
-                err
-            );
+            console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Failed to set lookup " + fieldName + ":", err);
             return false;
         }
     }
 
     /**
-     * v1.3.0 (FR-26) — null a lookup attribute if it exists on the form.
-     *
-     * Used for the reparent case on a CREATE form: pick parent A, then parent B
-     * before the first save. Without this the INSERT carries BOTH lookups and
-     * BOTH ancestor stamps — the stale-stamp over-grant, on a record that has
-     * never even been saved once.
-     *
-     * A column absent from the form has nothing staged to clear, so absence is a
-     * warn (diagnostic), not an error — the inverse of the stamp SET case.
-     *
-     * @returns {boolean} true when a null was staged.
+     * Empties a lookup attribute that holds something (FR-26: the lookup or stamp of an earlier choice on the same
+     * new form). A column that is not on the form has nothing to clear: a warn, not an error.
      */
-    function clearLookupIfPresent(formContext, fieldName) {
+    function clearLookupIfPresent(formContext, fieldName, changed) {
         try {
             var attr = formContext.getAttribute(fieldName);
             if (!attr) {
                 console.warn(
                     "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Lookup attribute not on form (clear skipped): " + fieldName
                 );
-                return false;
+                return;
             }
-            attr.setValue(null);
-            forceSubmit(attr, fieldName);
-            return true;
+            if (attr.getValue()) {
+                attr.setValue(null);
+                changed.push(fieldName);
+            }
         } catch (err) {
-            console.warn(
-                "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Failed to clear lookup " + fieldName + ":",
-                err
-            );
-            return false;
-        }
-    }
-
-    /**
-     * v1.4.0 (task 168) — make a staged lookup ride the INSERT even when its
-     * control is disabled. Called only AFTER a successful setValue. A throw here
-     * is logged and swallowed: the value is already staged, so the caller's
-     * return value must not change (otherwise a staged stamp would be reported
-     * as "not an attribute on this form", which is false).
-     */
-    function forceSubmit(attr, fieldName) {
-        if (typeof attr.setSubmitMode !== "function") {
-            return;
-        }
-        try {
-            attr.setSubmitMode("always");
-        } catch (err) {
-            console.warn(
-                "[SmartTodo.RegardingPreSave v" + ns.VERSION + "] setSubmitMode(\"always\") failed for " + fieldName + ":",
-                err
-            );
+            console.warn("[SmartTodo.RegardingPreSave v" + ns.VERSION + "] Failed to clear lookup " + fieldName + ":", err);
         }
     }
 
@@ -566,12 +508,7 @@ Spaarke.SmartTodo.RegardingPreSave = Spaarke.SmartTodo.RegardingPreSave || {};
         module.exports = {
             onLoad: ns.onLoad,
             onSave: ns.onSave,
-            _internals: {
-                textKeyForField: textKeyForField,
-                deriveLookupAttribute: deriveLookupAttribute,
-                setLookupIfPresent: setLookupIfPresent,
-                clearLookupIfPresent: clearLookupIfPresent
-            },
+            onPostSave: ns.onPostSave,
             VERSION: ns.VERSION
         };
     }
