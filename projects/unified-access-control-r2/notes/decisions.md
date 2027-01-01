@@ -4424,3 +4424,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: onboarding 045 (baseline pass at release): design agreed with conditions (private notes). 045a one independent review, 045b two, full SHAs to uac-r2.
 - 2027-01-01: message columns change (consolidation-r1): AGREE carried to 58adbcd5e04c34a62b3e6d6c0806851033bee030 (guide sentence and guard scan only since 1da6ab51c6); one addition to the guard with the next PR that touches it.
 - 2027-01-01: RegardingResolver 1.6.17 with script 1.5.1 live on dev (messaging-r4): three test rows read, each names one record. Open: the Message main form by an administrator. #5206 (picking another record on a saved Event is refused): direction agreed with five conditions, review at the full SHA.
+- 2027-01-01: PR 5203 (active tab) landed 4f220a3de2 at the agreed head.
