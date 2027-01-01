@@ -39,8 +39,14 @@ internal sealed class DocketingPersistStep
         ArgumentNullException.ThrowIfNull(completedSteps);
         var found = await ReadAsync(request, completedSteps, ct).ConfigureAwait(false);
 
-        var usableOf = await _access.OfDocumentAsync(found.DocumentId, ct).ConfigureAwait(false);
-        var usable = await usableOf([.. found.Items.SelectMany(RightsOf).Distinct()], ct).ConfigureAwait(false);
+        // A document that names no right needs no answer, and one that was deleted has none.
+        IReadOnlyCollection<Guid> named = [.. found.Items.SelectMany(RightsOf).Distinct()];
+        IReadOnlySet<Guid> usable = new HashSet<Guid>();
+        if (named.Count > 0)
+        {
+            var usableOf = await _access.OfDocumentAsync(found.DocumentId, ct).ConfigureAwait(false);
+            usable = await usableOf(named, ct).ConfigureAwait(false);
+        }
 
         // Nothing is submitted before every item has its signal or its reason.
         var judged = found.Items.Select(item => (Item: item, Reason: ReasonOf(item, usable))).ToList();

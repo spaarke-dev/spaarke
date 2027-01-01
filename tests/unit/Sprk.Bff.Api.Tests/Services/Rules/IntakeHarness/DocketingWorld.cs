@@ -1,3 +1,4 @@
+using System.ServiceModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using Azure.Core;
@@ -151,6 +152,18 @@ internal sealed class DocketingWorld
     /// <summary>How the document is filed.</summary>
     public IntakeFilingAnswer Filing { get; set; } = new IntakeFilingAnswer.Yes(InheritedAccessPermission.Standard);
 
+    /// <summary>How many times it was asked how the document is filed.</summary>
+    public int FilingAsked { get; private set; }
+
+    /// <summary>What the read of the document's row throws.</summary>
+    public Exception? DocumentFault { get; set; }
+
+    /// <summary>The document's row has its created date.</summary>
+    public bool HasCreatedDate { get; set; } = true;
+
+    /// <summary>Dataverse's answer for a row that does not exist.</summary>
+    public static Exception Gone() => new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 }, "gone");
+
     /// <summary>Replaces <see cref="Filing"/>, as the real question answers it.</summary>
     public DocumentFiling? FilingQuestion { get; set; }
 
@@ -228,7 +241,11 @@ internal sealed class DocketingWorld
     public async Task<IntakeHarnessPersistResult> RunAsync() => await PersistAsync(await RunMatchAsync());
 
     private DocketingAccess Access() => new(
-        FilingQuestion ?? ((_, _) => Task.FromResult(Filing)),
+        (id, ct) =>
+        {
+            FilingAsked++;
+            return FilingQuestion?.Invoke(id, ct) ?? Task.FromResult(Filing);
+        },
         (ids, _) =>
         {
             UsableAsked.Add(ids);
@@ -334,7 +351,10 @@ internal sealed class DocketingWorld
         switch (table)
         {
             case "sprk_document":
-                row["createdon"] = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc);
+                if (DocumentFault is { } fault)
+                    throw fault;
+                if (HasCreatedDate)
+                    row["createdon"] = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc);
                 break;
             case "sprk_countryregion_ref":
                 row["sprk_st3code"] = Offices.Single(o => OfficeId(o) == id);
