@@ -110,6 +110,15 @@ internal sealed class RenewalCheckReaderWorld
     /// <summary>What the fact source does for a right instead of answering with <see cref="Facts"/>.</summary>
     internal Dictionary<Guid, Func<FactResolution>> Resolves { get; } = [];
 
+    /// <summary>The family every right names, unless <see cref="WithoutFamily"/> has the right.</summary>
+    internal static readonly Guid Family = Guid.Parse("405a0000-0000-4000-8000-00000000fa01");
+
+    /// <summary>The rights that name no family.</summary>
+    internal HashSet<Guid> WithoutFamily { get; } = [];
+
+    /// <summary>The row of the family that <paramref name="right"/> names is not found, or its read faults with <paramref name="cause"/>.</summary>
+    internal void FamilyUnread(Guid? right = null, Exception? cause = null) => Resolves[right ?? RightA] = () => throw new IpFamilyUnreadException(cause);
+
     internal List<FactRequest> Asked { get; } = [];
 
     internal List<QueryExpression> Queries { get; } = [];
@@ -522,6 +531,7 @@ internal sealed class RenewalCheckReaderWorld
     internal FactResolution Found(Guid right, FactSource source) => FactResolution.Found(new ServedFacts
     {
         RightId = right,
+        FamilyId = WithoutFamily.Contains(right) ? null : Family,
         ContractVersion = "1.13.0",
         AsOf = Instant.FromDateTimeOffset(RulesStoreRig.Now),
         Source = source,

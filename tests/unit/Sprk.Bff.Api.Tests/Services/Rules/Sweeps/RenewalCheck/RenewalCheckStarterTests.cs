@@ -177,6 +177,26 @@ public sealed class RenewalCheckStarterTests
         (await KeptAsync(world)).Should().Be((Kind.Show, RenewalStartCodes.AttemptsUsed));
     }
 
+    [Fact(DisplayName = "405o: a run that ended because the right's family was not known is sent again once a day for as many days as it ends so; it is not counted, and no person is shown it")]
+    public async Task ARunThatEndedForTheFamily_IsSentAgainUncounted()
+    {
+        var (world, action) = await PaidAsync();
+        var run = world.Stored.AddRun(period: 2, action: action, status: RulesRunStatus.Failed, error: IpRenewalPeriodRules.FamilyUnknownCode, inputs: await InputsAsync(world));
+
+        for (var day = 0; day < 5; day++)
+        {
+            Counts(await DayAsync(world, day)).Should().Be("resend=1", $"it is day {day}");
+            (await SlotAsync(world)).Attempts.Should().Be(0);
+
+            world.Stored.Table(RunRecorder.RunEntity)[run]["modifiedon"] = world.Clock.GetUtcNow().UtcDateTime.AddMinutes(2);
+            for (var tick = 0; tick < 2; tick++)
+                (Counts(await world.NextTickAsync()) ?? "").Should().Be("", "it was tried today");
+            (await world.World.FindingsAsync()).Should().NotContain(f => f.Code == RenewalOwnCodes.StartNeedsPerson);
+        }
+
+        Payloads(world).Should().HaveCount(5).And.OnlyContain(p => p == new EvaluateActionPayload(action, Rights.RightA));
+    }
+
     [Theory(DisplayName = "405o: after a failed run with other inputs than today's, or with none that were kept, a check pass of the period is started")]
     [InlineData(true)]
     [InlineData(false)]
