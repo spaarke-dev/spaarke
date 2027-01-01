@@ -179,6 +179,7 @@ export type {
 } from './TodoRegardingUpdateBuilder';
 export { renderMarkdown, SPRK_MARKDOWN_CSS } from './renderMarkdown';
 export type { RenderMarkdownOptions } from './renderMarkdown';
+export { MODEL_ELEMENTS, showOtherElementsAsText } from './modelHtml';
 export { SprkChatBridge } from './SprkChatBridge';
 
 // Shared people/contact lookup helpers (canonical home for new code).
@@ -205,6 +206,8 @@ export {
   buildDispatchUrl,
   DispatchPreconditionError,
   DispatchFailedError,
+  dispatchTextFailure,
+  DISPATCH_TRY_AGAIN_CODE,
 } from './dispatchConsumer';
 export type {
   ConsumerChip,

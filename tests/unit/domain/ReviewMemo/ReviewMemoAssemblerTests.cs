@@ -258,4 +258,48 @@ public class ReviewMemoAssemblerTests
         section.StandardRef.Should().Be("B5");
         section.FlaggedClause.Should().Be("The clause permits assignment.");
     }
+
+    [Fact]
+    public void Assemble_SectionWithEmptyStandardRef_IsCountedAndKeptInFull()
+    {
+        var request = new GenerateReviewMemoRequest
+        {
+            OverallRisk = "High",
+            Sections = new[]
+            {
+                new ReviewMemoSectionInput
+                {
+                    SectionRef = "Section 3",
+                    QuotedText = "Either party may assign this agreement without consent.",
+                    Assessment = "Deviates from the firm standard.",
+                    StandardRef = "B5 - Assignment",
+                    FlaggedClause = "The clause permits assignment.",
+                    RiskLevel = "Medium",
+                },
+                new ReviewMemoSectionInput
+                {
+                    SectionRef = "Section 4",
+                    QuotedText = "The parties will meet once a year.",
+                    Assessment = "An attorney should look at this text and decide whether to remove it.",
+                    StandardRef = "",
+                    FlaggedClause = "Text addressed to a reviewer: closing remark",
+                    RiskLevel = "High",
+                },
+            },
+        };
+
+        var memo = ReviewMemoAssembler.Assemble(request);
+
+        memo.SectionCount.Should().Be(2);
+        memo.Sections.Should().HaveCount(2);
+        memo.Sections[0].StandardRef.Should().Be("B5 - Assignment");
+        memo.Sections[1].Should().Be(new ReviewMemoSection(
+            Location: "Section 4",
+            Before: "The parties will meet once a year.",
+            After: "The parties will meet once a year.",
+            Why: "An attorney should look at this text and decide whether to remove it.",
+            FlaggedClause: "Text addressed to a reviewer: closing remark",
+            StandardRef: ReviewMemoAssembler.MissingValuePlaceholder,
+            RiskLevel: "High"));
+    }
 }

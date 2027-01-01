@@ -42,6 +42,7 @@ import {
   formatNoticeMessage,
   isCorrespondenceDraft,
   buildCorrespondenceComposeHtml,
+  buildDraftDocumentComposeSeed,
   type DocumentUploadedEventHandlers,
 } from '../DocumentUploadedEventStream';
 
@@ -357,6 +358,19 @@ describe('formatters (pure)', () => {
     expect(html).toContain('<p>Para one.</p>');
     expect(html).toContain('&lt;angle&gt;');
     expect(html).toContain('<em>Sources: NDA v3</em>');
+  });
+
+  it('buildDraftDocumentComposeSeed seeds the drafted HTML as it is, with a picture as text', () => {
+    const text = '<h1>Memo</h1><p>A <strong>b</strong></p><table><tr><td colspan="2">c</td></tr></table>';
+    const picture = '<img src="https://example.com/a.png" alt="Plan">';
+    expect(buildDraftDocumentComposeSeed({ title: 'Memo', body_html: text }).html).toBe(text);
+
+    const seeded = new DOMParser().parseFromString(
+      buildDraftDocumentComposeSeed({ title: 'Memo', body_html: `${text}${picture}` }).html,
+      'text/html'
+    );
+    expect(seeded.querySelector('img')).toBeNull();
+    expect(seeded.body.textContent).toBe(`MemoA bc${picture}`);
   });
 
   it('isCorrespondenceDraft matches the draft shape but not summary/plain payloads', () => {

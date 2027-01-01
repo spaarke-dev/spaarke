@@ -32,7 +32,7 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// uac-r2's binding of 2026-12-10 in <c>notes/task-062-notes.md</c>): decides, at a run's START, whether a server-recorded principal may be
 /// named as the run's <c>sprk_onbehalfofuser</c>, and with which read scope. It writes nothing and assigns nothing: the producer that
 /// builds the run record (063g's recorder, 064's scheduler) copies <see cref="RunOnBehalfOfDecision.UserId"/> and
-/// <see cref="RunOnBehalfOfDecision.Scope"/> onto it. No producer calls it yet.
+/// <see cref="RunOnBehalfOfDecision.Scope"/> onto it.
 /// </summary>
 /// <remarks>
 /// <para><b>Source.</b> The caller passes a principal its own code path recorded (an intake row's server-stamped <c>sprk_initiatedby</c>, a
@@ -48,7 +48,7 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// <item>a fault or a read past <see cref="CheckBudget"/> names nobody (fail closed).</item>
 /// </list>
 /// <para><b>Scope</b> (uac-r2 §8 item 2, and its ruling of 2026-12-11: an app-only principal-access check alone is not enough). The
-/// BFF's per-person record evaluator, <see cref="NotificationRecipientAccess.CheckAsync"/>, is asked AS that user, as it is, over the subject
+/// BFF's per-person record evaluator, <see cref="NotificationRecipientAccess.CheckReadAsync"/>, is asked AS that user, as it is, over the subject
 /// record and every subject document. Its decision is the ruling's three conditions, on each of them:</para>
 /// <list type="number">
 /// <item>the app-only <c>RetrievePrincipalAccess</c> answer for the user
@@ -63,7 +63,8 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// <para><see cref="RunOnBehalfOfScope.Full"/> needs <see cref="NotificationRecipientDecision.Allowed"/> on every subject. A refusal, an
 /// unverifiable answer, a fault, the shared <see cref="CheckBudget"/> passing, or a run with no subject at all, gives
 /// <see cref="RunOnBehalfOfScope.Status"/>. No access component is added: the evaluator is reused unchanged.</para>
-/// <para><b>Logs</b> carry an outcome code, the run id, a reason code and an error type only: never the user's id, oid or name (ADR-015).</para>
+/// <para><b>Logs</b> of this type carry an outcome code, the run id, a reason code and an error type only: never the user's id, oid or name
+/// (ADR-015). The access components it asks log their own answers with ids, as for every other check.</para>
 /// </remarks>
 public class RunOnBehalfOfResolver
 {
@@ -226,10 +227,10 @@ public class RunOnBehalfOfResolver
     {
         foreach (var (table, id) in targets)
         {
-            var decision = await _access.CheckAsync(userId, table, id, token).ConfigureAwait(false);
+            var (decision, reason) = await _access.CheckReadAsync(userId, table, id, token).ConfigureAwait(false);
             if (decision != NotificationRecipientDecision.Allowed)
             {
-                LogStatus(runId, decision == NotificationRecipientDecision.Refused ? "subject_refused" : "subject_unverified", errorType: null);
+                LogStatus(runId, (decision == NotificationRecipientDecision.Refused ? "subject_refused:" : "subject_unverified:") + reason, errorType: null);
                 return false;
             }
         }

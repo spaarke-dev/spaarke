@@ -18,7 +18,7 @@
       sprk_importbatch.sprk_stagedby             the extract stage compares it with the run's person (task 031)
       sprk_importbatch.sprk_rolledbackby         the job checks it before it sets Rolled back and sends that signal (tasks 062 and 063)
       sprk_processingjob.sprk_createdbyperson    the run's person (tasks 031 and 062)
-    One that is not secured is refused with the script to run first: Setup-OnboardingBatchSchema.ps1 for the batch,
+    One that is not secured is refused with the script to run first: Setup-OnboardingBatchSchema.ps1 -Apply for the batch,
     scripts/Set-ChildRecordCreatorPersonSchema.ps1 for the run. For the batch's sprk_createdbyperson, sprk_triggerpolicyrequestedby and
     sprk_releasedby it changes nothing; -Verify requires that the migration reader profile holds no permission on them and proves that
     the migration identity cannot write them.
@@ -178,7 +178,7 @@ $StageRunPersonColumn = 'sprk_createdbyperson'
 
 $Batch = 'sprk_importbatch'
 $StageRun = 'sprk_processingjob'
-$PersonScript = 'Setup-OnboardingBatchSchema.ps1'
+$PersonScript = 'Setup-OnboardingBatchSchema.ps1 -Apply'
 $StageRunPersonScript = 'scripts/Set-ChildRecordCreatorPersonSchema.ps1'
 $ColumnTypes = @{
     sprk_approval = 'Lookup'; sprk_approvedmappingversion = 'Integer'; sprk_approvedreporthash = 'String'; sprk_triggerpolicyhash = 'String'; sprk_triggerpolicyrequest = 'Memo'
@@ -834,7 +834,7 @@ try {
         }
     }
     $script:Calls = $true
-    if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName" -Retries 2)) { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: run Setup-OnboardingBatchSchema.ps1 first. Nothing was changed.") }
+    if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName" -Retries 2)) { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: run Setup-OnboardingBatchSchema.ps1 -Apply first. Nothing was changed.") }
 
     # --- Rollback ---------------------------------------------------------------------------------------------------------------
     if ($Mode -eq 'Rollback') {

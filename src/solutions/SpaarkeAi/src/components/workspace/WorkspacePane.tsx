@@ -72,7 +72,10 @@ import { usePaneCollapseContext, useComposeLaunch, useAnalysisLaunch } from '../
 // R3 ("Visible to assistant") — deep-import the cross-pane bridge hook (not the
 // `@spaarke/compose-components` barrel) so this workspace-pane module does NOT transitively pull the
 // TipTap editor widgets — mirrors ConversationPane's deep-import rationale. Resolves in Vite + jest.
-import { useComposeVisibility } from '@spaarke/compose-components/context/composeActionBridge';
+import {
+  useComposeVisibility,
+  useWithdrawComposeActiveDocument,
+} from '@spaarke/compose-components/context/composeActionBridge';
 import { NO_DRAFT_TAB } from '@spaarke/compose-components/context/composeDraftTab';
 import { MAX_RETAINED_DRAFTS, composeDraftKey } from '@spaarke/compose-components/widgets/composeDraftStore';
 import {
@@ -616,10 +619,11 @@ export function WorkspacePane({
   const dispatch = useDispatchPaneEvent();
 
   // FIX #6 (spaarkeai-compose-r2) — the cross-pane conduit into the Compose editor's active-document
-  // register/withdraw. Null when no Compose editor is registered (no Compose tab open / standalone).
-  // Driven from the tab-activation effect below (visible=true when the Compose tab is active,
-  // visible=false when a non-compose tab is active) — replacing the removed manual toggle.
+  // register. Null when no Compose editor is registered (no Compose tab open / standalone). Driven from
+  // the tab-activation effect below, which withdraws through the bridge when a non-compose tab is active
+  // — the withdrawal works with no editor mounted.
   const composeVisibility = useComposeVisibility();
+  const withdrawActiveDocument = useWithdrawComposeActiveDocument();
 
   // spaarkeai-assistant-enhancements-r3 task 001 — the tab-focus feed's stable publisher into the
   // widget-agnostic active-item conduit. Inert no-op off-shell (no ActiveItemConduitProvider mounted).
@@ -3206,28 +3210,27 @@ export function WorkspacePane({
   // handleToggleVisibility handler were REMOVED: the SELECTED Compose tab IS
   // what the Assistant works with (implicit visibility).
   //
-  // When the Compose tab is the active tab, register its document (identity +
+  // When a Compose tab is the active tab, register its document (identity +
   // extracted text) as the session's active document by driving the editor's
-  // visibility conduit with visible=true (→ ComposeWorkspace.handleComposeVisibilityChange
+  // visibility conduit (→ ComposeWorkspace.handleComposeVisibilityChange
   // → registerActiveDocument → ChatSessionFile RAG + ActiveDocument, so the
-  // Assistant can answer "what file is loaded"). When ANY non-Compose tab is
-  // active (Daily Briefing / dashboard / other), withdraw it with visible=false
-  // so exactly one active doc = the selected Compose tab, and NONE when a
-  // non-document tab is active. Switching between compose docs re-seeds the
-  // single Compose tab, whose activation re-registers the new doc here.
+  // Assistant can answer "what file is loaded"). A Compose tab with no file to
+  // share withdraws from its own editor. When ANY non-Compose tab is active
+  // (Daily Briefing / dashboard / other), a Compose tab shows a message in
+  // place of its content (`tab.state`: no editor), or no tab is left, the registered
+  // document is withdrawn through the bridge, so exactly one active doc = the
+  // selected Compose tab, and NONE when no document is in view. Closing one of
+  // two Compose tabs withdraws nothing: the tab taking over registers itself.
   //
-  // Reuses the SAME cross-pane conduit the removed toggle drove
-  // (useComposeVisibility) — no new bus/service (§11). `composeVisibility` is
-  // null until a Compose editor registers its handler (no Compose tab open /
-  // standalone mount) → no-op then. Because the single Compose tab is kept
-  // mounted-hidden across switches, the handler stays registered, so switching
-  // AWAY reliably withdraws and switching BACK re-registers. Re-fires if the
-  // handler registers while the Compose tab is already active (composeVisibility
+  // `composeVisibility` is null until a Compose editor registers its handler (no
+  // Compose tab open / standalone mount) → no-op then. Re-fires if the handler
+  // registers while the Compose tab is already active (composeVisibility
   // null→non-null) so the doc still registers on first mount.
   // ---------------------------------------------------------------------------
   React.useEffect(() => {
     const activeTab = managerRef.current.getActiveTab();
-    composeVisibility?.(activeTab?.widgetType === 'compose');
+    if (activeTab?.widgetType === 'compose' && !activeTab.state) composeVisibility?.();
+    else withdrawActiveDocument();
     // spaarkeai-assistant-enhancements-r3 task 001 — ADDITIVELY publish the active single-item tab's
     // widget-agnostic handle (id/type/label; NEVER bytes — ADR-015). `deriveActiveItemHandle` returns
     // null for multi-item / dashboard / non-single-item tabs (and no tab), which CLEARS the conduit —
@@ -3240,7 +3243,7 @@ export function WorkspacePane({
     // tabState.activeTabId drives every activation path (click, compose reuse,
     // close-restore, restore-from-persistence, auto-install); composeVisibility
     // re-runs the sync when the editor's handler registers/unregisters.
-  }, [tabState.activeTabId, composeVisibility, publishActiveItem]);
+  }, [tabState.activeTabId, composeVisibility, withdrawActiveDocument, publishActiveItem]);
 
   /**
    * The tab is gone for good, closed or evicted: that is what lets the server and the browser's own copies remove it. This window

@@ -52,6 +52,7 @@ import {
   hours,
   isAdjustment,
   isDecidable,
+  lineAmountText,
   lineIndicators,
   lineStatusView,
   money,
@@ -345,7 +346,7 @@ export function LinesGrid({ lines, checked, onCheck, canTick, selectedLineId, se
         renderHeaderCell: () => menuHeader('amount', 'Amount', { sortable: true, filterable: false }),
         renderCell: line => (
           <Value line={line} field="Amount" label="Amount" active={active(line, 'Amount')} onSelect={onSelect}>
-            {money(line.amount)}
+            {lineAmountText(line)}
           </Value>
         ),
       }),

@@ -36,12 +36,6 @@ const EMPTY_FORM: ICreateProjectFormState = {
   practiceAreaId: '',
   practiceAreaName: '',
   projectName: 'Test Project',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   description: '',
   isSecure: false,
 };

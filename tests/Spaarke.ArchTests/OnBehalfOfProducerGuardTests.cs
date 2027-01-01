@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
@@ -64,6 +66,9 @@ public sealed class OnBehalfOfProducerGuardTests
             "the engine's run record (task 062, FR-24a): a Person run's verified run user (context.UserId); null for any other start",
         ["server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs::WriteBindingRunRecordAsync"] =
             "the detached coded run's record (task 062, FR-24a): the caller, the same verified user as the starter (target.SystemUserId)",
+        ["server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunRecorder.cs::CreateRunningAsync"] =
+            "a durable run's record at its start (task 063g, FR-24a): RunOnBehalfOfResolver's decision over the host's server-recorded "
+            + "principal and the subject the row is written with (decision.UserId); an end never sets it",
     };
 
     /// <summary>
@@ -74,7 +79,8 @@ public sealed class OnBehalfOfProducerGuardTests
     internal static readonly IReadOnlyDictionary<string, string> CompiledProducers = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["set_OnBehalfOf: Sprk.Bff.Api.Services.Ai.PlaybookOrchestrationService::BuildRunRecord"] = Producers.Values.First(),
-        ["set_OnBehalfOf: Sprk.Bff.Api.Services.Ai.PlaybookRuns.DetachedPlaybookRunner::WriteBindingRunRecordAsync"] = Producers.Values.Last(),
+        ["set_OnBehalfOf: Sprk.Bff.Api.Services.Ai.PlaybookRuns.DetachedPlaybookRunner::WriteBindingRunRecordAsync"] = Producers.Values.ElementAt(1),
+        ["set_OnBehalfOf: Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRecorder::CreateRunningAsync"] = Producers.Values.Last(),
         ["new RunIdentity: Sprk.Bff.Api.Services.Ai.PublicContracts.DurableStepContext::.ctor"] =
             "the contract's default Identity, new(null, null): no on-behalf-of (task 061). Not a producer, pinned because IL cannot tell null apart",
     };
@@ -123,6 +129,88 @@ public sealed class OnBehalfOfProducerGuardTests
     [Fact(DisplayName = "Task 063a: every pinned producer names a reason")]
     public void Producers_EveryEntry_HasAReason() =>
         Assert.All(Producers.Concat(CompiledProducers), kv => Assert.True(kv.Value.Trim().Length >= 20, $"{kv.Key} needs a written reason."));
+
+    [Fact(DisplayName = "Task 063g: RunOnBehalfOfResolver is registered once, scoped (the access evaluator it asks is one per scope)")]
+    public void Resolver_IsRegisteredOnce_Scoped()
+    {
+        var root = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api");
+        var lifetimes = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Select(SourceScan.ReadText)
+            .Where(t => t.Contains("RunOnBehalfOfResolver", StringComparison.Ordinal))
+            .SelectMany(ResolverLifetimes)
+            .ToList();
+
+        Assert.Equal(["Scoped"], lifetimes);
+    }
+
+    [Fact(DisplayName = "Task 063g must-fire: a singleton, transient or typeof registration of the resolver is read as what it is; a comment is not one")]
+    public void ResolverLifetimes_PlantedRegistrations_AreRead()
+    {
+        const string fixture = """
+            // services.AddScoped<RunOnBehalfOfResolver>();
+            internal static class Planted
+            {
+                internal static void Add(IServiceCollection services)
+                {
+                    services.AddSingleton<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.RunOnBehalfOfResolver>();
+                    services.TryAddTransient<RunOnBehalfOfResolver>(sp => null!);
+                    services.AddSingleton(typeof(RunOnBehalfOfResolver));
+                    services.AddSingleton<Other>();
+                }
+            }
+            """;
+
+        Assert.Equal(["Singleton", "Transient", "Singleton"], ResolverLifetimes(fixture));
+    }
+
+    [Fact(DisplayName = "Task 063g: NotificationRecipientAccess.CheckReadAsync, the check that logs no notification, is called by RunOnBehalfOfResolver only")]
+    public void CheckReadAsync_IsCalledByTheResolverOnly() =>
+        Assert.Equal([typeof(RunOnBehalfOfResolver)], ReadCheckCallers(typeof(Program).Assembly.GetTypes()));
+
+    [Fact(DisplayName = "Task 063g must-fire: a planted caller of CheckReadAsync is reported; a caller of CheckAsync is not")]
+    public void ReadCheckCallers_PlantedCaller_IsReported()
+    {
+        Assert.Equal([typeof(PlantedReadCheck)], ReadCheckCallers(IlCallScan.WithNested(typeof(PlantedReadCheck))));
+        Assert.Empty(ReadCheckCallers(IlCallScan.WithNested(typeof(PlantedNotificationCheck))));
+    }
+
+    private static List<Type> ReadCheckCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(NotificationRecipientAccess) && r.Target.Name == nameof(NotificationRecipientAccess.CheckReadAsync))
+            .Select(r => Outermost(r.Caller, typeof(OnBehalfOfProducerGuardTests)))
+            .Distinct()
+            .ToList();
+
+    /// <summary>The type that holds a compiled helper (an async state machine, a closure); a fixture nested in this class is itself.</summary>
+    private static Type Outermost(Type type, Type stopBelow)
+    {
+        while (type.DeclaringType is { } outer && outer != stopBelow)
+        {
+            type = outer;
+        }
+
+        return type;
+    }
+
+    private sealed class PlantedReadCheck
+    {
+        internal static async Task<bool> Ask(NotificationRecipientAccess access) =>
+            (await access.CheckReadAsync(Guid.Empty, "sprk_document", Guid.Empty, CancellationToken.None)).Decision == NotificationRecipientDecision.Allowed;
+    }
+
+    private sealed class PlantedNotificationCheck
+    {
+        internal static async Task<bool> Ask(NotificationRecipientAccess access) =>
+            await access.CheckAsync(Guid.Empty, "sprk_document", Guid.Empty, CancellationToken.None) == NotificationRecipientDecision.Allowed;
+    }
+
+    private static IEnumerable<string> ResolverLifetimes(string source) =>
+        Regex.Matches(
+                RunnerCoreDependencyDirectionTests.WithoutComments(source),
+                @"\b(?:Try)?Add(Scoped|Singleton|Transient)\s*(?:<[^;()]*\bRunOnBehalfOfResolver\s*>|\(\s*typeof\s*\([^)]*\bRunOnBehalfOfResolver\s*\))")
+            .Select(m => m.Groups[1].Value);
 
     // =============================================================================================
     // Must fire

@@ -248,9 +248,9 @@ describe('Approve', () => {
 
   it('adds an invoice adjustment through route 102 and shows the server totals, with no amount computed here', async () => {
     const decision = mockDecisionApi();
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: -250 });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: null });
     const base = clean();
-    const adjusted = review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: -250, approved: 4750 } });
+    const adjusted = review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: 250, approved: 4750 } });
     renderDecisions([base, adjusted], decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -271,13 +271,13 @@ describe('Approve', () => {
       ruleId: null,
     });
     // The totals shown are the re-read ones.
-    await waitFor(() => expect(within(d).getByTestId('wizard-invoice-adj')).toHaveTextContent('250.00'));
+    await waitFor(() => expect(within(d).getByTestId('wizard-invoice-adj')).toHaveTextContent('−250.00'));
     expect(within(d).getByTestId('wizard-approved')).toHaveTextContent('4,750.00');
-    expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('Courtesy');
+    expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('−250.00 · Courtesy');
     await waitFor(() => expect(next(d)).toBeEnabled());
 
     press(d, 'Next');
-    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('Courtesy');
+    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('−250.00 · Courtesy');
     expect(within(d).getByTestId('confirm-approved')).toHaveTextContent('4,750.00');
     expect(finishBtn(d, /Approve .*4,750\.00 & record/)).toBeEnabled();
   });
@@ -331,9 +331,9 @@ describe('Approve', () => {
     fireEvent.change(within(d).getByLabelText('Adjustment reason'), { target: { value: 'Courtesy' } });
   };
   const adjusted = () => {
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: -250 });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: null });
     const base = clean();
-    return review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: -250, approved: 4750 } });
+    return review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: 250, approved: 4750 } });
   };
 
   it('after a 503 incomplete the page shows the re-read totals, and Skip goes to a Confirm step with them', async () => {
@@ -350,7 +350,7 @@ describe('Approve', () => {
     expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('Courtesy');
 
     press(d, 'Skip');
-    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('Courtesy');
+    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('−250.00 · Courtesy');
     expect(within(d).getByTestId('confirm-approved')).toHaveTextContent('4,750.00');
     expect(finishBtn(d, /Approve .*4,750\.00 & record/)).toBeEnabled();
   });
@@ -480,7 +480,7 @@ describe('Approve', () => {
 
   it('keeps the remove form open with an error when the removal is saved but the re-read fails', async () => {
     const decision = mockDecisionApi();
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
     const { api } = renderDecisions([review([line(1), adj]), review([line(1)])], decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -500,8 +500,8 @@ describe('Approve', () => {
 
   it('removes an adjustment after a confirm form, through route 102', async () => {
     const decision = mockDecisionApi();
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
-    const base = review([line(1), adj], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: -250, approved: 4750 } });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+    const base = review([line(1), adj], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: 250, approved: 4750 } });
     const { api } = renderDecisions([base, review([line(1)])], decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -519,7 +519,7 @@ describe('Approve', () => {
   it('keeps the remove form open with the code when the removal is refused', async () => {
     const decision = mockDecisionApi();
     decision.removeAdjustment.mockResolvedValue(failed(problem(409, 'ebilling.invoice.not_in_review', { detail: 'The invoice is no longer in review.' })));
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
     renderDecisions(review([line(1), adj]), decision);
     const d = await openWizard();
     press(d, 'Next');

@@ -151,6 +151,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionExecutors.cs"] = (EventReading.NamesOnly, 12, "the subject a person acts on, by its id"),
         ["api/Sprk.Bff.Api/Services/Signals/AssignTaskNotifier.cs"] = (EventReading.NamesOnly, 2, "the table of an assigned task"),
         ["api/Sprk.Bff.Api/Services/Signals/AssignTaskRecipientGate.cs"] = (EventReading.NamesOnly, 2, "the entity set of an access check"),
+        ["api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs"] = (EventReading.NamesOnly, 1, "the table of the one record a decision is about, or that gives its record the owner, read by its id"),
         ["api/Sprk.Bff.Api/Services/Signals/PolicyVersionValidator.cs"] = (EventReading.NamesOnly, 3, "the columns a policy may name"),
         ["api/Sprk.Bff.Api/Services/Signals/PredicateCompiler.cs"] = (EventReading.LeavesTheTypeOut, 9, "a policy's own conditions choose the events, and this one is added to them"),
         ["api/Sprk.Bff.Api/Services/Signals/RuleBodyDescriber.cs"] = (EventReading.NamesOnly, 12, "the words for a rule"),

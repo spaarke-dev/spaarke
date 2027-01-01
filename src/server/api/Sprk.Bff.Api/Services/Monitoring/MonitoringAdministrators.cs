@@ -7,9 +7,9 @@ namespace Sprk.Bff.Api.Services.Monitoring;
 /// <summary>
 /// Whether a user may set and clear Don't Monitor (spaarke-data-onboarding-r1 task 043): membership of the one configured "Monitoring
 /// administrators" team, resolved as the batch approver team is (<see cref="ConfiguredOwnerTeam.ResolveInCustomerUnitAsync"/>, by id only) and
-/// read app-only on every call, never cached. Fails closed: anything that cannot be told is a refusal.
+/// read app-only on every call, never cached. Fails closed: only <see langword="true"/> admits.
 /// </summary>
-/// <remarks>The caller names the user from that person's own token (WhoAmI) and sets the time limit; both are task 046's filter.</remarks>
+/// <remarks>The caller names the user from that person's own token (WhoAmI) and sets the time limit; both are <see cref="DontMonitorAccess"/>.</remarks>
 public sealed class MonitoringAdministrators
 {
     private readonly IGenericEntityService _dataverse;
@@ -23,8 +23,9 @@ public sealed class MonitoringAdministrators
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>True only for a member of the one configured team. Throws only for the caller's own cancellation.</summary>
-    public async Task<bool> IsMemberAsync(Guid systemUserId, CancellationToken ct)
+    /// <summary>True only for a member of the one configured team; false when the person is not one or no such team is configured; null when a read
+    /// failed, so that it is not told. Throws only for the caller's own cancellation.</summary>
+    public async Task<bool?> IsMemberAsync(Guid systemUserId, CancellationToken ct)
     {
         if (systemUserId == Guid.Empty)
             return Refused(systemUserId, "no_user");
@@ -44,7 +45,10 @@ public sealed class MonitoringAdministrators
             var team = await ConfiguredOwnerTeam.ResolveInCustomerUnitAsync(_dataverse, _configuration, reference, customerUnit, ct)
                 .ConfigureAwait(false);
             if (!team.IsResolved)
-                return Refused(systemUserId, team.Status.ToString());
+            {
+                Refused(systemUserId, team.Status.ToString());
+                return team.PlacementUnread ? null : false;
+            }
 
             return await ConfiguredOwnerTeam.HasMemberAsync(_dataverse, team.TeamId!.Value, systemUserId, ct).ConfigureAwait(false)
                 || Refused(systemUserId, "not_a_member");
@@ -52,7 +56,8 @@ public sealed class MonitoringAdministrators
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // The type only: the text of a Dataverse fault can name a person.
-            return Refused(systemUserId, ex.GetType().Name);
+            Refused(systemUserId, ex.GetType().Name);
+            return null;
         }
     }
 
