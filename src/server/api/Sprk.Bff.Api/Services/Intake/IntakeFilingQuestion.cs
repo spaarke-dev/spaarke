@@ -204,7 +204,7 @@ public sealed class IntakeFilingQuestion
         FiledAccessLevel.Answer filed;
         try
         {
-            filed = await FiledAccessLevel.ReadThroughRequestsAsync(_entities, _columns, self, ct).ConfigureAwait(false);
+            filed = await FiledAccessLevel.ReadThroughRequestsAsync(_entities, _columns, self, _logger, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

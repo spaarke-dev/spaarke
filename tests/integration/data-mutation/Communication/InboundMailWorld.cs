@@ -502,9 +502,10 @@ internal sealed class InboundMailWorld
                     : Task.FromException(new DBConcurrencyException("the row version does not match")));
         dv.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression query, CancellationToken ct) => QueryAsync(query, ct));
+        dv.WithUnsecuredFilingColumns();
         dv.Setup(d => d.GetColumnMetadataAsync("sprk_communication", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(PrivateContextColumns.All.ToDictionary(
-                c => c, c => new ColumnMetadata(c, "Lookup", true, true, null), StringComparer.OrdinalIgnoreCase));
+            .ReturnsAsync(UnsecuredFilingColumns.With(PrivateContextColumns.All.ToDictionary(
+                c => c, c => new ColumnMetadata(c, "Lookup", true, true, null), StringComparer.OrdinalIgnoreCase)));
 
         dv.Setup(d => d.ExistsCommunicationByGraphMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(async (string id, CancellationToken ct) =>

@@ -1470,7 +1470,7 @@ public sealed class CoreAncestorResolver
     /// <see langword="null"/>: it cannot be told, or a record that one of them names was not read.
     /// </summary>
     private async Task<int?> FiledRankAsync(Guid documentId, IReadOnlyDictionary<Guid, int> levelsAfter, CancellationToken ct) =>
-        await FiledAccessLevel.ReadThroughRequestsAsync(_entityService, _columnProbe, ("sprk_document", documentId), ct, levelsAfter)
+        await FiledAccessLevel.ReadThroughRequestsAsync(_entityService, _columnProbe, ("sprk_document", documentId), _logger, ct, levelsAfter)
                 .ConfigureAwait(false) switch
         {
             FiledAccessLevel.Answer.Restricted => SecureRootInheritance.RankOf(InheritedAccessPermission.Restricted),
