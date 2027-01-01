@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-31 (incoming email checked on dev)
+> **Last Updated**: 2027-01-01 (#5148 and #5156 merged)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,11 +8,21 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | All open code items are merged and live on dev: #5056 and #5060 in build 120, #5066 in build 121 |
-| **Next action** | Ask the owner about the open choices below. The look on dev is complete: on 2026-12-31 a new incoming email (row 2d6ecca4-2d05-f211-b017-002248359bb2) arrived within three minutes and is right (own thread, filing suggested with name and number, archived file indexed, no failed step of ours), as were a saved one (row 40273fce-d504-f211-b015-6045bdd5f95c, word-add-in-r1's, read only) and three archived ones |
+| **Current step** | #5080 (D39), owner's yes 2027-01-01 ("Yes fix"): worktree `C:/wt/r4f5080`, branch `work/messaging-communication-app-r4-5080`, cut from 765b4db091; code read, nothing written yet |
+| **Next action** | In `src/client/pcf/RegardingResolver/RegardingResolver/RegardingResolverApp.tsx` (auto-detect effect, ~950): a saved row (host record id present) writes nothing on open. Failing test first (`__tests__/RegardingResolverApp.test.tsx`, describe SRFR-045), then the fix, docs, version 1.6.14 → 1.6.15 in every place the `pcf-deploy` skill lists, one Opus review, PR, uac-r2's look if it touches filing (access), merge when green, release request to the coordinator |
 
-## In flight
-- Nothing. PR #5104 (#5096, D40) landed as 9e434892ae; it needs no look on dev.
+## #5080, what is known
+- The control is on the forms of Analysis, Event (3), Message, To Do and Report Card. Live on dev: 1.6.14.
+- For a saved row the effect calls `applyRegardingSelection`, so opening the form files the row under the first filled lookup of the catalog. Creating (formType 1) works through `setValue` and the pre-save bridge and stays as it is.
+- Decision: no write on open for any saved row, also not when its related-record fields are empty ("Opening a record's form changes nothing on the record"). Dev rows with a matter or project but an empty record id: 14 communications, 1 to do, 8 events; they stay as they are until someone picks.
+
+## Landed, still to follow
+- #5148: a mailbox that is not enabled for sending sends nothing. Live on dev since 2027-01-01 12:29Z, not yet used by a real send. Before an environment gets its first BFF build with it, the accounts on No are counted there (the column's default is No). Dev: 2 accounts, ACME: 1, all on Yes.
+- #5156: unused playbook step removed (Send Email). Type 21 and the name `sendEmail` stay reserved. Before the first build with it per environment the coordinator counts the steps of type 21 and looks whether a playbook form hosts the old control `PlaybookBuilderHost`. Dev, 2026-12-31: 0 of 92 steps, no form.
+- Filed with consolidation-r1, who took them over: #5151, #5153, #5154 (D42 to D44).
+- To commit a JSON change from a temporary worktree, put the main worktree's `node_modules/.bin` on PATH for the hook.
+
+Other changes to sending wait for the owner's answer to uac-r2's question; do not ask separately.
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
