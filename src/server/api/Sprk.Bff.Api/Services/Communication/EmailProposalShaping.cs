@@ -152,3 +152,22 @@ public static class CitationVerifier
     private static string Normalize(string value) =>
         Regex.Replace(value, @"\s+", " ").Trim().ToLowerInvariant();
 }
+
+/// <summary>
+/// The two kinds of task proposal enrichment stores in <c>sprk_emailreviewlog</c>, told apart by the prefix of <c>sprk_targetfield</c>. One
+/// definition for the writer, the queue feed and the create-task apply: a kind only one of them knows could be stored and never confirmed.
+/// </summary>
+internal static class EmailTaskProposal
+{
+    /// <summary>A task found in the email (Job C).</summary>
+    public const string FromEmailPrefix = "__create_task__:";
+
+    /// <summary>A task found in one attachment (FR-13).</summary>
+    public const string FromAttachmentPrefix = "__attach_action__:";
+
+    public static bool IsFromAttachment(string? targetField) =>
+        targetField?.StartsWith(FromAttachmentPrefix, StringComparison.Ordinal) == true;
+
+    public static bool IsTask(string? targetField) =>
+        IsFromAttachment(targetField) || targetField?.StartsWith(FromEmailPrefix, StringComparison.Ordinal) == true;
+}

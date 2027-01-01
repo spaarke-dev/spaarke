@@ -33,7 +33,7 @@ namespace Sprk.Bff.Api.Tests.Eval.EmailCreateTask;
 /// enrichment path, so every case uses <c>channel: "event"</c>. What IS proven mechanically, no live model:
 /// (1) the <c>tasks[]</c> output CONTRACT (via the Action's own worked example, cross-checked against both
 /// the action file and this seed), (2) the NFR-06 verify-cited-text gate, (3) the NFR-06/ADR-015
-/// deadline-bearing → confirm structural guarantee, (4) reuse-not-fork of the shipped create-task write core,
+/// confirm-first structural guarantee (every candidate waits for a person), (4) reuse-not-fork of the shipped create-task write core,
 /// (5) the Binding resolves through the REAL <see cref="ConsumerRoutingService"/>, (6) the FR-05/FR-14
 /// no-second-pass structural guarantee.
 /// </para>
@@ -269,45 +269,31 @@ public class CreateTaskFromEmailEvalTests
     }
 
     // -------------------------------------------------------------------------
-    // deadline-confirm family — NFR-06/ADR-015 structural guarantee (pure, no live model)
+    // deadline-confirm + reuse-not-fork families: a task found in an email is created only after a person confirms it
     // -------------------------------------------------------------------------
 
     [Fact]
-    public void TaskCandidate_WithDueDate_IsDeadlineBearing_WithoutDueDate_IsNot()
+    public void CommunicationEnrichmentService_HasNoWayToCreateATask_TheConfirmPathHas()
     {
-        var citation = new ProposalCitation("body", "body: sentence 1", "quoted span");
+        static IEnumerable<Type> DependenciesOf(Type type) =>
+            type.GetConstructors().SelectMany(c => c.GetParameters()).Select(p => p.ParameterType);
 
-        var deadlineBearing = new TaskCandidate("Subject A", "Desc", new DateTime(2026, 8, 21), citation, "reason", 0.9);
-        var nonDeadlineBearing = new TaskCandidate("Subject B", "Desc", null, citation, "reason", 0.9);
-
-        deadlineBearing.DueDate.HasValue.Should().BeTrue(
-            "a candidate with a concretely-stated deadline is deadline-bearing (NFR-06/ADR-015) — the enrichment " +
-            "step routes it to PENDING human-confirm and never calls IActionSeam.CreateTaskAsync for it");
-        nonDeadlineBearing.DueDate.HasValue.Should().BeFalse(
-            "a candidate with no stated deadline may be created immediately via the shipped create-task path");
+        DependenciesOf(typeof(CommunicationEnrichmentService)).Should().NotContain(typeof(IActionSeam),
+            "every candidate, with or without a due date, is stored as a proposal that waits for a person");
+        DependenciesOf(typeof(CommunicationCreateTaskApplyService)).Should().Contain(typeof(IActionSeam),
+            "the confirmed task is created through the shipped create-task write core (FR-14/ADR-039)");
     }
 
-    // -------------------------------------------------------------------------
-    // reuse-not-fork family — FR-14/ADR-039 structural guarantee (grep-verifiable)
-    // -------------------------------------------------------------------------
-
     [Fact]
-    public void CommunicationEnrichmentService_CreatesTasksOnlyThroughTheSharedIActionSeamFacade()
+    public void CommunicationEnrichmentService_ForksNoCreateMechanism()
     {
-        var sourcePath = Path.Combine(FindRepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Services",
-            "Communication", "CommunicationEnrichmentService.cs");
-        var source = File.ReadAllText(sourcePath);
+        var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Services",
+            "Communication", "CommunicationEnrichmentService.cs"));
 
-        source.Should().Contain("_actionSeam.CreateTaskAsync",
-            "FR-14/ADR-039: the non-deadline-bearing create leg MUST go through the shipped IActionSeam facade " +
-            "(the SAME session-agnostic write core TaskActionCore that the chat-loop CREATE-TASK@v1 capability's " +
-            "dataverse.create_record tool ultimately backs) — no second task-creation mechanism.");
         source.Should().NotContain("new Entity(\"task\"",
-            "the Communication layer must never construct a `task` Entity directly — that would be a forked " +
-            "create mechanism bypassing IActionSeam/TaskActionCore.");
+            "the Communication layer must never construct a `task` Entity directly");
         source.Should().NotContain("CreateTaskNodeExecutor",
-            "the Communication layer must never reach the playbook node executor directly (ADR-039 — the " +
-            "node-graph engine is frozen; new capability is catalog data + PublicContracts).");
+            "the Communication layer must never reach the playbook node executor directly (ADR-039)");
     }
 
     // -------------------------------------------------------------------------

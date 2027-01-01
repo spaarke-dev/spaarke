@@ -16,9 +16,9 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <para>
 /// Per ADR-007/ADR-013 facade pattern: narrow surface, single concrete class, no behavior beyond resolving
 /// the Action, composing the operand, delegating to <see cref="IActionRunner"/>, and parsing the structured
-/// result into raw <see cref="TaskCandidate"/>s. The verify-cited-text check, the deadline-bearing → confirm
-/// gate, and the actual create-or-store decision are the caller's job (task 040 enrichment step) — this
-/// facade never touches Dataverse and never decides what is created or stored.
+/// result into raw <see cref="TaskCandidate"/>s. The verify-cited-text check and the storing of a
+/// candidate for a person's confirm are the caller's job (task 040 enrichment step) — this facade never
+/// touches Dataverse and never decides what is stored.
 /// </para>
 /// <para>
 /// <b>No second classification pass (FR-05/FR-14) — structural.</b> The constructor has NO dependency on
@@ -135,7 +135,7 @@ public sealed class CommunicationCreateTaskAi : ICommunicationCreateTaskAi
 
     /// <summary>Parses the Action's <c>{ tasks: [...] }</c> structured output into raw candidates. Missing/
     /// malformed entries are skipped rather than throwing — a partially-usable candidate set is still useful
-    /// (the caller applies the verify-cited-text + deadline-bearing gates regardless).</summary>
+    /// (the caller applies the verify-cited-text gate regardless).</summary>
     private static IReadOnlyList<TaskCandidate> ParseResult(JsonElement output)
     {
         if (output.ValueKind != JsonValueKind.Object
@@ -182,7 +182,7 @@ public sealed class CommunicationCreateTaskAi : ICommunicationCreateTaskAi
 
     /// <summary>Parses the Action's raw <c>dueDate</c> string (ISO-8601 <c>yyyy-MM-dd</c>, or a full
     /// timestamp) to a <see cref="DateTime"/>; null/blank/unparseable ⇒ <c>null</c> — a candidate with no
-    /// concretely-stated deadline is NEVER treated as deadline-bearing (never guessed).</summary>
+    /// concretely-stated deadline has no due date (never guessed).</summary>
     private static DateTime? ParseDueDate(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))

@@ -20,12 +20,11 @@ namespace Sprk.Bff.Api.Tests.Seam.Communication;
 /// <see cref="CommunicationEnrichmentService"/>'s new "email-create-task" step. Drives the REAL
 /// <see cref="CommunicationEnrichmentService.EnrichAsync"/> orchestration and doubles only the module
 /// boundaries: <see cref="IGenericEntityService"/> (the association read + the <c>sprk_emailreviewlog</c>
-/// writes), <see cref="ICommunicationCreateTaskAi"/> (the extraction facade), and <see cref="IActionSeam"/>
-/// (the shipped create-task write core). Proves the trust-critical properties:
-/// (a) a non-deadline-bearing candidate is created on the CORRECT associated record, cited to the source
-///     communication, via the SHIPPED <see cref="IActionSeam.CreateTaskAsync"/> path;
-/// (b) a deadline-bearing candidate does NOT auto-finalize — it is stored PENDING (open <c>Proposed</c> row)
-///     and <see cref="IActionSeam.CreateTaskAsync"/> is NEVER called for it (NFR-06 / ADR-015);
+/// writes) and <see cref="ICommunicationCreateTaskAi"/> (the extraction facade). The service holds no create-task core, so it cannot
+/// create a task at all (owner 2027-01-01). Proves the trust-critical properties:
+/// (a) a candidate without a due date is stored PENDING (open <c>Proposed</c> row) on the CORRECT associated record, cited to the source,
+///     whether the message was received or sent;
+/// (b) so is a candidate with a due date (NFR-06 / ADR-015);
 /// (c) a candidate whose cited text is absent from the source is NOT created or stored (verify-cited-text,
 ///     NFR-06);
 /// (d) a Job C failure NEVER fails the enrichment path (NFR-04);
@@ -38,7 +37,6 @@ public sealed class EmailCreateTaskSeamTests
     private const string ReviewLogEntity = "sprk_emailreviewlog";
 
     private const int ReviewActionProposed = 100000001;
-    private const int ReviewActionApplied = 100000005;
     private const int ReviewActorTypeMachine = 100000000;
 
     private static readonly Guid MatterId = Guid.NewGuid();
@@ -86,8 +84,7 @@ public sealed class EmailCreateTaskSeamTests
 
     private static CommunicationEnrichmentService CreateService(
         IGenericEntityService entityService,
-        ICommunicationCreateTaskAi createTaskAi,
-        IActionSeam actionSeam)
+        ICommunicationCreateTaskAi createTaskAi)
     {
         var enqueuer = new Mock<IPostUploadIndexingEnqueuer>(MockBehavior.Loose);
         var producer = new Mock<ICommunicationAssessedProducer>(MockBehavior.Loose);
@@ -101,7 +98,6 @@ public sealed class EmailCreateTaskSeamTests
             entityService,
             config,
             producer.Object,
-            actionSeam,
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
@@ -117,63 +113,38 @@ public sealed class EmailCreateTaskSeamTests
         return mock;
     }
 
-    private static Mock<IActionSeam> ActionSeamSucceeding(Guid taskId)
-    {
-        var mock = new Mock<IActionSeam>(MockBehavior.Loose);
-        mock.Setup(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CreateTaskResult(true, taskId, null));
-        return mock;
-    }
+    // ── (a) owner 2027-01-01: a task found in an email waits for a person, whatever it says and whoever sent it ──
 
-    // ── (a) non-deadline candidate creates via the shipped path, on the right record, cited ──
-
-    [Fact]
-    public async Task EnrichAsync_NonDeadlineBearingCandidate_CreatesTaskOnAssociatedRecord_CitedToSource()
+    [Theory]
+    [InlineData(CommunicationDirection.Incoming)]
+    [InlineData(CommunicationDirection.Outgoing)]
+    public async Task EnrichAsync_UndatedCandidate_StoresPendingForConfirm_OnTheAssociatedRecord_CitedToSource(CommunicationDirection direction)
     {
         const string body = "Counsel, please circle back with the client about the invoice discrepancy.";
         var capturedCreates = new List<Entity>();
-        var entityService = CreateEntityService(capturedCreates);
-        var createdTaskId = Guid.NewGuid();
-        var actionSeam = ActionSeamSucceeding(createdTaskId);
-
-        CreateTaskRequest? capturedRequest = null;
-        actionSeam.Setup(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<CreateTaskRequest, CancellationToken>((r, _) => capturedRequest = r)
-            .ReturnsAsync(new CreateTaskResult(true, createdTaskId, null));
-
-        var candidate = new TaskCandidate(
+        var createTaskAi = CreateTaskAiReturning(new TaskCandidate(
             Subject: "Follow up on invoice discrepancy",
             Description: "Client raised a billing discrepancy.",
             DueDate: null,
             Citation: new ProposalCitation("body", "body: sentence 1", "please circle back with the client about the invoice discrepancy"),
             Reason: "The email asks for a follow-up on the invoice discrepancy.",
-            Confidence: 0.85);
+            Confidence: 0.85));
+        var sut = CreateService(CreateEntityService(capturedCreates).Object, createTaskAi.Object);
 
-        var createTaskAi = CreateTaskAiReturning(candidate);
-        var communicationId = Guid.NewGuid();
-        var sut = CreateService(entityService.Object, createTaskAi.Object, actionSeam.Object);
+        await sut.EnrichAsync(
+            Guid.NewGuid(), direction, Message("Invoice question", body) with { Direction = direction },
+            archivedDocumentId: null, CancellationToken.None);
 
-        await sut.EnrichAsync(communicationId, CommunicationDirection.Incoming, Message("Invoice question", body), archivedDocumentId: null, CancellationToken.None);
-
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once,
-            "a non-deadline-bearing candidate is created immediately via the SHIPPED create-task write core");
-
-        capturedRequest.Should().NotBeNull();
-        capturedRequest!.RegardingObjectId.Should().Be(MatterId, "the task must be created on the record the email is associated to (task 020)");
-        capturedRequest.RegardingObjectType.Should().Be(MatterEntity);
-        capturedRequest.Description.Should().Contain(communicationId.ToString("D"),
-            "FR-14: every created item carries a citation to the source communication");
-        capturedRequest.Description.Should().Contain("please circle back with the client about the invoice discrepancy",
-            "the created task's description carries the verbatim citation");
-
-        // Two audit rows: the Proposed row (uniform trail) + the Applied row (resolution).
-        capturedCreates.Should().HaveCount(2, "every candidate gets a Proposed row, and a successfully-created non-deadline candidate also gets an Applied row");
-        capturedCreates[0].LogicalName.Should().Be(ReviewLogEntity);
-        ((OptionSetValue)capturedCreates[0]["sprk_action"]).Value.Should().Be(ReviewActionProposed);
-        ((OptionSetValue)capturedCreates[1]["sprk_action"]).Value.Should().Be(ReviewActionApplied);
-
-        var appliedSuggestion = JsonDocument.Parse((string)capturedCreates[1]["sprk_aisuggestion"]).RootElement;
-        appliedSuggestion.GetProperty("createdTaskId").GetString().Should().Be(createdTaskId.ToString());
+        var row = capturedCreates.Should().ContainSingle("only the open Proposed row is written, no task and no Applied row").Subject;
+        row.LogicalName.Should().Be(ReviewLogEntity);
+        ((OptionSetValue)row["sprk_action"]).Value.Should().Be(ReviewActionProposed);
+        row["sprk_targetentity"].Should().Be(MatterEntity);
+        row["sprk_targetrecordid"].Should().Be(MatterId.ToString());
+        EmailTaskProposal.IsTask((string)row["sprk_targetfield"]).Should().BeTrue("the queue feed and the apply step must recognise it");
+        var suggestion = JsonDocument.Parse((string)row["sprk_aisuggestion"]).RootElement;
+        suggestion.GetProperty("requireConfirm").GetBoolean().Should().BeTrue();
+        suggestion.GetProperty("citation").GetProperty("quotedText").GetString()
+            .Should().Be("please circle back with the client about the invoice discrepancy");
     }
 
     // ── (b) a deadline-bearing candidate does NOT auto-finalize (NFR-06/ADR-015) ──
@@ -184,7 +155,6 @@ public sealed class EmailCreateTaskSeamTests
         const string body = "Please respond to the court by Friday, August 21, 2026.";
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         var candidate = new TaskCandidate(
             Subject: "Respond to court filing",
@@ -195,12 +165,10 @@ public sealed class EmailCreateTaskSeamTests
             Confidence: 0.9);
 
         var createTaskAi = CreateTaskAiReturning(candidate);
-        var sut = CreateService(entityService.Object, createTaskAi.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, createTaskAi.Object);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming, Message("Court notice", body), archivedDocumentId: null, CancellationToken.None);
 
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never,
-            "NFR-06/ADR-015: a deadline-bearing candidate MUST NOT auto-finalize — the shipped create path is never invoked for it");
 
         capturedCreates.Should().ContainSingle("only the Proposed row is written — no terminal Applied row for a deadline-bearing candidate");
         var row = capturedCreates[0];
@@ -211,39 +179,6 @@ public sealed class EmailCreateTaskSeamTests
         suggestion.GetProperty("dueDate").GetString().Should().Be("2026-08-21");
     }
 
-    // ── (b2) #4448: a task found in a SENT message waits for a person, with or without a due date ──
-
-    [Theory]
-    [InlineData(CommunicationDirection.Outgoing, false)]
-    [InlineData(CommunicationDirection.Incoming, true)] // saved from the person's own Sent Items
-    public async Task EnrichAsync_SentMessage_UndatedCandidate_StoresPendingForConfirm_AndCreatesNothing(
-        CommunicationDirection direction, bool mayBeSentBySaver)
-    {
-        const string body = "Done, attached. On Monday you wrote: please send the signed report to the client.";
-        var capturedCreates = new List<Entity>();
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
-        var createTaskAi = CreateTaskAiReturning(new TaskCandidate(
-            Subject: "Send the signed report",
-            Description: "The client needs the signed report.",
-            DueDate: null,
-            Citation: new ProposalCitation("body", "body: sentence 2", "please send the signed report to the client"),
-            Reason: "The quoted message asks for the report.",
-            Confidence: 0.9));
-        var sut = CreateService(CreateEntityService(capturedCreates).Object, createTaskAi.Object, actionSeam.Object);
-
-        await sut.EnrichAsync(
-            Guid.NewGuid(), direction,
-            Message("RE: Report", body) with { Direction = direction, MayBeSentBySaver = mayBeSentBySaver },
-            archivedDocumentId: null, CancellationToken.None);
-
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never,
-            "a reply quotes the request it answers: creating at once would repeat a task that already exists");
-        var row = capturedCreates.Should().ContainSingle("only the open Proposed row is written").Subject;
-        ((OptionSetValue)row["sprk_action"]).Value.Should().Be(ReviewActionProposed);
-        JsonDocument.Parse((string)row["sprk_aisuggestion"]).RootElement
-            .GetProperty("requireConfirm").GetBoolean().Should().BeTrue();
-    }
-
     // ── (c) NEGATIVE: a candidate whose cited text is absent from the source is NOT created or stored ──
 
     [Fact]
@@ -252,7 +187,6 @@ public sealed class EmailCreateTaskSeamTests
         const string body = "Counsel, please advise on strategy for the Smith matter.";
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         // The model claims a task grounded in text that does NOT appear in the body/subject — a fabricated
         // citation. verify-cited-text (NFR-06) MUST drop it rather than create/store an unverifiable task.
@@ -265,12 +199,11 @@ public sealed class EmailCreateTaskSeamTests
             Confidence: 0.9);
 
         var createTaskAi = CreateTaskAiReturning(candidate);
-        var sut = CreateService(entityService.Object, createTaskAi.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, createTaskAi.Object);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming, Message("Strategy", body), archivedDocumentId: null, CancellationToken.None);
 
         capturedCreates.Should().BeEmpty("NFR-06: a candidate whose cited quotedText cannot be located in the source is DROPPED, never created or stored");
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── (d) NEGATIVE: a Job C failure does not fail the enrichment path (NFR-04) ──
@@ -280,20 +213,18 @@ public sealed class EmailCreateTaskSeamTests
     {
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         var createTaskAi = new Mock<ICommunicationCreateTaskAi>();
         createTaskAi.Setup(p => p.ExtractAsync(It.IsAny<CommunicationCreateTaskRequest>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("create-task boom"));
 
-        var sut = CreateService(entityService.Object, createTaskAi.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, createTaskAi.Object);
 
         Func<Task> act = () => sut.EnrichAsync(
             Guid.NewGuid(), CommunicationDirection.Incoming, Message("Subject", "body"), archivedDocumentId: null, CancellationToken.None);
 
         await act.Should().NotThrowAsync("NFR-04: a Job C failure must never fail the capture/enrichment path");
         capturedCreates.Should().BeEmpty("a failed extraction stores nothing");
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── Idempotency: an OPEN Proposed row for the same candidate suppresses a duplicate ──
@@ -320,7 +251,6 @@ public sealed class EmailCreateTaskSeamTests
         };
 
         var entityService = CreateEntityService(capturedCreates, existingReviewLogRows: new[] { openProposed });
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         var candidate = new TaskCandidate(
             Subject: subject,
@@ -331,12 +261,11 @@ public sealed class EmailCreateTaskSeamTests
             Confidence: 0.85);
 
         var createTaskAi = CreateTaskAiReturning(candidate);
-        var sut = CreateService(entityService.Object, createTaskAi.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, createTaskAi.Object);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming, Message("Invoice question", body), archivedDocumentId: null, CancellationToken.None);
 
         capturedCreates.Should().BeEmpty(
             "append-only + idempotent: an OPEN Proposed row for the same candidate suppresses a duplicate on re-enrichment");
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 }

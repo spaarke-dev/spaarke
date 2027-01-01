@@ -116,10 +116,9 @@ public static class ConsumerTypes
     /// Resolves to the catalog-authored <c>CREATE-TASK-FROM-EMAIL</c> Action
     /// (<c>sprk_actioncode = "create-task-from-email"</c>, task 040), which extracts candidate follow-up
     /// tasks/events (subject/description/optional due date) — each with a verbatim citation + confidence —
-    /// grounded in the already-produced triage output. A non-deadline-bearing candidate is created
-    /// immediately via the shipped <c>IActionSeam.CreateTaskAsync</c> write core; a deadline-bearing
-    /// candidate is stored PENDING (<c>sprk_emailreviewlog</c> Proposed row) for human confirm (NFR-06 /
-    /// ADR-015) — never auto-finalized. Job C's OWN targeted extraction (a single Action call), NOT a
+    /// grounded in the already-produced triage output. Every candidate is stored PENDING
+    /// (<c>sprk_emailreviewlog</c> Proposed row) for human confirm (NFR-06 / ADR-015) — never auto-finalized;
+    /// the confirm creates it via the shipped <c>IActionSeam.CreateTaskAsync</c> write core. Job C's OWN targeted extraction (a single Action call), NOT a
     /// second classification pass (the triage output is reused as grounding only).
     /// </summary>
     public const string EmailCreateTask = "email-create-task";

@@ -409,6 +409,48 @@ public class CommunicationQueueFeedServiceTests
         result.Items.Should().BeEmpty("the create-task proposal was applied (closed) — it is no longer open");
     }
 
+    [Fact]
+    public async Task GetQueueFeedAsync_OpenTaskFoundInAnAttachment_IsACreateTaskItemToo()
+    {
+        var commId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Notice", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6));
+        SetupReviewLog(ProposedRow(commId, "sprk_matter", "__attach_action__:abcd1234", confidence: 0.8m, suggestionJson: AttachmentTaskJson));
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        var item = result.Items.Should().ContainSingle().Which;
+        item.Kind.Should().Be(QueueFeedItemKinds.CreateTask);
+        item.TaskName.Should().Be("Countersign the agreement");
+        item.TaskDueDate.Should().BeNull();
+        item.TargetField.Should().BeNull();
+        item.CitationLocator.Should().Be("agreement.pdf p.2");
+    }
+
+    [Theory]
+    [InlineData("__attach_action__:abcd1234")]
+    [InlineData("__create_task__:abcd1234")]
+    [InlineData("sprk_closingdate")]
+    public async Task GetQueueFeedAsync_ExternalCaller_GetsNoProposalTakenFromAnAttachment(string targetField)
+    {
+        var commId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Notice", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6, threadId: OpenThread));
+        SetupThreadPrivacy((OpenThread, PrivacyOpen));
+        SetupReviewLog(
+            ProposedRow(commId, "sprk_matter", targetField, confidence: 0.8m, suggestionJson: AttachmentTaskJson),
+            ProposedRow(commId, "sprk_matter", "__create_task__:eeee1234", confidence: 0.8m,
+                suggestionJson: "{\"kind\":\"create-task\",\"subject\":\"From the email\",\"citation\":{\"source\":\"body\"}}"));
+
+        var result = await Sut(isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().ContainSingle().Which.TaskName.Should().Be("From the email");
+    }
+
+    private const string AttachmentTaskJson = """
+        {"kind":"attachment-action","subject":"Countersign the agreement","description":"Return it signed","dueDate":null,
+         "citation":{"source":"attachment","attachmentFileName":"agreement.pdf","page":2,"locator":"agreement.pdf p.2","quotedText":"Please countersign"},
+         "reason":"the attachment asks for it","confidence":0.8,"requireConfirm":true}
+        """;
+
     // ─────────────────────────── (f) "Submit as request" (intake-pipeline-r1 task 041) ──────────────────────
 
     private const string SubmitRequestSuggestion = """{"kind":"submit-as-request","requireConfirm":true}""";

@@ -8,13 +8,14 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Communication.Models;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// Job C — APPLY (FR-D5, task 034; backs FR-E5). Applies a <b>confirmed</b> pending create-task proposal (produced by
 /// Job C / task 040 as an OPEN <c>sprk_emailreviewlog</c> <c>Proposed</c> row, keyed by the
-/// <c>__create_task__:</c> sentinel <c>sprk_targetfield</c>) by creating the <c>sprk_event</c> (type=task) it
+/// <c>__create_task__:</c> or <c>__attach_action__:</c> sentinel <c>sprk_targetfield</c>, <see cref="EmailTaskProposal"/>) by creating the <c>sprk_event</c> (type=task) it
 /// describes and writing the append-only human-decision audit row.
 /// </summary>
 /// <remarks>
@@ -52,7 +53,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 ///
 /// <para><b>Component Justification (CLAUDE.md §11):</b> Existing — no service applies a create-task proposal today
 /// (<see cref="CommunicationProposalApplyService"/> applies Job B field-updates only; Job C's
-/// <c>RunEmailCreateTaskAsync</c> auto-creates only NON-deadline candidates and never applies a confirmed one).
+/// <c>RunEmailCreateTaskAsync</c> only stores proposals and never creates a task).
 /// Extension — reuses the blessed <see cref="IActionSeam"/> write core, the shipped <see cref="CitationVerifier"/>,
 /// and the same caller-resolve / open-walk / append-only-audit shape as the Job B sibling (a NEW sibling because the
 /// Job B apply is field-update-specific: allow-list re-validation + a single UpdateRecord). Cost-of-doing-nothing —
@@ -71,8 +72,11 @@ public interface ICommunicationCreateTaskApplyService
     /// non-create-task / malformed / unverifiable-citation proposal (422), an already-resolved proposal (409), a
     /// failed create (422), or a failed field PATCH after create (422).
     /// </summary>
+    /// <param name="readAttachments">Gives the text of the email's attachments as the confirming caller may read them; called only when the
+    /// quoted text is not in the email itself.</param>
     Task<ApplyCreateTaskResult> ApplyAsync(
-        Guid reviewLogId, ApplyCreateTaskRequest? request, ClaimsPrincipal? caller, CancellationToken ct);
+        Guid reviewLogId, ApplyCreateTaskRequest? request, ClaimsPrincipal? caller,
+        Func<Guid, CancellationToken, Task<CommunicationAttachmentTextResponse>> readAttachments, CancellationToken ct);
 
     /// <summary>
     /// Creates an AD-HOC task (FR-E5 "+ New task", task 056b) regarding the confirmed record — a task the reviewer
@@ -202,11 +206,6 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
     // Soft-cancel undo target: the live statuscode (task 066, D-28; the deprecated 0-7 status column is not written).
     private const int EventStatusCancelled = EventStatusCode.Cancelled;
 
-    /// <summary>The <c>sprk_targetfield</c> sentinel PREFIX Job C writes for a create-task proposal — mirrored from
-    /// <c>CommunicationEnrichmentService.CreateTaskSentinelFieldPrefix</c> (duplicated with a "mirrored from" note the
-    /// same way the option-set integers are, rather than coupling this apply path to the enrichment writer).</summary>
-    private const string CreateTaskSentinelFieldPrefix = "__create_task__:";
-
     private static readonly JsonSerializerOptions SuggestionJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -237,8 +236,11 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
 
     /// <inheritdoc />
     public async Task<ApplyCreateTaskResult> ApplyAsync(
-        Guid reviewLogId, ApplyCreateTaskRequest? request, ClaimsPrincipal? caller, CancellationToken ct)
+        Guid reviewLogId, ApplyCreateTaskRequest? request, ClaimsPrincipal? caller,
+        Func<Guid, CancellationToken, Task<CommunicationAttachmentTextResponse>> readAttachments, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(readAttachments);
+
         // (1) Resolve the confirming caller server-side; fail closed (403) — NEVER app-only, never client-supplied.
         var resolution = await _callerResolver.ResolveAsync(caller, ct).ConfigureAwait(false);
         if (!resolution.IsResolved
@@ -275,7 +277,7 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
         // (2a) It MUST be a create-task proposal — refuse a Job B field-update reviewLogId POSTed here (a caller must
         //      not cross the two apply endpoints).
         if (string.IsNullOrEmpty(sentinelField)
-            || !sentinelField.StartsWith(CreateTaskSentinelFieldPrefix, StringComparison.Ordinal))
+            || !EmailTaskProposal.IsTask(sentinelField))
         {
             throw new SdapProblemException(
                 code: "PROPOSAL_NOT_CREATE_TASK",
@@ -324,12 +326,13 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
         //     deadline-bearing is finalized without a still-verifiable citation).
         var (message, _) = await _envelopeReader.ReconstructEnvelopeAsync(communicationRef.Id, ct).ConfigureAwait(false);
         var sourceText = CitationVerifier.BuildSourceText(message.Subject, message.BodyText, message.AttachmentText);
-        if (!CitationVerifier.IsCitedTextPresent(sourceText, suggestion.Citation?.QuotedText))
+        if (!CitationVerifier.IsCitedTextPresent(sourceText, suggestion.Citation?.QuotedText)
+            && !await IsCitedInAnAttachmentAsync(communicationRef.Id, suggestion.Citation?.QuotedText, readAttachments, ct).ConfigureAwait(false))
         {
             throw new SdapProblemException(
                 code: "CITATION_NOT_FOUND",
                 title: "Citation Not Verifiable",
-                detail: "The proposal's cited source text no longer exists in the communication; the apply is refused (NFR-06).",
+                detail: "The proposal's cited source text was not found in the communication or in an attachment the caller can read; the apply is refused (NFR-06).",
                 statusCode: 422);
         }
 
@@ -772,6 +775,21 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
     }
 
     /// <summary>
+    /// Whether the quote is in the text of one of the email's attachments, read as the confirming person sees them. The rebuilt email carries no
+    /// attachment text, so without this a task found in an attachment could never be confirmed. Asked only when the email itself does not hold it.
+    /// </summary>
+    private static async Task<bool> IsCitedInAnAttachmentAsync(
+        Guid communicationId, string? quotedText,
+        Func<Guid, CancellationToken, Task<CommunicationAttachmentTextResponse>> readAttachments, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(quotedText))
+            return false;
+
+        var response = await readAttachments(communicationId, ct).ConfigureAwait(false);
+        return response.Attachments.Any(a => CitationVerifier.IsCitedTextPresent(a.Text, quotedText));
+    }
+
+    /// <summary>
     /// Walks all review-log rows for the proposal's <c>(communication, targetEntity, sentinelField)</c> key
     /// chronologically; the currently-open Proposed row MUST be <paramref name="reviewLogId"/>. A later terminal
     /// (Approved/Applied/Dismissed/Overriden) means it was already resolved (409) — the SAME idempotency + double-apply
@@ -909,7 +927,7 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
             ["sprk_actor"] = Truncate(callerSystemUserId.ToString(), 200),
             ["sprk_targetentity"] = Truncate(regardingEntity, 100),
             ["sprk_targetrecordid"] = Truncate(regardingRecordId.ToString(), 100),
-            ["sprk_targetfield"] = Truncate(CreateTaskSentinelFieldPrefix + "adhoc", 100),
+            ["sprk_targetfield"] = Truncate(EmailTaskProposal.FromEmailPrefix + "adhoc", 100),
             ["sprk_aisuggestion"] = appliedJson,
         };
 

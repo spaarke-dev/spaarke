@@ -91,14 +91,12 @@ public sealed class EmailRegardingIntentSeamTests
         var createTaskAi = new Mock<ICommunicationCreateTaskAi>(MockBehavior.Loose);
         createTaskAi.Setup(p => p.ExtractAsync(It.IsAny<CommunicationCreateTaskRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<TaskCandidate>()); // Job C / attachment steps no-op
-        var actionSeam = new Mock<IActionSeam>(MockBehavior.Loose);
         var config = new ConfigurationBuilder().Build();
 
         return new CommunicationEnrichmentService(
             EnrichmentScopeFactoryStub.Create(
                 enqueuer.Object, triageAi.Object, proposeAi.Object, createTaskAi.Object),
             entityService, config, producer.Object,
-            actionSeam.Object,
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
