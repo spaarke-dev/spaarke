@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
@@ -457,6 +458,7 @@ public class PromptShieldChatMiddlewareTests
         services.AddScoped<PendingPlanManager>();
         services.AddSingleton<IOptions<DataverseOptions>>(
             Options.Create(new DataverseOptions { EnvironmentUrl = EnvUrl }));
+        services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         var rootServices = services.BuildServiceProvider();
 
         var tool = new AnalysisTool

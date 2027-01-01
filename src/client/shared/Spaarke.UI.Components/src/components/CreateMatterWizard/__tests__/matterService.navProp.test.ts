@@ -68,12 +68,6 @@ function makeForm(overrides?: Partial<ICreateMatterFormState>): ICreateMatterFor
     practiceAreaId: '',
     practiceAreaName: '',
     matterName: 'Test Matter',
-    assignedAttorneyId: '',
-    assignedAttorneyName: '',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     summary: '',
     ...overrides,
   };
@@ -162,16 +156,13 @@ describe('MatterService — nav-prop convergence create-payload equivalence (tas
 
     const service = new MatterService(dataService, authFetch, BFF_BASE);
 
-    // All five lookups populated. `assignedOutsideCounselId` is deliberately a
+    // Both lookups populated. `practiceAreaId` is deliberately a
     // braced, upper-case GUID to prove `cleanGuid` still normalizes it after
     // the convergence (strip braces + lowercase).
     const result = await service.createMatter(
       makeForm({
         matterTypeId: 'mt-guid-1',
-        practiceAreaId: 'pa-guid-1',
-        assignedAttorneyId: 'att-guid-1',
-        assignedParalegalId: 'para-guid-1',
-        assignedOutsideCounselId: '{OC-GUID-1}',
+        practiceAreaId: '{PA-GUID-1}',
       }),
       [],
       {}
@@ -184,9 +175,6 @@ describe('MatterService — nav-prop convergence create-payload equivalence (tas
     const expectedBinds: Record<string, string> = {
       'sprk_MatterType@odata.bind': '/sprk_mattertype_refs(mt-guid-1)',
       'sprk_PracticeArea@odata.bind': '/sprk_practicearea_refs(pa-guid-1)',
-      'sprk_AssignedAttorney1@odata.bind': '/contacts(att-guid-1)',
-      'sprk_AssignedParalegal1@odata.bind': '/contacts(para-guid-1)',
-      'sprk_AssignedLawFirm1@odata.bind': '/sprk_organizations(oc-guid-1)',
     };
 
     // Values byte-identical.
@@ -210,11 +198,11 @@ describe('MatterService — nav-prop convergence create-payload equivalence (tas
     const { dataService, authFetch, createCalls } = makeDataService();
     const service = new MatterService(dataService, authFetch, BFF_BASE);
 
-    await service.createMatter(makeForm({ assignedAttorneyId: 'att-guid-1' }), [], {});
+    await service.createMatter(makeForm({ matterTypeId: 'mt-guid-1' }), [], {});
 
     const payload = createCalls[0].payload;
     // No PascalCase nav prop available → column-name fallback.
-    expect(payload['sprk_assignedattorney1@odata.bind']).toBe('/contacts(att-guid-1)');
-    expect(payload['sprk_AssignedAttorney1@odata.bind']).toBeUndefined();
+    expect(payload['sprk_mattertype@odata.bind']).toBe('/sprk_mattertype_refs(mt-guid-1)');
+    expect(payload['sprk_MatterType@odata.bind']).toBeUndefined();
   });
 });

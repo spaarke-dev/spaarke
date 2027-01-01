@@ -31,12 +31,12 @@ internal sealed record RulesEventPageToStore(
 /// <remarks>
 /// <para><b>Who may be read is decided first.</b> (1) The restriction columns of every row about one of the rights, of the rows its Actions caused, and of the events above them. (2) The
 /// facts, of the rows that (1) cleared and at the version it saw; a row that changed in between is left out.</para>
-/// <para><b>Ordinary</b> is a row with the Access Permission Standard or none, with an owner that is not the Secure Record owner team, where every right it names is in the page, and that is
+/// <para><b>Ordinary</b> is a row with the Access Permission Standard or none, with an owner that is not the Secure Record owner team, that names no two different rights and none outside the page, and that is
 /// filed under nothing but such a right, that right's family, or an event that is ordinary itself. Its source Action counts like an event it is filed under. A missing event, a loop
 /// and more than <see cref="MaxEventsAbove"/> events above each other are not ordinary.</para>
 /// <para><b>What is left out is a number.</b> No id and no value of such a row is returned or named in an exception. This class logs nothing.</para>
-/// <para><b>Known limit.</b> An event without a type code is asked for by the engine's own link to the right only: without that link it is a person's appointment, neither read nor
-/// counted. An engine row that lacks both would not be seen. Before the first run in an environment, count the events that have an intent key and lack the type code or the engine's link.</para>
+/// <para><b>An event without a type code</b> is asked for by the engine's own link to the right only: without that link it is a person's appointment, neither read nor counted. Before
+/// the first run in an environment, a read-only count confirms that every event with an intent key carries its type code and the engine's link to the right.</para>
 /// <para><b>It clears a row for the run, not for a person.</b> Before anything of a row is shown, the BFF asks for the person who looks.</para>
 /// <para><b>Before a result is stored</b> the caller asks <see cref="StillOrdinaryAsync"/>.</para>
 /// <para><b>Nothing is an empty answer by accident.</b> Every query is read to its end (<see cref="WholeRead"/>). What was not read throws, and the page is tried again.</para>
@@ -127,7 +127,7 @@ internal sealed class RulesEventPageReader
         var gone = page.Rows.Where(r => !rows.ContainsKey(r.Id)).ToList();
         return new RulesEventPageToStore(
             [.. page.Rows.Where(r => rows.ContainsKey(r.Id))],
-            Sums(gone.Select(r => r.RightId).Where(judge.Families.ContainsKey)),
+            Sums(gone.SelectMany(r => (now.TryGetValue(r.Id, out var row) ? Judge.RightsOf(row) : []).Append(r.RightId).Distinct()).Where(judge.Families.ContainsKey)),
             Sums(gone.Select(r => r.SourceActionId).OfType<Guid>().Where(rows.ContainsKey)),
             gone.Count);
     }
@@ -332,7 +332,8 @@ internal sealed class RulesEventPageReader
                 return false;
 
             var rights = RightsOf(row).ToList();
-            return rights.All(Families.ContainsKey)
+            return rights.Distinct().Count() <= 1
+                   && rights.All(Families.ContainsKey)
                    && _filings.All(filing => row.GetAttributeValue<EntityReference>(filing.Column) is not { } named || MayStand(filing, named.Id, rights, Families));
         }
     }

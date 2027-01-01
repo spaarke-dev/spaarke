@@ -105,6 +105,8 @@ internal sealed class StampWorld
             "sprk_regardinginvoice", "sprk_regardingtodo", "sprk_regardinginvoiceline", "sprk_regardingrecordid",
             "sprk_regardingrecordtype",
             "sprk_matter", "sprk_project", "sprk_workassignment",
+            // spaarke-data-onboarding-r1 task 046: the two subjects of a Decision Record only.
+            "sprk_regardingbudget", "sprk_regardingbudgetrevision",
         ],
         // spaarke-ip-module-r1: an IP right, stamped with the family it belongs to (solution source sprk_IPRight).
         ["sprk_ipright"] = ["sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"],

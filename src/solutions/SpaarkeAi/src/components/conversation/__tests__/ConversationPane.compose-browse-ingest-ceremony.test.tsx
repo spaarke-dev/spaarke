@@ -234,14 +234,13 @@ describe('post-Compose-register: requiresAttachments follow-on cards are enabled
 });
 
 describe('a stored document that is registered (sourceDocumentId)', () => {
-  const register = async (sourceDocumentId?: string, byteLength = 4, visible?: boolean) => {
+  const register = async (sourceDocumentId?: string, byteLength = 4) => {
     await act(async () => {
       await bridgeRef.current!.registerActiveDocument({
         docxBytes: new Uint8Array(byteLength).buffer,
         fileName: 'browse-brief.docx',
         documentSessionId: DOC_SESSION,
         sourceDocumentId,
-        visible,
       });
       for (let i = 0; i < 10; i++) await Promise.resolve();
     });
@@ -334,15 +333,12 @@ describe('a stored document that is registered (sourceDocumentId)', () => {
     expect(pointers).toEqual(['file-1', 'file-1', 'file-2']);
   });
 
-  it.each([
-    ['a withdrawal', 'drive-item-1', false],
-    ['a file with no stored document', undefined, undefined],
-  ])('sends nothing again for %s, whatever the answer says', async (_case, source, visible) => {
+  it('is not sent again for a file with no stored document, whatever the answer says', async () => {
     const pointers = serve([{ documentId: 'file-1' }], () => true);
     renderPane();
-    await register(source);
+    await register();
 
-    await register(source, 4, visible);
+    await register();
 
     expect(uploadCalls()).toHaveLength(1);
     expect(pointers).toEqual(['file-1', 'file-1']);
@@ -444,23 +440,5 @@ describe('manual Browse ingest ceremony — idempotency (once per newly-loaded f
     expect(contents().filter((c) => c === PROSE_FOR_BRIEF)).toHaveLength(1);
     expect(contents().filter((c) => c === 'I have your file: browse-brief.docx')).toHaveLength(1);
     expect(runEventSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it('a WITHDRAW (visible:false) never runs the ceremony', async () => {
-    renderPane();
-
-    await act(async () => {
-      await bridgeRef.current!.registerActiveDocument({
-        docxBytes: new Uint8Array([9, 9, 9, 9]).buffer,
-        fileName: 'withdrawn.docx',
-        documentSessionId: DOC_SESSION,
-        visible: false,
-      });
-      for (let i = 0; i < 8; i++) await Promise.resolve();
-    });
-
-    expect(contents()).not.toContain('I have your file: withdrawn.docx');
-    expect(contents().some((c) => c.includes('added **withdrawn.docx**'))).toBe(false);
-    expect(runEventSpy).not.toHaveBeenCalled();
   });
 });

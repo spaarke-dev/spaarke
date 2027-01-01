@@ -299,7 +299,9 @@ public static class CoreAncestorTaxonomy
             // spaarke-ip-module-r1 task 023 criterion 4: a Decision Record about an IP right (a non-routine close) is filed under the right
             // (TodoRegardingBuilder.DecisionRecordRegardingLookupByEntity) and stamped with the right's family in one hop, like an activity
             // regarding a right. Not the Signal: no R1 producer files a Signal under a right (uac-r2, 2026-12-09).
-            ["sprk_decisionrecord"] = [.. OntologySubjectSources(), IpRightSource],
+            // spaarke-data-onboarding-r1 task 046: and about a budget, stamped with the budget's matter or project. Not the Signal. A budget
+            // revision is no source: no root column names its core, so its record keeps the stamp it was written with.
+            ["sprk_decisionrecord"] = [.. OntologySubjectSources(), IpRightSource, ("sprk_regardingbudget", "sprk_budget")],
         };
 
     /// <summary>spaarke-ip-module-r1 task 030: an activity regarding an IP right (task 015's typed lookup) is stamped with

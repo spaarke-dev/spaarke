@@ -737,6 +737,8 @@
   <EntityRelationship Name="sprk_decisionrecord_project_sprk_project" />
   <EntityRelationship Name="sprk_decisionrecord_RegardingIPFamily_sprk_ipfamily" />
   <EntityRelationship Name="sprk_decisionrecord_RegardingIPRight_sprk_ipright" />
+  <EntityRelationship Name="sprk_decisionrecord_regbudget" />
+  <EntityRelationship Name="sprk_decisionrecord_regbudgetrevision" />
   <EntityRelationship Name="sprk_decisionrecord_regcomm" />
   <EntityRelationship Name="sprk_decisionrecord_regdocument" />
   <EntityRelationship Name="sprk_decisionrecord_regevent" />

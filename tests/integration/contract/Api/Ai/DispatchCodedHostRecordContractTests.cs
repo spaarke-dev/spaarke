@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
@@ -237,6 +238,7 @@ public sealed class DispatchCodedHostRecordTestFixture : IAsyncLifetime, IDispos
         // The real registry over the one recording workflow: the coded leg resolves it by the Binding's workflow class.
         builder.Services.AddSingleton<ICodedWorkflow>(Workflow);
         builder.Services.AddScoped<ICodedWorkflowRegistry, CodedWorkflowRegistry>();
+        builder.Services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         builder.Services.AddScoped<SessionDispatchOrchestrator>();
 
         builder.WebHost.UseTestServer();

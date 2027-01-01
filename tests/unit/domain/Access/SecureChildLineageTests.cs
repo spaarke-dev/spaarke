@@ -100,15 +100,20 @@ public class SecureChildLineageTests
             {
                 ["sprk_regardingipright"] = "sprk_ipright",
                 ["sprk_regardingipfamily"] = "sprk_ipfamily",
+                // spaarke-data-onboarding-r1 task 046: a Don't Monitor decision about a budget or its revision, last.
+                ["sprk_regardingbudget"] = "sprk_budget",
+                ["sprk_regardingbudgetrevision"] = "sprk_budgetrevision",
             });
-        signalSubjects.Keys.Should().NotContain(["sprk_regardingipright", "sprk_regardingipfamily"]);
+        decisionRecord.Keys.TakeLast(2).Should().Equal("sprk_regardingbudget", "sprk_regardingbudgetrevision");
+        signalSubjects.Keys.Should().NotContain(
+            ["sprk_regardingipright", "sprk_regardingipfamily", "sprk_regardingbudget", "sprk_regardingbudgetrevision"]);
         decisionRecord.Should().Contain(new Dictionary<string, string>
         {
             ["sprk_matter"] = "sprk_matter",
             ["sprk_project"] = "sprk_project",
             ["sprk_workassignment"] = "sprk_workassignment",
         });
-        decisionRecord.Should().HaveCount(14);
+        decisionRecord.Should().HaveCount(16);
         decisionRecord.Keys.Should().NotContain("sprk_regardingservicerequest");
         decisionRecord.Keys.Should().NotContain("sprk_regardingimportbatch", "an import batch is a non-secure core (036a)");
     }

@@ -258,6 +258,9 @@ public class DailyBriefingCollector : ICodedWorkflow
     public string WorkflowClassRef => nameof(DailyBriefingCollector);
 
     /// <inheritdoc />
+    public bool PutsArgumentsInPrompt => false;
+
+    /// <inheritdoc />
     /// <remarks>
     /// FR-P0-06 convention entry point: requires <see cref="CodedWorkflowContext.UserId"/>
     /// (the collector queries Dataverse scoped to the acting user) and delegates to

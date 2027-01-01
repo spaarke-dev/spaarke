@@ -166,7 +166,7 @@ public class RegardingBuilderHostTableTests
     }
 
     [Theory(DisplayName = "036a: a subject in neither map is still refused decision_subject_unsupported, before any I/O")]
-    [InlineData("sprk_budget")]
+    [InlineData("sprk_memo")]
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_importbatches")]
     public void DecisionRecordWriter_ASubjectOutsideTheMap_IsStillRefusedSubjectUnsupported(string table)
@@ -189,16 +189,18 @@ public class RegardingBuilderHostTableTests
         signal.Attributes.Should().BeEmpty("nothing is written on a refused subject");
     }
 
-    [Fact(DisplayName = "036a: sprk_signal still points at the shared map, so no Signal reader's $select names sprk_regardingimportbatch")]
-    public void SignalReaders_DoNotSelectTheImportBatchColumn()
+    [Theory(DisplayName = "036a: sprk_signal still points at the shared map, so no Signal reader's $select names a subject of the Decision Record only")]
+    [InlineData("sprk_importbatch", "sprk_regardingimportbatch")]
+    [InlineData("sprk_budget", "sprk_regardingbudget")]
+    [InlineData("sprk_budgetrevision", "sprk_regardingbudgetrevision")]
+    public void SignalReaders_DoNotSelectASubjectOfTheDecisionRecordOnly(string table, string column)
     {
-        const string column = "sprk_regardingimportbatch";
         TodoRegardingBuilder.RegardingLookupsByHostTable["sprk_signal"]
             .Should().BeSameAs(TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity,
                 "the Signal readers $select every value of the Signal's map: a key without a column on sprk_signal breaks them");
         TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity.Values.Should().NotContain(column);
         SignalWriter.RegardingLookupByEntity.Should().BeSameAs(TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity);
-        TodoRegardingBuilder.RegardingLookupsByHostTable["sprk_decisionrecord"].Should().Contain("sprk_importbatch", column,
+        TodoRegardingBuilder.RegardingLookupsByHostTable["sprk_decisionrecord"].Should().Contain(table, column,
             "the Decision Record's own map carries it");
 
         // The five Signal readers' column lists (notes/036-split-and-rulings.md, ontology-r1): read as built, so a reader that starts reading another

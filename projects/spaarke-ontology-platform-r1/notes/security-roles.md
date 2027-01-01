@@ -1083,3 +1083,11 @@ the deployed dev Console.
 - **Decided fix:** the UAC business-unit restructure (UAC design §5.2, spec FR-18). Humans move into Spaarke Operations, and Secure Project becomes a sibling, not a child. A Deep grant anchored at Operations then does not reach the Secure business unit. The owner reclassified it on 2026-08-21 as environment configuration for UAT, not a project task.
 - **Binding for ontology:** Console User (and Ontology Administrator) Deep Read on Signal, Decision Record and budget revision is correct ONLY under that layout. Do not lower it to Basic: that breaks worklist rows owned by teams the user is not in. D-123 holds in the target topology. On dev the census lines stay Critical until the restructure. A customer environment must have the §5.2 layout before these roles are assigned.
 
+## 21. 2026-12-31 — AppendTo on `sprk_budgetrevision` for Spaarke Ontology Service: PREPARED in the repo, NOT applied live (data-onboarding-r1 task 046)
+
+- **Why**: the writer sets `sprk_decisionrecord.sprk_regardingbudgetrevision`. Binding a lookup needs AppendTo on its target, and the role does not hold it on `sprk_budgetrevision`.
+- **Change**: one privilege, `prvAppendTosprk_BudgetRevision`, at **Global**, on **Spaarke Ontology Service**.
+- **Live order, per environment**: the live role gets it before the first build that writes the link, with the owner's own yes.
+- **Read-back**: read the live role back: 69 privileges before, 70 after, nothing else changed.
+- **Applied**: not yet, in any environment.
+- **Repo**: `SpaarkeMaster/Roles/Spaarke Ontology Service.xml` and `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.6.0.1.json`.

@@ -3,6 +3,8 @@
  * that is not listed here gets the general text.
  */
 
+import { dispatchTextFailure } from "@spaarke/ui-components";
+
 const NEEDS_FILE = "This action needs a file. Add a file to this conversation, then try again.";
 const NOT_AVAILABLE = "Sorry — that action isn't available.";
 
@@ -21,6 +23,9 @@ const TEXT_BY_CODE: ReadonlyMap<string, string> = new Map([
 ]);
 
 export function actionFailureText(error: unknown): string {
+  const textFailure = dispatchTextFailure(error);
+  if (textFailure) return textFailure;
+
   const code = (error as { code?: unknown } | null | undefined)?.code;
   const text = typeof code === "string" ? TEXT_BY_CODE.get(code) : undefined;
   return text ?? "Sorry — I couldn't run that action. Please try again.";

@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
@@ -684,6 +685,7 @@ public sealed class DispatchSessionEndpointTestFixture : IAsyncLifetime, IDispos
         // (Fixes E-30 ctor-drift that shipped this class red on master; see compose-r2 merge note.)
         builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.ICodedWorkflowRegistry,
                                    Sprk.Bff.Api.Services.Ai.CodedWorkflowRegistry>();
+        builder.Services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         builder.Services.AddScoped<SessionDispatchOrchestrator>();
 
         builder.WebHost.UseTestServer();

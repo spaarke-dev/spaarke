@@ -192,26 +192,26 @@ public sealed class MonitoringAdministratorsTests
         _log.ToString().Should().Contain(reason);
     }
 
-    [Theory(DisplayName = "043 must-fire: a read that faults refuses, and the text of the fault is not logged")]
+    [Theory(DisplayName = "046 must-fire: a read that faults is not told, which is not the answer for a non-member, and the text of the fault is not logged")]
     [InlineData("team")]
     [InlineData("businessunit")]
     [InlineData("teammembership")]
-    public async Task AFaultingRead_IsRefused(string table)
+    public async Task AFaultingRead_IsNotTold(string table)
     {
         TheTeam();
         _fault = read => read == table ? new TimeoutException("Jane Example") : null;
 
-        (await Administrators().IsMemberAsync(Member, CancellationToken.None)).Should().BeFalse();
+        (await Administrators().IsMemberAsync(Member, CancellationToken.None)).Should().BeNull();
         _log.ToString().Should().Contain(nameof(TimeoutException)).And.Contain(Member.ToString()).And.NotContain("Jane Example");
     }
 
-    [Fact(DisplayName = "043 must-fire: a read that is cancelled by anything but the caller refuses")]
-    public async Task ACancellationThatIsNotTheCallers_IsRefused()
+    [Fact(DisplayName = "046 must-fire: a read that is cancelled by anything but the caller is not told")]
+    public async Task ACancellationThatIsNotTheCallers_IsNotTold()
     {
         TheTeam();
         _fault = read => read == "teammembership" ? new OperationCanceledException() : null;
 
-        (await Administrators().IsMemberAsync(Member, CancellationToken.None)).Should().BeFalse();
+        (await Administrators().IsMemberAsync(Member, CancellationToken.None)).Should().BeNull();
     }
 
     [Fact(DisplayName = "043: the caller's own cancellation propagates")]

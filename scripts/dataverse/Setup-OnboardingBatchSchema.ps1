@@ -6,9 +6,14 @@
 
 .DESCRIPTION
     Idempotent, additive Dataverse Web API script (DEV only). Every item is check-then-create; a second run reports every item as
-    skipped and publishes nothing (section F excepted, see there). RUN -DryRun FIRST: it makes only read calls and prints a WOULD line for every table, column,
-    option, lookup and field-security change. The live run needs the owner's OK in chat (project CLAUDE.md section 5); never run it
-    from an agent session.
+    skipped and publishes nothing (section F excepted, see there).
+
+    DRY RUN BY DEFAULT. With no mode switch it makes only read calls and prints a WOULD line for every table, column, option,
+    lookup and field-security change.
+      -Apply       writes. It needs the owner's OK in chat (project CLAUDE.md section 5); never run it from an agent session.
+      -VerifyOnly  read-only; every item must already exist (see -VerifyOnly below).
+      -DryRun      the default, named.
+    -Apply together with -DryRun or -VerifyOnly is refused (exit 2) before any call.
 
     Sections:
       A  sprk_importbatch (user-owned like sprk_processingjob, audited, primary sprk_name text 200) with the fixed column contract
@@ -43,6 +48,11 @@
          lineage (the batch is a non-secure core, RecordOwnershipResolver.NonSecureCoreRoots). No sprk_recordtype_ref catalog row is
          created: the shared regarding builder writes an untyped pair for a table the catalog does not name. Without the switch the
          section is only reported as SKIPPED and nothing about the lookup is read or written.
+      G  sprk_decisionrecord (ONLY with -IncludeDecisionRecordBudgetLookups; task 046): the subject lookups sprk_regardingbudget -> sprk_budget
+         and sprk_regardingbudgetrevision -> sprk_budgetrevision (list $DecisionBudgetLookups), on the Decision Record ONLY, in section D's
+         shape, and the sprk_recordtype_ref row of sprk_budgetrevision ($BudgetRevisionRecordType), created only when no row, active or not,
+         names the table or uses its code. More than one such row, an inactive one or one with other values stops the run with exit 2 before
+         any write; a row is never repaired. Without the switch the section is only reported as SKIPPED and nothing about it is read or written.
       F  sprk_signal (ONLY with -IncludeSignalBaselinedValue; task 041): the option 100000005 "Closed - before monitoring" (in code: Baselined) on
          the local choice sprk_resolutiontype, by an option insert. Values 100000000-100000004 are never touched; exit 2 before any write when 100000005
          holds another label or "Closed - before monitoring" stands at another value. Without the switch the section is only reported as SKIPPED and
@@ -52,7 +62,7 @@
     Column auditing (owner decision 2026-12-08): every lookup this script creates or relies on is audited at the column level
     (IsAuditEnabled; section E, list $AuditedLookups): the seven batch lookups sprk_approval, sprk_crosswalksignoff and the five person
     lookups, sprk_processingjob.sprk_importbatch, and (with their section switches) sprk_storedfile.sprk_importbatch and
-    sprk_decisionrecord.sprk_regardingimportbatch. A live run switches it on where off; -VerifyOnly fails when it is off.
+    sprk_decisionrecord.sprk_regardingimportbatch, .sprk_regardingbudget and .sprk_regardingbudgetrevision. A live run switches it on where off; -VerifyOnly fails when it is off.
 
     Writers (ADR-002): every column and lookup is written only by the BFF or the onboarding job through the server write path.
     No plugin, business rule, workflow, calculated column, form or view is created. ADR-015: text and memo columns hold ids, codes,
@@ -62,17 +72,21 @@
     Consistency: Strong). Components are added to the existing unmanaged solution -SolutionUniqueName; no new solution is created.
     Publish is entity-scoped (never tenant-wide).
 
-    Exit codes: 0 = done (created / skipped), 1 = error or a security finding, 2 = escalation (a conflicting existing item; nothing
-    further changed).
+    Exit codes: 0 = done (created / skipped, or a dry run's plan), 1 = error or a security finding, 2 = refused switches, or escalation
+    (a conflicting existing item; nothing further changed).
 
     NOT here: the landing columns, alternate keys and sprk_sourceasof (task 012); the C# mirrors ProcessingJobType, StoredFilePurpose
     and the parent kind (task 036 / the stored-file code change); the status machine (code, task 036).
 
 .PARAMETER DataverseUrl
-    Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. Any other URL is refused (exit 2).
+    Dataverse environment URL. Defaults to $env:DATAVERSE_URL, else the dev environment. Any other URL is refused (exit 2), except with
+    -VerifyOnly or -RecordTypeRowOnly.
+
+.PARAMETER Apply
+    Write. Without it the run is a dry run. Needs the owner's OK in chat.
 
 .PARAMETER DryRun
-    Read-only preview: prints WOULD lines, writes nothing, publishes nothing.
+    The default: read-only preview that prints WOULD lines, writes nothing, publishes nothing.
 
 .PARAMETER VerifyOnly
     The deploy pattern for an environment where SpaarkeMaster already carries these items (D-242): after the DEV apply, the solution
@@ -81,7 +95,7 @@
     -DryRun); checks that every item exists with the right type, choice values, lookup target and delete behaviour, that the person
     lookups are field-secured with their profile rows, that each audited lookup has column auditing on, and (with -MigrationClientId) the migration identity against the same profile rule.
     Anything missing or different fails loudly: exit 1 for a missing item (every one is listed), exit 2 for a conflicting one; nothing is
-    created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup) the DEV apply used.
+    created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup, -IncludeDecisionRecordBudgetLookups) the DEV apply used.
     Unlike the create path, it may target a customer environment (it writes nothing): pass that environment's -DataverseUrl.
 
 .PARAMETER MigrationClientId
@@ -99,9 +113,21 @@
     Record map, the import batch ownership rule) in the same release and the role edit prvAppendTosprk_importbatch on
     "Spaarke Ontology Service".
 
+.PARAMETER IncludeDecisionRecordBudgetLookups
+    Also run section G (the budget and budget revision lookups of sprk_decisionrecord, and the record type row of sprk_budgetrevision).
+    Applied in an environment before any BFF build that writes or reads the lookups is active there.
+
 .PARAMETER IncludeSignalBaselinedValue
     Also run section F (option 100000005 "Closed - before monitoring" on sprk_signal.sprk_resolutiontype). Applied in an environment before any BFF build
     that writes the value is active there. Every live run with this switch publishes sprk_signal.
+
+.PARAMETER RecordTypeRowOnly
+    Handle ONLY the sprk_recordtype_ref row of sprk_budgetrevision, which is data and so is not in a solution: for an environment that exists
+    already and gets the two columns by solution import (a new one gets the row from the provisioning seed). No schema is written, nothing is
+    published and no other section runs. One metadata read first: without the column sprk_decisionrecord.sprk_regardingbudgetrevision the run
+    stops with exit 2, because the order is the columns, then the row. Then the row check of section G. A dry run says "would create" or
+    "exists"; -Apply creates the row when there is none and reads it back (exit 1 when that is not exactly one matching row); -VerifyOnly exits 1
+    when it is missing. Any https environment, but -DataverseUrl must be on the command line. No -Include... switch and no -MigrationClientId.
 
 .PARAMETER SolutionUniqueName
     Unmanaged solution the created components are added to. Default SpaarkeMaster (the solution the ebilling and intake schema scripts use).
@@ -113,17 +139,23 @@
     Field security profile that creates / updates the secured lookups. Default: uac-r2's "Spaarke BFF-Managed Field Writers".
 
 .EXAMPLE
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile -IncludeDecisionRecordLookup
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -IncludeDecisionRecordLookup
 
 .EXAMPLE
-    # Live (needs the owner's OK; run it twice - the second run must report nothing to do):
-    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile
+    # Writes (needs the owner's OK; run it twice - the second run must report nothing to do):
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -Apply
 
 .EXAMPLE
     # After the SpaarkeMaster export merges (customer stamps; read-only, any environment):
     pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -DataverseUrl https://<customer>.crm.dynamics.com -IncludeStoredFile -IncludeDecisionRecordLookup
+
+.EXAMPLE
+    # An existing environment, after the solution import and before the BFF build: the record type row only (-Apply needs the owner's OK):
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -RecordTypeRowOnly -DataverseUrl https://<customer>.crm.dynamics.com
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -RecordTypeRowOnly -DataverseUrl https://<customer>.crm.dynamics.com -Apply
+    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -RecordTypeRowOnly -DataverseUrl https://<customer>.crm.dynamics.com -VerifyOnly
 
 .NOTES
     Project: spaarke-data-onboarding-r1, task 011. Structure copied from scripts/Add-ProcessingJobIntakeRunColumns.ps1,
@@ -136,11 +168,14 @@ using module ./OnboardingFieldSecurity.psm1
 [CmdletBinding()]
 param(
     [string]$DataverseUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
+    [switch]$Apply,
     [switch]$DryRun,
     [switch]$VerifyOnly,
     [switch]$IncludeStoredFile,
     [switch]$IncludeDecisionRecordLookup,
+    [switch]$IncludeDecisionRecordBudgetLookups,
     [switch]$IncludeSignalBaselinedValue,
+    [switch]$RecordTypeRowOnly,
     [string]$MigrationClientId,
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [string]$ReaderProfileName = 'Spaarke BFF-Managed Field Readers',
@@ -148,11 +183,26 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Apply -and ($DryRun -or $VerifyOnly)) {
+    Write-Host 'REFUSED - nothing was read or written: -Apply and -DryRun / -VerifyOnly are exclusive.' -ForegroundColor Red
+    exit 2
+}
+if ($RecordTypeRowOnly) {
+    $refused = if ($IncludeStoredFile -or $IncludeDecisionRecordLookup -or $IncludeDecisionRecordBudgetLookups -or $IncludeSignalBaselinedValue -or $MigrationClientId) {
+        '-RecordTypeRowOnly runs alone: no -Include... switch and no -MigrationClientId.'
+    }
+    elseif (-not $PSBoundParameters.ContainsKey('DataverseUrl')) { '-RecordTypeRowOnly needs -DataverseUrl on the command line.' }
+    if ($refused) {
+        Write-Host "REFUSED - nothing was read or written: $refused" -ForegroundColor Red
+        exit 2
+    }
+}
 $DataverseUrl = $DataverseUrl.TrimEnd('/')
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
-# -VerifyOnly is the read-only mode: every write helper below already stops at -DryRun, so it runs the same checks as a dry run and
-# then turns anything a live run would have created or changed into a failure.
-if ($VerifyOnly) { $DryRun = [switch]$true }
+$HttpsUrlPattern = '^https://[A-Za-z0-9][A-Za-z0-9.-]*$'   # what -VerifyOnly and -RecordTypeRowOnly accept
+# Writes only with -Apply: every write helper below stops at $DryRun, which is on in every other run. -VerifyOnly runs the same
+# checks and then turns anything a live run would have created or changed into a failure.
+if (-not $Apply) { $DryRun = [switch]$true }
 
 # ---------------------------------------------------------------------------------------------------------------
 # Constants (the column contract is fixed: tasks 034, 036-038 and 054 cite these names)
@@ -169,6 +219,24 @@ $DecisionBatchLookup = 'sprk_regardingimportbatch'
 $DecisionBatchCascade = @{
     Assign = 'NoCascade'; Delete = 'RemoveLink'; Archive = 'RemoveLink'; Merge = 'NoCascade'; Reparent = 'NoCascade'
     Share = 'NoCascade'; Unshare = 'NoCascade'; RollupView = 'NoCascade'
+}
+
+# Section G (task 046): the Decision Record's budget subjects, with section D's cascade. The solution source declares the same values
+# (Enforced by: DecisionRecordBudgetLookupsGuardTests).
+$DecisionBudgetLookups = @(
+    @{ Column = 'sprk_regardingbudget'; Schema = 'sprk_RegardingBudget'; Relationship = 'sprk_decisionrecord_regbudget'; Target = 'sprk_budget'; Display = 'Regarding Budget'; Description = 'The budget a Decision Record is about (its subject; ADR-024 pair). Decision Record only. REMOVELINK. Written only by the BFF (DecisionRecordWriter through the shared regarding builder).' }
+    @{ Column = 'sprk_regardingbudgetrevision'; Schema = 'sprk_RegardingBudgetRevision'; Relationship = 'sprk_decisionrecord_regbudgetrevision'; Target = 'sprk_budgetrevision'; Display = 'Regarding Budget Revision'; Description = 'The budget revision a Decision Record is about (its subject; ADR-024 pair). Decision Record only. REMOVELINK. Written only by the BFF (DecisionRecordWriter through the shared regarding builder).' }
+)
+# The record type row of sprk_budgetrevision (sprk_budget has one). Provisioning seeds the same values (Enforced by:
+# DataverseWebApiRecordTypeSeederTests). A budget revision has no number column, so its record number field stays empty.
+$BudgetRevisionRecordType = [ordered]@{
+    sprk_recordlogicalname          = 'sprk_budgetrevision'
+    sprk_recordtypename             = 'Budget Revision'
+    sprk_recorddisplayname          = 'Budget Revision'
+    sprk_recordtypecode             = 'BDRV'
+    sprk_recorddisplaynamefield     = 'sprk_name'
+    sprk_regardingfield             = 'sprk_regardingbudgetrevision'
+    sprk_regardingrecordnumberfield = $null
 }
 
 # Section F (task 041): the system resolution of a baselined Signal, appended to the local choice.
@@ -213,8 +281,8 @@ $PersonLookups = @(
 $JobPersonColumns = @('sprk_createdbyperson', 'sprk_initiatedby')
 
 # Owner decision 2026-12-08: every lookup this script creates is audited at the column level. ONE ordered list: section E switches it on,
-# the Verify step and -VerifyOnly check the same list. Section C / D entries exist only with -IncludeStoredFile / -IncludeDecisionRecordLookup
-# (the same conditions that create those lookups). The person lookups come from $PersonLookups so the two cannot drift.
+# the Verify step and -VerifyOnly check the same list. Section C / D / G entries exist only with -IncludeStoredFile /
+# -IncludeDecisionRecordLookup / -IncludeDecisionRecordBudgetLookups (the same conditions that create those lookups). The person lookups come from $PersonLookups so the two cannot drift.
 $AuditedLookups = @(
     @{ Table = $Batch; Column = 'sprk_approval'; Section = '' }
     @{ Table = $Batch; Column = 'sprk_crosswalksignoff'; Section = '' }
@@ -222,7 +290,7 @@ $AuditedLookups = @(
     @{ Table = $Job; Column = $Batch; Section = '' }
     @{ Table = $StoredFile; Column = $Batch; Section = 'C' }
     @{ Table = $Decision; Column = $DecisionBatchLookup; Section = 'D' }
-)
+) + @($DecisionBudgetLookups | ForEach-Object { @{ Table = $Decision; Column = $_.Column; Section = 'G' } })
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $DataverseUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -Entity $Batch
 $script:Created = $State.Created
@@ -499,9 +567,24 @@ function Add-SecuredPersonLookup($Spec) {
     Invoke-LookupSecurity $Batch $Spec.Column
 }
 
-# The audited lookups this run covers: section C / D entries only when their switch is on (same conditions that create them).
+# 'Insert' when no sprk_recordtype_ref row, active or not, names the table of $BudgetRevisionRecordType or uses its code; 'Skip' when the
+# one such row is active and holds its values. Anything else stops the run: a row is never repaired.
+function Get-RecordTypeDecision {
+    $table = $BudgetRevisionRecordType.sprk_recordlogicalname
+    $code = $BudgetRevisionRecordType.sprk_recordtypecode
+    $select = (@($BudgetRevisionRecordType.Keys) + 'statecode') -join ','
+    $rows = @((Invoke-Dv "sprk_recordtype_refs?`$select=$select&`$filter=sprk_recordlogicalname eq '$table' or sprk_recordtypecode eq '$code'").value)
+    if ($rows.Count -eq 0) { return 'Insert' }
+    if ($rows.Count -gt 1) { throw [EscalationException]::new("$($rows.Count) sprk_recordtype_ref rows name $table or use the code $code; there must be one. Owner decision needed. Nothing was changed.") }
+    $diff = @($BudgetRevisionRecordType.Keys | Where-Object { [string]$rows[0].$_ -cne [string]$BudgetRevisionRecordType[$_] })
+    if ($rows[0].statecode -ne 0) { $diff += 'statecode' }
+    if ($diff.Count -gt 0) { throw [EscalationException]::new("The sprk_recordtype_ref row of $table (found by name or code $code) has other values ($($diff -join ', ')). Owner decision needed. Nothing was changed.") }
+    return 'Skip'
+}
+
+# The audited lookups this run covers: section C / D / G entries only when their switch is on (same conditions that create them).
 function Get-ActiveAuditedLookups {
-    return @($AuditedLookups | Where-Object { $_.Section -eq '' -or ($_.Section -eq 'C' -and $IncludeStoredFile) -or ($_.Section -eq 'D' -and $IncludeDecisionRecordLookup) })
+    return @($AuditedLookups | Where-Object { $_.Section -eq '' -or ($_.Section -eq 'C' -and $IncludeStoredFile) -or ($_.Section -eq 'D' -and $IncludeDecisionRecordLookup) -or ($_.Section -eq 'G' -and $IncludeDecisionRecordBudgetLookups) })
 }
 
 # Column-level auditing of ONE lookup: read and, when off, switched on with a full PUT of the column (as Set-LookupSecured does).
@@ -539,6 +622,43 @@ function Publish-Changes {
     Write-Host "  customizations published ($($entities -join ', ')$(if ($withChoice) { ", $PurposeChoiceName" }))" -ForegroundColor Green
 }
 
+$ModeText = if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (the default: read calls only; nothing is written or published)' } else { 'APPLY (writes)' }
+
+# ---------------------------------------------------------------------------------------------------------------
+# -RecordTypeRowOnly: the record type row of sprk_budgetrevision and nothing else
+# ---------------------------------------------------------------------------------------------------------------
+
+if ($RecordTypeRowOnly) {
+    Write-Host ''
+    Write-Host 'Onboarding batch schema - the sprk_recordtype_ref row of sprk_budgetrevision only (task 046)' -ForegroundColor Cyan
+    Write-Host "Environment : $DataverseUrl"
+    Write-Host "Mode        : $ModeText"
+    Write-Host ''
+    $exit = 0
+    try {
+        if ($DataverseUrl -notmatch $HttpsUrlPattern) { throw [EscalationException]::new("-DataverseUrl '$DataverseUrl' is not an https environment URL. Nothing was changed.") }
+        # The order is the columns (solution import), then the row.
+        $column = $BudgetRevisionRecordType.sprk_regardingfield
+        if (-not (Get-Attr $Decision $column)) { throw [EscalationException]::new("$Decision has no column $column in $DataverseUrl; import the solution first. Nothing was changed.") }
+        $tally = "sprk_recordtype_ref[$($BudgetRevisionRecordType.sprk_recordlogicalname)]"
+        if ((Get-RecordTypeDecision) -eq 'Skip') { Write-Host "  exists   $tally (active, with the expected values); nothing to write" -ForegroundColor Green }
+        elseif ($VerifyOnly) { throw "VERIFY-ONLY FAILED: $tally is missing in $DataverseUrl." }
+        elseif ($DryRun) {
+            Write-Host "  WOULD CREATE $tally ('$($BudgetRevisionRecordType.sprk_recorddisplayname)')" -ForegroundColor Cyan
+            Write-Host "DRY RUN: nothing was written. -Apply writes, after the owner's OK." -ForegroundColor Cyan
+        }
+        else {
+            Invoke-Dv -Path 'sprk_recordtype_refs' -Method POST -Body $BudgetRevisionRecordType | Out-Null
+            $problem = $(try { if ((Get-RecordTypeDecision) -eq 'Insert') { 'no row is found' } } catch { $_.Exception.Message -replace ' Nothing was changed\.$' })
+            if ($problem) { throw "$tally was sent but does not read back as one matching row: $problem" }
+            Write-Host "  CREATED  $tally ('$($BudgetRevisionRecordType.sprk_recorddisplayname)'), read back" -ForegroundColor Green
+        }
+    }
+    catch [EscalationException] { Write-Host "ESCALATION: $($_.Exception.Message)" -ForegroundColor Red; $exit = 2 }
+    catch { Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red; $exit = 1 }
+    exit $exit
+}
+
 # ---------------------------------------------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------------------------------------------
@@ -546,9 +666,10 @@ function Publish-Changes {
 Write-Host ''
 Write-Host 'Onboarding batch schema - sprk_importbatch, processingjob job type + lookup, stored-file report parent (task 011)' -ForegroundColor Cyan
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
-Write-Host "Mode        : $(if ($VerifyOnly) { 'VERIFY-ONLY (read calls only; every item must already exist, nothing is created, changed or published)' } elseif ($DryRun) { 'DRY-RUN (read calls only; nothing is written or published)' } else { 'LIVE' })"
+Write-Host "Mode        : $ModeText"
 Write-Host "Stored file : $(if ($IncludeStoredFile) { 'INCLUDED (-IncludeStoredFile; ebilling-r1 owns sprk_storedfile)' } else { 'SKIPPED (pass -IncludeStoredFile to include section C)' })"
 Write-Host "Decision Rec: $(if ($IncludeDecisionRecordLookup) { 'INCLUDED (-IncludeDecisionRecordLookup; task 036a subject lookup)' } else { 'SKIPPED (pass -IncludeDecisionRecordLookup to include section D)' })"
+Write-Host "DR budgets  : $(if ($IncludeDecisionRecordBudgetLookups) { 'INCLUDED (-IncludeDecisionRecordBudgetLookups; task 046 subject lookups)' } else { 'SKIPPED (pass -IncludeDecisionRecordBudgetLookups to include section G)' })"
 Write-Host "Baselined   : $(if ($IncludeSignalBaselinedValue) { "INCLUDED (-IncludeSignalBaselinedValue; option $BaselinedValue on $Signal.$ResolutionColumn)" } else { 'SKIPPED (pass -IncludeSignalBaselinedValue to include section F)' })"
 Write-Host ''
 
@@ -560,7 +681,7 @@ try {
     }
     if ($VerifyOnly) {
         # Read-only: a customer stamp verifies after the SpaarkeMaster import (D-242), so any https environment is allowed.
-        if ($DataverseUrl -notmatch '^https://[A-Za-z0-9][A-Za-z0-9.-]*$') { throw [EscalationException]::new("-DataverseUrl '$DataverseUrl' is not an https environment URL. Nothing was changed.") }
+        if ($DataverseUrl -notmatch $HttpsUrlPattern) { throw [EscalationException]::new("-DataverseUrl '$DataverseUrl' is not an https environment URL. Nothing was changed.") }
     }
     elseif ($DataverseUrl -ne $DevUrl) {
         throw [EscalationException]::new("This script creates items only in $DevUrl in R1 (project constraint); got $DataverseUrl. Use -VerifyOnly to check another environment. Nothing was changed.")
@@ -568,7 +689,7 @@ try {
 
     # --- 0. Pre-flight: every refusal that can be known before the first write ----------------------------------------------
     Write-Section '0. Pre-flight (read-only)'
-    foreach ($ref in @($Job, $Decision) + $(if ($IncludeStoredFile) { @($StoredFile) } else { @() })) {
+    foreach ($ref in @($Job, $Decision) + $(if ($IncludeStoredFile) { @($StoredFile) } else { @() }) + $(if ($IncludeDecisionRecordBudgetLookups) { @($DecisionBudgetLookups.Target) } else { @() })) {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$ref')?`$select=LogicalName,OwnershipType" -Retries 2
         if (-not $e) { throw [EscalationException]::new("$ref does not exist in $DataverseUrl. Nothing was changed.") }
         Write-Host "  $ref exists ($($e.OwnershipType))"
@@ -578,7 +699,7 @@ try {
 
     $batchEntity = Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName,OwnershipType,PrimaryNameAttribute"
     if ($batchEntity) {
-        Write-Host "  NOTE: table $Batch ALREADY EXISTS - verified and completed, not recreated." -ForegroundColor Yellow
+        Write-Host "  NOTE: table $Batch ALREADY EXISTS - $(if ($DryRun -and -not $VerifyOnly) { 'WOULD BE verified and completed' } else { 'verified and completed' }), not recreated." -ForegroundColor Yellow
         if ($batchEntity.OwnershipType -ne 'UserOwned' -or $batchEntity.PrimaryNameAttribute -ne 'sprk_name') {
             throw [EscalationException]::new("$Batch exists as $($batchEntity.OwnershipType) with primary name '$($batchEntity.PrimaryNameAttribute)'; expected UserOwned and sprk_name. Nothing was changed.")
         }
@@ -624,6 +745,13 @@ try {
         elseif (Get-DvOrNull "RelationshipDefinitions(SchemaName='$sfRel')") {
             throw [EscalationException]::new("Relationship $sfRel already exists but $StoredFile.$Batch does not: the name is taken with another meaning. Nothing was changed.")
         }
+    }
+
+    # Section G: the record type row of the budget revision.
+    $recordTypeDecision = $null
+    if ($IncludeDecisionRecordBudgetLookups) {
+        $recordTypeDecision = Get-RecordTypeDecision
+        Write-Host "  record type row of $($BudgetRevisionRecordType.sprk_recordlogicalname): $(if ($recordTypeDecision -eq 'Skip') { 'present' } else { 'absent (will be created)' })"
     }
 
     # Section F: the Signal resolution option.
@@ -807,6 +935,26 @@ try {
             -Cascade $DecisionBatchCascade -MenuBehavior 'UseCollectionName'
     }
 
+    # --- G. sprk_decisionrecord (task 046) ---------------------------------------------------------------------------------------
+    Write-Section "G. $Decision : subject lookups $($DecisionBudgetLookups.Column -join ', ') and a record type row"
+    if (-not $IncludeDecisionRecordBudgetLookups) {
+        Write-Host '  SKIPPED  section G is off; pass -IncludeDecisionRecordBudgetLookups to run it.' -ForegroundColor Yellow
+    }
+    else {
+        Set-EbEntity $Decision
+        foreach ($l in $DecisionBudgetLookups) {
+            Add-Lookup -Column $l.Column -SchemaName $l.Schema -RelSchema $l.Relationship -Target $l.Target -Display $l.Display -Description $l.Description `
+                -Cascade $DecisionBatchCascade -MenuBehavior 'UseCollectionName'
+        }
+        $tally = "sprk_recordtype_ref[$($BudgetRevisionRecordType.sprk_recordlogicalname)]"
+        if ($recordTypeDecision -eq 'Skip') { $script:Skipped.Add($tally); Write-Host "  skipped  $tally (exists, active)" -ForegroundColor Yellow }
+        elseif ($DryRun) { $script:Created.Add($tally); Write-Host "  WOULD CREATE $tally ('$($BudgetRevisionRecordType.sprk_recorddisplayname)')" -ForegroundColor Cyan }
+        else {
+            Invoke-Dv -Path 'sprk_recordtype_refs' -Method POST -Body $BudgetRevisionRecordType | Out-Null
+            $script:Created.Add($tally); Write-Host "  CREATED  $tally ('$($BudgetRevisionRecordType.sprk_recorddisplayname)')" -ForegroundColor Green
+        }
+    }
+
     # --- E. column-level auditing of the lookups (owner decision 2026-12-08), after every lookup and its field security exists -----
     Write-Section 'E. Column auditing of the lookups'
     foreach ($l in Get-ActiveAuditedLookups) { Set-LookupAudit $l.Table $l.Column }
@@ -848,7 +996,7 @@ try {
                 if (-not $lk -or $lk.Targets -notcontains $x.Target) { $bad.Add("$($x.Table).$($x.Column) does not target $($x.Target)") }
                 $rel = @((Get-DvOrNull "EntityDefinitions(LogicalName='$($x.Table)')/ManyToOneRelationships?`$select=SchemaName,CascadeConfiguration&`$filter=ReferencingAttribute eq '$($x.Column)'").value) | Select-Object -First 1
                 if (-not $rel -or [string]$rel.CascadeConfiguration.Delete -ne 'RemoveLink') { $bad.Add("$($x.Table).$($x.Column) delete behaviour is '$($rel.CascadeConfiguration.Delete)', expected RemoveLink") }
-                if ($x.Table -eq $Decision -and $x.Column -eq $DecisionBatchLookup) {
+                if ($x.Table -eq $Decision -and $x.Column -in @($DecisionBatchLookup) + $DecisionBudgetLookups.Column) {
                     foreach ($k in $DecisionBatchCascade.Keys) {
                         if ([string]$rel.CascadeConfiguration.$k -ne $DecisionBatchCascade[$k]) { $bad.Add("$($x.Table).$($x.Column) cascade $k is '$($rel.CascadeConfiguration.$k)', expected $($DecisionBatchCascade[$k])") }
                     }
@@ -877,6 +1025,7 @@ try {
             $sa = Get-Attr $StoredFile $Batch 'LogicalName,IsSecured'
             if (-not $sa -or -not $sa.IsSecured) { $bad.Add("$StoredFile.$Batch is not IsSecured") }
         }
+        if ($IncludeDecisionRecordBudgetLookups -and (Get-RecordTypeDecision) -ne 'Skip') { $bad.Add("the sprk_recordtype_ref row of $($BudgetRevisionRecordType.sprk_recordlogicalname) is missing") }
         if ($IncludeSignalBaselinedValue) {
             # Every option read before the write is still there, and the new one is.
             $now = @(Get-LocalOptions $Signal $ResolutionColumn | ForEach-Object { "$($_.Value)=$($_.Label)" })
@@ -916,7 +1065,10 @@ catch {
 }
 finally {
     Write-Host ''
-    Write-Host "Summary: created $($script:Created.Count), changed $($script:Changed.Count), skipped $($script:Skipped.Count)$(if ($VerifyOnly) { ' (verify-only: nothing was written; created / changed are what is MISSING)' } elseif ($DryRun) { ' (dry run: created / changed are what a live run WOULD do)' })" -ForegroundColor White
+    $planOnly = $DryRun -and -not $VerifyOnly
+    $counts = if ($planOnly) { "WOULD CREATE $($script:Created.Count), WOULD CHANGE $($script:Changed.Count)" } else { "created $($script:Created.Count), changed $($script:Changed.Count)" }
+    Write-Host "Summary: $counts, skipped $($script:Skipped.Count)$(if ($VerifyOnly) { ' (verify-only: nothing was written; created / changed are what is MISSING)' })" -ForegroundColor White
     if ($script:Created.Count -eq 0 -and $script:Changed.Count -eq 0 -and $exit -eq 0) { Write-Host 'Nothing to create or change.' -ForegroundColor Green }
+    if ($planOnly) { Write-Host "DRY RUN: nothing was written. -Apply writes, after the owner's OK." -ForegroundColor Cyan }
 }
 exit $exit

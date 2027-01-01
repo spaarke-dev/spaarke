@@ -463,6 +463,28 @@ describe('SprkChat - action_confirmation Integration (spaarke-modal-system task 
     TEST_TIMEOUT_MS
   );
 
+  it.each([
+    ['dispatch.text-not-checked', 503, true],
+    ['dispatch.text-refused', 422, false],
+  ])(
+    'after %s the action is still waiting for Confirm: %s',
+    async (errorCode, status, waiting) => {
+      const user = await renderChatWithSession();
+      await sendMessageAndStream(user, TYPED_MESSAGE, ACTION_CONFIRMATION_EVENTS);
+      await findAlertDialogWithFlush();
+
+      pendingGateResolveResponses.push(createFetchResponse({ errorCode, detail: 'The sentence.' }, status));
+      await user.click(screen.getByRole('button', { name: /^confirm$/i }));
+      await flushPendingWork();
+
+      await waitForWithFlush(() => {
+        expect(screen.getByText(/The sentence\. Nothing was created or modified/)).toBeInTheDocument();
+      });
+      expect(screen.queryByRole('alertdialog') !== null).toBe(waiting);
+    },
+    TEST_TIMEOUT_MS
+  );
+
   // ─────────────────────────────────────────────────────────────────────
   // Test 3: Cancel dispatches the rejected gate-resolve call and closes the
   // dialog immediately WITHOUT executing the action — matches the retired

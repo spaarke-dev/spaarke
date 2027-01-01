@@ -214,6 +214,12 @@ public sealed class SignalEvaluator
     /// <param name="dueColumn">The table's date column (<see cref="SignalWriter.DueDateColumnBySubject"/>) to read with it, or null; the date is
     /// taken as <see cref="SignalHit.DueDate"/> takes it.</param>
     internal async Task<IReadOnlyList<(Guid Id, SignalGuardVerdict Verdict, DateTime? DueDate)>> LeftOutAsync(
+        SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, string? dueColumn, CancellationToken ct) =>
+        (await JudgeAsync(run, table, ids, dueColumn, ct).ConfigureAwait(false)).Where(row => row.Verdict != SignalGuardVerdict.Counts).ToList();
+
+    /// <summary><see cref="LeftOutAsync"/> with the records that count too: a record of a table with a guard term that is not in the answer was
+    /// not returned by the read.</summary>
+    internal async Task<IReadOnlyList<(Guid Id, SignalGuardVerdict Verdict, DateTime? DueDate)>> JudgeAsync(
         SignalEvaluationRun run, string table, IReadOnlyCollection<Guid> ids, string? dueColumn, CancellationToken ct)
     {
         var columns = SignalGuardTerms.ColumnsFor(table);
@@ -227,19 +233,18 @@ public sealed class SignalEvaluator
             columns = [.. columns, dueColumn];
         }
 
-        var leftOut = new List<(Guid, SignalGuardVerdict, DateTime?)>();
+        var judged = new List<(Guid, SignalGuardVerdict, DateTime?)>();
         foreach (var chunk in ids.Distinct().Chunk(PageSize))
         {
             var query = new QueryExpression(table) { ColumnSet = new ColumnSet(columns) };
             query.Criteria.AddCondition(table + "id", ConditionOperator.In, chunk.Cast<object>().ToArray());
             var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-            leftOut.AddRange(rows.Entities
-                .Select(row => (row.Id, Verdict: SignalGuardTerms.Judge(row, run.EndedBatches),
-                    dueColumn is null ? null : row.GetAttributeValue<DateTime?>(dueColumn)?.Date))
-                .Where(row => row.Verdict != SignalGuardVerdict.Counts));
+            judged.AddRange(rows.Entities
+                .Select(row => (row.Id, SignalGuardTerms.Judge(row, run.EndedBatches),
+                    dueColumn is null ? null : row.GetAttributeValue<DateTime?>(dueColumn)?.Date)));
         }
 
-        return leftOut;
+        return judged;
     }
 
     /// <summary>

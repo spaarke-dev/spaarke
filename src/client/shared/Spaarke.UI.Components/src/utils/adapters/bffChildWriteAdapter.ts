@@ -150,6 +150,7 @@ export const OWNERSHIP_CHILD_TABLES: ReadonlySet<string> = new Set([
   'sprk_analysis',
   'sprk_billingevent',
   'sprk_budget',
+  'sprk_budgetrevision',
   'sprk_communication',
   'sprk_document',
   'sprk_event',
