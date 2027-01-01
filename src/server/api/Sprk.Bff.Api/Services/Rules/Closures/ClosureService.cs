@@ -874,15 +874,7 @@ internal sealed partial class ClosureService
             : null;
     }
 
-    private async Task<ClosureRelease?> LoadReleaseAsync(CancellationToken ct)
-    {
-        if (ReleaseSource is { } source)
-            return await source(ct).ConfigureAwait(false);
-
-        var load = await _services.GetRequiredService<RuleStore>()
-            .LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
-        return load.State == RuleStoreLoadState.Loaded && load.Index is { } index ? ClosureRelease.From(index.Content) : null;
-    }
+    private Task<ClosureRelease?> LoadReleaseAsync(CancellationToken ct) => new ClosureReleaseInForce(_services) { Source = ReleaseSource }.ReadAsync(ct);
 
     /// <summary>The row's creator: the engine's app identity for every row it wrote; a person cannot set it (uac-r2 409a F1).</summary>
     internal const string CreatedByColumn = "createdby";

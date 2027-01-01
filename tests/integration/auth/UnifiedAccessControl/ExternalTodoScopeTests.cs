@@ -2114,6 +2114,7 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             // rules-engine task 405b: the completion's renewal-task check reads the event's stamps app-only.
             RenewalStamps.On(_entities);
             services.AddSingleton(RenewalStamps.Renewals);
+            services.AddSingleton(RenewalStamps.Releases);
             services.RemoveAll<Spaarke.Dataverse.IGenericEntityService>();
             services.AddSingleton(_ => _entities.Object);
         });

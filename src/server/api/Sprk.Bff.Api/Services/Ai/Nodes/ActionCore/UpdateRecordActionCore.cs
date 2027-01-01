@@ -452,8 +452,8 @@ internal sealed class UpdateRecordActionCore
             }
         }
 
-        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
-        // run a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action when it is
+        // completed, is completed on the closure route only. On a person's run a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
         if (Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.SetsCompleted(input.EntityLogicalName, updatePayload))
         {
             using var renewalScope = _scopeFactory.CreateScope();
@@ -461,6 +461,7 @@ internal sealed class UpdateRecordActionCore
             if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
                     renewalEntities,
                     renewalScope.ServiceProvider.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                    renewalScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce>(),
                     input.EntityLogicalName, input.RecordId, updatePayload,
                     Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
                         renewalScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>(),

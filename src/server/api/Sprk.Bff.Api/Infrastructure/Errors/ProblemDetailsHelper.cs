@@ -246,7 +246,7 @@ public static partial class ProblemDetailsHelper
         }
 
         return Results.Problem(
-            title: RecordOwnerRefusedTitle(refusalCode),
+            title: RecordOwnerRefusedTitle(refusalCode, reason),
             // fm task 056: the private-message write guard's read fault is retryable too.
             statusCode: string.Equals(refusalCode, Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable,
                 StringComparison.Ordinal)
@@ -272,8 +272,12 @@ public static partial class ProblemDetailsHelper
     /// codes (fm task 056) are not about an owner, so they carry their own titles; every other code keeps
     /// "Record owner unresolved" (DI-038, #3023). Clients branch on <c>reasonCode</c>, never on the title.
     /// </summary>
-    internal static string RecordOwnerRefusedTitle(string? refusalCode) => refusalCode switch
+    /// <param name="refusalCode">The refusal's code.</param>
+    /// <param name="reason">The refusal's own words: #4428, one code of the rules engine has one title for a renewal Task and another for any other Task.</param>
+    internal static string RecordOwnerRefusedTitle(string? refusalCode, string? reason = null) => refusalCode switch
     {
+        _ when Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.IsAnotherTask(refusalCode, reason) =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTaskTitle,
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.PrivateMessageNotFileable => "Private message cannot be filed",
         Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable => "Private message check unavailable",
         // rules-engine task 408b: the engine-event lock is not about an owner either.
