@@ -461,8 +461,9 @@ function renderCitations(data: ICitationsResponse, styles: ReturnType<typeof use
   const renderCitationsHtml = (text: string): string => {
     if (!text) return '';
     let html = renderMarkdownHtml(text);
-    // Replace [N] markers in the rendered HTML with superscript citation links
-    html = html.replace(/\[(\d+)\]/g, (_match, num) => {
+    // Replace [N] markers in the text of the rendered HTML with superscript citation links; a tag is matched as a
+    // whole and stays as it is, so a marker in a link's address or title is not replaced.
+    html = html.replace(/<(?:"[^"]*"|[^">])*>|\[(\d+)\]/g, (_match, num) => {
       const citationIndex = parseInt(num, 10);
       const citation = citationMap.get(citationIndex);
       if (citation) {
