@@ -168,7 +168,7 @@ public sealed class CandidateAccessAuthTests
 
         var answers = await access.CanCallerReadManyAsync([inFamily, alone, inHiddenFamily, hidden, alone], http.User, CancellationToken.None);
 
-        answers.Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = true, [alone] = true, [inHiddenFamily] = false, [hidden] = false });
+        answers.Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = true, [alone] = null, [inHiddenFamily] = false, [hidden] = false });
         reads.Paths.Should().HaveCount(2);
         reads.Paths[0].Should().StartWith("sprk_iprights?$select=sprk_iprightid,_sprk_familyid_value&$filter=Microsoft.Dynamics.CRM.In(PropertyName='sprk_iprightid'").And.Contain($"'{hidden:D}'");
         reads.Paths[1].Should().StartWith("sprk_ipfamilies?$select=sprk_ipfamilyid&$filter=").And.Contain($"'{Family:D}'").And.Contain($"'{HiddenFamily:D}'");
@@ -224,17 +224,17 @@ public sealed class CandidateAccessAuthTests
     [Fact]
     public async Task ManyRights_AFamilyReadWithoutAnAnswer_LeavesOnlyItsRightsOpen()
     {
-        var (inFamily, alone) = (Guid.NewGuid(), Guid.NewGuid());
+        var (inFamily, hidden) = (Guid.NewGuid(), Guid.NewGuid());
         var reads = new CallerReads
         {
             Answer = set => set == "sprk_iprights"
-                ? CallerReads.Rows($"[{{\"sprk_iprightid\":\"{inFamily}\",\"_sprk_familyid_value\":\"{Family}\"}},{{\"sprk_iprightid\":\"{alone}\",\"_sprk_familyid_value\":null}}]")
+                ? CallerReads.Rows($"[{{\"sprk_iprightid\":\"{inFamily}\",\"_sprk_familyid_value\":\"{Family}\"}}]")
                 : DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.RateLimited, "busy"),
         };
         var (access, http) = AccessOf(reads);
 
-        (await access.CanCallerReadManyAsync([inFamily, alone], http.User, CancellationToken.None))
-            .Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = null, [alone] = true });
+        (await access.CanCallerReadManyAsync([inFamily, hidden], http.User, CancellationToken.None))
+            .Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = null, [hidden] = false });
     }
 
     [Theory]

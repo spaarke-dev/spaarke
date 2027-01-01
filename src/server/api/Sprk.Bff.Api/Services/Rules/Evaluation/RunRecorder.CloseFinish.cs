@@ -102,8 +102,8 @@ public partial class RunRecorder
     /// <summary>The most rows of one state that are read at once.</summary>
     internal const int MaxCloseFinishRows = 500;
 
-    /// <summary>The most listed rows that are read for one answer, as many as the cases of the candidates' register (<see cref="MaxCandidateCases"/>).</summary>
-    internal const int MaxListedCloseFinishes = 5_000;
+    /// <summary>The most listed rows of a kind that are read for one answer, as many as the cases of the candidates' register (<see cref="MaxCandidateCases"/>).</summary>
+    internal const int MaxListedCloses = 5_000;
 
     /// <summary>The id of the row of the Task <paramref name="taskId"/>.</summary>
     internal static Guid CloseFinishIdFor(Guid taskId) => RunIdFor(Guid.Empty, Guid.Empty, CloseFinishPassKey(taskId));
@@ -122,18 +122,25 @@ public partial class RunRecorder
         return await CloseFinishesAsync(rows.Take(MaxCloseFinishRows), rows.Count > MaxCloseFinishRows, app, ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// The rows a docketing administrator has to look at, a page after the other by id: who sees which of them is decided later, so none may stand in front of the others. At most
-    /// <see cref="MaxListedCloseFinishes"/>; with that many there may be more. A fault, and an answer that is not whole, are thrown.
-    /// </summary>
+    /// <summary>The rows a docketing administrator has to look at (<see cref="ListedRowsAsync"/>). A fault, and an answer that is not whole, are thrown.</summary>
     internal virtual async Task<CloseFinishPage> CloseFinishCasesAsync(CancellationToken ct)
     {
         var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
+        var (rows, more) = await ListedRowsAsync(most => CloseFinishRowsIn(CloseFinishListedCode, app, most), ct).ConfigureAwait(false);
+        return await CloseFinishesAsync(rows, more, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The rows of <paramref name="listed"/>, a query for at most so many without an order, a page after the other by id: who sees which of them is decided later, so none may stand in front of the
+    /// others. At most <see cref="MaxListedCloses"/>; with that many there may be more.
+    /// </summary>
+    private async Task<(IReadOnlyList<Entity> Rows, bool More)> ListedRowsAsync(Func<int, QueryExpression> listed, CancellationToken ct)
+    {
         var rows = new List<Entity>();
         bool whole;
         do
         {
-            var query = CloseFinishRowsIn(CloseFinishListedCode, app, MaxCloseFinishRows);
+            var query = listed(MaxCloseFinishRows);
             if (rows.Count > 0)
                 query.Criteria.AddCondition(RunIdColumn, ConditionOperator.GreaterThan, rows[^1].Id);
             query.AddOrder(RunIdColumn, OrderType.Ascending);
@@ -141,9 +148,9 @@ public partial class RunRecorder
             rows.AddRange(page);
             whole = page.Count < MaxCloseFinishRows;
         }
-        while (!whole && rows.Count < MaxListedCloseFinishes);
+        while (!whole && rows.Count < MaxListedCloses);
 
-        return await CloseFinishesAsync(rows, !whole, app, ct).ConfigureAwait(false);
+        return (rows, !whole);
     }
 
     /// <summary>The rows of the Tasks <paramref name="taskIds"/>, whatever their state. A fault, and an answer that is not whole, are thrown.</summary>
