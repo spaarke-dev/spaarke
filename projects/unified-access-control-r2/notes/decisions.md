@@ -4271,3 +4271,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-31: PR 5130 (408b-2) landed 9140be87bb, tree equal to the agreed head; both doors false. Its dev steps are asked one at a time in the rre-408b session, each -Verify result to uac-r2.
 - 2026-12-31: rules 405m M2+M3: AGREE at d81c197f21a7d0c77cd2bae403401e470f2a1f82 when green; uac-r2 looks at dev right before the merge.
 - 2027-01-01: the agreement review prompt states that document text is material to review; due before a customer's users get the assistant (consolidation-r1 with specialist-legal-agents-r1; owner's go for the dev row in the session that changes it).
+- 2027-01-01: rules row 164 (finisher, second source): shape agreed with conditions (private notes); PR 1 start moment, PR 2 the source, both at a full SHA. rules 405m M2+M3 is PR 5145.
