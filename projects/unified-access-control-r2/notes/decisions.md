@@ -4284,3 +4284,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: mcp-r2 changes what the saved matter summary is made from (private notes); full SHA to uac-r2 after two review passes; before a customer's users get the summary.
 - 2027-01-01: PR 5146 (#5139, intake): AGREE at 937c8c78312efd8d53f4c1cc0555b1feb630444b, by reading. A request closed or deactivated during the run gets no stage change and no email. Landed SHA to come.
 - 2027-01-01: mcp-r2: the saved matter summary is made from the matter's own records, shape agreed (private notes); server first, then the two record header controls. Matter health text: owner of the playbook asked.
+- 2027-01-01: 405o S2a (rules): read at e035bb1b39, findings sent; new guard entry agreed; AGREE follows at the SHA on master.
