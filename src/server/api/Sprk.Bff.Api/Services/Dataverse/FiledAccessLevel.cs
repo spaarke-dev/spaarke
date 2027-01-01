@@ -17,6 +17,9 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <para><b>Complete or not.</b> The answer says when a record that a row names was not read (<see cref="Answer.Told.IsComplete"/>). A citation is
 /// no filing: the matter an IP right cites is neither read nor reported. Neither is a person: a regarding pair that names one is not
 /// reported. A table without an Access Permission counts as Standard.</para>
+/// <para><b>An empty value is decided on only when it is known to be empty.</b> The columns read from each table of the walk have to be not
+/// field-secured, or proven to be readable for the application (<see cref="SecuredColumnReads"/>); otherwise the answer is
+/// <see cref="ColumnsNotProven"/>, except that a Restricted level that was read stays the answer.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="InheritedAccessPermission.ResolveAsync"/> answers what a row takes
 /// from its parents, and its filing map ends at a service request; <see cref="SourceDocumentAccessPermission"/> reads one document only; the
 /// container rules' own walk (<c>RecordContainerResolver.LevelOfEmailAsync</c>) answers for an email only, and only whether it is stricter
@@ -48,6 +51,10 @@ internal static class FiledAccessLevel
 
     /// <summary>The filing of a record of this table is not known to the walk.</summary>
     internal const string TableUnknown = "table_unknown";
+
+    /// <summary>A record of the walk is of a table whose columns may hold a value that the application cannot read. It lasts until the
+    /// application's rights are corrected; the log names the table and the columns.</summary>
+    internal const string ColumnsNotProven = "columns_not_proven";
 
     /// <summary>What the walk found. Only <see cref="Told"/> carries a level.</summary>
     internal abstract record Answer
@@ -122,10 +129,11 @@ internal static class FiledAccessLevel
     /// <param name="dataverse">Reads as the app.</param>
     /// <param name="columns">The columns a table has.</param>
     /// <param name="self">The record asked about.</param>
+    /// <param name="logger">Takes the Warning that names a table and its columns without a proof.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <param name="documentLevels">The level a document counts with instead of the one it stores, by document id.</param>
     internal static async Task<Answer> ReadThroughRequestsAsync(
-        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self, CancellationToken ct,
+        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self, ILogger logger, CancellationToken ct,
         IReadOnlyDictionary<Guid, int>? documentLevels = null)
     {
         var strictest = InheritedAccessPermission.Standard;
@@ -139,7 +147,7 @@ internal static class FiledAccessLevel
             if (requests > ParentLineageWalk.MaxDepth)
                 return new Answer.NotTold(TooDeep);
 
-            var (ended, level, requestsNotRead) = await WalkAsync(dataverse, columns, record, read, naming, documentLevels, ct).ConfigureAwait(false);
+            var (ended, level, requestsNotRead) = await WalkAsync(dataverse, columns, record, read, naming, documentLevels, logger, ct).ConfigureAwait(false);
             if (ended is not null)
                 return ended;
             if (level == InheritedAccessPermission.Limited)
@@ -153,12 +161,12 @@ internal static class FiledAccessLevel
 
     /// <summary>The answer for <paramref name="self"/>. The stored level of every record on the way is ranked, an inherited one too. A read fault propagates.</summary>
     internal static async Task<Answer> ReadAsync(
-        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self, CancellationToken ct)
+        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self, ILogger logger, CancellationToken ct)
     {
         self.Table = self.Table.ToLowerInvariant();
         var read = new HashSet<(string Table, Guid Id)>();
         var naming = new List<Naming>();
-        var (ended, level, requests) = await WalkAsync(dataverse, columns, self, read, naming, documentLevels: null, ct).ConfigureAwait(false);
+        var (ended, level, requests) = await WalkAsync(dataverse, columns, self, read, naming, documentLevels: null, logger, ct).ConfigureAwait(false);
         return ended ?? ToldOf(level, self, read, requests, naming);
     }
 
@@ -178,7 +186,7 @@ internal static class FiledAccessLevel
     private static async Task<(Answer? Ended, int Level, IReadOnlyCollection<Guid> RequestsNotRead)> WalkAsync(
         IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self,
         HashSet<(string Table, Guid Id)> read, List<Naming> naming,
-        IReadOnlyDictionary<Guid, int>? documentLevels, CancellationToken ct)
+        IReadOnlyDictionary<Guid, int>? documentLevels, ILogger logger, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(columns);
@@ -206,6 +214,9 @@ internal static class FiledAccessLevel
                     : row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
                 if (InheritedAccessPermission.RanksAsRestricted(stored))
                     return Ended(new Answer.Restricted());
+                if (!await SecuredColumnReads.AreProvenAsync(
+                        dataverse, table, await walk.ColumnsForAsync(table, ct).ConfigureAwait(false), logger, ct).ConfigureAwait(false))
+                    return Ended(new Answer.NotTold(ColumnsNotProven));
                 if (stored == InheritedAccessPermission.Limited)
                     strictest = InheritedAccessPermission.Limited;
 

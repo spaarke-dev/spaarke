@@ -38,7 +38,7 @@ public sealed class IntakeMailboxStepFiledLevelTests
         (await Door(world).MayBeAcceptedAsync(World.Email, [World.FirstDocument], CancellationToken.None)).Should().Be(isOrdinary);
 
         // The request is really asked on its own: the test would prove nothing without that.
-        (await FiledAccessLevel.ReadAsync(world.Dataverse.Object, Columns, (IntakeRunStore.DocumentEntity, World.FirstDocument), CancellationToken.None))
+        (await FiledAccessLevel.ReadAsync(world.Dataverse.Object, Columns, (IntakeRunStore.DocumentEntity, World.FirstDocument), NullLogger.Instance, CancellationToken.None))
             .Should().BeOfType<FiledAccessLevel.Answer.Told>().Which.RequestsNotRead.Should().Equal(IntakeRunTestBed.RequestId);
     }
 
