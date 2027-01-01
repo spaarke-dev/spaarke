@@ -14,11 +14,13 @@ using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
@@ -170,6 +172,12 @@ internal sealed class RenewalCheckReaderWorld
             PlannerClock, RenewalGuards.Switch(RenewalsAreOn), NullLogger<RenewalInputsReader>.Instance),
         new RunRecorder(Dataverse, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
         Attempts, Mistakes.Statements(), (id, _) => Task.FromResult(ReleaseRead(id)), Log.For<RenewalCheckReader>());
+
+    /// <summary>The reads for the decision what to start (task 405o).</summary>
+    internal RenewalStartActions StartActions() =>
+        new(Dataverse, new RunRecorder(Dataverse, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
+            new CorrectedCompletionActions(Mistakes.Reader().ReadAsync, (id, _) => Task.FromResult(ReleaseRead(id)), Mock.Of<IEngineEventCreator>(MockBehavior.Strict), NullLogger<CorrectedCompletionActions>.Instance),
+            Log.For<RenewalStartActions>());
 
     /// <summary>The slot of a right's fee; the release has others, whose rules answer that they do not match it.</summary>
     internal RenewalCheckSlot FeeOf(RenewalCheckRight right) => right.Slots.Single(s => s.Plan.Expected.Slot == Slot);
@@ -335,10 +343,12 @@ internal sealed class RenewalCheckReaderWorld
 
     /// <summary>The run of one Action over a right, with the plan of one period: the raise, and one Task for each member.</summary>
     /// <param name="renewals">False: the stored plan has no renewal in it.</param>
+    /// <param name="inputs">What the run was planned with; null: inputs that are not today's.</param>
     /// <param name="intents">What became of each part ("row", "due", ...): its state, code and event.</param>
     internal Guid AddRun(
         int period = 1, Guid? action = null, Guid? right = null, string pass = "evaluate", RulesRunStatus status = RulesRunStatus.Completed, string? error = null, bool planned = true,
         RunExecution? execution = null, string evaluatedAt = "2026-12-01T09:00:00Z", DateTime? modifiedOn = null, Guid? by = null, bool truncated = false, bool keepsPlan = true, bool renewals = true,
+        RenewalInputs? inputs = null,
         params (string Member, string State, string? Code, Guid? EventId)[] intents)
     {
         var source = action ?? Action;
@@ -363,7 +373,7 @@ internal sealed class RenewalCheckReaderWorld
             state.PlanHash = PlanJson.Hash(plan);
             state.PlanStored = keepsPlan;
             state.Plan = keepsPlan ? document.RootElement.Clone() : null;
-            state.RenewalInputs = !renewals ? null : new RenewalInputs(RenewalInputsFingerprint.TextFormat, RenewalInputsFingerprint.PlannerNumber, GrantCode, "2023-08-15", about, null,
+            state.RenewalInputs = !renewals ? null : inputs ?? new RenewalInputs(RenewalInputsFingerprint.TextFormat, RenewalInputsFingerprint.PlannerNumber, GrantCode, "2023-08-15", about, null,
                 [new RenewalPeriodInput(FeeRule, Slot, period, "sha256:" + new string('2', 64))]);
             state.Execution = execution ?? new RunExecution(nameof(PlanExecutionState.Executed), null, [.. intents.Select(i =>
             {
@@ -418,6 +428,17 @@ internal sealed class RenewalCheckReaderWorld
             ["sprk_payload"] = $"{{\"actionEventId\":\"{action:D}\"}}",
             ["modifiedon"] = new DateTime(2026, 12, 1, 9, 5, 0, DateTimeKind.Utc),
         });
+    }
+
+    /// <summary>The choice row of <paramref name="action"/> as the real writer stores it: the fee's due Task of one period is left out.</summary>
+    internal async Task<Entity> AddWrittenTaskChoiceAsync(Guid action, int period = 2)
+    {
+        var written = new RunRowsFake();
+        var writer = new RunRecorder(written.Service, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
+        var outcome = await writer.RecordTaskChoiceAsync(
+            action, RightA, PaidAction, Person, [TaskChoiceRowTests.Entry(action, RightA, CycleMemberKeys.Of(period) + "/due", ruleKey: FeeRule)],
+            RecordOwnerResolution.Owned(RecordOwnershipResolverDouble.DefaultTeamId), CancellationToken.None);
+        return outcome == TaskChoiceWriteOutcome.Stored ? Put(written.Runs.Single()) : throw new InvalidOperationException(outcome.ToString());
     }
 
     private static OutcomePlan PlanOf(Guid action, int period)

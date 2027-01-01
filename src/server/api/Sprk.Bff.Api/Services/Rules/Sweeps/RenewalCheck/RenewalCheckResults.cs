@@ -109,6 +109,9 @@ internal sealed record RenewalCheckTick(
     /// <summary>Keeps the Task that shows a right's findings; null: nothing is shown to anybody, and only <c>sprk_renewalcheck</c> is written.</summary>
     public RenewalFindingTasks? FindingTasks { get; init; }
 
+    /// <summary>Decides what each slot would start (task 405o); null: nothing is decided, and nothing is read for it.</summary>
+    public RenewalStartActions? StartActions { get; init; }
+
     /// <summary>The alert about missing seals is open and stands for those findings (<see cref="RenewalFindingRow.IsShownByItself"/>).</summary>
     public bool MissingSealAlertOpen { get; init; }
 }
@@ -170,7 +173,11 @@ internal sealed record RenewalRightResult(Guid RightId)
 /// <param name="Period">The period that is expected.</param>
 /// <param name="Inputs">Today's inputs against the ones stored by the last pass.</param>
 /// <param name="ToStart">The period would be started.</param>
-internal sealed record RenewalSlotResult(string? Slot, string State, string? Reason, int? Period, RenewalStoredInputs Inputs, bool ToStart);
+internal sealed record RenewalSlotResult(string? Slot, string State, string? Reason, int? Period, RenewalStoredInputs Inputs, bool ToStart)
+{
+    /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing. It is in this answer only: not stored, and nothing is started.</summary>
+    public RenewalStartDecision? Start { get; init; }
+}
 
 /// <summary>One finding as it is stored, with what the table does not hold.</summary>
 /// <param name="Row">The stored finding.</param>

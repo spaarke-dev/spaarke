@@ -36,6 +36,15 @@ internal sealed class MistakeRecords(Func<IEnumerable<Entity>> renewals)
 
     public RenewalMistakeStatements Statements(ILogger<RenewalMistakeStatements>? logger = null)
     {
+        var entities = Entities();
+        return new RenewalMistakeStatements(IpPeriodCloseSamples.MistakeReader(entities), entities, logger ?? NullLogger<RenewalMistakeStatements>.Instance);
+    }
+
+    /// <summary>IP's reader of the statements and settlements, over the same records.</summary>
+    public IpClosedByMistakeReader Reader() => IpPeriodCloseSamples.MistakeReader(Entities());
+
+    private IGenericEntityService Entities()
+    {
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).Returns((QueryExpression query, CancellationToken ct) =>
         {
@@ -56,7 +65,7 @@ internal sealed class MistakeRecords(Func<IEnumerable<Entity>> renewals)
             };
             return Task.FromResult(new EntityCollection(rows.Where(r => InMemoryEntityWorld.Matches(r, query.Criteria)).Select(r => Projected(r, query.ColumnSet)).ToList()));
         });
-        return new RenewalMistakeStatements(IpPeriodCloseSamples.MistakeReader(entities.Object), entities.Object, logger ?? NullLogger<RenewalMistakeStatements>.Instance);
+        return entities.Object;
     }
 
     /// <summary>
