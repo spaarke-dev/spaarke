@@ -2,6 +2,8 @@
 # ---------------------------------------------------------------------------
 # spaarke-data-onboarding-r1 task 012: scripts/dataverse/Setup-OnboardingLandingSchema.ps1 against a STATEFUL fake Dataverse
 # (tests/scripts/fixtures/Invoke-OnboardingLandingSchemaAgainstFake.ps1, a child process, no network). They prove:
+#   - a dry run unless -Apply: no mode switch and -DryRun write nothing and say so; -Apply writes; -Apply with -DryRun or -Verify is
+#     refused (exit 2) before any call;
 #   - -DryRun writes nothing and lists, per table, the columns, lookup and key plus the event option, label column and document flag;
 #   - sprk_invoice gets the sprk_importbatch lookup ONLY (owner decision E-4), and Verify reads that lookup back;
 #   - sprk_externalidentifier is never touched (owner decision Q-O5);
@@ -21,10 +23,12 @@
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
 $script:ScriptPath = Join-Path $repoRoot 'scripts/dataverse/Setup-OnboardingLandingSchema.ps1'
 
-function Invoke-AgainstFake([string]$Scenario, [int]$Runs = 1, [switch]$DryRun, [int]$KeyWaitMinutes = 180, [hashtable]$With, [string]$FlagWorld = 'Empty', [string]$FlagChange = '') {
+# Passes -Apply unless the run is a -DryRun, a -Verify, or -NoSwitch (no mode switch at all).
+function Invoke-AgainstFake([string]$Scenario, [int]$Runs = 1, [switch]$DryRun, [int]$KeyWaitMinutes = 180, [hashtable]$With, [string]$FlagWorld = 'Empty', [string]$FlagChange = '', [switch]$NoSwitch) {
     $fixture = Join-Path $PSScriptRoot 'fixtures/Invoke-OnboardingLandingSchemaAgainstFake.ps1'
     $a = @('-NoProfile', '-File', $fixture, '-ScriptPath', $script:ScriptPath, '-Scenario', $Scenario, '-Runs', $Runs, '-KeyWaitMinutes', $KeyWaitMinutes)
     if ($DryRun) { $a += '-DryRun' }
+    elseif (-not $NoSwitch -and -not ($With -and $With.Verify)) { $a += '-Apply' }
     if ($With) { $a += '-ScriptArgs', ($With | ConvertTo-Json -Compress) }
     $a += '-FlagWorld', $FlagWorld
     if ($FlagChange) { $a += '-FlagChange', $FlagChange }
@@ -54,12 +58,60 @@ Describe 'the script text' {
     }
 }
 
+$dryEnd = "DRY RUN: nothing was written\. -Apply writes, after the owner's OK\."
+
+Describe 'a dry run unless -Apply' {
+    foreach ($case in @(
+            @{ Name = 'the landing contract'; With = $null }
+            @{ Name = "the Don't Monitor section"; With = @{ IncludeDontMonitorFlag = $true; BffApplicationIds = @('bff00000-0000-4000-8000-000000000001'); OntologyWriterApplicationId = '00100000-0000-4000-8000-000000000002' } }
+        )) {
+        It "with no mode switch it writes nothing, plans with WOULD and says so first and last: $($case.Name)" {
+            $r = Invoke-AgainstFake 'Fresh' -NoSwitch -With $case.With
+            $r.Exits[0] | Should Be '0'
+            $r.Writes[0] | Should Be '0'
+            $own = @($r.Text -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(===|RUNNER-)' })
+            ($own[0..3] -join "`n") | Should Match 'Mode +: DRY-RUN \(the default'
+            $own[-1] | Should Match $dryEnd
+            $r.Text | Should Match 'Summary: WOULD CREATE \d+'
+            $r.Text | Should Not Match '(?m)^\s*(CREATED|INSERTED|GRANTED|published)\b|Summary: created'
+        }
+        It "-Apply writes and does not call itself a dry run: $($case.Name)" {
+            $r = Invoke-AgainstFake 'Fresh' -With $case.With
+            $r.Exits[0] | Should Be '0'
+            [int]$r.Writes[0] -gt 0 | Should Be $true
+            $r.Text | Should Match 'Mode +: APPLY \(writes\)'
+            $r.Text | Should Not Match 'DRY.RUN|WOULD'
+        }
+    }
+    It '-DryRun:$false without -Apply writes nothing' {
+        $r = Invoke-AgainstFake 'Fresh' -NoSwitch -With @{ DryRun = $false }
+        $r.Exits[0] | Should Be '0'
+        $r.Writes[0] | Should Be '0'
+        $r.Text | Should Match 'Summary: WOULD CREATE \d+'
+    }
+    It '-Apply with -DryRun is refused before any call (exit 2)' {
+        $r = Invoke-AgainstFake 'Fresh' -DryRun -With @{ Apply = $true }
+        $r.Exits[0] | Should Be '2'
+        $r.Writes[0] | Should Be '0'
+        $r.Text | Should Match 'REFUSED - nothing was read or written'
+        $r.Text | Should Match 'RUNNER-READS: 0'
+    }
+    It '-Apply with -Verify is refused before any call (exit 2)' {
+        $r = Invoke-AgainstFake 'Fresh' -With @{ Apply = $true; Verify = $true; IncludeDontMonitorFlag = $true }
+        $r.Exits[0] | Should Be '2'
+        $r.Writes[0] | Should Be '0'
+        $r.Text | Should Match 'REFUSED - nothing was read or written'
+        $r.Text | Should Match 'RUNNER-READS: 0'
+    }
+}
+
 Describe '-DryRun' {
     $r = Invoke-AgainstFake 'Fresh' -DryRun
     It 'exits 0 and writes nothing' {
         $r.Exits[0] | Should Be '0'
         $r.Writes[0] | Should Be '0'
         $r.Text | Should Match 'DRY-RUN'
+        $r.Text | Should Match $dryEnd
     }
     It 'lists, per source-key table, the four landing columns, the lookup and the key' {
         foreach ($t in $keyTargets) {
@@ -508,6 +560,7 @@ Describe "the Don't Monitor section: -Verify" {
         $r.Exits[0] | Should Be '0'
         $r.Writes[0] | Should Be '0'
         $r.Text | Should Match 'VERIFY OK'
+        $r.Text | Should Not Match 'DRY.RUN'
         Get-Lines $r 'EXCLUDEDREADS' | Should Be '0'
         Get-Lines $r 'SHAREREADS' | Should Be (($flagTables | Sort-Object) -join ',')
     }
