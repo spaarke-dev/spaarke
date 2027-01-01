@@ -83,6 +83,12 @@ Describe 'a dry run unless -Apply' {
             $r.Text | Should Not Match 'DRY.RUN|WOULD'
         }
     }
+    It '-DryRun:$false without -Apply writes nothing' {
+        $r = Invoke-AgainstFake 'Fresh' -NoSwitch -With @{ DryRun = $false }
+        $r.Exits[0] | Should Be '0'
+        $r.Writes[0] | Should Be '0'
+        $r.Text | Should Match 'Summary: WOULD CREATE \d+'
+    }
     It '-Apply with -DryRun is refused before any call (exit 2)' {
         $r = Invoke-AgainstFake 'Fresh' -DryRun -With @{ Apply = $true }
         $r.Exits[0] | Should Be '2'

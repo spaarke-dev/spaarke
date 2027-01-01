@@ -3,7 +3,7 @@
 # scripts/dataverse/Drop-Sprk-Analysisaction-Actiontypeid.ps1 and -Executoractiontype.ps1 against a fake Dataverse: az,
 # Invoke-WebRequest and Invoke-RestMethod are replaced in this session, no network. A call the fake does not know is recorded and
 # throws. They prove: a dry run unless -Apply (no switch and -DryRun write nothing and say so); -Apply deletes and publishes;
-# -Apply with -DryRun is refused (exit 2) before any call.
+# -Apply with -DryRun is refused (exit 2) and an unknown switch stops the script, both before any call.
 #
 # Pester 3.4 under pwsh 7:  Import-Module Pester -RequiredVersion 3.4.0 ; Invoke-Pester tests/scripts/Drop-Sprk-Analysisaction.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -66,7 +66,7 @@ function Invoke-DropAgainstFake([string]$Name, [hashtable]$With = @{}, [switch]$
 
 foreach ($name in 'Actiontypeid', 'Executoractiontype') {
     Describe "Drop-Sprk-Analysisaction-${name}: a dry run unless -Apply" {
-        foreach ($case in @(@{ Title = 'no mode switch'; With = @{} }, @{ Title = '-DryRun'; With = @{ DryRun = $true } })) {
+        foreach ($case in @(@{ Title = 'no mode switch'; With = @{} }, @{ Title = '-DryRun'; With = @{ DryRun = $true } }, @{ Title = '-DryRun:$false without -Apply'; With = @{ DryRun = $false } })) {
             It "$($case.Title) writes nothing, plans with WOULD and says so first and last" {
                 $r = Invoke-DropAgainstFake $name $case.With
                 $r.Exit | Should Be 0
@@ -98,6 +98,13 @@ foreach ($name in 'Actiontypeid', 'Executoractiontype') {
             $r.Exit | Should Be 2
             $r.Calls.Count | Should Be 0
             $r.Text | Should Match 'REFUSED - nothing was read or deleted'
+        }
+        foreach ($unknown in 'Verify', 'DryRnu') {
+            It "-Apply with the unknown switch -$unknown stops before any call" {
+                $r = Invoke-DropAgainstFake $name @{ Apply = $true; $unknown = $true }
+                $r.Exit | Should Be 'threw'
+                $r.Calls.Count | Should Be 0
+            }
         }
     }
 }

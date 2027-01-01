@@ -62,12 +62,12 @@ The seven landing tables that get source keys (`sprk_organization`, `contact`, `
 
 ## Pending owner OK: the live DEV apply
 
-Preconditions: the owner's OK in chat; **task 011 applied in DEV first** (`Setup-OnboardingBatchSchema.ps1`, notes/011-batch-schema.md); the main session has recorded ontology-r1's answer on the column names in `notes/decisions.md` (the answer exists: coordination-log.md, reply from ontology-r1, 2026-12-07, "All four pointer columns match") and told spaarke-ip-module-r1 when `sprk_importbatch` lands.
+Preconditions: the owner's OK in chat; **task 011 applied in DEV first** (`Setup-OnboardingBatchSchema.ps1 -Apply`, notes/011-batch-schema.md); the main session has recorded ontology-r1's answer on the column names in `notes/decisions.md` (the answer exists: coordination-log.md, reply from ontology-r1, 2026-12-07, "All four pointer columns match") and told spaarke-ip-module-r1 when `sprk_importbatch` lands.
 
 ```
 pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun    # once more, after 011 is applied: the batch note disappears
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1            # live; waits up to 180 min for every key to be Active
-pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1            # 2nd run: must print "Nothing to create or change", exit 0
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply     # live; waits up to 180 min for every key to be Active
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -Apply     # 2nd run: must print "Nothing to create or change", exit 0
 ```
 
 Then: copy the "Key build report" (per-table elapsed time and row count) and the empty-pair lines into this file (evidence for M-ON-5), read back one table with `describe`, update `docs/data-model/onboarding-landing-contract.md` status from Draft to Current, TASK-INDEX row 012 to `✅ [done]` and the POML status to `complete`.

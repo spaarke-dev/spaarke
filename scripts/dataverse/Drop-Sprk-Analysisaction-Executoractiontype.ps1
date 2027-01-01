@@ -46,6 +46,8 @@
       - Access to the target Dataverse environment as System Customizer / Administrator
 #>
 
+# An unknown or misspelled switch stops the script before it starts.
+[CmdletBinding()]
 param(
     [string]$DataverseUrl = $env:DATAVERSE_URL,
 
