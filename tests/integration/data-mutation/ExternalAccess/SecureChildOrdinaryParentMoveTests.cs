@@ -837,6 +837,59 @@ public class SecureChildOrdinaryParentMoveTests
         _shares.MaskOf("sprk_signal", signal, DataversePrincipalRef.User(Sharee)).Should().BeNull();
     }
 
+    /// <summary>A matter's budget and its revision, and one whole Decision Record about each of the three, all owned by
+    /// <paramref name="owner"/> (spaarke-data-onboarding-r1 task 046).</summary>
+    private Guid[] RecordsAboutAMatterItsBudgetAndItsRevision(Guid matter, Guid owner)
+    {
+        var (budget, revision) = (Guid.NewGuid(), Guid.NewGuid());
+        Row("sprk_budget", budget, TeamRef(owner), ("sprk_matter", Matter, matter));
+        Row("sprk_budgetrevision", revision, TeamRef(owner), ("sprk_budget", "sprk_budget", budget));
+        return [.. new[] { ("sprk_regardingmatter", Matter, matter), ("sprk_regardingbudget", "sprk_budget", budget), ("sprk_regardingbudgetrevision", "sprk_budgetrevision", revision) }
+            .Select(subject =>
+            {
+                var record = Guid.NewGuid();
+                (string, string, Guid)[] stamps = [("sprk_matter", Matter, matter), ("sprk_regardingmatter", Matter, matter)];
+                OntologyRow("sprk_decisionrecord", record, TeamRef(owner), core: matter, subject: subject.Item3, [.. stamps.Union([subject])]);
+                _world.Set("sprk_decisionrecord", record, "sprk_steps", StepsListing());
+                return record;
+            })];
+    }
+
+    [Fact(DisplayName = "046 must fire: the records about a matter, its budget and its budget revision follow the matter to B alike")]
+    public async Task RecordsAboutABudgetAndItsRevision_FollowTheirMatter()
+    {
+        MatterMovedToB();
+        var records = RecordsAboutAMatterItsBudgetAndItsRevision(MatterId, GeneralTeam);
+
+        var report = await Reconciler().ReconcileOrdinaryParentMoveAsync(
+            Matter, MatterId, SecureChildReconcileMode.Apply, maxWrites: 200, CancellationToken.None);
+
+        foreach (var record in records)
+        {
+            _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(TeamB));
+            report.Changes.Should().ContainSingle(c => c.Id == record).Which.Outcome.Should().Be(SecureChildRowOutcome.Changed);
+        }
+    }
+
+    [Fact(DisplayName = "046 must fire: an Unsecure releases the records about a matter, its budget and its budget revision alike")]
+    public async Task AnUnsecure_ReleasesTheRecordsAboutABudgetAndItsRevision()
+    {
+        var unsecured = Guid.NewGuid();
+        _world.FlaggedNotIsolatedRoot(Matter, unsecured);
+        var records = RecordsAboutAMatterItsBudgetAndItsRevision(unsecured, SecureChildShareWorld.SecureTeam);
+
+        var report = await Reconciler().ReconcileAsync(
+            Matter, unsecured, SecureChildReconcileMode.Apply, SecureChildPassTrigger.Unsecure, CancellationToken.None);
+
+        foreach (var record in records)
+        {
+            _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(GeneralTeam));
+            report.Changes.Should().ContainSingle(c => c.Id == record).Which.Outcome.Should().Be(SecureChildRowOutcome.Changed);
+        }
+
+        report.HeldInIsolation.Should().BeEmpty();
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // R4b-2b (F1): a Decision Record outside the root's lineage, reached through a Signal it resolved
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

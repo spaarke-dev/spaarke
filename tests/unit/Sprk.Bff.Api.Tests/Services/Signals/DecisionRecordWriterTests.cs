@@ -187,6 +187,7 @@ public sealed partial class DecisionRecordWriterTests
             IReadOnlySet<DecisionRecordWriter.KeyedEntry>? derivedRecordIds = null,
             CoreAncestorAfterWriteRestamp? restamp = null)
         {
+            var ordinaryTeam = Guid.NewGuid();
             // Task 084h-5: as Dataverse creates. A create naming a primary id that is already stored is refused with the typed DuplicateRecord
             // fault and stores nothing; a create naming a free id stores the row under it and answers that id; a create naming none answers NewId.
             Org.Setup(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -223,7 +224,8 @@ public sealed partial class DecisionRecordWriterTests
                 });
             Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
                 .Callback<RecordOwnershipContext, CancellationToken>((c, _) => OwnerAsks.Add(c))
-                .ReturnsAsync(ownership ?? RecordOwnerResolution.Owned(Guid.NewGuid()));
+                .ReturnsAsync((RecordOwnershipContext context, CancellationToken _) =>
+                    ownership ?? RecordOwnerResolution.Owned(ordinaryTeam) with { OrdinaryParent = context.Parents.FirstOrDefault() });
             Entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .Returns((string table, Guid id, string[] _, CancellationToken _) => RowReadFault is { } fault
                     ? Task.FromException<Entity>(fault)

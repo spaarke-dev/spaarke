@@ -868,6 +868,37 @@ public sealed class DecisionRecordOwner
 public sealed record DontMonitorFiling(DecisionRecordCore? Core, DecisionRecordOwner Owner);
 
 /// <summary>
+/// What a budget revision is filed under. <c>CoreAncestorTaxonomy.IntermediateRootColumns</c> has no core for a revision: it has its budget's.
+/// </summary>
+/// <param name="BudgetId">The budget that the revision names.</param>
+/// <param name="OwnMatterId">The matter that the revision names itself.</param>
+/// <param name="Derived">The derivation of the budget; null without a budget.</param>
+internal sealed record BudgetRevisionFiling(Guid? BudgetId, Guid? OwnMatterId, CoreAncestorResult? Derived)
+{
+    internal const string RevisionTable = "sprk_budgetrevision";
+    internal const string BudgetTable = "sprk_budget";
+
+    /// <summary>Reads the revision as the application and derives the stamps of its budget; null when the revision does not exist. A read that
+    /// faults is thrown; a derivation that failed is in <see cref="Derived"/>.</summary>
+    internal static async Task<BudgetRevisionFiling?> ReadAsync(
+        Func<QueryExpression, CancellationToken, Task<EntityCollection>> read, CoreAncestorResolver coreAncestors, Guid revisionId,
+        CoreAncestorIntent intent, CancellationToken ct)
+    {
+        var query = new QueryExpression(RevisionTable) { ColumnSet = new ColumnSet(BudgetTable, "sprk_matter"), TopCount = 1, NoLock = true };
+        query.Criteria.AddCondition($"{RevisionTable}id", ConditionOperator.Equal, revisionId);
+        if ((await read(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault() is not { } revision)
+        {
+            return null;
+        }
+
+        var budget = revision.GetAttributeValue<EntityReference>(BudgetTable)?.Id;
+        return new BudgetRevisionFiling(
+            budget, revision.GetAttributeValue<EntityReference>("sprk_matter")?.Id,
+            budget is { } id ? await coreAncestors.ResolveStampsAsync(BudgetTable, id, ct, intent).ConfigureAwait(false) : null);
+    }
+}
+
+/// <summary>
 /// Task 142: a Decision Record's filing under <paramref name="Subject"/> as computed once: the columns the shared regarding builder and
 /// the core-ancestor stamp wrote (subject lookup, ADR-024 pair, <c>sprk_regarding{core}</c> stamps, inherited Access Permission), and
 /// the cores the stamp derived (owner parents).
@@ -3194,9 +3225,6 @@ public sealed class DecisionRecordWriter
 
     // ── spaarke-data-onboarding-r1 task 046: a person sets or clears Don't Monitor ───────────────────────────────────────────────────
 
-    private const string BudgetTable = "sprk_budget";
-    private const string BudgetRevisionTable = "sprk_budgetrevision";
-
     /// <summary>The decider role recorded in the fact snapshot of a Don't Monitor decision.</summary>
     internal const string DontMonitorDeciderRole = "monitoring-administrator";
 
@@ -3242,7 +3270,7 @@ public sealed class DecisionRecordWriter
 
     /// <summary>
     /// Everything that can refuse the Decision Record of this request for good, asked before the flag is written: the request, the column sizes, the
-    /// subject, the core and the owner. <see cref="WriteDontMonitorDecisionAsync"/> takes the answer and files and owns the record by it without a
+    /// subject, the core, the owner and what the record is filed under. <see cref="WriteDontMonitorDecisionAsync"/> takes the answer and files and owns the record by it without a
     /// read of its own. Writes nothing.
     /// </summary>
     /// <exception cref="DecisionRecordRefusedException">The record would be refused, or a read faulted.</exception>
@@ -3253,17 +3281,16 @@ public sealed class DecisionRecordWriter
         {
             var plan = ValidateDontMonitor(request);
             _ = Content(DontMonitorReview(request, plan, core: null), plan);
-            try
-            {
-                await RequireFiledAsync(request.Subject, ct).ConfigureAwait(false);
-            }
-            catch (DecisionRecordRefusedException ex) when (ex.Reason == DecisionRecordRefusalReason.SubjectUnfileable)
-            {
-                throw new DecisionRecordRefusedException(ex.Reason, ex.Message, innerException: ex) { IsFiledUnderNothing = true };
-            }
-
+            await RequireFiledAsync(request.Subject, ct).ConfigureAwait(false);
             var (core, derived) = await DontMonitorCoreAsync(request.Subject, ct).ConfigureAwait(false);
             var (_, owner) = await FiledAndOwnedAsync(DontMonitorReview(request, plan, core), handed: null, ct, derived).ConfigureAwait(false);
+            if (!owner.Resolution.IsSecureOwner)
+            {
+                var gaveTheOwner = owner.Resolution.OrdinaryParent;
+                await RequireFiledAsync(gaveTheOwner is null ? null : new DecisionRecordRef(gaveTheOwner.EntityLogicalName, gaveTheOwner.RecordId), ct)
+                    .ConfigureAwait(false);
+            }
+
             return new DontMonitorFiling(core, owner);
         }
         catch (DecisionRecordRefusedException ex)
@@ -3314,22 +3341,34 @@ public sealed class DecisionRecordWriter
         }
     }
 
+    /// <summary>The tables whose rows need no filing to be the subject of a Don't Monitor decision or to give its record the owner. A budget and a
+    /// budget revision need a core (<see cref="DontMonitorCoreAsync"/>).</summary>
+    private static readonly string[] TakenWithoutFiling =
+        ["sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice", BudgetRevisionFiling.BudgetTable, BudgetRevisionFiling.RevisionTable];
+
     /// <summary>
-    /// A communication that is filed under nothing is refused; so is a To Do, an event or a service request that is filed under nothing and owned by
-    /// no team. What a record is filed under is the ownership resolver's answer for its row (<see cref="RecordOwnershipContext.OrderedParentsOf"/>).
+    /// The one judgement of a record that is filed under nothing, for the record the decision is about and for the record whose business unit gave
+    /// the ordinary owner. A communication is refused, whoever owns it; a service request or another child row is refused unless a team owns it. What
+    /// files a record is the ownership resolver's answer for its row (<see cref="RecordOwnershipContext.OrderedParentsOf"/>); a communication, a To
+    /// Do, an event and another service request do not file a service request. No record, and a table on neither side, are refused.
     /// </summary>
-    private async Task RequireFiledAsync(DecisionRecordRef subject, CancellationToken ct)
+    private async Task RequireFiledAsync(DecisionRecordRef? record, CancellationToken ct)
     {
-        if (subject.Entity is not (GateSubjectEntity or "sprk_todo" or "sprk_event" or "sprk_servicerequest"))
+        if (record is not null && TakenWithoutFiling.Contains(record.Entity))
         {
             return;
+        }
+
+        if (record is null || !(record.Entity == "sprk_servicerequest" || RecordOwnershipResolver.IsReparentableChild(record.Entity)))
+        {
+            throw Unfiled();
         }
 
         Entity? row;
         try
         {
-            var query = new QueryExpression(subject.Entity) { ColumnSet = new ColumnSet(true), TopCount = 1, NoLock = true };
-            query.Criteria.AddCondition($"{subject.Entity}id", ConditionOperator.Equal, subject.Id);
+            var query = new QueryExpression(record.Entity) { ColumnSet = new ColumnSet(true), TopCount = 1, NoLock = true };
+            query.Criteria.AddCondition($"{record.Entity}id", ConditionOperator.Equal, record.Id);
             row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -3340,24 +3379,32 @@ public sealed class DecisionRecordWriter
                 innerException: ex);
         }
 
-        var isFiled = row is not null
-            && RecordOwnershipContext.OrderedParentsOf(row).Any(parent => parent != new RecordOwnershipParent(subject.Entity, subject.Id));
-        var mayBeUnfiled = subject.Entity != GateSubjectEntity && row?.GetAttributeValue<EntityReference>("owningteam") is { Id: var team } && team != Guid.Empty;
+        bool Files(RecordOwnershipParent parent) =>
+            parent != new RecordOwnershipParent(record.Entity, record.Id)
+            && !(record.Entity == "sprk_servicerequest"
+                && parent.EntityLogicalName is GateSubjectEntity or "sprk_todo" or "sprk_event" or "sprk_servicerequest");
+
+        var isFiled = row is not null && RecordOwnershipContext.OrderedParentsOf(row).Any(Files);
+        var mayBeUnfiled = record.Entity != GateSubjectEntity && row?.GetAttributeValue<EntityReference>("owningteam") is { Id: var team } && team != Guid.Empty;
         if (!isFiled && !mayBeUnfiled)
         {
-            throw new DecisionRecordRefusedException(
-                DecisionRecordRefusalReason.SubjectUnfileable,
-                "The record the decision is about is filed under nothing; nothing was written.");
+            throw Unfiled();
         }
+
+        static DecisionRecordRefusedException Unfiled() =>
+            new(DecisionRecordRefusalReason.SubjectUnfileable, "The record the decision is about is filed under nothing; nothing was written.")
+            {
+                IsFiledUnderNothing = true,
+            };
     }
 
     /// <summary>
-    /// The core of the record and the derivation its filing uses. A budget or a budget revision needs at least one core. A revision has none of its
-    /// own in <see cref="CoreAncestorTaxonomy.IntermediateRootColumns"/>: its budget's is derived and handed to the filing step as the revision's.
+    /// The core of the record and the derivation its filing uses. A budget or a budget revision needs at least one core; a revision's filing uses
+    /// the derivation of its budget (<see cref="BudgetRevisionFiling"/>).
     /// </summary>
     private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> DontMonitorCoreAsync(DecisionRecordRef subject, CancellationToken ct)
     {
-        if (subject.Entity is not (BudgetTable or BudgetRevisionTable))
+        if (subject.Entity is not (BudgetRevisionFiling.BudgetTable or BudgetRevisionFiling.RevisionTable))
         {
             return await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
         }
@@ -3368,13 +3415,13 @@ public sealed class DecisionRecordWriter
                 IsFiledUnderNothing = underNothing,
             };
 
-        var (budget, ownMatter) = subject.Entity == BudgetTable
-            ? (subject, null)
-            : await BudgetAndMatterOfRevisionAsync(subject.Id, ct).ConfigureAwait(false) is not ({ } budgetId, var matter)
-                ? throw Unfileable("it is a budget revision that does not exist or names no budget")
-                : (new DecisionRecordRef(BudgetTable, budgetId), matter);
+        var (budget, ownMatter, ofBudget) = subject.Entity == BudgetRevisionFiling.BudgetTable
+            ? (subject, null, null)
+            : await ReadRevisionAsync(subject.Id, ct).ConfigureAwait(false) is { BudgetId: { } budgetId } revision
+                ? (new DecisionRecordRef(BudgetRevisionFiling.BudgetTable, budgetId), revision.OwnMatterId, revision.Derived)
+                : throw Unfileable("it is a budget revision that does not exist or names no budget");
 
-        var (core, derived) = await ResolveBillingCoreAsync(budget, ct).ConfigureAwait(false);
+        var (core, derived) = await ResolveBillingCoreAsync(budget, ct, ofBudget).ConfigureAwait(false);
         if (derived is not { Stamps.Count: > 0 })
         {
             throw Unfileable("the budget names no matter and no project", underNothing: ownMatter is null);
@@ -3388,15 +3435,12 @@ public sealed class DecisionRecordWriter
         return (core, derived with { For = (subject.Entity, subject.Id) });
     }
 
-    /// <summary>The budget and the matter that a budget revision names; no budget when it names none or does not exist.</summary>
-    private async Task<(Guid? Budget, Guid? Matter)> BudgetAndMatterOfRevisionAsync(Guid revisionId, CancellationToken ct)
+    private async Task<BudgetRevisionFiling?> ReadRevisionAsync(Guid revisionId, CancellationToken ct)
     {
         try
         {
-            var query = new QueryExpression(BudgetRevisionTable) { ColumnSet = new ColumnSet(BudgetTable, "sprk_matter"), TopCount = 1, NoLock = true };
-            query.Criteria.AddCondition($"{BudgetRevisionTable}id", ConditionOperator.Equal, revisionId);
-            var revision = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-            return (revision?.GetAttributeValue<EntityReference>(BudgetTable)?.Id, revision?.GetAttributeValue<EntityReference>("sprk_matter")?.Id);
+            return await BudgetRevisionFiling.ReadAsync(
+                (query, token) => _entities.RetrieveMultipleAsync(query, token), _coreAncestors, revisionId, CoreAncestorIntent.Write, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -5369,9 +5413,11 @@ public sealed class DecisionRecordWriter
     /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.FilingFailed"/>: the record-type catalog read
     /// faulted, or it has no row for the core (the record could not carry its core pair, which an invoice-family subject requires), or the
     /// derivation faulted. <see cref="DecisionRecordRefusalReason.SubjectUnfileable"/>: the derivation failed on a data condition.</exception>
-    private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> ResolveBillingCoreAsync(DecisionRecordRef subject, CancellationToken ct)
+    /// <param name="alreadyDerived">The derivation of <paramref name="subject"/>, when the caller has it.</param>
+    private async Task<(DecisionRecordCore? Core, CoreAncestorResult? Derived)> ResolveBillingCoreAsync(
+        DecisionRecordRef subject, CancellationToken ct, CoreAncestorResult? alreadyDerived = null)
     {
-        var derived = await _coreAncestors.ResolveStampsAsync(subject.Entity, subject.Id, ct).ConfigureAwait(false);
+        var derived = alreadyDerived ?? await _coreAncestors.ResolveStampsAsync(subject.Entity, subject.Id, ct).ConfigureAwait(false);
         if (!derived.Succeeded)
         {
             // Classified HERE, as the filing step classifies its own (FileUnderSubjectAsync): handing no core on would let a second

@@ -109,8 +109,12 @@ The last five are not in the task file. They keep ends apart that need different
 
 The reason is in `sprk_reason` of the Decision Record and nowhere else: not in the facts, not in a log.
 
-- **Budget and budget revision:** the same people as for a Decision Record about its matter or project. Tests:
-  `DontMonitor_TheOwnerOfABudgetOrRevisionsRecord_IsThatOfItsMatter`, `DontMonitor_AMatterAndAProjectOfWhichOneIsSecure_AreOwnedAsSecure`.
+- **Budget and budget revision:** the same people as for a Decision Record about its matter or project, because the same team owns it. Tests:
+  - when it is written: `DontMonitor_TheOwnerOfABudgetOrRevisionsRecord_IsThatOfItsMatter`, `DontMonitor_AMatterAndAProjectOfWhichOneIsSecure_AreOwnedAsSecure`;
+  - when its owner is asked again: `ARecordAboutABudgetRevision_IsAskedAsItsWriterAsked`;
+  - after the matter moves to another business unit: `RecordsAboutABudgetAndItsRevision_FollowTheirMatter`;
+  - after an un-secure: `AnUnsecure_ReleasesTheRecordsAboutABudgetAndItsRevision`;
+  - when an external person owned it: `Reown_ARecordAboutABudgetRevision_IsAnsweredLikeOneAboutItsMatter`.
 - **Invoice:** also everyone who may open its review. The external outcome of the invoice does not change:
   `AMonitoringDecisionAboutTheInvoice_ChangesNothingInTheAnswer`.
 
@@ -153,6 +157,33 @@ What a record is filed under is the ownership resolver's answer for its row (`Re
 application. Refused is `MONITORING_DECISION_REFUSED`, a fault `MONITORING_UNAVAILABLE`; both before the pass and the flag, for set and clear. A
 flagged record that has lost its filing can be cleared after it is filed again.
 
+A service request that a person owns is filed when at least one of its own links names a record that is no communication, To Do, event or other
+service request.
+
+**The record that gave the owner.** An ordinary owner comes from the business unit of one record (`RecordOwnerResolution.OrdinaryParent`). That
+record is judged by the same function, `DecisionRecordWriter.RequireFiledAsync`, after the owner question:
+
+| The record that gave the owner | Answer |
+|---|---|
+| Matter, project, work assignment, invoice, budget, budget revision | Taken |
+| Communication filed under nothing | Refused, whoever owns it |
+| Any other child row, or a service request, filed under nothing | Refused when a person owns it |
+| None, or another table | Refused |
+
+A Secure owner is taken after the check of the subject. A subject that a team owns gives the owner itself, so what it is filed under is not
+asked.
+
+### The owner of an existing record about a budget revision
+
+`ExistingRowReads.StampsOfAsync` takes the stamps of the revision's budget and then the matter that the revision names itself. It reads them
+with the writer's helper, `BudgetRevisionFiling.ReadAsync`; the refusals stay in the writer.
+
+| The revision | The question |
+|---|---|
+| Its own matter differs from its budget's | The own matter is one more parent; one that is secure decides |
+| Names no budget, or its budget has no matter and no project | Decided over the stored core, the revision, its own matter and the other links of the record |
+| Cannot be read, does not exist, or the derivation of its budget failed | Undetermined: the owner stays, and the pass reports it |
+
 ### Criterion 5 of the task
 
 `MonitoringFlagWriteRefusalTests` proves that the generic writers refuse the flag; the tests of this route do not repeat it.
@@ -167,11 +198,15 @@ flagged record that has lost its filing can be cleared after it is filed again.
 
 ### Limits
 
-- The stamps of a record about a budget revision do not follow a later move of the budget. A record about a budget is repaired by the stamp job, when its writes to Decision Records are released.
+- The stamps of a record about a budget revision do not follow a later move of the budget. The record is secure while the old or the new matter is;
+  otherwise it stays with the old matter's unit (`ABudgetThatMoved_LeavesItsRevisionsRecordSecure_WhenEitherMatterIs`). A record with a matter
+  and a project has no core pair; its owner is asked over its stored links and the revision itself, so another matter of the budget counts once the
+  revision is secure (`ARecordUnderAMatterAndAProject_IsAskedOverItsLinksAndTheRevision`). A record about a budget is repaired by the stamp job, when its writes to Decision Records are released.
 - `monitoring.flag.*` is not shown in the Decided tab.
 - A record whose pass needs more than 90 seconds in one go does not complete by itself: the pass has no cursor, and a repeat starts at the first policy and skips only what is written. Measure one record on DEV before the live step.
 - A record that gets no owner for a Decision Record is refused before the flag.
 - **The repeat records the value, not the change.** After `MONITORING_DECISION_NOT_RECORDED`, and after a flag write that landed without an answer (`MONITORING_UNAVAILABLE`), the same request finds the flag with the value and writes a Decision Record that the flag had it already. The change itself has no Decision Record; the error event 50389 or 50388 has its request id.
+- What a record is filed under is asked for the record itself and for the one that gave the owner, and not further up.
 - A communication that is connected to a record only through its thread counts as filed under nothing here.
 - No build with these lines runs in an environment before the two columns exist there; the way back takes the build first. Deleting a budget or a revision removes the link of its records only.
 - The two lookups and the `BDRV` row are on DEV since 2027-01-01. The owner decides whether they stay; nothing here relies on them.
@@ -203,6 +238,12 @@ Each rule was broken once, the named test failed, and the file was restored.
 | The answer, or the record, holds what this call wrote | `WhatThePassCouldNotTake_Is409_AndExactlyItsConfirmClears` |
 | An unfiled To Do, event or service request of a person is taken; an unfiled communication of a team is taken | `ARecordFiledUnderNothing_Is409_BeforeTheFlagAndThePass` |
 | An unfiled record of a team is refused | `ARecordThatIsFiled_OrIsATeamsAndNoCommunication_IsTaken` |
+| The record that gave the owner is not judged | `ARecordWhoseChainEndsUnderNothing_Is409_BeforeTheFlagAndThePass_AndUnderAMatterItIsTaken`, `AToDoWhoseFirstLinkIsAnUnfiledEvent_IsRefused_AlsoWhenItNamesABudget` |
+| An ordinary owner that names no record is taken; a table on neither side is taken | `DontMonitor_AnOrdinaryOwnerFromNoKnownRecord_IsRefused` |
+| The resolver does not report the record | `ARecordThatIsFiled_OrIsATeamsAndNoCommunication_IsTaken`, `ARecordThatATeamOwns_OrThatGetsItsOwnerFromOne_IsTaken` |
+| The last parent of the question is reported instead of the one that gave the owner | `AToDoWhoseFirstLinkIsAnUnfiledEvent_IsRefused_AlsoWhenItNamesABudget` |
+| A Secure owner is judged too | `DontMonitor_ASecureOwner_IsTaken_AndNamesNoRecord` |
+| A communication files a service request | `ARecordWhoseChainEndsUnderNothing_Is409_BeforeTheFlagAndThePass_AndUnderAMatterItIsTaken` |
 | A filing that cannot be read is no filing | `AFilingThatCannotBeRead_Is503_AndNothingIsWritten` |
 | The firm's outcome takes the reason of any record with the line's link | `AMonitoringDecisionAboutTheInvoice_ChangesNothingInTheAnswer` (the two with a line link) |
 | The review page has no words for the two codes, and counts them as decisions | `decisionModel.test.ts`, the three tests of Don't Monitor |
@@ -228,6 +269,11 @@ Each rule was broken once, the named test failed, and the file was restored.
 | A record filed under nothing gets the neutral text | `ARecordFiledUnderNothing_Is409_BeforeTheFlagAndThePass` |
 | Every refusal says to file the record first | `ARecordWithoutAnOwnerForItsDecision_Is409_BeforeTheFlagAndThePass` |
 | A budget that names nothing does not count as filed under nothing; a revision with a matter of its own does | `DontMonitor_ABudgetOrRevisionWithoutACoreOfItsOwn_IsRefused` |
+| No stamps of a revision's budget in the resolver | `ARecordAboutABudgetRevision_IsAskedAsItsWriterAsked`, `RecordsAboutABudgetAndItsRevision_FollowTheirMatter`, `AnUnsecure_ReleasesTheRecordsAboutABudgetAndItsRevision`, `Reown_ARecordAboutABudgetRevision_IsAnsweredLikeOneAboutItsMatter` |
+| A revision's own matter is left out | `ARevisionsOwnMatter_IsOneMoreParent`, `ARevisionWithoutACoreNow_IsDecidedOverWhatIsKnown` |
+| A revision without a budget is undetermined | `ARevisionWithoutACoreNow_IsDecidedOverWhatIsKnown` |
+| A fault, a revision not found, or a failed derivation of its budget is no budget | `ARevisionThatCannotBeJudged_IsUndetermined` |
+| `MONITORING_RECORD_CHANGED` says that nothing was changed | `ARecordWrittenMeanwhile_IsDecidedAgainOnce_AndThenIs409` |
 | No lineage row for the two lookups | `TheDecisionRecordRow_HoldsTheSubjectLookups_AndTheTypedCores_ButNoServiceRequest` |
 
 ### Guard lists
@@ -241,6 +287,7 @@ Entries for the new surface, each with its reason; no rule was widened and no ba
 | `DecisionRecordContextImmutabilityTests` | `WriteDontMonitorDecisionAsync`, with two must-fire controls |
 | `DecisionRecordUpdateGuardTests` | The flag write: its table comes from `FlagTables`, which has no Decision Record (pinned) |
 | `ExternalDocumentNarrowingGuardTests` | The flag write: one constant column. It cannot ask `RefuseAppOnlyWrite`, which refuses the flag (043) |
+| `EventReaderInventoryGuardTests` | `DecisionRecordWriter.cs`, one line: the table of one record, read by its id |
 | `RecordFamilyEdgesGuardTests` | The two edges, in the content pin and not in the baseline. The pin asks for a "UAC-r2 review:" line in the pull request |
 
 ### Test runs (2027-01-01)
@@ -253,6 +300,9 @@ Entries for the new surface, each with its reason; no rule was widened and no ba
   The client of the invoice review: 788 passed. ArchTests, 31 affected classes: 629 passed, 1 failed (the number of the new error event was
   taken); with another number, that class and four others: 83 passed.
 - After the second review: `DontMonitor` and `DecisionRecordWriter`: 945 passed, 0 failed. No ArchTests were run.
+- With the record that gave the owner and the stamps of a revision: Ownership, SecureChild, ExternalTeamShare, DecisionRecord, DontMonitor,
+  Signals and CoreAncestor: 13271 passed, 6 skipped, 0 failed. ArchTests, the classes that read the two files and
+  `EventReaderInventoryGuardTests`: 1331 passed, 0 failed.
 
 ### Open
 

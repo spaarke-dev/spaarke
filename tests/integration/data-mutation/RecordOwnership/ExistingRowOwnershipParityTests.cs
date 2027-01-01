@@ -499,6 +499,186 @@ public class ExistingRowOwnershipParityTests
         answer.OwningTeamId.Should().Be(writerOwner.Resolution.OwningTeamId);
     }
 
+    // ── A Decision Record about a budget revision (spaarke-data-onboarding-r1 task 046) ─────────────────────────────
+
+    private static readonly Guid RevisionId = Guid.Parse("1b000000-0000-4000-8000-000000460001");
+    private static readonly Guid BudgetId = Guid.Parse("1b000000-0000-4000-8000-000000460002");
+
+    /// <summary>A budget under <paramref name="cores"/> and its revision, both in the general unit.</summary>
+    private void BudgetAndRevision(Guid? ownMatter = null, params (string Table, Guid Id)[] cores)
+    {
+        _world.OrdinaryChild("sprk_budget", BudgetId, [.. cores.Select(c => (c.Table, c.Table, c.Id))]);
+        (string, string, Guid)[] links = [("sprk_budget", "sprk_budget", BudgetId)];
+        _world.OrdinaryChild("sprk_budgetrevision", RevisionId, ownMatter is { } own ? [.. links, ("sprk_matter", "sprk_matter", own)] : links);
+    }
+
+    /// <summary>The row that the writer files for a Don't Monitor decision about a record, and the answer it was filed with.</summary>
+    private async Task<(Entity Row, DecisionRecordOwner Written)> DontMonitorRecordAsync(string table, Guid id)
+    {
+        var filing = await DecisionRecordWriter().PreflightDontMonitorDecisionAsync(
+            new DontMonitorDecisionRecordRequest(new DecisionRecordRef(table, id), Guid.NewGuid(), true, "Agreed with the client", SecureChildShareWorld.SomeUser),
+            CancellationToken.None);
+        var row = new Entity("sprk_decisionrecord", Guid.NewGuid()) { ["sprk_steps"] = Steps() };
+        foreach (var (column, value) in filing.Owner.Filing!.Columns)
+            row[column] = value;
+        if (filing.Core is { } core)
+        {
+            _world.Add("sprk_recordtype_ref", core.RecordTypeRefId, ("sprk_recordlogicalname", core.EntityLogicalName));
+            row["sprk_corerecordtype"] = Ref("sprk_recordtype_ref", core.RecordTypeRefId);
+            row["sprk_corerecordid"] = core.RecordId.ToString("D");
+        }
+
+        return (row, filing.Owner);
+    }
+
+    private async Task<RecordOwnerResolution> ExistingOwnerAsync(Entity row)
+    {
+        var question = await QuestionAsync(row);
+        question.Undetermined.Should().BeNull();
+        question.Incomplete.Should().BeNull();
+        return await Resolver.ResolveOwnerAsync(question.Context, CancellationToken.None);
+    }
+
+    [Theory(DisplayName = "046 parity: a record about a budget revision is asked as its writer asked, and owned like one about its matter or project")]
+    [InlineData("sprk_matter", false)]
+    [InlineData("sprk_matter", true)]
+    [InlineData("sprk_project", false)]
+    [InlineData("sprk_project", true)]
+    public async Task ARecordAboutABudgetRevision_IsAskedAsItsWriterAsked(string coreTable, bool secure)
+    {
+        var core = Guid.NewGuid();
+        _ = secure ? _world.SecureRoot(coreTable, core) : _world.Add(coreTable, core, ("owningteam", Ref("team", TeamB)), ("sprk_issecure", false));
+        BudgetAndRevision(cores: (coreTable, core));
+
+        var (row, written) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+
+        written.Resolution.OwningTeamId.Should().Be(secure ? SecureTeam : TeamB);
+        (await ExistingParentsAsync(row)).Should().Equal(written.Parents);
+        (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(written.Resolution.OwningTeamId);
+        var (aboutTheCore, _) = await DontMonitorRecordAsync(coreTable, core);
+        (await ExistingOwnerAsync(aboutTheCore)).OwningTeamId.Should().Be(written.Resolution.OwningTeamId);
+    }
+
+    [Theory(DisplayName = "046: a budget that moved to another matter: the record is secure while the old or the new matter is; else it stays with the stored core")]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ABudgetThatMoved_LeavesItsRevisionsRecordSecure_WhenEitherMatterIs(bool oldSecure, bool newSecure)
+    {
+        var (before, after) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.Add("sprk_matter", before, ("owningteam", Ref("team", TeamB)), ("sprk_issecure", false));
+        BudgetAndRevision(cores: ("sprk_matter", before));
+        var (row, _) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        if (oldSecure) _world.SecureRoot("sprk_matter", before);
+        _ = newSecure ? _world.SecureRoot("sprk_matter", after) : _world.OrdinaryRoot("sprk_matter", after);
+        _world.Set("sprk_budget", BudgetId, "sprk_matter", Ref("sprk_matter", after));
+
+        (await ExistingParentsAsync(row)).Should().Contain(
+            [new RecordOwnershipParent("sprk_matter", before), new RecordOwnershipParent("sprk_matter", after)]);
+        (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(oldSecure || newSecure ? SecureTeam : TeamB);
+    }
+
+    [Theory(DisplayName = "046 parity: a record about a revision whose budget has a matter AND a project has no core pair: asked over its stored links and the revision itself")]
+    [InlineData("none")]
+    [InlineData("stored project")]
+    [InlineData("revision")]
+    public async Task ARecordUnderAMatterAndAProject_IsAskedOverItsLinksAndTheRevision(string secure)
+    {
+        var (matter, project) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.OrdinaryRoot("sprk_matter", matter).OrdinaryRoot("sprk_project", project);
+        BudgetAndRevision(cores: [("sprk_matter", matter), ("sprk_project", project)]);
+        var (row, written) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        row.Contains("sprk_corerecordid").Should().BeFalse();
+        (await ExistingParentsAsync(row)).Should().Equal(written.Parents);
+
+        if (secure == "stored project") _world.SecureRoot("sprk_project", project);
+        if (secure == "revision") _world.SecureChild("sprk_budgetrevision", RevisionId, ("sprk_budget", "sprk_budget", BudgetId));
+
+        (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(secure == "none" ? GeneralTeam : SecureTeam);
+    }
+
+    [Theory(DisplayName = "046: a revision whose own matter differs from its budget's: one more parent after the budget's, secure-if-any decides")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARevisionsOwnMatter_IsOneMoreParent(bool ownSecure)
+    {
+        var (matter, project, own) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _world.Add("sprk_matter", matter, ("owningteam", Ref("team", TeamB)), ("sprk_issecure", false)).OrdinaryRoot("sprk_project", project);
+        BudgetAndRevision(cores: ("sprk_matter", matter));
+        var (row, _) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        _ = ownSecure ? _world.SecureRoot("sprk_matter", own) : _world.OrdinaryRoot("sprk_matter", own);
+        BudgetAndRevision(own, ("sprk_matter", matter), ("sprk_project", project));
+
+        (await ExistingParentsAsync(row)).Should().Equal(
+            [new("sprk_matter", matter), new("sprk_budgetrevision", RevisionId), new("sprk_project", project), new("sprk_matter", own)]);
+        (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(ownSecure ? SecureTeam : TeamB);
+    }
+
+    [Theory(DisplayName = "046: a revision that names no budget, or a budget without a core, is a real answer: decided over the stored core, the subject and the own matter")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ARevisionWithoutACoreNow_IsDecidedOverWhatIsKnown(bool budgetStays, bool ownSecure)
+    {
+        var (matter, own) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.Add("sprk_matter", matter, ("owningteam", Ref("team", TeamB)), ("sprk_issecure", false));
+        BudgetAndRevision(cores: ("sprk_matter", matter));
+        var (row, _) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        _world.Set("sprk_budget", BudgetId, "sprk_matter", null);
+        if (!budgetStays) _world.Set("sprk_budgetrevision", RevisionId, "sprk_budget", null);
+
+        (await ExistingParentsAsync(row)).Should().Equal([new("sprk_matter", matter), new("sprk_budgetrevision", RevisionId)]);
+        (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(TeamB);
+
+        _ = ownSecure ? _world.SecureRoot("sprk_matter", own) : _world.OrdinaryRoot("sprk_matter", own);
+        _world.Set("sprk_budgetrevision", RevisionId, "sprk_matter", Ref("sprk_matter", own));
+
+        (await ExistingParentsAsync(row)).Should().Equal(
+            [new("sprk_matter", matter), new("sprk_budgetrevision", RevisionId), new("sprk_matter", own)]);
+        (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(ownSecure ? SecureTeam : TeamB);
+    }
+
+    [Theory(DisplayName = "046 fail closed: a revision that cannot be read or does not exist, and a budget whose cores cannot be derived, leave the question undetermined")]
+    [InlineData("revision fault")]
+    [InlineData("revision gone")]
+    [InlineData("budget fault")]
+    [InlineData("budget gone")]
+    public async Task ARevisionThatCannotBeJudged_IsUndetermined(string why)
+    {
+        var matter = Guid.NewGuid();
+        _world.OrdinaryRoot("sprk_matter", matter);
+        BudgetAndRevision(cores: ("sprk_matter", matter));
+        var (row, _) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        _ = why switch
+        {
+            "revision fault" => _world.FailingQueriesOf("sprk_budgetrevision"),
+            "revision gone" => _world.Remove("sprk_budgetrevision", RevisionId),
+            "budget fault" => _world.FailingRowReadsOf("sprk_budget", BudgetId),
+            _ => _world.Remove("sprk_budget", BudgetId),
+        };
+
+        (await QuestionAsync(row)).Undetermined.Should().Contain("Error");
+    }
+
+    [Fact(DisplayName = "046: one pass derives the stamps of a budget revision once, however many records are about it")]
+    public async Task OnePass_DerivesARevisionsStampsOnce()
+    {
+        var matter = Guid.NewGuid();
+        _world.OrdinaryRoot("sprk_matter", matter);
+        BudgetAndRevision(cores: ("sprk_matter", matter));
+        var (first, _) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        var (second, _) = await DontMonitorRecordAsync("sprk_budgetrevision", RevisionId);
+        var reads = Reads();
+        _world.Queries.Clear();
+
+        foreach (var row in new[] { first, second })
+            (await QuestionAsync(row, reads)).Undetermined.Should().BeNull();
+
+        reads.StampDerivations.Should().Be(1);
+        _world.Queries.Count(q => q.EntityName == "sprk_budgetrevision").Should().Be(1);
+    }
+
     [Fact(DisplayName = "194b K5 must fire: one pass reads a record type's catalog row and a subject's stamps ONCE, however many rows share them")]
     public async Task OnePass_ReadsTheCatalogAndTheStampsOnce()
     {

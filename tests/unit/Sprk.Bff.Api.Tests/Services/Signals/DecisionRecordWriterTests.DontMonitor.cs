@@ -275,6 +275,50 @@ public sealed partial class DecisionRecordWriterTests
         h.Row.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(OwnershipDirectory.SecureNamedTeam);
     }
 
+    // ── What the record that gave the owner is filed under ───────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(null)] // an ordinary answer that names no record
+    [InlineData("sprk_ipfamily")] // a table on neither side
+    [InlineData("sprk_importbatch")]
+    public async Task DontMonitor_AnOrdinaryOwnerFromNoKnownRecord_IsRefused(string? table)
+    {
+        var owner = RecordOwnerResolution.Owned(Guid.NewGuid()) with { OrdinaryParent = table is null ? null : new RecordOwnershipParent(table, Guid.NewGuid()) };
+        var h = WithBillingLookups(new Harness(owner));
+
+        var refused = await RefusedAsync(() => h.Writer.PreflightDontMonitorDecisionAsync(DontMonitor()));
+
+        (refused.Reason, refused.IsFiledUnderNothing).Should().Be((DecisionRecordRefusalReason.SubjectUnfileable, true));
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_project")]
+    [InlineData("sprk_workassignment")]
+    [InlineData("sprk_invoice")]
+    [InlineData("sprk_budget")]
+    [InlineData("sprk_budgetrevision")]
+    public async Task DontMonitor_AnOwnerFromATableOfTheClosedList_IsTaken_WithoutAReadOfIt(string table)
+    {
+        var gaveTheOwner = new RecordOwnershipParent(table, Guid.NewGuid());
+        var h = WithBillingLookups(new Harness(RecordOwnerResolution.Owned(Guid.NewGuid()) with { OrdinaryParent = gaveTheOwner }));
+
+        await h.Writer.PreflightDontMonitorDecisionAsync(DontMonitor());
+
+        h.Lookups.Should().NotContain(q => q.EntityName == table);
+    }
+
+    [Fact]
+    public async Task DontMonitor_ASecureOwner_IsTaken_AndNamesNoRecord()
+    {
+        var directory = OwnershipDirectory.Standard().WithSecureRoot("sprk_matter", DmRecord);
+        var h = DmHarness(owners: directory.Resolver());
+
+        var filing = await h.Writer.PreflightDontMonitorDecisionAsync(DontMonitor());
+
+        filing.Owner.Resolution.Should().Match<RecordOwnerResolution>(r => r.IsSecureOwner && r.OrdinaryParent == null);
+    }
+
     // ── What the preflight asks ──────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
