@@ -21,6 +21,7 @@
 - **E, agreed by all three: in the WRITER** (our topology version is withdrawn). Only `sprk_regardingbudget` becomes a stamp source, Decision Record only. Budget with matter and project is not refused; no core, no budget, or a revision whose own matter differs = refused before the flag. Accepted limit: the stamp does not follow a later move of the budget.
 - **E, check in the PR:** (1) the budget's result is handed on with `For` set to the revision, otherwise `StampAsync` ignores it and writes no stamp, without an error; test through the real `StampAsync`. (2) a `sprk_recordtype_ref` row for `sprk_budgetrevision` (none on dev 2026-12-31), for every environment, in the owner's request; the stamp job leaves typed and untyped records alone.
 - **Also check:** the request leaves `AssigneeSystemUserId` empty (all ten tables), with a test on a budget with matter and project. The `monitoring.flag.*` records are not listed in the Decided tab; no reader of ours treats an empty core pair as "no restriction" (read 2026-12-31).
+- **uac-r2 agreed to the `For` change 2026-12-31:** only in that one place of the writer, after its checks, with a comment; no helper and no change of the resolver's behaviour. Listing `monitoring.flag.*` in the Decided tab later goes to uac-r2 first (it would show the person's reason).
 - The two lookups on `sprk_decisionrecord` and the record type row still need the owner's yes (the onboarding session asks).
 
 ## #5028: "who is the caller" not answered says "try again"
