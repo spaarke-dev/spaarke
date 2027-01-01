@@ -323,7 +323,7 @@ git diff v1.0.0..HEAD --name-only -- src/solutions/        # Solution changes
 
 ### 0.7 Top-Level Domain List
 
-`src/server/api/Sprk.Bff.Api/Services/Communication/TopLevelDomains.cs` holds IANA's list of top-level domains with its version and date. When the version is older than three months, renew it from the address in the file in a pull request before the release, with the new count in `DraftedEmailHtmlTests`.
+`src/server/api/Sprk.Bff.Api/Services/Communication/TopLevelDomains.cs` holds IANA's list of top-level domains with its version and date. If its version is older than six months, renew it in a normal pull request before the next release; the file says how. This is a notice: it does not stop a release.
 
 ---
 

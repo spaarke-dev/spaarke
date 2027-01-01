@@ -4,8 +4,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 
 /// <summary>
 /// The top-level domains that exist: IANA's list, https://data.iana.org/TLD/tlds-alpha-by-domain.txt,
-/// version 2026123101 (last updated 2027-01-01), 1435 entries, in lower case and ASCII form. It is renewed by hand with a
-/// release; nothing is read from the network.
+/// version 2026123101 (last updated 2027-01-01), 1435 entries, in lower case and ASCII form. Nothing is read from the
+/// network at run time.
+/// <para>
+/// To renew it: open the address above, leave out its first line (the version), put the entries in lower case and in
+/// alphabetical order, separated by spaces or line ends, in place of <see cref="List"/>. Then set the version, date and
+/// number of entries here, and the same number in <c>DraftedEmailHtmlTests.TopLevelDomains_HoldTheWholeList</c>.
+/// </para>
 /// </summary>
 internal static class TopLevelDomains
 {
