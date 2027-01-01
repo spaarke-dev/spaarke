@@ -239,7 +239,7 @@ r1 = design Phases 0–3 (owner clarification, 2026-11-25).
     - **What:** every stage change updates the request's stage. When "send email updates" is on, exactly one email goes to the requester per stage transition, from the shared legal mailbox. Every decision (approve, reject) is in the Decision Record.
     - **Acceptance:**
       - (a) A redelivered stage transition sends no second email.
-      - (b) With the option off, no status email is sent.
+      - (b) With the option off, no status email is sent. One exception (owner 2026-12-31): a Front Door or email requester whose run had nothing to return always gets the email that says so.
       - (c) The email contains status only, no document content beyond what the stage returns.
       - (d) The default follows the Assumptions.
 13. **FR-13 Front Door door.**

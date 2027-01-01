@@ -387,7 +387,7 @@ public partial class RunRecorder
     /// stored state shows execution began (<see cref="ExecutionBegan"/>) is <see cref="RunWriteOutcome.Superseded"/>, so a second live delivery
     /// that evaluated before the first one wrote its marker never overwrites the first one's plan and never executes. The one exception is
     /// <paramref name="resumesStoredPlan"/>: a delivery that took the run up after execution began and resumes the stored plan itself (the job's
-    /// redelivery after a crash or a failed execution, a commit of the same plan) is written only while the stored plan hash is still the one
+    /// redelivery after a crash or a failed execution) is written only while the stored plan hash is still the one
     /// it resumes. A stored state that does not read as a run (no execution can be ruled out) is Superseded: fail closed, nothing written,
     /// logged at Warning with <see cref="StateUnreadableCode"/>.
     /// </remarks>

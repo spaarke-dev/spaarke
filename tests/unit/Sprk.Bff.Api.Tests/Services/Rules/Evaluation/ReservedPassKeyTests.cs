@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 
 /// <summary>
 /// Issue #4402: the evaluate job refuses the pass key reserved for the interactive commit, so a job never shares the commit's run id and
-/// run row (the run lease of #4382 assumes they never do). The refusal is final (poisoned), and no run row is written.
+/// run row (the run lease of #4382 assumes they never do), and (task 408b-2) the one of the row that keeps the Tasks a person left out. The refusal is final (poisoned), and no run row is written.
 /// </summary>
 public class ReservedPassKeyTests
 {
@@ -25,13 +25,15 @@ public class ReservedPassKeyTests
         return job;
     }
 
-    [Fact(DisplayName = "#4402 must-fire: a job carrying the pass key 'interactive' is poisoned with the reserved code, and no run row is written")]
-    public async Task Interactive_pass_key_is_refused_finally()
+    [Theory(DisplayName = "#4402 must-fire: a job carrying a reserved pass key is poisoned with the reserved code, and no run row is written")]
+    [InlineData(InteractiveRulesService.PassKey)]
+    [InlineData(RunRecorder.TaskChoicePassKey)]
+    public async Task Reserved_pass_key_is_refused_finally(string passKey)
     {
         var rig = await EvaluationRig.CreateAsync();
         rig.Rows.AddAction(EvaluationRig.ActionId, "ZZ.NO.SUCH.TRIGGER", BaseDate);
 
-        var outcome = await rig.Handler().ProcessAsync(JobWithPassKey(rig, InteractiveRulesService.PassKey), CancellationToken.None);
+        var outcome = await rig.Handler().ProcessAsync(JobWithPassKey(rig, passKey), CancellationToken.None);
 
         outcome.Status.Should().Be(JobStatus.Poisoned);
         outcome.ErrorMessage.Should().Be(EvaluateActionJobHandler.PassKeyReservedCode);
@@ -42,6 +44,7 @@ public class ReservedPassKeyTests
     [InlineData(EvaluateActionJobHandler.DefaultPassKey)]
     [InlineData("recalc:7f3c2a10-0000-4000-8000-000000000001")]
     [InlineData("Interactive")]
+    [InlineData("Task-choice")]
     public async Task Other_pass_keys_are_not_refused(string passKey)
     {
         var rig = await EvaluationRig.CreateAsync();
@@ -53,12 +56,14 @@ public class ReservedPassKeyTests
         rig.Rows.Runs.Should().NotBeEmpty("an accepted job opens its own run row");
     }
 
-    [Fact(DisplayName = "#4402 producer side: CreateJob refuses the reserved pass key and accepts the default")]
-    public void CreateJob_refuses_the_reserved_pass_key()
+    [Theory(DisplayName = "#4402 producer side: CreateJob refuses a reserved pass key and accepts the default")]
+    [InlineData(InteractiveRulesService.PassKey)]
+    [InlineData(RunRecorder.TaskChoicePassKey)]
+    public void CreateJob_refuses_a_reserved_pass_key(string passKey)
     {
         var right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
 
-        var refused = () => EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(EvaluationRig.ActionId, right, PassKey: InteractiveRulesService.PassKey), "corr");
+        var refused = () => EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(EvaluationRig.ActionId, right, PassKey: passKey), "corr");
         var accepted = () => EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(EvaluationRig.ActionId, right), "corr");
 
         refused.Should().Throw<ArgumentException>();

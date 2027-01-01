@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
@@ -17,6 +18,7 @@ internal readonly record struct CandidateRowVerdict(CandidateRow? Row, string? R
 /// nobody (<see cref="EngineTaskRow.IsAppCreated"/>); its seal is the seal of its own id and stamps; the right it is filed under is the right it is about; and its
 /// payload names that id, that right and, as its first key, the stored <c>sprk_intentkey</c>; and <c>sprk_candidatefinished</c> says what the payload says
 /// (<see cref="DocketCandidate.IsFinished"/>; an empty one says "not finished"). Anything else is refused with one reason.</para>
+/// <para><b>The last writer.</b> It decides nothing here but whether the payload's <see cref="DocketCandidate.TaskChoice"/> counts (<see cref="CandidateTaskChoice.NotTrusted"/>).</para>
 /// <para><b>The payload decides.</b> The state, the person, the time and the band are the payload's. The columns that repeat them are not read.</para>
 /// </remarks>
 internal sealed class CandidateRow
@@ -47,7 +49,8 @@ internal sealed class CandidateRow
 
     /// <summary>The columns every read of a candidate selects: the seal check's, the payload, the finished marker and the row version.</summary>
     internal static readonly string[] ReadColumns = EngineRowSeal.With(
-        EngineEventColumns.CandidatePayload, EngineEventColumns.CandidateFinished, EngineEventWriter.VersionNumberColumn);
+        EngineEventColumns.CandidatePayload, EngineEventColumns.CandidateFinished, EngineEventWriter.VersionNumberColumn,
+        RunRecorder.ModifiedByColumn, RunRecorder.ModifiedOnBehalfByColumn);
 
     /// <summary>The columns that must be field-secured before anything of a candidate is read or written.</summary>
     internal static readonly string[] SecuredColumns = [EngineEventColumns.CandidatePayload, EngineEventColumns.CandidateFinished];
@@ -120,6 +123,10 @@ internal sealed class CandidateRow
         if (!SaysFinished(row, candidate.IsFinished))
             return Refused(FinishedMismatch);
 
+        // What a person left out counts only while this application was the last to write the row that says so. The mark goes into the payload with this application's next write.
+        if (candidate.TaskChoice is { NotTrusted: false } choice && !IsLastWrittenBy(row, app))
+            candidate = candidate with { TaskChoice = choice with { NotTrusted = true } };
+
         return EngineEventWriter.VersionOf(row) is { } version
             ? new CandidateRowVerdict(new CandidateRow(row.Id, version, firstKey, candidate), null)
             : Refused(VersionMissing);
@@ -161,6 +168,10 @@ internal sealed class CandidateRow
             ? (values, right, null)
             : (null, Guid.Empty, RightMismatch);
     }
+
+    private static bool IsLastWrittenBy(Entity row, Guid app) =>
+        app != Guid.Empty && row.GetAttributeValue<EntityReference>(RunRecorder.ModifiedByColumn)?.Id == app
+        && row.GetAttributeValue<EntityReference>(RunRecorder.ModifiedOnBehalfByColumn) is null;
 
     private static bool SaysFinished(Entity row, bool finished) =>
         row.GetAttributeValue<object>(EngineEventColumns.CandidateFinished) switch

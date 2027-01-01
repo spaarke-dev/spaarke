@@ -1,8 +1,9 @@
 /**
- * docketClosingService - the three closure routes of the docketing rules engine, as one injected client
+ * docketClosingService - the closure routes of the docketing rules engine, as one injected client
  * (spaarke-rules-engine-r1 task 602, FR-19; the routes are task 409's `Api/Rules/RulesClosuresEndpoints.cs`).
  *
- *   POST /api/rules/tasks/{taskId}/close     { outcome, rightId, completedDate? }   200 TaskCloseResponse
+ *   POST /api/rules/tasks/{taskId}/close     { outcome, rightId, completedDate?, leaveOut? }   200 TaskCloseResponse
+ *   POST /api/rules/tasks/{taskId}/close/preview   { outcome, rightId, completedDate? }   200 TaskChoicePreview (writes nothing)
  *   POST /api/rules/tasks/close-bulk         { items: [{ taskId, outcome, rightId, completedDate? }] }   200 TaskBulkCloseResponse
  *   POST /api/rules/tasks/{taskId}/confirm   { rightId, version? }                   200 TaskConfirmResponse
  *
@@ -18,12 +19,14 @@
  * `ApiError` (or an `AuthError` once its 401 retries are spent), and a fetch that returns failures RETURNS a non-2xx `Response`.
  *
  * ADR-012 / ADR-028: the fetch is injected; this package holds no token and no host. ADR-015: the log carries ids, the status and the
- * code only. User wording: the outcome `Missed` is never shown; the person reads "Date passed" (`outcomeLabel`).
+ * code only; the reasons for Tasks left out are in the request's body and nowhere else. User wording: the outcome `Missed` is never shown; the person reads "Date passed" (`outcomeLabel`).
  */
 
 import { formatDateOnly, parseDueDate } from '../../utils/dateLocal';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isApiError, isAuthFailure, problemOf } from '../../utils/thrownFetchError';
+import { DOOR_WORDS, REASON_MISSING } from '../DocketTaskChoice/DocketTaskChoice';
+import { isDocketTaskPreview, type DocketLeaveOut, type DocketTaskPreview } from '../DocketTaskChoice/taskChoiceModel';
 
 // -------------------------------------------------------------------------------------------------------------------------------
 // Contracts (the server's records, camelCase on the wire)
@@ -93,13 +96,19 @@ export interface DocketBulkResult {
   failed: number;
 }
 
-export interface DocketCloseRequest {
+/** What a close would bring is asked for with the outcome and the date of that close. */
+export interface DocketClosePreviewRequest {
   taskId: string;
   outcome: string;
   /** The right the Task is about; the server confirms it is the Task's own and its source Action's. */
   rightId: string;
   /** `yyyy-MM-dd`; today in the caller's time zone when absent. A renewal Task closed as Completed needs it (`completed_date_required`). */
   completedDate?: string;
+}
+
+export interface DocketCloseRequest extends DocketClosePreviewRequest {
+  /** The Tasks of the preview that are not created. Without any, the request does not mention them. Refused for a Task that is closed. */
+  leaveOut?: readonly DocketLeaveOut[];
 }
 
 export interface DocketConfirmRequest {
@@ -128,9 +137,10 @@ export interface DocketFailure {
 
 export type DocketCall<T> = { ok: true; value: T } | DocketFailure;
 
-/** The injected closing client the three components take. */
+/** The injected closing client the closing components take. */
 export interface DocketClosingService {
   close(request: DocketCloseRequest): Promise<DocketCall<DocketCloseResult>>;
+  previewClose(request: DocketClosePreviewRequest): Promise<DocketCall<DocketTaskPreview>>;
   closeBulk(items: readonly DocketBulkItem[]): Promise<DocketCall<DocketBulkResult>>;
   confirm(request: DocketConfirmRequest): Promise<DocketCall<DocketConfirmResult>>;
 }
@@ -162,13 +172,26 @@ export const RENEWAL_ITEM_UPDATED = 'rules.renewal.item_updated';
 /** The renewal period already has this Task. */
 export const RENEWAL_PERIOD_TASK_EXISTS = 'rules.renewal.period_task_exists';
 const RENEWAL_PERIOD_TASK_UNPROVEN = 'rules.renewal.period_task_unproven';
+const LEAVE_OUT_NOT_ACCEPTED = 'rules.closure.leave_out_not_accepted';
+const RIGHT_NOT_WRITABLE = 'rules.closure.right_not_writable';
+const LEAVE_OUT_NOT_AS_PLANNED = 'rules.closure.leave_out_not_as_planned';
+const LEAVE_OUT_TOO_LATE = 'rules.closure.leave_out_too_late';
+const LEAVE_OUT_ALREADY_CLOSED = 'rules.closure.leave_out_already_closed';
+const LEAVE_OUT_UNAVAILABLE = 'rules.closure.leave_out_unavailable';
 const NOT_AVAILABLE_MESSAGE =
   "This item isn't available to you. It may have been removed, or you may not have access to it.";
+
+/** The Task is closed, whatever its outcome was. */
+export const TASK_CLOSED_MESSAGE = 'This Task was already closed, so this selection changed nothing.';
+/** The Tasks that would come can't be shown, checked or kept now. */
+export const CLOSE_TASKS_UNAVAILABLE_MESSAGE = "The Tasks can't be shown now. Nothing was closed. Try again.";
+const INCOMPLETE_REQUEST_MESSAGE = 'This request is incomplete. Reload the page and try again.';
+const NO_LEAVE_OUT_MESSAGE = "You can't leave out Tasks when closing this Task. Nothing was closed.";
 
 /** Plain sentence per documented `errorCode` (the closure routes, task 409). Keys are the server's stable codes. */
 const CODE_MESSAGES: Readonly<Record<string, string>> = {
   // Request shape
-  'rules.closure.invalid_request': 'This request is incomplete. Reload the page and try again.',
+  'rules.closure.invalid_request': INCOMPLETE_REQUEST_MESSAGE,
   'rules.closure.invalid_outcome': 'That outcome is not one a Task can be closed with.',
   'rules.close.outcome_not_in_catalog': "This kind of Task can't be closed with that outcome. Pick another outcome.",
   'rules.close.task_type_not_in_catalog':
@@ -180,6 +203,19 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.completed_date_required':
     'A renewal Task closed as Completed needs the date the renewal was paid. Enter the completion date and close it again.',
   'rules.closure.bulk_over_cap': 'Too many Tasks were selected for one bulk close. Select fewer and try again.',
+  // Tasks left out at a close (task 408b-2)
+  'rules.closure.leave_out_not_available': NO_LEAVE_OUT_MESSAGE,
+  [LEAVE_OUT_NOT_ACCEPTED]: NO_LEAVE_OUT_MESSAGE,
+  [RIGHT_NOT_WRITABLE]: NO_LEAVE_OUT_MESSAGE,
+  'rules.closure.leave_out_owner_not_decided': NO_LEAVE_OUT_MESSAGE,
+  [LEAVE_OUT_TOO_LATE]: 'The next Tasks were already created. Nothing was changed.',
+  [LEAVE_OUT_NOT_AS_PLANNED]: DOOR_WORDS.closing.changed,
+  [LEAVE_OUT_UNAVAILABLE]: CLOSE_TASKS_UNAVAILABLE_MESSAGE,
+  'rules.closure.leave_out_reason_needed': REASON_MISSING,
+  [LEAVE_OUT_ALREADY_CLOSED]: TASK_CLOSED_MESSAGE,
+  'rules.closure.leave_out_invalid': INCOMPLETE_REQUEST_MESSAGE,
+  'rules.closure.leave_out_duplicate': INCOMPLETE_REQUEST_MESSAGE,
+  'rules.closure.leave_out_too_large': 'This is too long to store. Shorten the values.',
   // What a quick close may not do
   'rules.closure.decision_member': 'This Task needs a decision. Open it in the decision flow instead.',
   'rules.closure.needs_confirm': 'This Task can be closed here only as Completed. Other outcomes need a confirmation.',
@@ -494,6 +530,8 @@ function acceptClose(json: unknown): DocketCloseResult | null {
   return json as unknown as DocketCloseResult;
 }
 
+const acceptPreview = (json: unknown): DocketTaskPreview | null => (isDocketTaskPreview(json) ? json : null);
+
 function acceptConfirm(json: unknown): DocketConfirmResult | null {
   if (!isRecord(json) || typeof json.taskId !== 'string') return null;
   return json as unknown as DocketConfirmResult;
@@ -521,14 +559,28 @@ export function createDocketClosingService(options: {
   const { fetch: fetchFn, baseUrl } = options;
   const base = `${baseUrl.replace(/\/+$/, '')}/api/rules/tasks`;
   return {
-    close: ({ taskId, outcome, rightId, completedDate }) =>
+    close: ({ taskId, outcome, rightId, completedDate, leaveOut }) =>
       post(
         fetchFn,
         'docketClosing.close',
         taskId,
         `${base}/${encodeURIComponent(taskId)}/close`,
-        completedDate ? { outcome, rightId, completedDate } : { outcome, rightId },
+        {
+          outcome,
+          rightId,
+          ...(completedDate ? { completedDate } : {}),
+          ...(leaveOut && leaveOut.length > 0 ? { leaveOut } : {}),
+        },
         acceptClose
+      ),
+    previewClose: ({ taskId, outcome, rightId, completedDate }) =>
+      post(
+        fetchFn,
+        'docketClosing.previewClose',
+        taskId,
+        `${base}/${encodeURIComponent(taskId)}/close/preview`,
+        { outcome, rightId, ...(completedDate ? { completedDate } : {}) },
+        acceptPreview
       ),
     closeBulk: items => post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
     confirm: ({ itemId, rightId, version }) =>
@@ -557,8 +609,15 @@ const CLOSED_NOT_FINISHED: Readonly<Record<string, boolean>> = {
   'rules.closure.closed_without_renewal_record': false,
 };
 
-/** Codes that say the Task was closed before, another way (another completion date, another outcome): nothing changed, and nothing to retry. */
-const ALREADY_CLOSED: readonly string[] = ['rules.closure.completed_date_mismatch', 'rules.closure.already_closed'];
+/**
+ * Codes that say the Task was closed before, with another completion date or outcome, or whatever was to be left out now: nothing changed,
+ * and nothing to retry.
+ */
+const ALREADY_CLOSED: readonly string[] = [
+  'rules.closure.completed_date_mismatch',
+  'rules.closure.already_closed',
+  LEAVE_OUT_ALREADY_CLOSED,
+];
 
 /** Codes that say the Task may be closed, without saying that it is: closing it again finds out and finishes it. */
 const NOT_CONFIRMED: readonly string[] = ['rules.closure.close_unconfirmed', 'rules.closure.finish_changed'];
@@ -575,6 +634,63 @@ export function needsCompletionDate(errorCode: string | null | undefined): boole
   return errorCode != null && DATE_CODES.indexOf(errorCode) >= 0;
 }
 
+/** Of the server's own trouble, what another try does not change. */
+const NO_USE_TO_RETRY: readonly string[] = ['rules.closure.right_unavailable', 'rules.closure.not_configured'];
+
+const RELEASE_UNAVAILABLE = 'rules.closure.release_unavailable';
+/** Signed out, too slow, too many requests: nothing about the Task. */
+const PASSING_STATUSES: readonly number[] = [401, 408, 429];
+
+/**
+ * What a refused preview of a close is shown as: Tasks can't be left out here; the Tasks can't be read now; its own sentence, and it may go well
+ * the next time (`later`) or with another date (`date`); or its own sentence for good.
+ */
+export function closePreviewFailure(
+  failure: DocketFailure
+): 'cannotLeaveOut' | 'unavailable' | 'later' | 'date' | 'other' {
+  const { status, errorCode } = failure;
+  if (errorCode === LEAVE_OUT_NOT_ACCEPTED || errorCode === RIGHT_NOT_WRITABLE) return 'cannotLeaveOut';
+  if (needsCompletionDate(errorCode)) return 'date';
+  if (errorCode === RELEASE_UNAVAILABLE || (status !== null && PASSING_STATUSES.indexOf(status) >= 0)) return 'later';
+  if (errorCode !== null && NO_USE_TO_RETRY.indexOf(errorCode) >= 0) return 'other';
+  // No answer, an answer that is not a preview, or the server's own trouble.
+  return errorCode === LEAVE_OUT_UNAVAILABLE || status === null || status < 400 || status >= 500
+    ? 'unavailable'
+    : 'other';
+}
+
+/** True when nobody can say whether the Task was closed: the answer says so, or there was none. */
+export function mayBeClosed({ status, errorCode }: DocketFailure): boolean {
+  return (
+    closeState(status, errorCode).state === 'unconfirmed' ||
+    (errorCode === null && (status === null || status < 400 || status >= 500))
+  );
+}
+
+const CLOSED_ANOTHER_WAY = 'rules.closure.already_closed';
+
+/** True for the answer that the Task is closed, or, of a close, that another Task of its group was closed at the same time. */
+export const saysAlreadyClosed = (failure: DocketFailure): boolean => failure.errorCode === CLOSED_ANOTHER_WAY;
+
+/**
+ * True when a close was refused because the Tasks that would come may be others now: they are then read again. After "already closed" that
+ * read also says whether this Task is the closed one: it is refused then, and what was chosen stays when it is not.
+ */
+export const readsTasksAgain = (failure: DocketFailure): boolean =>
+  failure.errorCode === LEAVE_OUT_NOT_AS_PLANNED ||
+  failure.errorCode === LEAVE_OUT_TOO_LATE ||
+  saysAlreadyClosed(failure);
+
+/**
+ * True when a failed close says that the Task IS closed, though a step after it may not be done. Closing it again finishes that step only
+ * when the request leaves nothing out: a list for a closed Task is refused, and its next steps are not run.
+ */
+export function saysTaskIsClosed(failure: DocketFailure): boolean {
+  if (saysAlreadyClosed(failure)) return false;
+  const { state } = closeState(failure.status, failure.errorCode);
+  return state === 'unfinished' || state === 'alreadyClosed';
+}
+
 /**
  * What one item of a bulk close came to. `unfinished`: the Task is closed, and a step after it (recording the renewal as paid, the next
  * Action) is not done; `alreadyClosed`: the Task was closed before with another completion date or outcome, and this attempt changed nothing;
@@ -585,12 +701,20 @@ export function bulkItemState(item: DocketBulkItemResult): {
   state: 'closed' | 'unfinished' | 'alreadyClosed' | 'unconfirmed' | 'notClosed';
   retry: boolean;
 } {
-  if (item.result === 'succeeded') return { state: 'closed', retry: false };
-  const code = item.errorCode ?? '';
+  return item.result === 'succeeded'
+    ? { state: 'closed', retry: false }
+    : closeState(item.status, item.errorCode ?? null);
+}
+
+function closeState(
+  status: number | null,
+  errorCode: string | null
+): { state: 'unfinished' | 'alreadyClosed' | 'unconfirmed' | 'notClosed'; retry: boolean } {
+  const code = errorCode ?? '';
   if (ALREADY_CLOSED.indexOf(code) >= 0) return { state: 'alreadyClosed', retry: false };
   if (NOT_CONFIRMED.indexOf(code) >= 0) return { state: 'unconfirmed', retry: true };
   // The one code with a sentence for a status: the Task is closed then, and its next step is not planned.
-  if (sentenceOfStatus(item.status, code) !== null) return { state: 'unfinished', retry: false };
+  if (sentenceOfStatus(status, code) !== null) return { state: 'unfinished', retry: false };
   return Object.prototype.hasOwnProperty.call(CLOSED_NOT_FINISHED, code)
     ? { state: 'unfinished', retry: CLOSED_NOT_FINISHED[code] }
     : { state: 'notClosed', retry: false };

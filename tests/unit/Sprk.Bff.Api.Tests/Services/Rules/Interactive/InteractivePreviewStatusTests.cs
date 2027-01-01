@@ -113,7 +113,7 @@ public sealed class InteractivePreviewStatusTests
     public async Task WithoutAResolver_NoValueIsShown()
     {
         var world = await StatusPreviewWorld.CreateAsync();
-        var service = new InteractiveRulesService(world.Rig.Rows.Service, world, world.Rig.Store.Store, world.Rig.Executor, world.Rig.Recorder, world.Rig.Time,
+        var service = new InteractiveRulesService(world.Rig.Rows.Service, world, world.Rig.Store.Store, world.Rig.Time,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance);
 
         JsonSerializer.Serialize(await PreviewAsync(world, service)).Should().Contain(NotShown).And.NotContain("ZZ_");
@@ -127,24 +127,5 @@ public sealed class InteractivePreviewStatusTests
         (await PreviewAsync(world)).Intents.Should().HaveCountGreaterThan(1);
 
         world.Asked.Should().Be(1);
-    }
-
-    [Fact(DisplayName = "Status rights: a preview can be committed with and without them")]
-    public async Task ThePlanAndItsCommit_AreTheSame()
-    {
-        var world = await StatusPreviewWorld.CreateAsync();
-        var whole = await PreviewAsync(world);
-        world.Rights = StatusRights.MayNotRead;
-        var preview = await PreviewAsync(world);
-        world.Rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
-
-        var commit = await world.Service().CommitAsync(
-            EvaluationRig.ActionId, new InteractiveCommitRequest(world.RightId, preview.PlanHash, null, preview.AsOfDate), Caller, "corr", CancellationToken.None);
-
-        preview.PlanHash.Should().Be(whole.PlanHash);
-        commit.Refusal.Should().BeNull();
-        commit.Value!.PlanHash.Should().Be(whole.PlanHash);
-        var executed = world.Rig.Executor.Requests.Should().ContainSingle().Subject.Plan;
-        executed.Intents.Where(i => StatusPreviewWorld.Rules.Contains(i.Rule.RuleKey)).Should().NotBeEmpty().And.OnlyContain(i => i.Trace.Facts.Any(f => f.Name == "asset.status.lifecycle" && f.Value == StatusPreviewWorld.ValueOf(f.Name)), "the plan keeps its values");
     }
 }

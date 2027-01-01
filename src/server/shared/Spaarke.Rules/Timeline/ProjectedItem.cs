@@ -1,4 +1,5 @@
 using NodaTime;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -99,6 +100,24 @@ public sealed class ProjectedRenewal
 
     /// <summary>True when the period is due before the renewal service start date and is paid by another channel (no Task).</summary>
     public bool PaidOtherChannel { get; init; }
+}
+
+/// <summary>A Task the rules would create for a recorded Action, and that a person left out when recording it (task 408b-2). It is no projected item.</summary>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="ProjectedItem"/>, which says what will come; <see cref="LeftOutTask"/>, whose Task is a plan
+/// intent, which no type of the timeline holds. (2) Extension: a mark on the item would be shown as a projected Task by every reader that does not know the mark. (3) Cost of
+/// doing nothing: the timeline cannot say that a person left the Task out.
+/// </remarks>
+public sealed class ProjectedLeftOutTask
+{
+    /// <summary>What the item would have been.</summary>
+    public required ProjectedItem Item { get; init; }
+
+    /// <summary>The recorded Action, spelled as in <see cref="ProjectionContext.RecordedActions"/>.</summary>
+    public required string ActionId { get; init; }
+
+    /// <summary>The entry of that Action's choice.</summary>
+    public required TaskChoiceEntry Entry { get; init; }
 }
 
 /// <summary>

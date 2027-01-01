@@ -81,6 +81,7 @@ export const BACK_LABEL = 'Back to the list';
 export const REFRESH_LABEL = 'Refresh';
 export const NO_MATCH_TEXT = 'No suggestions match these filters.';
 export const OPEN_SUGGESTION_LABEL = 'Open the suggestion';
+export const OPEN_TASK_LABEL = 'Open task';
 export const CLOSE_MESSAGE_LABEL = 'Close message';
 export const READ_FROM_START_LABEL = 'Read again from the start';
 export const LEAVE_LABEL = 'Leave without saving';
@@ -240,12 +241,18 @@ const CaseRow: React.FC<{ item: AttentionCase; host: ReviewHost; onOpen: (id: st
   const rightName = useName(item.rightId, () => host.names.right(item.rightId));
   const reason = caseReason(item);
   const candidateId = caseHasCard(item.kind) ? item.candidateId : null;
+  const { taskId } = item;
   return (
     <li className={styles.caseItem} data-testid="docket-attention-case">
       <Text weight="semibold">{rightName ?? 'IP right'}</Text>
       <Text>{caseText(item.kind, item.reason)}</Text>
       {reason ? <Text className={reason.support ? styles.meta : undefined}>{reason.text}</Text> : null}
       <div className={styles.line}>
+        {host.openRecord && taskId ? (
+          <Button size="small" onClick={() => host.openRecord?.('sprk_event', taskId)}>
+            {OPEN_TASK_LABEL}
+          </Button>
+        ) : null}
         {host.openRecord ? (
           <Button size="small" onClick={() => host.openRecord?.('sprk_ipright', item.rightId)}>
             {OPEN_RIGHT_LABEL}
@@ -692,9 +699,10 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
             ) : null}
             {attention.items.length > 0 ? (
               <ul className={styles.list} aria-label="Cases that need attention">
-                {attention.items.map(item => (
+                {attention.items.map((item, index) => (
                   <CaseRow
-                    key={`${item.kind}:${item.candidateId ?? item.rightId}`}
+                    // One Task can have several closes in the list.
+                    key={`${item.kind}:${item.candidateId ?? (item.taskId ? `${item.taskId}:${index}` : item.rightId)}`}
                     item={item}
                     host={cardHost}
                     onOpen={openSuggestion}

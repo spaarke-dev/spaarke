@@ -1,6 +1,11 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.Extensions.Logging;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 
 namespace Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
@@ -47,7 +52,8 @@ internal sealed record DispositionResult(
 /// (<see cref="DispositionResult.ActionEventIds"/>), in any order. Null or empty for none.
 /// </param>
 /// <param name="Version">The version of the card the person decided on. The route reads it and requires it.</param>
-internal sealed record CandidateConfirmRequest(IReadOnlyList<Guid>? KnownActionEventIds, string? Version = null);
+/// <param name="LeaveOut">The Tasks of the Action's plan that are not created (task 408b-2). Null or empty for none.</param>
+internal sealed record CandidateConfirmRequest(IReadOnlyList<Guid>? KnownActionEventIds, string? Version = null, IReadOnlyList<LeaveOutRequest>? LeaveOut = null);
 
 /// <summary>What a person changes on a candidate before confirming it. At least one of the first three members is set.</summary>
 /// <param name="Version">As in <see cref="CandidateConfirmRequest"/>.</param>
@@ -55,8 +61,20 @@ internal sealed record CandidateConfirmRequest(IReadOnlyList<Guid>? KnownActionE
 /// <param name="OfficeDate">The right office date, or null to keep it.</param>
 /// <param name="Facts">The right facts (the whole list), or null to keep them.</param>
 /// <param name="KnownActionEventIds">As in <see cref="CandidateConfirmRequest"/>, for the corrected type and date.</param>
+/// <param name="LeaveOut">As in <see cref="CandidateConfirmRequest"/>, for the plan of the corrected Action.</param>
 internal sealed record CandidateCorrectionRequest(
-    string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts, IReadOnlyList<Guid>? KnownActionEventIds = null, string? Version = null);
+    string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts, IReadOnlyList<Guid>? KnownActionEventIds = null, string? Version = null,
+    IReadOnlyList<LeaveOutRequest>? LeaveOut = null);
+
+/// <summary>What a person says to see what recording a candidate would bring (task 408b-2). Without a type and a date: the candidate as it is.</summary>
+/// <param name="Version">As in <see cref="CandidateConfirmRequest"/>.</param>
+/// <param name="ActionTypeCode">The Action type code they would correct it to, or null to keep it.</param>
+/// <param name="OfficeDate">The office date they would correct it to, or null to keep it.</param>
+/// <remarks>
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="CandidateCorrectionRequest"/>. (2) Extension: that one must change something and carries facts, ids of Actions and
+/// Tasks left out, none of which a preview reads: they would be taken and ignored. (3) Cost of doing nothing: no request for the preview.
+/// </remarks>
+internal sealed record CandidatePreviewRequest(string? Version = null, string? ActionTypeCode = null, DateOnly? OfficeDate = null);
 
 /// <summary>
 /// The dispositions of a docket candidate (spaarke-rules-engine-r1 task 500; FR-28; ADR-041): confirm, correct, reassign, dismiss. A person
@@ -99,6 +117,11 @@ internal sealed record CandidateCorrectionRequest(
 /// and the correction beside it; the state is still Pending; a named fact without a span takes the span of the one fact of its name), then confirmed as above with state Corrected. The Action recorded is the corrected one. A correction that would give the candidate
 /// the key of another candidate is refused (<see cref="GateCodes.KeyHeld"/>). A retry of a correct (the candidate is Corrected) resumes or answers
 /// the first attempt's Action; its own values are not applied again (known limit: a retry with different values keeps the first attempt's).</para>
+/// <para><b>Tasks left out (task 408b-2).</b> A confirm or a correct can name Tasks of the plan that are not created. That is checked before the first write, against the plan of the
+/// Action as this confirmation will record it, and stored in the write that makes the confirmation this person's (<see cref="DocketCandidate.TaskChoice"/>); from there the recorder makes
+/// the Action's choice row, before the evaluation is enqueued. A call that decides nothing changes nothing of it: it answers as above, whatever it names. Whoever takes over a stopped
+/// confirmation replaces its choice, with theirs or with none. The text of a reason is in the candidate only until it ends: step 3 removes it, and so does every write that ends the
+/// candidate without an Action; that a reason was given stays. <see cref="PreviewAsync"/> shows that plan to who may confirm or correct the candidate, and writes nothing.</para>
 /// <para><b>Reassign</b> moves a Pending candidate to another reviewer, who must be able to read the right. <b>Dismiss</b> ends a Pending candidate
 /// and creates nothing (no Action, no Task, no job).</para>
 /// <para>Logs carry the candidate id, the outcome and a code, never a fact or an Action detail (ADR-015).</para>
@@ -108,15 +131,18 @@ internal sealed class CandidateDispositions
     private readonly ICandidateStore _store;
     private readonly ICandidateAccess _access;
     private readonly ICandidateActionRecorder _recorder;
+    private readonly TaskChoiceDoor _choices;
     private readonly TimeProvider _time;
     private readonly ILogger<CandidateDispositions> _logger;
 
     public CandidateDispositions(
-        ICandidateStore store, ICandidateAccess access, ICandidateActionRecorder recorder, TimeProvider time, ILogger<CandidateDispositions> logger)
+        ICandidateStore store, ICandidateAccess access, ICandidateActionRecorder recorder, TaskChoiceDoor choices, TimeProvider time,
+        ILogger<CandidateDispositions> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _access = access ?? throw new ArgumentNullException(nameof(access));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
+        _choices = choices ?? throw new ArgumentNullException(nameof(choices));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -143,16 +169,20 @@ internal sealed class CandidateDispositions
     /// </summary>
     internal Task<DispositionResult> ConfirmAsync(
         Guid candidateId, int checkedVersion, ClaimsPrincipal caller, Guid callerUserId, string correlationId, CancellationToken ct,
-        IReadOnlyList<Guid>? knownActionEventIds = null) =>
+        IReadOnlyList<Guid>? knownActionEventIds = null, IReadOnlyList<LeaveOutRequest>? leaveOut = null) =>
         callerUserId == Guid.Empty
             ? NoPerson()
-            : RunAsync(candidateId, caller, ct, async candidate =>
+            : ChoiceNotAvailable(leaveOut) ?? RunAsync(candidateId, caller, ct, async candidate =>
             {
                 if ((ChangedSinceChecked(candidate, checkedVersion) ?? await NotPermittedAsync(candidate, caller, ct).ConfigureAwait(false)
                         ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false) ?? DateOnRight(candidate, candidate)) is { } refused)
                     return refused;
                 var (exists, known) = await KnownActionsAsync(candidate, candidate, knownActionEventIds, caller, ct).ConfigureAwait(false);
-                return exists ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Confirmed, known, ct).ConfigureAwait(false);
+                if (exists is not null)
+                    return exists;
+                var (notTaken, choice) = await ChoiceAsync(candidate, candidate, known, leaveOut, caller, callerUserId, ct).ConfigureAwait(false);
+                return notTaken
+                    ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Confirmed, known, choice, TaskChoiceDoor.Asks(leaveOut), ct).ConfigureAwait(false);
             });
 
     /// <summary>
@@ -176,7 +206,7 @@ internal sealed class CandidateDispositions
         ArgumentNullException.ThrowIfNull(correction);
         if (callerUserId == Guid.Empty)
             return NoPerson();
-        return RunAsync(candidateId, caller, ct, async candidate =>
+        return ChoiceNotAvailable(correction.LeaveOut) ?? RunAsync(candidateId, caller, ct, async candidate =>
         {
             if (candidate.State == CandidateState.Dismissed)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.Dismissed);
@@ -186,7 +216,11 @@ internal sealed class CandidateDispositions
             {
                 // A retry of a correct whose recording did not finish (or that already finished): resume it, or answer the one Action. The
                 // stored correction stands: values of this call that differ from it are not applied, and the answer says so.
-                var resumed = ChangedSinceChecked(candidate, checkedVersion) ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false) ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
+                var (refused, taken) = (ChangedSinceChecked(candidate, checkedVersion) ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false), default(CandidateTaskChoice));
+                if (refused is null)
+                    (refused, taken) = await ChoiceAsync(candidate, candidate, candidate.KnownActionEventIds, correction.LeaveOut, caller, callerUserId, ct).ConfigureAwait(false);
+                var resumed = refused
+                    ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, taken, TaskChoiceDoor.Asks(correction.LeaveOut), ct).ConfigureAwait(false);
                 return resumed with { EarlierCorrectionStands = !Holds(candidate, correction) };
             }
             if (candidate.IsTerminal)
@@ -214,13 +248,56 @@ internal sealed class CandidateDispositions
             var (exists, known) = await KnownActionsAsync(candidate, corrected, correction.KnownActionEventIds, caller, ct).ConfigureAwait(false);
             if (exists is not null)
                 return exists;
+            var (notTaken, choice) = await ChoiceAsync(candidate, corrected, known, correction.LeaveOut, caller, callerUserId, ct).ConfigureAwait(false);
+            if (notTaken is not null)
+                return notTaken;
 
             var stored = await _store.ReplaceAsync(corrected, candidate.Version, ct).ConfigureAwait(false);
             if (stored.Outcome != CandidateStoreOutcome.Replaced || stored.Candidate is null)
                 return new DispositionResult(DispositionOutcome.Conflict, candidate, GateCodes.Conflict);
 
-            return await ConfirmCoreAsync(stored.Candidate, callerUserId, correlationId, CandidateState.Corrected, known, ct).ConfigureAwait(false);
+            return await ConfirmCoreAsync(stored.Candidate, callerUserId, correlationId, CandidateState.Corrected, known, choice, TaskChoiceDoor.Asks(correction.LeaveOut), ct).ConfigureAwait(false);
         });
+    }
+
+    /// <summary>
+    /// What a confirm, or a correct to the type and date named, would record the Action with: its plan, as the caller, who is asked everything that a confirm asks about them. The preview, or
+    /// the refusal; exactly one is set. Writes nothing. Actions of the type and date that are already there are not looked for: that answer is the confirm's.
+    /// </summary>
+    internal async Task<(DispositionResult? Refusal, TaskChoicePreview? Preview)> PreviewAsync(
+        Guid candidateId, int checkedVersion, CandidatePreviewRequest request, ClaimsPrincipal caller, Guid callerUserId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        TaskChoicePreview? preview = null;
+        var result = callerUserId == Guid.Empty ? await NoPerson().ConfigureAwait(false) : await RunAsync(candidateId, caller, ct, async candidate =>
+        {
+            if (!TakesADecision(candidate))
+                return new DispositionResult(DispositionOutcome.Refused, candidate, candidate.State == CandidateState.Dismissed ? GateCodes.Dismissed : GateCodes.AlreadyConfirmed);
+            if ((ChangedSinceChecked(candidate, checkedVersion) ?? await NotPermittedAsync(candidate, caller, ct).ConfigureAwait(false)
+                    ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false)) is { } refused)
+                return refused;
+
+            var correction = new CandidateCorrectionRequest(request.ActionTypeCode, request.OfficeDate, null);
+            var corrects = request.ActionTypeCode is not null || request.OfficeDate is not null;
+            if (corrects && !CorrectionIsValid(correction))
+                return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.CorrectionInvalid);
+
+            // A confirmation that is stored is finished with its own values: others would not be applied.
+            if (corrects && candidate.IsTerminal && !Holds(candidate, correction))
+                return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AlreadyConfirmed);
+
+            var next = corrects && !candidate.IsTerminal ? Apply(candidate, correction, callerUserId) : candidate;
+            if (DateOnRight(candidate, next) is { } onRight)
+                return onRight;
+
+            var (recorded, action) = AsRecorded(next);
+            var made = await _choices.PreviewAsync(action, next.RightId, caller, callerUserId, ct).ConfigureAwait(false);
+            if (made is { CanLeaveOut: true } && await _recorder.ChoiceRefusalAsync(recorded, callerUserId, ct).ConfigureAwait(false) is { } code)
+                made = code == GateCodes.ChoiceUnavailable ? null : made with { CanLeaveOut = false };
+            preview = made;
+            return new DispositionResult(DispositionOutcome.Unavailable, candidate, GateCodes.ChoiceUnavailable); // read only when there is no preview
+        }).ConfigureAwait(false);
+        return preview is null ? (result, null) : (null, preview);
     }
 
     /// <summary>Moves a Pending candidate to another reviewer.</summary>
@@ -270,7 +347,7 @@ internal sealed class CandidateDispositions
         });
 
     private async Task<DispositionResult> ConfirmCoreAsync(
-        DocketCandidate candidate, Guid callerUserId, string correlationId, CandidateState target, IReadOnlyList<Guid>? known, CancellationToken ct)
+        DocketCandidate candidate, Guid callerUserId, string correlationId, CandidateState target, IReadOnlyList<Guid>? known, CandidateTaskChoice? choice, bool asked, CancellationToken ct)
     {
         if (candidate.State == CandidateState.Dismissed)
             return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.Dismissed);
@@ -285,27 +362,33 @@ internal sealed class CandidateDispositions
         // Step 1, the exactly-once gate: the conditional write that marks the candidate confirmed. Whoever wins it (and a dismissal that
         // lands first) decides; nothing is recorded before it, so a dismissed candidate never gets an Action.
         var marked = candidate;
+        var decided = false;
         if (!candidate.IsTerminal || candidate.StopReason is not null)
         {
-            // The Action of the entry before is not there, and this person has read that on the card: they ask for the next one. At the last entry nothing is
-            // raised, so the recorder stops it again.
-            var next = CandidateStop.AsksForNextEntry(candidate.StopReason) && candidate.ActionEntry < DocketCandidate.MaxActionEntries;
+            // The Action of the entry before is not there, and this person has read that on the card: they ask for the next one.
+            var next = candidate.NextActionEntry != candidate.ActionEntry;
+            var now = _time.GetUtcNow();
             var mark = candidate with
             {
                 State = candidate.IsTerminal ? candidate.State : target,
                 DispositionedBy = callerUserId,
-                DispositionedAt = _time.GetUtcNow(),
+                DispositionedAt = now,
                 KnownActionEventIds = candidate.IsTerminal ? candidate.KnownActionEventIds : known,
+
+                // Theirs, or none. "None" is said where the confirmation they take over had one for the same Action: its row may be there.
+                TaskChoice = choice is not null ? choice with { ChosenAt = now }
+                    : candidate.TaskChoice is not null && !next ? new CandidateTaskChoice(callerUserId, now, candidate.ActionEntry, []) : null,
                 FinishTries = 0,
                 StopReason = null,
                 StoppedConfirmation = null,
-                ActionEntry = next ? candidate.ActionEntry + 1 : candidate.ActionEntry,
+                ActionEntry = candidate.NextActionEntry,
                 ActionBegun = next ? null : candidate.ActionBegun,
             };
             var stored = await _store.ReplaceAsync(mark, candidate.Version, ct).ConfigureAwait(false);
             if (stored.Outcome == CandidateStoreOutcome.Replaced && stored.Candidate is not null)
             {
                 marked = stored.Candidate;
+                decided = true;
             }
             else
             {
@@ -321,7 +404,9 @@ internal sealed class CandidateDispositions
             }
         }
 
-        return await RecordAndKeepAsync(candidate, marked, correlationId, ct).ConfigureAwait(false);
+        // The stored decision is what is recorded. A call that did not make it, and that asked for something else or meets something left out, is not told "applied".
+        var result = await RecordAndKeepAsync(candidate, marked, correlationId, ct).ConfigureAwait(false);
+        return !decided && result.Outcome == DispositionOutcome.Applied && (asked || marked.TaskChoice is not null) ? result with { Outcome = DispositionOutcome.AlreadyDone } : result;
     }
 
     // Steps 2 and 3, for a confirmation that is stored: "marked". "candidate" is what a refusal is answered with.
@@ -337,7 +422,7 @@ internal sealed class CandidateDispositions
                 // A permanent refusal means no Action exists: hand the candidate back to the queue (Pending, no disposition) so a person can
                 // correct or dismiss it. Best effort: if the write loses a race, whoever won it decided.
                 await _store.ReplaceAsync(
-                    marked with { State = CandidateState.Pending, DispositionedBy = null, DispositionedAt = null, KnownActionEventIds = null, FinishTries = 0, StopReason = null },
+                    marked with { State = CandidateState.Pending, DispositionedBy = null, DispositionedAt = null, KnownActionEventIds = null, TaskChoice = null, FinishTries = 0, StopReason = null },
                     marked.Version, ct).ConfigureAwait(false);
                 return new DispositionResult(DispositionOutcome.Refused, candidate, record.Code ?? GateCodes.RecordRefused,
                     RightDateColumn: record.Code == GateCodes.DateOnRight ? RightDateColumnOf(marked) : null);
@@ -355,8 +440,9 @@ internal sealed class CandidateDispositions
         if (record.ActionEventId is not { } actionId || actionId == Guid.Empty)
             return new DispositionResult(DispositionOutcome.Unavailable, marked, GateCodes.Unavailable);
 
-        // Step 3: keep the Action's id on the candidate. Losing this write means another call finished it first.
-        var kept = marked with { ActionEventId = actionId, ActionBegun = null, StopReason = null, StoppedConfirmation = null };
+        // Step 3: keep the Action's id on the candidate, and with the same write let go of the text of the reasons: the recorder has read them back from the choice row, or the
+        // choice is not used (ICandidateActionRecorder). Losing this write means another call finished it first.
+        var kept = marked with { ActionEventId = actionId, ActionBegun = null, StopReason = null, StoppedConfirmation = null, TaskChoice = marked.TaskChoice?.WithoutReasons() };
         var finished = await _store.ReplaceAsync(kept, marked.Version, ct).ConfigureAwait(false);
         if (finished.Outcome == CandidateStoreOutcome.Replaced)
             return Log(new DispositionResult(DispositionOutcome.Applied, finished.Candidate, ActionEventId: actionId), marked.State.ToString());
@@ -410,10 +496,66 @@ internal sealed class CandidateDispositions
             : (new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.PayloadTooLarge), null);
     }
 
+    // Before anything is read: the answer is the same whatever the list names.
+    private Task<DispositionResult>? ChoiceNotAvailable(IReadOnlyList<LeaveOutRequest>? leaveOut) =>
+        TaskChoiceDoor.Asks(leaveOut) && !_choices.IsOpen
+            ? Task.FromResult(new DispositionResult(DispositionOutcome.Refused, null, GateCodes.ChoiceNotAvailable))
+            : null;
+
+    // What the person leaves out, checked against the plan of "next" (the candidate as it would be recorded) with the id its Action will have. Asked only where the call would decide
+    // something: any other call changes nothing that is stored. Without a list nothing is read. Nothing is written here.
+    private async Task<(DispositionResult? Refusal, CandidateTaskChoice? Choice)> ChoiceAsync(
+        DocketCandidate candidate, DocketCandidate next, IReadOnlyList<Guid>? known, IReadOnlyList<LeaveOutRequest>? leaveOut, ClaimsPrincipal caller, Guid person, CancellationToken ct)
+    {
+        if (!TaskChoiceDoor.Asks(leaveOut) || !TakesADecision(candidate))
+            return (null, null);
+
+        (next, var action) = AsRecorded(next);
+        var answer = await _choices.CheckAsync(leaveOut!, action, next.RightId, caller, person, ct).ConfigureAwait(false);
+        if (answer.Outcome != TaskChoiceDoorOutcome.Accepted)
+        {
+            return Refused(answer.Outcome switch
+            {
+                TaskChoiceDoorOutcome.NotAvailable => GateCodes.ChoiceNotAvailable,
+                TaskChoiceDoorOutcome.Invalid => GateCodes.ChoiceInvalid,
+                TaskChoiceDoorOutcome.NotAsPlanned => GateCodes.ChoiceNotAsPlanned,
+                TaskChoiceDoorOutcome.ReasonNeeded => GateCodes.ChoiceReasonNeeded,
+                TaskChoiceDoorOutcome.Duplicate => GateCodes.ChoiceDuplicate,
+                TaskChoiceDoorOutcome.TooLarge => GateCodes.PayloadTooLarge,
+                _ => GateCodes.ChoiceUnavailable,
+            });
+        }
+
+        var choice = new CandidateTaskChoice(person, DateTimeOffset.MaxValue, next.ActionEntry, [.. answer.Entries.Select(entry =>
+            new CandidateLeftOutTask(entry.RuleKey, entry.RuleVersion, entry.BlockId, entry.MemberKey, entry.SeenDueDate.ToDateOnly(), entry.Reason))]);
+        if (!CandidatePayload.Fits(next with { KnownActionEventIds = candidate.IsTerminal ? candidate.KnownActionEventIds : known, TaskChoice = choice }))
+            return Refused(GateCodes.PayloadTooLarge);
+        return await _recorder.ChoiceRefusalAsync(next, person, ct).ConfigureAwait(false) is { } code ? Refused(code) : (null, choice);
+
+        (DispositionResult?, CandidateTaskChoice?) Refused(string why) => (Log(new DispositionResult(
+            why == GateCodes.ChoiceUnavailable ? DispositionOutcome.Unavailable : DispositionOutcome.Refused, candidate, why), $"refused: {why}"), null);
+    }
+
+    // The candidate with the number its next Action gets, and that Action with the id it will have: what a list is checked for, and what a preview shows.
+    private static (DocketCandidate Next, EvaluationAction Action) AsRecorded(DocketCandidate next)
+    {
+        next = next with { ActionEntry = next.NextActionEntry };
+        return (next, new EvaluationAction
+        {
+            ActionId = CandidateActionRecorder.ActionIdOf(next.Id, next.ActionEntry).ToString("D", CultureInfo.InvariantCulture),
+            TypeCode = next.Resolution.ActionTypeCode,
+            BaseDate = LocalDate.FromDateOnly(next.OfficeDate),
+        });
+    }
+
+    // A waiting candidate, or a stopped confirmation, which the caller would take over. Any other is only answered, or finished as it is stored.
+    private static bool TakesADecision(DocketCandidate candidate) =>
+        candidate.State == CandidateState.Pending || candidate is { IsFinishing: true, StopReason: not null };
+
     // The person decided on one version, and the caller's checks were made on it: another version was neither seen nor checked. Asked where the call would decide
-    // something: a waiting candidate, or a stopped confirmation, which the caller would take over.
+    // something.
     private static DispositionResult? ChangedSinceChecked(DocketCandidate candidate, int checkedVersion) =>
-        (candidate.State == CandidateState.Pending || candidate is { IsFinishing: true, StopReason: not null }) && candidate.Version != checkedVersion
+        TakesADecision(candidate) && candidate.Version != checkedVersion
             ? new DispositionResult(DispositionOutcome.Conflict, candidate, GateCodes.Conflict)
             : null;
 

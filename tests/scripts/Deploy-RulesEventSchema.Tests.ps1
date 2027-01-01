@@ -26,6 +26,8 @@ BeforeAll {
         function script:Get-FakeDefinition($Attr, [string]$Kind, [bool]$WithOptions) {
             if ($Attr.Type -ne $Kind) { throw "fake: the column is $($Attr.Type), not $Kind" }
             $d = [ordered]@{ AttributeType = $Attr.Type; MaxLength = $Attr.Max; IsSecured = [bool]$Attr.IsSecured; IsAuditEnabled = [ordered]@{ Value = [bool]$Attr.IsAuditEnabled }; DisplayName = 'a label' }
+            # A late answer: the definition as it was before the column was secured.
+            if ($global:Fake.LateDefinitions -gt 0) { $global:Fake.LateDefinitions--; $d.IsSecured = $false }
             if ($WithOptions) { $d.OptionSet = [ordered]@{ Options = @($Attr.Options | ForEach-Object { [ordered]@{ Value = $_.Value; Label = $_.Label } }) } }
             return [pscustomobject]$d
         }
@@ -55,7 +57,7 @@ BeforeAll {
                     }
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.LookupAttributeMetadata*') { return [pscustomobject]@{ Targets = @($attr.Target) } }
                     return [pscustomobject]@{ LogicalName = $Matches.c; AttributeType = $attr.Type; MaxLength = $attr.Max; DefaultValue = $attr.Default
-                        IsSecured = [bool]$attr.IsSecured; IsAuditEnabled = [pscustomobject]@{ Value = [bool]$attr.IsAuditEnabled }
+                        IsSecured = [bool]$attr.IsSecured; IsAuditEnabled = [pscustomobject]@{ Value = $(if (-not $attr.AuditUnread) { [bool]$attr.IsAuditEnabled }); CanBeChanged = -not $attr.AuditFixed }
                         MetadataId = $(if (-not $f.NoMetadataId) { "id-of-$($Matches.t).$($Matches.c)" })
                         CanBeSecuredForRead = $attr.CannotSecure -ne 'Read'; CanBeSecuredForCreate = $attr.CannotSecure -ne 'Create'; CanBeSecuredForUpdate = $attr.CannotSecure -ne 'Update' }
                 }
@@ -84,9 +86,16 @@ BeforeAll {
                 if ($ExtraHeaders['MSCRM.MergeLabels'] -ne 'true') { throw 'fake: a definition must be sent with MSCRM.MergeLabels' }
                 if ($f.ChoiceNeedsOptions -and $attr.Type -in 'Picklist', 'Boolean' -and -not $withOptions) { throw [System.Exception]::new("API error (PUT $Path) HTTP 400: OptionSet is required") }
                 if ($f.SetBackFails -and -not $Body.IsSecured) { throw [System.Exception]::new("API error (PUT $Path) HTTP 400: set back refused") }
-                # Anything but IsSecured that differs from what the column has now is a fault of the script.
-                $wanted = Get-FakeDefinition $attr $Matches.k $withOptions; $wanted.IsSecured = $Body.IsSecured
-                if (($wanted | ConvertTo-Json -Depth 10) -cne ($Body | ConvertTo-Json -Depth 10)) { throw "fake: the PUT of $name changes more than IsSecured" }
+                # One setting may differ from what the column has now: IsSecured, or the auditing of the candidate payload. Anything else is a fault of the script.
+                $audits = $name -eq 'sprk_event.sprk_candidatepayload' -and $Body.IsAuditEnabled.Value -ne [bool]$attr.IsAuditEnabled
+                $wanted = Get-FakeDefinition $attr $Matches.k $withOptions
+                if ($audits) { $wanted.IsAuditEnabled.Value = $Body.IsAuditEnabled.Value } else { $wanted.IsSecured = $Body.IsSecured }
+                if (($wanted | ConvertTo-Json -Depth 10) -cne ($Body | ConvertTo-Json -Depth 10)) { throw "fake: the PUT of $name changes more than one setting" }
+                if ($audits) {
+                    if (-not $f.AuditIgnored) { $attr.IsAuditEnabled = $Body.IsAuditEnabled.Value }
+                    if ($f.AuditUnsecures) { $attr.IsSecured = $false }
+                    $f.Writes.Add("audited $name=$($Body.IsAuditEnabled.Value)"); return $null
+                }
                 if (-not $f.SecureIgnored) { $attr.IsSecured = $Body.IsSecured }
                 $f.Writes.Add("secured $name=$($Body.IsSecured)"); return $null
             }
@@ -95,8 +104,9 @@ BeforeAll {
                 $c = $Body.SchemaName.ToLowerInvariant()
                 $type = ($Body.'@odata.type' -replace '^Microsoft\.Dynamics\.CRM\.', '' -replace 'AttributeMetadata$', '')
                 $opts = @(); if ($Body.OptionSet.Options) { $opts = @($Body.OptionSet.Options | ForEach-Object { @{ Value = $_.Value; Label = $_.Label.LocalizedLabels[0].Label } }) }
-                # IsSecured counts only when the create request itself carries it. CreatesUnsecured: a platform that drops it.
-                $f.Attrs["$t.$c"] = @{ Type = $type; Max = $Body.MaxLength; Default = $Body.DefaultValue; Options = $opts; IsSecured = ($Body.IsSecured -eq $true -and -not $f.CreatesUnsecured); IsAuditEnabled = ($Body.IsAuditEnabled.Value -eq $true) }
+                # IsSecured counts only when the create request itself carries it. CreatesUnsecured: a platform that drops it. A column is audited unless the
+                # create request says that it is not.
+                $f.Attrs["$t.$c"] = @{ Type = $type; Max = $Body.MaxLength; Default = $Body.DefaultValue; Options = $opts; IsSecured = ($Body.IsSecured -eq $true -and -not $f.CreatesUnsecured); IsAuditEnabled = -not ($Body.IsAuditEnabled -and $Body.IsAuditEnabled.Value -eq $false) }
                 $f.Writes.Add("attribute $t.$c $type"); return $null
             }
             if ($Path -eq 'fieldpermissions') {
@@ -325,10 +335,10 @@ Describe '-Apply: creates once, then is idempotent' {
 
     It 'the script never deletes, retypes or relabels (text check)' {
         $script:Text | Should -Not -Match "-Method\s+'?(PATCH|DELETE)"
-        # Task 405h slice 6: the one PUT is Set-ColumnSecured. That it changes only IsSecured is checked by the fake on every PUT.
+        # Task 405h slice 6: the one PUT is Set-ColumnSetting. That it changes one setting only is checked by the fake on every PUT.
         $puts = [regex]::Matches($script:Text, "-Method\s+'?PUT")
         $puts.Count | Should -Be 1
-        $body = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$null, [ref]$null).Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-ColumnSecured' }, $true)
+        $body = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$null, [ref]$null).Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-ColumnSetting' }, $true)
         $puts[0].Index | Should -BeGreaterThan $body.Extent.StartOffset
         $puts[0].Index | Should -BeLessThan $body.Extent.EndOffset
         # The tenant-wide publish is banned repo-wide by the scoped-publish lint (Publish-SolutionComponents.Tests.ps1), which
@@ -1524,6 +1534,106 @@ Describe 'sprk_candidatepayload is field-secured (task 500b)' {
             $p = Invoke-Script @{ PlanOnly = $true; SecureCandidatePayload = $true }
             $p.Out | Should -Match 'sprk_candidatepayload field-secured'
             $p.Out | Should -Not -Match 'sprk_engineseal|sprk_rulekey'
+            $global:Fake.Calls.Count | Should -Be 0
+        }
+    }
+
+    Context 'it is not audited (task 408b-2)' {
+        BeforeEach {
+            New-Fake
+            $null = Invoke-Script @{ Apply = $true }
+            $global:Fake.Writes.Clear(); $global:Fake.Publishes.Clear(); $global:Fake.Calls.Clear()
+            $script:Payload = $global:Fake.Attrs['sprk_event.sprk_candidatepayload']
+            function Get-OtherSettings { return ($global:Fake.Attrs.Keys | Where-Object { $_ -ne 'sprk_event.sprk_candidatepayload' } | Sort-Object | ForEach-Object { "$_ $($global:Fake.Attrs[$_].IsSecured) $($global:Fake.Attrs[$_].IsAuditEnabled)" }) -join "`n" }
+        }
+
+        It 'the create request turns the auditing of this one column off, and -Verify passes (must fire)' {
+            $script:Payload.IsAuditEnabled | Should -BeFalse -Because 'the fake audits a column unless its create request says that it does not'
+            @($global:Fake.Attrs.Keys | Where-Object { $_ -like 'sprk_event.*' -and $global:Fake.Attrs[$_].IsAuditEnabled -eq $false }) | Should -Be @('sprk_event.sprk_candidatepayload')
+            (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+            (Invoke-Script @{ PlanOnly = $true }).Out | Should -Match 'sprk_candidatepayload +Memo +multiline text, max length 100000, field-secured at create, not audited'
+        }
+
+        It '-Verify part 1 fails when <Case>, and the start of sealing is not recorded then (must fire)' -TestCases @(
+            @{ Case = 'the column is audited'; Change = { $script:Payload.IsAuditEnabled = $true }; Says = 'sprk_event.sprk_candidatepayload is audited, expected not audited \(-Apply -SecureCandidatePayload turns it off\)' }
+            @{ Case = 'the setting cannot be read'; Change = { $script:Payload.AuditUnread = $true }; Says = 'the audit setting of sprk_event.sprk_candidatepayload could not be read' }
+        ) {
+            & $Change
+            foreach ($mode in 'Verify', 'RecordSealStart') {
+                $r = Invoke-Script @{ $mode = $true }
+                $r.Exit | Should -Be 1
+                $r.Out | Should -Match 'Part 1, column checks: FAIL'
+                $r.Out | Should -Match $Says
+            }
+            $global:Fake.Writes.Count | Should -Be 0
+        }
+
+        It '-Apply -SecureCandidatePayload turns it off where the column is audited: this one write, whether or not rows hold a value; the field security and every other column stay; a second run changes nothing (must fire)' {
+            $script:Payload.IsAuditEnabled = $true
+            $global:Fake.PayloadRows = @('row-1')
+            $others = Get-OtherSettings
+            $w = Invoke-Script @{ WhatIf = $true; SecureCandidatePayload = $true }
+            $w.Exit | Should -Be 0 -Because $w.Out
+            $w.Out | Should -Match 'WOULD SET sprk_event.sprk_candidatepayload not audited'
+            $global:Fake.Writes.Count | Should -Be 0
+
+            $r = Invoke-Script @{ Apply = $true; SecureCandidatePayload = $true }
+
+            $r.Exit | Should -Be 0 -Because $r.Out
+            @($global:Fake.Writes) | Should -Be @('audited sprk_event.sprk_candidatepayload=False')
+            ($script:Payload.IsSecured, $script:Payload.IsAuditEnabled) | Should -Be @($true, $false)
+            Get-OtherSettings | Should -Be $others
+            $global:Fake.Publishes | Should -Be @('<importexportxml><entities><entity>sprk_event</entity></entities></importexportxml>')
+            (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+            $global:Fake.Writes.Clear()
+            $again = Invoke-Script @{ Apply = $true; SecureCandidatePayload = $true }
+            $again.Exit | Should -Be 0
+            $again.Out | Should -Match 'skipped  sprk_event.sprk_candidatepayload not audited'
+            $global:Fake.Writes.Count | Should -Be 0
+        }
+
+        It 'a column that has neither is secured and granted first, then not audited (must fire)' {
+            $script:Payload.IsAuditEnabled = $true; $script:Payload.IsSecured = $false
+            $null = $global:Fake.Permissions.Remove(($global:Fake.Permissions | Where-Object { $_.Column -eq 'sprk_candidatepayload' }))
+            (Invoke-Script @{ Apply = $true; SecureCandidatePayload = $true }).Exit | Should -Be 0
+            @($global:Fake.Writes) | Should -Be @('secured sprk_event.sprk_candidatepayload=True', "permission sprk_event.sprk_candidatepayload $($script:WriterId) r=4 c=4 u=4", 'audited sprk_event.sprk_candidatepayload=False')
+        }
+
+        It 'a late answer without the field security is never sent back: <Case> (must fire)' -TestCases @(@{ Case = 'it comes in time'; Late = 3; Exit = 0 }, @{ Case = 'it does not come'; Late = 99; Exit = 1 }) {
+            $script:Payload.IsAuditEnabled = $true
+            $global:Fake.LateDefinitions = $Late
+            $r = Invoke-Script @{ Apply = $true; SecureCandidatePayload = $true }
+            $r.Exit | Should -Be $Exit -Because $r.Out
+            $script:Payload.IsSecured | Should -BeTrue
+            $script:Payload.IsAuditEnabled | Should -Be ($Exit -ne 0)
+            if ($Exit) { $r.Out | Should -Match 'its audit setting was not changed'; $global:Fake.Writes.Count | Should -Be 0 }
+        }
+
+        It 'stops with exit <Exit> when <Case> (must fire)' -TestCases @(
+            @{ Case = 'the setting is not read back as off'; Change = { $global:Fake.AuditIgnored = $true }; Exit = 2; Writes = 1; Says = 'does not read as field-secured and not audited' }
+            @{ Case = 'the column does not read as field-secured afterwards'; Change = { $global:Fake.AuditUnsecures = $true }; Exit = 2; Writes = 1; Says = 'does not read as field-secured and not audited' }
+            @{ Case = 'the setting cannot be changed'; Change = { $script:Payload.AuditFixed = $true }; Exit = 2; Writes = 0; Says = 'the audit setting of sprk_event.sprk_candidatepayload cannot be changed' }
+            @{ Case = 'the setting cannot be read'; Change = { $script:Payload.AuditUnread = $true }; Exit = 1; Writes = 0; Says = 'the audit setting of sprk_event.sprk_candidatepayload could not be read. Nothing was written' }
+            @{ Case = 'the write is refused'; Change = { $global:Fake.Fail['^PUT '] = 'no' }; Exit = 1; Writes = 0; Says = 'Finished before this, and stays \(the script is re-runnable\): nothing' }
+        ) {
+            $script:Payload.IsAuditEnabled = $true
+            & $Change
+            $r = Invoke-Script @{ Apply = $true; SecureCandidatePayload = $true }
+            $r.Exit | Should -Be $Exit -Because $r.Out
+            $r.Out | Should -Match $Says
+            $global:Fake.Writes.Count | Should -Be $Writes
+        }
+
+        It '-Apply without the switch leaves the setting of an existing column as it is, and -Verify says so' {
+            $script:Payload.IsAuditEnabled = $true
+            (Invoke-Script @{ Apply = $true }).Exit | Should -Be 0
+            $global:Fake.Writes.Count | Should -Be 0
+            (Invoke-Script @{ Verify = $true }).Exit | Should -Be 1
+        }
+
+        It 'the plan of the part names it, with no connection' {
+            $p = Invoke-Script @{ PlanOnly = $true; SecureCandidatePayload = $true }
+            $p.Out | Should -Match '4\. sprk_candidatepayload not audited'
             $global:Fake.Calls.Count | Should -Be 0
         }
     }

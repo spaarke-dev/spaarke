@@ -29,7 +29,7 @@ public sealed partial class CandidateRegisterTests
     private Task<bool> CheckAsync()
     {
         var recorder = new CandidateActionRecorder(
-            (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(),
+            (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(), _world.Register,
             (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, _world.Clock, NullLogger<CandidateActionRecorder>.Instance);
         return new CandidateRegisterCheck(_world.Store(), _world.Register, recorder, _access, _world.Notifier(_access), _world.Mock.Object, _world.Clock, _log).RunAsync(default);
     }

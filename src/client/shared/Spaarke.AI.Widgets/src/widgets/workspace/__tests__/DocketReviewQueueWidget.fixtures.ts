@@ -157,7 +157,8 @@ export interface SentRequest {
 /**
  * A fake BFF: `routes` is keyed `"{METHOD} {path}"`, the path being what follows `/api/rules/review-queue` (a notification route keeps
  * its whole path). A list of replies is consumed in order and its last one repeats. A route that is not listed answers 403, as the
- * administrators' route does to others; the notices are the exception, and there are none unless listed.
+ * administrators' route does to others, with two exceptions: there are no notices unless listed, and a preview that is not listed is a
+ * route the server does not have.
  */
 export function fakeBff(routes: Record<string, Reply | Reply[]>) {
   const sent: SentRequest[] = [];
@@ -175,7 +176,12 @@ export function fakeBff(routes: Record<string, Reply | Reply[]>) {
       init,
     });
     const listed =
-      routes[key] ?? (key === NOTICES ? { body: { items: [] } } : problem(403, 'rules.admin.not_docketing_admin'));
+      routes[key] ??
+      (key === NOTICES
+        ? { body: { items: [] } }
+        : path.endsWith('/preview')
+          ? { status: 404, body: null }
+          : problem(403, 'rules.admin.not_docketing_admin'));
     const replies = Array.isArray(listed) ? listed : [listed];
     const reply = replies[Math.min(used[key] ?? 0, replies.length - 1)];
     used[key] = (used[key] ?? 0) + 1;

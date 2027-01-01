@@ -96,6 +96,13 @@ internal static class RunDiagnostics
     /// </summary>
     public const string CandidateActionChangedKind = "CandidateActionChanged";
 
+    /// <summary>
+    /// A run-level kind (task 408b-2): what is stored about the Tasks a person left out is not as this application wrote it, so every Task of the plan was created. A review item with
+    /// <c>rules.exec.task_choice_not_trusted</c> and the Action's id, and nothing of what is stored: a person opens the Action and deletes the Tasks that are not needed. For a docket candidate's
+    /// Action it is on the administrators' list too (<see cref="RunCandidate.ChoiceNotUsed"/>).
+    /// </summary>
+    public const string TaskChoiceNotTrustedKind = "TaskChoiceNotTrusted";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -191,6 +198,10 @@ internal static class RunDiagnostics
     public static RunDiagnostic CandidateActionChanged(Guid actionEventId, string reason) =>
         new(CandidateActionChangedKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId]);
 
+    /// <summary>The review item of an Action whose stored choice is not trusted (<see cref="TaskChoiceNotTrustedKind"/>).</summary>
+    public static RunDiagnostic TaskChoiceNotTrusted(Guid actionEventId) =>
+        new(TaskChoiceNotTrustedKind, RunDiagnosticSeverity.Review, Code: Execution.Core.ExecutorCodes.TaskChoiceNotTrusted, RowIds: [actionEventId]);
+
     /// <summary>The review item of an overdue engine Task that is not verified (<see cref="OverdueTaskUnprovenKind"/>).</summary>
     /// <param name="taskId">The Task.</param>
     /// <param name="nobodyTold">Task 405ac: true when it is settled that none of the people assigned to the Task can be told.</param>
@@ -207,14 +218,15 @@ internal static class RunDiagnostics
     /// <param name="diagnostics">The run's own.</param>
     /// <param name="intents">What this delivery did with each intent.</param>
     /// <param name="renewalInputs">What the executed plan's renewal parts were made from; null when it has none.</param>
-    /// <param name="reviews">The renewal periods this delivery shows (<see cref="PlanExecutionResult.Reviews"/>).</param>
+    /// <param name="reviews">The renewal periods, and since task 408b-2 the choice, that this delivery shows (<see cref="PlanExecutionResult.Reviews"/>).</param>
     /// <param name="truncated">True when the cap left something out: the run then says so (<see cref="RulesRunState.DiagnosticsTruncated"/>).</param>
     public static IReadOnlyList<RunDiagnostic> WithExecution(
         IReadOnlyList<RunDiagnostic>? diagnostics, IReadOnlyList<IntentOutcome>? intents, RenewalInputs? renewalInputs, IReadOnlyList<RunDiagnostic>? reviews,
         out bool truncated)
     {
         var plan = (diagnostics ?? [])
-            .Where(d => d.Kind is not (RenewalSupersededKind or RenewalPeriodReviewKind or RenewalInputsReviewKind or PlannedByEarlierVersionKind or PlannedByLaterVersionKind)).ToList();
+            .Where(d => d.Kind is not (RenewalSupersededKind or RenewalPeriodReviewKind or RenewalInputsReviewKind or PlannedByEarlierVersionKind or PlannedByLaterVersionKind
+                or TaskChoiceNotTrustedKind)).ToList();
         var added = new List<RunDiagnostic>(reviews ?? []);
         if (intents?.Any(i => i.Code == Execution.Core.ExecutorCodes.RenewalSuperseded) == true)
             added.Add(new RunDiagnostic(RenewalSupersededKind, RunDiagnosticSeverity.Review));

@@ -465,6 +465,24 @@ internal static class ExecutorCodes
     internal const string PeriodTaskCompletedText =
         "This Task was completed, but its renewal period is set to 'do not pay'. If the fee was paid, tell an IP administrator.";
 
+    /// <summary>
+    /// Task 408b-2: a person left this Task out when recording the Action (<see cref="Spaarke.Rules.Evaluation.TaskChoices.Apply"/>). Nothing is created for it, and it is finished: not
+    /// owed, not retried, no error. For the run row only: nothing shows this code to anybody.
+    /// </summary>
+    internal const string TaskLeftOut = "rules.exec.task_left_out";
+
+    /// <summary>
+    /// Task 408b-2: which Tasks were left out could not be read, or that one of them has to be created could not be stored first. Nothing of the plan is created and the run is retried, so a
+    /// person has to do something only when the run ends with it: see that the run's row can be read and written, then run it again.
+    /// </summary>
+    internal const string TaskChoiceUnavailable = "rules.exec.task_choice_unavailable";
+
+    /// <summary>
+    /// Task 408b-2: what is stored about the Tasks left out is not as this application wrote it, so every Task of the plan is created. The code of the run's review item, with the Action's
+    /// id. What to do: open the Action and delete the Tasks that are not needed.
+    /// </summary>
+    internal const string TaskChoiceNotTrusted = "rules.exec.task_choice_not_trusted";
+
     /// <summary>Every executor code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
     [
@@ -475,7 +493,7 @@ internal static class ExecutorCodes
         RenewalSuperseded, RenewalInputsNotComparable, RenewalFactNotCounted, NeighbourOutcomeUnknown, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
         NotInThisPass, HeldItemUpdated, HeldItemNotUpdated, HeldItemOtherAction, HeldItemActionMoved, PeriodTaskActionMoved, ActionWithoutRight, ClaimOfAnotherRight, HeldItemTextFull, PeriodBlockedByClosedItem, HeldItemNewerVersion, HeldItemKeepsKey,
         RenewalPlannerTooOld, InstructionLevelUnusable, PeriodNotAsked, PeriodTaskTextFull, PeriodDecisionMomentMissing, PeriodRecordEarlier, PeriodRecordUndated,
-        PeriodAbandonmentKept, PeriodTaskCompleted,
+        PeriodAbandonmentKept, PeriodTaskCompleted, TaskLeftOut, TaskChoiceUnavailable, TaskChoiceNotTrusted,
     ];
 }
 
@@ -518,7 +536,7 @@ internal enum IntentState
     /// <summary>
     /// Task 405c: the other alternative of its renewal period applies, or neither does; nothing created. Task 405n: also a part of a period that is
     /// finished, or of a plan whose inputs have changed, and every intent that is not of the period a check pass is for. Task 405ag: also an intent whose key is
-    /// held for another right. The code says why.
+    /// held for another right. Task 408b-2: also a Task that a person left out when recording the Action. The code says why.
     /// </summary>
     NotChosen,
 }
@@ -589,6 +607,9 @@ internal enum IntentState
 /// <para><b>A plan of an earlier planner (task 405ap; uac-r2).</b> While the renewal switch is on, no renewal is raised from a plan of a planner before
 /// <see cref="RenewalInputsFingerprint.InstructionSourcePlanner"/>: the period is held back with <see cref="ExecutorCodes.RenewalPlannerTooOld"/> and shown, without a call to W3. A period that was
 /// raised before (<see cref="RaisedBeforeAsync"/>) is finished on its own plan; with the two alternatives it gets neither side, because IP is not asked.</para>
+/// <para><b>Tasks a person left out (task 408b-2).</b> A plan with a Task that can be left out has the Action's own choice read once, before anything is created
+/// (<see cref="ReadLeftOutAsync"/>). A left-out Task is <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.TaskLeftOut"/>, before its claim; every other intent runs as without a
+/// choice.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="NullPlanExecutor"/>, the seam task 401 left for this.
 /// (2) Extension: this is that seam's implementation; nothing else applies plans. (3) Cost of doing nothing: no plan is ever applied (FR-17).</para>
 /// </remarks>
@@ -659,6 +680,20 @@ internal sealed partial class PlanExecutor : IPlanExecutor
             return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.AlternativeMissing, outcomes);
         }
 
+        // Task 408b-2: which Tasks a person left out, once for the whole plan and before anything is created. Not known: nothing is.
+        if (await ReadLeftOutAsync(request, ct).ConfigureAwait(false) is not { } leftOut)
+        {
+            var first = true;
+            foreach (var intent in intents)
+            {
+                var asks = first && MayBeLeftOut(request, intent);
+                outcomes.Add(Outcome(intent, GatePolicy.Effective(intent, _settings), asks ? IntentState.Failed : IntentState.NotReached, asks ? ExecutorCodes.TaskChoiceUnavailable : null));
+                first &= !asks;
+            }
+
+            return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.TaskChoiceUnavailable, outcomes);
+        }
+
         // Task 405a (uac-r2 pass 2 F1): a renewal period IP refused for good takes its own Tasks with it. The CycleSchedule evaluator emits a
         // period's RaiseRenewal intent before its Tasks (member keys "{period}/instruction", "/due", "/grace"); each later intent of the same
         // rule under that period is refused with the period's code and never claimed or created. Task 405c: a period still owed after the final
@@ -672,8 +707,8 @@ internal sealed partial class PlanExecutor : IPlanExecutor
         var answers = new Dictionary<(string RuleKey, string Period), PeriodAnswer>();
         var choices = new Dictionary<(string RuleKey, string Period), PeriodChoice>();
 
-        // Task 405n: the renewal periods a person is shown, once each per reason.
-        List<RunDiagnostic>? reviews = null;
+        // Task 405n: the renewal periods a person is shown, once each per reason. Task 408b-2: and a choice that is not trusted.
+        List<RunDiagnostic>? reviews = leftOut.Review is { } notTrusted ? [notTrusted] : null;
 
         // Task 405n: one use of the renewal guard for the whole plan; it holds the right's lease from the first renewal part to the end.
         await using var renewals = _renewals.Begin(request);
@@ -873,7 +908,7 @@ internal sealed partial class PlanExecutor : IPlanExecutor
             var makesNone = request.CheckPeriod is not null && intent is CreateTaskIntent { ClosedOutcome: null }
                             && choices.GetValueOrDefault((intent.Rule.RuleKey, PeriodOf(intent.MemberKey) ?? string.Empty)) is { Code: ExecutorCodes.PeriodOpenSideKept };
             var decidedOn = intent is CreateTaskIntent { ClosedOutcome: not null } ? answers.GetValueOrDefault((intent.Rule.RuleKey, PeriodOf(intent.MemberKey)!))?.DecidedOn : null;
-            var run = held ?? await RunIntentAsync(request, route, intent, gate, handler, proof, decidedOn, makesNone, reviews ??= [], ct).ConfigureAwait(false);
+            var run = held ?? await RunIntentAsync(request, route, intent, gate, handler, proof, decidedOn, makesNone, leftOut.TaskIds, reviews ??= [], ct).ConfigureAwait(false);
             if (decidedOn is not null && choices.GetValueOrDefault((intent.Rule.RuleKey, PeriodOf(intent.MemberKey)!))?.Completed is { } completed)
                 run = await ShowCompletedAsync(request, (CreateTaskIntent)intent, gate, run, completed, reviews ??= [], ct).ConfigureAwait(false);
             var (failed, outcome, standing, owed) = run;
@@ -1393,11 +1428,11 @@ internal sealed partial class PlanExecutor : IPlanExecutor
     /// One intent: claim, then apply at its gate. Returns whether the run must stop (a fault), the intent's outcome and IP's answer about its period.
     /// <paramref name="proof"/> is the renewal guard's, for a part of a renewal period: used by the Task's create here, or by the raise. What a person has to look at is
     /// added to <paramref name="reviews"/>. <paramref name="decidedOn"/>: for a do-not-pay record, the moment of the decision it is of (task 405ap). <paramref name="makesNone"/>: the intent has
-    /// the answer of the row that holds its claim, and without one nothing is made.
+    /// the answer of the row that holds its claim, and without one nothing is made. <paramref name="leftOut"/>: the ids of the Tasks that a person left out (task 408b-2).
     /// </summary>
     private async Task<IntentRun> RunIntentAsync(
         PlanExecutionRequest request, EngineRunRoute route, PlanIntent intent, ContentGate gate, IOutcomeHandler handler, RenewalWriteProof? proof,
-        DateTime? decidedOn, bool makesNone, List<RunDiagnostic> reviews, CancellationToken ct)
+        DateTime? decidedOn, bool makesNone, IReadOnlySet<string> leftOut, List<RunDiagnostic> reviews, CancellationToken ct)
     {
         var mode = ModeOf(gate, handler);
         if (mode != OutcomeApplyMode.Apply && intent is CreateTaskIntent { ClosedOutcome: not null } record)
@@ -1414,6 +1449,10 @@ internal sealed partial class PlanExecutor : IPlanExecutor
         }
 
         var context = new OutcomeContext(request, intent, gate, route);
+
+        // Task 408b-2: before the lease, the guard of a period and the claim. Nothing is read or written for it.
+        if (leftOut.Contains(intent.IntentId))
+            return (false, Outcome(intent, gate, IntentState.NotChosen, ExecutorCodes.TaskLeftOut));
 
         Guid? lookalike = null;
         if (intent is CreateTaskIntent renewalTask && RenewalTaskMember.PeriodOf(intent) is { } period)

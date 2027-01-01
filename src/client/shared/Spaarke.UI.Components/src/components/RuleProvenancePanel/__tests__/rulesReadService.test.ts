@@ -9,6 +9,7 @@
  *  - every documented errorCode of the timeline and provenance routes has its own sentence (a source scan of the server's code classes,
  *    so a new server code fails here);
  *  - a 200 that is not the contract's shape is never an answer;
+ *  - the reason of a left-out Task: every failure is the one answer `cannotBeShown`, and nothing of it is logged;
  *  - RULE_ASSURANCE_NOT_VERIFIED is the server's AssuranceText.NotVerified (a source scan, so the two cannot drift).
  */
 
@@ -139,6 +140,47 @@ describe('rulesReadService wire contract', () => {
             : await service.getTaskProvenance(TASK);
       expect(answer.ok).toBe(false);
     }
+  });
+});
+
+describe('getLeftOutReason', () => {
+  const task = { actionId: TASK, rightId: RIGHT, ruleKey: 'US-PAT-OA', memberKey: 'b1/respond & file' };
+  const ask = (fetchFn: jest.Mock) => createRulesReadService({ fetch: fetchFn, baseUrl: BASE }).getLeftOutReason(task);
+
+  it('GETs the route with the three keys of the Task, and gives the reason or that there is none', async () => {
+    const fetchFn = jest
+      .fn()
+      .mockResolvedValueOnce(json(200, { state: 'shown', reason: 'Agreed <b>by phone</b>' }))
+      .mockResolvedValueOnce(json(200, { state: 'none' }));
+
+    expect(await ask(fetchFn)).toEqual({ state: 'shown', reason: 'Agreed <b>by phone</b>' });
+    expect(await ask(fetchFn)).toEqual({ state: 'none' });
+
+    expect(fetchFn.mock.calls[0][0]).toBe(
+      `https://bff.example.test/api/rules/actions/${TASK}/left-out-reason?rightId=${RIGHT}&ruleKey=US-PAT-OA&memberKey=b1%2Frespond%20%26%20file`
+    );
+    expect(fetchFn.mock.calls[0][1].method).toBe('GET');
+  });
+
+  it.each<[string, () => jest.Mock]>([
+    ['cannotBeShown', () => jest.fn().mockResolvedValue(json(200, { state: 'cannotBeShown' }))],
+    ['a returned 404', () => jest.fn().mockResolvedValue(json(404, { reasonCode: 'x' }))],
+    [
+      'a returned 503',
+      () => jest.fn().mockResolvedValue(json(503, { errorCode: 'rules.timeline.left_out_unavailable' })),
+    ],
+    ['a thrown 404', () => jest.fn().mockRejectedValue(thrown('ApiError', { status: 404 }))],
+    ['a thrown 503', () => jest.fn().mockRejectedValue(thrown('ApiError', { status: 503 }))],
+    ['an ended sign-in', () => jest.fn().mockRejectedValue(thrown('AuthError', {}))],
+    ['a network fault', () => jest.fn().mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['a text without a reason', () => jest.fn().mockResolvedValue(json(200, { state: 'shown' }))],
+    ['another shape', () => jest.fn().mockResolvedValue(json(200, null))],
+  ])('%s is the same answer, and nothing is logged', async (_, fetchFn) => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map(level =>
+      jest.spyOn(console, level).mockImplementation(() => undefined)
+    );
+    expect(await ask(fetchFn())).toEqual({ state: 'cannotBeShown' });
+    logs.forEach(log => expect(log).not.toHaveBeenCalled());
   });
 });
 

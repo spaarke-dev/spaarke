@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
+using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Connectors;
@@ -76,6 +77,9 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         }
     }
 
+    /// <summary>More registrations of a test, made last.</summary>
+    private Action<IServiceCollection>? MoreServices { get; set; }
+
     private async Task StartAsync(bool standIns)
     {
         await DisposeAsync();
@@ -93,6 +97,9 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
         builder.Services.AddRulesModule();
         builder.Services.AddSingleton(FeedWorld.NewCache()); // the office connectors' lists
+        builder.Services.RemoveAll<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>(); // the closes that were not finished: none
+        builder.Services.AddScoped<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>(
+            sp => new Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue.FakeCloseRecords(sp.GetService<Spaarke.Dataverse.IGenericEntityService>()));
         Sources.AddTo(builder.Services);
 
         if (!standIns)
@@ -120,6 +127,8 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         builder.Services.AddSingleton(callers.Object);
         builder.Services.RemoveAll<ISystemUserIdentityResolver>();
         builder.Services.AddSingleton(identities.Object);
+
+        MoreServices?.Invoke(builder.Services);
 
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -191,7 +200,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     private async Task AssertConfirmAndCorrectRefusedAsync(Guid candidateId)
     {
-        foreach (var verb in new[] { "confirm", "correct" })
+        foreach (var verb in new[] { "confirm", "correct", "preview" })
         {
             var response = await DispositionAsync(candidateId, verb);
 
@@ -227,6 +236,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     {
         { "GET", "" },
         { "GET", "/{id}" },
+        { "POST", "/{id}/preview" },
         { "POST", "/{id}/confirm" },
         { "POST", "/{id}/correct" },
         { "POST", "/{id}/reassign" },
@@ -288,6 +298,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     [Theory(DisplayName = "501: an unreadable candidate and a missing one give the identical 404 on the card and every disposition; nothing is written")]
     [InlineData("GET", "/{id}")]
+    [InlineData("POST", "/{id}/preview")]
     [InlineData("POST", "/{id}/confirm")]
     [InlineData("POST", "/{id}/correct")]
     [InlineData("POST", "/{id}/reassign")]
@@ -314,6 +325,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     [Theory(DisplayName = "501: a caller who reads the right but cannot write it is 403 on every disposition; nothing is written")]
     [MemberData(nameof(Verbs))]
+    [InlineData("preview")]
     public async Task ReadWithoutWrite_Is403(string verb)
     {
         var candidate = Seed();
@@ -329,6 +341,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     [Theory(DisplayName = "501: a write check that faults, or that answers no right at all, is the uniform 404 on every disposition; nothing is written")]
     [MemberData(nameof(Verbs))]
+    [InlineData("preview")]
     public async Task AWriteCheckThatCannotAllow_Is404(string verb)
     {
         var candidate = Seed();
@@ -386,6 +399,68 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         IdsOf(body).Should().Equal(existing);
         notPermitted.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ErrorCodeOf(notPermitted)).Should().Be("rules.candidate.not_permitted");
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "408b-2 must-fire: the preview of a candidate is its Action's Tasks as leaveOut takes them, and says that none can be left out here yet; nothing is written")]
+    public async Task ThePreview_IsTheTasksOfThePlan()
+    {
+        var open = await OpenChoiceDoor.CreateAsync();
+        MoreServices = services =>
+        {
+            services.RemoveAll<InteractiveRulesService>();
+            services.AddSingleton(open.Service);
+            services.AddSingleton(open.Dataverse);
+        };
+        await StartAsync(standIns: false);
+        var candidate = Seed();
+        Grant(candidate.RightId);
+
+        var response = await SendAsync("POST", $"{Queue}/{candidate.Id:D}/preview", new { version = VersionNow(candidate.Id) });
+        var corrected = await SendAsync("POST", $"{Queue}/{candidate.Id:D}/preview", new { version = VersionNow(candidate.Id), officeDate = "2026-12-03" });
+        var refused = await SendAsync("POST", $"{Queue}/{candidate.Id:D}/preview", new { version = VersionNow(candidate.Id), actionTypeCode = " " });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await JsonOf(response);
+        body.EnumerateObject().Select(p => p.Name).Should().Equal("canLeaveOut", "tasks", "stays", "laterTasks", "unavailableFacts");
+        body.GetProperty("canLeaveOut").GetBoolean().Should().BeFalse();
+        var task = body.GetProperty("tasks").EnumerateArray().First();
+        task.EnumerateObject().Select(p => p.Name).Should().Equal("taskId", "dueDate", "name", "taskClass", "canBeLeftOut", "reasonRequired", "alternative");
+        var planned = (await open.TasksAsync(candidate))[0];
+        (task.GetProperty("taskId").GetString(), task.GetProperty("dueDate").GetString()).Should().Be((planned.IntentId, OpenChoiceDoor.Ask(planned).DueDate));
+        (await JsonOf(corrected)).GetProperty("tasks").EnumerateArray().First().GetProperty("dueDate").GetString()
+            .Should().Be(OpenChoiceDoor.Ask((await open.TasksAsync(candidate, date: new DateOnly(2026, 12, 3)))[0]).DueDate);
+        (refused.StatusCode, await ErrorCodeOf(refused)).Should().Be((HttpStatusCode.BadRequest, GateCodes.CorrectionInvalid));
+        NothingWritten();
+        open.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408b-2 must-fire: a plan that cannot be made now is one 503 with a stable code; a confirmed candidate is a 409")]
+    public async Task ThePreview_WithoutAPlan_Is503()
+    {
+        var open = await OpenChoiceDoor.CreateAsync();
+        MoreServices = services =>
+        {
+            services.RemoveAll<InteractiveRulesService>();
+            services.AddSingleton(open.Service);
+            services.AddSingleton(open.Dataverse);
+        };
+        await StartAsync(standIns: false);
+        var candidate = Seed();
+        Grant(candidate.RightId);
+
+        open.Fault = new HttpRequestException("down");
+        var faulted = await DispositionAsync(candidate.Id, "preview");
+        open.Fault = null;
+        open.NoRight = true;
+        var notFound = await DispositionAsync(candidate.Id, "preview");
+        Store.Mutate(candidate.Id, c => c with { State = CandidateState.Dismissed });
+        var decided = await DispositionAsync(candidate.Id, "preview");
+
+        faulted.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeOf(faulted)).Should().Be("rules.candidate.choice_unavailable");
+        (await Normalised(notFound)).Should().Be(await Normalised(faulted), "a right that is gone meanwhile is no other answer");
+        (decided.StatusCode, await ErrorCodeOf(decided)).Should().Be((HttpStatusCode.Conflict, GateCodes.Dismissed));
         NothingWritten();
     }
 
@@ -1134,6 +1209,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     [Theory(DisplayName = "500b must-fire: a version the caller's checks were not made on is 409, also when it is the stored one by the time the decision is made")]
     [MemberData(nameof(Verbs))]
+    [InlineData("preview")]
     public async Task AVersionThatWasNotChecked_Is409(string verb)
     {
         var candidate = Seed();
@@ -1149,6 +1225,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
 
     [Theory(DisplayName = "500b must-fire: a decision without a version, or with something that is not one, is 400 and nothing is written")]
     [MemberData(nameof(Verbs))]
+    [InlineData("preview")]
     public async Task ADecisionWithoutAVersion_Is400(string verb)
     {
         var candidate = Seed();
@@ -1222,6 +1299,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
     [Theory(DisplayName = "500b must-fire: a confirm and a correct on a closed right are 422 with the stable code and write nothing")]
     [InlineData("confirm")]
     [InlineData("correct")]
+    [InlineData("preview")]
     public async Task AClosedRight_Is422(string verb)
     {
         var candidate = Seed();

@@ -15,6 +15,8 @@
  *   left alone.
  * - A plan is a preview. It is read tolerantly: what cannot be read is "No preview."; a withheld plan, and a plan with no new deadline,
  *   say which of the two it is.
+ * - What a decision would bring is asked for the card as it is, or with the event type and the date that are typed, while a decision is
+ *   offered on it. Where the server has no answer to give (404), nothing is said about it.
  * - A correction needs the event type, a complete office date and a value for every fact. It names the facts only when one of them was
  *   changed, and then all of them.
  */
@@ -48,11 +50,13 @@ export interface ReviewQueuePage {
 
 /** `CandidateCase`. */
 export interface AttentionCase {
-  /** Null only for `OFFICE_ANSWER_WAITING`, which is about a right and has no suggestion. */
+  /** Null only for the kinds that have no suggestion (`kindHasSuggestion`). */
   candidateId: string | null;
   kind: string;
   reason: string | null;
   rightId: string;
+  /** The closed Task, only of `CLOSE_NOT_FINISHED`. */
+  taskId?: string;
 }
 
 /** `AttentionPage`. */
@@ -197,6 +201,10 @@ export const CODE_DATE_ON_RIGHT = 'rules.candidate.date_on_right';
 export const CODE_EARLIER_CORRECTION = 'rules.candidate.earlier_correction';
 export const CODE_FINISHING = 'rules.candidate.finishing';
 export const CODE_UNAVAILABLE = 'rules.candidate.unavailable';
+export const CODE_CONFLICT = 'rules.candidate.conflict';
+export const CODE_CHOICE_NOT_AS_PLANNED = 'rules.candidate.choice_not_as_planned';
+export const CODE_CHOICE_REASON_NEEDED = 'rules.candidate.choice_reason_needed';
+export const CODE_CHOICE_UNAVAILABLE = 'rules.candidate.choice_unavailable';
 export const CODE_INVALID_CONTINUATION = 'rules.review.invalid_continuation';
 export const CODE_INTERNAL_ONLY = 'sdap.access.deny.internal_callers_only';
 
@@ -206,6 +214,10 @@ export const WITHHELD_DECISION_TEXT =
   'Some values come from a source you cannot open, so someone else has to decide this.';
 export const WITHHELD_VALUE_TEXT = 'This value comes from a source you cannot open.';
 export const RECORDED_TEXT = 'Recorded. The deadlines are being calculated.';
+export const RECORDED_NONE_TEXT = 'Confirmed. No Tasks will be created. The Action is still recorded.';
+export const RECORDED_WITHOUT_TEXT = 'Confirmed. The Tasks appear in a few moments, without the ones you left out.';
+export const TASKS_CHANGED_TEXT = 'The Tasks changed since you opened this. Nothing was saved. Check them again.';
+export const TASKS_UNAVAILABLE_TEXT = "The Tasks can't be shown now. Nothing was changed. Try again.";
 export const ALREADY_DONE_TEXT = 'This was already done.';
 export const DISMISSED_TEXT = 'Dismissed. Nothing was created.';
 export const REASSIGNED_TEXT = 'The reviewer was changed.';
@@ -238,7 +250,9 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   'rules.candidate.invalid': 'This could not be done. Sign in again.',
   'rules.candidate.not_permitted': 'You cannot record events on this right.',
   [CODE_ACTION_EXISTS]: ACTION_EXISTS_TEXT,
-  'rules.candidate.conflict': 'Someone changed this in the meantime.',
+  [CODE_CHOICE_NOT_AS_PLANNED]: TASKS_CHANGED_TEXT,
+  [CODE_CHOICE_UNAVAILABLE]: TASKS_UNAVAILABLE_TEXT,
+  [CODE_CONFLICT]: 'Someone changed this in the meantime.',
   'rules.candidate.right_closed':
     'The right is closed. Nothing was recorded. If the Action should be recorded, the right must be reopened first.',
   'rules.candidate.dismissed': 'This was already dismissed.',
@@ -286,6 +300,20 @@ export function readFailureText(failure: ReviewFailure): string {
   if (failure.code === CODE_UNAVAILABLE) return NOT_AVAILABLE_HERE_TEXT;
   return codeText(failure.code) ?? statusText(failure.status, false);
 }
+
+/**
+ * The sentence for a preview that could not be read. Null for 404: the server has no preview, or the suggestion is gone, which the next
+ * decision says. The card then shows what it shows without one.
+ */
+export function previewFailureText(failure: ReviewFailure): string | null {
+  const { status, code } = failure;
+  if (status === 404) return null;
+  if (status === null || status >= 500) return TASKS_UNAVAILABLE_TEXT;
+  return codeText(code) ?? statusText(status, false);
+}
+
+/** True for a refusal that is about the Tasks left out: the Tasks are then read again. */
+export const isChoiceRefusal = (code: string | null): boolean => !!code && code.startsWith('rules.candidate.choice_');
 
 /** The sentence for a failed decision. */
 export function decisionFailureText(decision: ReviewDecision, failure: ReviewFailure): string {
@@ -598,6 +626,46 @@ export function correctionOf(draft: CorrectionDraft): CorrectionRequest | null {
 }
 
 // -------------------------------------------------------------------------------------------------------------------------------
+// The preview of a decision
+// -------------------------------------------------------------------------------------------------------------------------------
+
+/** What the preview is read for. */
+export interface PreviewAsk {
+  /** That of the card on screen. */
+  version: string;
+  /** The typed event type, or null for the card's own. */
+  actionTypeCode: string | null;
+  /** The typed date, or null for the card's own. */
+  officeDate: string | null;
+  /** The event type and the date that result: another value is another Action. */
+  action: string;
+  /** True while the typed event type or date cannot be saved. The values are then the card's own. */
+  incomplete: boolean;
+}
+
+/** What to ask for this card and what is typed on it; null when no decision is offered on it, or its values are withheld. */
+export function previewAskOf(card: ReviewCard | null, draft: CorrectionDraft | null): PreviewAsk | null {
+  if (!card?.version || hasWithheld(card)) return null;
+  const { status, actionTypeCode, officeDate } = card.candidate;
+  const open = status === 'open';
+  if (!open && !(status === 'finishing' && card.stopReason && stoppedCard(card.stopReason, open).confirmAgain)) {
+    return null;
+  }
+  const typing = open && draft && draftStillFits(draft, card) ? draft : null;
+  const problems = typing ? draftProblems(typing) : null;
+  const incomplete = !!problems && (problems.actionTypeCode !== null || problems.officeDate !== null);
+  const typedType = typing && !incomplete ? typing.actionTypeCode.trim() : actionTypeCode;
+  const typedDate = typing && !incomplete ? typing.officeDate : officeDate;
+  return {
+    version: card.version,
+    actionTypeCode: typedType === actionTypeCode ? null : typedType,
+    officeDate: typedDate === officeDate ? null : typedDate,
+    action: `${typedType} ${typedDate}`,
+    incomplete,
+  };
+}
+
+// -------------------------------------------------------------------------------------------------------------------------------
 // Notices
 // -------------------------------------------------------------------------------------------------------------------------------
 
@@ -613,7 +681,7 @@ const NOTICE_TEXT: Readonly<Record<string, string>> = {
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
-const has = (table: Readonly<Record<string, string>>, key: string): boolean =>
+const has = (table: Readonly<Record<string, unknown>>, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(table, key);
 
 /** The notices of this screen among the pending notifications, in the order of the route. */
@@ -640,6 +708,13 @@ export function candidateNotices(items: PendingNoticeItem[]): ReviewNotice[] {
 /** An office's answer about the right waits to be saved. */
 export const OFFICE_ANSWER_WAITING = 'officeAnswerWaiting';
 
+/** A close at which a person left out Tasks was not finished, or not as the person left it. */
+export const CLOSE_NOT_FINISHED = 'closeNotFinished';
+
+/** False for the kinds that are about a right or a Task, not about a suggestion. */
+export const kindHasSuggestion = (kind: string): boolean =>
+  kind !== OFFICE_ANSWER_WAITING && kind !== CLOSE_NOT_FINISHED;
+
 const CASE_TEXT: Readonly<Record<string, string>> = {
   deleted: 'A suggestion was deleted before anyone decided it. Check the right.',
   confirmationStopped: 'A confirmation could not be finished. Check the right, then confirm it again.',
@@ -661,6 +736,47 @@ const ACTION_CASE_TEXT: Readonly<Record<string, string>> = {
 
 /** The same case with a reason this screen does not know: it makes no claim about the Action's Tasks. */
 const ACTION_CHANGED_CASE_TEXT = "The Action isn't as it was confirmed. Please check it.";
+
+const ALL_CREATED_TEXT =
+  "The choice of Tasks could not be used, so all Tasks were created. Open the Action and delete the ones that aren't needed.";
+const MAY_BE_MISSING_TEXT = 'This Task was closed, but its next Tasks may be missing. Check them.';
+
+/** Why what a person left out was not used (`TaskChoiceNotUsed`), with the words that are true of a confirmation. */
+const CHOICE_CASE_TEXT: Readonly<Record<string, string>> = {
+  not_trusted: ALL_CREATED_TEXT,
+  other_choice: 'This Action already had a choice of Tasks from an earlier confirmation. That one was used.',
+  closed_again: ALL_CREATED_TEXT,
+  already_recorded: MAY_BE_MISSING_TEXT,
+};
+
+/** Why a close was not finished (`CloseFinishCodes`), and the reasons above after which its next Tasks may be missing. */
+const CLOSE_MAY_MISS_TASKS: readonly string[] = [
+  'other_choice',
+  'already_recorded',
+  'task_gone',
+  'task_open',
+  'other_close',
+  'marks_apart',
+  'action_changed',
+  'right_changed',
+  'not_verified',
+  'not_ordinary',
+  'nothing_to_record',
+  'tries_spent',
+];
+
+/** The same of a close. */
+const CLOSE_CASE_TEXT: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(CLOSE_MAY_MISS_TASKS.map(reason => [reason, MAY_BE_MISSING_TEXT])),
+  not_trusted: ALL_CREATED_TEXT,
+  closed_again: ALL_CREATED_TEXT,
+};
+
+/** The kinds about Tasks left out: the words of their known reasons, and those of a reason this screen does not know. */
+const LEFT_OUT_CASES: Readonly<Record<string, { known: Readonly<Record<string, string>>; other: string }>> = {
+  choiceNotUsed: { known: CHOICE_CASE_TEXT, other: 'Check this suggestion.' },
+  [CLOSE_NOT_FINISHED]: { known: CLOSE_CASE_TEXT, other: MAY_BE_MISSING_TEXT },
+};
 
 const STOP_REASON_TEXT: Readonly<Record<string, string>> = {
   right_gone: 'The right is not there any more.',
@@ -721,6 +837,10 @@ export const caseText = (kind: string, reason: string | null = null): string => 
   if (kind === 'actionNotAsConfirmed') {
     return reason !== null && has(ACTION_CASE_TEXT, reason) ? ACTION_CASE_TEXT[reason] : ACTION_CHANGED_CASE_TEXT;
   }
+  if (has(LEFT_OUT_CASES, kind)) {
+    const { known, other } = LEFT_OUT_CASES[kind];
+    return reason !== null && has(known, reason) ? known[reason] : other;
+  }
   return CASE_TEXT[kind] ?? 'Check this suggestion.';
 };
 
@@ -736,9 +856,12 @@ export function caseReason(item: AttentionCase): { text: string; support: boolea
     // A known reason is already the case's text.
     return has(ACTION_CASE_TEXT, item.reason) ? null : { text: `Reason: ${item.reason}`, support: true };
   }
+  if (has(LEFT_OUT_CASES, item.kind)) {
+    return has(LEFT_OUT_CASES[item.kind].known, item.reason) ? null : { text: `Reason: ${item.reason}`, support: true };
+  }
   return { text: `Reason: ${item.reason}`, support: item.kind === 'rowRefused' };
 }
 
 /** False when the card of a case may not be there, or there is none: the screen then links to the right only. */
 export const caseHasCard = (kind: string): boolean =>
-  kind !== 'deleted' && kind !== 'rowRefused' && kind !== OFFICE_ANSWER_WAITING;
+  kind !== 'deleted' && kind !== 'rowRefused' && kindHasSuggestion(kind);

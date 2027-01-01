@@ -46,7 +46,7 @@ public static class TimelineProjector
         [PlanDiagnosticKind.OutsideRuleRange] = null,
         [PlanDiagnosticKind.RuleNotMatched] = null,
 
-        // Information about the Tasks a person left out: the projection gets none, and shows none.
+        // Information about the Tasks a person left out: the simulated steps are given none, and the timeline shows none of these. The Tasks themselves: TimelineProjection.LeftOut.
         [PlanDiagnosticKind.LeftOutByPerson] = null,
     };
 

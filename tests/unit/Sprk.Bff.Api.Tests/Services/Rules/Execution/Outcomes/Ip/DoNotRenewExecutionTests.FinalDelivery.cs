@@ -395,7 +395,7 @@ public sealed partial class DoNotRenewExecutionTests
             {
                 Action = new EvaluationAction { ActionId = EvaluationRig.ActionId.ToString("D"), TypeCode = Trigger, BaseDate = Grant },
                 Facts = facts,
-                Rules = index.RulesForAction(Trigger, blocks.Blocks),
+                Rules = index.RulesForAction(Trigger, blocks.Blocks, []),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
                 Catalog = content.Catalog,

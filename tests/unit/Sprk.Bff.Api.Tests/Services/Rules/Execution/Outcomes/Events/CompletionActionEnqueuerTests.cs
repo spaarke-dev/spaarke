@@ -514,7 +514,7 @@ public sealed class CompletionActionEnqueuerTests
         var release = RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, RenewalReleaseTestData.CatalogWithNotPayable());
         var enqueuer = new CompletionActionEnqueuer(_dataverse.Object, _claims, _jobs.Object,
             new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
-            Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), NullLogger<CompletionActionEnqueuer>.Instance)
+            Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), new Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder(_dataverse.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance), NullLogger<CompletionActionEnqueuer>.Instance)
         {
             ReleaseSource = (_, _) => Task.FromResult(release),
         };
@@ -577,9 +577,25 @@ public sealed class CompletionActionEnqueuerTests
             });
     }
 
-    private CompletionActionEnqueuer Enqueuer() => new(_dataverse.Object, _claims, _jobs.Object,
+    [Fact(DisplayName = "408b-2: a period's own record never asks for a close with a list: it records and submits as before, although the Task's provenance names one")]
+    public async Task APeriodsOwnRecord_AsksForNoCloseRecord()
+    {
+        _rows[RenewalTask][EngineEventColumns.FieldProvenance] =
+            $"{{\"{EngineEventColumns.CompletionOutcome}\":{{\"source\":\"Human\",\"closedBy\":\"{Guid.NewGuid():D}\",\"closeId\":\"{Guid.NewGuid():D}\"}}}}";
+        var period = new RenewalPeriodCompletion(SourceAction, Right, 2, EventOutcomeTestData.RenewalFiled, new LocalDate(2027, 1, 15),
+            new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1", EventOutcomeTestData.ContentHash), "the close");
+
+        foreach (var _ in new[] { "first", "repeat" })
+            (await Enqueuer(new Closures.NoCloseRecords(_dataverse.Object)).RecordPeriodAsync(period, "corr-408b", CancellationToken.None)).State.Should().Be(CompletionRecordState.Enqueued);
+
+        _claims.Creates.Should().Be(1);
+        _submitted.Select(j => j.IdempotencyKey).Should().HaveCount(2).And.OnlyContain(key => key == _submitted[0].IdempotencyKey);
+    }
+
+    private CompletionActionEnqueuer Enqueuer(RunRecorder? runs = null) => new(_dataverse.Object, _claims, _jobs.Object,
         new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
         Evaluation.TrustedRightTestSupport.Over(_dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
+        runs ?? new RunRecorder(_dataverse.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance),
         NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     private static RecordedTaskOutcome Completed(Guid task, int? period) =>

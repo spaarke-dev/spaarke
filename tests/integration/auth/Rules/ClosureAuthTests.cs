@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
@@ -932,6 +933,125 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     private void Repoint(Guid task, Guid action) =>
         _rig.Repoint(task, action, _rig.Rows[task].GetAttributeValue<string>(EngineEventColumns.MemberKey));
 
+    // ── Tasks to leave out (task 408b-2) ──
+
+    private static readonly object[] OneToLeaveOut = [new { taskId = "task", dueDate = "2027-01-01", reason = "agreed" }];
+
+    [Fact(DisplayName = "408b-2: production's own service refuses a list on every closing route, and nothing is written; a bulk close and a confirmation do so after the caller's rights")]
+    public async Task AList_IsRefusedOnEveryRoute()
+    {
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SiblingB, AccessRights.Read | AccessRights.Write);
+
+        var close = await SendAsync(Post($"{ClosureTestRig.TaskA:D}/close", new { outcome = "Completed", rightId = ClosureTestRig.Right, leaveOut = OneToLeaveOut }), authenticated: true);
+        close.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCode(close)).Should().Be(ClosureCodes.LeaveOutNotAvailable);
+
+        async Task<string> BulkCode()
+        {
+            var bulk = await SendAsync(
+                Post("close-bulk", new { items = new[] { new { taskId = ClosureTestRig.TaskA, outcome = "Completed", rightId = ClosureTestRig.Right, leaveOut = OneToLeaveOut } } }), authenticated: true);
+            return JsonNode.Parse(await bulk.Content.ReadAsStringAsync())!["items"]![0]!["errorCode"]!.GetValue<string>();
+        }
+
+        async Task<string> ConfirmCode() =>
+            await ErrorCode(await SendAsync(Post($"{ClosureTestRig.TaskA:D}/confirm", new { rightId = ClosureTestRig.Right, leaveOut = OneToLeaveOut }), authenticated: true));
+
+        (await BulkCode()).Should().Be(ClosureCodes.LeaveOutNotAccepted);
+        (await ConfirmCode()).Should().Be(ClosureCodes.LeaveOutNotAccepted);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+        (await BulkCode()).Should().NotBe(ClosureCodes.LeaveOutNotAccepted);
+        (await ConfirmCode()).Should().NotBe(ClosureCodes.LeaveOutNotAccepted);
+
+        _rig.Writes.Should().BeEmpty();
+        _rig.ConfirmRuns.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408b-2: over an open door the route asks for the caller's own Write on the right, and gives the plan to the caller as the server knows them")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AList_NeedsWriteOnTheRight(bool mayWriteTheRight)
+    {
+        var list = await ListCloseRig.CreateAsync();
+        await DisposeAsync();
+        _rig = list.Rows;
+        _clock = list.Clock;
+        await InitializeAsync();
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.OfRights = mayWriteTheRight ? AccessRights.Read | AccessRights.Write : AccessRights.Read;
+
+        var response = await SendAsync(
+            Post($"{ClosureTestRig.TaskA:D}/close", new { outcome = "Completed", rightId = ClosureTestRig.Right, completedDate = ClosureTestRig.Today, leaveOut = list.TheFirst }), authenticated: true);
+
+        Probe.Calls.Should().Contain((CandidateAuthorization.RightEntitySet, ClosureTestRig.Right, true));
+        if (mayWriteTheRight)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            await list.ShouldLeaveOutTheFirstAsync();
+            list.Records.Should().ContainSingle().Which.ClosedBy.Should().Be(ClosureTestRig.Person);
+            return;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.RightNotWritable);
+        list.Records.Should().BeEmpty();
+        _rig.Writes.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408b-2 auth: the preview of a close asks what a close with a list asks: 401, internal users only, Write on the Task (404 without Read), Read and Write on its Action, Write on the right; it writes nothing")]
+    [InlineData("anonymous", 401, null)]
+    [InlineData("contact", 403, null)]
+    [InlineData("external", 403, null)]
+    [InlineData("fault", 403, null)]
+    [InlineData("no rights on the Task", 404, null)]
+    [InlineData("Read on the Task", 403, null)]
+    [InlineData("Read on the Action", 403, ClosureCodes.SourceActionNotWritable)]
+    [InlineData("Read on the right", 403, ClosureCodes.RightNotWritable)]
+    [InlineData("all", 200, null)]
+    public async Task ThePreview_AsksWhatTheCloseAsks(string who, int status, string? code)
+    {
+        var list = await ListCloseRig.CreateAsync();
+        await DisposeAsync();
+        _rig = list.Rows;
+        _clock = list.Clock;
+        await InitializeAsync();
+        if (who is "contact" or "external" or "fault")
+            Caller = who;
+        if (who != "no rights on the Task")
+            Probe.Grant(ClosureTestRig.TaskA, who == "Read on the Task" ? AccessRights.Read : AccessRights.Read | AccessRights.Write);
+        if (who == "Read on the Action")
+            Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+        Probe.OfRights = who == "Read on the right" ? AccessRights.Read : AccessRights.Read | AccessRights.Write;
+
+        var response = await SendAsync(
+            Post($"{ClosureTestRig.TaskA:D}/close/preview", new { outcome = "Completed", rightId = ClosureTestRig.Right, completedDate = ClosureTestRig.Today }), authenticated: who != "anonymous");
+
+        ((int)response.StatusCode).Should().Be(status, await response.Content.ReadAsStringAsync());
+        if (code is not null)
+            (await ErrorCode(response)).Should().Be(code);
+        if (who == "no rights on the Task")
+        {
+            var absent = await SendAsync(Post($"{Absent:D}/close/preview", new { outcome = "Completed", rightId = ClosureTestRig.Right }), authenticated: true);
+            (await Normalised(response)).Should().Be(await Normalised(absent));
+        }
+
+        if (status == 200)
+        {
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+            body.Select(p => p.Key).Should().BeEquivalentTo("canLeaveOut", "tasks", "stays", "laterTasks", "unavailableFacts");
+            body["canLeaveOut"]!.GetValue<bool>().Should().BeTrue();
+            body["tasks"]!.AsArray().Select(t => t!["taskId"]!.GetValue<string>()).Should().Contain(list.Tasks.Select(t => t.IntentId));
+        }
+
+        _rig.Writes.Should().BeEmpty();
+        _rig.ConfirmRuns.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Claims.Rows.Should().BeEmpty();
+    }
+
+    private static HttpRequestMessage Post(string route, object body) => new(HttpMethod.Post, $"/api/rules/tasks/{route}") { Content = JsonContent.Create(body) };
+
     private async Task<HttpResponseMessage> CloseAsync(Guid task, string outcome = "Completed", bool authenticated = true, DateOnly? on = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{task:D}/close")
@@ -1003,6 +1123,9 @@ public sealed class ClosureAuthTests : IAsyncLifetime
 
         public Dictionary<Guid, Exception> Faults { get; } = new();
 
+        /// <summary>The caller's rights on every IP right (task 408b-2: a list asks for Write).</summary>
+        public AccessRights OfRights { get; set; } = AccessRights.None;
+
         /// <summary>Runs each time a record is asked about.</summary>
         public Action? OnAsked { get; set; }
 
@@ -1015,6 +1138,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
             ct.ThrowIfCancellationRequested();
             if (Faults.TryGetValue(recordId, out var fault))
                 return Task.FromException<AccessRights>(fault);
+            if (entitySet == CandidateAuthorization.RightEntitySet)
+                return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) ? AccessRights.None : OfRights);
 
             return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || entitySet != Set
                 ? AccessRights.None

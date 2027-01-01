@@ -25,7 +25,7 @@ public sealed class CompiledIndexTests
             var keys = Content.Rules.Where(r => r.Document.Match.Trigger is ActionTypeTrigger t && t.Answers(trigger)).Select(r => r.Document.RuleKey).ToHashSet();
             var expected = Content.Rules.Where(r => keys.Contains(r.Document.RuleKey)).ToList();
 
-            index.RulesForAction(trigger, []).SequenceEqual(expected).Should().BeTrue("the rules of " + trigger + " are the scan's, in bundle order");
+            index.RulesForAction(trigger, [], []).SequenceEqual(expected).Should().BeTrue("the rules of " + trigger + " are the scan's, in bundle order");
             expected.Count.Should().BeLessThan(Content.Rules.Count, "the control: the index narrows the release");
         }
 

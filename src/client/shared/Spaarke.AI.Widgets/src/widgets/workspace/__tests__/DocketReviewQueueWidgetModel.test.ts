@@ -7,6 +7,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { messageForFailure } from '@spaarke/ui-components';
 import {
   NO_FILTERS,
   bandReasonTexts,
@@ -150,6 +151,71 @@ describe('sentences', () => {
     const item = { candidateId: CANDIDATE, rightId: CANDIDATE, kind: 'confirmationStopped', reason };
     expect(caseText(item.kind, reason)).toBe(words);
     expect(caseReason(item)).toBeNull();
+  });
+
+  const ALL_CREATED =
+    "The choice of Tasks could not be used, so all Tasks were created. Open the Action and delete the ones that aren't needed.";
+  const MAY_BE_MISSING = 'This Task was closed, but its next Tasks may be missing. Check them.';
+
+  it.each([
+    ['choiceNotUsed', 'not_trusted', ALL_CREATED],
+    [
+      'choiceNotUsed',
+      'other_choice',
+      'This Action already had a choice of Tasks from an earlier confirmation. That one was used.',
+    ],
+    ['choiceNotUsed', 'closed_again', ALL_CREATED],
+    ['choiceNotUsed', 'already_recorded', MAY_BE_MISSING],
+    ['closeNotFinished', 'not_trusted', ALL_CREATED],
+    ['closeNotFinished', 'closed_again', ALL_CREATED],
+    ['closeNotFinished', 'other_choice', MAY_BE_MISSING],
+    ['closeNotFinished', 'tries_spent', MAY_BE_MISSING],
+    ['closeNotFinished', 'task_gone', MAY_BE_MISSING],
+  ])('words %s with the reason %s, without its code', (kind, reason, words) => {
+    expect(caseText(kind, reason)).toBe(words);
+    expect(caseReason({ candidateId: null, rightId: RIGHT, kind, reason })).toBeNull();
+  });
+
+  it.each([
+    ['choiceNotUsed', 'Check this suggestion.'],
+    ['closeNotFinished', MAY_BE_MISSING],
+  ])('shows a reason of %s it does not know in small print, and none where there is none', (kind, words) => {
+    const item = { candidateId: null, rightId: RIGHT, kind };
+    for (const reason of ['rules.completion.new_code', 'constructor']) {
+      expect(caseText(kind, reason)).toBe(words);
+      expect(caseReason({ ...item, reason })).toEqual({ text: `Reason: ${reason}`, support: true });
+    }
+    expect(caseText(kind, null)).toBe(words);
+    expect(caseReason({ ...item, reason: null })).toBeNull();
+  });
+
+  it('a close has no suggestion to open, a confirmation has one', () => {
+    expect(caseHasCard('closeNotFinished')).toBe(false);
+    expect(caseHasCard('choiceNotUsed')).toBe(true);
+  });
+
+  it('knows every reason that the server has a name for', () => {
+    const rules = path.resolve(__dirname, '../../../../../../../server/api/Sprk.Bff.Api/Services/Rules');
+    const codesOf = (file: string, name: string): string[] => {
+      const from = path.join(rules, file);
+      if (!fs.existsSync(from)) return []; // a consumer build without the server tree
+      const body = fs.readFileSync(from, 'utf8').split(`internal static class ${name}`)[1].split(/^}/m)[0];
+      const codes = [...body.matchAll(/internal const string \w+ = "([a-z_]+)"/g)].map(m => m[1]);
+      expect(codes.length).toBeGreaterThan(3);
+      return codes;
+    };
+    const notUsed = codesOf('Evaluation/RunRecorder.Candidate.cs', 'TaskChoiceNotUsed');
+    const finish = codesOf('Closures/ClosureService.Finish.cs', 'CloseFinishCodes');
+    const shown = (kind: string, codes: string[]) =>
+      codes.filter(reason => caseReason({ candidateId: null, rightId: RIGHT, kind, reason }) !== null);
+    expect(shown('choiceNotUsed', notUsed)).toEqual([]);
+    expect(shown('closeNotFinished', [...notUsed, ...finish])).toEqual([]);
+  });
+
+  it('a choice that is too large reads the same at a close as here', () => {
+    expect(messageForFailure(422, 'rules.closure.leave_out_too_large', null)).toBe(
+      decisionFailureText('confirm', failure(422, 'rules.candidate.payload_too_large'))
+    );
   });
 
   it.each(['right_changed', 'tries_spent', 'no_person'])('asks to confirm again after %s', reason => {
@@ -322,6 +388,18 @@ describe('the plan', () => {
 describe('the client of the routes', () => {
   const ONE = `/${CANDIDATE}`;
 
+  it("asks for the preview with the values that are not the card's own", async () => {
+    const answer = { canLeaveOut: true, tasks: [], stays: [], laterTasks: [], unavailableFacts: [] };
+    const bff = fakeBff({ [`POST ${ONE}/preview`]: [{ body: answer }, { body: answer }, { body: { tasks: [] } }] });
+    const service = createReviewQueueService({ fetch: bff.fetch, baseUrl: BFF });
+    const ask = { version: 'v7', actionTypeCode: null, officeDate: null, action: 'X 2026-01-01', incomplete: false };
+    expect(await service.preview(CANDIDATE, ask)).toEqual({ ok: true, value: answer });
+    await service.preview(CANDIDATE, { ...ask, officeDate: '2026-01-02' });
+    expect(bff.sent.map(s => s.body)).toEqual([{ version: 'v7' }, { version: 'v7', officeDate: '2026-01-02' }]);
+    // An answer of another shape is no preview.
+    expect((await service.preview(CANDIDATE, ask)).ok).toBe(false);
+  });
+
   it('sends each decision as one POST', async () => {
     const bff = fakeBff({
       'GET ': { body: { items: [], continuation: null, incomplete: false } },
@@ -390,6 +468,10 @@ describe('the client of the routes', () => {
   it.each([
     ['officeAnswerWaiting', null, true],
     ['officeAnswerWaiting', undefined, false],
+    ['closeNotFinished', null, true],
+    ['closeNotFinished', undefined, false],
+    ['choiceNotUsed', CANDIDATE, true],
+    ['choiceNotUsed', null, false],
     ['deleted', CANDIDATE, true],
     ['deleted', null, false],
     ['newKind', null, false],

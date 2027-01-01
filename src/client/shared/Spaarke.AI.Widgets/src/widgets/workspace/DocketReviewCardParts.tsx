@@ -1,12 +1,22 @@
 /**
  * DocketReviewCardParts - the three parts of a review card (spaarke-rules-engine-r1 task 600, FR-36): where the suggestion came from
- * with the positions its facts were read at, the facts with their grounding, and the Tasks the engine would create.
+ * with the positions its facts were read at, the facts with their grounding, and the Tasks the engine would create: the ones the
+ * decision would bring now, which the person chooses from (`DocketTaskChoice`), or without that answer the ones of the stored plan.
  *
  * The card's answer carries positions, not text, so a position is what is highlighted. ADR-021: Fluent v9 and tokens only.
  */
 import * as React from 'react';
-import { Badge, Button, Text, makeStyles, tokens } from '@fluentui/react-components';
-import { RULE_ASSURANCE_NOT_VERIFIED } from '@spaarke/ui-components';
+import {
+  Badge,
+  Button,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
+  Text,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components';
+import { DocketTaskChoice, RULE_ASSURANCE_NOT_VERIFIED } from '@spaarke/ui-components';
 import {
   DATE_PASSED_TEXT,
   PREVIEW_TEXT,
@@ -25,8 +35,10 @@ import {
   type ReviewCard,
 } from './DocketReviewQueueWidgetModel';
 import { useName, type ReviewNames } from './DocketReviewQueueWidgetNames';
+import type { CardPreview } from './DocketReviewCardPreview';
 
 export const NO_POSITION_TEXT = 'No position in a source.';
+export const READING_TEXT = 'Reading...';
 
 const useStyles = makeStyles({
   part: { display: 'flex', flexDirection: 'column', rowGap: tokens.spacingVerticalXS, minWidth: 0 },
@@ -184,32 +196,99 @@ const PlannedTaskRow: React.FC<{ task: PlannedTask; names: ReviewNames; today: s
   );
 };
 
-export const CardPlan: React.FC<{ card: ReviewCard; names: ReviewNames }> = ({ card, names }) => {
+export interface CardPlanProps {
+  card: ReviewCard;
+  names: ReviewNames;
+  /** What the decision would bring, and the person's choice of it. */
+  tasks: CardPreview;
+  /** The element that says why the preview is not there: it is being read, or could not be. */
+  stateId: string;
+  /** What to say of a preview that could not be read; null for nothing. */
+  failureText: string | null;
+  /** Offers to read again. */
+  onRetry?: () => void;
+  /** True while the choices can't be changed. */
+  disabled: boolean;
+  missingAt: readonly string[];
+  focusOn: { taskId: string; count: number } | null;
+}
+
+export const CardPlan: React.FC<CardPlanProps> = ({
+  card,
+  names,
+  tasks: { preview, upToDate, loading, changed, choices, setChoices },
+  stateId,
+  failureText,
+  onRetry,
+  disabled,
+  missingAt,
+  focusOn,
+}) => {
   const styles = useStyles();
   const tasks = React.useMemo(() => plannedTasks(card.plan), [card.plan]);
   const note = planNote(card.plan);
   const today = todayIso();
+  const section = React.useRef<HTMLElement>(null);
   return (
-    <section className={styles.part} aria-label="Deadlines this would create">
+    <section ref={section} tabIndex={-1} className={styles.part} aria-label="Deadlines this would create">
       <div className={styles.line}>
         <Text as="h3" weight="semibold">
           Deadlines this would create
         </Text>
-        {tasks.length > 0 ? (
+        {(preview?.tasks ?? tasks).length > 0 ? (
           <Badge appearance="tint" color="warning" shape="rounded">
             {RULE_ASSURANCE_NOT_VERIFIED}
           </Badge>
         ) : null}
       </div>
       <Text className={styles.meta}>{PREVIEW_TEXT}</Text>
-      {tasks.length > 0 ? (
-        <ul className={styles.list}>
-          {tasks.map(task => (
-            <PlannedTaskRow key={task.key} task={task} names={names} today={today} />
-          ))}
-        </ul>
+      <div id={stateId} role="status" data-testid="docket-review-preview-state">
+        {loading ? <Spinner size="tiny" label={READING_TEXT} /> : null}
+        {failureText ? (
+          <MessageBar intent="warning">
+            <MessageBarBody>{failureText}</MessageBarBody>
+          </MessageBar>
+        ) : null}
+      </div>
+      {failureText && onRetry ? (
+        <div>
+          <Button
+            size="small"
+            disabledFocusable={disabled}
+            onClick={() => {
+              // The button goes away with the failure.
+              section.current?.focus();
+              onRetry();
+            }}
+          >
+            Try again
+          </Button>
+        </div>
       ) : null}
-      {note ? <Text>{note}</Text> : null}
+      {preview ? (
+        <DocketTaskChoice
+          preview={preview}
+          choices={choices}
+          onChange={setChoices}
+          changed={changed}
+          outdated={!upToDate}
+          disabled={disabled}
+          missingAt={missingAt}
+          focusOn={focusOn}
+          today={today}
+        />
+      ) : (
+        <>
+          {tasks.length > 0 ? (
+            <ul className={styles.list}>
+              {tasks.map(task => (
+                <PlannedTaskRow key={task.key} task={task} names={names} today={today} />
+              ))}
+            </ul>
+          ) : null}
+          {note ? <Text>{note}</Text> : null}
+        </>
+      )}
     </section>
   );
 };

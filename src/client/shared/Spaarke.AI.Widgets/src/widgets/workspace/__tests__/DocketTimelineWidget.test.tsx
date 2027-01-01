@@ -11,13 +11,15 @@
  *  - the family route's 503 before an IP family source exists is "not available yet", never an empty timeline;
  *  - a 403/404 is "not available" with no rows and no counts;
  *  - an engine Task opens the provenance side panel for that Task; a projected item has no provenance button;
+ *  - Tasks a person left out are a group of their own, in no count; the reason is asked for on request, is plain text, and is gone when
+ *    the row closes or the timeline is read again; every failure is one sentence;
  *  - diagnostics (NotStarted and ExpectedMilestoneRecorded included) are notes, never errors; "Missed" is never shown.
  */
 import '@testing-library/jest-dom';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 // jsdom does not implement ResizeObserver; Fluent's MessageBar uses it for reflow.
@@ -33,9 +35,12 @@ import {
   FAMILY_UNAVAILABLE_CODE,
   RULES_NOT_AVAILABLE_MESSAGE,
   RULE_ASSURANCE_NOT_VERIFIED,
+  RULE_LEFT_OUT_TEXT,
+  createRulesReadService,
   type RuleFamilyTimeline,
   type RuleRightTimeline,
   type RuleTimelineEntry,
+  type RuleTimelineLeftOutTask,
   type RulesReadService,
 } from '@spaarke/ui-components';
 
@@ -131,6 +136,7 @@ const fakeService = (overrides: Partial<FakeService> = {}): FakeService => ({
   getTaskProvenance: jest.fn().mockResolvedValue({ ok: true, value: { taskId: TASK, source: 'manual', sources: [] } }),
   getRightTimeline: jest.fn().mockResolvedValue({ ok: true, value: rightTimeline([actualTask(), projected()]) }),
   getFamilyTimeline: jest.fn(),
+  getLeftOutReason: jest.fn(),
   ...overrides,
 });
 
@@ -398,6 +404,198 @@ describe('DocketTimelineWidgetView - family', () => {
     expect(screen.queryByText(EMPTY_TIMELINE_MESSAGE)).not.toBeInTheDocument();
     expect(rows()).toHaveLength(0);
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DocketTimelineWidgetView - Tasks left out', () => {
+  const ACTION = '40000000-0000-4000-8000-000000000001';
+  const PERSON = '50000000-0000-4000-8000-000000000001';
+  const REASON = 'Agreed with <b>the client</b>\n**by phone**';
+
+  const leftOut = (overrides: Partial<RuleTimelineLeftOutTask> = {}): RuleTimelineLeftOutTask => ({
+    actionId: ACTION,
+    ruleKey: 'US-PAT-IDS',
+    ruleVersion: 3,
+    memberKey: 'due',
+    typeCode: 'PAT.IDS.FILE',
+    date: '2027-02-02',
+    seenDate: '2027-02-02',
+    leftOutBy: PERSON,
+    leftOutByName: 'Ada Example',
+    leftOutAt: '2026-12-09T12:00:00Z',
+    hasReason: true,
+    ...overrides,
+  });
+
+  const withLeftOut = (tasks: RuleTimelineLeftOutTask[], overrides: Partial<FakeService> = {}): FakeService =>
+    fakeService({
+      getRightTimeline: jest.fn().mockImplementation(async () => ({
+        ok: true,
+        value: rightTimeline([actualTask(), projected()], { leftOutByPerson: tasks }),
+      })),
+      getLeftOutReason: jest.fn().mockResolvedValue({ state: 'shown', reason: REASON }),
+      ...overrides,
+    });
+
+  const group = () => screen.findByRole('region', { name: RULE_LEFT_OUT_TEXT.heading });
+  const show = () => screen.getByRole('button', { name: /^Show reason: PAT\.IDS\.FILE, 2027-02-02$/ });
+  const hide = () => screen.getByRole('button', { name: /^Hide reason: PAT\.IDS\.FILE, 2027-02-02$/ });
+
+  it('are a group of their own under the entries, with name, date and who; never a row of the timeline', async () => {
+    renderView(withLeftOut([leftOut()]));
+    const section = await group();
+    expect(within(section).getByRole('heading', { name: 'Tasks left out' })).toBeInTheDocument();
+    expect(section).toHaveTextContent('2027-02-02');
+    expect(section).toHaveTextContent('PAT.IDS.FILE');
+    expect(section).toHaveTextContent('Left out by Ada Example on 2026-12-09');
+    expect(rows()).toHaveLength(2);
+    const entries = screen.getByRole('list', { name: 'Timeline' });
+    expect(entries).not.toHaveTextContent('PAT.IDS.FILE');
+    expect(entries.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('there is no group when none is given', async () => {
+    renderView(withLeftOut([]));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByText(RULE_LEFT_OUT_TEXT.heading)).not.toBeInTheDocument();
+  });
+
+  it('without a name the line has the date only, and never the id', async () => {
+    renderView(withLeftOut([leftOut({ leftOutByName: undefined })]));
+    const section = await group();
+    expect(within(section).getByText('Left out on 2026-12-09')).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain(PERSON);
+  });
+
+  it('without a reason it says so, has no button and asks nothing', async () => {
+    const service = withLeftOut([leftOut({ hasReason: false })]);
+    renderView(service);
+    expect(within(await group()).getByText('No reason given.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reason/i })).not.toBeInTheDocument();
+    expect(service.getLeftOutReason).not.toHaveBeenCalled();
+  });
+
+  it('the reason is asked for when the reader opens it, and is plain text', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const service = withLeftOut([leftOut()], {
+      getLeftOutReason: jest.fn().mockReturnValue(new Promise(resolve => (answer = resolve))),
+    });
+    renderView(service);
+    await group();
+    expect(service.getLeftOutReason).not.toHaveBeenCalled();
+    expect(show()).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(show());
+    expect(service.getLeftOutReason).toHaveBeenCalledTimes(1);
+    expect(service.getLeftOutReason).toHaveBeenCalledWith({
+      actionId: ACTION,
+      rightId: RIGHT,
+      ruleKey: 'US-PAT-IDS',
+      memberKey: 'due',
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Reading...');
+    expect(hide()).toHaveAttribute('aria-expanded', 'true');
+
+    answer({ state: 'shown', reason: REASON });
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(`Reason: ${REASON}`));
+    expect(screen.getByRole('status').querySelector('*')).toBeNull();
+  });
+
+  it('closing the row takes the reason away, and opening it again asks again; nothing is stored', async () => {
+    const stored = jest.spyOn(Storage.prototype, 'setItem');
+    const service = withLeftOut([leftOut()]);
+    renderView(service);
+    await group();
+    fireEvent.click(show());
+    await screen.findByText(/Agreed with/);
+
+    fireEvent.click(hide());
+    expect(document.body.innerHTML).not.toContain('Agreed with');
+
+    service.getLeftOutReason.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(show());
+    expect(service.getLeftOutReason).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status')).toHaveTextContent('Reading...');
+    expect(document.body.innerHTML).not.toContain('Agreed with');
+    expect(stored).not.toHaveBeenCalled();
+  });
+
+  it('an answer that arrives after the row was closed is not kept', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const service = withLeftOut([leftOut()], {
+      getLeftOutReason: jest
+        .fn()
+        .mockReturnValueOnce(new Promise(resolve => (answer = resolve)))
+        .mockReturnValue(new Promise(() => undefined)),
+    });
+    renderView(service);
+    await group();
+    fireEvent.click(show());
+    fireEvent.click(hide());
+    fireEvent.click(show());
+    await act(async () => answer({ state: 'shown', reason: REASON }));
+    expect(screen.getByRole('status')).toHaveTextContent('Reading...');
+  });
+
+  it('reading the timeline again closes the row', async () => {
+    const service = withLeftOut([leftOut()]);
+    renderView(service);
+    await group();
+    fireEvent.click(show());
+    await screen.findByText(/Agreed with/);
+
+    fireEvent.click(screen.getByRole('switch', { name: SHOW_PROJECTED_LABEL }));
+    await waitFor(() => expect(service.getRightTimeline).toHaveBeenCalledTimes(2));
+    await group();
+    expect(show()).toHaveAttribute('aria-expanded', 'false');
+    expect(document.body.innerHTML).not.toContain('Agreed with');
+    expect(service.getLeftOutReason).toHaveBeenCalledTimes(1);
+  });
+
+  const answered = (status: number, body: unknown) => async () =>
+    ({ ok: status === 200, status, json: async () => body }) as unknown as Response;
+
+  it.each<[string, () => Promise<Response>]>([
+    ['404', answered(404, { reasonCode: 'sdap.access.deny.record_unavailable' })],
+    ['503', answered(503, { errorCode: 'rules.timeline.left_out_unavailable' })],
+    ['a network fault', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['cannotBeShown', answered(200, { state: 'cannotBeShown' })],
+  ])('%s: the one sentence', async (_, fetchFn) => {
+    const { getLeftOutReason } = createRulesReadService({ fetch: fetchFn, baseUrl: 'https://bff.example' });
+    renderView(withLeftOut([leftOut()], { getLeftOutReason: jest.fn(getLeftOutReason) }));
+    const section = await group();
+    fireEvent.click(show());
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe("The reason can't be shown now."));
+    expect(section.textContent).toBe(
+      "Tasks left out2027-02-02PAT.IDS.FILELeft out by Ada Example on 2026-12-09Hide reasonThe reason can't be shown now."
+    );
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('a family lists them in date order, each with its member, and asks with the right of that member', async () => {
+    const service = withLeftOut([], {
+      getFamilyTimeline: jest.fn().mockResolvedValue({
+        ok: true,
+        value: {
+          familyId: FAMILY,
+          asOf: '2026-12-21',
+          includeProjected: true,
+          members: [
+            { rightId: RIGHT, suppressedProjected: 0, leftOutByPerson: [leftOut({ date: '2027-05-05' })] },
+            { rightId: RIGHT_B, suppressedProjected: 0, leftOutByPerson: [leftOut()] },
+          ],
+          entries: [actualTask()],
+          diagnostics: [],
+        },
+      }),
+    });
+    renderView(service, { kind: 'family', id: FAMILY });
+    await group();
+    const tasks = screen.getAllByTestId('docket-timeline-left-out-task');
+    expect(tasks.map(t => /Member \d/.exec(t.textContent ?? '')?.[0])).toEqual(['Member 2', 'Member 1']);
+    fireEvent.click(show());
+    expect(service.getLeftOutReason).toHaveBeenCalledWith(expect.objectContaining({ rightId: RIGHT_B }));
+    await screen.findByText(/Agreed with/);
   });
 });
 
