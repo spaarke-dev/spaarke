@@ -286,6 +286,18 @@ public static class ConfiguredOwnerTeam
     }
 
     /// <summary>
+    /// Whether the user is a member of <paramref name="teamId"/>, read app-only from <c>teammembership</c>. No cache: one read per call.
+    /// A Dataverse fault and cancellation propagate.
+    /// </summary>
+    internal static async Task<bool> HasMemberAsync(IGenericEntityService dataverse, Guid teamId, Guid systemUserId, CancellationToken ct)
+    {
+        var membership = new QueryExpression("teammembership") { ColumnSet = new ColumnSet("teamid"), TopCount = 1, NoLock = true };
+        membership.Criteria.AddCondition("teamid", ConditionOperator.Equal, teamId);
+        membership.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, systemUserId);
+        return (await dataverse.RetrieveMultipleAsync(membership, ct).ConfigureAwait(false))?.Entities is { Count: > 0 };
+    }
+
+    /// <summary>
     /// <paramref name="businessUnitId"/> and every business unit above it, up to and including the root, each with whether it is disabled
     /// (which only a caller of <see cref="ConfiguredOwnerTeamResolution.UnitsToRoot"/> reads); <c>null</c> when a unit on the
     /// way cannot be read, or the chain loops or is longer than <c>RestrictedContentOwnerTeam.MaxParentWalk</c>. A Dataverse fault

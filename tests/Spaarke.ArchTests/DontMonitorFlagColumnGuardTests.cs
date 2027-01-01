@@ -83,6 +83,27 @@ public class DontMonitorFlagColumnGuardTests
         Assert.Empty(tables.SelectMany(t => Problems(t, EntityOf(t))));
     }
 
+    /// <summary>The tables whose Entity.xml declares the column.</summary>
+    private static string[] TablesDeclaringTheColumn(IEnumerable<string> entityXml) =>
+        entityXml.Where(xml => xml.Contains(Column, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(xml => XDocument.Parse(xml).Descendants("entity"))
+            .Where(e => e.Descendants("attribute").Any(a => string.Equals((string?)a.Element("LogicalName"), Column, StringComparison.OrdinalIgnoreCase)))
+            .Select(e => ((string)e.Attribute("Name")!).ToLowerInvariant()).Distinct().Order(StringComparer.Ordinal).ToArray();
+
+    [Fact(DisplayName = "Onboarding 043: no other table declares the Don't Monitor column, sprk_billingevent included")]
+    public void NoOtherTableDeclaresTheColumn()
+    {
+        Assert.NotNull(EntityOf("sprk_billingevent"));
+        Assert.Equal(TablesFromCode(), TablesDeclaringTheColumn(AccessModelSourceColumnsGuardTests.RepoEntityFiles().Select(f => f.Xml)));
+    }
+
+    [Theory(DisplayName = "Onboarding 043: must fire on a billing event that declares the column; must not fire on another column")]
+    [InlineData("sprk_dontmonitor", 1)]
+    [InlineData("sprk_dontmonitored", 0)]
+    public void TheOtherTablesCheck_Fires(string column, int tables) =>
+        Assert.Equal(tables, TablesDeclaringTheColumn(
+            [$"<Entity><EntityInfo><entity Name=\"sprk_BillingEvent\"><attributes><attribute><LogicalName>{column}</LogicalName></attribute></attributes></entity></EntityInfo></Entity>"]).Length);
+
     [Fact(DisplayName = "Onboarding 041: the three Don't Monitor profiles hold exactly the planned permissions, and no other profile holds one")]
     public void TheProfiles_HoldExactlyThePlan()
     {
