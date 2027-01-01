@@ -411,6 +411,34 @@ public sealed class DontMonitorEndpointsContractTests : IClassFixture<DontMonito
         TheUnknownWriteIsLogged(always, false, "DBConcurrencyException", "RecordChanged");
     }
 
+    [Fact]
+    public async Task ARecordWrittenDuringThePass_IsEvaluatedAgainOnce_BeforeTheFlagIsCleared()
+    {
+        var once = new DontMonitorWorld(flagged: true);
+        var willRaise = 0;
+        once.Pass = _ =>
+        {
+            var result = new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = willRaise };
+            if (willRaise == 0) once.SetFlag(true);
+            willRaise = 1;
+            return Task.FromResult(result);
+        };
+        var asked = await once.ApplyAsync(false);
+        (asked.Status, asked.Confirm!.WillRaise).Should().Be((DontMonitorStatus.ConfirmationRequired, 1), "the second pass evaluates the record as it is now");
+        NothingIsWritten(once);
+
+        var always = new DontMonitorWorld(flagged: true);
+        always.Pass = _ =>
+        {
+            always.SetFlag(true);
+            return Task.FromResult(new SignalBaselineResult(SignalBaselineOutcome.Completed));
+        };
+        (await always.ApplyAsync(false)).Status.Should().Be(DontMonitorStatus.RecordChanged);
+        always.Steps.Count(s => s == "pass").Should().Be(2);
+        NothingIsWritten(always);
+        always.ServiceLog.Entries.Should().NotContain(e => e.EventId == DecisionRecordEvents.DontMonitorNotAnswered);
+    }
+
     // ── After a flag write that met another row version: it can have landed ──────────────────────────────────────────────
 
     private const string TheRecordChanged = "The record changed while the request ran. Check the record and send the request again.";

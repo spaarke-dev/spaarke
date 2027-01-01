@@ -17,8 +17,8 @@ namespace Sprk.Bff.Api.Services.Monitoring;
 /// <para><b>Order.</b> The Decision Record of the request id first: a repeat writes nothing, whatever the flag is now. Then everything that can
 /// refuse the Decision Record. When the flag has the value already, only a Decision Record is written. Otherwise the request id is looked for once
 /// more, the flag is written, and the Decision Record last.</para>
-/// <para><b>A second attempt</b> follows a flag write that met another row version, which can be the one of this request's own write
-/// (<see cref="Progress"/>). It goes on with what this request did before: the counts of its last pass stay in the Decision Record, and nobody can
+/// <para><b>A second attempt</b> follows a record that changed during the pass, or a flag write that met another row version, which can be the one
+/// of this request's own write (<see cref="Progress"/>). It goes on with what this request did before: the counts of its last pass stay in the Decision Record, and nobody can
 /// tell who set a flag that has the value after this request tried to write it; the record and the answer say that. An end without a Decision
 /// Record is logged, and its answer does not say that nothing was changed.</para>
 /// <para><b>A clear</b> baselines the record first, while the flag is on (<see cref="SignalBaseline.BaselineRecordAsync"/>); only Completed goes
@@ -92,9 +92,10 @@ public sealed class DontMonitorService
                 if (await AttemptAsync(request, confirm, callerToken, progress, limit.Token, ct).ConfigureAwait(false) is { } first)
                     return first;
 
-                // A record that changed between the read and the write is read and decided again, once, also for a caller who has gone.
+                // A record that changed between the read and the write is read and decided again, once, also for a caller who has
+                // gone when the flag write may have landed.
                 using var second = new CancellationTokenSource(PassLimit + WriteLimit, _clock);
-                return await AttemptAsync(request, confirm, callerToken, progress, limit.Token, second.Token).ConfigureAwait(false)
+                return await AttemptAsync(request, confirm, callerToken, progress, limit.Token, progress.WriteFault is null ? ct : second.Token).ConfigureAwait(false)
                     ?? new DontMonitorResult(DontMonitorStatus.RecordChanged);
             }
             catch (DecisionRecordRefusedException ex)
@@ -127,7 +128,7 @@ public sealed class DontMonitorService
         public bool? ChangedWhenFound => WriteFault is null ? false : null;
     }
 
-    /// <summary>One whole decision; null when the flag write met another row version.</summary>
+    /// <summary>One whole decision; null when the record has another row version than the one the pass evaluated, or the flag write met one.</summary>
     /// <param name="ct">The caller's cancellation, or for a second attempt its own limit.</param>
     private async Task<DontMonitorResult?> AttemptAsync(
         DontMonitorDecisionRecordRequest request, DontMonitorConfirmation? confirm, string? callerToken, Progress progress,
@@ -164,6 +165,7 @@ public sealed class DontMonitorService
             if (await ReadAsync(request.Subject, ct).ConfigureAwait(false) is not { } after)
                 return new DontMonitorResult(DontMonitorStatus.RecordNotFound);
 
+            var evaluated = record.Version;
             record = after;
             filing = await _decisions.PreflightDontMonitorDecisionAsync(request, ct).ConfigureAwait(false);
             var again = await _access.DecideAsync(callerToken, request.Subject.Entity, request.Subject.Id, ct).ConfigureAwait(false);
@@ -171,6 +173,8 @@ public sealed class DontMonitorService
                 return new DontMonitorResult(again.Status == DontMonitorStatus.Ok ? DontMonitorStatus.Unavailable : again.Status);
             if (!record.Flag)
                 return await RecordFoundAsync(request, filing, progress, ct).ConfigureAwait(false);
+            if (record.Version != evaluated)
+                return null;
         }
 
         if (await _decisions.FindDontMonitorDecisionAsync(request, ct).ConfigureAwait(false) is { } meanwhile)

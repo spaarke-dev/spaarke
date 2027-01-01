@@ -129,6 +129,7 @@ A screen that offers this shows who can read the reason next to the field, befor
 - Every new request id writes a Decision Record, also when the flag has the value already. That record has `flagChanged: false`, the outcome
   Unchanged and the text "the flag already had this value when this request ran". A clear that finds the flag off runs no pass; its record has
   `baselineRan: false` and no numbers.
+- A clear whose record changed during the pass is decided once more, with a new pass, before the flag is written.
 - When the write of the flag meets another row version, the request is decided once more. The counts of its last completed pass stay, so its
   record never has `baselineRan: false`. When the flag then has the value, nobody can tell who set it: the record has `flagChanged: "unknown"`,
   the outcome Unknown and the text "the flag has this value; whether this request or somebody else set it is not known", and the answer has
@@ -261,6 +262,7 @@ Each rule was broken once, the named test failed, and the file was restored.
 | The review page has no words for the two codes, and counts them as decisions | `decisionModel.test.ts`, the three tests of Don't Monitor |
 | The owner is not asked before the flag | `ARecordWithoutAnOwnerForItsDecision_Is409_BeforeTheFlagAndThePass` |
 | The caller's cancellation counts after the flag write | `ACallerWhoGoesAwayAtTheFlagWrite_LeavesNoFlagWithoutItsDecision` (strengthened: it passed at first) |
+| A record that changed during the pass is not evaluated again | `ARecordWrittenDuringThePass_IsEvaluatedAgainOnce_BeforeTheFlagIsCleared` |
 | A changed row version is not read again | `ARecordWrittenMeanwhile_IsDecidedAgainOnce_AndThenIs409` |
 | Read is enough | `AMemberWithoutTheRights_IsRefused_AndTheTeamIsNotAsked` |
 | A membership that is not told is a missing one (access; reader) | `AQuestionThatIsNotAnswered_IsUnavailable_AndNeverAMissingRight` |
