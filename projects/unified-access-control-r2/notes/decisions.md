@@ -4391,3 +4391,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: PR 5180 LANDED as 29380d1ebea7e5d45903a7eb0a718c6b9b9d5871 (tree equals the agreed head merged in). Onboarding 046: the one added role line is live on dev since 17:01:56Z, read back.
 - 2027-01-01: PR 5190 (RegardingResolver 1.6.15, opening a saved record changes nothing, #5080): AGREE at 2aaedd831c499c7137a76c65f1403ef98daef646 by reading. SpaarkeMaster 1.6.0.1 needs the control at 1.6.15.
 - 2027-01-01: PR 5190: AGREE at the new head e87dc04b189bf7861dea59a3267da71c9fb397b1 by reading. Issue #5193 is fixed before SpaarkeMaster 1.6.0.1; full SHA to uac-r2.
+- 2027-01-01: PR 5173 (onboarding 046) LANDED as 4b8b0e898eff88d0997ff03e6eec4c795f6638c1 (tree equals the agreed head merged in). No Don't Monitor flag before its marked test on dev with build 129.
