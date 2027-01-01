@@ -3078,7 +3078,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         var setNotToSend = false;
         try
         {
-            senderAccount = await _accountService.GetSendAccountByEmailAsync(senderResult.Email!, cancellationToken);
+            // Strict: accounts that cannot be read must not count as "no account on Yes".
+            senderAccount = (await _accountService.QuerySendEnabledAccountsStrictAsync(cancellationToken))
+                .FirstOrDefault(a => string.Equals(a.EmailAddress, senderResult.Email, StringComparison.OrdinalIgnoreCase));
             setNotToSend = senderAccount is null && await _accountService.IsSetNotToSendAsync(senderResult.Email!, cancellationToken);
         }
         catch (Exception ex)

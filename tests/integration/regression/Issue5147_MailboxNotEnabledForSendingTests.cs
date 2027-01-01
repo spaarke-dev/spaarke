@@ -32,7 +32,7 @@ public sealed class Issue5147_MailboxNotEnabledForSendingTests
     private readonly List<Entity> _accounts = [];
     private readonly List<string> _sentFrom = [];
     private int _created;
-    private bool _accountsUnreadable;
+    private Func<string, bool> _accountsUnreadable = _ => false;
 
     /// <summary>Named, or as the default sender of a request that names none; an account taken out of use afterwards still says No.</summary>
     [Theory]
@@ -60,6 +60,7 @@ public sealed class Issue5147_MailboxNotEnabledForSendingTests
     [InlineData("another mailbox is set to No")]
     [InlineData("a second account of the mailbox is set to Yes")]
     [InlineData("the accounts cannot be read")]
+    [InlineData("the accounts set to Yes cannot be read")]
     public async Task EveryOtherMailbox_SendsAsBefore(string accounts)
     {
         switch (accounts)
@@ -73,7 +74,12 @@ public sealed class Issue5147_MailboxNotEnabledForSendingTests
                 break;
             case "the accounts cannot be read":
                 Account(Mailbox, sendEnabled: false);
-                _accountsUnreadable = true; // #4167: the send goes ahead, with a warning in the log
+                _accountsUnreadable = _ => true; // #4167: the send goes ahead, with a warning in the log
+                break;
+            case "the accounts set to Yes cannot be read":
+                Account(Mailbox, sendEnabled: false, state: 1);
+                Account(Mailbox, sendEnabled: true);
+                _accountsUnreadable = filter => filter.Contains("sprk_sendenabled eq true", StringComparison.Ordinal);
                 break;
         }
 
@@ -143,7 +149,7 @@ public sealed class Issue5147_MailboxNotEnabledForSendingTests
         });
         var dataverse = new Mock<IDataverseService>();
         dataverse.Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns((string filter, string _, CancellationToken _) => _accountsUnreadable
+            .Returns((string filter, string _, CancellationToken _) => _accountsUnreadable(filter)
                 ? Task.FromException<Entity[]>(new TimeoutException("Dataverse did not answer"))
                 : Task.FromResult(Answer(filter)));
         var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));

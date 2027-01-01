@@ -76,7 +76,7 @@ Navigate to the **Communication Accounts** entity in the model-driven app and cr
 
 | Field | Logical Name | Notes |
 |-------|-------------|-------|
-| Send Enabled | `sprk_sendenabled` | Set to **Yes** to allow outbound sending. **No** (the default of a new account) means the application sends nothing from this mailbox, status emails included; a change takes up to 5 minutes. A person's own send from their own mailbox does not depend on it. |
+| Send Enabled | `sprk_sendenabled` | Set to **Yes** to allow outbound sending. **No** (the default of a new account) means the application sends nothing from this mailbox, status emails included, also when the account is inactive (unless the same address has an active account set to Yes); a change takes up to 5 minutes. A person's own send from their own mailbox does not depend on it. |
 | Is Default Sender | `sprk_isdefaultsender` | Set to **Yes** if this is the fallback sender. Only ONE account should be the default. |
 
 **Receive Configuration**:
