@@ -166,7 +166,7 @@ internal sealed class RenewalCheckStore
 
     /// <summary>
     /// Keeps what the check knows of the right's finding Task and of its lines (task 405m), in one transaction. A stored line that is not in <paramref name="lines"/> keeps its row,
-    /// with no state and no dates. The numbers of the notices are left as they are.
+    /// with no state and no dates.
     /// </summary>
     /// <exception cref="InvalidOperationException">Two lines are the same line (<see cref="SameFindingTwiceCode"/>); nothing was written.</exception>
     internal async Task<RenewalWriteResult> RecordFindingTaskAsync(
@@ -316,6 +316,30 @@ internal sealed class RenewalCheckStore
         return new RenewalPassStateRead(read.ById.GetValueOrDefault(Column.RunStateId) is { Used: true } stored ? StateOf(stored.Row, read) : null, read);
     }
 
+    /// <summary>
+    /// The times of the pass alone (task 405m), for a caller that starts nothing: one read of the run-state row that names three dates and who wrote the row. It takes the current
+    /// identity and not the answer about it, because a row of another one is itself an answer here: not trusted. A fault propagates.
+    /// </summary>
+    internal async Task<RenewalPassTimes> ReadPassTimesAsync(Guid app, CancellationToken ct)
+    {
+        var query = new QueryExpression(Column.Table)
+        {
+            ColumnSet = new ColumnSet(
+                Column.PassStartedOn, Column.PassEndedOn, Column.FirstTryOn,
+                RunRecorder.CreatedByColumn, RunRecorder.ModifiedByColumn, RunRecorder.CreatedOnBehalfByColumn, RunRecorder.ModifiedOnBehalfByColumn),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(Column.RowId, ConditionOperator.Equal, Column.RunStateId);
+        var found = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The read of the run state returned no collection.");
+        if (found.Entities.SingleOrDefault() is not { } row)
+            return new RenewalPassTimes(true, null, null);
+        if (RunRecorder.IntegrityOf(row, app) != RunIntegrity.Intact)
+            return new RenewalPassTimes(false, null, null);
+        return Column.InstantIn(row, Column.PassEndedOn) is { } ended
+            ? new RenewalPassTimes(true, ended, null)
+            : new RenewalPassTimes(true, null, Column.InstantIn(row, Column.FirstTryOn) ?? Column.InstantIn(row, Column.PassStartedOn));
+    }
+
     /// <summary>Keeps the state of the pass and the counts by office. One write: all or nothing.</summary>
     internal async Task<RenewalWriteResult> WriteRunStateAsync(RenewalPassState state, RenewalPassStateRead read, RenewalIdentityAnswer identity, CancellationToken ct)
     {
@@ -324,6 +348,7 @@ internal sealed class RenewalCheckStore
         var row = wanted.AddRunState();
         row[Column.PassStartedOn] = state.PassStartedOn;
         row[Column.PassEndedOn] = state.PassEndedOn;
+        row[Column.FirstTryOn] = state.FirstTryOn;
         (row[Column.RightPosition], row[Column.RightWalkDoneOn]) = (state.Rights.Position, state.Rights.DoneOn);
         (row[Column.TaskPosition], row[Column.TaskWalkDoneOn]) = (state.Tasks.Position, state.Tasks.DoneOn);
         (row[Column.ActionPosition], row[Column.ActionWalkDoneOn]) = (state.Actions.Position, state.Actions.DoneOn);
@@ -438,6 +463,7 @@ internal sealed class RenewalCheckStore
     {
         PassStartedOn = Column.InstantIn(row, Column.PassStartedOn) ?? DateTimeOffset.MinValue,
         PassEndedOn = Column.InstantIn(row, Column.PassEndedOn),
+        FirstTryOn = Column.InstantIn(row, Column.FirstTryOn),
         Rights = new RenewalWalk(Column.IdIn(row, Column.RightPosition), Column.InstantIn(row, Column.RightWalkDoneOn)),
         Tasks = new RenewalWalk(Column.IdIn(row, Column.TaskPosition), Column.InstantIn(row, Column.TaskWalkDoneOn)),
         Actions = new RenewalWalk(Column.IdIn(row, Column.ActionPosition), Column.InstantIn(row, Column.ActionWalkDoneOn)),
@@ -469,6 +495,7 @@ internal sealed class RenewalCheckStore
             FindingAssigneesNone = Column.CountIn(row, Column.CountAssigneeNone),
             FindingAssigneesRefused = Column.CountIn(row, Column.CountAssigneeRefused),
             FindingAssigneesNotAnswered = Column.CountIn(row, Column.CountAssigneeNotAnswered),
+            FindingTasksUnassigned = Column.CountIn(row, Column.CountFindingUnassigned),
         },
         SealChecked = IsYes(row, Column.SealCheck),
         MissingSealAlertRaised = IsYes(row, Column.SealAlert),
@@ -510,6 +537,7 @@ internal sealed class RenewalCheckStore
         (Column.CountAssigneeNone, counts.FindingAssigneesNone),
         (Column.CountAssigneeRefused, counts.FindingAssigneesRefused),
         (Column.CountAssigneeNotAnswered, counts.FindingAssigneesNotAnswered),
+        (Column.CountFindingUnassigned, counts.FindingTasksUnassigned),
     ];
 
     private static bool IsYes(Entity row, string column) => row.GetAttributeValue<OptionSetValue>(column)?.Value == (int)RenewalYesNo.Yes;

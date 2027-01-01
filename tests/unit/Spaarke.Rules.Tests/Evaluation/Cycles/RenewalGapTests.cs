@@ -155,7 +155,7 @@ public sealed class RenewalGapTests
         ? (Patent(null).Without("asset.parent").With("asset.office.st3Code", "DE").With("asset.filingType.code", "XX-PAT-NP")
             .With("asset.dates.filing", Day("2020-03-15")).With("asset.dates.nationalPhaseEntry", Day("2022-09-10"))
             .With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day("2020-03-15")),
-            "asset.dates.earliestPriority", Day("2019-03-15"), "2022-09-10", "ASSET.NATIONAL_PHASE_ENTRY.RECORDED")
+            "asset.priorityClaim.code", FactValue.OfText("CLAIMED"), "2022-09-10", "ASSET.NATIONAL_PHASE_ENTRY.RECORDED")
         : (Part("DE", "2020-03-15", "2023-06-10").With(FirstType, FactValue.Null), FirstType, FactValue.OfText("EP-PAT-APP"), "2023-06-10", GrantRecorded);
 
     private static Dictionary<string, FactValue> InState(Dictionary<string, FactValue> right, string state) => state switch

@@ -862,6 +862,7 @@ public sealed class EbillingNotificationJobHandlerSeamTests
     [InlineData("INVALID_SENDER", true)]
     [InlineData("NO_DEFAULT_SENDER", true)]
     [InlineData("DAILY_SEND_LIMIT_REACHED", true)]
+    [InlineData("MAILBOX_SEND_DISABLED", true)]
     [InlineData("CORE_ANCESTOR_DERIVATION_FAILED", true)]
     [InlineData("CHANNEL_SEND_FAILED", false)]
     [InlineData("SOME_FUTURE_CODE", false)]

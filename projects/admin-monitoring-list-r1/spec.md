@@ -117,8 +117,9 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 | Rules producer | Raise | Resolve |
 |---|---|---|
 | Daily check failed | From the scheduler (FR-08) | Next successful run |
-| Daily check not finished in time | Raised by another job, since a stopped check cannot report itself | A complete check |
-| Rights with findings and no paralegal | One row with the number of rights | The number is 0 |
+| Daily check not finished in time (`rules:renewal-check-not-finished`) | Raised by another job, since a stopped check cannot report itself | A complete check |
+| Daily check needs a look (`rules:renewal-check-look`) | One general row after a complete check, without a number; what was found is in the log | A person closes it |
+| Findings assigned to nobody (`rules:renewal-findings-unassigned`) | One row with the number of finding tasks, after a complete check | The number is 0 |
 | Tasks nobody could be given (planned) | One row with the number of Tasks | The number is 0 |
 | Run stopped at its limit (planned) | The run itself | A later complete run |
 | Runs that failed for good (`rules.evaluate`) | One row per reason code on the closed list of shown codes (`rules:run-failed`); every other code shares one general code (`rules:run-stopped-other`), and the exact code is in the log. A run whose Action was deleted raises none. No link until a view of failed rules runs exists | A person closes it |

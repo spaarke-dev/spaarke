@@ -166,5 +166,6 @@
     "lastPaidPeriod": 6,
     "lastPaidOn": "2026-04-29",
     "openPeriodNumber": 7
-  }
+  },
+  "priorityClaim": { "code": null }
 }

@@ -45,10 +45,11 @@ public sealed class RenewalPlannerPairTests
         new(6, "bd9e4aca396e930cf0f4355986af58a7", "A period that was not paid is recorded with no payment, as an abandoned one: nothing after it, unless a reinstatement left it behind. Three more cases, no other plan of the cases before."),
         new(7, "271c1c964e38fe0fed1d25e62822ea7c", "The payment after a late grant: a rule can have it take the terms whose anniversary is within its offset from the grant, and end with its month; when what is done ends inside it, the terms after that are planned. Fifteen more cases, no other plan of the cases before."),
         new(8, "8aa3108b6d4bb9f8c07e67ce912e3dea", "An instruction of a parent or family that starts after the first period decides no period: no standing decision and the ordinary open Tasks, whatever its code. Its cases replace the one that read such a level; no other plan of the cases before."),
+        new(9, "ad8f70bb72de58f1dc24cb68105fc93f", "Whether priority is claimed is an input: a rule can take a PCT entry by it, and names it when it is not known. Seven more cases, no other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (8, "91055e5794a07909b4ebcf2b3ccd8a5d");
+    private static readonly (int Lines, string Chain) Pin = (9, "9ca3ba7c3bd681517ff0fa98aa3c8356");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -93,7 +94,7 @@ public sealed class RenewalPlannerPairTests
         var plans = Cases().Select(c => (c.Name, Plan: Evaluator.Evaluate(c.Context))).ToList();
         var raised = plans.SelectMany(p => p.Plan.Intents.OfType<RaiseRenewalIntent>()).ToList();
 
-        Assert.Equal([EuroPctPartSlot, PatentSlot, ReissueSlot, TrademarkSlot, MadridSlot], raised.Select(r => SlotOf(r.Rule.RuleKey)).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal([PctEntrySlot, EuroPctPartSlot, PatentSlot, ReissueSlot, TrademarkSlot, MadridSlot], raised.Select(r => SlotOf(r.Rule.RuleKey)).Distinct().Order(StringComparer.Ordinal));
         Assert.Equal(["DO_NOT_RENEW", "NONE", "PAID_OTHER_CHANNEL", "PAY_AUTO"], raised.Select(r => r.StandingDecision!).Distinct().Order(StringComparer.Ordinal));
         Assert.Equal(["do-not-pay", "due", "grace", "instruction"],
             plans.SelectMany(p => p.Plan.Intents.OfType<CreateTaskIntent>()).Select(t => t.MemberKey[(t.MemberKey.IndexOf('/') + 1)..]).Distinct().Order(StringComparer.Ordinal));
@@ -378,7 +379,10 @@ public sealed class RenewalPlannerPairTests
     private const string Registered = "ASSET.REGISTRATION.RECORDED";
     private const string FeePaid = "US.PAT.MAINT.FEE.PAID";
     private const string GrantRecorded = "ASSET.GRANT.RECORDED";
+    private const string EntryRecorded = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
     private const string EuroPctPartSlot = "PART-OF-EURO-PCT";
+    private const string PctEntrySlot = "ENTRY-FROM-THE-PCT";
+    private const string PriorityClaim = "asset.priorityClaim.code";
     private const string BelowLevel = "asset.renewalInstruction.belowFromPeriod";
 
     private static readonly LocalDate AsOf = new(2026, 12, 8);
@@ -610,7 +614,25 @@ public sealed class RenewalPlannerPairTests
         yield return ("yearly, the payment after the grant, the last recorded of its terms not paid", Case(opening.Recorded(3, 2), edit: Opening("dueDay", true), asOf: granted));
         yield return ("reinstated, the limit inside the payment after the grant", Case(Reinstated(opening, 2, "2026-06-01"), edit: Opening("dueDay", true), asOf: new(2026, 6, 1)));
         yield return ("two terms in one payment, the first recorded", Case(Trademark("2017-03-01").Recorded(1, 1), Registered, c => c["termsPerBlock"] = 2));
+
+        // An entry from the PCT (task 405am, S6): whether priority is claimed decides that the rule takes the right, and no date.
+        var entry = PctEntry("2025-01-15", "2026-10-05");
+        yield return ("entry from the PCT, priority claimed", Case(entry.With(PriorityClaim, "CLAIMED"), EntryRecorded));
+        yield return ("entry from the PCT, no priority claimed", Case(entry.With(PriorityClaim, "NONE"), EntryRecorded));
+        yield return ("entry from the PCT, no priority claimed, after the first year's last payable day", Case(
+            PctEntry("2023-11-20", "2026-06-20").With(PriorityClaim, "NONE"), EntryRecorded, asOf: new(2026, 6, 20)));
+        yield return ("entry from the PCT, the priority claim not known", Case(entry, EntryRecorded));
+        yield return ("entry from the PCT, the priority claim unavailable", Case(entry.With("asset.unavailableFacts", FactValue.OfCodes(["priorityClaim"])), EntryRecorded));
+        yield return ("entry from the PCT, the priority claim left out", Case(entry.Without(PriorityClaim), EntryRecorded));
+        yield return ("entry from the PCT, the priority claim not known, the scope off", Case(entry.With("asset.renewalScope.code", "OFF"), EntryRecorded));
     }
+
+    /// <summary>A pending European application that entered from the PCT application filed on <paramref name="pct"/>; whether priority is claimed is not known.</summary>
+    private static Dictionary<string, FactValue> PctEntry(string pct, string entry) => Patent(null).Without("asset.parent")
+        .With("asset.office.st3Code", "EP").With("asset.filingType.code", "EP-PAT-EPCT").With("asset.filingType.routeCode", "REGIONAL_PCT_PHASE")
+        .With("asset.status.lifecycle", "PENDING").With("asset.status.stageCode", "FILED")
+        .With("asset.dates.filing", Day(pct)).With("asset.dates.nationalPhaseEntry", Day(entry))
+        .With("asset.parent.filingTypeCode", "WO-PAT-PCT").With("asset.parent.dates.filing", Day(pct));
 
     /// <summary>The series starts with the first period whose anniversary is on or after the grant; the parent's payments are not read.</summary>
     private static void FromGrant(JsonObject cycle)
@@ -695,6 +717,7 @@ public sealed class RenewalPlannerPairTests
         {
             Granted or GrantRecorded => facts.TryGetValue("asset.dates.grant", out var grant) ? grant.Date : null,
             Registered => facts["asset.dates.registration"].Date,
+            EntryRecorded => facts["asset.dates.nationalPhaseEntry"].Date,
             _ => null,
         };
         var rules = Rules.Value.Values.Select(rule =>

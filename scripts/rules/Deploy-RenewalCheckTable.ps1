@@ -153,10 +153,6 @@ $Specs = @(
         Desc = 'On a Finding Task row: the contact id the last answer is about. Empty when there is no answer, and it is then asked again. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'DateOnly'; Column = 'sprk_quietuntil'; Schema = 'sprk_QuietUntil'; Display = 'Quiet Until'
         Desc = 'On a Finding line row: the day a line that is quiet after a cancel comes back. Written only by the BFF.' }
-    @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_noticesdue'; Schema = 'sprk_NoticesDue'; Display = 'Notices Due'
-        Desc = 'On a Finding Task row: how many notices were due (task 405m). A number. Written only by the BFF.' }
-    @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_noticessent'; Schema = 'sprk_NoticesSent'; Display = 'Notices Sent'
-        Desc = 'On a Finding Task row: how many notices were sent (task 405m). A number. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Whole'; Column = 'sprk_ackperiod'; Schema = 'sprk_AckPeriod'; Display = 'Acknowledged Period'
         Desc = 'The period a person acknowledged (task 405p). The right is the row''s own. Written only by the BFF.' }
     @{ Group = 'later'; Kind = 'Id'; Column = 'sprk_ackby'; Schema = 'sprk_AckBy'; Display = 'Acknowledged By'
@@ -179,6 +175,8 @@ $Specs = @(
         Desc = 'When the pass started (explicit DateTimeBehavior UserLocal). Run state and office counts; on a Slot row with no slot the pass that could not check the right last, on a Task finding the last pass that saw it. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'DateTime'; Column = 'sprk_passendedon'; Schema = 'sprk_PassEndedOn'; Display = 'Pass Ended On'
         Desc = 'When the pass was complete (explicit DateTimeBehavior UserLocal); empty while it is not. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'DateTime'; Column = 'sprk_firsttryon'; Schema = 'sprk_FirstTryOn'; Display = 'First Try On'
+        Desc = 'When the first try since the last complete pass started (explicit DateTimeBehavior UserLocal); a pass that starts again keeps it. Empty when the last pass is complete. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'Id'; Column = 'sprk_rightposition'; Schema = 'sprk_RightPosition'; Display = 'Right Position'
         Desc = 'The id of the last row the walk over rights has done in this pass; empty at its beginning. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'DateTime'; Column = 'sprk_rightwalkdoneon'; Schema = 'sprk_RightWalkDoneOn'; Display = 'Right Walk Done On'
@@ -243,6 +241,8 @@ $Specs = @(
         Desc = 'In this pass: how many finding Tasks were not assigned after a definite answer about the person. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countassigneenotanswered'; Schema = 'sprk_CountAssigneeNotAnswered'; Display = 'Count Assignees Not Answered'
         Desc = 'In this pass: for how many finding Tasks it could not be found out who they are assigned to; the next pass asks again. Written only by the BFF.' }
+    @{ Group = 'run'; Kind = 'Whole'; Column = 'sprk_countfindingunassigned'; Schema = 'sprk_CountFindingUnassigned'; Display = 'Count Finding Tasks Unassigned'
+        Desc = 'In this pass: how many open finding Tasks are assigned to nobody. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'DateOnly'; Column = 'sprk_sealearliestdue'; Schema = 'sprk_SealEarliestDue'; Display = 'Missing Seal Earliest Due'
         Desc = 'The earliest due date among the periods whose Task has no seal. Written only by the BFF.' }
     @{ Group = 'run'; Kind = 'Choice'; Column = 'sprk_sealcheck'; Schema = 'sprk_SealCheck'; Display = 'Seal Check'

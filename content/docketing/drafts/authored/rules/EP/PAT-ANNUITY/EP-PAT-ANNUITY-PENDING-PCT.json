@@ -4,10 +4,10 @@
   "ruleKey": "EP-PAT-ANNUITY-PENDING-PCT",
   "version": 1,
   "title": "EP renewal fees of a pending European application from the PCT",
-  "description": "Draft - not counsel-verified. Renewal fees of a European patent application while it is pending: year 3 to year 20, each due on the last day of the month of the filing anniversary (Rule 51(1) EPC), payable with an additional fee until the last day of the sixth month after it (Rule 51(2)). Counted from the international filing date, read from the parent PCT application. Years are patent years: year 3 is due on the second anniversary. No fee is started once the patent is granted; the EPO keeps only the years that began by the mention of grant (Article 86(2)). Dates are shown without a move for closed days. Where the end of the 31-month entry period is later than the normal due date of year 3, the law moves that date; the rule shows the earlier normal date. Planned only with a priority claim: without one the entry can come after the late period of year 3 and the fee would be passed over. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "description": "Draft - not counsel-verified. Renewal fees of a European patent application while it is pending: year 3 to year 20, each due on the last day of the month of the filing anniversary (Rule 51(1) EPC), payable with an additional fee until the last day of the sixth month after it (Rule 51(2)). Counted from the international filing date, read from the parent PCT application. Years are patent years: year 3 is due on the second anniversary. No fee is started once the patent is granted; the EPO keeps only the years that began by the mention of grant (Article 86(2)). Dates are shown without a move for closed days. Where the end of the 31-month entry period is later than the normal due date of year 3, the law moves that date; the rule shows the earlier normal date. Planned when it is known whether the PCT application claims priority; while it is not known nothing is planned and the plan names the fact. Without a priority claim the entry can come after the late period of year 3: EP-PAT-ANNUITY-PCT-YEAR3 is for that fee, and this series goes on with the next year. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
   "ruleType": "CycleSchedule",
   "assurance": "authored-draft",
-  "gaps": ["AN-01", "AN-04", "AN-05", "AN-06", "AN-07", "AN-24", "AN-25", "AN-26", "AN-27"],
+  "gaps": ["AN-01", "AN-04", "AN-05", "AN-06", "AN-07", "AN-24", "AN-25", "AN-26", "AN-27", "AN-33", "AN-35"],
   "effective": { "from": "2020-01-01" },
   "governingDate": { "kind": "cycleDate" },
   "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
@@ -16,7 +16,7 @@
     "tests": [
       { "attr": "asset.filingType.code", "test": "in", "values": ["EP-PAT-EPCT"] },
       { "attr": "asset.parent.filingTypeCode", "test": "in", "values": ["WO-PAT-PCT"] },
-      { "attr": "asset.dates.earliestPriority", "test": "isNull", "value": false }
+      { "attr": "asset.priorityClaim.code", "test": "in", "values": ["CLAIMED", "NONE"] }
     ]
   },
   "hitPolicy": "Unique",
