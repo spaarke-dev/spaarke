@@ -4311,3 +4311,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: mcp-r2, the saved matter summary is made from the matter's own records: AGREE at 0f7ce537ba, conditions in private notes.
 - 2027-01-01: PR 5157 AGREE at its new head d51c67e050. Row 164: answers given on the first build, full read at the reviewed head (private notes).
 - 2027-01-01: PR 5161 (rules 511, persist step, not registered): AGREE at 54465b8031 once its checks are green; conditions for the registration PR in private notes.
+- 2027-01-01: PR 5146 (intake, #5139) landed 7ddce6dcf4, tree equal to the agreed head b0018b3fce on that master. Not in build 127.
