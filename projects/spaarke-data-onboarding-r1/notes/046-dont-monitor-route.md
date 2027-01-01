@@ -113,6 +113,8 @@ The reason is in `sprk_reason` of the Decision Record and nowhere else: not in t
   - when it is written: `DontMonitor_TheOwnerOfABudgetOrRevisionsRecord_IsThatOfItsMatter`, `DontMonitor_AMatterAndAProjectOfWhichOneIsSecure_AreOwnedAsSecure`;
   - when its owner is asked again: `ARecordAboutABudgetRevision_IsAskedAsItsWriterAsked`;
   - after the matter moves to another business unit: `RecordsAboutABudgetAndItsRevision_FollowTheirMatter`;
+  - after the budget moves to another matter: `ABudgetMovedToASecureMatter_TakesTheRecordAboutItsRevision_InOnePass`,
+    `ABudgetMovedOutOfASecureMatter_LeavesTheRecordAboutItsRevisionSecure`, `ARevisionThatDoesNotMove_LeavesItsRecordAsItIs_AndTheNextPassMovesBoth`;
   - after an un-secure: `AnUnsecure_ReleasesTheRecordsAboutABudgetAndItsRevision`;
   - when an external person owned it: `Reown_ARecordAboutABudgetRevision_IsAnsweredLikeOneAboutItsMatter`.
 - **Invoice:** also everyone who may open its review. The external outcome of the invoice does not change:
@@ -199,9 +201,11 @@ with the writer's helper, `BudgetRevisionFiling.ReadAsync`; the refusals stay in
 ### Limits
 
 - The stamps of a record about a budget revision do not follow a later move of the budget. The record is secure while the old or the new matter is;
-  otherwise it stays with the old matter's unit (`ABudgetThatMoved_LeavesItsRevisionsRecordSecure_WhenEitherMatterIs`). A record with a matter
-  and a project has no core pair; its owner is asked over its stored links and the revision itself, so another matter of the budget counts once the
-  revision is secure (`ARecordUnderAMatterAndAProject_IsAskedOverItsLinksAndTheRevision`). A record about a budget is repaired by the stamp job, when its writes to Decision Records are released.
+  otherwise it stays with the old matter's unit (`ABudgetThatMoved_LeavesItsRevisionsRecordSecure_WhenEitherMatterIs`). A record about a budget is
+  repaired by the stamp job, when its writes to Decision Records are released.
+- A Decision Record about a budget revision filed under a matter and a project has no core pair. Its owner follows its stored links and the revision; a later move of the budget reaches it through the revision.
+  Tests: `ARecordUnderAMatterAndAProject_IsAskedOverItsLinksAndTheRevision`, `ABudgetMovedToASecureMatter_TakesTheRecordAboutItsRevision_InOnePass`,
+  `ABudgetMovedOutOfASecureMatter_LeavesTheRecordAboutItsRevisionSecure`, `ARevisionThatDoesNotMove_LeavesItsRecordAsItIs_AndTheNextPassMovesBoth`.
 - `monitoring.flag.*` is not shown in the Decided tab.
 - A record whose pass needs more than 90 seconds in one go does not complete by itself: the pass has no cursor, and a repeat starts at the first policy and skips only what is written. Measure one record on DEV before the live step.
 - A record that gets no owner for a Decision Record is refused before the flag.

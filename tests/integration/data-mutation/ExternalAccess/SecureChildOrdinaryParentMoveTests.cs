@@ -890,6 +890,92 @@ public class SecureChildOrdinaryParentMoveTests
         report.HeldInIsolation.Should().BeEmpty();
     }
 
+    /// <summary>A budget under <paramref name="matter"/> and an ordinary project, its revision, and a whole Decision Record about the
+    /// revision as its writer files it: no core pair, both links stored. All owned by <paramref name="owner"/>.</summary>
+    private (Guid Budget, Guid Revision, Guid Record) ARecordUnderAMatterAndAProject(Guid matter, Guid owner)
+    {
+        var (project, budget, revision, record) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _world.OrdinaryRoot(Project, project);
+        Row("sprk_budget", budget, TeamRef(owner), ("sprk_matter", Matter, matter), ("sprk_project", Project, project));
+        Row("sprk_budgetrevision", revision, TeamRef(owner), ("sprk_budget", "sprk_budget", budget));
+        OntologyRow("sprk_decisionrecord", record, TeamRef(owner), core: null, subject: revision,
+            ("sprk_regardingmatter", Matter, matter), ("sprk_regardingproject", Project, project),
+            ("sprk_regardingbudgetrevision", "sprk_budgetrevision", revision));
+        _world.Set("sprk_decisionrecord", record, "sprk_steps", StepsListing());
+        return (budget, revision, record);
+    }
+
+    private void BudgetMovedTo(Guid matter, Guid budget) =>
+        _world.Set("sprk_budget", budget, "sprk_matter", new EntityReference(Matter, matter));
+
+    /// <summary>One pass over a secure matter, as the job runs it. It reads the matter's Assign cascade over the Web API; there is none.</summary>
+    private Task<SecureChildReconcileReport> OnePassOverAsync(Guid matter) =>
+        SecureChildShareWorld.ReconcilerOver(() => _world, _shares, new Sprk.Bff.Api.Tests.Api.ExternalAccess.StubDataverseWebApiClient())
+            .ReconcileAsync(Matter, matter, SecureChildReconcileMode.Apply, SecureChildPassTrigger.Sweep, CancellationToken.None);
+
+    [Fact(DisplayName = "046 must fire: a budget with a matter and a project moves to a secure matter: ONE pass over that matter takes the budget, its revision and the record about the revision to the Secure Record owner team")]
+    public async Task ABudgetMovedToASecureMatter_TakesTheRecordAboutItsRevision_InOnePass()
+    {
+        var (before, after) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.OrdinaryRoot(Matter, before).SecureRoot(Matter, after);
+        var (budget, revision, record) = ARecordUnderAMatterAndAProject(before, GeneralTeam);
+        BudgetMovedTo(after, budget);
+
+        var report = await OnePassOverAsync(after);
+
+        report.Status.Should().Be(SecureChildReconcileStatus.Completed, string.Join("; ", report.Changes.Select(c => c.Detail)));
+        foreach (var (table, id) in new[] { ("sprk_budget", budget), ("sprk_budgetrevision", revision), ("sprk_decisionrecord", record) })
+            _world.OwnerOf(table, id).Should().Be(DataversePrincipalRef.Team(SecureChildShareWorld.SecureTeam), table);
+    }
+
+    [Fact(DisplayName = "046 must not fire: the budget moves from a secure matter to an ordinary one: ONE pass below the budget releases its revision, and the record about the revision stays secure, its stored link names the old matter")]
+    public async Task ABudgetMovedOutOfASecureMatter_LeavesTheRecordAboutItsRevisionSecure()
+    {
+        var before = Guid.NewGuid();
+        _world.SecureRoot(Matter, before);
+        MatterMovedToB();
+        var (budget, revision, record) = ARecordUnderAMatterAndAProject(before, SecureChildShareWorld.SecureTeam);
+        BudgetMovedTo(MatterId, budget);
+        _world.MoveOwner("sprk_budget", budget, DataversePrincipalRef.Team(TeamB)); // the move itself re-owns the budget
+
+        var report = await Reconciler().AfterRefileAsync("sprk_budget", budget, () => Task.FromResult(true), CancellationToken.None);
+
+        report!.Status.Should().Be(SecureChildReconcileStatus.Completed, report.Detail);
+        _world.OwnerOf("sprk_budget", budget).Should().Be(DataversePrincipalRef.Team(TeamB));
+        _world.OwnerOf("sprk_budgetrevision", revision).Should().Be(DataversePrincipalRef.Team(TeamB), "this pass may release");
+        _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(SecureChildShareWorld.SecureTeam));
+        _world.OwnerWrites.Should().NotContain(w => w.Id == record);
+    }
+
+    [Theory(DisplayName = "046 fail closed: the revision cannot be moved, or its owner cannot be decided: the record about it stays as it is and the pass is incomplete; the next pass moves both")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARevisionThatDoesNotMove_LeavesItsRecordAsItIs_AndTheNextPassMovesBoth(bool undetermined)
+    {
+        var (before, after) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.OrdinaryRoot(Matter, before).SecureRoot(Matter, after);
+        var (budget, revision, record) = ARecordUnderAMatterAndAProject(before, GeneralTeam);
+        BudgetMovedTo(after, budget);
+        var faulted = undetermined;
+        _world.TransientRowReadFaultsOf("sprk_budget", budget, _ => faulted);
+        if (!undetermined) _world.RefusingOwnerWritesOf(revision);
+
+        var first = await OnePassOverAsync(after);
+
+        first.Status.Should().Be(SecureChildReconcileStatus.Incomplete);
+        first.Changes.Should().ContainSingle(c => c.Id == revision).Which.Outcome.Should().Be(SecureChildRowOutcome.Failed);
+        _world.OwnerOf("sprk_budgetrevision", revision).Should().Be(DataversePrincipalRef.Team(GeneralTeam));
+        _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(GeneralTeam));
+
+        faulted = false;
+        _world.ClearOwnerWriteFaults();
+        var second = await OnePassOverAsync(after);
+
+        second.Status.Should().Be(SecureChildReconcileStatus.Completed, string.Join("; ", second.Changes.Select(c => c.Detail)));
+        _world.OwnerOf("sprk_budgetrevision", revision).Should().Be(DataversePrincipalRef.Team(SecureChildShareWorld.SecureTeam));
+        _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(SecureChildShareWorld.SecureTeam));
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
     // R4b-2b (F1): a Decision Record outside the root's lineage, reached through a Signal it resolved
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════

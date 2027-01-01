@@ -578,7 +578,7 @@ public class ExistingRowOwnershipParityTests
         (await ExistingOwnerAsync(row)).OwningTeamId.Should().Be(oldSecure || newSecure ? SecureTeam : TeamB);
     }
 
-    [Theory(DisplayName = "046 parity: a record about a revision whose budget has a matter AND a project has no core pair: asked over its stored links and the revision itself")]
+    [Theory(DisplayName = "046 parity: a record about a revision whose budget has a matter AND a project has no core pair: its owner follows its stored links and the revision")]
     [InlineData("none")]
     [InlineData("stored project")]
     [InlineData("revision")]
