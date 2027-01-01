@@ -6,7 +6,7 @@
  * the config's own FetchXML exactly as the grid does
  * (rows listed); the "card" path goes through loadNeedsReviewCount / ReconciliationAggregateCard. Both
  * must agree on the same fixture, including rows a naive status count would get wrong (inactive rows,
- * outgoing mail, null status).
+ * Teams Messages, null status).
  */
 import * as React from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -23,32 +23,32 @@ const CONFIG_FETCHXML: string = JSON.parse(configJson).source.fetchXml;
 
 type Row = Record<string, number | string | null>;
 const RESOLVED = 100000000;
-const INCOMING = 100000000;
+const EMAIL = 100000000;
 const FIXTURE: Row[] = [
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: 100000001 }, // pending: counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: 100000003 }, // suggested: counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: null }, // null: counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: RESOLVED }, // resolved: no
-  { statecode: 1, sprk_communicationtype: INCOMING, sprk_associationstatus: 100000001 }, // inactive: no
-  { statecode: 0, sprk_communicationtype: 100000001, sprk_associationstatus: 100000001 }, // outgoing: no
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: RESOLVED, sprk_communicationid: 'waiting' }, // counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: RESOLVED, sprk_communicationid: 'attach' }, // counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: 100000001 }, // pending: counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: 100000003 }, // suggested: counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: null }, // null: counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED }, // resolved: no
+  { statecode: 1, sprk_communicationtype: EMAIL, sprk_associationstatus: 100000001 }, // inactive: no
+  { statecode: 0, sprk_communicationtype: 100000001, sprk_associationstatus: 100000001 }, // a Teams Message: no
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED, sprk_communicationid: 'waiting' }, // counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED, sprk_communicationid: 'attach' }, // counts
   {
     statecode: 0,
-    sprk_communicationtype: INCOMING,
+    sprk_communicationtype: EMAIL,
     sprk_associationstatus: RESOLVED,
     sprk_communicationid: 'one-left',
   }, // counts
   {
     statecode: 0,
-    sprk_communicationtype: INCOMING,
+    sprk_communicationtype: EMAIL,
     sprk_associationstatus: RESOLVED,
     sprk_communicationid: 'all-done',
   }, // no
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: RESOLVED, sprk_communicationid: 'field' }, // no
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED, sprk_communicationid: 'field' }, // no
   {
     statecode: 1,
-    sprk_communicationtype: INCOMING,
+    sprk_communicationtype: EMAIL,
     sprk_associationstatus: RESOLVED,
     sprk_communicationid: 'inactive',
   }, // no

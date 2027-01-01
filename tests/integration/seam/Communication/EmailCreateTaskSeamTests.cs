@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -297,7 +298,7 @@ public sealed class EmailCreateTaskSeamTests
         using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(
             RepoRoot(), "src", "client", "shared", "Spaarke.Communication.Components", "src", "components", "ReconciliationGrid",
             "needs-review.gridconfiguration.json")));
-        var fetch = System.Xml.Linq.XDocument.Parse(config.RootElement.GetProperty("source").GetProperty("fetchXml").GetString()!);
+        var fetch = XDocument.Parse(config.RootElement.GetProperty("source").GetProperty("fetchXml").GetString()!);
 
         var open = fetch.Descendants("link-entity").Single(l => (string?)l.Attribute("link-type") == "any");
         ((string?)open.Attribute("name")).Should().Be(ReviewLogEntity);
