@@ -66,7 +66,7 @@ internal enum CandidateRightState
 internal sealed class CandidateActionRecorder : ICandidateActionRecorder
 {
     /// <summary>What the claim of every recorded Action starts with.</summary>
-    internal const string ClaimPrefix = "cand-action:";
+    internal const string ClaimPrefix = RulesEventColumns.CandidateActionKeyPrefix;
 
     /// <summary>How long a begun create without a row may still be under way.</summary>
     internal static readonly TimeSpan BegunGrace = TimeSpan.FromMinutes(5);

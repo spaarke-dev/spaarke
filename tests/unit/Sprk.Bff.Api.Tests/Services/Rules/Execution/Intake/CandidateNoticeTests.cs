@@ -164,15 +164,16 @@ public sealed partial class CandidateNoticeTests
         _world.Pings.Should().ContainSingle();
     }
 
-    /// <summary>The real check of a named user, for whom the reviewer is not eligible, or is kept from the right's family.</summary>
+    /// <summary>The real check of a named user, for whom the reviewer is not eligible, or is kept from a family of the right.</summary>
     private static FactResolverCandidateAccess RealAccess(string how)
     {
-        var family = Guid.NewGuid();
+        var (family, stamped) = (Guid.NewGuid(), Guid.NewGuid());
         var rows = SecureChildShareWorld.Standard()
             .Add("systemuser", Cand.Person, ("accessmode", new OptionSetValue(0)), ("sprk_isexternal", false))
             .Add("systemuser", Cand.Reviewer, ("accessmode", new OptionSetValue(0)), ("sprk_isexternal", how == "external"), ("isdisabled", how == "disabled"))
             .Add("sprk_ipfamily", family)
-            .Add("sprk_ipright", Cand.Right, ("sprk_regardingipfamily", new EntityReference("sprk_ipfamily", family)));
+            .Add("sprk_ipfamily", stamped)
+            .Add("sprk_ipright", Cand.Right, ("sprk_familyid", new EntityReference("sprk_ipfamily", family)), ("sprk_regardingipfamily", new EntityReference("sprk_ipfamily", stamped)));
         return new FactResolverCandidateAccess(
             new ServiceCollection()
                 .AddSingleton(SecureChildShareWorld.EntitiesOver(() => rows).Object)

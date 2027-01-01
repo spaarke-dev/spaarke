@@ -274,21 +274,13 @@ public sealed class ContextBinder : IContextBinder
 
             // (3) A declared operand field value (selectionText / changesText / documentText) → { field: value },
             //     PLUS any DECLARED COMPANION inputs the caller supplied (see CollectDeclaredCompanions).
-            var declared = GetDeclaredProperties(request.InputSchemaJson);
-            if (TryFindDeclaredOperandField(args, declared, out var field, out var kind, out var value))
+            if (ReadArgumentInput(request.InputSchemaJson, args, _logger) is { HasOperand: true } input)
             {
-                var members = new Dictionary<string, JsonElement> { [field] = value };
-                foreach (var companion in CollectDeclaredCompanions(args, declared, field))
-                {
-                    members[companion.Key] = companion.Value;
-                }
-
-                var operandObject = JsonSerializer.SerializeToElement(members);
                 return new ResolvedOperand
                 {
                     Channel = OperandChannel.Input,
-                    Kind = kind,
-                    Input = operandObject,
+                    Kind = input.Kind,
+                    Input = JsonSerializer.SerializeToElement(input.Members),
                 };
             }
         }
@@ -306,6 +298,39 @@ public sealed class ContextBinder : IContextBinder
 
         // (5) No operand — the relaxed no-file / prompt-only run.
         return ResolvedOperand.None;
+    }
+
+    /// <summary>
+    /// What the model gets of the dispatch args themselves, in the order in which it gets it: the declared operand field, then the
+    /// declared companions. Empty when the args name a ledger row as the operand. Without an operand the companions are not rendered
+    /// either (<see cref="ArgumentInput.HasOperand"/> is false); they go along once the operand is supplied.
+    /// </summary>
+    internal static ArgumentInput ReadArgumentInput(string? inputSchemaJson, JsonElement? args, ILogger? logger = null)
+    {
+        var members = new Dictionary<string, JsonElement>();
+        if (args is not { ValueKind: JsonValueKind.Object } obj || TryReadLedgerResolutionKey(obj, out _))
+        {
+            return new ArgumentInput(OperandKind.None, members);
+        }
+
+        var declared = GetDeclaredProperties(inputSchemaJson);
+        if (TryFindDeclaredOperandField(obj, declared, out var field, out var kind, out var value))
+        {
+            members[field] = value;
+        }
+
+        foreach (var companion in CollectDeclaredCompanions(obj, declared, field, logger))
+        {
+            members[companion.Key] = companion.Value;
+        }
+
+        return new ArgumentInput(kind, members);
+    }
+
+    /// <summary>The result of <see cref="ReadArgumentInput"/>.</summary>
+    internal readonly record struct ArgumentInput(OperandKind Kind, IReadOnlyDictionary<string, JsonElement> Members)
+    {
+        public bool HasOperand => Kind != OperandKind.None;
     }
 
     /// <summary>
@@ -389,10 +414,11 @@ public sealed class ContextBinder : IContextBinder
     /// half-sent identifier list is worse than an absent one, because the model would treat it as complete.
     /// </para>
     /// </summary>
-    private IEnumerable<KeyValuePair<string, JsonElement>> CollectDeclaredCompanions(
+    private static IEnumerable<KeyValuePair<string, JsonElement>> CollectDeclaredCompanions(
         JsonElement args,
         IReadOnlySet<string>? declaredProperties,
-        string operandField)
+        string operandField,
+        ILogger? logger)
     {
         // No declaration ⇒ no companions. The closed vocabulary is the whole contract in that case, so
         // there is nothing that authorized any other arg to reach the model.
@@ -406,7 +432,7 @@ public sealed class ContextBinder : IContextBinder
         {
             if (emitted >= MaxDeclaredCompanions)
             {
-                _logger.LogWarning(
+                logger?.LogWarning(
                     "ContextBinder: companion cap ({Max}) reached; later declared inputs were not sent to the model.",
                     MaxDeclaredCompanions);
                 yield break;
@@ -424,7 +450,7 @@ public sealed class ContextBinder : IContextBinder
             var raw = property.Value.GetRawText();
             if (raw.Length > MaxDeclaredCompanionChars)
             {
-                _logger.LogWarning(
+                logger?.LogWarning(
                     "ContextBinder: declared input '{Field}' ({Chars} chars) exceeds the companion cap and was NOT sent to the model.",
                     property.Name, raw.Length);
                 continue;

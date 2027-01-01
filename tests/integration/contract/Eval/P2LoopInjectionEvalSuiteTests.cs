@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 using Xunit.Abstractions;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 namespace Sprk.Bff.Api.Tests.Eval.GoldenUtterances;
 
@@ -1208,6 +1209,7 @@ public class P2LoopInjectionEvalSuiteTests
 
             var services = new ServiceCollection();
             services.AddScoped(_ => pendingManager);
+            services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
             services.AddScoped(_ => sessionManager);
 
             return new GateHarness

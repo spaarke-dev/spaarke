@@ -450,7 +450,7 @@ INFORM user:
 **The 33-executor catalog** (Choice values 0-143; categorized by tier per design.md §11):
 - AI tier (prompt-driven, Action FK REQUIRED): AiAnalysis (0), AiCompletion (1), AiEmbedding (2)
 - Workflow tier (pure executors, Action FK NULL): RuleEngine (10), Calculation (11), DataTransform (12), Condition (30), Parallel (31), Wait (32), Start (33)
-- Action tier (pure executors): CreateTask (20), SendEmail (21), UpdateRecord (22), CallWebhook (23), SendTeamsMessage (24)
+- Action tier (pure executors): CreateTask (20), UpdateRecord (22), CallWebhook (23), SendTeamsMessage (24); 21 (Send Email) is removed and reserved, never use it
 - Delivery tier (pure): DeliverOutput (40), DeliverToIndex (41), DeliverComposite (42)
 - Notification (pure): CreateNotification (50)
 - Data tier (pure): QueryDataverse (51), LookupUserMembership (52)

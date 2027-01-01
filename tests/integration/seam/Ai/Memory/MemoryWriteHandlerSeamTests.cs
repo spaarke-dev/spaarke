@@ -361,9 +361,10 @@ public class MemoryWriteHandlerSeamTests
 
     [Theory]
     [InlineData("record", "refused", SavedTextCheck.RefusedDetail)]
-    [InlineData("record", "not in full", SavedTextCheck.NoAnswerDetail)]
+    [InlineData("record", "not in full", SavedTextCheck.NotInFullDetail)]
     [InlineData("record", "no answer", SavedTextCheck.NoAnswerDetail)]
     [InlineData("user", "refused", SavedTextCheck.RefusedDetail)]
+    [InlineData("user", "not in full", SavedTextCheck.NotInFullDetail)]
     [InlineData("user", "no answer", SavedTextCheck.NoAnswerDetail)]
     public async Task Capture_StoresNothing_WhenTheTextIsNotPassed(string scope, string answer, string detail)
     {

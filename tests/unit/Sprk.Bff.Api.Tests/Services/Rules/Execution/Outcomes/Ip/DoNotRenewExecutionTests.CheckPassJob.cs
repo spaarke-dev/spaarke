@@ -397,6 +397,29 @@ public sealed partial class DoNotRenewExecutionTests
         (_world.Renewals, Members().Single(), OtherTasks(), path.Notices.Rows.Count).Should().Be((1, DueMember, 0, 0));
     }
 
+    [Fact(DisplayName = "405o must-fire: an Action's own evaluation that failed on its last delivery is taken up again when the check sends it once more: one renewal row and one set of Tasks, and a second message of it makes nothing more")]
+    public async Task AFailedEvaluationThatIsSentAgain_FinishesItsPlan()
+    {
+        var (path, _) = await JobPassPathAsync();
+        JobContract Message() => EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(EvaluationRig.ActionId, Right), "corr-405o");
+        _world.WritesFault = true;
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+            (await path.DeliverAsync(delivery, Message())).Outcome.Status.Should().Be(JobStatus.Failed);
+        (path.State.Status, _world.Renewals).Should().Be((RulesRunStatus.Failed, 0), "the test's premise");
+        _world.WritesFault = false;
+
+        (await path.DeliverAsync(1, Message())).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.Execution!.State.Should().Be(nameof(PlanExecutionState.Executed));
+        (_world.Renewals, Members().Single(), OtherTasks(), path.Notices.Rows.Count).Should().Be((1, DueMember, 1, 2), "the same as from an evaluation that did not fail");
+        var rows = _world.Rows.Keys.ToList();
+
+        (await path.DeliverAsync(1, Message())).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        (_world.Renewals, path.Notices.Rows.Count).Should().Be((1, 2));
+        _world.Rows.Keys.Should().BeEquivalentTo(rows);
+    }
+
     [Fact(DisplayName = "405o must-fire: a period that stands abandoned and has neither a Task nor its do-not-pay record gets the record from a pass of the job, once")]
     public async Task AnAbandonedPeriod_GetsItsRecord()
     {

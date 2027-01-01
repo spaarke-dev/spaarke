@@ -23,6 +23,7 @@ import {
   createConsumerDispatcher,
   parseConsumerChips,
   buildDispatchUrl,
+  dispatchTextFailure,
   DispatchPreconditionError,
   type DispatchWorkspaceEvent,
 } from '../dispatchConsumer';
@@ -434,6 +435,18 @@ describe('dispatchConsumer SSE → workspace-channel bridging', () => {
     const error = await makeDispatcher(publish)(BINDING_ID).catch((reason: unknown) => reason);
     expect(error).toMatchObject({ name: 'DispatchFailedError', code });
     expect((error as Error).message).not.toContain('boom');
+  });
+
+  it.each([
+    ['dispatch.text-refused', 'This text cannot be used.'],
+    ['dispatch.text-not-checked-in-full', 'This text is too long to be checked in full. Use a shorter part of it.'],
+    ['dispatch.text-not-checked', 'This text could not be checked right now. Try again shortly.'],
+    ['dispatch.files-required', undefined],
+  ])('dispatchTextFailure: %s', async (code, sentence) => {
+    const { publish } = makePublishSpy();
+    mockFetch.mockResolvedValueOnce(sseResponse([JSON.stringify({ type: 'error', error: 'other', errorCode: code })]));
+    const error = await makeDispatcher(publish)(BINDING_ID).catch((reason: unknown) => reason);
+    expect(dispatchTextFailure(error)).toBe(sentence);
   });
 
   it('HTTP non-OK surfaces the ADR-019 errorCode, publishes declined, rejects', async () => {

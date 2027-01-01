@@ -18,6 +18,8 @@ import {
   useComposeSave,
   useRegisterComposeSaveCompletedHandler,
   useComposeSaveCompleted,
+  useRegisterComposeActiveDocumentHandler,
+  useWithdrawComposeActiveDocument,
 } from './composeActionBridge';
 
 const wrapper = ({ children }: { children?: React.ReactNode }): React.JSX.Element => (
@@ -159,6 +161,45 @@ describe('composeActionBridge', () => {
     it('useComposeSaveCompleted is null with NO registered host handler (standalone mount)', () => {
       const { result } = renderHook(() => useComposeSaveCompleted(), { wrapper });
       expect(result.current).toBeNull();
+    });
+  });
+
+  describe('withdrawing the active document', () => {
+    const fileA = { docxBytes: new ArrayBuffer(3), fileName: 'A.docx', documentSessionId: 'doc-session-a' };
+
+    const renderWithHost = () => {
+      const host = jest.fn();
+      const rendered = renderHook(
+        () => {
+          useRegisterComposeActiveDocumentHandler(host);
+          return { bridge: useComposeActionBridge()!, withdraw: useWithdrawComposeActiveDocument() };
+        },
+        { wrapper }
+      );
+      return { host, ...rendered };
+    };
+
+    it('asks the host each time, naming no file and carrying no bytes', async () => {
+      const { host, result } = renderWithHost();
+      act(() => result.current.withdraw());
+      await act(() => result.current.bridge.registerActiveDocument(fileA) as Promise<void>);
+      act(() => result.current.withdraw());
+
+      expect(host.mock.calls).toEqual([[{ visible: false }], [fileA], [{ visible: false }]]);
+    });
+
+    it('returns a stable function, inert without a provider or a host handler', () => {
+      const bare = renderHook(() => useWithdrawComposeActiveDocument());
+      const first = bare.result.current;
+      bare.rerender();
+      expect(bare.result.current).toBe(first);
+      expect(() => first()).not.toThrow();
+
+      const hostless = renderHook(() => useWithdrawComposeActiveDocument(), { wrapper });
+      const stable = hostless.result.current;
+      hostless.rerender();
+      expect(hostless.result.current).toBe(stable);
+      expect(() => stable()).not.toThrow();
     });
   });
 });

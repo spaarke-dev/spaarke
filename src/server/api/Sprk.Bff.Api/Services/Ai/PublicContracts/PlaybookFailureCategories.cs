@@ -38,6 +38,9 @@ public static class PlaybookFailureCategories
     /// <summary>The prefix of the run record's code for a run that stopped because a node failed.</summary>
     public const string NodeFailedPrefix = "playbook_node_failed";
 
+    /// <summary>The run record's code for a run that did not start because its playbook has an active step that was removed from the product.</summary>
+    public const string RemovedStepCode = "playbook_has_removed_step";
+
     /// <summary>#5051: the run record's code for a run that stopped because its document has no text a playbook can use.</summary>
     public const string DocumentUnreadableCode = "playbook_document_unreadable";
 
@@ -101,6 +104,7 @@ public static class PlaybookFailureCategories
                 or ToolErrorCodes.InvalidConfiguration
                 or ToolErrorCodes.ValidationFailed
                 or "playbook_has_no_nodes"
+                or RemovedStepCode
                 or "legacy_requires_http_context"
                 // An intake run: its harness, or the AI it needs, is switched off or not set up.
                 or "intake.harness_disabled"

@@ -198,16 +198,11 @@ describe('cold Workspaces-menu Compose: registering an active document with NO s
     activeDocPostBodies.forEach((body) => expect(body.sessionId).toBe(NEW_SESSION));
   });
 
-  it('a WITHDRAW (visible:false) with no session does NOT create one', async () => {
+  it('a withdrawal with no session does NOT create one', async () => {
     renderPane();
 
     await act(async () => {
-      await bridgeRef.current!.registerActiveDocument({
-        docxBytes: new Uint8Array([9, 9, 9, 9]).buffer,
-        fileName: 'doc.docx',
-        documentSessionId: DOC_SESSION,
-        visible: false,
-      });
+      bridgeRef.current!.withdrawActiveDocument();
       for (let i = 0; i < 6; i++) await Promise.resolve();
     });
 

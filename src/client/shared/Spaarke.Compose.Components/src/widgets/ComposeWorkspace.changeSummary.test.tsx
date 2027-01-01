@@ -45,6 +45,8 @@ jest.mock('@spaarke/auth', () => ({
 
 jest.mock('@spaarke/ui-components', () => ({
   personalStorage: () => null,
+  dispatchTextFailure: (error: { code?: string }) =>
+    error.code === 'dispatch.text-refused' ? 'This text cannot be used.' : undefined,
   // The real hook, from source: this factory replaces the whole module, and before task 033 the hook came unmocked
   // from the retired document-operations package.
   useDocumentActions: jest.requireActual('../../../Spaarke.UI.Components/src/hooks/useDocumentActions')
@@ -288,6 +290,31 @@ describe('ComposeWorkspace — change-summary wiring', () => {
     // A successful dispatch says nothing in the banner — the Assistant renders the result, and a
     // banner here would duplicate it.
     expect(screen.queryByTestId('compose-workspace-change-summary-message')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['dispatch.text-refused', false],
+    ['dispatch.internal-error', true],
+  ])('after a dispatch that fails with %s the banner is on show: %s', async (code, shown) => {
+    registerComposeAiToolbarAction({
+      id: 'compose-summarize-word-changes',
+      label: 'Summarise changes',
+      tooltip: 'Summarise the tracked changes made in Word',
+      bindingId: 'binding-guid-1',
+      placement: 'overflow',
+      surfaces: [],
+    });
+    const enqueue = jest.fn().mockRejectedValue(Object.assign(new Error('failed'), { code }));
+    mockFetchRoutes({ revisions: [REVISION] });
+    renderWorkspace({ enqueueComposeAction: enqueue });
+    await waitFor(() => expect(screen.getByTestId('compose-editor-stub')).toBeInTheDocument());
+
+    await act(async () => {
+      editorProps.current.onSummarizeChanges?.();
+    });
+
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('compose-workspace-change-summary-message') !== null).toBe(shown);
   });
 
   describe('the revision-report appendix toggle', () => {

@@ -54,6 +54,8 @@ public static class OwnershipParents
         // reparentable child, no SecureChildLineage entry or target.
         // A parent ONLY through ImportBatchFilingLookups: every other lookup to a batch (a landed row's stamp) is a citation.
         ImportBatch,
+        // spaarke-data-onboarding-r1 task 046: a budget revision is the parent of the Decision Records about it. UserOwned.
+        "sprk_budgetrevision",
     ];
 
     private const string ImportBatch = "sprk_importbatch";

@@ -107,7 +107,7 @@ public sealed class EmailDraftToolHandlerTests : TypedToolHandlerTestFixture
     public void Validate_InPlaybookContext_Rejects()
     {
         var result = CreateHandler().Validate(BuildToolExecutionContext(), BuildDraftTool());
-        result.IsValid.Should().BeFalse(because: "email.draft is an agent-loop (chat) tool; the frozen engine keeps SendEmailNodeExecutor");
+        result.IsValid.Should().BeFalse(because: "email.draft is an agent-loop (chat) tool; not a playbook step");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════

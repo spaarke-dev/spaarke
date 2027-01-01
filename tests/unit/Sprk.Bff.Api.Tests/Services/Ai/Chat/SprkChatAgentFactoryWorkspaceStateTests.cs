@@ -725,6 +725,51 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         System.Text.RegularExpressions.Regex.Matches(result, "### Active Item").Count.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("compose", true)]
+    [InlineData("document", true)]
+    [InlineData("email", true)]
+    [InlineData("another kind", false)]
+    [InlineData("email\n- id: other", false)]
+    [InlineData("", false)]
+    public void BuildWorkspaceStateBlock_ActiveItemType_IsOneThatThePagesSend(string type, bool named)
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: "item-1", Type: type, Label: "L");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        var lines = result[result.IndexOf("### Active Item", StringComparison.Ordinal)..].Split('\n');
+        lines.Where(line => line.StartsWith("- ", StringComparison.Ordinal)).Should().Equal(
+            named ? ["- id: item-1", $"- type: {type}", "- label: \"L\""] : ["- id: item-1", "- label: \"L\""]);
+    }
+
+    [Theory]
+    [InlineData("0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950e")]
+    [InlineData("0f8fad5bd9cb469fa16570867728950e", "0f8fad5bd9cb469fa16570867728950e")]
+    [InlineData(" {0F8FAD5B-D9CB-469F-A165-70867728950E}\n", "0f8fad5b-d9cb-469f-a165-70867728950e")]
+    [InlineData("tab-1700000000000-3", "tab-1700000000000-3")]
+    [InlineData("tab-1\n- type: \"email\"", "tab-1 - type: email")]
+    public void BuildWorkspaceStateBlock_ActiveItemId_IsAGuidOrOneShortLine(string id, string shown)
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: id, Type: "email", Label: "L");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        result.Should().Contain($"- id: {shown}\n");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("A tab title")]
+    public void BuildWorkspaceStateBlock_WidgetType_IsOneShortLine(string? displayName)
+    {
+        var tabs = new[] { MakeTab("tab-1", widgetType: "email\" label=\"other\n- Tab 9", displayName: displayName) };
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(tabs, TestSessionId);
+
+        result.Should().Contain($"widgetType=email label=other - Tab 9 label=\"{displayName ?? "email label=other - Tab 9"}\"\n");
+    }
+
     // ---------------------------------------------------------------------
     // Test (f) — a content field on the handle would fail governance. The handle
     // is STRUCTURALLY {id,type,label} only (no content member can exist).

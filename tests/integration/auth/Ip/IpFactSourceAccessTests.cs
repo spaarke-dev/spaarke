@@ -1,11 +1,14 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -82,6 +85,47 @@ public class IpFactSourceAccessTests
             .Should().Be(IpFactReadStatus.Forbidden, "an object id with no systemuser has no access");
         (await insider.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForUser(new ClaimsPrincipal(new ClaimsIdentity())))).Status
             .Should().Be(IpFactReadStatus.Forbidden, "a caller with no object id has no access");
+    }
+
+    [Fact]
+    public async Task ARightWithoutAFamily_EndsForAUserAsAnUnansweredQuestion_BeforeAnythingElseIsRead_AndABackgroundRunGetsItsDocument()
+    {
+        var scenario = new IpFactsScenario();
+        scenario.World.Row("sprk_ipright", IpFactsScenario.Open).Attributes.Remove("sprk_familyid");
+        var log = new WarningLog();
+        var (source, _) = SourceFor(scenario, s => s.Insider(), log);
+
+        (await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Should().BeSameAs(IpFactReadResult.Forbidden);
+        log.Warnings.Should().Equal([$"IP facts refused | RightId: {IpFactsScenario.Open} | Code: ip_facts.no_family_named"], "the right and the code, and nothing about the person");
+        (await source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, IpFactHarness.RouteContext(IpFactsScenario.Open), CancellationToken.None))
+            .Should().BeSameAs(IpFactReadResult.Forbidden);
+        scenario.World.Queried.Distinct().Should().BeEquivalentTo(["systemuser", "sprk_ipright"], "after who asks and the right itself nothing is read for the document");
+
+        var batch = () => source.ReadManyAsync([IpFactsScenario.ReadableTarget, IpFactsScenario.Open], Now, UserCaller());
+        await batch.Should().ThrowAsync<IpFactAccessUnansweredException>("it is the same as a question that got no answer, and not a 'no'");
+
+        var candidates = new FactResolverCandidateAccess(
+            new ServiceCollection().AddSingleton<IFactResolver>(new IpFactResolver(source, NullLogger<IpFactResolver>.Instance)).BuildServiceProvider(), TimeProvider.System);
+        (await candidates.CanCallerReadAsync(IpFactsScenario.Open, UserPrincipal(), CancellationToken.None)).Should().BeFalse("a candidate of the right is not shown to them");
+
+        log.Warnings.Clear();
+        (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Status.Should().Be(IpFactReadStatus.Found);
+        log.Warnings.Should().BeEmpty();
+    }
+
+    private sealed class WarningLog : ILogger<IpFactSource>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning)
+                Warnings.Add(formatter(state, exception));
+        }
     }
 
     // =====================================================================================
@@ -402,12 +446,12 @@ public class IpFactSourceAccessTests
     }
 
     private static (IpFactSource Source, CallerRecordAccessProbeDouble Probe) SourceFor(
-        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe)
+        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe, ILogger<IpFactSource>? log = null)
     {
         var access = probe(scenario);
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance);
-        return (new IpFactSource(scenario.World.Entities.Object, access, runs, IpReinstatementSamples.Reader(scenario.World.Entities.Object), NullLogger<IpFactSource>.Instance), access);
+        return (new IpFactSource(scenario.World.Entities.Object, access, runs, IpReinstatementSamples.Reader(scenario.World.Entities.Object), log ?? NullLogger<IpFactSource>.Instance), access);
     }
 
     private static ClaimsPrincipal UserPrincipal(Guid? oid = null) =>

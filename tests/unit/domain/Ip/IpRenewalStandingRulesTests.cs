@@ -327,6 +327,21 @@ public sealed class IpRenewalStandingRulesTests
         IpRenewalDecisionRules.StandingDecisionOf(facts, 4, new DateOnly(2026, 6, 1)).EndedBy.Should().Be(endedBy);
     }
 
+    /// <summary>A decision needs the right's family: while it is not known there is none, whatever the three levels hold and the scope says, and no other reason is
+    /// given.</summary>
+    [Theory]
+    [MemberData(nameof(Derivations))]
+    public void WhileTheFamilyIsNotKnown_TheStoredDataDecidesNothing(string why)
+    {
+        var facts = DerivationCases[why].Facts with { FamilyUnread = true };
+
+        foreach (var parentUnread in new[] { false, true })
+        {
+            IpRenewalDecisionRules.StandingDecisionOf(facts with { ParentUnread = parentUnread }, 4, null).Should().Be(
+                new IpRenewalStandingDerivation(null, null, "ip_renewal.family_unknown"), why);
+        }
+    }
+
     /// <summary>uac-r2's check 1 on the catalog commit: W5 accepts each code only for its own decision and actor, every pair both ways.</summary>
     [Theory]
     [MemberData(nameof(EveryKindAndEveryCode))]

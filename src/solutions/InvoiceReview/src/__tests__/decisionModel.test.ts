@@ -12,6 +12,7 @@ import {
   outcomeOfApproval,
   recordBadge,
   recordTitle,
+  recordedReason,
   relatedWorkEmptyText,
   sortNewestFirst,
 } from '../services/decisionModel';
@@ -171,6 +172,15 @@ describe('the recorded invoice decision', () => {
     expect(invoiceDecisionRecord({ decisionHistory: [older, lineRec, newer] })?.recordId).toBe('b');
     expect(invoiceDecisionRecord({ decisionHistory: [lineRec] })).toBeNull();
   });
+
+  it.each(['monitoring.flag.set', 'monitoring.flag.clear'])('%s is no decision of the invoice, and its reason explains no outcome', actionCode => {
+    const rejected = decisionRecord({ recordId: 'a', actionCode: 'reject-invoice', subject: 'invoice', lineId: null, decidedOn: '2026-11-01T10:00:00Z', reason: 'Wrong matter' });
+    const monitoring = decisionRecord({ recordId: 'b', actionCode, subject: 'invoice', lineId: null, decidedOn: '2026-11-05T10:00:00Z', reason: 'Old record' });
+    expect(invoiceDecisionRecord({ decisionHistory: [rejected, monitoring] })?.recordId).toBe('a');
+    expect(recordedReason({ decisionHistory: [rejected, monitoring] }, 'reject')).toBe('Wrong matter');
+    expect(invoiceDecisionRecord({ decisionHistory: [monitoring] })).toBeNull();
+    for (const outcome of ['approve', 'reject', 'return'] as const) expect(recordedReason({ decisionHistory: [monitoring] }, outcome)).toBeNull();
+  });
 });
 
 describe('History: newest first and the eBilling words', () => {
@@ -195,6 +205,14 @@ describe('History: newest first and the eBilling words', () => {
   it('titles a line record with its line number and an invoice record with the invoice', () => {
     expect(recordTitle(decisionRecord({ actionCode: 'reduce-line' }), 4)).toBe('Line 4 reduced');
     expect(recordTitle(decisionRecord({ actionCode: 'approve-invoice', subject: 'invoice', lineId: null }), null)).toBe('Invoice approved');
+  });
+
+  it("names a change of Don't Monitor as such, in the badge and the title", () => {
+    const title = (actionCode: string) => recordTitle(decisionRecord({ actionCode, subject: 'invoice', lineId: null }), null);
+    expect(recordBadge({ actionCode: 'monitoring.flag.set', outcome: 'Authorized' })).toEqual({ label: "Don't Monitor set", tone: 'neutral' });
+    expect(recordBadge({ actionCode: 'monitoring.flag.clear', outcome: 'Authorized' })).toEqual({ label: "Don't Monitor cleared", tone: 'neutral' });
+    expect(title('monitoring.flag.set')).toBe("Don't Monitor set on the invoice");
+    expect(title('monitoring.flag.clear')).toBe("Don't Monitor cleared on the invoice");
   });
 });
 
