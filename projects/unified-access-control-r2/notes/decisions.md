@@ -4411,3 +4411,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: consolidation-r1 drafted-email helper (branch work/drafted-email-html, 1bb4d40155): read; one small change asked (private notes), AGREE follows on its diff.
 - 2027-01-01: PR 5199 (data-onboarding-r1 task 044): AGREE at c081c12f21e3c831fb4467789f192232dfca1247, by reading, once checks are green. Conditions before the first load in the private notes.
 - 2027-01-01: consolidation-r1 drafted-email helper: AGREE at e519182457f5ae7c8a92cf8e3a195dd174c13db8, once the complete online run is green. Landed SHA to come.
+- 2027-01-01: messaging-r4 #5200 (RegardingResolver 1.6.17 with pre-save script 1.5.1): direction agreed with six points (by message); replaces 1.6.16/1.5.0 as the condition for a SpaarkeMaster package. Exact head to come.
