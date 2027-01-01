@@ -178,15 +178,20 @@ public class DurableRunRowStore<TState>
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // A duplicate create (the caller retried) fails on the primary key: the run already exists. Anything else rethrows.
-            var existing = await ReadRunAsync(create.RunId, ct).ConfigureAwait(false);
-            if (existing is null)
+            if (await ExistingRunAsync(create.RunId, create.IsSameRun, ct).ConfigureAwait(false) is { } existing)
             {
-                throw;
+                return existing;
             }
 
-            return new(create.IsSameRun(existing) ? DurableRunCreateOutcome.AlreadyExists : DurableRunCreateOutcome.AnotherRun);
+            throw;
         }
     }
+
+    /// <summary>What a failed create of <paramref name="runId"/> comes to: the run is there already, or another row is; null when none is.</summary>
+    protected async Task<DurableRunCreation?> ExistingRunAsync(Guid runId, Func<DurableRunRow<TState>, bool> isSameRun, CancellationToken ct) =>
+        await ReadRunAsync(runId, ct).ConfigureAwait(false) is { } existing
+            ? new(isSameRun(existing) ? DurableRunCreateOutcome.AlreadyExists : DurableRunCreateOutcome.AnotherRun)
+            : null;
 
     /// <summary>Reads the run; null when it does not exist. A state column of another shape throws (the codec's exception).</summary>
     public virtual async Task<DurableRunRow<TState>?> ReadRunAsync(Guid runId, CancellationToken ct)

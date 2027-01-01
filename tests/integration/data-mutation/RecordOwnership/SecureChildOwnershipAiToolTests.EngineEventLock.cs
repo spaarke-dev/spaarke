@@ -173,7 +173,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
                 Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
                 scopes: Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
                     .GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(LockedWriteServices()),
-                appOnlyEntities: EngineEventLockReader(), renewals: _renewalTasks.Renewals)
+                appOnlyEntities: EngineEventLockReader(), renewals: _renewalTasks.Renewals, releases: _renewalTasks.Releases)
             .ExecuteChatAsync(
                 BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new
                 {
@@ -240,6 +240,44 @@ public sealed partial class SecureChildOwnershipAiToolTests
         result.ErrorCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
         result.ErrorMessage.Should().StartWith("The update was NOT written: a renewal task is completed in the docket task list with Close")
             .And.NotContain("owner could not be decided");
+    }
+
+    [Theory(DisplayName = "#4428: the chat update tool cannot complete an engine Task whose type records an Action, in both positions of the renewals switch; one the caller cannot read gets their usual not-found, one whose type records nothing is completed")]
+    [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, true, false)]
+    [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, false, false)]
+    [InlineData(TestInfrastructure.RenewalStampReads.RecordsAnAction, true, true)]
+    [InlineData(TestInfrastructure.RenewalStampReads.RecordsNothing, true, false)]
+    public async Task UpdateTool_AnEngineTask_FollowsWhatItsTypeRecords(string type, bool renewalsOn, bool unreadable)
+    {
+        if (unreadable)
+            _user.MissingRows.Add(Event);
+        else
+            AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+        _renewalTasks.MemberKeys[Event] = TestInfrastructure.RenewalStampReads.BlockMember;
+        _renewalTasks.TypeCodes[Event] = type;
+        _renewalTasks.RenewalsOn = renewalsOn;
+
+        var result = await ChatUpdateOfAnEvent(Event, "statuscode", "659490002");
+
+        if (type == TestInfrastructure.RenewalStampReads.RecordsNothing)
+        {
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            _user.Patches.Should().ContainSingle();
+            return;
+        }
+
+        result.Success.Should().BeFalse();
+        _user.Patches.Should().BeEmpty();
+        if (unreadable)
+        {
+            result.ErrorCode.Should().Be(DataverseUserClientErrorCodes.NotFound);
+            result.ErrorMessage.Should().NotContain("docket task list");
+            return;
+        }
+
+        result.ErrorCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        result.ErrorMessage.Should().Be(
+            "The update was NOT written: this task is completed in the docket task list with Close, so that its next steps are started (rules.close.use_closure_route).");
     }
 
     [Fact(DisplayName = "405b switch off: the chat update tool completes a renewal Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]

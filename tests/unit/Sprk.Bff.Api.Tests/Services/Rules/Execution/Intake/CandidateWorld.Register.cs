@@ -263,6 +263,7 @@ internal sealed partial class CandidateWorld
             ConditionOperator.In => condition.Values.Contains(value),
             ConditionOperator.LessThan => value is DateTime then && then < (DateTime)condition.Values[0],
             ConditionOperator.BeginsWith => value is string text && text.StartsWith((string)condition.Values[0], StringComparison.OrdinalIgnoreCase),
+            ConditionOperator.DoesNotBeginWith => value is string begun && !begun.StartsWith((string)condition.Values[0], StringComparison.OrdinalIgnoreCase),
             _ => throw new InvalidOperationException($"The register does not know {condition.AttributeName} {condition.Operator}."),
         };
     }

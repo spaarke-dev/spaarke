@@ -52,6 +52,8 @@ public class ChildRowOwnershipBuilderGuardTests
             "The To Do job's own parent list (A6: the resolved Signals' subjects), not a row's lookups."),
         new(Bff("Services.Access.SecureChildReconciler"), "Pass.ContextFor",
             "The reconciler's own question (the reference the writers match): its thread filing goes through ForRow under sprk_communicationthread; a grant asks its root."),
+        new(Bff("Services.Ai.DurableWorkflows.Runner.DurableRunStore"), "AreDocumentsAcceptedAsync",
+            "spaarke-ai-platform-consolidation-r1 task 063h: whether a run may cover these documents, asked over all of them. The row has no lookup to them, and the team answered is not used: the Secure Record owner team owns it."),
         new(Bff("Services.Workspace.TodoGenerationService"), "CreateTodoAsync",
             "A standalone to-do's content source (an event) is asked but deliberately not written: no column holds it, so the reconciler sees an unfiled row."),
         new(Bff("Services.Access.SecureChildReconciler"), "PlaceCascadeRowsAsync",
