@@ -27,16 +27,16 @@
 1. DEF-66 (#4925), change the decision on a renewal period: agreed by uac-r2 and rules-engine-r1 (`ip-change-renewal-decision-shape-2026-12-29.md`). May start now; its routes use the question object of DEF-67. The payment condition of 064c-4 and the contract text to rules-engine-r1 come first.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Before uac-r2's delete route.
-4. Registration, publication and design numbers with the grant and registration dates and the priority statement: `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it).
+4. Registration, publication and design numbers with the grant and registration dates and the priority statement: later item, see the shared notes.
 5. Slice A of the lapse design (with DEF-64, #4860), contract text first: end of `lapse-ip-answer-two-writes-2026-12-25.md`; binding notes `405ah-*`. Then routine close and reopen, chain, leases, delete entry, raise, dialog, answer route.
 6. IpRenewalRow lock with the role lines for sprk_iprenewal and the two-way guard (DEF-51); 064c-2 with the shared check of renewal values (`ip-onboarding-renewal-values-2026-12-28.md`; tell data-onboarding-r1 its name); 064c-3; 064c-5.
 7. Administrators' list step 2: own design, to uac-r2 and rules-engine-r1 first.
-8. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56 + 65; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
+8. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56 + 65; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (to uac-r2 first); #4023 before customers. On hold: 064f, 064g-2.
 
 Order on master agreed with rules-engine-r1 and task 414: the renewal facts slice (landed), 405ap S3 (landed, 8cbaf35210), 414's pure move (its final list comes to us first), then the rest. The priority claim fact and slice A wait for the move.
 
 ## DEV and releases
-- All release conditions: `notes/release-order.md`. DEV runs build 127 (072bb1ce06) since 2026-12-31 23:31Z; build 128 is to bring #5137, #5149 and #5160. Build 111 stays closed.
+- All release conditions: `notes/release-order.md`. DEV runs build 128 (5dd8bd0ff8) since 2027-01-01 12:29Z, with #5137, #5149, #5160, #5166 and #5170; #5175 comes with the next one. Build 111 stays closed.
 - 038b is applied on DEV. The functional test (119/120) and the looks on 121 and 122 are done and accepted by uac-r2; all ten IP tables are empty again (private note `ip-dev-check-build-112.md`, facts in `ip-facts-build-121/122.json`).
 - Both locks (base dates; type and parent) are set on DEV. Below this code DEV needs `-Revert` of both first.
 - Job type 10 is on DEV. Every other environment needs `Set-IpFactsChangedJobType.ps1 -Verify` before the first build with this code. The PCT setting and its job go on together.
