@@ -4348,3 +4348,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: 063h: five build questions answered (private notes). Full SHA to come.
 - 2027-01-01: PR 5169 landed as agreed: 8b3aec102e (tree checked).
 - 2027-01-01: PR 5170 (IP): three points answered (private notes); verdict at the final SHA.
+- 2027-01-01: PR 5171 (rules 405o, starter): AGREE at 2a28729639e86b660bb99facd0edc1df979ed346 by reading; the mode stays off until the next part (private notes).
