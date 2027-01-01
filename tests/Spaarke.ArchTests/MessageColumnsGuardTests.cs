@@ -344,10 +344,22 @@ public class MessageColumnsGuardTests
     {
         var constants = new SharedColumnSetNoCopyGuardTests.ConstantTable(sources);
         return (from file in files
-                from creation in file.Root.DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
-                where creation.Type.ToString().Split('.')[^1] == nameof(RecordCreationRequest) && creation.ArgumentList is { Arguments.Count: > 0 }
+                from creation in file.Root.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>()
+                where CreatedType(creation)?.Split('.')[^1].TrimEnd('?') == nameof(RecordCreationRequest)
+                      && creation.ArgumentList is { Arguments.Count: > 0 }
                 select (MemberOf(creation), constants.Resolve(creation.ArgumentList!.Arguments[0].Expression, file.Path))).ToList();
     }
+
+    /// <summary>The type a creation names, for <c>new(...)</c> the one of the method that returns it or the variable that holds it.</summary>
+    private static string? CreatedType(BaseObjectCreationExpressionSyntax creation) => creation switch
+    {
+        ObjectCreationExpressionSyntax named => named.Type.ToString(),
+        { Parent: ArrowExpressionClauseSyntax { Parent: MethodDeclarationSyntax method } } => method.ReturnType.ToString(),
+        { Parent: ReturnStatementSyntax } => creation.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.ReturnType.ToString(),
+        { Parent: EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax variable } } } =>
+            variable.Type.ToString(),
+        _ => null,
+    };
 
     [Fact(DisplayName = "Message creates: only the draft writers create a communication through the shared create service")]
     public void OnlyTheDraftWriters_CreateACommunication_ThroughTheSharedService()
@@ -392,12 +404,18 @@ public class MessageColumnsGuardTests
                 object B() => new X.RecordCreationRequest("sprk_communication", p);
                 object D() => new RecordCreationRequest("sprk_event", p);
                 object E(string table) => new RecordCreationRequest(table, p);
+                RecordCreationRequest F() => new(T, p) { Id = 1 };
+                RecordCreationRequest G() { return new(T, p); }
+                void H() { RecordCreationRequest r = new("sprk_event", p); }
+                Other I() => new(T, p);
             }
             """;
         var found = CreateRequestsIn([File("c.cs", Code)], [File("c.cs", Code)]);
-        Assert.Equal(["N.C.A", "N.C.B"], found.Where(f => f.Table == RecordColumnSets.MessageTable).Select(f => f.Member));
+        Assert.Equal(["N.C.A", "N.C.B", "N.C.F", "N.C.G"], found.Where(f => f.Table == RecordColumnSets.MessageTable).Select(f => f.Member));
         Assert.Equal(["N.C.E"], found.Where(f => f.Table is null).Select(f => f.Member));
         Assert.Contains(found, f => f == ("N.C.D", "sprk_event"));
+        Assert.Contains(found, f => f == ("N.C.H", "sprk_event"));
+        Assert.DoesNotContain(found, f => f.Member == "N.C.I");
     }
 
     /// <summary>The two hold the same members; a difference is named in full.</summary>
