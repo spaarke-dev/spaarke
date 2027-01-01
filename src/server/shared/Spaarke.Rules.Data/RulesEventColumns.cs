@@ -44,8 +44,9 @@ internal static class RulesEventColumns
     internal const string TypeIdColumn = "sprk_eventtype_refid";
     internal const string TypeKind = "sprk_catalogkind";
 
-    /// <summary><c>sprk_catalogkind</c> of an Action type.</summary>
+    /// <summary><c>sprk_catalogkind</c> of an Action type, and of a Task type.</summary>
     internal const int ActionKind = 100000000;
+    internal const int TaskKind = 100000001;
 
     /// <summary>The type code of a docket candidate, which is neither an Action nor a Task.</summary>
     internal const string CandidateTypeCode = "SYS.DOCKET_CANDIDATE";
@@ -68,6 +69,9 @@ internal static class RulesEventColumns
     internal static IReadOnlyList<(string Column, string Target)> Filings =>
         [.. RecordFilingLookups.ByTable[Table].Union(CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => (Column: l.LookupAttribute, Target: l.EntityType)))];
 
+    /// <summary>What is asked of an event type: its code has the same column name as the event's.</summary>
+    internal static IReadOnlyList<string> TypeColumns => [TypeCode, TypeKind];
+
     /// <summary>What is asked first: who owns the row, its Access Permission, and everything it is filed under or about.</summary>
     internal static IReadOnlyList<string> RestrictionColumns =>
     [
@@ -84,7 +88,8 @@ internal static class RulesEventColumns
         CreatedOn, .. CreatorColumns, Version,
     ];
 
-    /// <summary>Whether a row's origin is the engine and every required stamp is there. A shape only: it does not say that the row can be trusted.</summary>
+    /// <summary>Whether a row's origin is the engine and every required stamp is there. A shape only: it does not say that the row can be trusted, because
+    /// its seal is not asked about here, and this library cannot check it.</summary>
     internal static bool IsEngineStamped(Entity row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -92,7 +97,8 @@ internal static class RulesEventColumns
                && RequiredStamps.All(column => !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(column)));
     }
 
-    /// <summary>Whether the application user <paramref name="app"/> created the row, on nobody's behalf and for no person. The row was read with <see cref="CreatorColumns"/>.</summary>
+    /// <summary>Whether the application user <paramref name="app"/> created the row, on nobody's behalf and for no person. The row was read with <see cref="CreatorColumns"/>, by
+    /// somebody who may read all of them: a person who cannot be seen looks like nobody. A run proves that before it starts (<see cref="IpFactReadProof"/>).</summary>
     internal static bool IsAppCreated(Entity row, Guid app)
     {
         ArgumentNullException.ThrowIfNull(row);

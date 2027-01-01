@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 internal static class EngineEventColumns
 {
     /// <summary>The table.</summary>
-    internal const string Table = RulesEventColumns.Table;
+    internal const string Table = "sprk_event";
 
     /// <summary>The event's origin choice (0 User, 1 System, 2 Workflow, 3 External, 4 Migration (onboarding), 5 Engine).</summary>
     internal const string Source = Spaarke.Dataverse.Invariants.RecordColumnSets.EventSourceColumn;

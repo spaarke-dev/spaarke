@@ -11,13 +11,13 @@ public enum EventTypeCatalogKind
     Action = RulesEventColumns.ActionKind,
 
     /// <summary>A Task type: what a rule's members create.</summary>
-    Task = 100000001,
+    Task = RulesEventColumns.TaskKind,
 }
 
 /// <summary>The <c>sprk_eventtype_ref</c> columns the catalog sync reads and writes, and the limits Dataverse puts on them.</summary>
 internal static class EventTypeColumns
 {
-    public const string Table = RulesEventColumns.TypeTable;
+    public const string Table = "sprk_eventtype_ref";
     public const string Id = RulesEventColumns.TypeIdColumn;
     public const string Name = "sprk_name";
     public const string Code = "sprk_eventtypecode";

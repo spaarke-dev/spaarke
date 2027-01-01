@@ -88,6 +88,17 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         [
             "Spaarke.Rules.Evaluation.Cycles.InstructionWalk::EndsAt(String, Nullable`1)",
             "Spaarke.Rules.Evaluation.Cycles.InstructionWalk::RelatedLevelThatEnds(String, Nullable`1)",
+            "Spaarke.Rules.Evaluation.OpenBlock::.ctor()",
+            "Spaarke.Rules.Evaluation.OpenBlock::set_BaseDate(Nullable`1)",
+            "Spaarke.Rules.Evaluation.OpenBlock::set_BlockId(String)",
+            "Spaarke.Rules.Evaluation.OpenBlock::set_Members(IReadOnlyList`1)",
+            "Spaarke.Rules.Evaluation.OpenBlock::set_RuleKey(String)",
+            "Spaarke.Rules.Evaluation.OpenBlock::set_RuleVersion(Int32)",
+            "Spaarke.Rules.Evaluation.OpenBlockMember::.ctor()",
+            "Spaarke.Rules.Evaluation.OpenBlockMember::set_CompletionDate(Nullable`1)",
+            "Spaarke.Rules.Evaluation.OpenBlockMember::set_DueDate(Nullable`1)",
+            "Spaarke.Rules.Evaluation.OpenBlockMember::set_MemberKey(String)",
+            "Spaarke.Rules.Plans.IntentId::Compute(String, String, Int32, IntentKind, String)",
         ],
         ["Dataverse SDK: a query with named columns"] =
         [
@@ -95,6 +106,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
             "Microsoft.Xrm.Sdk.Query.FilterExpression::.ctor(LogicalOperator)",
             "Microsoft.Xrm.Sdk.Query.FilterExpression::AddCondition(String, ConditionOperator, Object[])",
             "Microsoft.Xrm.Sdk.Query.FilterExpression::AddFilter(FilterExpression)",
+            "Microsoft.Xrm.Sdk.Query.FilterExpression::AddFilter(LogicalOperator)",
             "Microsoft.Xrm.Sdk.Query.LinkEntity::get_LinkCriteria()",
             "Microsoft.Xrm.Sdk.Query.QueryExpression::.ctor(String)",
             "Microsoft.Xrm.Sdk.Query.QueryExpression::get_Criteria()",
@@ -118,7 +130,9 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["Dataverse SDK: the values of a row that was read, and a fault's code"] =
         [
             "Microsoft.Xrm.Sdk.BaseServiceFault::get_ErrorCode()",
+            "Microsoft.Xrm.Sdk.DataCollection`2::TryGetValue(TKey, TValue&)",
             "Microsoft.Xrm.Sdk.Entity::Contains(String)",
+            "Microsoft.Xrm.Sdk.Entity::get_Attributes()",
             "Microsoft.Xrm.Sdk.Entity::GetAttributeValue(String)",
             "Microsoft.Xrm.Sdk.Entity::get_Id()",
             "Microsoft.Xrm.Sdk.Entity::get_Item(String)",
@@ -132,7 +146,17 @@ public sealed class RulesDataLibrarySurfaceGuardTests
             "Microsoft.Extensions.Logging.LoggerExtensions::LogError(ILogger, String, Object[])",
             "Microsoft.Extensions.Logging.LoggerExtensions::LogWarning(ILogger, String, Object[])",
         ],
-        ["NodaTime: a moment as a date"] = ["NodaTime.Instant::ToDateTimeUtc()"],
+        ["NodaTime: a moment as a date, and a stored date or moment as one"] =
+        [
+            "NodaTime.Instant::FromDateTimeUtc(DateTime)",
+            "NodaTime.Instant::ToDateTimeUtc()",
+            "NodaTime.LocalDate::.ctor(Int32, Int32, Int32)",
+        ],
+        ["Whether an event is ordinary: what its Access Permission means, and the lookups that file it"] =
+        [
+            "Spaarke.Dataverse.Invariants.AccessPermissionLevels::RankOf(Nullable`1)",
+            "Spaarke.Dataverse.Invariants.RecordFilingLookups::get_ByTable()",
+        ],
     };
 
     /// <summary>Platform type → the members of it the library may use (any overload). A type listed here and no longer used fails.</summary>
@@ -141,8 +165,12 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.ArgumentException"] = ".ctor",
         ["System.ArgumentNullException"] = ".ctor ThrowIfNull",
         ["System.Array"] = "Empty SetValue",
+        ["System.Collections.Frozen.FrozenDictionary`2"] = "get_Item",
         ["System.Collections.Generic.CollectionExtensions"] = "GetValueOrDefault",
-        ["System.Collections.Generic.Dictionary`2"] = ".ctor Add ContainsKey Remove TryAdd TryGetValue get_Item get_Keys get_Values set_Item",
+        ["System.Collections.Generic.Dictionary`2"] = ".ctor Add ContainsKey GetEnumerator Remove TryAdd TryGetValue get_Item get_Keys get_Values set_Item",
+        ["System.Collections.Generic.Dictionary`2+Enumerator"] = "MoveNext get_Current",
+        ["System.Collections.Generic.Dictionary`2+ValueCollection"] = "GetEnumerator",
+        ["System.Collections.Generic.Dictionary`2+ValueCollection+Enumerator"] = "MoveNext get_Current",
         ["System.Collections.Generic.EqualityComparer`1"] = "Equals GetHashCode get_Default",
         ["System.Collections.Generic.HashSet`1"] = ".ctor Add Contains UnionWith get_Count",
         ["System.Collections.Generic.ICollection`1"] = "Contains CopyTo",
@@ -154,7 +182,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.Collections.Generic.IReadOnlyList`1"] = "get_Item",
         ["System.Collections.Generic.IReadOnlySet`1"] = "Contains",
         ["System.Collections.Generic.KeyValuePair`2"] = "Deconstruct get_Key get_Value",
-        ["System.Collections.Generic.List`1"] = ".ctor Add AddRange Contains CopyTo GetEnumerator IndexOf ToArray get_Count get_Item",
+        ["System.Collections.Generic.List`1"] = ".ctor Add AddRange Contains CopyTo GetEnumerator IndexOf RemoveAll ToArray get_Count get_Item",
         ["System.Collections.Generic.List`1+Enumerator"] = "MoveNext get_Current",
         ["System.Collections.ICollection"] = "CopyTo",
         ["System.Collections.IEnumerable"] = "GetEnumerator",
@@ -162,7 +190,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.Collections.IList"] = "Contains IndexOf",
         ["System.Collections.ObjectModel.Collection`1"] = "get_Count get_Item",
         ["System.DateOnly"] = "FromDateTime ParseExact ToString get_MaxValue get_MinValue op_Equality op_GreaterThanOrEqual op_LessThan op_LessThanOrEqual",
-        ["System.DateTime"] = "ToString op_LessThan",
+        ["System.DateTime"] = "SpecifyKind ToString get_Day get_Month get_Year op_LessThan",
         ["System.Exception"] = ".ctor GetType get_InnerException",
         ["System.FormatException"] = ".ctor",
         ["System.Func`2"] = ".ctor Invoke",
@@ -171,13 +199,15 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.IDisposable"] = "Dispose",
         ["System.IndexOutOfRangeException"] = ".ctor",
         ["System.InvalidOperationException"] = ".ctor",
-        ["System.Linq.Enumerable"] = "All Any Append Cast Chunk Concat Contains Distinct DistinctBy FirstOrDefault Max Min OfType OrderBy OrderByDescending Range Reverse Select SelectMany Take ThenBy ThenByDescending ToArray ToDictionary ToHashSet ToList ToLookup Union Where",
+        ["System.Linq.Enumerable"] = "All Any Append Cast Chunk Concat Contains Count Distinct DistinctBy FirstOrDefault GroupBy Max Min OfType OrderBy OrderByDescending Range Reverse Select SelectMany Take ThenBy ThenByDescending ToArray ToDictionary ToHashSet ToList ToLookup Union Where",
+        ["System.Linq.IGrouping`2"] = "get_Key",
         ["System.Linq.ILookup`2"] = "get_Item",
         ["System.Math"] = "Max Min",
         ["System.MemoryExtensions"] = "AsSpan",
         ["System.NotSupportedException"] = ".ctor",
         ["System.Nullable`1"] = ".ctor GetValueOrDefault get_HasValue get_Value",
         ["System.Object"] = ".ctor Equals ToString",
+        ["System.Predicate`1"] = ".ctor",
         ["System.ReadOnlySpan`1"] = ".ctor CopyTo get_Length",
         ["System.Reflection.MemberInfo"] = "get_Name",
         ["System.Runtime.CompilerServices.AsyncTaskMethodBuilder"] = "AwaitUnsafeOnCompleted Create SetException SetResult Start get_Task",
@@ -191,7 +221,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.Security.Cryptography.SHA256"] = "HashData",
         ["System.ServiceModel.FaultException`1"] = "get_Detail",
         ["System.Span`1"] = ".ctor Slice op_Implicit",
-        ["System.String"] = "Concat Contains Equals IsNullOrEmpty IsNullOrWhiteSpace Join ToLowerInvariant Trim op_Equality op_Inequality",
+        ["System.String"] = "Concat Contains Equals IsNullOrEmpty IsNullOrWhiteSpace Join StartsWith ToLowerInvariant Trim op_Equality op_Inequality",
         ["System.StringComparer"] = "get_Ordinal",
         ["System.Text.Encoding"] = "GetBytes get_UTF8",
         ["System.Text.Json.JsonDocument"] = "Parse get_RootElement",
@@ -214,20 +244,30 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["System.Xml.Linq.XName"] = "op_Implicit",
     };
 
-    internal static readonly IReadOnlySet<string> PlatformFields = new HashSet<string>(StringComparer.Ordinal) { "System.Guid::Empty", "System.String::Empty" };
+    internal static readonly IReadOnlySet<string> PlatformFields = new HashSet<string>(StringComparer.Ordinal) { "System.Guid::Empty", "System.String::Empty",
+        // Not the platform's: the shared taxonomy of core records, whose lookups also file an event (task 414c).
+        "Spaarke.Dataverse.CoreAncestorTaxonomy::CoreAncestorLookups" };
 
     internal static readonly IReadOnlySet<string> Tables = Words(
         "sprk_iprenewal sprk_decisionrecord systemuser "
         // The facts of a page of rights (IpFactPageReader), and the team a run finds first (IpSecureTeam).
         + "sprk_ipright sprk_ipfamily sprk_iprightlink sprk_iptrademarkclass sprk_ipdesignitem sprk_ipownership sprk_ipwizardrun "
-        + "sprk_countryregion_ref sprk_ipstage_ref sprk_ipclosedreason_ref sprk_iplinktype_ref sprk_ipfilingtype_ref businessunit team");
+        + "sprk_countryregion_ref sprk_ipstage_ref sprk_ipclosedreason_ref sprk_iplinktype_ref sprk_ipfilingtype_ref businessunit team "
+        // The Actions and Tasks about a page of rights, and their types (RulesEventPageReader).
+        + "sprk_event sprk_eventtype_ref");
 
     internal static readonly IReadOnlySet<string> Columns = Words(
         "sprk_iprenewalid sprk_rightid sprk_designitemid sprk_periodnumber sprk_periodscovered sprk_outcome "
         + "sprk_decisionrecordid sprk_actioncode sprk_regardingipright sprk_confirmedby sprk_factsnapshot "
         + "createdby createdon createdonbehalfby modifiedby modifiedonbehalfby systemuserid applicationid "
         // The ids rights and families are found by, a wizard run's three columns, and those the restricted records' team is found by.
-        + "sprk_iprightid sprk_ipfamilyid sprk_runid sprk_regardingipfamily businessunitid name teamtype isdefault");
+        + "sprk_iprightid sprk_ipfamilyid sprk_runid sprk_regardingipfamily businessunitid name teamtype isdefault "
+        // Whether an event may be read (RulesEventColumns.RestrictionColumns; the lookups that file it come from the two shared lists).
+        + "sprk_eventid sprk_accesspermission owningteam owninguser sprk_engineright sprk_sourceaction versionnumber "
+        // What it says (RulesEventColumns.FactColumns), and its type. RulesEventColumnGuardTests holds what is never asked.
+        + "sprk_eventtypecode sprk_eventtype_refid sprk_catalogkind sprk_source sprk_basedate sprk_duedate sprk_finalduedate sprk_completeddate "
+        + "sprk_rulekey sprk_ruleversion sprk_releaseid sprk_contenthash sprk_engineversion sprk_calendarversion sprk_blockid sprk_memberkey "
+        + "sprk_closuregroup sprk_intentkey sprk_createdbyperson statecode statuscode");
 
     /// <summary>The columns only the facts of a right are made from (<c>IpFactRows</c>): each stands in a list there and in the function next to it.</summary>
     internal static readonly IReadOnlySet<string> FactColumns = Words(
@@ -253,7 +293,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         "allowance and attribute claimed classes code condition date dates designation designations direction entities eq expiry facts family fee "
         + "filing filter flags grant id inherited kind language lifecycle links logger none null numbers office operator outside parent parties "
         + "planning publication registration reinstatement renewal role share source stage status treaties type value "
-        + "me query references reinstatements")
+        + "me proof query references reinstatements")
         .Append("ip-reinstate-dr-sprk_ipright-").ToHashSet(StringComparer.Ordinal);
 
     /// <summary>Every parameter, settable property and field through which a caller chooses columns or conditions, or that has the form of one, and what it is.</summary>
@@ -296,6 +336,15 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["IpFactPageReader.WhereAsync(columns)"] = "private; the reader's own lists, and those of IpFactRows",
         ["IpFactPageReader.WhereAsync(filters)"] = "private; conditions on ids that the reader makes itself",
         ["IpFactPageReader.WhereAsync(table)"] = "private; a table of Tables",
+        ["RulesEventPageReader.AskAsync(filter)"] = "private; conditions that the reader makes itself",
+        ["RulesEventPageReader.IdOf(column)"] = "which column of a row that was read names a record; private",
+        ["RulesEventPageReader.In(column)"] = "which column holds one of the ids; private",
+        ["RulesEventPageReader.RowsAsync(columns)"] = "private; the two lists of RulesEventColumns",
+        ["RulesEventPageReader.RowsAsync(filter)"] = "private; conditions that the reader makes itself",
+        ["RulesEventPageReader.Where(column)"] = "which of the two links names a right of the page; private",
+        ["RulesEventRow.Date(column)"] = "which column of a row that was read gives the value; private",
+        ["RulesEventRow.IdOf(column)"] = "which column of a row that was read gives the value; private",
+        ["RulesEventRow.Text(column)"] = "which column of a row that was read gives the value; private",
         ["IpFactReadProof.Require(failing)"] = "the names of columns for an exception, no read",
         ["IpFactReadProof.Require(table)"] = "the name of a table for an exception, no read",
         ["IpFactReferenceTables.Named(table)"] = "the name of a table for an exception, no read",
@@ -353,6 +402,7 @@ public sealed class RulesDataLibrarySurfaceGuardTests
         ["IpFactPageReader.PriorityClaimRightColumns"] = "the names of a right's parent and filing type, written once in code; private",
         ["IpFactPageReader.PriorityClaimLinkColumns"] = "the names of a link's two ends, its type and whether it is claimed, written once in code; private",
         ["IpWizardRunRows.Columns"] = "the names of the three columns of a wizard run, written once in code; its reader copies them into a query",
+        ["OpenBlockGrouping.NotOpenStatuses"] = "the statuses of a Task that is not open, written once in code; open for reading only",
         ["IpFactFilingDateParents.None"] = "the value for \"no parents were read\": two empty sets, open for reading only",
     };
 
