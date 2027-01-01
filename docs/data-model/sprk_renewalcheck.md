@@ -101,11 +101,18 @@ A right that could not be checked has the state `could_not_check` with the reaso
 | Inputs Fingerprint | `sprk_fingerprint` | Code (text 32) | The fingerprint of the inputs the slot was last planned from. On a Finding Task row: the hash of the text written last. On the run state: the recorded start of sealing that the check saw last, as a UTC time (`2026-11-01T08:00:00Z`). |
 | Fingerprint Planner Number | `sprk_fingerprintplanner` | Whole number from 0 | The planner number the inputs fingerprint was computed with. |
 
-### What later tasks keep on the slot row
+### What tasks 405o and 405p keep on the slot row
+
+The walk decides what each slot would start and keeps it in the transaction that records the slot. A later step of the tick, or a later tick, reads the slots whose kind is `evaluate`, `resend`, `check_pass`, `started` or `unread`, decides again on fresh reads, and writes `started` with the run, the time and the count, on the version it read, before it submits the evaluation.
 
 | Display name | Logical name | Type | Description |
 |---|---|---|---|
-| Attempts | `sprk_attempts` | Whole number from 0 | How many evaluations the check started for the period (task 405o). For display: the attempts that decide are read from the runs. |
+| Attempts | `sprk_attempts` | Whole number from 0 | How often a start was made once more for the inputs in Attempts Of: a failed run sent again, or a start that left no run (task 405o). Every other attempt is read from the runs. Written before the start is made. |
+| Attempts Of | `sprk_attemptsof` | Code (text 100) | What the attempts are counted for: planner number, period and fingerprint, as they begin a check pass key, and the Action (task 405o). |
+| Start Kind | `sprk_startkind` | Code (text 16) | What the check decided about a start for the slot: `evaluate`, `resend`, `check_pass`, `started`, `wait`, `show`, or `unread` when it could not be decided (task 405o). Empty when there is nothing to start. |
+| Start Code | `sprk_startcode` | Code (text 100) | The stable code that says why the slot waits or is shown (task 405o). |
+| Start Run Id | `sprk_startrunid` | Id (text 36) | The id of the run that a decided start makes or takes up again (task 405o). Empty once it is started. |
+| Last Run Id | `sprk_lastrunid` | Id (text 36) | The id of the run the check started last for the slot (task 405o). |
 | Last Attempt On | `sprk_lastattempton` | Date and time (UserLocal) | When the check last started an evaluation (task 405o). |
 | Acknowledged Period | `sprk_ackperiod` | Whole number from 0 | The period a person acknowledged (task 405p). The right is the row's own. |
 | Acknowledged By | `sprk_ackby` | Id (text 36) | The systemuser id of the person who acknowledged it (task 405p). An id, never a name. |

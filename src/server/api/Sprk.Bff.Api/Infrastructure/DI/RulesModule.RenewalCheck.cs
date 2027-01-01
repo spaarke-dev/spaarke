@@ -10,7 +10,8 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 // every 15 minutes UTC under the host's lease. Registered here only (ADR-010).
 //
 // MODE (ADR-018). Rules:RenewalCheck:Mode is Off (the default: a tick reads and writes nothing), ReportOnly or Raise. ReportOnly writes sprk_renewalcheck and nothing else. Raise,
-// with Rules:IpRenewals:Enabled, also keeps one Task for each right that lists what to check and raises the system alerts about a complete pass (task 405m). The settings are validated at startup.
+// with Rules:IpRenewals:Enabled, also keeps one Task for each right that lists what to check and raises the system alerts about a complete pass (task 405m), and starts the evaluations of
+// periods that are missing, at most Rules:RenewalCheck:MaxStartsPerTick in a tick (task 405o). The settings are validated at startup.
 //
 // The attempts of a period that is planned again are task 405s's: until then the source is the one that knows none.
 //
@@ -32,6 +33,7 @@ public static partial class RulesModule
         services.AddScoped<RenewalCheckReader>();
         services.AddScoped<RenewalCheckService>();
         services.AddScoped<RenewalStartActions>();
+        services.AddScoped<RenewalCheckStarter>();
         services.AddScoped<RenewalFindingAssignee>();
         services.AddScoped<RenewalFindingTasks>();
         services.AddScoped<RenewalCheckSweep>();
