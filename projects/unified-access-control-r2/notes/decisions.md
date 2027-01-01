@@ -4322,3 +4322,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-01: onboarding 046: two points after its first review answered (private notes).
 - 2027-01-01: own guide PR 5162 (per-environment check of the document links lock) landed da394929a6. Onboarding 046: one known limit accepted (private notes).
 - 2027-01-01: PR 5160 (ip-module-r1, issue 5150) landed 1d57543b58, equal to the agreed head eabfeac553 merged.
+- 2027-01-01: ip-module-r1: shape of a new kind on the administrators' list agreed with conditions (private notes).
