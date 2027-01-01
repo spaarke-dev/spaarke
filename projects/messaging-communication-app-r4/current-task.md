@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2027-01-01 (#5190 and #5195 merged, dev release requested)
+> **Last Updated**: 2027-01-01 20:00Z (form checks on dev running)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,18 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | Both RegardingResolver fixes are on master: #5190 (#5080, D39) as 2a247966f0d8178ba6d276ea5acaeb3781c338fb, #5195 (#5193, D45) as e4ef30bfa82e4c63cf480047b4cb4765a7547e0d. The coordinator is asked to put control 1.6.16 and script 1.5.0 on dev in one import (dev has 1.6.14 and 1.4.0); way back 1.6.15 with script 1.4.0 |
-| **Next action** | When the coordinator writes that it is live: run the checks below, result to uac-r2, the coordinator and provisioning-r1 (local_c07833dc), then set D39 and D45 to done. SpaarkeMaster 1.6.0.1: provisioning-r1's release PR refreshes the control copy; the version check is on both release lists. Before any test send from dev: the owner's go and a time from the coordinator |
+| **Current step** | #5190 and #5195 merged (e4ef30bfa82e4c63cf480047b4cb4765a7547e0d); control 1.6.16 and script 1.5.0 live on dev since 19:42Z. Form checks run in the browser pane as Test User 1; this session holds the write slot on dev (coordinator; IP's look comes after) |
+| **Next action** | Finish the checks marked open below, then write the coordinator (slot free, what was made), uac-r2 and provisioning-r1. Then fix the finding below (new issue D47, regression tests, review, uac-r2, PR, one release). D39 and D45 stay open until then |
+
+## Finding of the form checks (not filed yet)
+- A pick on a blank new To Do saves lookup, record id, url and type, but not name and number. Two causes: (1) `index.ts` getOutputs returns the last name and number the form gave the control (empty), and that overwrites what `stagePickOnNewForm` wrote; (2) the pre-save script reads `window.__sprk_regarding_pending__` of its own frame (Dataverse runs form scripts in an inner frame), the control writes it on the main window, so the script never sees it; the same in 1.4.0. So the leftover value stays on the main window after a save; the control's own check keeps it off other forms.
+- Once, a new To Do opened from a just saved To Do had its matter lookup but the auto-detect did not run; not seen again in six tries. Cause unknown.
+- The owner change on test row A at 19:50Z is the server's own sync, not the form.
+
+## Done so far
+- Saved To Do opened: version unchanged, nothing dirty, no filing request. New To Do from a matter: all five fields saved. Blank new Event after a To Do with a leftover value: stays blank.
+- Test User 1 does not get the "Message main form" in Matter Management, so messages are not covered.
+- Rows made: To Do A d342a0b9-1b06-f211-b017-7c1e528151de, To Do B 308dab56-1c06-f211-b015-6045bdd5f95c ("TEST 5193-…"). Scripts: scratchpad rows.sh, full.sh, ver.sh.
 
 ## Checks on dev after the release
 - A saved email and a saved event: open, wait, close; Modified On and Modified By unchanged, no filing request.
