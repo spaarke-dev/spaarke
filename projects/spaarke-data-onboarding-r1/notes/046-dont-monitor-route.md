@@ -252,6 +252,8 @@ Each rule was broken once, the named test failed, and the file was restored.
 | An ordinary owner that names no record is taken; a table on neither side is taken | `DontMonitor_AnOrdinaryOwnerFromNoKnownRecord_IsRefused` |
 | The resolver does not report the record | `ARecordThatIsFiled_OrIsATeamsAndNoCommunication_IsTaken`, `ARecordThatATeamOwns_OrThatGetsItsOwnerFromOne_IsTaken` |
 | The last parent of the question is reported instead of the one that gave the owner | `AToDoWhoseFirstLinkIsAnUnfiledEvent_IsRefused_AlsoWhenItNamesABudget` |
+| A Decision Record does not follow its budget revision in the pass | `ABudgetMovedToASecureMatter_TakesTheRecordAboutItsRevision_InOnePass`, `ARevisionThatDoesNotMove_LeavesItsRecordAsItIs_AndTheNextPassMovesBoth` |
+| The stored matter of the record does not count | `ABudgetMovedOutOfASecureMatter_LeavesTheRecordAboutItsRevisionSecure` |
 | A Secure owner is judged too | `DontMonitor_ASecureOwner_IsTaken_AndNamesNoRecord` |
 | A communication files a service request | `ARecordWhoseChainEndsUnderNothing_Is409_BeforeTheFlagAndThePass_AndUnderAMatterItIsTaken` |
 | A filing that cannot be read is no filing | `AFilingThatCannotBeRead_Is503_AndNothingIsWritten` |
