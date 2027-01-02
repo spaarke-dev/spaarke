@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 018 - Step 1 on dev. 24 of 30 done; last merge PR 5228. No uncommitted code |
 | **Step** | The read-only checks are done (`notes/018-step-1-dev.md`, `notes/028-step-2-on-dev.md`) |
-| **Status** | waits for the owner, asked 2027-01-02, two separate answers for dev: (1) an alert group with the owner as its only member, set as `SystemAlerts__AdministratorTeamId`; (2) task 032, role "Spaarke Alert Reader" (only `Microsoft.AlertsManagement/alerts/read`) for the BFF's identity on one resource group, and `SystemAlerts__AzureResourceGroupId` |
-| **Next Action** | On a yes: send the request with the owner's words to the release coordinator. For (1) check the team with `scripts/Test-NoticeGroups.ps1 -TeamId`, then watch the next new alert for bell and e-mail, then a test user without the role. For (2) send uac-r2 the owner's words and the output: roles before and after differ by one line; the identity's own read gives the same number of alerts; an empty answer or 403 goes to uac-r2 first |
+| **Status** | The release coordinator reports the owner's yes to both (2027-01-02, dev only) and has the instructions for the group, the role and the two settings. It carries them out with BFF build 130 or later; uac-r2 first confirms that the yes covers the role |
+| **Next Action** | The build must hold the log line with the number of Azure alerts. After the restart: one source more in the sweep's heartbeat, unread 0; that number equals an administrator's read of the same minute (an empty answer or 403 goes to uac-r2 first); the owner closes the row `communications:held`, which opens again with one bell and one e-mail; then a test user without the role |
 
 ## State
 

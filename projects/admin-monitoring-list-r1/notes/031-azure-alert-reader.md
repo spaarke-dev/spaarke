@@ -17,6 +17,7 @@ Placement: in the BFF, for the reasons in `design.md` §9. One more check in the
 ## Deviations
 
 - Note 030 section 2 says no rule name goes into a log. FR-26 and the task file say the name of an unknown rule goes to the log: it is logged, for fired alerts only. No rule name goes into a row or a message.
+- Added for task 032: each run logs how many alerts Azure returned and how many are fired. An identity that may not see the alerts can get an empty list, which no row would show; the number is compared with an administrator's read of the same minute.
 - Files outside the task's list: `appsettings.template.json`, `CONFIGURATION-MATRIX.md`, `MONITORING-AND-ALERTING-GUIDE.md`.
 
 ## Known limits
