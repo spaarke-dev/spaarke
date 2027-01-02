@@ -56,8 +56,12 @@ public sealed class ChatStoredContextDecisionTests
     [Fact]
     public async Task The_sessions_playbook_is_not_part_of_the_question()
     {
-        (await AiAuthorizationFilter.DecideDispatchContextAsync(Http(), Session() with { PlaybookId = Guid.NewGuid() }))
-            .Should().Be(FinanceCheckVerdict.Allowed);
+        // With a document, so the checks run: this caller may not use any playbook, which would refuse the session if it were asked.
+        var document = Guid.NewGuid();
+        DocumentAnswers(document, readable: true);
+        var session = Session() with { DocumentId = document.ToString(), PlaybookId = Guid.NewGuid() };
+
+        (await AiAuthorizationFilter.DecideDispatchContextAsync(Http(), session)).Should().Be(FinanceCheckVerdict.Allowed);
     }
 
     [Fact]
