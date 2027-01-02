@@ -102,8 +102,10 @@ public class BulkRecordWriterRegistryInputTests
         {
             row.SuppliedColumns.Should().BeEquivalentTo(["sprk_regardingmatter", "sprk_eventnumber", "sprk_description", "sprk_flag"]);
             row.MappedCreatorId.Should().Be(OwnerFixture.Creator);
-            row.CreatedByBatchId.Should().BeNull("the ledger names no record a batch created");
         }
+
+        created.CreatedByBatchId.Should().BeNull("there is no record yet");
+        updated.CreatedByBatchId.Should().Be(FieldMappingFixture.Batch, "its record carries this batch's id, this source and the origin of a load, and the loading identity created it");
 
         created.Row.Contains("ownerid").Should().BeTrue("the seam bound it");
         created.ConditionalRowVersion.Should().BeNull();
@@ -291,18 +293,22 @@ public class BulkRecordWriterRegistryInputTests
     [Theory]
     [InlineData("the creator is mapped", OwnerCheck.RefusedCode)]
     [InlineData("the loading identity is stated", UnchangedSinceLoadCheck.UndecidedCode)]
+    [InlineData("the loading identity is the one that loaded", UnchangedSinceLoadCheck.ChangedCode)]
     public async Task ARefusalForWhatTheCallDidNotState_IsNotRecorded_AndTheCorrectedCallLoadsTheRow(string correction, string code)
     {
         var (fake, ledger, isCreator) = (Dataverse(), new InMemoryBulkWriteLedger(), correction == "the creator is mapped");
         var row = Bare(Row, ("sprk_eventnumber", "LEGACY-1"));
         if (!isCreator)
-            await WriteAsync(fake, Admitting.Over(WithAnAttorney()), row);
+            await WriteAsync(fake, Admitting.Over(WithAnAttorney()), r => r, ledger, ChunkSize, row);
         Task<BulkWriteResult> Load(bool corrected) => WriteAsync(fake, Admitting.Over(WithAnAttorney()),
-            r => corrected || isCreator ? r : r with { LoadingIdentityId = null }, ledger, ChunkSize,
+            r => (corrected || isCreator ? r : r with { LoadingIdentityId = correction.EndsWith("stated", StringComparison.Ordinal) ? null : Guid.NewGuid() }) with { Round = 1 },
+            ledger, ChunkSize,
             corrected || !isCreator ? row : row with { MappedCreatorId = null });
 
-        (await Load(corrected: false)).Rows[0].Code.Should().Be(code);
-        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().BeEmpty();
+        (await Load(corrected: false)).Rows[0].Should().Match<BulkWriteRowResult>(r => !r.IsLasting && (isCreator
+            ? r.Status == BulkWriteRowStatus.Rejected && r.Code == code && r.RefusalCode == null
+            : r.Status == BulkWriteRowStatus.Skipped && r.Code == BulkWriteCodes.WrittenRowRefused && r.RefusalCode == code));
+        (await ledger.ReadAsync(FieldMappingFixture.Batch, Event, BulkWritePass.First, 0, 1)).Should().BeEmpty();
 
         (await Load(corrected: true)).Rows[0].Should().Match<BulkWriteRowResult>(
             r => isCreator ? r.Status == BulkWriteRowStatus.Created : r.Code == BulkWriteCodes.NothingToWrite);
@@ -352,15 +358,15 @@ public class BulkRecordWriterRegistryInputTests
     [Fact]
     public async Task TheWholeSequence_ALaterLoadOfTheBatch_FillsThePersonTheParentGainedSince_OnTheVersionThatWasJudged()
     {
-        var fake = Dataverse();
+        var (fake, ledger) = (Dataverse(), new InMemoryBulkWriteLedger());
         var world = WithAnAttorney();
         world.Parent[Attorney] = null;
-        (await WriteAsync(fake, Admitting.Over(world), Under(Row))).Rows[0].Status.Should().Be(BulkWriteRowStatus.Created);
+        (await WriteAsync(fake, Admitting.Over(world), r => r, ledger, ChunkSize, Under(Row))).Rows[0].Status.Should().Be(BulkWriteRowStatus.Created);
         fake.StoredValue(Row, Attorney).Should().BeNull("the parent names nobody");
         world.Parent[Attorney] = Ref("contact", PersonId);
-        var registry = Admitting.Over(world, createdBy: FieldMappingFixture.Batch);
+        var registry = Admitting.Over(world);
 
-        var again = await WriteAsync(fake, registry, Under(Row));
+        var again = await WriteAsync(fake, registry, r => r with { Round = 1 }, ledger, ChunkSize, Under(Row));
 
         again.Rows[0].Status.Should().Be(BulkWriteRowStatus.Updated);
         ((EntityReference)fake.StoredValue(Row, Attorney)!).Id.Should().Be(PersonId);
@@ -380,9 +386,10 @@ public class BulkRecordWriterRegistryInputTests
     public async Task WhenOneConditionFails_TheParentsPersonIsNotWritten(string condition)
     {
         var fake = Dataverse();
+        var ledger = new InMemoryBulkWriteLedger();
         var world = WithAnAttorney();
         world.Parent[Attorney] = null;
-        await WriteAsync(fake, Admitting.Over(world), Under(Row));
+        await WriteAsync(fake, Admitting.Over(world), r => r, ledger, ChunkSize, Under(Row));
         world.Parent[Attorney] = Ref("contact", PersonId);
         var held = condition == "it names a person already" ? Ref("contact", FirmId) : null;
         if (held is not null)
@@ -391,23 +398,23 @@ public class BulkRecordWriterRegistryInputTests
             fake.EditByUser(Row, "modifiedby", Ref("systemuser", PersonId));
         if (condition == "somebody changed it between the read and the send")
             fake.AfterKeyedRead = () => fake.EditByUser(Row, "sprk_description", "by hand");
-        Guid? creator = condition switch
+        Func<Guid?, Guid?>? creator = condition switch
         {
-            "which batch created the row is not stated" => null,
-            "another batch created it" => Guid.NewGuid(),
-            _ => FieldMappingFixture.Batch,
+            "which batch created the row is not stated" => _ => null,
+            "another batch created it" => _ => Guid.NewGuid(),
+            _ => null,
         };
 
         var again = await WriteAsync(fake, Admitting.Over(world, creator),
-            r => condition == "who loads is not stated" ? r with { LoadingIdentityId = null } : r, Under(Row));
+            r => (condition == "who loads is not stated" ? r with { LoadingIdentityId = null } : r) with { Round = 1 }, ledger, ChunkSize, Under(Row));
 
         fake.StoredValue(Row, Attorney).Should().Be(held);
-        again.Rows[0].Code.Should().Be(condition switch
+        (again.Rows[0].Code, again.Rows[0].RefusalCode).Should().Be(condition switch
         {
-            "who loads is not stated" => UnchangedSinceLoadCheck.UndecidedCode,
-            "somebody changed it" => UnchangedSinceLoadCheck.ChangedCode,
-            "somebody changed it between the read and the send" => BulkWriteCodes.ConcurrentEdit,
-            _ => BulkWriteCodes.NothingToWrite,
+            "who loads is not stated" => (BulkWriteCodes.WrittenRowRefused, UnchangedSinceLoadCheck.UndecidedCode),
+            "somebody changed it" => (BulkWriteCodes.WrittenRowRefused, UnchangedSinceLoadCheck.ChangedCode),
+            "somebody changed it between the read and the send" => (BulkWriteCodes.ConcurrentEdit, null),
+            _ => (BulkWriteCodes.NothingToWrite, null),
         });
     }
 
@@ -419,7 +426,7 @@ public class BulkRecordWriterRegistryInputTests
     {
         var fake = Dataverse(status: status);
         fake.Existing(Row, FieldMappingFixture.Batch);
-        var registry = Admitting.Over(WithAnAttorney(), createdBy: FieldMappingFixture.Batch);
+        var registry = Admitting.Over(WithAnAttorney());
 
         var act = () => WriteAsync(fake, registry, Under(Row));
 
@@ -555,6 +562,8 @@ public class BulkRecordWriterRegistryInputTests
                 Mode = BulkWriteMode.Upsert,
                 Pass = BulkWritePass.First,
                 Level = 0,
+                Round = 0,
+                ChecksVersion = "checks-1",
                 NoTriggerPolicyApplies = true,
                 BatchId = FieldMappingFixture.Batch,
                 SourceSystem = Source,
@@ -566,10 +575,10 @@ public class BulkRecordWriterRegistryInputTests
             }));
 
     /// <summary>Admits every table and records what the writer hands in. It passes the rows to the registry of a world, or accepts them
-    /// all; and it says which batch created a stored row, which the writer states only from a record of its creates.</summary>
-    private sealed class Admitting(IRecordInvariantRegistry? inner, Guid? createdBy) : IRecordInvariantRegistry
+    /// all; and it can say in the writer's place which batch created a stored row.</summary>
+    private sealed class Admitting(IRecordInvariantRegistry? inner, Func<Guid?, Guid?>? createdBy) : IRecordInvariantRegistry
     {
-        public static Admitting Over(FieldMappingFixture world, Guid? createdBy = null) => new(world.Registry(Event), createdBy);
+        public static Admitting Over(FieldMappingFixture world, Func<Guid?, Guid?>? createdBy = null) => new(world.Registry(Event), createdBy);
 
         public static Admitting Over(FieldMappingFixture world, InvariantEntry extra) => new(world.Registry(Event, extra), null);
 
@@ -596,7 +605,7 @@ public class BulkRecordWriterRegistryInputTests
             return inner is null
                 ? Task.FromResult<IReadOnlyList<InvariantRowDecision>>([.. rows.Select(_ => Decision)])
                 : inner.EvaluateAsync(tableLogicalName,
-                    [.. rows.Select(r => createdBy is null || r.Operation.StoredRow is null ? r : r with { CreatedByBatchId = createdBy })], context, ct);
+                    [.. rows.Select(r => createdBy is null || r.Operation.StoredRow is null ? r : r with { CreatedByBatchId = createdBy(r.CreatedByBatchId) })], context, ct);
         }
     }
 

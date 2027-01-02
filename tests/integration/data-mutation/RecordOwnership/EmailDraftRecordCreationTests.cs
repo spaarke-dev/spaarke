@@ -109,6 +109,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         DraftBind(fields, "sprk_RegardingMatter").Should().Be($"/sprk_matters({OrdinaryMatter:D})");
         DraftBind(fields, "sprk_SentBy").Should().Be($"/systemusers({Caller:D})", "the drafter is the sender (S1)");
         ((JsonElement)fields["statuscode"]!).GetInt32().Should().Be(1, "still a DRAFT");
+        fields.Keys.Should().Contain(["sprk_subject", "sprk_body", "sprk_to", "sprk_bodyformat"], "the draft writes its own message columns");
     }
 
     /// <summary>

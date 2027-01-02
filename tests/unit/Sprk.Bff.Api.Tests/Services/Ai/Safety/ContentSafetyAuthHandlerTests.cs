@@ -85,7 +85,7 @@ public class ContentSafetyAuthHandlerTests
     }
 
     // =========================================================================
-    // Token caching (the 100ms Prompt Shield deadline depends on it)
+    // Token caching (the time limit of a Prompt Shield scan includes the token)
     // =========================================================================
 
     [Fact]
@@ -100,7 +100,7 @@ public class ContentSafetyAuthHandlerTests
         await client.PostAsync("contentsafety/text:detectGroundedness", new StringContent("{}"));
 
         credential.AcquisitionCount.Should().Be(1,
-            "a per-scan token fetch would blow the Prompt Shield 100ms deadline — " +
+            "a per-scan token fetch would take from the time limit of the scan — " +
             "the singleton provider must serve subsequent calls from cache");
     }
 

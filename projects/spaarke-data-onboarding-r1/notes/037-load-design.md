@@ -1,6 +1,6 @@
 # 037 Load stage: slices and design
 
-Status 2027-01-02: slices and the shape of slice 1 agreed with uac-r2, with the rules below. Slice 1 is being built.
+Status 2027-01-02: slices and the shape of slice 1 agreed with uac-r2, with the rules below. Slice 1 merged: PR #5216, dc1053e66b. Slice 2 is being built.
 
 ## What exists
 
@@ -49,3 +49,20 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 - Until slice 5 writes the deferred lookups of a matched row by record id and row version, a load that has such rows is refused before the first write, with a count.
 - Slice 6: the order between tables, and events under an event or a communication: agreed with conditions (private notes). A resume computes the same levels as the run it continues.
 - Slice 6 also: the two event lookups `sprk_regardingevent` and `sprk_regardingcommunication` lose their `deferred` mark in the descriptor and the canonical format is generated again. Until then a mapping that fills either is refused when it is loaded.
+- Slice 3, or the first product caller: in both passes the writer reads the two policy columns of the batch. `NoTriggerPolicyApplies` on a batch with a text or a hash, a policy whose hash is not the batch's, and columns that cannot be read each refuse the call.
+- Slice 6, tests: levels come from the stored plan or from the same frozen rows; a parent that is there already on a resume does not move its children to another level.
+- To uac-r2 before a change: `DeferredColumnRule` and the lists it reads, `PassRefusal`, `LaterOutcome`, the skip in `ApplyDecision`, `EnsureNoPolicyTestsAsync`, `NeverUpdatedByAMatch`, and the first product caller of the writer.
+
+## Slice 2, shape: the durable ledger
+
+1. **Created records.** After each confirmed create, also of a create settled by a read after an unknown outcome and of a row found with this batch's id, the writer records source id, record id and whether the row carries the Don't Monitor stamp, before the chunk is finished. These records belong to (batch, table), across passes, levels and rounds.
+2. With them the writer states `CreatedByBatchId`. A row that was created and whose record is gone is refused with a code of its own and never created again. A row that was created is not reported as created a second time; the stamped total counts each record once.
+3. **Checks version.** A chunk's entry carries the release of the checks. An entry without unwritten rows holds under every version. One with unwritten rows (refusals and row faults alike) holds only under its own version; under another the chunk is judged again. A version that cannot be told refuses the load.
+4. **Round.** `BulkWriteRequest.Round` (0 and up, required) is a part of the ledger key. A resume keeps its round. A higher round loads the same rows again on purpose, with the same or with changed content.
+5. A refusal because of the loading identity is not lasting.
+6. **Store.** `StagingBulkWriteLedger` (job, `Stages/Load`) keeps entries, start marks and created records in the staging ledger area, create-only. An entry that lacks a field, `DontMonitorStamped` included, or cannot be read stops the load; it never reads as 0 or as absent. No column value is stored.
+7. A row that a later run finds counts as created by this batch when it carries the batch's id and its source key, the Migration origin where the table has that column, and was created by the loading identity. What was not read or not stated is a no. A row with the batch's id that does not fulfil this is refused with a code of its own. Only the create writes the batch's id: an update never does, and in slice 5 a matched record never gets it. The staged BFF passes (slice 8) name their own creates in the ledger.
+8. On a resume of the same round the rows of a finished chunk are not read again. Whether their records are still there is a question of the verify stage (061), which reads back every created record.
+9. A row that one release wrote stays written: when a chunk has entries of several releases, only a row that is unwritten in every one of them is replayed as unwritten. A written row that a newer rule refuses is listed with a code of its own, not as unwritten.
+10. Known limit: a create that landed, was not recorded, and whose record was deleted before the next run is created again.
+11. `onboarding.written_row_refused` is known only to the run that saw it, so the load stage (slice 6) keeps it in its own run's report. The validation's tie by batch id and key (`DedupeDecisions`) asks for the loading identity too (slice 4).

@@ -380,32 +380,27 @@ public sealed class BlobStagingStore : IStagingStore
         {
             await foreach (var item in _container.Value.GetBlobsAsync(BlobTraits.None, BlobStates.None, prefix, ct).ConfigureAwait(false))
             {
-                names.Add(item.Name);
+                names.Add(StagingPaths.LedgerChunkIdOf(prefix, item.Name) is not null ? item.Name : throw LedgerUnreadable(batchId, table, "has a name that is no chunk id"));
             }
         }
 
         long entries = 0;
         foreach (var name in names)
         {
-            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(StagingPaths.LedgerSuffix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var id = name[prefix.Length..^StagingPaths.LedgerSuffix.Length];
-            if (!StagingPaths.IsValidChunkId(id))
-            {
-                continue;
-            }
-
             var content = await DownloadOrNullAsync(name, ct).ConfigureAwait(false);
             if (content is null)
             {
+                // Entries are never removed, so one that was listed is there; only an entry asked for by its id may be absent.
+                if (singleName is null)
+                {
+                    throw LedgerUnreadable(batchId, table, "was listed and is not there");
+                }
+
                 continue;
             }
 
             entries++;
-            yield return new StagingLedgerEntry(id, content);
+            yield return new StagingLedgerEntry(StagingPaths.LedgerChunkIdOf(prefix, name)!, content);
         }
 
         _logger.LogInformation("Staging ledger read. BatchId={BatchId} Table={Table} Entries={Entries}", batchId, table, entries);
@@ -530,6 +525,9 @@ public sealed class BlobStagingStore : IStagingStore
 
     private static StagingException Corrupt(Guid batchId, StagingArea area, string table) =>
         new(StagingErrorCodes.PartCorrupt, $"{StagingErrorCodes.PartCorrupt}: a stored part could not be read. BatchId={batchId:D} Area={area} Table={table}");
+
+    private static StagingException LedgerUnreadable(Guid batchId, string table, string why) =>
+        new(StagingErrorCodes.LedgerUnreadable, $"{StagingErrorCodes.LedgerUnreadable}: a stored ledger entry {why}. BatchId={batchId:D} Table={table}");
 
     private static StagingException PartExists(Guid batchId, StagingArea area, string table, int part) =>
         new(StagingErrorCodes.PartExists, $"{StagingErrorCodes.PartExists}: the part is already written and overwrite was not requested. BatchId={batchId:D} Area={area} Table={table} Part={part}");
