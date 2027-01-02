@@ -12,6 +12,8 @@
  *   5. The administrator's way: only for a report that can't be used, only when chosen, and not to a person whom the server refuses as no
  *      IP administrator. When that can't be checked it is offered, and the server decides.
  *   6. Focus and announcements.
+ *   7. The change of the decision on a period.
+ *   8. A payment under way at a close.
  *
  * ADR-038 class: MAINTAIN - the only way a person closes a renewal period and corrects it.
  */
@@ -626,4 +628,288 @@ it('a launch without a renewal reads and sends nothing', () => {
   );
   expect(screen.getByRole('alert').textContent).toMatch(/No renewal was named/);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+describe('Change decision', () => {
+  const answer = (decision: string, over: Record<string, unknown> = {}) => ({
+    decision,
+    reasonRequired: false,
+    followUp: null,
+    refusal: null,
+    ...over,
+  });
+  const abandon = answer('ABANDON', { reasonRequired: true });
+  const decisionBody = (over: Record<string, unknown> = {}) => ({
+    period: 5,
+    dueDate: '2027-03-01',
+    lastPayableDate: '2027-09-01',
+    decision: 'PAY',
+    decidedBy: 'INSTRUCTION',
+    outcome: 'NONE',
+    rowVersion: VERSION,
+    paymentUnderWay: false,
+    instructionNotice: null,
+    answers: [answer('PAY'), answer('HOLD'), abandon],
+    refusal: null,
+    ...over,
+  });
+  const changed = (followUp: string | null, alreadyRecorded = false) =>
+    response(200, { renewalId: ID, decision: 'HOLD', alreadyRecorded, followUp });
+  const route = `https://bff.example.test/api/ip/renewals/${ID}/decision`;
+  const NOTICE = 'The instruction says do not renew. Your decision applies to this period only.';
+  const PAYING =
+    'A payment for this period is under way. Choosing Pay records you as the person who decided; the payment goes on.';
+
+  async function confirmHold() {
+    await shown();
+    choose('Hold');
+    await press('Continue');
+  }
+
+  it('shows the decision now, takes another without a reason, asks, and sends exactly that', async () => {
+    const { posts, gets, onClose } = renderPage({
+      action: 'decision',
+      previews: [response(200, decisionBody())],
+      changes: [changed(null)],
+    });
+    await shown();
+    expect(gets).toEqual([route]);
+    expect(within(period()).getByText('Decision: Pay')).toBeTruthy();
+    expect(within(period()).getByText('Decided by an instruction')).toBeTruthy();
+    expect(within(period()).getByText('The fee can be paid until 1 September 2027')).toBeTruthy();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.queryByText(PAYING)).toBeNull();
+    expect(screen.getAllByRole('radio').map(r => (r as HTMLInputElement).value)).toEqual(['PAY', 'HOLD', 'ABANDON']);
+    expect(screen.getByRole('radio', { name: 'Do not pay' })).toBeTruthy();
+
+    choose('Hold');
+    expect(screen.getByText('Optional. It is kept with the record of this change.')).toBeTruthy();
+    await press('Continue');
+    const heading = screen.getByRole('heading', {
+      name: 'Change the decision on period 5, due 1 March 2027, to "Hold"?',
+    });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.queryByText(/^Reason:/)).toBeNull();
+
+    await press('Change decision');
+    expect(posts).toEqual([{ url: route, raw: JSON.stringify({ decision: 'HOLD', rowVersion: VERSION }) }]);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('asks for a reason where the chosen answer needs one', async () => {
+    const { posts } = renderPage({
+      action: 'decision',
+      previews: [response(200, decisionBody())],
+      changes: [changed(null)],
+    });
+    await shown();
+    choose('Do not pay');
+    expect(button('Continue')).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText(/^Reason/)).toHaveProperty('required', true);
+    choose('Hold');
+    expect(button('Continue')).toHaveProperty('disabled', false);
+    expect(screen.getByLabelText(/^Reason/)).toHaveProperty('required', false);
+    choose('Do not pay');
+    type(/^Reason/, 'Sold');
+    await press('Continue');
+    expect(screen.getByText('Reason: Sold')).toBeTruthy();
+    await press('Change decision');
+    expect(posts.map(p => p.raw)).toEqual([
+      JSON.stringify({ decision: 'ABANDON', rowVersion: VERSION, reason: 'Sold' }),
+    ]);
+  });
+
+  it('before a decision is chosen, a reason is asked for when every decision on offer needs one', async () => {
+    const all = [answer('PAY', { reasonRequired: true }), answer('HOLD', { reasonRequired: true })];
+    renderPage({ action: 'decision', previews: [response(200, decisionBody({ decision: 'ABANDON', answers: all }))] });
+    await shown();
+    expect(screen.getByLabelText(/^Reason/)).toHaveProperty('required', true);
+    expect(screen.getByText('It is kept with the record of this change.')).toBeTruthy();
+    expect(screen.queryByText(/^Optional/)).toBeNull();
+  });
+
+  it('before a decision is chosen, the reason is optional when one on offer needs none', async () => {
+    renderPage({ action: 'decision', previews: [response(200, decisionBody())] });
+    await shown();
+    expect(screen.getByLabelText(/^Reason/)).toHaveProperty('required', false);
+    expect(screen.getByText('Optional. It is kept with the record of this change.')).toBeTruthy();
+  });
+
+  it.each([
+    ['the period is refused', { refusal: refusal('ip_renewal_period_not_open') }],
+    [
+      'each decision is refused, for reasons of its own',
+      {
+        answers: [
+          answer('PAY', { refusal: refusal('ip_renewal_period_not_open') }),
+          answer('HOLD', { refusal: refusal('ip_renewal_payment_under_way') }),
+        ],
+      },
+    ],
+  ])('says nothing of the instruction when %s', async (_, over) => {
+    renderPage({ action: 'decision', previews: [response(200, decisionBody({ instructionNotice: NOTICE, ...over }))] });
+    await shown();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it("a refused answer can't be chosen, and the page says why", async () => {
+    const answers = [
+      answer('PAY'),
+      answer('HOLD', { refusal: refusal('ip_renewal_payment_under_way') }),
+      answer('ABANDON', { reasonRequired: true, refusal: refusal('ip_renewal_payment_under_way') }),
+    ];
+    const body = decisionBody({ paymentUnderWay: true, instructionNotice: NOTICE, answers });
+    renderPage({ action: 'decision', previews: [response(200, body)] });
+    await shown();
+    expect(within(period()).getByText(NOTICE)).toBeTruthy();
+    expect(within(period()).getByText(PAYING)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Hold' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('radio', { name: 'Do not pay' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('radio', { name: 'Pay' })).toHaveProperty('disabled', false);
+    expect(
+      screen.getByText(
+        /Hold: A payment for this period is under way\. The period was not changed\. This page cannot stop the payment\./
+      )
+    ).toBeTruthy();
+
+    choose('Pay');
+    await press('Continue');
+    // What follows is said again before it is sent.
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    expect(screen.getByText(PAYING)).toBeTruthy();
+  });
+
+  it('a period that no decision changes: the sentence of the server, and nothing to send', async () => {
+    const detail = 'This period is not open, so the period was not changed.';
+    const body = decisionBody({ refusal: refusal('ip_renewal_period_not_open', detail) });
+    renderPage({ action: 'decision', previews: [response(200, body)] });
+    await within(period()).findByText(detail);
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(button('Continue')).toBeNull();
+  });
+
+  it.each([
+    [
+      'missing_tasks_daily_check',
+      'Missing Tasks are added by the next daily check. A Task that was closed earlier is not opened again.',
+    ],
+    ['open_tasks_stay_open', 'Open Tasks of this period stay open. Please cancel them.'],
+  ])('after the change, %s is said word for word', async (followUp, text) => {
+    const { onClose } = renderPage({
+      action: 'decision',
+      previews: [response(200, decisionBody())],
+      changes: [changed(followUp)],
+    });
+    await confirmHold();
+    await press('Change decision');
+    expect((await screen.findByRole('alert')).textContent).toBe(`The decision is changed${text}`);
+    expect(button('Send again')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['was already recorded', changed(null, true)],
+    ['has a follow-up word that is not known here', changed('something_new')],
+  ])('an answer that %s counts as done', async (_, given) => {
+    const { onClose } = renderPage({ action: 'decision', previews: [response(200, decisionBody())], changes: [given] });
+    await confirmHold();
+    await press('Change decision');
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('alert').textContent).toBe('The decision is changed');
+  });
+
+  it('an answer that is not confirmed is shown neither as done nor as not changed', async () => {
+    const { posts, onClose } = renderPage({
+      action: 'decision',
+      previews: [response(200, decisionBody())],
+      changes: [refused(500, 'ip_renewal_close_not_confirmed'), changed(null, true)],
+    });
+    await confirmHold();
+    await press('Change decision');
+    const said = (await screen.findByRole('alert')).textContent;
+    expect(said).toMatch(/It is not known whether this was recorded/);
+    expect(said).not.toMatch(/is changed|not changed/);
+    expect(onClose).not.toHaveBeenCalled();
+    await press('Try again');
+    expect(new Set(posts.map(p => p.raw)).size).toBe(1);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('a state that could not be read is not open: the answers stay, and another decision can be sent', async () => {
+    const { posts } = renderPage({
+      action: 'decision',
+      previews: [response(200, decisionBody())],
+      changes: [refused(503, 'ip_renewal_mistake_unreadable'), changed(null)],
+    });
+    await confirmHold();
+    await press('Change decision');
+    const said = (await screen.findByRole('alert')).textContent;
+    expect(said).toMatch(/The state could not be read/);
+    expect(said).not.toMatch(/It is not known whether this was recorded/);
+    await shown();
+    expect(screen.getByRole('radio', { name: 'Hold' })).toHaveProperty('checked', true);
+    choose('Pay');
+    await press('Continue');
+    await press('Change decision');
+    expect(posts.map(p => JSON.parse(p.raw).decision)).toEqual(['HOLD', 'PAY']);
+  });
+
+  it('after a conflict the person is told to reload, and reloading reads the period again', async () => {
+    const { posts, gets } = renderPage({
+      action: 'decision',
+      previews: [
+        response(200, decisionBody()),
+        response(200, decisionBody({ decision: 'ABANDON', decidedBy: 'PERSON', rowVersion: NEXT_VERSION })),
+      ],
+      changes: [refused(409, 'ip_change_conflict'), changed(null)],
+    });
+    await confirmHold();
+    await press('Change decision');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The period was changed in the meantimeReload it to see its decision.Reload'
+    );
+    await press('Reload');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(period());
+    await within(period()).findByText('Decision: Do not pay');
+    expect(gets).toHaveLength(3);
+
+    await press('Continue');
+    await press('Change decision');
+    expect(JSON.parse(posts[1].raw).rowVersion).toBe(NEXT_VERSION);
+  });
+
+  it('an older server has no such route: a clear text and nothing to send', async () => {
+    renderPage({ action: 'decision', previews: [response(404)] });
+    await within(period()).findByText('This is not available now');
+    expect(button('Continue')).toBeNull();
+  });
+});
+
+describe('a payment under way at a close', () => {
+  const before = 'A payment for this period is under way. Closing the period does not stop that payment.';
+  const after = 'A payment for this period was under way. Closing the period did not stop it.';
+
+  it('is said before the close and after it, and the dialog stays open for it', async () => {
+    const { onClose } = renderPage({
+      action: 'close',
+      previews: [response(200, closeBody({ paymentNotice: before }))],
+      changes: [response(200, { followsWithDailyCheck: false, followUp: null, paymentNotice: after })],
+    });
+    await shown();
+    expect(within(period()).getByText(before)).toBeTruthy();
+    await confirmClose();
+    expect(screen.getByText(before)).toBeTruthy();
+    await press('Close period');
+    expect((await screen.findByRole('alert')).textContent).toBe(`The period is closed${after}`);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a server without the member: nothing is said', async () => {
+    const { onClose } = renderPage({ action: 'close', previews: [response(200, closeBody())] });
+    await confirmClose();
+    expect(screen.queryByText(/payment/i)).toBeNull();
+    await press('Close period');
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 });
