@@ -21,8 +21,8 @@ namespace Spaarke.Dataverse.Bulk;
 /// <para><b>Order of work.</b></para>
 /// <list type="number">
 /// <item>Refuse a table the registry does not admit (unregistered, not in <c>RecordTableRules.All</c>, or
-/// <c>GenericCreateRefused</c>; contract §2.4, §2.8), an invalid source system and a request without a <c>SourceAsOf</c>, before
-/// any I/O.</item>
+/// <c>GenericCreateRefused</c>; contract §2.4, §2.8), an invalid source system, a request without a <c>SourceAsOf</c> and one whose
+/// pass, trigger policy and columns do not fit together (<see cref="PassRefusal"/>), before any I/O.</item>
 /// <item>Per row: validate the source id (<see cref="SourceKey"/>); among rows with the same landing key keep the LAST in input
 /// order (the earlier ones are Skipped <see cref="BulkWriteCodes.DuplicateKey"/>); reject a row that names an ownership column
 /// (<see cref="BulkWriteCodes.OwnershipColumnRefused"/>), the origin column <c>sprk_source</c>
@@ -31,8 +31,8 @@ namespace Spaarke.Dataverse.Bulk;
 /// is not supplied under FR-02 (null or blank: omitted, never sent as a clear); compute <c>sprk_sourceetag</c>; ask the request's
 /// trigger policy, when it has one, whether the row is created with the Don't Monitor stamp.</item>
 /// <item>Sort by key and cut into chunks of <see cref="BulkWriterOptions.ChunkSize"/>. A chunk's id is its index; its hash covers
-/// the source system, the trigger policy's hash and each row's key, etag and mapped creator, so the same input always gives the same chunks.</item>
-/// <item>Read the ledger. A recorded chunk whose hash differs from the recomputed one refuses the call
+/// the pass, the level, the source system, the trigger policy's hash and each row's key, etag and mapped creator, so the same input always gives the same chunks.</item>
+/// <item>Read the ledger of this pass and level. A recorded chunk whose hash differs from the recomputed one refuses the call
 /// (<see cref="BulkWriteCodes.LedgerInputMismatch"/>); a matching one is not resent (its rows are Skipped
 /// <see cref="BulkWriteCodes.LedgerCompleted"/>). When nothing is left, the call returns without sending anything.</item>
 /// <item>Read the table's column metadata once (is <c>sprk_source</c> stamped?) and check the import batch row exists
@@ -68,6 +68,13 @@ namespace Spaarke.Dataverse.Bulk;
 /// duplicate-key fault: an earlier attempt may have created the row) is resolved by a keyed read: a stored row carrying this
 /// batch's <c>sprk_importbatch</c> and the row's source key is reported Created; another batch's is rejected; an absent one is
 /// created once more.</para>
+/// <para><b>A later pass (task 037)</b> fills columns of records the first pass created, and nothing else. Its rows are never created: a row
+/// whose record is not there, is not of this batch and source, or cannot be told to be, is refused. A column is sent only where the record
+/// holds nothing, on the row version that was read (<see cref="LaterOutcome"/>), and no landing column, owner or stamp goes with it. After a
+/// version conflict the record is read once more: a value that is there by then is done, or refused when it is another one. Every rule of the
+/// registry judges the row as on any update.</para>
+/// <para><b>A row that is written already.</b> On a first pass a record of this batch with the row's own <c>sprk_sourceetag</c>, for which the
+/// registry derives nothing, is not sent again (<see cref="BulkWriteCodes.NothingToWrite"/>), whichever level and chunk the row stands in now.</para>
 /// <para><b>The Don't Monitor stamp (task 044).</b> Only <see cref="CreateTargetOf"/> sets the column, so it goes out with a create, a
 /// message that fails when the record exists, and on every resend of one. It is this writer's alone: contract row 1 refuses the column on
 /// every row it judges, so the registry judges the row without it. When a stamped row's record is already there, nothing of the row is
@@ -113,6 +120,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     {
         unchecked((int)0x8004F502), unchecked((int)0x8004F503), unchecked((int)0x8004F507), unchecked((int)0x80048D37),
     }.ToFrozenSet();
+
+    /// <summary>The batch's trigger policy and its approved hash.</summary>
+    private static readonly string[] PolicyColumns =
+        [Onboarding.ImportBatchStore.TriggerPolicyColumn, Onboarding.ImportBatchStore.TriggerPolicyHashColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordInvariantRegistry _registry;
@@ -171,6 +182,11 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             throw new BulkWriteRefusedException(sourceSystemCode, "The request's source system is not a valid landing-key value.");
         }
 
+        if (PassRefusal(request) is { } passRefusal)
+        {
+            throw Refused(request, passRefusal.Code, passRefusal.Why);
+        }
+
         if (request.TriggerPolicy is { } policy && DontMonitorStamp.AsksForAnotherTable(policy, TableInPolicy(request)))
         {
             _logger.LogWarning(
@@ -190,9 +206,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         var pending = chunks.Where(c => !c.CompleteInLedger).ToList();
 
         _logger.LogInformation(
-            "[BULK-WRITER] Write {Table} batch {BatchId} mode {Mode}: {RowCount} rows, {ChunkCount} chunks, {PendingChunks} pending, " +
+            "[BULK-WRITER] Write {Table} batch {BatchId} mode {Mode} pass {Pass} level {Level}: {RowCount} rows, {ChunkCount} chunks, {PendingChunks} pending, " +
             "{LedgerChunks} complete in ledger (correlation {CorrelationId})",
-            table, request.BatchId, request.Mode, request.Rows.Count, chunks.Count, pending.Count,
+            table, request.BatchId, request.Mode, request.Pass, request.Level, request.Rows.Count, chunks.Count, pending.Count,
             chunks.Count - pending.Count, request.CorrelationId);
 
         if (pending.Count > 0)
@@ -201,7 +217,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             run.StampSource = ReadSourceStamp(run, columns);
             await EnsureImportBatchExistsAsync(run, ct).ConfigureAwait(false);
             run.BatchReleased = false; // the status just read is Loading, which comes before every release
-            run.Read = await ReadableColumnsAsync(run, columns, ct).ConfigureAwait(false);
+            run.Read = await ReadableColumnsAsync(run, table, columns.Values, ct).ConfigureAwait(false);
 
             // Every pending chunk is read by key and through the registry before the first send: a registry fault fails the call
             // with nothing sent. All are read first, so which records this call writes is known before a row is judged.
@@ -219,7 +235,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
             // Kept for the staging ledger's audit trail (task 037); since rev. 4 the keyed read, not this marker, decides how a
             // resumed run sends.
-            var firstStart = await _ledger.MarkStartedAsync(request.BatchId, table, ct).ConfigureAwait(false);
+            var firstStart = await _ledger.MarkStartedAsync(request.BatchId, table, request.Pass, request.Level, ct).ConfigureAwait(false);
             run.Resumed = run.LedgerHadEntries || !firstStart;
             await SendChunksAsync(run, cleared, ct).ConfigureAwait(false);
         }
@@ -252,6 +268,62 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         _ => BulkWriteCodes.TableUnregistered,
     };
 
+    /// <summary>
+    /// Pure: why the request's pass, trigger policy and columns do not fit together, or null. A first pass over a table whose rows take the
+    /// Don't Monitor stamp says which policy applies or that none does; a later pass says neither. Every deferred column is one a later pass may
+    /// fill (<see cref="DeferredColumnRule"/>), and the rows of a later pass name no other column.
+    /// </summary>
+    private static (string Code, string Why)? PassRefusal(BulkWriteRequest request)
+    {
+        var table = request.Table;
+        var hasPolicy = request.TriggerPolicy is not null;
+        if (request.Pass == BulkWritePass.Later && (hasPolicy || request.NoTriggerPolicyApplies))
+        {
+            return (BulkWriteCodes.TriggerPolicyOnLaterPass, "A later pass gives no trigger policy and states nothing about one.");
+        }
+
+        if (hasPolicy && request.NoTriggerPolicyApplies)
+        {
+            return (BulkWriteCodes.TriggerPolicyContradicted, "The request gives a trigger policy and states that none applies.");
+        }
+
+        if (request.Pass == BulkWritePass.First && !hasPolicy && !request.NoTriggerPolicyApplies && LandingColumns.MonitoringStampTables.Contains(table))
+        {
+            return (BulkWriteCodes.TriggerPolicyUnstated, $"The first pass over '{table}' gives the batch's trigger policy or states that none applies.");
+        }
+
+        if (request.DeferredColumns.FirstOrDefault(column => DeferredColumnRule.Refuses(table, column)) is { } refused)
+        {
+            return (BulkWriteCodes.DeferredColumnRefused, $"The column '{table}.{ShownColumnName.Of(refused)}' is written by the first pass or not at all.");
+        }
+
+        if (request.TriggerPolicy is { } policy && DeferredColumnRule.FirstTestedBy(policy, table, request.DeferredColumns) is { } tested)
+        {
+            return (BulkWriteCodes.DeferredPolicyColumnRefused, $"The batch's trigger policy tests '{table}.{tested}', so the first pass writes it.");
+        }
+
+        if (request.Pass == BulkWritePass.Later)
+        {
+            var deferred = request.DeferredColumns.ToHashSet(StringComparer.Ordinal);
+            if (request.Rows.SelectMany(row => row.Attributes.Keys).Where(name => !deferred.Contains(name)).Order(StringComparer.Ordinal).FirstOrDefault()
+                is { } other)
+            {
+                return (BulkWriteCodes.ColumnNotDeferred, $"The column '{ShownColumnName.Of(other)}' is not one of the deferred columns of '{table}'.");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The refusal of the whole request, once it is in the log.</summary>
+    private BulkWriteRefusedException Refused(BulkWriteRequest request, string code, string why)
+    {
+        _logger.LogWarning(
+            "[BULK-WRITER] Refused {Table} batch {BatchId} pass {Pass} level {Level}: {Code} (correlation {CorrelationId})",
+            request.Table, request.BatchId, request.Pass, request.Level, code, request.CorrelationId);
+        return new BulkWriteRefusedException(code, why + " Nothing was sent.");
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------
     // Planning: key validation, duplicates, etag, chunks (pure apart from the run's outcome array)
     // ---------------------------------------------------------------------------------------------------------------------------
@@ -281,6 +353,17 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         if (!Enum.IsDefined(request.Mode))
         {
             throw new ArgumentException("Unknown write mode.", nameof(request));
+        }
+
+        if (!Enum.IsDefined(request.Pass))
+        {
+            throw new ArgumentException("Unknown pass.", nameof(request));
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegative(request.Level, nameof(request.Level));
+        if (request.DeferredColumns is null || request.DeferredColumns.Any(column => column is null))
+        {
+            throw new ArgumentException("The deferred columns are a list of names.", nameof(request));
         }
 
         for (var i = 0; i < request.Rows.Count; i++)
@@ -386,6 +469,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             {
                 SourceNamesOwner = sourceNamesOwner,
                 MappedCreatorId = row.MappedCreatorId,
+                Supplied = attributes.ToFrozenDictionary(StringComparer.Ordinal),
                 StampDontMonitor = run.Request.TriggerPolicy is { } policy
                     && DontMonitorStamp.IsDecidedFor(policy, TableInPolicy(run.Request), attributes, texts),
             });
@@ -399,7 +483,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         {
             var chunkRows = prepared.GetRange(start, Math.Min(run.Options.ChunkSize, prepared.Count - start));
             var index = chunks.Count;
-            chunks.Add(new ChunkPlan(index, ChunkIdOf(index), ComputeChunkHash(run.Request.SourceSystem, run.Request.TriggerPolicy?.Hash, chunkRows), chunkRows));
+            chunks.Add(new ChunkPlan(index, ChunkIdOf(index), ComputeChunkHash(run.Request, chunkRows), chunkRows));
         }
 
         return chunks;
@@ -419,16 +503,18 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     internal static string ChunkIdOf(int index) => "c" + index.ToString("D6", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Pure: SHA-256 (hex) over the source system, the trigger policy's hash when there is one, and each row's key and etag, in order.
+    /// Pure: SHA-256 (hex) over the request's pass, level and source system, its trigger policy's hash when there is one, and each row's key and etag, in order.
     /// What decides a row's outcome and is not in its etag is added to that row's etag here: its mapped creator, and that its source names the owner. A row with neither adds
     /// nothing. So a refusal the ledger recorded is never replayed for a row whose creator was mapped, or whose owner column was
     /// taken out, since.
     /// </summary>
-    internal static string ComputeChunkHash(string sourceSystem, string? policyHash, IReadOnlyList<PreparedRow> rows)
+    internal static string ComputeChunkHash(BulkWriteRequest request, IReadOnlyList<PreparedRow> rows)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        AppendField(hash, sourceSystem);
-        if (policyHash is not null)
+        AppendField(hash, "pass:" + request.Pass);
+        AppendField(hash, "level:" + request.Level.ToString(CultureInfo.InvariantCulture));
+        AppendField(hash, request.SourceSystem);
+        if (request.TriggerPolicy?.Hash is { } policyHash)
         {
             AppendField(hash, "policy:" + policyHash);
         }
@@ -535,7 +621,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     private async Task SkipLedgerCompletedChunksAsync(RunContext run, List<ChunkPlan> chunks, CancellationToken ct)
     {
         var request = run.Request;
-        var entries = await _ledger.ReadAsync(request.BatchId, request.Table, ct).ConfigureAwait(false);
+        var entries = await _ledger.ReadAsync(request.BatchId, request.Table, request.Pass, request.Level, ct).ConfigureAwait(false);
         var byId = chunks.ToDictionary(c => c.Id, StringComparer.Ordinal);
 
         foreach (var entry in entries)
@@ -588,9 +674,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// grants cannot be read, the call is refused before any send.
     /// </summary>
     private async Task<StoredColumns> ReadableColumnsAsync(
-        RunContext run, IReadOnlyDictionary<string, ColumnMetadata> columns, CancellationToken ct)
+        RunContext run, string table, IEnumerable<ColumnMetadata> columns, CancellationToken ct)
     {
-        var secured = columns.Values.Where(c => c.IsSecured != false).Select(c => c.LogicalName).ToArray();
+        var secured = columns.Where(c => c.IsSecured != false).Select(c => c.LogicalName).ToArray();
         if (secured.Length == 0)
         {
             return StoredColumns.All;
@@ -600,16 +686,16 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         try
         {
             unread.ExceptWith(await ColumnReadProof.ProvenAsync(
-                new SdkColumnReadPermissionSource(_entities), run.Request.Table, secured, orAdministrator: false, ct).ConfigureAwait(false));
+                new SdkColumnReadPermissionSource(_entities), table, secured, orAdministrator: false, ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             _logger.LogWarning(
                 "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} ({ExceptionType}) (correlation {CorrelationId})",
-                run.Request.Table, run.Request.BatchId, BulkWriteCodes.SecuredColumnReadUnknown, ex.GetType().Name, run.Request.CorrelationId);
+                table, run.Request.BatchId, BulkWriteCodes.SecuredColumnReadUnknown, ex.GetType().Name, run.Request.CorrelationId);
             throw new BulkWriteRefusedException(
                 BulkWriteCodes.SecuredColumnReadUnknown,
-                $"Whether this identity can read the field-secured columns of '{run.Request.Table}' could not be established; nothing was sent.");
+                $"Whether this identity can read the field-secured columns of '{table}' could not be established; nothing was sent.");
         }
 
         if (unread.Count == 0)
@@ -620,8 +706,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         _logger.LogWarning(
             "[BULK-WRITER] {Table} batch {BatchId}: no field security profile grants Read on {Columns}; a rule that needs a stored " +
             "value of one refuses the row (correlation {CorrelationId})",
-            run.Request.Table, run.Request.BatchId, string.Join(", ", unread.Order(StringComparer.Ordinal)), run.Request.CorrelationId);
-        return StoredColumns.Of([.. columns.Values.Select(c => c.LogicalName).Where(name => !unread.Contains(name))]);
+            table, run.Request.BatchId, string.Join(", ", unread.Order(StringComparer.Ordinal)), run.Request.CorrelationId);
+        return StoredColumns.Of([.. columns.Select(c => c.LogicalName).Where(name => !unread.Contains(name))]);
     }
 
     private bool ReadSourceStamp(RunContext run, IReadOnlyDictionary<string, ColumnMetadata> columns)
@@ -653,14 +739,15 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// Refuses the call before any send when the request's <c>sprk_importbatch</c> row does not exist: every row would then fault
     /// on its batch lookup, and those faults must never reach the ledger as a completed chunk (review finding 4). Also refuses
     /// (spaarke-data-onboarding-r1 036c item i) when the batch is not Loading (<c>sprk_batchstatus</c>): rows land only on a batch
-    /// whose approval was checked by the Approved-to-Loading move, never on a staged, validated, unapproved or finished one.
+    /// whose approval was checked by the Approved-to-Loading move, never on a staged, validated, unapproved or finished one. A later pass is
+    /// given no trigger policy, so what the batch's policy tests is read here with the batch (<see cref="EnsureNoPolicyTestsAsync"/>).
     /// </summary>
     private async Task EnsureImportBatchExistsAsync(RunContext run, CancellationToken ct)
     {
         var idColumn = LandingColumns.ImportBatchTable + "id";
         var query = new QueryExpression(LandingColumns.ImportBatchTable)
         {
-            ColumnSet = new ColumnSet(idColumn, Onboarding.ImportBatchStore.StatusColumn),
+            ColumnSet = new ColumnSet([idColumn, Onboarding.ImportBatchStore.StatusColumn, .. run.IsLaterPass ? PolicyColumns : []]),
             TopCount = 1,
         };
         query.Criteria.AddCondition(idColumn, ConditionOperator.Equal, run.Request.BatchId);
@@ -683,6 +770,51 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 run.Request.Table, run.Request.BatchId, BulkWriteCodes.ImportBatchNotLoading, status, run.Request.CorrelationId);
             throw new BulkWriteRefusedException(
                 BulkWriteCodes.ImportBatchNotLoading, $"Import batch {run.Request.BatchId:D} is not Loading; nothing was sent.");
+        }
+
+        if (run.IsLaterPass)
+        {
+            await EnsureNoPolicyTestsAsync(run, found.Entities[0], ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Refuses a later pass that fills a column the batch's approved trigger policy tests: the policy decides from the row as it is created. A
+    /// batch without a policy tests nothing, but a column this identity cannot read comes back empty too, so then both columns must be
+    /// readable. A policy that cannot be read, or is not the approved one, refuses the call.
+    /// </summary>
+    private async Task EnsureNoPolicyTestsAsync(RunContext run, Entity batch, CancellationToken ct)
+    {
+        var text = batch.GetAttributeValue<string>(Onboarding.ImportBatchStore.TriggerPolicyColumn);
+        var hash = batch.GetAttributeValue<string>(Onboarding.ImportBatchStore.TriggerPolicyHashColumn);
+        if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(hash))
+        {
+            var columns = await _entities.GetColumnMetadataAsync(LandingColumns.ImportBatchTable, ct).ConfigureAwait(false);
+            var policyColumns = columns.Values.Where(c => PolicyColumns.Contains(c.LogicalName, StringComparer.OrdinalIgnoreCase)).ToList();
+            var read = await ReadableColumnsAsync(run, LandingColumns.ImportBatchTable, policyColumns, ct).ConfigureAwait(false);
+            if (policyColumns.Count != PolicyColumns.Length || !PolicyColumns.All(read.Includes))
+            {
+                throw Refused(run.Request, BulkWriteCodes.TriggerPolicyUnread, "Whether the batch has a trigger policy could not be read.");
+            }
+
+            return;
+        }
+
+        ImportTriggerPolicy policy;
+        try
+        {
+            policy = ImportTriggerPolicy.ParseApproved(text ?? string.Empty, hash);
+        }
+        catch (TriggerPolicyException)
+        {
+            throw Refused(run.Request, BulkWriteCodes.TriggerPolicyUnread, "The batch's trigger policy is not readable, or is not the approved one.");
+        }
+
+        if (DeferredColumnRule.FirstTestedBy(policy, run.Request.Table, run.Request.DeferredColumns) is { } tested)
+        {
+            throw Refused(
+                run.Request, BulkWriteCodes.DeferredPolicyColumnRefused,
+                $"The batch's trigger policy tests '{run.Request.Table}.{tested}', so the first pass writes it.");
         }
     }
 
@@ -756,13 +888,20 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// Classifies <paramref name="row"/> from the keyed read: Create (no stored row), Update(storedRow) (one stored row of this
-    /// batch, with a row version), or a rejection with its outcome set. A row with no outcome stays to be judged.
+    /// batch, with a row version), or a rejection with its outcome set. A row with no outcome stays to be judged. A later pass has its own
+    /// answer (<see cref="LaterOutcome"/>) and never a Create.
     /// </summary>
     private static void Classify(RunContext run, PreparedRow row, Dictionary<string, List<Entity>>? stored)
     {
         if (stored is null)
         {
             run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
+            return;
+        }
+
+        if (run.IsLaterPass)
+        {
+            run.Outcomes[row.Index] = LaterOutcome(run, row, stored.GetValueOrDefault(row.SourceId));
             return;
         }
 
@@ -808,6 +947,79 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         row.Stored = new StoredRow(existing.Id, rowVersion, existing);
     }
+
+    /// <summary>
+    /// The outcome of a row of a later pass, or null when it is still to be written: then <see cref="PreparedRow.Stored"/> is the record it
+    /// fills, and <see cref="PreparedRow.Attributes"/> are the columns of the source that the record holds nothing in. The record must be
+    /// there, be of this batch and this source, and hold the origin a load writes. A column that was not read is not "empty" and not "another
+    /// batch": it has its own answer (<see cref="BulkWriteCodes.StoredColumnUnread"/>). No refusal here is lasting: the stored record or a grant is
+    /// the cause.
+    /// </summary>
+    private static BulkWriteRowResult? LaterOutcome(RunContext run, PreparedRow row, List<Entity>? matches)
+    {
+        if (matches is null)
+        {
+            // The read finds a record by these two columns, so one that cannot be read hides the record.
+            return new[] { LandingColumns.SourceSystem, LandingColumns.SourceId }.FirstOrDefault(column => !run.Read.Includes(column)) is { } hidden
+                ? Rejected(row, BulkWriteCodes.StoredColumnUnread, hidden)
+                : Rejected(row, BulkWriteCodes.RowMissing, LandingColumns.SourceId);
+        }
+
+        if (matches.Count != 1 || matches[0].Id == Guid.Empty || LandedRecord.RowVersionOf(matches[0]) is not { } rowVersion)
+        {
+            return Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
+        }
+
+        var existing = matches[0];
+        var held = InvariantOperation.Update(existing, run.Read);
+        string[] landing = [LandingColumns.ImportBatch, LandingColumns.SourceSystem, LandingColumns.SourceId, .. run.StampSource ? [LandingColumns.Source] : Array.Empty<string>()];
+        if (landing.FirstOrDefault(column => held.ReadStored(column).State == StoredValueState.Unread) is { } unread)
+        {
+            return Rejected(row, BulkWriteCodes.StoredColumnUnread, unread) with { Id = existing.Id };
+        }
+
+        if (!IsThisBatchRow(run, row, existing))
+        {
+            return (existing.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == run.Request.BatchId
+                ? Rejected(row, BulkWriteCodes.RowOfOtherSource, LandingColumns.SourceSystem)
+                : Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch)) with
+            { Id = existing.Id };
+        }
+
+        if (OriginRefusal(run, row, existing) is { } refused)
+        {
+            return refused with { Id = existing.Id };
+        }
+
+        row.Attributes.Clear();
+        foreach (var (column, value) in row.Supplied.OrderBy(supplied => supplied.Key, StringComparer.Ordinal))
+        {
+            var stored = held.ReadStored(column);
+            if (stored.State == StoredValueState.KnownEmpty)
+            {
+                row.Attributes[column] = value;
+            }
+            else if (stored.State == StoredValueState.Unread)
+            {
+                return Rejected(row, BulkWriteCodes.StoredColumnUnread, column) with { Id = existing.Id };
+            }
+            else if (value is EntityReference { Id: var id } && id == Guid.Empty)
+            {
+                return Rejected(row, BulkWriteCodes.OperationUndecided, column) with { Id = existing.Id }; // named by a key, so it cannot be compared
+            }
+            else if (!string.Equals(Canonical(stored.Value), Canonical(value), StringComparison.Ordinal))
+            {
+                return Rejected(row, BulkWriteCodes.StoredValueDiffers, column) with { Id = existing.Id };
+            }
+        }
+
+        row.Stored = new StoredRow(existing.Id, rowVersion, existing);
+        return row.Attributes.Count == 0 ? WrittenAlready(row, existing.Id) : null;
+    }
+
+    /// <summary>The outcome of a row whose record already holds what it would write.</summary>
+    private static BulkWriteRowResult WrittenAlready(PreparedRow row, Guid id) =>
+        new(row.Index, row.SourceId, BulkWriteRowStatus.Skipped, Id: id, Code: BulkWriteCodes.NothingToWrite);
 
     /// <summary>
     /// The refusal of <paramref name="row"/> for the origin <paramref name="stored"/> holds, or null when the table takes no origin
@@ -927,7 +1139,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>. The
-    /// origin stamp goes on a Create only (<see cref="PreparedRow.Stored"/> is null): an Update never writes it. Every
+    /// origin stamp goes on a Create only (<see cref="PreparedRow.Stored"/> is null): an Update never writes it. A later pass writes no landing
+    /// stamp at all, so the record keeps the <c>sprk_sourceetag</c> of the row that created it. Every
     /// value is a deep copy (<see cref="CopyValue"/>; uac-r2 round 2): each build gets its own SDK objects, so what is sent shares
     /// no object with the target the registry saw, and a registry that changes a lookup or a choice in place changes nothing sent.
     /// </summary>
@@ -940,6 +1153,11 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             {
                 target.Attributes[name] = CopyValue(value);
             }
+        }
+
+        if (run.IsLaterPass)
+        {
+            return;
         }
 
         target.Attributes[LandingColumns.SourceSystem] = request.SourceSystem;
@@ -1121,7 +1339,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <see cref="BulkWriteCodes.OriginColumnRefused"/>, and one for the Don't Monitor column
     /// <see cref="BulkWriteCodes.DontMonitorWriterOwned"/>. The one value that may replace a stored one is a
     /// <see cref="RaisedAccessPermission"/> on an Update's own column (contract row 7): it is kept as it is, and only
-    /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row.
+    /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row. A later pass writes the columns
+    /// of its rows only, so there any derived value refuses the row. An Update of a first pass that derives nothing and has the etag its
+    /// record holds is done, and is not sent.
     /// </summary>
     private static void ApplyDecision(RunContext run, ChunkPlan chunk, PreparedRow row, InvariantRowDecision? decision, int position)
     {
@@ -1194,6 +1414,24 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.DerivationConflict, Column: conflict,
                 Reason: "The invariant registry proposed a value for a supplied, stored, unread, owner or writer-owned column.");
+            return;
+        }
+
+        if (run.IsLaterPass && decision.DerivedValues.FirstOrDefault(d => RowSupply.IsSupplied(d.Value)) is { Key: { } derived })
+        {
+            run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.DerivationConflict, derived) with
+            {
+                Reason = "The invariant registry proposed a value for another column than the pass fills.",
+            };
+            return;
+        }
+
+        if (row.Stored is { } written
+            && !run.IsLaterPass
+            && !decision.DerivedValues.Values.Any(RowSupply.IsSupplied)
+            && string.Equals(written.Row.GetAttributeValue<string>(LandingColumns.SourceEtag), row.Etag, StringComparison.Ordinal))
+        {
+            run.Outcomes[row.Index] = WrittenAlready(row, written.Id);
             return;
         }
 
@@ -1294,7 +1532,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             // caller cancelled meanwhile; otherwise the next run would resend it (NFR-05).
             await _ledger.RecordAsync(
                 new BulkWriteLedgerEntry(
-                    run.Request.BatchId, run.Request.Table, chunk.Id, chunk.Hash, chunk.Rows.Count, created, updated, unwritten)
+                    run.Request.BatchId, run.Request.Table, run.Request.Pass, run.Request.Level, chunk.Id, chunk.Hash, chunk.Rows.Count, created, updated, unwritten)
                 {
                     DontMonitorStamped = outcomes.Count(o => o.IsDontMonitorStamped),
                 },
@@ -1315,7 +1553,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, or named a fault of the row's own data
+    /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, its record was read and holds what the row
+    /// writes (<see cref="BulkWriteCodes.NothingToWrite"/>), or Dataverse named a fault of the row's own data
     /// (the closed list <see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>), or the row was refused for a lasting reason
     /// (<see cref="BulkWriteRowResult.IsLasting"/>, which the refusal itself states; no code is looked at). Only when
     /// every row of a chunk is settled is the chunk recorded as complete and its refusals replayed from the ledger. Anything else is read
@@ -1326,6 +1565,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     internal static bool IsConfirmed(BulkWriteRowResult outcome) => outcome.Status switch
     {
         BulkWriteRowStatus.Created or BulkWriteRowStatus.Updated => true,
+        BulkWriteRowStatus.Skipped => outcome.Code == BulkWriteCodes.NothingToWrite,
         BulkWriteRowStatus.Rejected => outcome.IsLasting,
         BulkWriteRowStatus.Failed => outcome.Code == BulkFaultCodes.RowFaulted
                                      && outcome.ErrorCode is { } errorCode
@@ -1533,7 +1773,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// Sends Update rows as one continue-on-error <c>ExecuteMultiple</c> of <c>UpdateRequest</c>s, each with
     /// <see cref="ConcurrencyBehavior.IfRowVersionMatches"/> on the keyed read's row version (contract §2.7). A version conflict
     /// is rejected <see cref="BulkWriteCodes.ConcurrentEdit"/> and never retried here: Dataverse wrote nothing, and the next run
-    /// reads the row again.
+    /// reads the row again. On a later pass the record is read once more first (<see cref="LaterOutcome"/>): this call's own write may have
+    /// landed before the answer, and then the row is done.
     /// </summary>
     private async Task SendUpdatesAsync(
         RunContext run, RegistryClearedChunk cleared, IReadOnlyList<PreparedRow> rows, bool followUp, CancellationToken ct)
@@ -1553,7 +1794,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             ct).ConfigureAwait(false);
         ApplyOutcomes(run, rows, result);
 
-        var conflicts = 0;
+        var conflicting = new List<PreparedRow>();
         foreach (var row in rows)
         {
             if (run.Outcomes[row.Index] is { Status: BulkWriteRowStatus.Failed, ErrorCode: ConcurrencyVersionMismatchErrorCode } outcome)
@@ -1561,9 +1802,20 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 run.Outcomes[row.Index] = new BulkWriteRowResult(
                     row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ConcurrentEdit,
                     Column: LandingColumns.SourceId, ErrorCode: outcome.ErrorCode);
-                conflicts++;
+                conflicting.Add(row);
             }
         }
+
+        if (run.IsLaterPass && conflicting.Count > 0
+            && await ReadStoredRowsAsync(run, conflicting, ct).ConfigureAwait(false) is { } now)
+        {
+            foreach (var row in conflicting)
+            {
+                run.Outcomes[row.Index] = LaterOutcome(run, row, now.GetValueOrDefault(row.SourceId)) ?? run.Outcomes[row.Index];
+            }
+        }
+
+        var conflicts = conflicting.Count(row => run.Outcomes[row.Index]!.Code == BulkWriteCodes.ConcurrentEdit);
 
         if (conflicts > 0)
         {
@@ -1674,6 +1926,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     {
         /// <summary>True when a column of the source names the owner, in any form, blank or not; none is in <see cref="Attributes"/>.</summary>
         public bool SourceNamesOwner { get; init; }
+
+        /// <summary>The row's supplied columns as planned. On a later pass <see cref="Attributes"/> are the ones still to be written.</summary>
+        public FrozenDictionary<string, object?> Supplied { get; init; } = FrozenDictionary<string, object?>.Empty;
 
         /// <summary>The caller's <see cref="BulkWriteRow.MappedCreatorId"/>.</summary>
         public Guid? MappedCreatorId { get; init; }
@@ -1798,6 +2053,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         private int _fellBack;
 
         public BulkWriteRequest Request { get; } = request;
+        public bool IsLaterPass { get; } = request.Pass == BulkWritePass.Later;
         public BulkWriterOptions Options { get; } = options;
         public DegreeOfParallelismGate Gate { get; } = gate;
         public BulkWriteRowResult?[] Outcomes { get; } = new BulkWriteRowResult?[request.Rows.Count];
