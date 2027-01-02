@@ -128,16 +128,17 @@ public sealed record BulkWriteResult
     /// one.</summary>
     public string? TriggerPolicyHash { get; init; }
 
-    /// <summary>The part of <see cref="DontMonitorStampedCount"/> in chunks the ledger already held, as the run that wrote them recorded
-    /// it.</summary>
-    public int DontMonitorStampedInLedger { get; init; }
-
     /// <summary>
-    /// Records of the request's table that are confirmed to carry the Don't Monitor stamp, for ALL rows of the request: those of this call
-    /// and those of chunks an earlier run completed. So the last result for a request holds its whole count, whatever earlier runs
-    /// did or returned; results of several runs of one request are never added up.
+    /// Records the batch created for the request's rows, in this call or in any run before it, as the ledger names them
+    /// (<see cref="IBulkWriteLedger.ReadCreatedAsync"/>): each once, also one that is gone by now. So the last result for a request holds its
+    /// whole count, whatever earlier runs did or returned; results of several runs or rounds of the same rows are never added up. 0 on a later
+    /// pass, which creates nothing and leaves the count to the first. <see cref="CreatedCount"/> is this call's part only.
     /// </summary>
-    public int DontMonitorStampedCount => DontMonitorStampedInLedger + Rows.Count(r => r.IsDontMonitorStamped);
+    public int BatchCreatedCount { get; init; }
+
+    /// <summary>The records of <see cref="BatchCreatedCount"/> that are confirmed to carry the Don't Monitor stamp, counted the same
+    /// way.</summary>
+    public int DontMonitorStampedCount { get; init; }
 
     /// <summary>Rows Dataverse confirmed created.</summary>
     public int CreatedCount => Count(BulkWriteRowStatus.Created);
@@ -203,6 +204,13 @@ public static class BulkWriteCodes
     /// own source keys, so the row is rejected, never overwritten (contract §2.7 landing-key ownership). Its chunk is not recorded, because
     /// the stored row is the cause.</summary>
     public const string RowOwnedByOtherBatch = "onboarding.row_owned_by_other_batch";
+
+    /// <summary>The ledger names a record this batch created for the row, and the keyed read says for certain that the record no longer stands
+    /// under the row's key. Something else took it away, so it is never created again and nothing of the row is sent
+    /// (<see cref="BulkWriteRowResult.Id"/> is the record the ledger names). Not lasting: the stored state is the cause, so every run reads and
+    /// reports the row again, and loads it once its record is back. A read that failed, or did not read the key columns, is
+    /// <see cref="OperationUndecided"/>.</summary>
+    public const string CreatedRecordGone = "onboarding.created_record_gone";
 
     /// <summary>A later pass has a row whose record is not there. A later pass creates nothing, so nothing is sent for the row. Its chunk is not
     /// recorded, because the record may be created by a first pass.</summary>

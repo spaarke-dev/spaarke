@@ -8,7 +8,8 @@ namespace Spaarke.ArchTests;
 /// The onboarding job's image is built from an allowlist: <c>Dockerfile.dockerignore</c> admits, and the Dockerfile copies, each path by
 /// name. The solution build sees the whole repository, so a path that the project needs and the image lacks fails in the image build only.
 /// This guard reads the job's project file and the projects it references, and asks for each path they need that the dockerignore admits it
-/// and that a <c>COPY</c> before <c>dotnet publish</c> puts it at the same place below the working directory.
+/// and that a <c>COPY</c> before <c>dotnet publish</c> puts it at the same place below the working directory. The commit is one more thing the
+/// context lacks: the workflow gives it to every build of the image, and the Dockerfile to the publish.
 /// </summary>
 /// <remarks>
 /// A needed path is: each project's folder, each file item and import of a project file (a wildcard stands for one file of that form), and
@@ -184,7 +185,80 @@ public sealed class OnboardingJobImageContextGuardTests
             "The onboarding job's image build lacks a path its project needs. Name the path in a COPY of the Dockerfile and in Dockerfile.dockerignore beside it:\n" + string.Join('\n', problems));
     }
 
+    [Fact]
+    public void OnboardingJobImage_IsToldItsCommit()
+    {
+        var problems = RevisionProblems(
+            File.ReadAllText(Path.Combine(SourceScan.RepoRoot, Folder, "Dockerfile")),
+            File.ReadAllText(Path.Combine(SourceScan.RepoRoot, ".github/workflows/build-onboarding-job-image.yml")));
+
+        Assert.True(problems.Count == 0, "The onboarding job would not know its own commit, and a load refuses without it:\n" + string.Join('\n', problems));
+    }
+
+    /// <summary>Why the published job would not carry the commit: the publish does not take the build argument, or a build step does not give it.</summary>
+    internal static List<string> RevisionProblems(string dockerfile, string workflow)
+    {
+        var problems = new List<string>();
+        var declared = false;
+        var published = false;
+        foreach (var instruction in D7EngineImageSourceGuardTests.ParseDockerfile(dockerfile))
+        {
+            var text = string.Join(' ', instruction.Args);
+            if (instruction.Keyword == "FROM")
+            {
+                declared = false;
+            }
+            else if (instruction.Keyword == "ARG")
+            {
+                declared |= text.Split('=')[0] == "SOURCE_REVISION";
+            }
+            else if (instruction.Keyword == "RUN" && text.Contains("dotnet publish", StringComparison.Ordinal))
+            {
+                published |= declared && Regex.IsMatch(text, @"-p:SourceRevisionId=""?\$\{?SOURCE_REVISION\}?""?(?:\s|\z)");
+            }
+        }
+
+        if (!published)
+        {
+            problems.Add("Dockerfile: 'dotnet publish' does not set SourceRevisionId from an ARG SOURCE_REVISION of its own stage");
+        }
+
+        var builds = Regex.Split(workflow.ReplaceLineEndings("\n"), @"\n(?=\s*- )").Where(step => step.Contains("docker/build-push-action@", StringComparison.Ordinal)).ToList();
+        if (builds.Count == 0)
+        {
+            problems.Add("workflow: no step builds the image");
+        }
+
+        problems.AddRange(builds.Where(step => !Regex.IsMatch(step, @"\n\s*build-args:\s*SOURCE_REVISION=\$\{\{ github\.sha \}\}\s*(?:\n|\z)"))
+            .Select(step => $"workflow: the step '{step.Trim().Split('\n')[0]}' does not give SOURCE_REVISION"));
+        return problems;
+    }
+
     // ---- controls --------------------------------------------------------------------------------------------------------------
+
+    private const string ToldDockerfile = "FROM sdk AS build\nARG SOURCE_REVISION=\nRUN dotnet publish x.csproj -p:SourceRevisionId=\"${SOURCE_REVISION}\" -o /out\nFROM runtime\n";
+
+    private const string ToldWorkflow = "steps:\n  - name: Checkout\n    uses: actions/checkout@v6\n\n  - name: Build\n    uses: docker/build-push-action@v6\n    with:\n      push: false\n"
+        + "      build-args: SOURCE_REVISION=${{ github.sha }}\n\n  - name: Push\n    uses: docker/build-push-action@v6\n    with:\n      build-args: SOURCE_REVISION=${{ github.sha }}\n      push: true\n";
+
+    [Fact]
+    public void Control_AnImageThatIsToldItsCommit_IsNoProblem() => Assert.Empty(RevisionProblems(ToldDockerfile, ToldWorkflow));
+
+    [Theory]
+    [InlineData("ARG SOURCE_REVISION=\n", "")]
+    [InlineData("ARG SOURCE_REVISION=\n", "ARG SOURCE_REVISION=\nFROM sdk\n")]
+    [InlineData("ARG SOURCE_REVISION=", "ARG REVISION=")]
+    [InlineData(" -p:SourceRevisionId=\"${SOURCE_REVISION}\"", "")]
+    [InlineData("${SOURCE_REVISION}", "${OTHER}")]
+    public void Control_APublishWithoutTheCommit_IsAProblem(string text, string replacement) =>
+        Assert.Single(RevisionProblems(ToldDockerfile.Replace(text, replacement, StringComparison.Ordinal), ToldWorkflow));
+
+    [Theory]
+    [InlineData("      push: false\n      build-args: SOURCE_REVISION=${{ github.sha }}\n", "      push: false\n", "Build")]
+    [InlineData("      build-args: SOURCE_REVISION=${{ github.sha }}\n      push: true\n", "      push: true\n", "Push")]
+    [InlineData("github.sha }}\n      push: true", "github.ref }}\n      push: true", "Push")]
+    public void Control_ABuildStepWithoutTheCommit_IsAProblem(string text, string replacement, string step) =>
+        Assert.Contains($"'- name: {step}'", Assert.Single(RevisionProblems(ToldDockerfile, ToldWorkflow.Replace(text, replacement, StringComparison.Ordinal))), StringComparison.Ordinal);
 
     private const string SampleProject = "svc/Job/Job.csproj";
 

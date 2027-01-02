@@ -96,7 +96,7 @@ public interface IStagingStore
     IAsyncEnumerable<StagingLedgerEntry> ReadLedgerAsync(Guid batchId, string table, string? chunkId = null, CancellationToken ct = default);
 }
 
-/// <summary>One ledger entry as stored: the chunk it records and its content (task 037 owns the content's shape).</summary>
+/// <summary>One ledger entry as stored: the chunk it records and its content (whoever appends it owns the content's shape).</summary>
 public sealed record StagingLedgerEntry(string ChunkId, BinaryData Content);
 
 /// <summary>A text file as stored: its name beside the reports, and the SHA-256 of its bytes in lower-case hex.</summary>
@@ -110,6 +110,9 @@ public static class StagingErrorCodes
 
     /// <summary>A ledger entry exists with different content.</summary>
     public const string LedgerConflict = "staging-ledger-conflict";
+
+    /// <summary>A stored ledger entry is not one its reader wrote: an unknown format version or name, a missing or unknown field, or no JSON.</summary>
+    public const string LedgerUnreadable = "staging-ledger-unreadable";
 
     /// <summary>A report or a text file exists with different content.</summary>
     public const string ReportExists = "staging-report-exists";

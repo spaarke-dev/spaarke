@@ -21,11 +21,11 @@ public static class DontMonitorStamp
     /// <summary>The first (ordinal order) of <paramref name="columns"/> that names the column, or null.</summary>
     internal static string? NamedIn(IEnumerable<string> columns) => columns.Where(Names).Order(StringComparer.Ordinal).FirstOrDefault();
 
-    /// <summary>Whether <paramref name="stored"/> carries the stamp. A column that was not read is not known to hold it: false.</summary>
-    internal static bool IsHeldBy(Entity stored, StoredColumns read) =>
+    /// <summary>Whether <paramref name="stored"/> carries the stamp; null when the column was not read, so that it is not known.</summary>
+    internal static bool? IsHeldBy(Entity stored, StoredColumns read) =>
         read.Includes(RecordColumnSets.MonitoringFlagColumn)
-        && stored.Attributes.TryGetValue(RecordColumnSets.MonitoringFlagColumn, out var flag)
-        && flag is true;
+            ? stored.Attributes.TryGetValue(RecordColumnSets.MonitoringFlagColumn, out var flag) && flag is true
+            : null;
 
     /// <summary>
     /// The name under which <paramref name="policy"/> holds <paramref name="table"/>, in any letter case; the table's own when it holds none.

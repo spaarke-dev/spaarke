@@ -91,6 +91,15 @@ public sealed record BulkWriteRequest
     /// and the levels are loaded in order. With <see cref="Pass"/> it is part of the ledger's key and of every chunk's hash.</summary>
     public required int Level { get; init; }
 
+    /// <summary>The round of the batch's load, 0 and up, a part of the ledger's key. A resumed load keeps its round: what the ledger holds
+    /// complete is not loaded again. A higher round loads the same rows again on purpose, with the same or with changed content; the records
+    /// the batch created stay known across rounds.</summary>
+    public required int Round { get; init; }
+
+    /// <summary>The release of the checks that judge the rows, as the caller's own program states it. Not blank. A recorded chunk with rows that
+    /// were not written holds only under the release that judged it (<see cref="BulkWriteLedgerEntry"/>).</summary>
+    public required string ChecksVersion { get; init; }
+
     /// <summary>
     /// The columns the first pass leaves to a later one. A later pass names every column of its rows here. A first pass may name them, so that
     /// a column no later pass can fill is refused before the rows are there; it then says which trigger policy applies or that none does

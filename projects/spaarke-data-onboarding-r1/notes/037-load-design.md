@@ -61,3 +61,5 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 4. **Round.** `BulkWriteRequest.Round` (0 and up, required) is a part of the ledger key. A resume keeps its round. A higher round loads the same rows again on purpose, with the same or with changed content.
 5. A refusal because of the loading identity is not lasting.
 6. **Store.** `StagingBulkWriteLedger` (job, `Stages/Load`) keeps entries, start marks and created records in the staging ledger area, create-only. An entry that lacks a field, `DontMonitorStamped` included, or cannot be read stops the load; it never reads as 0 or as absent. No column value is stored.
+7. A row that a later run finds counts as created by this batch when it carries the batch's id and its source key, and the Migration origin where the table has that column. So only the create writes the batch's id: an update never does, and in slice 5 a matched record never gets it.
+8. On a resume of the same round the rows of a finished chunk are not read again. Whether their records are still there is a question of the verify stage (061), which reads back every created record.

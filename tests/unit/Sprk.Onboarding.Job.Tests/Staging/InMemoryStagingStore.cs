@@ -35,6 +35,9 @@ public sealed class InMemoryStagingStore : IStagingStore
         }
     }
 
+    /// <summary>How often the ledger was read.</summary>
+    public int LedgerReads { get; private set; }
+
     /// <summary>Stores bytes under a whole name, past every rule.</summary>
     public void Plant(string name, byte[] content)
     {
@@ -225,6 +228,7 @@ public sealed class InMemoryStagingStore : IStagingStore
         List<StagingLedgerEntry> entries;
         lock (_gate)
         {
+            LedgerReads++;
             entries = _blobs
                 .Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal) && (single is null || kv.Key == single))
                 .Select(kv => new StagingLedgerEntry(kv.Key[prefix.Length..^StagingPaths.LedgerSuffix.Length], BinaryData.FromBytes(kv.Value)))

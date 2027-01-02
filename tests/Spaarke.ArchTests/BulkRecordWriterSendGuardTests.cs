@@ -147,6 +147,56 @@ public class BulkRecordWriterSendGuardTests
         Assert.Contains(StampHelperProblems(WellFormedHelper.Replace("IsHeldBy", "Holds")), p => p.Contains("in Holds"));
     }
 
+    /// <summary>
+    /// A record that carries a batch's id is taken as that batch's own create (<c>OwnCreateFound</c>), so nothing but a create of the writer may
+    /// put the id on a record.
+    /// </summary>
+    [Fact(DisplayName = "Onboarding 037: only a create of the bulk writer puts a batch's id on a record")]
+    public void OnlyACreateCarriesTheBatchId()
+    {
+        var setters = SourceScan.ServerSourceFiles()
+            .SelectMany(f => BatchIdSet.Matches(SourceScan.CodeText(File.ReadAllLines(f))).Select(_ => Path.GetFileName(f)!));
+        Assert.Equal([WriterFile], setters);
+
+        var writer = SourceScan.CodeText(File.ReadAllLines(SourceScan.ServerSourceFiles().Single(f => Path.GetFileName(f) == WriterFile)));
+        Assert.Matches(BatchIdOnACreate, writer);
+
+        foreach (var set in new[]                                                                               // must fire
+                 {
+                     "target.Attributes[LandingColumns.ImportBatch] = new EntityReference(table, id);",
+                     "[MigrationGuard.ImportBatchColumn] = batch,", "row[\"sprk_importbatch\"] = batch;",
+                     "target.Attributes.Add(LandingColumns.ImportBatch, batch);", "KeyValuePair.Create(\"sprk_importbatch\", (object)batch)",
+                 })
+        {
+            Assert.Matches(BatchIdSet, set);
+        }
+
+        foreach (var other in new[]                                                                             // must not fire
+                 {
+                     "stored[LandingColumns.ImportBatch] == x", "[\"sprk_importbatch\"] = \"sprk_name\",",
+                     "[ImportBatchStageRuns.BatchColumn] = new EntityReference(table, id),", "[IpLanding.ImportBatchColumn] = batch,",
+                     "stored.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == id",
+                 })
+        {
+            Assert.DoesNotMatch(BatchIdSet, other);
+        }
+
+        Assert.DoesNotMatch(BatchIdOnACreate, "if (run.StampSource) { target.Attributes[LandingColumns.ImportBatch] = batch; }");
+        Assert.DoesNotMatch(BatchIdOnACreate, "if (row.Stored is null) { } target.Attributes[LandingColumns.ImportBatch] = batch;");
+    }
+
+    private const string BatchIdName = @"(?:\bLandingColumns\s*\.\s*ImportBatch\b|(?<!\bIpLanding\.)\bImportBatchColumn\b|""sprk_importbatch"")";
+
+    /// <summary>The column as an index that is assigned something else than a text, or as an argument of a member that sets one. The stage runs'
+    /// own column (<c>ImportBatchStageRuns.BatchColumn</c>) is of no record of a load, and the IP tables' is <c>IpLanding</c>'s.</summary>
+    private static readonly Regex BatchIdSet = new(
+        BatchIdName + @"\s*\]\s*=(?![=>])(?!\s*"")|\b(?:Add|TryAdd|SetAttributeValue|KeyValuePair(?:\.Create|<[^>]*>)?)\s*\(\s*(?:\w+\.)*" + BatchIdName,
+        RegexOptions.Compiled);
+
+    /// <summary>The writer's assignment, first in the block of a row that has no stored record.</summary>
+    private static readonly Regex BatchIdOnACreate = new(
+        @"if\s*\(\s*row\.Stored is null\s*\)\s*\{\s*target\.Attributes\[LandingColumns\.ImportBatch\]\s*=", RegexOptions.Compiled);
+
     private const string WellFormedHelper =
         "public static class Helper\n"
         + "{\n"

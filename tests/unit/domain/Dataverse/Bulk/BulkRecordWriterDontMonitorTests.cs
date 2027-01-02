@@ -268,10 +268,10 @@ public class BulkRecordWriterDontMonitorTests
         var resumed = await WriteAsync(fake, request, ledger: ledger);
         var repeated = await WriteAsync(fake, request, ledger: ledger);
 
-        resumed.DontMonitorStampedInLedger.Should().Be(20);
         resumed.DontMonitorStampedCount.Should().Be(50);
-        repeated.DontMonitorStampedInLedger.Should().Be(50);
+        resumed.BatchCreatedCount.Should().Be(250);
         repeated.DontMonitorStampedCount.Should().Be(50);
+        repeated.BatchCreatedCount.Should().Be(250);
         fake.WriteCounts.Values.Should().OnlyContain(n => n == 1);
     }
 
@@ -623,6 +623,8 @@ public class BulkRecordWriterDontMonitorTests
         Mode = BulkWriteMode.Upsert,
         Pass = BulkWritePass.First,
         Level = 0,
+        Round = 0,
+        ChecksVersion = "checks-1",
         BatchId = BatchId,
         SourceSystem = "legacy-test",
         SourceAsOf = AsOf,
