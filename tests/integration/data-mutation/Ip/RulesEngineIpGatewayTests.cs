@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Deletion;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Deletion;
 using Xunit;
 
@@ -403,6 +404,88 @@ public sealed class RulesEngineIpGatewayTests
         (await gateway.ReadDeletedByPersonAsync([], CancellationToken.None)).Should().BeEmpty();
     }
 
+    // ── The last payable day of a renewal period ──────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The engine's codes for "no date" (<see cref="EngineLapseDateAnswer.NotKnown"/>), and a code that is in no list.</summary>
+    public static TheoryData<string> NoDateCodes => new()
+    {
+        "rules.lapse_date.no_release", "rules.lapse_date.no_rule", "rules.lapse_date.more_than_one_rule", "rules.lapse_date.outside_calendar",
+        "rules.lapse_date.facts_incomplete", "rules.lapse_date.period_not_planned", "rules.lapse_date.period_payable_later", "rules.lapse_date.row_not_usable",
+        "some.code.of_a_later_engine",
+    };
+
+    /// <summary>Each comes through as it was given, and none of them, known or not, is a date.</summary>
+    [Theory]
+    [MemberData(nameof(NoDateCodes))]
+    public async Task AnAnswerWithoutADate_KeepsItsCode_AndHoldsNoDate(string code)
+    {
+        IIpRulesEngineGateway gateway = new StubRulesEngine { LastPayable = new IpLapseDateAnswer.NotKnown(code) };
+
+        var answer = await gateway.LastPayableDateAsync(RightId, ActionId, 4, CancellationToken.None);
+
+        answer.Should().BeOfType<IpLapseDateAnswer.NotKnown>().Which.Code.Should().Be(code);
+        answer.Should().NotBeAssignableTo<IpLapseDateAnswer.Known>();
+        typeof(IpLapseDateAnswer.NotKnown).GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .Select(p => p.Name).Should().Equal([nameof(IpLapseDateAnswer.NotKnown.Code)], "there is no date beside the code");
+    }
+
+    [Fact]
+    public void TheListOfCodes_IsTheEnginesOwn() =>
+        NoDateCodes.Select(row => (string)row[0]!).Where(code => code.StartsWith("rules.", StringComparison.Ordinal))
+            .Should().BeEquivalentTo(EngineLapseDateAnswer.NotKnown.All.Select(answer => answer.Code));
+
+    [Fact]
+    public async Task AFault_IsNoAnswer()
+    {
+        IIpRulesEngineGateway gateway = new StubRulesEngine { Fault = new TimeoutException("the engine") };
+
+        await gateway.Invoking(g => g.LastPayableDateAsync(RightId, ActionId, 4, CancellationToken.None)).Should().ThrowAsync<TimeoutException>();
+    }
+
+    /// <summary>Both gateways answer so until the engine is asked. The code is IP's own, none of the engine's.</summary>
+    [Fact]
+    public async Task WithoutTheEngine_ThereIsNoDate()
+    {
+        const string noEngine = "ip_renewal.lapse_date_no_engine";
+        IIpRulesEngineGateway[] gateways = [new NoEngineGateway(NullLogger<NoEngineGateway>.Instance), Gateway(Entry(IpActionEntryResult.Enqueued(RunId)).Object)];
+
+        foreach (var gateway in gateways)
+            (await gateway.LastPayableDateAsync(RightId, ActionId, 4, CancellationToken.None)).Should().BeOfType<IpLapseDateAnswer.NotKnown>().Which.Code.Should().Be(noEngine);
+        IpLapseDateAnswer.NotKnown.NoEngineCode.Should().NotStartWith("rules.");
+    }
+
+    [Fact]
+    public void ADate_IsGivenWithItsRuleAndRelease()
+    {
+        var known = new IpLapseDateAnswer.Known(new DateOnly(2027, 9, 30), true, "release-7", "PAT.ANNUITY", 3, "hash");
+
+        (known.Date, known.RollStated, known.ReleaseId, known.RuleKey, known.RuleVersion, known.ContentHash)
+            .Should().Be((new DateOnly(2027, 9, 30), true, "release-7", "PAT.ANNUITY", 3, "hash"));
+    }
+
+    [Theory]
+    [InlineData("no date")]
+    [InlineData("no release")]
+    [InlineData("no rule key")]
+    [InlineData("no rule version")]
+    [InlineData("no content hash")]
+    [InlineData("no code")]
+    public void ADateWithoutItsRuleOrRelease_AndNoDateWithoutACode_CannotBeMade(string what)
+    {
+        var day = new DateOnly(2027, 9, 30);
+        Func<IpLapseDateAnswer> make = what switch
+        {
+            "no date" => () => new IpLapseDateAnswer.Known(default, true, "r", "k", 1, "h"),
+            "no release" => () => new IpLapseDateAnswer.Known(day, true, " ", "k", 1, "h"),
+            "no rule key" => () => new IpLapseDateAnswer.Known(day, true, "r", null!, 1, "h"),
+            "no rule version" => () => new IpLapseDateAnswer.Known(day, true, "r", "k", 0, "h"),
+            "no content hash" => () => new IpLapseDateAnswer.Known(day, true, "r", "k", 1, ""),
+            _ => () => new IpLapseDateAnswer.NotKnown(" "),
+        };
+
+        make.Should().Throw<ArgumentException>();
+    }
+
     private sealed class RecordingGateway : IIpRulesEngineGateway
     {
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
@@ -431,5 +514,7 @@ public sealed class RulesEngineIpGatewayTests
 
         public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
             throw new NotSupportedException();
+
+        public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => throw new NotSupportedException();
     }
 }

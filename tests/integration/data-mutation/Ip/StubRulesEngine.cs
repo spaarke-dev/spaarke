@@ -108,6 +108,12 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
     public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>>(actionIds.Distinct().ToDictionary(id => id, _ => IpActionDeletedAnswer.CannotTell));
 
+    /// <summary>The answer about a period's last payable day.</summary>
+    internal IpLapseDateAnswer LastPayable { get; set; } = IpLapseDateAnswer.NoEngine;
+
+    public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) =>
+        Fault is { } fault ? throw fault : Task.FromResult(LastPayable);
+
     /// <summary>
     /// The canned answer to a creating Action: one docketing task, and the CycleSchedule renewal for the NEXT period only (period 1, anchored on
     /// the asset date, expiring one term later), never the periods after it.

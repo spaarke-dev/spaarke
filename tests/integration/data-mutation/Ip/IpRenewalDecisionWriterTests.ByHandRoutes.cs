@@ -286,6 +286,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         { "no version", new { outcome = OtherChannel, reason = "r" }, IpErrorCodes.RenewalCloseInvalid },
         { "one more property", new { outcome = OtherChannel, reason = "r", rowVersion = "1", sprk_outcome = 1 }, IpErrorCodes.RenewalCloseInvalid },
         { "cancelled", new { outcome = "CANCELLED", reason = "r", rowVersion = "1" }, IpErrorCodes.RenewalCloseInvalid },
+        { "not paid", new { outcome = "NOT_PAID", reason = "r", rowVersion = "1" }, IpErrorCodes.RenewalCloseInvalid },
         { "paid", new { outcome = Paid, reason = "r", rowVersion = "1" }, IpErrorCodes.RenewalCloseInvalid },
         { "an etag", new { outcome = OtherChannel, reason = "r", rowVersion = "W/\"1\"" }, IpErrorCodes.RenewalCloseInvalid },
         { "a version that is a number", new { outcome = OtherChannel, reason = "r", rowVersion = 1 }, IpErrorCodes.RenewalCloseInvalid },
@@ -313,6 +314,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("closed by another person", IpErrorCodes.RenewalAlreadyClosed, 409)]
     [InlineData("abandoned", IpErrorCodes.RenewalPeriodNotOpen, 409)]
     [InlineData("cancelled", IpErrorCodes.RenewalPeriodNotOpen, 409)]
+    [InlineData("not paid", IpErrorCodes.RenewalPeriodNotOpen, 409)]
     [InlineData("the pipeline is lapsed", IpErrorCodes.RenewalPeriodNotOpen, 409)]
     [InlineData("a reinstatement leaves it behind", IpErrorCodes.RenewalPeriodNotOpen, 409)]
     [InlineData("the reinstatement is not trusted", IpRenewalPeriodRules.ReinstatementNotTrustedCode, 409)]
@@ -331,6 +333,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "closed by another person": await ClosePeriod(by: Ben); break;
             case "abandoned": Outcome(IpFactCodes.OutcomeAbandoned); break;
             case "cancelled": Outcome(IpFactCodes.OutcomeCancelled); break;
+            case "not paid": Outcome(IpFactCodes.OutcomeNotPaid); break;
             case "the pipeline is lapsed": Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed); break;
             case "a reinstatement leaves it behind": OfThisWriter(Reinstated(4)); break;
             case "the reinstatement is not trusted": IpReinstatementSamples.ChangedForAPerson(OfThisWriter(Reinstated(4))); break;
@@ -1025,6 +1028,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
             throw new NotSupportedException();
+
+        public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => throw new NotSupportedException();
     }
 
     /// <summary>The caller as Dataverse knows them, and their rights on the right and on a Task; null: not answered.</summary>

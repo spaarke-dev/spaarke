@@ -37,7 +37,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20", filings: [("pat-us-ns", "2025-01-10")]);
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.14.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.15.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -229,7 +229,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "priorityClaim", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.14.0");
+        read.ContractVersion.Should().Be("1.15.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -502,15 +502,18 @@ public class IpFactReadModelTests
         doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(3);
     }
 
-    [Fact]
-    public void Renewal_AnAbandonedPeriod_IsRecorded_ButNotPaid_AndNothingIsOpen()
+    [Theory]
+    [InlineData(100000003)] // Abandoned
+    [InlineData(100000006)] // Not paid
+    public void Renewal_AnAbandonedOrNotPaidPeriod_IsRecorded_ButNotPaid_AndNothingIsOpen(int outcome)
     {
-        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(1, 100000000, "2026-01-05"), (2, 100000003, null)]);
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(1, 100000000, "2026-01-05"), (2, outcome, null)]);
 
         doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(2);
         doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(1);
         At(doc, "renewal.lastPaidOn").Should().Be("2026-01-05");
         doc["renewal"]!["openPeriodNumber"].Should().BeNull();
+        doc["renewal"]!["lastNotPayablePeriod"].Should().BeNull();
     }
 
     [Fact]
@@ -850,7 +853,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.14.0");
+        read.ContractVersion.Should().Be("1.15.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");

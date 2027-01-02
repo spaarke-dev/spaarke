@@ -180,6 +180,8 @@ internal abstract class IpCapabilityControlBase
 
     public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
         throw new NotSupportedException();
+
+    public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => throw new NotSupportedException();
 }
 
 /// <summary>MUST FIRE: one raise is answered as not taken although the engine is called, one never reaches the engine, and the answer comes from a field.</summary>
