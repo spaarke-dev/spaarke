@@ -4480,3 +4480,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5231: AGREE moved to 332a14c0c482bfd5f1418ca8db64a78241047361 (lint and type fixes, clean master merge). The tests of both controls must have passed on this head.
 - 2027-01-02: PR 5233 (second email PR): AGREE moved to a059d55b22b8a95a1aedc33281fc6f326c8d72cd (one client commit: the quoted email is also found as lines of a paragraph).
 - 2027-01-02: PR 5221 (IP) LANDED as 0d89b4ae548fbd635008f9b985520be684074dd9; tree checked against the agreed head 6bf7420fb0.
+- 2027-01-02: PR 5229 (405o S2c-2, daily renewal check): AGREE at 098eb7033075f869673f6f69e45a19a6fb16020e; landed SHA due.
+- 2027-01-02: PR 5233: the AGREE at a059d55b22 is WITHDRAWN, one small fix asked (the split works in the parsed document only); AGREE stays at 9e223461ce until the fix is read.
