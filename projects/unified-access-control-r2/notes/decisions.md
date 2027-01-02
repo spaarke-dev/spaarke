@@ -4448,3 +4448,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: rules 405o S2c-2: one more question answered; one more condition before `Rules:IpRenewals:Enabled` (private notes).
 - 2027-01-02: PR 5213 landed as 9c9fd07a15f0db219eac8ae6f677ed04604f3680; tree checked against the agreed head.
 - 2027-01-02: PR 5214 (IP): AGREE at 6f0e0b895e7d92fdc63123a54412d5c590542996, by reading; must be live before `Rules:IpRenewals:Enabled`.
+- 2027-01-02: IP lapse slice A: contract text agreed with points before code (private notes); one review pass, full SHA to uac-r2.
