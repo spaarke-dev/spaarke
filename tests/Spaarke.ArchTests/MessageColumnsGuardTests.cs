@@ -343,11 +343,38 @@ public class MessageColumnsGuardTests
         IReadOnlyList<SharedColumnSetNoCopyGuardTests.SourceFile> files, IReadOnlyList<SharedColumnSetNoCopyGuardTests.SourceFile> sources)
     {
         var constants = new SharedColumnSetNoCopyGuardTests.ConstantTable(sources);
+        var takers = (from file in sources
+                      from parameter in file.Root.DescendantNodes().OfType<ParameterSyntax>()
+                      where IsCreateRequest(parameter.Type?.ToString()) && parameter.Parent is ParameterListSyntax { Parent: MethodDeclarationSyntax }
+                      let method = (MethodDeclarationSyntax)parameter.Parent!.Parent!
+                      select (method.Identifier.Text, method.ParameterList.Parameters.IndexOf(parameter), parameter.Identifier.Text)).ToHashSet();
         return (from file in files
                 from creation in file.Root.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>()
-                where CreatedType(creation)?.Split('.')[^1].TrimEnd('?') == nameof(RecordCreationRequest)
+                where (IsCreateRequest(CreatedType(creation)) || IsArgumentOf(creation, takers))
                       && creation.ArgumentList is { Arguments.Count: > 0 }
                 select (MemberOf(creation), constants.Resolve(creation.ArgumentList!.Arguments[0].Expression, file.Path))).ToList();
+    }
+
+    private static bool IsCreateRequest(string? type) => type?.Split('.')[^1].TrimEnd('?') == nameof(RecordCreationRequest);
+
+    /// <summary><c>new(...)</c> written straight as the argument that a method takes as a create request, by place or by name.</summary>
+    private static bool IsArgumentOf(BaseObjectCreationExpressionSyntax creation, IReadOnlySet<(string Method, int Place, string Name)> takers)
+    {
+        if (creation is not ImplicitObjectCreationExpressionSyntax
+            || creation.Parent is not ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax call } list } argument)
+        {
+            return false;
+        }
+
+        var method = call.Expression switch
+        {
+            MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
+            MemberBindingExpressionSyntax binding => binding.Name.Identifier.Text,
+            SimpleNameSyntax name => name.Identifier.Text,
+            _ => null,
+        };
+        return takers.Any(t => t.Method == method
+            && (argument.NameColon is { } named ? named.Name.Identifier.Text == t.Name : list.Arguments.IndexOf(argument) == t.Place));
     }
 
     /// <summary>The type a creation names, for <c>new(...)</c> the one of the method that returns it or the variable that holds it.</summary>
@@ -421,14 +448,20 @@ public class MessageColumnsGuardTests
                 RecordCreationRequest G() { return new(T, p); }
                 void H() { RecordCreationRequest r = new("sprk_event", p); }
                 Other I() => new(T, p);
+                Task Create(int n, RecordCreationRequest request) => null;
+                void Write(Other other) { }
+                void J() { service.Create(1, new(T, p) { Id = 1 }); }
+                void K() { Create(request: new(T, p), n: 1); }
+                void L() { Write(new(T, p)); service?.Create(1, new("sprk_event", p)); }
             }
             """;
         var found = CreateRequestsIn([File("c.cs", Code)], [File("c.cs", Code)]);
-        Assert.Equal(["N.C.A", "N.C.B", "N.C.F", "N.C.G"], found.Where(f => f.Table == RecordColumnSets.MessageTable).Select(f => f.Member));
+        Assert.Equal(["N.C.A", "N.C.B", "N.C.F", "N.C.G", "N.C.J", "N.C.K"], found.Where(f => f.Table == RecordColumnSets.MessageTable).Select(f => f.Member));
         Assert.Equal(["N.C.E"], found.Where(f => f.Table is null).Select(f => f.Member));
         Assert.Contains(found, f => f == ("N.C.D", "sprk_event"));
         Assert.Contains(found, f => f == ("N.C.H", "sprk_event"));
         Assert.DoesNotContain(found, f => f.Member == "N.C.I");
+        Assert.Equal(["sprk_event"], found.Where(f => f.Member == "N.C.L").Select(f => f.Table));
     }
 
     /// <summary>The two hold the same members; a difference is named in full.</summary>
