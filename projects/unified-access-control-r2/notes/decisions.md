@@ -4482,3 +4482,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5221 (IP) LANDED as 0d89b4ae548fbd635008f9b985520be684074dd9; tree checked against the agreed head 6bf7420fb0.
 - 2027-01-02: PR 5229 (405o S2c-2, daily renewal check): AGREE at 098eb7033075f869673f6f69e45a19a6fb16020e; landed SHA due.
 - 2027-01-02: PR 5233: the AGREE at a059d55b22 is WITHDRAWN, one small fix asked (the split works in the parsed document only); AGREE stays at 9e223461ce until the fix is read.
+- 2027-01-02: PR 5233: fix read; AGREE at 7c3346c0ebeb77f1966b8bb897df40c29101cb8b; landed SHA due.
+- 2027-01-02 OWNER ("Yes add it"): Spaarke Core User gets Read on sprk_emailreviewlog at Deep, on dev and in the standard package (PR 5205). Applied on dev the same day and read back on every copy. Next: merge, then the one grid row.
