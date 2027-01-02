@@ -92,6 +92,27 @@ const blockWith = (root: RootNode, text: string) =>
   root.getChildren().find(node => node.getTextContent().includes(text))!;
 
 describe('AI draft on a reply, in the real editor', () => {
+  it.each(['<p>My words</p>', '<p>My words</p><p></p>'])(
+    'after a switch to plain text and back, a rewrite gets the text above the quote, and the quote stands once: %s',
+    async own => {
+      const draft = jest.fn(NEW_WORDS);
+      const { body } = await opened(own, draft);
+      await waitFor(() => expect(body()).toContain('editor-paragraph'));
+      fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Switch to rich text' }));
+      await waitFor(() => expect(body()).toContain('editor-paragraph'));
+
+      await pick('Make it concise');
+      await waitFor(() => expect(draft).toHaveBeenCalledTimes(1));
+      await settled();
+
+      expect(textOf(draft.mock.calls[0][0].currentBody)).toBe('My words');
+      expect(textOf(body())).toMatch(/^New words/);
+      for (const quoted of ['From:', 'Subject: A & B', 'Older words']) expect(count(body(), quoted)).toBe(1);
+      expect(count(body(), 'My words')).toBe(0);
+    }
+  );
+
   it.each(['Make it concise', 'Formal tone', 'Friendly tone', 'Fix grammar & tone'])(
     '%s: the AI gets the text above the quote, and the quote stands once below the draft, as it was',
     async action => {
@@ -393,7 +414,7 @@ describe('splitAtQuotedThread', () => {
   it.each([
     ['no quote', '<p>x</p>', undefined],
     ['a quote without text', '<p>x</p>', '<p></p>'],
-    ['the start inside another block', '<p>x<br>From: a</p>', '<p>From: a</p>'],
+    ['the start inside a line', '<p>x From: a</p>', '<p>From: a</p>'],
   ])('%s: null', (_name, body, quoted) => {
     expect(splitAtQuotedThread(body, 'HTML', quoted)).toBeNull();
   });
@@ -417,4 +438,32 @@ describe('splitAtQuotedThread', () => {
       quoted: '<p>Q</p><p>y</p><p>Q</p>',
     });
   });
+});
+
+describe('splitAtQuotedThread, the quote inside a paragraph', () => {
+  const HEADER = '<p><b>From:</b> A<br><b>Subject:</b> S</p>';
+  const split = (html: string) => splitAtQuotedThread(html, 'HTML', HEADER + '<p>Older</p>');
+
+  it('splits the paragraph at the line where the quote starts', () =>
+    expect(split('<p>Hi<br>there<br><br>From: A<br>Subject: S<br>Older</p><p>More</p>')).toEqual({
+      above: '<p>Hi<br>there</p>',
+      quoted: '<p>From: A<br>Subject: S<br>Older</p><p>More</p>',
+    }));
+
+  it('reads a paragraph of many lines', () => {
+    const lines = Array.from({ length: 20_000 }, (_, n) => `line ${n}`).join('<br>');
+    expect(split(`<p>${lines}</p>`)).toBeNull();
+  });
+
+  it('takes a paragraph that starts with the quote as the quote', () =>
+    expect(split('<p>Hi</p><p>From: A<br>Subject: S<br>Older</p>')).toEqual({
+      above: '<p>Hi</p>',
+      quoted: '<p>From: A<br>Subject: S<br>Older</p>',
+    }));
+
+  it.each([
+    '<p>Hi<br>From: A<br>Older</p>',
+    '<p>Hi<br>Not From: A<br>Subject: S</p>',
+    '<p>Hi<br>From: A<br>Subject: S, more</p>',
+  ])('finds no quote where its first lines do not stand: %s', html => expect(split(html)).toBeNull());
 });
