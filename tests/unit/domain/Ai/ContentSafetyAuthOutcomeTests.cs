@@ -127,15 +127,11 @@ public sealed class ContentSafetyAuthOutcomeTests : IDisposable
 
     private static PromptShieldService PromptShield(HttpMessageHandler handler, TokenCredential credential, AiTelemetry aiTelemetry)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["AiSafety:PromptShield:TimeoutMs"] = "10000" })
-            .Build();
         return new PromptShieldService(
             new SingleClientFactory(Client(handler, credential)),
             new PromptShieldTelemetry(),
             aiTelemetry,
-            NullLogger<PromptShieldService>.Instance,
-            configuration);
+            NullLogger<PromptShieldService>.Instance);
     }
 
     /// <summary>The production pipeline: the real ContentSafetyAuthHandler (managed-identity bearer) over a stub transport.</summary>

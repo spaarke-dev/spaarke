@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Startup;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Infrastructure.Startup;
@@ -43,6 +44,36 @@ public class StartupValidationRetiredSettingTests
         {
             warnings.Should().BeEmpty();
         }
+    }
+
+    [Theory]
+    [InlineData("abc", true)]
+    [InlineData(" ", true)]
+    [InlineData("1e3", true)]
+    [InlineData("99999999999", true)]
+    [InlineData("10001", true)]
+    [InlineData("1999", true)]
+    [InlineData("0", true)]
+    [InlineData("-1", true)]
+    [InlineData("2000", false)]
+    [InlineData("10000", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public async Task Startup_ReportsAPromptCheckTimeLimitThatIsNotUsed_Once_ByNameOnly(string? configuredMs, bool reported)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = configuredMs })
+            .Build();
+        var logger = new MessageLogger();
+        var sut = new StartupValidationService(
+            logger, Options.Create(new GraphOptions()), Options.Create(new DataverseOptions()), Options.Create(new ServiceBusOptions()),
+            Options.Create(new RedisOptions()), Options.Create(new CommunicationOptions()), configuration);
+
+        await sut.StartAsync(CancellationToken.None);
+
+        logger.Messages.Where(m => m.Level == LogLevel.Warning).Select(m => m.Text).Should().Equal(reported
+            ? ["The value of the setting AiSafety:PromptShield:TimeoutMs cannot be used, so the built-in time limit of a single check applies. Correct the setting or remove it."]
+            : Array.Empty<string>());
     }
 
     private sealed class MessageLogger : ILogger<StartupValidationService>
