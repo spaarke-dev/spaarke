@@ -410,7 +410,7 @@ export function buildRecordUrl(entityLogicalName: string, recordId: string): str
  * `tests/fixtures/regarding-lookups/host-lookups.json`.
  */
 export function isFilingKey(key: string): boolean {
-  const name = (key ?? '').endsWith('@odata.bind') ? key.slice(0, -'@odata.bind'.length) : (key ?? '');
+  const name = key.endsWith('@odata.bind') ? key.slice(0, -'@odata.bind'.length) : key;
   const lower = name.toLowerCase();
   return lower.startsWith('sprk_regarding') && lower.length > 'sprk_regarding'.length;
 }

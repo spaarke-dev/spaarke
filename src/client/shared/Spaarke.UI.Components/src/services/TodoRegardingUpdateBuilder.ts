@@ -140,7 +140,7 @@ export const TODO_REGARDING_CATALOG: ReadonlyArray<ITodoRegardingTargetCatalogEn
 ] as const;
 
 /** The regarding lookups whose name on a host differs from the catalog's, by host and target table. */
-const HOST_LOOKUP_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+const HOST_LOOKUP_NAMES: Readonly<Partial<Record<string, Readonly<Partial<Record<string, string>>>>>> = {
   sprk_communication: { contact: 'sprk_regardingperson' },
 };
 
@@ -149,9 +149,9 @@ export function regardingCatalogForHost(
   hostEntity: string,
   catalog: readonly ITodoRegardingTargetCatalogEntry[] = TODO_REGARDING_CATALOG
 ): readonly ITodoRegardingTargetCatalogEntry[] {
-  const names = HOST_LOOKUP_NAMES[(hostEntity ?? '').toLowerCase()];
+  const names = HOST_LOOKUP_NAMES[hostEntity.toLowerCase()];
   if (!names) return catalog;
-  return catalog.map(c => (names[c.entityType] ? { ...c, lookupAttribute: names[c.entityType] } : c));
+  return catalog.map(c => ({ ...c, lookupAttribute: names[c.entityType] ?? c.lookupAttribute }));
 }
 
 /**

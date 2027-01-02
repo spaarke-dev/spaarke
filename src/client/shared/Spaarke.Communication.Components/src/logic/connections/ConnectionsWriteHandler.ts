@@ -39,7 +39,6 @@ import {
   REGARDING_LOOKUPS_UNREAD_MESSAGE,
   TODO_REGARDING_CATALOG,
   _resetNavPropCacheForTests as _resetSharedNavPropCacheForTests,
-  type INavPropEntry,
   type IPolymorphicWebApi,
   type IRegardingSelection,
   type ITodoRegardingTargetCatalogEntry,
