@@ -219,7 +219,7 @@ public static class IntakeUnplacedReasons
     /// <summary>The codes of a numbered item in the order they are shown, each with its words.</summary>
     internal static readonly IReadOnlyList<(string Code, string Words)> Numbered =
     [
-        (RightNotFound, "the IP right was not found"),
+        (RightNotFound, "the IP right was not found, ask whoever dockets for you"),
         (RightAmbiguous, "more than one IP right matches"),
         (ActionUnresolved, "the action could not be determined"),
         (NoOfficeDate, "no office date"),

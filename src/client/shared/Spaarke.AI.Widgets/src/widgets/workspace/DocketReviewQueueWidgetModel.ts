@@ -382,6 +382,27 @@ const CHANNEL_TEXT: Readonly<Record<string, string>> = {
 
 export const channelLabel = (channel: string): string => CHANNEL_TEXT[channel] ?? channel;
 
+/** A document of a request carries the day it was filed in Spaarke, not the day somebody received it. */
+const isFiledDay = (channel: string): boolean => channel === 'Request';
+
+/** The words for a source and its day. */
+export const sourceText = ({ channel, receivedOn }: Pick<ReviewSource, 'channel' | 'receivedOn'>): string =>
+  receivedOn
+    ? `${channelLabel(channel)} ${isFiledDay(channel) ? 'filed in Spaarke on' : 'received'} ${receivedOn}`
+    : channelLabel(channel);
+
+/** The words for the day of a suggestion's earliest source; null without a day. */
+export const receivedText = ({
+  channels,
+  receivedOn,
+}: {
+  channels: readonly string[];
+  receivedOn: string | null;
+}): string | null =>
+  receivedOn
+    ? `${channels.length > 0 && channels.every(isFiledDay) ? 'Filed in Spaarke on' : 'Received'} ${receivedOn}`
+    : null;
+
 const METHOD_TEXT: Readonly<Record<string, string>> = {
   Code: 'Office code',
   Form: 'Form',
@@ -450,7 +471,7 @@ export function sourceRecord(sourceRef: string | null): { entityName: string; id
 /** The words for the source a span is in: the card's source of that reference, else the kind the reference names. */
 export function sourceLabel(sourceRef: string, sources: readonly ReviewSource[]): string {
   const source = sources.find(s => s.signalRef === sourceRef);
-  if (source) return `${channelLabel(source.channel)}${source.receivedOn ? ` received ${source.receivedOn}` : ''}`;
+  if (source) return sourceText(source);
   const record = sourceRecord(sourceRef);
   if (!record) return 'A source';
   return record.entityName === 'sprk_communication' ? 'An email' : 'A document';

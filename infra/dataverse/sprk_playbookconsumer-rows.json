@@ -592,6 +592,26 @@
       "toolDescription": null
     },
     {
+      "$comment": "spaarke-rules-engine-r1 task 511 - intake harness selection Binding for request type docketing (harness key 'docketing', DocketingIntakeHarness). Same shape as the nda row: routing data only, NOT an AI dispatch and NOT chat/loop-projectable. actionCode is set only because ConsumerRoutingService skips target-less rows; nothing dispatches it, and the docketing harness calls no AI. enabled is FALSE until the switch-on, so that seeding an environment for another reason does not switch docketing on; a docketing request then goes to manual triage. Not seeded anywhere yet: -DiffOnly shows this row as a difference and an -Export would drop it. Seeding it and enabling it each need the owner's go.",
+      "consumerType": "intake-harness",
+      "consumerCode": "docketing",
+      "environment": "*",
+      "name": "Intake Harness - Docketing",
+      "priority": 500,
+      "enabled": false,
+      "playbookName": null,
+      "actionCode": "agreement-classify",
+      "ucid": null,
+      "disposition": null,
+      "risk": null,
+      "captureMode": null,
+      "surfaces": null,
+      "chipTransitions": null,
+      "onEventBindings": null,
+      "matchConditions": "{\"requestType\":\"docketing\"}",
+      "toolDescription": null
+    },
+    {
       "$comment": "ebilling-r1 task 042 (FR-46, D-52) - Binding for invoice-classify, a Linear AI Consumer reached only through the IInvoiceAi PublicContracts facade (IInvoiceAi.ClassifyAsync, called by AttachmentClassificationJobHandler) - NOT chat/loop-projectable, deliberately: toolDescription, surfaces, disposition, risk, captureMode, chipTransitions and onEventBindings are all null (same shape as email-triage). actionCode resolves to the JPS Action infra/dataverse/actions/invoice-classify.action.json (display name INVOICE-CLASSIFY@v1, Fast tier). The sprk_modeltieroverride column is not mirrored by this script and is not applied on the linear path (ISS-005); the Action row carries the tier. ConsumerTypes.InvoiceClassify joined ConsumerTypes.All in the same change.",
       "consumerType": "invoice-classify",
       "consumerCode": "default",

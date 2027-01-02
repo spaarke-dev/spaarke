@@ -1,5 +1,9 @@
+using System.ServiceModel;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
@@ -319,8 +323,146 @@ public sealed class DocketingPersistStepTests
         foreach (var step in new Func<Task>[] { atMatch, atPersist })
             await step.Should().ThrowAsync<TimeoutException>();
         world.Queries.Should().BeEmpty();
-        world.Reads.Should().BeEmpty();
+        world.Reads.Should().OnlyContain(table => table == "sprk_document");
         world.Store.All.Should().BeEmpty();
+    }
+
+    /// <summary>Gone means gone whatever the document named: nothing of it is asked or looked up.</summary>
+    [Fact]
+    public async Task ADeletedDocument_IsOneItemForAPerson()
+    {
+        var world = World();
+        world.Add(app: Norm(1));
+        world.DocumentFault = DocketingWorld.Gone();
+        world.Filing = new IntakeFilingAnswer.NotTold();
+
+        var result = await world.RunAsync();
+
+        result.UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.NotReadWhole));
+        result.ResultIdsByKind.Should().BeEmpty();
+        (world.FilingAsked, world.UsableAsked.Count, world.Queries.Count).Should().Be((0, 0, 0));
+        world.Reads.Should().Equal("sprk_document");
+    }
+
+    [Theory]
+    [InlineData("forbidden")]
+    [InlineData("time-out")]
+    [InlineData("empty answer")]
+    public async Task ADocumentRowThatCannotBeRead_IsNotGone(string fault)
+    {
+        var world = World();
+        world.HasCreatedDate = fault != "empty answer";
+        world.DocumentFault = fault switch
+        {
+            "forbidden" => new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220960 }, "forbidden"),
+            "time-out" => new TimeoutException(),
+            _ => null,
+        };
+
+        var match = async () => await world.RunMatchAsync();
+
+        await match.Should().ThrowAsync<Exception>();
+        world.FilingAsked.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ADocumentDeletedWhileItIsRead_Throws_AndTheNextTryGivesTheItem()
+    {
+        var world = World();
+        world.FilingQuestion = (_, _) =>
+        {
+            world.DocumentFault = DocketingWorld.Gone();
+            return Task.FromResult<IntakeFilingAnswer>(new IntakeFilingAnswer.NotTold());
+        };
+
+        var match = async () => await world.RunMatchAsync();
+
+        await match.Should().ThrowAsync<InvalidOperationException>();
+        (await world.RunAsync()).UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.NotReadWhole));
+    }
+
+    [Fact]
+    public async Task HowTheDocumentIsFiled_IsAskedAtPersist_WhenAnItemNamesARight()
+    {
+        var world = World();
+        world.Filing = new IntakeFilingAnswer.NotTold();
+
+        await world.PersistAsync(await world.StageAsync(Without(IntakeUnplacedReasons.RightNotFound), Without(IntakeUnplacedReasons.NotReadWhole)));
+        world.FilingAsked.Should().Be(0);
+
+        var ambiguous = await world.StageAsync(Without(IntakeUnplacedReasons.RightAmbiguous, Guid.NewGuid(), Guid.NewGuid()));
+        var persist = async () => await world.PersistAsync(ambiguous);
+        await persist.Should().ThrowAsync<InvalidOperationException>();
+        world.FilingAsked.Should().Be(1);
+    }
+
+    /// <summary>A masked level reads as empty, and empty counts as Standard: both steps stop before a right is looked up.</summary>
+    [Fact]
+    public async Task LevelsThatCannotBeRead_Throw()
+    {
+        var world = World();
+        world.Add(app: Norm(1));
+        var match = await world.RunMatchAsync();
+        world.ProtectionIsReadable = false;
+        world.Queries.Clear();
+
+        var atMatch = async () => await world.RunMatchAsync();
+        var atPersist = async () => await world.PersistAsync(match);
+
+        foreach (var step in new Func<Task>[] { atMatch, atPersist })
+            await step.Should().ThrowAsync<InvalidOperationException>();
+        world.Queries.Should().BeEmpty();
+        world.Store.All.Should().BeEmpty();
+    }
+
+    /// <summary>The columns that decide whether a right may be used. Each one alone stops docketing while it cannot be told that it is read.</summary>
+    public static TheoryData<string, string> ProtectionColumns => new()
+    {
+        { "sprk_ipright", "sprk_accesspermission" },
+        { "sprk_ipright", "sprk_issecure" },
+        { "sprk_ipright", "sprk_familyid" },
+        { "sprk_ipright", "sprk_regardingipfamily" },
+        { "sprk_ipright", "sprk_parentrightid" },
+        { "sprk_ipfamily", "sprk_accesspermission" },
+        { "sprk_ipfamily", "sprk_issecure" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ProtectionColumns))]
+    public async Task Protection_IsReadable_OnlyWhenEveryColumnIs(string table, string column)
+    {
+        var entities = new Mock<IGenericEntityService>();
+        Task<bool> Asked() => DocketingAccess.ProtectionIsReadableAsync(entities.Object, NullLogger.Instance, CancellationToken.None);
+
+        DocketingWorld.SetUpProtection(entities);
+        (await Asked()).Should().BeTrue();
+        foreach (bool? isSecured in new bool?[] { true, null })
+        {
+            DocketingWorld.SetUpProtection(entities, except: (table, column, new ColumnMetadata(column, "Picklist", true, isSecured, null)));
+            (await Asked()).Should().BeFalse("nothing proves the read");
+        }
+
+        DocketingWorld.SetUpProtection(entities, except: (table, column, null));
+        (await Asked()).Should().BeFalse("the column is not there");
+    }
+
+    /// <summary>The items it had are not kept: how the document was filed can no longer be told.</summary>
+    [Fact]
+    public async Task ADocumentDeletedAfterTheMatch_IsOneItemForAPerson()
+    {
+        var world = World();
+        world.Add(app: Norm(1));
+        var match = await world.RunMatchAsync();
+        world.DocumentFault = DocketingWorld.Gone();
+        world.Filing = new IntakeFilingAnswer.NotTold();
+
+        var result = await world.PersistAsync(match);
+
+        result.UnplacedItems.Should().Equal(Unplaced(1, IntakeUnplacedReasons.NotReadWhole));
+        world.Store.All.Should().BeEmpty();
+        world.DocumentFault = new TimeoutException();
+        var persist = async () => await world.PersistAsync(match);
+        await persist.Should().ThrowAsync<TimeoutException>("only a deleted document is gone");
     }
 
     [Fact]

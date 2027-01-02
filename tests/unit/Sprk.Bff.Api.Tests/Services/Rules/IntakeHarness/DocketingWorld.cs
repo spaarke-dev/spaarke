@@ -1,3 +1,4 @@
+using System.ServiceModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using Azure.Core;
@@ -122,8 +123,8 @@ internal sealed class DocketingWorld
             new Mock<ISpeFileOperations>().Object,
             new Mock<ITextExtractor>().Object,
             NullLogger<IntakeContentTextReader>.Instance);
-        _content.Setup(c => c.ReadTextAsync(DocumentId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
+        _content.Setup(c => c.ReadTextAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid _, CancellationToken _) =>
             {
                 Reads.Add("text");
                 return ReadFault is null ? Text : throw ReadFault;
@@ -150,6 +151,27 @@ internal sealed class DocketingWorld
 
     /// <summary>How the document is filed.</summary>
     public IntakeFilingAnswer Filing { get; set; } = new IntakeFilingAnswer.Yes(InheritedAccessPermission.Standard);
+
+    /// <summary>How many times it was asked how the document is filed.</summary>
+    public int FilingAsked { get; private set; }
+
+    /// <summary>Whether the application can read the rights' levels.</summary>
+    public bool ProtectionIsReadable { get; set; } = true;
+
+    /// <summary>The real check, in place of <see cref="Unusable"/>.</summary>
+    public UsableRights? RightCheck { get; set; }
+
+    /// <summary>What the read of the document's row throws.</summary>
+    public Exception? DocumentFault { get; set; }
+
+    /// <summary>The documents that are deleted.</summary>
+    public HashSet<Guid> Deleted { get; } = [];
+
+    /// <summary>The document's row has its created date.</summary>
+    public bool HasCreatedDate { get; set; } = true;
+
+    /// <summary>Dataverse's answer for a row that does not exist.</summary>
+    public static Exception Gone() => new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 }, "gone");
 
     /// <summary>Replaces <see cref="Filing"/>, as the real question answers it.</summary>
     public DocumentFiling? FilingQuestion { get; set; }
@@ -227,15 +249,38 @@ internal sealed class DocketingWorld
     /// <summary>Match and persist.</summary>
     public async Task<IntakeHarnessPersistResult> RunAsync() => await PersistAsync(await RunMatchAsync());
 
+    /// <summary>Every column that protects rights and families is there and open, but for one: null for a column that is not there.</summary>
+    public static void SetUpProtection(Mock<IGenericEntityService> entities, (string Table, string Column, ColumnMetadata? Metadata)? except = null)
+    {
+        string[] both = ["sprk_accesspermission", "sprk_issecure"];
+        foreach (var (table, names) in new[] { ("sprk_ipright", [.. both, "sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"]), ("sprk_ipfamily", both) })
+        {
+            var columns = names.ToDictionary(name => name, name => new ColumnMetadata(name, "Picklist", true, false, null));
+            if (except is { } other && other.Table == table)
+            {
+                columns.Remove(other.Column);
+                if (other.Metadata is { } metadata)
+                    columns[other.Column] = metadata;
+            }
+
+            entities.Setup(e => e.GetColumnMetadataAsync(table, It.IsAny<CancellationToken>())).ReturnsAsync(columns);
+        }
+    }
+
     private DocketingAccess Access() => new(
-        FilingQuestion ?? ((_, _) => Task.FromResult(Filing)),
-        (ids, _) =>
+        (id, ct) =>
+        {
+            FilingAsked++;
+            return FilingQuestion?.Invoke(id, ct) ?? Task.FromResult(Filing);
+        },
+        (ids, ct) =>
         {
             UsableAsked.Add(ids);
             if (TimeOuts-- > 0)
                 throw new RegexMatchTimeoutException("the text of the letter", "the pattern", TimeSpan.FromSeconds(1));
-            return Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
+            return RightCheck?.Invoke(ids, ct) ?? Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
         },
+        _ => Task.FromResult(ProtectionIsReadable),
         _entities.Object, new LogLines<DocketingAccess>(Logs));
 
     private DocketingMatchStep MatchStep() => new(
@@ -334,7 +379,12 @@ internal sealed class DocketingWorld
         switch (table)
         {
             case "sprk_document":
-                row["createdon"] = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc);
+                if (Deleted.Contains(id))
+                    throw Gone();
+                if (DocumentFault is { } fault)
+                    throw fault;
+                if (HasCreatedDate)
+                    row["createdon"] = new DateTime(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc);
                 break;
             case "sprk_countryregion_ref":
                 row["sprk_st3code"] = Offices.Single(o => OfficeId(o) == id);

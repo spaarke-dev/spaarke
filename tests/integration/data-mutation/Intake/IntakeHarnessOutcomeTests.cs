@@ -77,7 +77,7 @@ public sealed class IntakeHarnessOutcomeTests
         var line = bed.TriggerContexts.Single().Should().ContainSingle().Subject;
         line.Ref.Should().Be($"sprk_document:{IntakeRunTestBed.DocumentId:D}", "a reader sees the text only when they can read that document");
         line.Text.Should().Be(
-            "Submitted document: 3 items were sent to docketing review. Not placed: item 2, 5 (the IP right was not found); "
+            "Submitted document: 3 items were sent to docketing review. Not placed: item 2, 5 (the IP right was not found, ask whoever dockets for you); "
             + "item 6 (more than one IP right matches); item 7 (the action could not be determined); item 4 (no office date); "
             + "item 8 (this was already decided). The document could not be read to the end. Check it yourself.");
         bed.Logs.AllText().Should().Contain(IntakeRunCodes.TriageUnplacedItems).And.NotContain(IntakeRunTestBed.SecretDocumentText);
@@ -116,7 +116,7 @@ public sealed class IntakeHarnessOutcomeTests
         bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
         Lines(bed).Should().Equal(
             "Submitted document 1: 2 items were sent to docketing review.",
-            "Submitted document 2: 1 item was sent to docketing review. Not placed: item 2 (the IP right was not found).");
+            "Submitted document 2: 1 item was sent to docketing review. Not placed: item 2 (the IP right was not found, ask whoever dockets for you).");
         bed.TriggerContexts.Single().Select(e => e.Ref).Should().Equal(
             $"sprk_document:{IntakeRunTestBed.DocumentId:D}", $"sprk_document:{SecondDocument:D}");
     }
@@ -201,7 +201,7 @@ public sealed class IntakeHarnessOutcomeTests
         (await DeliverAsync(bed, runId)).Status.Should().Be(JobStatus.Completed);
 
         bed.Harness.PersistCalls.Should().Be(1);
-        Lines(bed).Should().Equal("Submitted document: 1 item was sent to docketing review. Not placed: item 2 (the IP right was not found).");
+        Lines(bed).Should().Equal("Submitted document: 1 item was sent to docketing review. Not placed: item 2 (the IP right was not found, ask whoever dockets for you).");
     }
 
     [Fact]

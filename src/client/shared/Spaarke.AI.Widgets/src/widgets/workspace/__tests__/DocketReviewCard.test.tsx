@@ -192,6 +192,16 @@ describe('the three parts of the card', () => {
     expect(screen.getByTestId('docket-review-method')).toHaveTextContent('82%');
   });
 
+  it('says of a document of a request the day it was filed in Spaarke, not that it was received', async () => {
+    const source = { channel: 'Request', signalRef: null, receivedOn: '2026-12-10' };
+    const request = card({ sources: [source] }, { channels: ['Request'], receivedOn: '2026-12-10' });
+    setup({ [`GET ${ONE}`]: { body: request } });
+    await loaded();
+    expect(screen.getByText(/ · Filed in Spaarke on 2026-12-10 · /)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Source' })).toHaveTextContent('Request filed in Spaarke on 2026-12-10');
+    expect(screen.queryByText(/received/i)).not.toBeInTheDocument();
+  });
+
   it('shows no method and no confidence for an office feed suggestion', async () => {
     const feed = card(
       {

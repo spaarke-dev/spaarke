@@ -83,9 +83,11 @@ internal sealed class DocketingMatchStep
             return IntakeHarnessStepOutcome.Held(DocketingReasons.SecureSetupUnknown);
         }
 
-        var usable = await _access.OfDocumentAsync(documentId, ct).ConfigureAwait(false);
-        var filedOn = await _reading.FiledOnAsync(documentId, ct).ConfigureAwait(false);
-        var items = await ItemsAsync(request.RunId, documentId, filedOn, usable, ct).ConfigureAwait(false);
+        // A document that was deleted since is one item for a person: how it is filed can no longer be told, and the request's other documents go on.
+        var filedOn = await _access.FiledOnAsync(documentId, ct).ConfigureAwait(false);
+        var items = filedOn is { } day
+            ? await ItemsAsync(request.RunId, documentId, day, await _access.OfDocumentAsync(documentId, ct).ConfigureAwait(false), ct).ConfigureAwait(false)
+            : [NotReadWhole(1)];
         var blob = await DocketingStaging.WriteAsync(
             _staging, request.RunId, DocketingStaging.MatchStep, request.Subject,
             new DocketingResult(DocketingResult.CurrentVersion, documentId, filedOn, items), ct).ConfigureAwait(false);
@@ -102,7 +104,7 @@ internal sealed class DocketingMatchStep
     }
 
     private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(
-        Guid runId, Guid documentId, DateOnly? filedOn, UsableRights usableOfDocument, CancellationToken ct)
+        Guid runId, Guid documentId, DateOnly filedOn, UsableRights usableOfDocument, CancellationToken ct)
     {
         var text = await _reading.TextAsync(documentId, ct).ConfigureAwait(false);
         if (text is null)
@@ -111,12 +113,11 @@ internal sealed class DocketingMatchStep
         }
 
         var resolver = await _reading.ReleaseAsync(ct).ConfigureAwait(false);
-        var filed = filedOn ?? throw new InvalidOperationException($"Document {documentId:D} has text but no created date.");
         for (var attempt = 1; attempt <= MaxTries; attempt++)
         {
             try
             {
-                return await ReadAsync(text, filed, resolver, usableOfDocument, ct).ConfigureAwait(false);
+                return await ReadAsync(text, filedOn, resolver, usableOfDocument, ct).ConfigureAwait(false);
             }
             catch (RegexMatchTimeoutException ex)
             {
@@ -190,7 +191,7 @@ internal sealed class DocketingMatchStep
         return items;
     }
 
-    private static DocketingItem NotReadWhole(int number) => new() { Number = number, Reason = DocketingReasons.NotReadWhole };
+    internal static DocketingItem NotReadWhole(int number) => new() { Number = number, Reason = DocketingReasons.NotReadWhole };
 }
 
 /// <summary>The scanned text of a document and what it names.</summary>
@@ -249,20 +250,6 @@ internal sealed class DocketingReading
     internal OfficeNoticePatterns Patterns { get; }
 
     internal Task<string?> TextAsync(Guid documentId, CancellationToken ct) => _content.ReadTextAsync(documentId, ct);
-
-    /// <summary>The day (UTC) the document was filed here, not the day it was received; null when there is no such document.</summary>
-    internal async Task<DateOnly?> FiledOnAsync(Guid documentId, CancellationToken ct)
-    {
-        try
-        {
-            var row = await _entities.RetrieveAsync("sprk_document", documentId, ["createdon"], ct).ConfigureAwait(false);
-            return row.GetAttributeValue<DateTime?>("createdon") is { } created ? DateOnly.FromDateTime(created) : null;
-        }
-        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-        {
-            return null;
-        }
-    }
 
     /// <summary>The release in force. Throws when none is loaded.</summary>
     internal async Task<SignalMapResolver> ReleaseAsync(CancellationToken ct)
