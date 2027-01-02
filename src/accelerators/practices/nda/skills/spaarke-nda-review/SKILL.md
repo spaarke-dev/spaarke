@@ -109,7 +109,10 @@ Write `edit-plan.json` (`references/edit-plan.schema.json`):
   Model language line at all is not `n/a`: the drafting rule above applies;
 - comment-only entries (omit `replace`) for business confirmations, never an edit: effective date, legal
   names, notice details and signatory authority (`nda.housekeeping`), and venue choice
-  (`nda.governing-law-venue`);
+  (`nda.governing-law-venue`). When the agreement's courts do not meet the playbook's position, leave them in
+  the text and ask in the comment (escalate when they are prohibited). The governing law is not a business
+  confirmation: when it does not meet the position, change only the state, in an edit of its own, to the
+  state the position calls for (in the playbook, a party's home state);
 - a bookmark per touched section (`NDA_Sec<N>`, `NDA_Preamble`, `NDA_Signature`);
 - one `summary` row per commented change, numbered 1..n in plan order;
 - `review_basis`, `provenance` (the line from step 2), `agreement`, `unchanged` (topics reviewed

@@ -487,13 +487,12 @@ class StandardFlipTests(unittest.TestCase):
         self.assertIn("violations 0", p.stdout)
         with open(os.path.join(self.tmp, "e2e", "nda-01-bluefin-harbor-mutual.plan.json"), encoding="utf-8") as f:
             plan = json.load(f)
-        # Review F3: the whole clauses are the new standard's own model language, and --check-plan holds both
+        # Review F3: the whole clause is the new standard's own model language, and --check-plan holds it
         topics = {t["id"]: t for t in parsed(FLIP_TO)["topics"]}
-        for topic in ("nda.representatives", "nda.governing-law-venue"):
-            self.assertIn({"find": "*", "replace": topics[topic]["model_language"]},
-                          [{k: e.get(k) for k in ("find", "replace")} for e in plan["edits"] if e.get("topic") == topic])
-        self.assertIn("checked 2, violations 0, warnings 0", p.stdout)
-        self.assertNotIn("wording not checked", p.stdout)
+        self.assertIn({"find": "*", "replace": topics["nda.representatives"]["model_language"]},
+                      [{k: e.get(k) for k in ("find", "replace")} for e in plan["edits"]
+                       if e.get("topic") == "nda.representatives"])
+        self.assertIn("checked 1, violations 0, warnings 0", p.stdout)
         term = next(e for e in plan["edits"] if e.get("topic") == "nda.term" and e.get("summary"))
         want = e2e_module().term_position(next(t["preferred"] for t in parsed(FLIP_TO)["topics"] if t["id"] == "nda.term"))
         self.assertTrue(term["replace"].startswith(f"survive for {want},"), term["replace"])
