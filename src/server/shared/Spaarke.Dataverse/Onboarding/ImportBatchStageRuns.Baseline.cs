@@ -112,9 +112,6 @@ public sealed record ImportBatchBaselineRun(Guid RunId, Guid BatchId, int? Statu
 // write is conditional on the row version it was decided on.
 public partial class ImportBatchStageRuns
 {
-    /// <summary>The baseline pass. It is no stage of <see cref="ImportBatchStageStarts.Stages"/>: no start route takes it.</summary>
-    public const string BaselineStage = "baseline";
-
     /// <summary>The code of a baseline run that was ended because nothing happened in it any more (<see cref="HasNoProgress"/>).</summary>
     public const string BaselineNoProgressCode = "ONBOARDING_BASELINE_NO_PROGRESS";
 

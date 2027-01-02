@@ -255,6 +255,9 @@ public partial class ImportBatchStageRuns
     /// <summary>The stage that validates the mapped rows.</summary>
     public const string ValidateStage = "validate";
 
+    /// <summary>The baseline pass. It is no stage of <see cref="ImportBatchStageStarts.Stages"/>: no start route takes it.</summary>
+    public const string BaselineStage = "baseline";
+
     private const string PairsProperty = "pairs";
     private const string BlockedReportProperty = "blockedReport";
     private const string StartedColumn = "sprk_starteddate";
