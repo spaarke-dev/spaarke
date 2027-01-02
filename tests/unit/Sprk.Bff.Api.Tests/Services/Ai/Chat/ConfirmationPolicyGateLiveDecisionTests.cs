@@ -12,6 +12,8 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
+using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 using Sprk.Bff.Api.Tests.TestSupport;
@@ -236,22 +238,18 @@ public class ConfirmationPolicyGateLiveDecisionTests
     }
 
     // =====================================================================================
-    // (F-8) SAFETY-PERIMETER DEGRADED (overlay 2) — the REAL PromptShield fail-open verdict,
-    // routed through the gate's safetyPerimeterDegradedProbe. These prove the gate HONORS the
-    // signal end-to-end on the real path (engine NOT mocked). Each fails if the signal were
-    // hardcoded false (audit F-8: the gate's SafetyPerimeterDegraded input was a plumbed-but-
-    // unfed seam). The live production PRODUCER (SafetyPipelineMiddleware) is not yet wired onto
-    // the chat hot path — that activation is escalated for sign-off; here the probe supplies the
-    // real signal exactly as the perimeter would.
+    // (F-8) SAFETY-PERIMETER DEGRADED (overlay 2) — the message check of the turn gave no answer.
+    // The signal is set here as PromptShieldChatMiddleware sets it (engine NOT mocked): the policy
+    // asks for Tier 2 and higher, and what it lets run without asking runs only when it only reads.
     // =====================================================================================
     [Fact]
     public async Task Invoke_Tier2bWrite_WhenSafetyPerimeterDegraded_ConfirmsInsteadOfExecuting()
     {
         var handler = new SpyHandler { CreatedRecord = new ToolCreatedRecord("sprk_task", Guid.NewGuid()) };
-        // SAME Tier-2b tool as test (i) — the ONLY difference is the honored perimeter-degraded probe.
+        // SAME Tier-2b tool as test (i) — the ONLY difference is the degraded signal.
         var gate = BuildGate(handler, Tier2bReversibleCreate, SchemaTablenameRequired,
             ToolSideEffectClass.Write, out var sessionManager, out var sessionId, out var sse,
-            safetyPerimeterDegradedProbe: () => true);
+            safetyPerimeter: WithoutAnswer());
 
         var result = await gate.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_task" }, CancellationToken.None);
 
@@ -264,26 +262,45 @@ public class ConfirmationPolicyGateLiveDecisionTests
     }
 
     [Fact]
-    public async Task Invoke_Tier1MemoryWrite_WhenSafetyPerimeterDegraded_StillExecutes_ReadsAndDraftsFailOpen()
+    public async Task Invoke_Tier1MemoryWrite_WhenSafetyPerimeterDegraded_DoesNotRun_AndStoresNothing()
     {
         var handler = new SpyHandler
         {
             CreatedRecord = new ToolCreatedRecord("sprk_aimemory", Guid.NewGuid()),
             UserSummary = "Captured the preference.",
         };
-        // memory.write is Tier 1 — overlay 2 degrades WRITES (Tier >= 2) but leaves reads/drafts fail-open.
+        // memory.write is Tier 1, so the policy runs it without asking the person.
+        var signal = WithoutAnswer();
         var gate = BuildGate(handler, MemoryWriteTier1, SchemaTablenameRequired,
             ToolSideEffectClass.Write, out var sessionManager, out var sessionId, out var sse,
-            safetyPerimeterDegradedProbe: () => true);
+            safetyPerimeter: signal, handlerClass: nameof(MemoryWriteHandler));
 
         var result = await gate.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_aimemory" }, CancellationToken.None);
 
-        handler.ExecuteChatCalled.Should().BeTrue(
-            "overlay 2 leaves Tier 0/1 reads/drafts fail-open (D-F0(b)) — a degraded perimeter never over-gates a silent-eligible Tier-1 tool");
+        handler.ExecuteChatCalled.Should().BeFalse(
+            "it stores something and nobody is asked: in a turn whose message check gave no answer, what does more than read does not run, whatever its tier");
+        result.Should().Be(BindingCapabilityTool.NotStarted);
+        signal.NotStarted.Should().BeTrue("the person is told by the producer of the signal");
+        sse.Should().BeEmpty("neither a dialog nor an outcome");
+        var session = (await sessionManager.GetSessionAsync(TenantId, sessionId))!;
+        (session.Gates ?? []).Should().BeEmpty("nothing waits");
+        (session.Outputs ?? []).Should().BeEmpty("nothing is stored");
+    }
+
+    [Fact]
+    public async Task Invoke_Tier1ToolThatOnlyReads_WhenSafetyPerimeterDegraded_Runs()
+    {
+        var handler = new SpyHandler { UserSummary = "Found two dates." };
+        var signal = WithoutAnswer();
+        var gate = BuildGate(handler, MemoryWriteTier1, SchemaTablenameRequired,
+            ToolSideEffectClass.Write, out _, out _, out _,
+            safetyPerimeter: signal, handlerClass: nameof(DateExtractorHandler));
+
+        var result = await gate.InvokeAsync(new AIFunctionArguments { ["tablename"] = "x" }, CancellationToken.None);
+
+        handler.ExecuteChatCalled.Should().BeTrue("the list of the handlers decides, not the class that the row declares");
         result.Should().BeOfType<string>().Which.Should().Contain("ACTION EXECUTED");
-        sse.Should().NotContain(e => e.Type == "action_confirmation", "no dialog for a Tier-1 tool even under a degraded perimeter");
-        ((await sessionManager.GetSessionAsync(TenantId, sessionId))!.Gates ?? [])
-            .Should().NotContain(g => g.Status == PendingPlanManager.GateStatusPending);
+        signal.NotStarted.Should().BeFalse();
     }
 
     [Fact]
@@ -388,6 +405,14 @@ public class ConfirmationPolicyGateLiveDecisionTests
     // Harness
     // =====================================================================================
 
+    /// <summary>The signal of a turn whose message check gave no answer.</summary>
+    private static SafetyPerimeterSignal WithoutAnswer()
+    {
+        var signal = new SafetyPerimeterSignal();
+        signal.Set(true);
+        return signal;
+    }
+
     private static SideEffectGateAIFunction BuildGate(
         SpyHandler handler,
         string configurationJson,
@@ -397,9 +422,10 @@ public class ConfirmationPolicyGateLiveDecisionTests
         out string sessionId,
         out List<ChatSseEvent> sseEvents,
         Func<bool>? dispatchUncertaintyProbe = null,
-        Func<bool>? safetyPerimeterDegradedProbe = null) =>
+        SafetyPerimeterSignal? safetyPerimeter = null,
+        string handlerClass = SpyHandler.Id) =>
         BuildGate(handler, configurationJson, jsonSchema, sideEffectClass, out sessionManager, out sessionId, out sseEvents, out _,
-            dispatchUncertaintyProbe, safetyPerimeterDegradedProbe);
+            dispatchUncertaintyProbe, safetyPerimeter, handlerClass);
 
     private static SideEffectGateAIFunction BuildGate(
         SpyHandler handler,
@@ -411,7 +437,8 @@ public class ConfirmationPolicyGateLiveDecisionTests
         out List<ChatSseEvent> sseEvents,
         out PendingPlanManager pending,
         Func<bool>? dispatchUncertaintyProbe = null,
-        Func<bool>? safetyPerimeterDegradedProbe = null)
+        SafetyPerimeterSignal? safetyPerimeter = null,
+        string handlerClass = SpyHandler.Id)
     {
         var cache = new InMemoryTenantCache();
         sessionManager = new ChatSessionManager(
@@ -449,7 +476,7 @@ public class ConfirmationPolicyGateLiveDecisionTests
             Name = "SYS-Policy_Live_Tool",
             Description = "test side-effecting tool",
             Type = ToolType.Custom,
-            HandlerClass = SpyHandler.Id,
+            HandlerClass = handlerClass,
             AvailableInContexts = ToolAvailabilityContext.Chat,
             JsonSchema = jsonSchema,
             Configuration = configurationJson,
@@ -473,7 +500,7 @@ public class ConfirmationPolicyGateLiveDecisionTests
             NullLogger.Instance,
             sseWriter: (evt, _) => { captured.Add(evt); return Task.CompletedTask; },
             dispatchUncertaintyProbe: dispatchUncertaintyProbe,
-            safetyPerimeterDegradedProbe: safetyPerimeterDegradedProbe);
+            safetyPerimeter: safetyPerimeter);
     }
 
     /// <summary>

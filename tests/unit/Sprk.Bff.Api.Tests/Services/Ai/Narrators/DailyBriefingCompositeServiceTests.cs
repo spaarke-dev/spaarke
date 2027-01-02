@@ -435,6 +435,8 @@ public sealed class DailyBriefingCompositeServiceTests
 
         public string WorkflowClassRef => "DailyBriefingNarrator";
 
+        public bool OnlyReads => true;
+
         public Task<object?> ExecuteAsync(CodedWorkflowContext context, CancellationToken cancellationToken)
         {
             Executions.Add(context);

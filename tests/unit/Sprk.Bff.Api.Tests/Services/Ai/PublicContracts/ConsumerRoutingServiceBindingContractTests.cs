@@ -134,6 +134,7 @@ public sealed class ConsumerRoutingServiceBindingContractTests
         binding.Ucid.Should().Be("UC-A-1");
         binding.ToolDescription.Should().Be("Summarize the current document for the user.");
         binding.Disposition.Should().Be(BindingDisposition.WorkProduct);
+        binding.HasKnownDisposition.Should().BeTrue();
         binding.ChipTransitions.Should().HaveCount(2);
         binding.ChipTransitions[0].TargetBindingId.Should().Be("55555555-5555-5555-5555-555555555555");
         binding.ChipTransitions[0].ChipLabel.Should().Be("Send welcome email");
@@ -180,6 +181,7 @@ public sealed class ConsumerRoutingServiceBindingContractTests
         binding.Ucid.Should().BeNull();
         binding.ToolDescription.Should().BeNull();
         binding.Disposition.Should().Be(BindingDisposition.Informational, "null disposition defaults to informational (canonical §5)");
+        binding.HasKnownDisposition.Should().BeFalse();
         binding.ChipTransitions.Should().BeEmpty();
         binding.Risk.Should().Be(BindingRisk.None);
         binding.CaptureMode.Should().Be(BindingCaptureMode.LoopElicitation, "per column dictionary: treat null as Loop Elicitation");
@@ -246,6 +248,7 @@ public sealed class ConsumerRoutingServiceBindingContractTests
 
         binding.Should().NotBeNull("unknown option values must degrade, not throw");
         binding!.Disposition.Should().Be(BindingDisposition.Informational);
+        binding.HasKnownDisposition.Should().BeFalse();
         binding.Risk.Should().Be(BindingRisk.None);
         binding.CaptureMode.Should().Be(BindingCaptureMode.LoopElicitation);
         binding.ModelTierOverride.Should().BeNull();

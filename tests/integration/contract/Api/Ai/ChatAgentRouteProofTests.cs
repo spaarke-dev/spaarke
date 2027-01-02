@@ -134,6 +134,7 @@ public sealed class RecordingStubAgentFactory : SprkChatAgentFactory
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
         ChatTurnScanInput? turnScanInput = null,
+        SafetyPerimeterSignal? outerSafetyPerimeter = null,
         CancellationToken cancellationToken = default)
     {
         CreatedFor.Add(documentId);
