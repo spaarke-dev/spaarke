@@ -4461,3 +4461,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5215 (IP: the renewal outcome Not paid is known to every reader) landed as 9393f5759b49efa6205308c4ce08ece9dd775a52; tree checked against the agreed head.
 - 2027-01-02: IP: the slice "routine close and reopen with a Decision Record" agreed with conditions; the shape of the next slice comes once more (private notes).
 - 2027-01-02: IP: the second shape (version 2) agreed with conditions (private notes).
+- 2027-01-02: PR 5220 (IP: the title of an open renewal period follows its number, #4860): AGREE at c329d5d339539745a24259a45ad3e58ef677f1d6, by reading. Terms: green run with three ArchTests parts 0/0, size, landed SHA.
