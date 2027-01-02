@@ -47,3 +47,4 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 
 - Slice 3: `NoTriggerPolicyApplies` is set only when the approved batch, read again, has no policy text, no policy hash and no approved policy hash; one without the others refuses. A guard lists the files that name it. The approver sees "no trigger policy" as a statement of its own before the approval.
 - Until slice 5 writes the deferred lookups of a matched row by record id and row version, a load that has such rows is refused before the first write, with a count.
+- Slice 6: the order between tables, and events under an event or a communication: agreed with conditions (private notes). A resume computes the same levels as the run it continues.
