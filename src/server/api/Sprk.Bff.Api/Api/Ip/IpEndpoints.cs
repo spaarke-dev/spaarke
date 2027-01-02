@@ -151,13 +151,15 @@ public static class IpEndpoints
                 "none is given. A move out of Planned needs the right's filing date or national-phase entry date (400 ip_base_date_required " +
                 "and nothing written, unless it is a close or the filing type's creating Action code is NONE) and a filing type (400 ip_filing_type_required). The right is read as the caller, and their Write and Append on it are confirmed as the caller before any rule, and its stored status is confirmed (500 ip_check_failed when it cannot be); the classification and status checks run on the right as it will be. " +
                 "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
-                "surrendered, stop prosecution) is written with its Decision Record in one transaction. A right that is closed as lapsed is moved to an " +
+                "surrendered, stop prosecution) is written with its Decision Record in one transaction, and so are a close for any other reason, another closing stage or closed reason of a closed " +
+                "right, and a reopening; the same stage and reason again is 204 and writes nothing. None of them takes the approval columns, and a reopening to " +
+                "Approved to file is refused (400, nothing written). A right that is closed as lapsed is moved to an " +
                 "active stage only by a reinstatement, once that is available (400 ip_stage.reinstatement_required), and so is one given another closed reason although its renewals " +
                 "show a lapse (404 ip_record_not_found without the rights on those renewals, 503 ip_reinstatement.history_unreadable when they cannot be read). Before any write the caller's AppendTo on " +
                 "the stage, the closed reason and the approver is confirmed as the caller. A question about the caller (who they are, their Write and Append on the right, " +
                 "an AppendTo) that Dataverse does not answer is 503 record_creation.dataverse and nothing is written. A permission that is refused is 403 " +
                 "record_creation.denied; an approver who is not found or not available to the caller is 404 " +
-                "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
+                "ip_record_not_found. The change is written by Spaarke, conditional on the version read (409 ip_change_conflict when the " +
                 "right changed in between); 500 ip_save_not_confirmed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)

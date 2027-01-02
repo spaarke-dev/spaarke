@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
@@ -14,7 +15,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// Rules-engine task 405d: a routine move from Closed to an active stage tells the rules engine once, with the version the write was conditional on
+/// Rules-engine task 405d: a move from Closed to an active stage through this route tells the rules engine once, with the version the write was conditional on
 /// (<see cref="IpReopenRaise"/>). No other move does. The person's answer never depends on it, and a signal that was not taken, or a write whose outcome is
 /// not known, always leaves an Error.
 /// </summary>
@@ -37,7 +38,7 @@ public partial class IpStageChangeTests
         if (!_reopenGateway.Setups.Any())
             GatewayAnswers(new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, "test.enqueued"));
         return IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, _reopenLog, "trace-405d",
-            ct, new FixedClock(Now), resolveGateway: resolve ?? (() => _reopenGateway.Object));
+            ct, new FixedClock(Now), _records, resolveGateway: resolve ?? (() => _reopenGateway.Object));
     }
 
     private void StoredClosedAs(Guid reason)
@@ -49,7 +50,9 @@ public partial class IpStageChangeTests
     /// <summary>The write faults with no answer, and Dataverse holds what <paramref name="stored"/> leaves.</summary>
     private void TheWriteHasNoKnownOutcome(Action stored) => TheWriteFaults(new TimeoutException("scripted"), stored);
 
-    private void TheWriteFaults(Exception fault, Action stored) =>
+    /// <summary>Either write of the right: the application's, or the writer's transaction.</summary>
+    private void TheWriteFaults(Exception fault, Action stored)
+    {
         _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns(() =>
@@ -57,6 +60,8 @@ public partial class IpStageChangeTests
                 stored();
                 return Task.FromException(fault);
             });
+        TheTransactionFaults(fault is DBConcurrencyException ? Fault(VersionMoved) : fault, _ => stored());
+    }
 
     private void NowStoredAt(Guid stage, long lifecycle, long version)
     {
@@ -140,6 +145,7 @@ public partial class IpStageChangeTests
         (await ChangeAndSignal(To(Granted))).Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(status);
 
         _writes.Should().BeEmpty();
+        _recorded.Should().HaveCount(why == "the version moved" ? 1 : 0, "a refused change is not sent");
         _reopens.Should().BeEmpty();
         ReopenErrors.Should().BeEmpty();
     }
@@ -229,7 +235,7 @@ public partial class IpStageChangeTests
         GatewayAnswers(IpRaiseOutcome.NoEngine);
 
         var result = await IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(To(Granted)), _caller, _appOnly.Object, Access, _reopenLog,
-            "trace-405d", CancellationToken.None, new FixedClock(Now),
+            "trace-405d", CancellationToken.None, new FixedClock(Now), _records,
             confirmed: new IpStageChange.ConfirmedRaise(() => throw new InvalidOperationException("scripted"), CallerToken),
             resolveGateway: () => _reopenGateway.Object);
 
@@ -241,7 +247,7 @@ public partial class IpStageChangeTests
     // A write whose outcome is not known
     // =====================================================================================
 
-    /// <summary>The right is read again: the move is there (signalled), the version is still the conditional one (not signalled), or it cannot be told
+    /// <summary>Whether the move's Decision Record is stored cannot be read either. The right is read again: the move is there (signalled), the version is still the conditional one (not signalled), or it cannot be told
     /// (signalled, with its own Error). The answer is the same 500, and an Error is always logged.</summary>
     [Theory]
     [InlineData("the move landed", true, false)]
@@ -254,6 +260,7 @@ public partial class IpStageChangeTests
     public async Task Reopen_WithNoKnownOutcome_IsSignalledUnlessTheWriteDidNotLand(string found, bool signalled, bool cannotTell)
     {
         StoredClosedAs(NotFiled);
+        _recordRead = (_, _) => Task.FromException<EntityCollection>(new TimeoutException("scripted"));
         var secondRead = new List<CancellationToken>();
         TheWriteHasNoKnownOutcome(() =>
         {
@@ -287,7 +294,8 @@ public partial class IpStageChangeTests
         _reopens.Should().HaveCount(signalled ? 1 : 0);
         if (signalled)
             _reopens.Single().Should().Be((RightId, 7L, ActingUser, CancellationToken.None, 0));
-        ReopenErrors.Should().Contain(m => m.Contains("the write faulted"));
+        _h.Log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error, "the writer always leaves an Error")
+            .Which.Message.Should().Contain(_recorded.Should().ContainSingle().Subject.Requests.OfType<CreateRequest>().Single().Target.Id.ToString());
         ReopenErrors.Count(m => m.Contains(IpStageChange.ReopenOutcomeUnknownCode) && m.Contains(RightId.ToString("D"))).Should().Be(cannotTell ? 1 : 0);
         _reopenLog.Messages.Should().NotContain(m => m.Contains("moved to stage"), "the move is not known");
     }

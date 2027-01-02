@@ -11,24 +11,25 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4 (uac-r2 conditions, 2026-12-09; review items 1, 2 and 5, 2026-12-10): the ontology writer identity
-/// holds a Global Write on <c>sprk_ipright</c>, so it may update an IP right through TWO call chains only: the non-routine close, and (task 064 slice
-/// R1a) the reinstatement of a lapsed right, which has its own commit, build, record type and one caller each. An IL scan of
+/// holds a Global Write on <c>sprk_ipright</c>, so it may update an IP right through FOUR commits only: the non-routine close, (task 064 slice
+/// R1a) the reinstatement of a lapsed right, and the routine close and the reopening, which share one build and one record type. Each has one caller, and
+/// all four send through one member. An IL scan of
 /// <c>Sprk.Bff.Api</c> (Mono.Cecil, the <see cref="BillingRuleDefinitionCallerGuardTests"/> pattern) pins:
 /// <list type="number">
 /// <item><b>The chain.</b> Every reference (a call, a delegate or method group <c>ldftn</c>/<c>ldvirtftn</c>, an expression tree <c>ldtoken</c>, a
-/// <c>newobj</c>) to each <see cref="PinnedMembers"/> target comes from its allowed source method (the transaction has two, one per commit; every
-/// other member ONE), and each target AND each allowed caller is
+/// <c>newobj</c>) to each <see cref="PinnedMembers"/> target comes from its allowed source method (the transaction's one sender has four, one per
+/// commit, and the update's builder three; every other member ONE), and each target AND each allowed caller is
 /// declared exactly once across its outer type and all that type's nested types (an overload or a same-named method in a nested type fails). Every
 /// member is keyed by its FULL signature (the declaring type's full name including nested types, the method name and the parameter types), so
 /// neither a nested type's method of the same name nor an overload of the allowed caller is "the allowed caller": the writer client's
-/// <c>ExecuteTransactionAsync</c> from <c>DecisionRecordWriter.CommitIpCloseAsync</c> and <c>CommitIpReinstateAsync</c>; <c>CommitIpCloseAsync</c> from
+/// <c>ExecuteTransactionAsync</c> from <c>DecisionRecordWriter.SendIpRightAsync</c>, that from the four commits; <c>CommitIpCloseAsync</c> from
 /// <c>IpStageChange.CloseNonRoutineAsync</c>; <c>IpCloseDecisionRecord.Of</c> (the record's one factory; its constructor is private) from
 /// <c>DecisionRecordWriter.BuildIpCloseDecisionAsync</c>. The reinstatement's build and commit come from
 /// <c>IpStageChange.CommitReinstatementAsync</c>, that from <c>WriteReinstatementAsync</c>, that from <c>ReinstateAsync</c>, and that from the one
-/// endpoint; the steps for a reinstatement found stored (<c>FinishStoredIpReinstateAsync</c>) come from <c>IpStageChange.RecordedAlreadyAsync</c>.</item>
-/// <item><b>One Decision Record create per commit.</b> Inside <c>DecisionRecordWriter</c> (every nested and compiler-generated type), exactly two
-/// <c>newobj CreateRequest</c>, one in <c>CommitIpCloseAsync</c> and one in <c>CommitIpReinstateAsync</c> (review item 1; the source-scan half is in
-/// <see cref="DecisionRecordContextImmutabilityTests"/>).</item>
+/// endpoint; the steps for a reinstatement found stored (<c>FinishStoredIpReinstateAsync</c>) come from <c>IpStageChange.RecordedAlreadyAsync</c>. The build and the two commits of
+/// the routine close and the reopening come from <c>IpStageChange.WriteClosedStateAsync</c>, that from <c>ApplyAsync</c>.</item>
+/// <item><b>One Decision Record create for every commit.</b> Inside <c>DecisionRecordWriter</c> (every nested and compiler-generated type), exactly one
+/// <c>newobj CreateRequest</c>, in <c>SendIpRightAsync</c> (review item 1; the source-scan half is in <see cref="DecisionRecordContextImmutabilityTests"/>).</item>
 /// <item><b>No other writer update of an IP table.</b> Every reference to the writer client's <c>UpdateAsync</c>,
 /// <c>UpdateIfRowVersionMatchesAsync</c> and <c>AssignAsync</c>, in EVERY type (the Decision Record writer included), has a table argument that is
 /// a string constant naming a non-IP table (not <c>sprk_ip*</c>). A table passed as a variable, a parameter, a field, a call result, or a reference
@@ -54,7 +55,7 @@ namespace Spaarke.ArchTests;
 /// elsewhere, which IL argument tracing cannot follow cleanly. Dataverse refuses those anyway (the writer role has no Create or Read on IP tables;
 /// <see cref="IpCloseWriterRoleGuardTests"/>).</para>
 /// <para><b>Not covered.</b> Reflection, <c>dynamic</c>, and a generic <c>OrganizationRequest("Create")</c> / <c>("Update")</c> built by name and
-/// sent through the one transaction (that transaction is pinned to the two commits, each of which refuses any update but the right's status
+/// sent through the one transaction (that transaction is pinned to the four commits, each of which refuses any update but the right's status
 /// columns in its own direction and any create but its own record). Code review covers these.</para>
 /// <para><b>Maintenance.</b>
 /// (a) A NEW CALLER of a pinned member, or a second overload: needs uac-r2's sign-off; change <see cref="PinnedMembers"/> with the reason in a
@@ -160,11 +161,46 @@ public class IpCloseWriterCallSiteGuardTests
         "Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe", MistakesType, "Microsoft.Extensions.Configuration.IConfiguration",
         "Microsoft.AspNetCore.Http.HttpContext", "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct);
 
+    // The routine close and the reopening: one build, one record type, two commits, one caller of the three.
+    internal const string RightStateRecord = "Sprk.Bff.Api.Services.Signals.IpRightStateDecisionRecord";
+
+    /// <summary>The one sender of the writer's transaction. Each commit checks what it may send before it calls this.</summary>
+    internal static readonly MemberSig SendIpRight = Sig(RecordsWriter, "SendIpRightAsync",
+        "Microsoft.Xrm.Sdk.Messages.UpdateRequest", "Microsoft.Xrm.Sdk.Entity", "System.Nullable`1<System.Guid>", $"{RecordsWriter}/IpRightWords",
+        $"{RecordsWriter}/IpRightLook", Ct);
+
+    internal static readonly MemberSig CommitIpRightClosed =
+        Sig(RecordsWriter, "CommitIpRightClosedAsync", RightStateRecord, "Microsoft.Xrm.Sdk.Messages.UpdateRequest", Ct);
+
+    internal static readonly MemberSig CommitIpRightReopened =
+        Sig(RecordsWriter, "CommitIpRightReopenedAsync", RightStateRecord, "Microsoft.Xrm.Sdk.Messages.UpdateRequest", Ct);
+
+    internal static readonly MemberSig BuildIpRightStateDecision =
+        Sig(RecordsWriter, "BuildIpRightStateDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpRightStateDecisionRequest", Ct);
+
+    private static readonly string[] RightStateRecordFactoryParameters =
+        ["System.Guid", "Microsoft.Xrm.Sdk.Entity", "System.String", "System.Nullable`1<System.Guid>"];
+
+    internal static readonly MemberSig RightStateRecordFactory = Sig(RightStateRecord, "Of", RightStateRecordFactoryParameters);
+
+    internal static readonly MemberSig RightStateRecordConstructor = Sig(RightStateRecord, ".ctor", RightStateRecordFactoryParameters);
+
+    /// <summary>The one method that commits a routine close or a reopening. It takes the caller check's result first, as the other two do.</summary>
+    internal static readonly MemberSig WriteClosedState = Sig(StageChange, "WriteClosedStateAsync",
+        $"{StageChange}/CheckedWrite", "Sprk.Bff.Api.Services.Ip.IpStatusRules/IpStage", "System.String", "Sprk.Bff.Api.Services.Ip.IpStatusRules/IpClosedReason",
+        UserClientType, RecordsWriter, LoggerType, "System.String", "System.DateTimeOffset", Ct);
+
+    /// <summary>The builder of the right's update that the writer identity sends.</summary>
+    internal static readonly MemberSig BuildCloseUpdate = Sig(StageChange, "BuildCloseUpdate",
+        "System.Guid", "System.String", "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>");
+
     /// <summary>Each pinned member (by full signature) and the source methods (by full signature) allowed to reference it: ONE each, except the
-    /// writer's transaction, which has one caller per commit.</summary>
+    /// sender of the writer's transaction, which has one caller per commit, and the update's builder, which has the three methods that commit.</summary>
     internal static readonly IReadOnlyDictionary<MemberSig, IReadOnlyList<MemberSig>> PinnedMembers = new Dictionary<MemberSig, IReadOnlyList<MemberSig>>
     {
-        [ExecuteTransaction] = [CommitIpClose, CommitIpReinstate],
+        [ExecuteTransaction] = [SendIpRight],
+        [SendIpRight] = [CommitIpClose, CommitIpReinstate, CommitIpRightClosed, CommitIpRightReopened],
+        [BuildCloseUpdate] = [CloseNonRoutine, CommitReinstatement, WriteClosedState],
         [CommitIpClose] = [CloseNonRoutine],
         [RecordFactory] = [BuildIpCloseDecision],
         [RecordConstructor] = [RecordFactory],
@@ -176,6 +212,12 @@ public class IpCloseWriterCallSiteGuardTests
         [CommitReinstatement] = [WriteReinstatement],
         [WriteReinstatement] = [Reinstate],
         [Reinstate] = [ReinstateEndpoint],
+        [CommitIpRightClosed] = [WriteClosedState],
+        [CommitIpRightReopened] = [WriteClosedState],
+        [BuildIpRightStateDecision] = [WriteClosedState],
+        [RightStateRecordFactory] = [BuildIpRightStateDecision],
+        [RightStateRecordConstructor] = [RightStateRecordFactory],
+        [WriteClosedState] = [IpCreatingActionWriterGuardTests.StageChangeApply],
     };
 
     /// <summary>The writer client's methods that write a row named by their FIRST argument (the table).</summary>
@@ -203,7 +245,7 @@ public class IpCloseWriterCallSiteGuardTests
     // The real assembly (must not fire)
     // =====================================================================================
 
-    [Fact(DisplayName = "IP close: each pinned member (writer transaction, CommitIpCloseAsync, the record's factory) is declared once and referenced only by its allowed caller; the close and the reinstatement have a chain each")]
+    [Fact(DisplayName = "IP close: each pinned member (writer transaction, CommitIpCloseAsync, the record's factory) is declared once and referenced only by its allowed caller; each of the four commits has its own caller")]
     public void EachPinnedMemberHasOneDeclarationAndOneCaller()
     {
         using var module = Bff();
@@ -211,19 +253,19 @@ public class IpCloseWriterCallSiteGuardTests
 
         var problems = PinProblems(references, PinnedMembers, targets: module, callers: module);
         Assert.True(problems.Count == 0,
-            "The writer identity's IP right update must stay reachable from the non-routine close and the reinstatement only (uac-r2, task 023 criterion 4; task 064):\n  "
+            "The writer identity's IP right update must stay reachable from the non-routine close, the reinstatement, the routine close and the reopening only (uac-r2, task 023 criterion 4; task 064):\n  "
             + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP close: the Decision Record writer has exactly one CreateRequest in each of its two commits, and no other")]
-    public void TheWriterBuildsOneCreateRequest_InEachCommit()
+    [Fact(DisplayName = "IP close: the Decision Record writer has exactly one CreateRequest, in the one sender of its commits")]
+    public void TheWriterBuildsOneCreateRequest_InTheOneSender()
     {
         using var module = Bff();
 
         var creates = References(module).Where(r => r.Outer == RecordsWriter && r.TargetType == CreateRequestType && r.TargetName == ".ctor").ToList();
 
-        Assert.True(creates.Select(c => c.Source).Order(StringComparer.Ordinal).SequenceEqual([CommitIpClose.ToString(), CommitIpReinstate.ToString()], StringComparer.Ordinal),
-            "DecisionRecordWriter must build exactly one CreateRequest in CommitIpCloseAsync and one in CommitIpReinstateAsync (uac-r2 review item 1); found: "
+        Assert.True(creates.Count == 1 && creates[0].Source == SendIpRight.ToString(),
+            "DecisionRecordWriter must build exactly one CreateRequest, in SendIpRightAsync (uac-r2 review item 1); found: "
             + string.Join("; ", creates.Select(c => $"{c.Source} ({c.Opcode})")));
     }
 
@@ -327,6 +369,13 @@ public class IpCloseWriterCallSiteGuardTests
     [InlineData(nameof(IpCloseGuardControlFixtures.SecondFinishCaller), "FinishStoredIpReinstateAsync", "Callvirt")]
     [InlineData(nameof(IpCloseGuardControlFixtures.FinishMethodGroup), "FinishStoredIpReinstateAsync", "Ldftn")]
     [InlineData(nameof(IpCloseGuardControlFixtures.SecondReinstateRoute), "ReinstateAsync", "Call")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.SecondRoutineCloseCaller), "CommitIpRightClosedAsync", "Callvirt")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.RoutineCloseMethodGroup), "CommitIpRightClosedAsync", "Ldftn")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.SecondReopeningCaller), "CommitIpRightReopenedAsync", "Callvirt")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.ReopeningInALambda), "CommitIpRightReopenedAsync", "Callvirt")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.SecondRightStateBuilder), "BuildIpRightStateDecisionAsync", "Callvirt")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.ForgedRightStateRecord), "Of", "Call")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.SecondUpdateBuilder), "BuildCloseUpdate", "Call")]
     public void PinFiresOnEachForbiddenShape(string fixture, string member, string opcode)
     {
         using var module = Controls();
@@ -843,6 +892,27 @@ internal static class IpCloseGuardControlFixtures
         Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient user, Spaarke.Dataverse.IGenericEntityService entities, DecisionRecordWriter records) =>
         Sprk.Bff.Api.Services.Ip.IpStageChange.ReinstateAsync(Guid.Empty, default, user, entities, null, null!,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "t", CancellationToken.None, records: records);
+
+    internal static Task SecondRoutineCloseCaller(DecisionRecordWriter records, IpRightStateDecisionRecord record, UpdateRequest update) =>
+        records.CommitIpRightClosedAsync(record, update, CancellationToken.None);
+
+    internal static Func<IpRightStateDecisionRecord, UpdateRequest, CancellationToken, Task> RoutineCloseMethodGroup(DecisionRecordWriter records) =>
+        records.CommitIpRightClosedAsync;
+
+    internal static Task SecondReopeningCaller(DecisionRecordWriter records, IpRightStateDecisionRecord record, UpdateRequest update) =>
+        records.CommitIpRightReopenedAsync(record, update, CancellationToken.None);
+
+    internal static Func<Task> ReopeningInALambda(DecisionRecordWriter records, IpRightStateDecisionRecord record, UpdateRequest update) =>
+        () => records.CommitIpRightReopenedAsync(record, update, CancellationToken.None);
+
+    internal static Task SecondRightStateBuilder(DecisionRecordWriter records, IpRightStateDecisionRequest request) =>
+        records.BuildIpRightStateDecisionAsync(request, CancellationToken.None);
+
+    internal static IpRightStateDecisionRecord ForgedRightStateRecord() =>
+        IpRightStateDecisionRecord.Of(Guid.Empty, new Entity("sprk_ipright", Guid.Empty), null, null);
+
+    internal static UpdateRequest SecondUpdateBuilder() =>
+        Sprk.Bff.Api.Services.Ip.IpStageChange.BuildCloseUpdate(Guid.Empty, "1", new Dictionary<string, object>());
 
     internal static Task IpTableUpdate(OntologyWriterDataverseClient w) =>
         w.UpdateAsync("sprk_ipright", Guid.Empty, new Dictionary<string, object> { ["sprk_familyid"] = Guid.Empty }, CancellationToken.None);

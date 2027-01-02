@@ -15,8 +15,9 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// #4980: the Dataverse client can send the stage write once more by itself, so after a version conflict the stored right decides. It holds every
-/// column written: the move is saved and is followed as after any save. It does not: 409. It cannot be read: 500, and a reopen is still signalled.
+/// #4980: the Dataverse client can send the application's stage write once more by itself, so after a version conflict the stored right decides. It holds
+/// every column written: the move is saved and is followed as after any save. It does not: 409. It cannot be read: 500. For a change into, out of or within
+/// Closed its Decision Record decides instead (<c>IpStageChangeTests.ClosedState.cs</c>).
 /// </summary>
 public partial class IpStageChangeTests
 {
@@ -80,7 +81,7 @@ public partial class IpStageChangeTests
         GatewayAnswers(new IpRaiseOutcome(IpRaiseOutcomeKind.Enqueued, "test.enqueued"));
         var raiser = RaiserForStage();
         return IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(To(stage)), _caller, _appOnly.Object, Access, _reopenLog, "trace-4980",
-            ct, clock ?? new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken),
+            ct, clock ?? new FixedClock(Now), _records, confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken),
             resolveGateway: () => _reopenGateway.Object);
     }
 
@@ -94,7 +95,6 @@ public partial class IpStageChangeTests
     [Fact]
     public async Task Conflict_TheRightHoldsEveryColumnSent_Is204_AndTheMoveIsFollowedAsAfterAnySave()
     {
-        StoredClosedAs(NotFiled);
         TheWriteConflicts();
 
         (await ChangeAndFollow(Granted)).Should().BeOfType<NoContent>();
@@ -102,7 +102,7 @@ public partial class IpStageChangeTests
         _sent!.Keys.Should().Contain(IpKeyChangePerson.Column, "the person is one of the columns compared");
         _heldReads.Should().ContainSingle().Which.Columns.Should().BeEquivalentTo(_sent.Keys);
         _raiseEngine.Calls.Should().ContainSingle().Which.ActingUserId.Should().Be(ActingUser);
-        _reopens.Should().ContainSingle().Which.Should().Be((RightId, 7L, ActingUser, CancellationToken.None, 1));
+        _reopens.Should().BeEmpty("a move out of Planned is no reopen");
         _reopenLog.Messages.Should().ContainSingle(m => m.Contains("moved to stage GRANTED") && m.Contains(ActingUser.ToString("D")));
         _reopenLog.Entries.Should().ContainSingle(e => e.Message.Contains(IpProcessingJobStore.LandedAfterFaultCode))
             .Which.Level.Should().Be(LogLevel.Warning);
@@ -129,7 +129,6 @@ public partial class IpStageChangeTests
     [InlineData("a closed reason the write clears")]
     public async Task Conflict_TheRightHoldsSomethingElse_Is409_AndNothingFollows(string held)
     {
-        StoredClosedAs(NotFiled);
         TheWriteConflicts(row =>
         {
             switch (held)
@@ -154,9 +153,8 @@ public partial class IpStageChangeTests
     [Theory]
     [InlineData("the read fails")]
     [InlineData("the read finds no row")]
-    public async Task Conflict_TheRightCannotBeRead_Is500NotConfirmed_AndAReopenIsSignalled(string read)
+    public async Task Conflict_TheRightCannotBeRead_Is500NotConfirmed_AndNothingFollows(string read)
     {
-        StoredClosedAs(NotFiled);
         TheWriteConflicts(meanwhile: () =>
         {
             NowStoredAt(Granted, InForce, version: 8);
@@ -168,7 +166,7 @@ public partial class IpStageChangeTests
         Problem(await ChangeAndFollow(Granted), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Be(NotConfirmedDetail);
 
-        _reopens.Should().ContainSingle();
+        _reopens.Should().BeEmpty();
         ReopenErrors.Should().ContainSingle(m => m.Contains("the write faulted"));
         NothingFollowedASave();
         _reopenLog.Messages.Should().NotContain(m => m.Contains("scripted fault text"));
@@ -177,7 +175,6 @@ public partial class IpStageChangeTests
     [Fact]
     public async Task Conflict_TheReadDoesNotEnd_Is500NotConfirmed_AfterItsTimeLimit()
     {
-        StoredClosedAs(NotFiled);
         var clock = new FakeTimeProvider(Now);
         var asked = new TaskCompletionSource();
         TheWriteConflicts(meanwhile: () =>
@@ -199,7 +196,7 @@ public partial class IpStageChangeTests
 
         Problem(await change.WaitAsync(TimeSpan.FromSeconds(10)), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed);
         _heldReads.Should().ContainSingle().Which.Token.IsCancellationRequested.Should().BeTrue();
-        _reopens.Should().ContainSingle();
+        _reopens.Should().BeEmpty();
         NothingFollowedASave();
     }
 

@@ -1305,6 +1305,68 @@ public static class DecisionActionCatalog
         return definition is not null;
     }
 
+    // ── spaarke-ip-module-r1: a close of an IP right for a routine reason and a reopening of a closed right, Decisions with no Signal ──
+
+    /// <summary>A right is closed for a routine reason, or the closed reason or closing stage of a closed right is changed.</summary>
+    public const string IpRightClosedCode = "ip-right-closed";
+
+    /// <summary>A closed right is put back in a stage that does not close.</summary>
+    public const string IpRightReopenedCode = "ip-right-reopened";
+
+    /// <summary>
+    /// The routine close and the reopening, a closed set of their own, recorded ONLY by <c>DecisionRecordWriter.BuildIpRightStateDecisionAsync</c>: in no other
+    /// set, so no entry that takes an action code from a person or a tool accepts one. Routine: a person states a status that follows from what happened to
+    /// the right. Each parameter code is the <c>Values</c> key the writer records; the reason before is empty for a right that was not closed.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpRightStateDefinitions = SeparateIpRightState(
+    [
+        new(IpRightClosedCode, "Close IP right", PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("closedReasonBefore", "Closed reason before", DecisionParameterKind.Lookup, Required: false, LookupEntity: "sprk_ipclosedreason_ref"),
+                new("closedReason", "Closed reason", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipclosedreason_ref"),
+                new("stage", "Stage", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipstage_ref"),
+            ],
+            ["Closes the right"],
+            Excludes: [],
+            DecisionRecordClass.Routine)
+        { Gate = IpRightStateGate },
+        new(IpRightReopenedCode, "Reopen IP right", PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("closedReasonBefore", "Closed reason before", DecisionParameterKind.Lookup, Required: false, LookupEntity: "sprk_ipclosedreason_ref"),
+                new("stage", "Stage", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipstage_ref"),
+            ],
+            ["Puts the closed right back in a stage that does not close"],
+            Excludes: [],
+            DecisionRecordClass.Routine)
+        { Gate = IpRightStateGate },
+    ]);
+
+    /// <summary>A routine close or reopening changes a system-of-record row, and the other of the two undoes it.</summary>
+    private static DecisionGateFactors IpRightStateGate => new(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true);
+
+    /// <summary>Throws when a code of this set is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpRightState(DecisionActionDefinition[] rightState)
+    {
+        foreach (var clash in rightState.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Concat(IpPeriodCloseDefinitions).Concat(IpReinstateDefinitions)
+                     .Concat(OnboardingDefinitions).Concat(MonitoringDefinitions).Concat(IpLapseDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: IP right state code '{clash.Code}' is also a code of another set.");
+        }
+
+        return rightState;
+    }
+
+    /// <summary>The routine close and the reopening.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpRightStateActions => IpRightStateDefinitions;
+
+    /// <summary>Resolves a code of this set, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpRightState(string? code, out DecisionActionDefinition definition)
+    {
+        definition = IpRightStateDefinitions.FirstOrDefault(d => string.Equals(d.Code, code, StringComparison.Ordinal))!;
+        return definition is not null;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

@@ -11,6 +11,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Signals.Actions;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -23,8 +24,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// nothing. The caller's access is asked as the caller first (DEF-40 (c): <c>IpStageChangeTests.CallerAccess.cs</c>).
 /// </summary>
 /// <remarks>The caller's client is the module boundary (a scripted <c>IDataverseUserClient</c> that answers by path); the same script the
-/// key-field change tests use. A write as the user throws. The application's one write is captured in <see cref="_writes"/> and read back through
-/// the real Dataverse mapping (<see cref="Written"/>).</remarks>
+/// key-field change tests use. A write as the user throws. The one write of the right is captured in <see cref="_writes"/> and read back through
+/// the real Dataverse mapping (<see cref="Written"/>): the application's, or for a change into, out of or within Closed the update in the writer
+/// identity's transaction (<c>IpStageChangeTests.ClosedState.cs</c>). Each refuses the other's change.</remarks>
 public partial class IpStageChangeTests
 {
     private const long Patent = 100000000;
@@ -60,7 +62,7 @@ public partial class IpStageChangeTests
     private const string CallerToken = "stage-access-token";
     private const AccessRights WriteAndAppend = AccessRights.Read | AccessRights.Write | AccessRights.Append;
 
-    /// <summary>The application's writes that committed.</summary>
+    /// <summary>The writes of the right that committed: the application's, and the updates of <see cref="_recorded"/>.</summary>
     private readonly List<(string Table, Guid Id, string Version, Dictionary<string, object> Fields)> _writes = [];
     private Exception? _writeFault;
 
@@ -92,11 +94,13 @@ public partial class IpStageChangeTests
                 _caller.Reads.Add(ApplicationWrote);
                 if (_writeFault is not null)
                     throw _writeFault;
+                IsOfClosed(fields).Should().BeFalse("the application writes no change into, out of or within Closed");
                 _writes.Add((table, id, version, fields));
                 return Task.CompletedTask;
             });
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
         TheRightIsReadAfterAConflict();
+        TheWriterRecordsTheClosedState();
         _caller.Rows[$"sprk_iprights({RightId:D})"] = new Dictionary<string, object?>
         {
             ["_sprk_officeid_value"] = Office.ToString("D"),
@@ -148,9 +152,9 @@ public partial class IpStageChangeTests
             ["sprk_continuedinlaterfilings"] = false,
         };
 
-    private Task<IResult> Change(object body) =>
+    private Task<IResult> Change(object body, bool wired = true) =>
         IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, NullLogger.Instance, "trace-023",
-            CancellationToken.None, new FixedClock(Now));
+            CancellationToken.None, new FixedClock(Now), wired ? _records : null);
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
@@ -165,7 +169,7 @@ public partial class IpStageChangeTests
         return problem;
     }
 
-    /// <summary>The one write, as Dataverse gets it: the real mapping of the fields the application sent
+    /// <summary>The one write, as Dataverse gets it: the real mapping of the fields sent
     /// (<see cref="DataverseServiceClientImpl.BuildConditionalUpdate"/>: a <c>null</c> is skipped, a <see cref="DBNull"/> clears).</summary>
     private Entity Written()
     {
@@ -259,7 +263,7 @@ public partial class IpStageChangeTests
     }
 
     [Fact]
-    public async Task ApplyAsync_ARoutineClose_NotFiled_WritesClosed_WithTheReasonsSt27State_AndNoDecision()
+    public async Task ApplyAsync_ARoutineClose_NotFiled_WritesClosed_WithTheReasonsSt27State_AndItsDecisionRecord()
     {
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") })).Should().BeOfType<NoContent>();
 
@@ -267,6 +271,7 @@ public partial class IpStageChangeTests
         Choice(written, "sprk_lifecycle").Should().Be(Closed);
         Choice(written, "sprk_st27state").Should().Be(Unspecified);
         written["sprk_closedreasonid"].Should().Be(Ref("sprk_ipclosedreason_ref", NotFiled));
+        RecordOfTheChange().GetAttributeValue<string>("sprk_actioncode").Should().Be(DecisionActionCatalog.IpRightClosedCode);
     }
 
     [Fact]
@@ -276,6 +281,7 @@ public partial class IpStageChangeTests
             .Should().BeOfType<NoContent>();
 
         Choice(Written(), "sprk_st27state").Should().Be(Terminated);
+        RecordOfTheChange();
     }
 
     [Fact]
@@ -283,7 +289,7 @@ public partial class IpStageChangeTests
     {
         // Task 023 c4 slice B: a non-routine close is the writer's transaction (IpStageChangeNonRoutineCloseTests); with no writer wired it cannot
         // be recorded as a Decision, so nothing is written, least of all by the routine write.
-        Problem(await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") }),
+        Problem(await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") }, wired: false),
             StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
         _writes.Should().BeEmpty("a non-routine close is never written without its Decision Record");
@@ -302,6 +308,7 @@ public partial class IpStageChangeTests
         var written = Written();
         Choice(written, "sprk_lifecycle").Should().Be(InForce);
         ShouldClear(written, "sprk_closedreasonid", "a reopened right keeps no reason: a null would be skipped and the old one kept");
+        RecordOfTheChange().GetAttributeValue<string>("sprk_actioncode").Should().Be(DecisionActionCatalog.IpRightReopenedCode);
     }
 
     // =====================================================================================

@@ -1,13 +1,13 @@
 namespace Sprk.Bff.Api.Services.Ip.Engine;
 
 /// <summary>
-/// Rules-engine task 405d: tells the rules engine that a routine stage change moved a right from Closed to an active stage, after the write. Called only by
+/// Rules-engine task 405d: tells the rules engine that a stage change moved a right from Closed to an active stage, after the write. Called only by
 /// <c>IpStageChange.ApplyAsync</c> (<c>IpCreatingActionWriterGuardTests</c>). It never throws and never changes the answer; it logs one line with ids and
 /// codes. A signal the gateway did not take is an Error (<see cref="FailedCode"/>), because nothing repeats it. The answer
 /// <see cref="IpRaiseOutcomeKind.NoEngine"/> is Information: no engine is configured, or it takes no reopen yet.
 /// </summary>
 /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpReinstatementRaise"/> and <see cref="IpCreatingActionRaiser"/>.
-/// Extension: the first names a Decision Record, which a routine reopen has none of; the second writes and raises the right's creating Action, which a
+/// Extension: the first names the record of a reinstatement, which the engine reads; the second writes and raises the right's creating Action, which a
 /// reopened right usually has already. Cost of doing nothing: the engine is not told that a closed right is active again.</remarks>
 internal static class IpReopenRaise
 {
