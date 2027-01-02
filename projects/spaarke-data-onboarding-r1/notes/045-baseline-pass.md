@@ -232,6 +232,7 @@ Otherwise it stays hidden, also after the release. Tests: `Baseline_ALeftoverTha
 - Rules that are changed, or flags that are cleared, after the count and before the release are not in N and M (041).
 - A message that is lost during a call over the start of the nightly run, in a run that a person then ends: that nightly run is not made up for. The next night evaluates the same records.
 - The history of runs is of one process. A started run that a restart ended is logged as unknown, and so is one that another instance started: with several instances, unknown can also mean that it still runs.
+- A pass starts on empty count columns: the move to Baselining clears them, and a new pass from Baselining does too (062). The comparison of the times in step 4 of the finish is in whole seconds, as the column keeps them; it is a second check.
 - `Numbers.RecordedVersion` is the version that is read back after the counts are stored. A change of another column of the batch between the two is part of it; status, policy and person are checked on that read.
 - The start of a catch-up run that waited is noted on the baseline run, and counts once as a sign of life of it.
 - A call that loses the lease before its first policy answers as one that never had it, and its entry is dropped. A start of the nightly run in that short time is not made up for. The call wrote nothing.
