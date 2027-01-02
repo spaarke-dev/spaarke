@@ -1266,7 +1266,8 @@ public static class DecisionActionCatalog
 
     /// <summary>
     /// The lapse, a closed set of its own: in no other set, so no entry that takes an action code from a person or a tool accepts it. Nothing writes a record
-    /// of it yet. Routine: the system records it, and no person decides. Each parameter code is a fact of the record (<c>IpLapseRecordFacts</c>).
+    /// of it yet. Routine: the system records it, and no person decides. Its parameters are facts of the record
+    /// (<c>IpLapseRecordFacts</c>): "renewal" is the fact renewalId, "finalDate" has the same name there.
     /// </summary>
     private static readonly DecisionActionDefinition[] IpLapseDefinitions = SeparateIpLapse(
     [
