@@ -188,6 +188,9 @@ public sealed partial class IpReinstatementTests
 
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
 
+    /// <summary>The clock of <see cref="Reinstate"/>.</summary>
+    private readonly FakeTimeProvider _clock = new(Now);
+
     private void StoreRight(Guid stage, long lifecycle, Guid? closedReason, long version)
     {
         var right = StoredRight;
@@ -333,7 +336,7 @@ public sealed partial class IpReinstatementTests
     private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true, CancellationToken ct = default, DecisionRecordWriter? writer = null) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), Mistakes, _log, "trace-064", ct,
-            new FakeTimeProvider(Now), wired ? writer ?? _writer : null, Confirmed, () => _gateway.Object,
+            _clock, wired ? writer ?? _writer : null, Confirmed, () => _gateway.Object,
             _bffUsers.Keys.ToHashSet());
 
     private IpStageChange.ConfirmedRaise Confirmed => new(

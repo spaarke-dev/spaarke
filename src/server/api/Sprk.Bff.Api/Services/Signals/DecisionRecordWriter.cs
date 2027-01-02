@@ -4058,9 +4058,9 @@ public sealed class DecisionRecordWriter
         }
     }
 
-    /// <summary>The row of a reinstatement's Decision Record, at its derived id, and the Secure Record Owners team when its owner is one. It reads and
-    /// writes nothing else. Only <see cref="BuildIpReinstateDecisionAsync"/> makes a record that can be committed from it.</summary>
-    /// <exception cref="DecisionRecordRefusedException">The right cannot be filed under exactly one family, or the owner was refused.</exception>
+    /// <summary>The row of a reinstatement's Decision Record, at its derived id, and the Secure Record Owners team when its owner is one. It
+    /// writes nothing. Only <see cref="BuildIpReinstateDecisionAsync"/> makes a record that can be committed from it.</summary>
+    /// <exception cref="DecisionRecordRefusedException">The right cannot be filed under exactly one family, its filing failed, or the owner was refused.</exception>
     private async Task<(Entity Row, Guid? SecureOwnerTeamId)> IpReinstateRowAsync(
         IpReinstatementFacts facts, Guid confirmedByUserId, DateTimeOffset decidedOn, Plan plan, CancellationToken ct)
     {
@@ -4111,7 +4111,9 @@ public sealed class DecisionRecordWriter
     /// <exception cref="DecisionRecordRefusedException">Nothing was written: <see cref="DecisionRecordRefusalReason.IpReinstateAlreadyRecorded"/>,
     /// <see cref="DecisionRecordRefusalReason.IpReinstateRightChanged"/>, <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>,
     /// <see cref="DecisionRecordRefusalReason.ReviewInvalid"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/> (after a timeout the
-    /// transaction may have committed).</exception>
+    /// transaction may have committed). The first two can also be the answer to a reinstatement that is stored. <b>Who logs it:</b> those two are not
+    /// logged here: every caller looks for the record and then calls <see cref="LogIpReinstateRefusal"/>, whatever it found. Any other refusal of the
+    /// transaction is logged and metered here.</exception>
     internal async Task CommitIpReinstateAsync(IpReinstateDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -4138,7 +4140,8 @@ public sealed class DecisionRecordWriter
                             "Dataverse refused the reinstatement for lack of a privilege; nothing was written.", innerException: ex)
                         : new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
                             "The reinstatement transaction failed; the right and its record may not have been written.", innerException: ex);
-            LogRefusal(record.RecordId, refusal);
+            if (refusal.Reason is not (DecisionRecordRefusalReason.IpReinstateAlreadyRecorded or DecisionRecordRefusalReason.IpReinstateRightChanged))
+                LogRefusal(record.RecordId, refusal);
             throw refusal;
         }
 
@@ -4146,6 +4149,24 @@ public sealed class DecisionRecordWriter
         await _restamp.RestampAfterCreateAsync(Table, record.RecordId, record.Create.Attributes.Keys.ToArray(), _logger, "Decision Record")
             .ConfigureAwait(false);
         await AfterIpReinstateStampAsync(record.RecordId, record.SecureOwnerTeamId, rightUpdate.Target.Id, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The one log line of a <see cref="CommitIpReinstateAsync"/> refused because the record's id is taken or the right's version moved. Its caller
+    /// calls it once, when it has looked for the record and before any step that follows.</summary>
+    /// <param name="stored">This reinstatement is stored: one warning, as for a close. Otherwise, also when that could not be read, the refusal is
+    /// logged and metered as any other.</param>
+    internal void LogIpReinstateRefusal(Guid recordId, Guid rightId, DecisionRecordRefusedException refusal, bool stored)
+    {
+        ArgumentNullException.ThrowIfNull(refusal);
+        if (!stored)
+        {
+            LogRefusal(recordId, refusal);
+            return;
+        }
+
+        _logger.LogWarning(
+            "Decision Record {RecordId}: the reinstatement of IP right {RightId} ended in a fault ({ExceptionType}) and is stored | Code: {Code}",
+            recordId, rightId, (refusal.InnerException ?? refusal).GetType().Name, Ip.IpProcessingJobStore.LandedAfterFaultCode);
     }
 
     /// <summary>
@@ -4159,7 +4180,9 @@ public sealed class DecisionRecordWriter
     /// <see cref="Ip.IpProcessingJobStore.MaxLandingRead"/>, no step runs and one warning says so.</param>
     /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="CommitIpReinstateAsync"/>. Extension: it takes the right's update
     /// and sends it, and a repeat has neither an update nor a record to send. Need: every request that writes or finds the record runs the same
-    /// steps, once.</remarks>
+    /// steps, once.
+    /// <para>With no <paramref name="built"/> the expected owner is the one of today: when the family was made secure after the record was written, the
+    /// read-back can show a mismatch until the record has its new owner.</para></remarks>
     internal async Task FinishStoredIpReinstateAsync(IpReinstatementTrust.Trusted stored, IpReinstateDecisionRecord? built)
     {
         ArgumentNullException.ThrowIfNull(stored);
@@ -4177,8 +4200,11 @@ public sealed class DecisionRecordWriter
             {
                 using var time = new CancellationTokenSource(Ip.IpProcessingJobStore.MaxLandingRead, _timeProvider);
                 // The wait ends at the limit, also where a read does not end with its token. The time of the decision is not used.
-                var (row, team) = await IpReinstateRowAsync(facts, person, _timeProvider.GetUtcNow(), ValidateIpReinstate(facts, person), time.Token)
-                    .WaitAsync(time.Token).ConfigureAwait(false);
+                var building = IpReinstateRowAsync(facts, person, _timeProvider.GetUtcNow(), ValidateIpReinstate(facts, person), time.Token);
+                // After the limit nobody awaits it, so its fault is observed here.
+                _ = building.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                var (row, team) = await building.WaitAsync(time.Token).ConfigureAwait(false);
                 (columns, secureOwnerTeamId) = ([.. row.Attributes.Keys], team);
             }
             catch (Exception ex)

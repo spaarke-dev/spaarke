@@ -229,6 +229,9 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
         (await writer.Invoking(w => w.CommitIpReinstateAsync(record, Opening(), default)).Should().ThrowAsync<DecisionRecordRefusedException>())
             .Which.Reason.Should().Be(reason);
         h.Created.Should().BeEmpty();
+        h.Log.Entries.Count(e => e.EventId == DecisionRecordEvents.WriteRefused).Should().Be(
+            reason is DecisionRecordRefusalReason.IpReinstateAlreadyRecorded or DecisionRecordRefusalReason.IpReinstateRightChanged ? 0 : 1,
+            "the caller logs the two whose record can be stored");
     }
 
     [Theory]

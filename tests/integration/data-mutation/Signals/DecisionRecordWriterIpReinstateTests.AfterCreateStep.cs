@@ -176,6 +176,48 @@ public sealed partial class DecisionRecordWriterIpReinstateTests
         NothingSent(h);
     }
 
+    [Fact]
+    public async Task FoundStored_ABuildThatFaultsAfterTheTimeLimit_RaisesNoUnobservedTaskException()
+    {
+        const string marker = "a build that faults after its time limit";
+        var unobserved = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e) => unobserved.Enqueue(e.Exception.ToString());
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            // Everything that references the abandoned build ends with this call.
+            await EndTheWaitThenFaultTheBuildAsync(marker);
+            for (var i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+
+        unobserved.Should().NotContain(e => e.Contains(marker));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static async Task EndTheWaitThenFaultTheBuildAsync(string marker)
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (h, writer) = World(clock: clock);
+        var owner = new TaskCompletionSource<RecordOwnerResolution>();
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>())).Returns(owner.Task);
+
+        var steps = writer.FinishStoredIpReinstateAsync(Stored, built: null);
+        clock.Advance(IpProcessingJobStore.MaxLandingRead);
+        await steps.WaitAsync(TimeSpan.FromSeconds(30));
+
+        // On a pool thread the build runs on inside SetException, so it has faulted when this returns.
+        await Task.Run(() => owner.SetException(new InvalidOperationException(marker)));
+    }
+
     [Theory]
     [InlineData(AfterCreateSteps.Throws)]
     [InlineData(AfterCreateSteps.Fails)]
