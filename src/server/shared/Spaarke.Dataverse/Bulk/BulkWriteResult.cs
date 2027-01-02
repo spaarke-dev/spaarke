@@ -18,7 +18,8 @@ public enum BulkWriteRowStatus
     /// <summary>The row was sent and not written, or Dataverse did not confirm it (see <see cref="BulkWriteRowResult.Code"/>).</summary>
     Failed,
 
-    /// <summary>The row needed no send: an earlier duplicate of a later row, or its chunk is complete in the ledger.</summary>
+    /// <summary>The row needed no send: an earlier duplicate of a later row, its chunk is complete in the ledger, or its record already holds
+    /// what it would write (<see cref="BulkWriteCodes.NothingToWrite"/>).</summary>
     Skipped,
 }
 
@@ -28,7 +29,7 @@ public enum BulkWriteRowStatus
 /// <param name="InputIndex">The row's position in <see cref="BulkWriteRequest.Rows"/>.</param>
 /// <param name="SourceId">The row's source id as given (so a caller can report a bad row by name).</param>
 /// <param name="Status">What became of it.</param>
-/// <param name="Id">The record id Dataverse returned for a created or updated row.</param>
+/// <param name="Id">The record id Dataverse returned for a created or updated row, or that of the record a row was found to match.</param>
 /// <param name="Code">A stable code (<see cref="BulkWriteCodes"/>, an invariant code <c>invariant.*</c>, or a
 /// <see cref="BulkFaultCodes"/> value) for every status but Created and Updated.</param>
 /// <param name="Column">The column at fault as it is shown (<see cref="ShownColumnName"/>), when known.</param>
@@ -150,7 +151,7 @@ public sealed record BulkWriteResult
     /// <summary>Rows sent and not written or not confirmed.</summary>
     public int FailedCount => Count(BulkWriteRowStatus.Failed);
 
-    /// <summary>Rows not sent because they were duplicates or already complete in the ledger.</summary>
+    /// <summary>Rows not sent because they were duplicates, already complete in the ledger, or already written.</summary>
     public int SkippedCount => Count(BulkWriteRowStatus.Skipped);
 
     /// <summary>Rows this call changed in Dataverse (created plus updated). A re-run of a loaded batch reports 0 (NFR-05).</summary>
@@ -202,6 +203,59 @@ public static class BulkWriteCodes
     /// own source keys, so the row is rejected, never overwritten (contract §2.7 landing-key ownership). Its chunk is not recorded, because
     /// the stored row is the cause.</summary>
     public const string RowOwnedByOtherBatch = "onboarding.row_owned_by_other_batch";
+
+    /// <summary>A later pass has a row whose record is not there. A later pass creates nothing, so nothing is sent for the row. Its chunk is not
+    /// recorded, because the record may be created by a first pass.</summary>
+    public const string RowMissing = "onboarding.row_missing";
+
+    /// <summary>On a later pass the record of this batch has another source than the row, or spells it in another way: nothing is sent.</summary>
+    public const string RowOfOtherSource = "onboarding.row_of_other_source";
+
+    /// <summary>On a later pass the identity cannot read a stored column the row is decided by: a landing column, or a column the row fills. The
+    /// record is not known to be this batch's, or the column not known to be empty, so nothing is sent.</summary>
+    public const string StoredColumnUnread = "onboarding.stored_column_unread";
+
+    /// <summary>On a later pass the record holds another value in a column the row fills. A later pass overwrites nothing, so nothing of the
+    /// row is sent; a person looks at it. Its chunk is not recorded, because the stored record is the cause.</summary>
+    public const string StoredValueDiffers = "onboarding.stored_value_differs";
+
+    /// <summary>The record of this batch already holds what the row would write: nothing was sent, and the row is done.</summary>
+    public const string NothingToWrite = "onboarding.nothing_to_write";
+
+    /// <summary>A row of a later pass names a column that <see cref="BulkWriteRequest.DeferredColumns"/> does not; the whole request is refused
+    /// before any I/O.</summary>
+    public const string ColumnNotDeferred = "onboarding.column_not_deferred";
+
+    /// <summary>A row of a later pass gives a column something other than a lookup by record id: a value of another kind, a lookup by alternate
+    /// key, or a lookup with an empty id. The whole request is refused before any I/O.</summary>
+    public const string DeferredValueNotALookup = "onboarding.deferred_value_not_a_lookup";
+
+    /// <summary>A column is to be filled by a later pass that only the first pass may write (<see cref="DeferredColumnRule"/>). The mapping does
+    /// not load, and the writer refuses the whole request before any I/O.</summary>
+    public const string DeferredColumnRefused = "onboarding.deferred_column_refused";
+
+    /// <summary>A column is to be filled by a later pass that the batch's trigger policy tests (in a mapping: may test). The policy decides from
+    /// the row as it is created. The mapping does not load, and the writer refuses the whole request before any send.</summary>
+    public const string DeferredPolicyColumnRefused = "onboarding.deferred_policy_column_refused";
+
+    /// <summary>A later pass could not read which columns the batch's trigger policy tests: the stored policy is not readable, or is not the
+    /// approved one. The whole request is refused before any send.</summary>
+    public const string TriggerPolicyUnread = "onboarding.trigger_policy_unread";
+
+    /// <summary>A first pass over a table whose rows take the Don't Monitor stamp, or one that names deferred columns, gives no trigger policy and
+    /// does not state that none applies; the whole request is refused before any I/O.</summary>
+    public const string TriggerPolicyUnstated = "onboarding.trigger_policy_unstated";
+
+    /// <summary>The request gives a trigger policy and states that none applies; the whole request is refused before any I/O.</summary>
+    public const string TriggerPolicyContradicted = "onboarding.trigger_policy_contradicted";
+
+    /// <summary>A later pass gives a trigger policy or states that none applies; only a first pass does. The whole request is refused before any
+    /// I/O.</summary>
+    public const string TriggerPolicyOnLaterPass = "onboarding.trigger_policy_on_later_pass";
+
+    /// <summary>A mapping asks to update a matched record of a table whose records a load never updates by a match
+    /// (<see cref="RecordInvariants.NeverUpdatedByAMatch"/>); the mapping does not load.</summary>
+    public const string MatchUpdateRefused = "onboarding.match_update_refused";
 
     /// <summary>The row is filed under a row of the same call. Every row is judged before the first is sent, so its parent is judged as
     /// it was before this call: rejected, never sent. Load the parent's level in an earlier call. The chunk is not recorded, because
