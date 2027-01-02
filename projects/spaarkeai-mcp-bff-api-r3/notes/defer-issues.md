@@ -19,7 +19,7 @@ Each row has a GitHub issue (label `spaarkeai-mcp-bff-api-r3`). State checked ag
 | 2026-12-28 | [#4849](https://github.com/spaarke-dev/spaarke/issues/4849) | Console Assistant shows raw markdown when a reply lists sources | Console owners |
 | 2026-12-29 | [#4867](https://github.com/spaarke-dev/spaarke/issues/4867) | Summarize Files: the last step says "click Finish", the button is "Done" | Shared-wizard owners |
 | 2026-12-29 | [#4883](https://github.com/spaarke-dev/spaarke/issues/4883) | Copilot opened the decisions list by itself after a slow create; seen once | Watch |
-| 2026-12-30 | [#4961](https://github.com/spaarke-dev/spaarke/issues/4961) | Create form gave up when several windows used up the user's 60 calls a minute | PR 5029 was not enough; second fix in the close-out PR. Close after a try on DEV |
+| 2026-12-30 | [#4961](https://github.com/spaarke-dev/spaarke/issues/4961) | Create form gave up when several windows used up the user's 60 calls a minute | CLOSED 2026-12-31: PR 5055, proven on DEV build 120 with eight windows (40 refused calls, all eight forms filled) |
 | 2026-12-31 | [#5051](https://github.com/spaarke-dev/spaarke/issues/5051) | Playbooks with an AI analysis step always fail from Copilot: the run never loads the document | Playbook run owners |
 | 2026-12-31 | [#5054](https://github.com/spaarke-dev/spaarke/issues/5054) | Create wizards write record values to the browser console | Shared-wizard owners |
 

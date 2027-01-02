@@ -4,7 +4,7 @@
     <title>Project wrap-up</title>
     <phase>3 Wrap-up</phase>
     <gate>after every other task is done or cancelled</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Runs project-close quality gates and /test-diet (task-create Step 3.7; root CLAUDE.md §7)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -111,7 +111,9 @@
     <criterion testable="true">Negative: no task in TASK-INDEX.md is left [open] or [wip]; check-task-status-drift.ps1 reports no drift; the project folder is not renamed or moved.</criterion>
   </acceptance-criteria>
 
-  <notes>task-create Step 3.7; root CLAUDE.md §7. Test scope here is reconciliation only: no new tests are written in this task beyond fixes for F-class findings.</notes>
+  <notes>task-create Step 3.7; root CLAUDE.md §7. Test scope here is reconciliation only: no new tests are written in this task beyond fixes for F-class findings.
+    Completed 2026-12-31. Close-out review and ADR check: no open F-class finding (notes/decisions.md). PR 5025, 5029 and 5055 merged with all checks green; live on DEV build 120. #4961 needed a second fix (PR 5055), proven on DEV with eight windows (notes/deploy-dev-039.md). Test-diet: notes/test-diet-report.md. The GitHub project is archived after the owner confirms the close.
+    rework: fix-round-2 task 090</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
