@@ -4486,3 +4486,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02 OWNER ("Yes add it"): Spaarke Core User gets Read on sprk_emailreviewlog at Deep, on dev and in the standard package (PR 5205). Applied on dev the same day and read back on every copy. Next: merge, then the one grid row.
 - 2027-01-02: PR 5231 LANDED as 353573114dfa6a09dc114afc7e1730ff88a85898; tree checked against the agreed head 332a14c0c4. Tests of both controls ran locally in messaging-r4 (225 and 83 passed); no online check runs them.
 - 2027-01-02: #5206: the look at the old behaviour on a saved Message is dropped (seen on an Event; Message by code, field list and test). The looks after the release stay and come before any environment other than dev.
+- 2027-01-02: System alerts task 032: the owner answered yes in the release session (dev only); enough for the agreed conditions.
