@@ -924,6 +924,8 @@ The order for every environment, the rule on releases and the rollback rule are 
 
 rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update that changes the periods covered leaves the old years in it. The name follows when it is still the one the writer gave; a name a person changed stays. With the next change to `IpRenewalPeriodWriter` (slice A of the lapse work), and before renewals are switched on for customers.
 
+2027-01-02: done with PR #5220 (894cc93d3d). Rows whose name was already behind before keep it.
+
 ## DEF-65 (#4905): the parent list leaves out the right itself and the rights below it
 
 2026-12-29. The list in the key details dialog comes by filing type, family and office; the server refuses such a parent on save with its own text. The list takes the right being changed and leaves out that right and the rights below it. With the next change to that dialog (DEF-55, DEF-56).
