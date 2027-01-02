@@ -178,6 +178,20 @@ public sealed class Issue5051_PlaybookRunLoadsItsDocumentTests
             a => a.StartAsCallerAsync(It.IsAny<HttpContext?>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
+    [Fact(DisplayName = "5051: the refusal of several documents is logged with the caller and the count")]
+    public async Task Authorization_SeveralDocuments_IsSingleDocumentRequired_AndLogged()
+    {
+        await using var world = await WorldAsync();
+        var (playbookId, first) = Playbook(world, ExecutorType.AiAnalysis);
+
+        var decision = await PlaybookAuthorizationFilter.AuthorizePlaybookRunAsync(
+            world.CallerContext(), playbookId, [first, world.Host.ReadableDocument()], null, CancellationToken.None);
+
+        decision.Outcome.Should().Be(PlaybookRunAuthorizationOutcome.SingleDocumentRequired);
+        world.Logs.Entries.Should().ContainSingle(e => e.Contains(
+            $"Playbook run REFUSED for caller {PlaybookRunWorld.CallerOid}: the playbook reads one document and 2 were given"));
+    }
+
     [Theory(DisplayName = "5051: the same document twice, and several documents for a playbook that reads none, are still allowed")]
     [InlineData(ExecutorType.AiAnalysis, true)]
     [InlineData(ExecutorType.AiCompletion, false)]
@@ -219,8 +233,12 @@ public sealed class Issue5051_PlaybookRunLoadsItsDocumentTests
         one.StatusCode.Should().Be(HttpStatusCode.OK);
         two.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         two.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
-        (await two.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString()
-            .Should().Be(PlaybookAuthorizationFilter.SingleDocumentRequiredReasonCode);
+        var problem = await two.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("errorCode").GetString().Should().Be(PlaybookAuthorizationFilter.SingleDocumentRequiredReasonCode);
+        problem.GetProperty("title").GetString().Should().Be("Bad Request");
+        problem.GetProperty("detail").GetString().Should().Be("This playbook analyzes one document at a time. Start one run for each document.");
+        problem.GetProperty("type").GetString().Should().Be("https://tools.ietf.org/html/rfc7231#section-6.5.1");
+        problem.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
         host.Orchestration.Verify(o => o.ExecuteAsync(
             It.Is<PlaybookRunRequest>(r => r.LoadDocument && r.DocumentIds.Single() == documentId), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()), Times.Once());
         host.Orchestration.Verify(o => o.ExecuteAsync(
