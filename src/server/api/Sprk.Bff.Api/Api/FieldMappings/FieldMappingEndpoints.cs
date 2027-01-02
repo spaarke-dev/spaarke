@@ -663,6 +663,17 @@ public static class FieldMappingEndpoints
                 });
             }
 
+            // The message columns of a communication are written only by the services that own message rows: a push with a rule to
+            // apply that targets one is refused whole, a preview too, before the source or a child is read. The rule stays valid:
+            // a send applies a rule from an analysis to an empty subject or body (SendTimeFieldMapping).
+            if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns(
+                    request.TargetEntity, rules.Select(r => r.TargetField)) is { } messageColumn)
+            {
+                logger.LogInformation(
+                    "Push refused: {Code}. ProfileId={ProfileId}. Nothing was read or updated.", messageColumn.RefusalCode, profile.Id);
+                return MessageColumnPushRefused(messageColumn);
+            }
+
             // Which children a push reaches decides whether the field-secured-source rule applies, so it is settled before the
             // source is read. Family mode finds the children through a Filing edge (step 3). An ordinary request finds them
             // through the target's ONE lookup to the source (step 3a), resolved here from the target's many-to-one
@@ -1147,6 +1158,16 @@ public static class FieldMappingEndpoints
             detail: "You need permission to edit this record to update Assigned To on its related records. Nothing was updated.",
             type: "https://tools.ietf.org/html/rfc7231#section-6.5.3",
             extensions: new Dictionary<string, object?> { ["reasonCode"] = AssignedToNeedsSourceWriteReasonCode });
+
+    /// <summary>400: a rule the push would apply targets a message column of a communication
+    /// (<see cref="Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns"/>).</summary>
+    private static IResult MessageColumnPushRefused(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution refused) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Bad Request",
+            detail: $"Nothing was updated: {refused.Reason}.",
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.1",
+            extensions: new Dictionary<string, object?> { ["reasonCode"] = refused.RefusalCode });
 
     /// <summary>
     /// Whether the caller holds Write on the push SOURCE (task 040, FR-34), asked of the equalised gate probe under the "write"
@@ -1745,6 +1766,20 @@ public static class FieldMappingEndpoints
         {
             return (0, childRecordIds.Length, 0,
                 childRecordIds.Select(id => new PushFieldMappingsError { RecordId = id, Error = writerOnly.Reason! }).ToArray(), []);
+        }
+
+        // The endpoint refuses a push whose rules target a message column of a communication; this method asks it too, on the
+        // rules alone before any child is read or written, so it holds for any caller. Every child fails, none is written.
+        if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns(
+                targetEntity, rules.Select(r => r.TargetField)) is { } messageColumn)
+        {
+            return (0, childRecordIds.Length, 0,
+                childRecordIds.Select(id => new PushFieldMappingsError
+                {
+                    RecordId = id,
+                    Error = $"{messageColumn.Reason}.",
+                    ReasonCode = messageColumn.RefusalCode,
+                }).ToArray(), []);
         }
 
         // #2091 round 4: on a reparentable child, a lookup rule writes the column it NAMES or nothing (refused per rule).
@@ -2938,7 +2973,8 @@ public static class FieldMappingEndpoints
 
     /// <summary>
     /// Whether a rule's target column is one a push may write at all: the table is not writer-only, the column is not set by
-    /// Spaarke (an access column of a document, the owner and creator), not fixed after create, and not a search-index column.
+    /// Spaarke (an access column of a document, the owner and creator), not fixed after create, not a message column of a
+    /// communication, and not a search-index column.
     /// The same tests the per-child loop applies, so the preview lists only what the loop would write. The push runs AS its
     /// caller, so it asks as WriteIdentity.Caller (the loop's comment explains the choice).
     /// </summary>
@@ -2948,6 +2984,7 @@ public static class FieldMappingEndpoints
             targetEntity, [targetField], Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.Caller) is null
         && !IsAccessColumnNeverMapped(targetField)
         && Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseFixedAfterCreateColumns(targetEntity, [targetField]) is null
+        && Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns(targetEntity, [targetField]) is null
         && !(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.OwnsSearchIndex(targetEntity)
              && Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.SearchIndexColumnOf(targetField) is not null);
 

@@ -44,6 +44,12 @@ public static class AiSafetyModule
     /// <summary>Configuration key for the Content Safety endpoint (app setting <c>AiSafety__ContentSafety__Endpoint</c>).</summary>
     public const string EndpointConfigKey = "AiSafety:ContentSafety:Endpoint";
 
+    /// <summary>How long the named client keeps an idle connection to Content Safety open for the next check.</summary>
+    internal static readonly TimeSpan ContentSafetyIdleConnectionTimeout = TimeSpan.FromSeconds(100);
+
+    /// <summary>The longest that the named client uses one connection to Content Safety.</summary>
+    internal static readonly TimeSpan ContentSafetyConnectionLifetime = TimeSpan.FromMinutes(5);
+
     /// <summary>
     /// Registers AI Safety services with the DI container.
     /// </summary>
@@ -63,43 +69,45 @@ public static class AiSafetyModule
         // default; required outside Development/Testing — see the remarks above).
         var contentSafetyBaseAddress = ResolveContentSafetyBaseAddress(configuration, environment);
 
-        // ContentSafetyTokenProvider — singleton: caches the Entra ID bearer token across the
-        // ~2-minute HttpClientFactory handler rotation (a per-scan token fetch would blow the
-        // Prompt Shield 100ms deadline). Wraps ManagedIdentityCredentialFactory (ADR-028 cascade).
+        // ContentSafetyTokenProvider — singleton: caches the Entra ID bearer token for both
+        // clients below and across their handlers (a token fetch per scan would take from the
+        // scan's time limit). Wraps ManagedIdentityCredentialFactory (ADR-028 cascade).
         // Factory registration pins the IConfiguration ctor (the TokenCredential overload is a test seam).
         services.AddSingleton(sp =>
             new ContentSafetyTokenProvider(sp.GetRequiredService<IConfiguration>()));
 
-        // ContentSafetyAuthHandler — transient (HttpClientFactory manages handler lifetime).
+        // ContentSafetyAuthHandler — transient (HttpClientFactory manages handler lifetime: that of the
+        // process for the named client below).
         // Attaches managed-identity bearer auth when AiSafety:ContentSafety:ManagedIdentity:Enabled
         // is true OR no API key is configured; otherwise attaches Ocp-Apim-Subscription-Key.
         // Config is read at call time (supports Key Vault rotation). Assessment rec 3 / ADR-028.
         // Applies to BOTH consumers of this named client (PromptShieldService + GroundednessCheckService).
         services.AddTransient<ContentSafetyAuthHandler>();
 
-        // auth-v4 task 050 (FR-E1): the outer HttpClient timeout must stay ABOVE the PromptShieldService
-        // deadline, or it — not the service — becomes the effective limit and the service's fail-open
-        // classification (timeout vs error) is decided by the wrong layer. Both were previously pinned
-        // at 100/120ms, a budget the Content Safety API cannot meet (measured 2026-08-23: p50 ~272ms,
-        // 122 of 122 scans failed open over 90 days). Tracks the configured deadline + 50ms headroom.
-        // PromptShieldService sets its own limit per scan and turns this timeout off on its own client instances.
-        var shieldTimeoutMs = configuration.GetValue<int?>(PromptShieldService.TimeoutMsConfigKey)
-            ?? PromptShieldService.DefaultTimeoutMs;
-        if (shieldTimeoutMs <= 0)
-        {
-            shieldTimeoutMs = PromptShieldService.DefaultTimeoutMs;
-        }
-
+        // The timeout is the groundedness check's limit. PromptShieldService sets its own limit per scan and turns this
+        // timeout off on its own client instances.
         services.AddHttpClient(PromptShieldService.HttpClientName, client =>
         {
             client.BaseAddress = contentSafetyBaseAddress;
             client.DefaultRequestHeaders.Add("Accept", "application/json");
-            client.Timeout = TimeSpan.FromMilliseconds(shieldTimeoutMs + 50);
+            client.Timeout = GroundednessCheckService.CallTimeout;
         })
+        // One handler for the life of the process, so that its idle connections are kept; the connections themselves are
+        // renewed, so that a change of the service's address is followed. Cookies would otherwise stay as long as the handler.
+        // A connection is not used again once its close has arrived: SocketsHttpHandler opens a new one. A connect has the
+        // limit of a single check, so that one without an answer does not hold up the checks after it.
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+        {
+            PooledConnectionIdleTimeout = ContentSafetyIdleConnectionTimeout,
+            PooledConnectionLifetime = ContentSafetyConnectionLifetime,
+            ConnectTimeout = PromptShieldService.SingleCheckLimit(configuration),
+            UseCookies = false,
+        })
+        .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
         .AddHttpMessageHandler<ContentSafetyAuthHandler>();
 
         // Task 230b — the keyless proof's Content Safety client: same base address, same ContentSafetyAuthHandler, but a
-        // timeout long enough for the identity's answer to arrive (the client above is held to the Prompt Shield budget,
+        // timeout long enough for the identity's answer to arrive (the client above is held to the groundedness check's limit,
         // so a probe through it would report a timeout, not a refusal). Used only by AiKeylessProbe.
         services.AddHttpClient(Sprk.Bff.Api.Services.Ai.Diagnostics.AiKeylessProbe.ContentSafetyProbeHttpClientName, client =>
         {

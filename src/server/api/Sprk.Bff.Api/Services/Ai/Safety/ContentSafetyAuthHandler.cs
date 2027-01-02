@@ -33,23 +33,13 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// <c>accounts/ContentSafety/text:shieldprompt/action</c>. NOTE that
 /// "Cognitive Services OpenAI User" does NOT cover it — its dataActions are OpenAI-only, so a
 /// principal can hold OpenAI inference rights on the very same account and still get HTTP 401
-/// PermissionDenied here. Shared dev serves Content Safety from its multi-service AIServices account
-/// (<c>spaarke-openai-dev</c>); each customer stamp has its own <c>kind: ContentSafety</c> account with
-/// local auth disabled and the role granted to the stamp UAMI (customer.bicep, task 246), so the key
-/// branch below is for local development only. Verified present for the dev UAMI on 2026-08-21
-/// (spaarke-auth-v4-dataverse-MI FR-E1). There is no API key: the setting was removed from
-/// appsettings.template.json because it referenced a Key Vault secret that does not exist.
+/// PermissionDenied here. A customer stamp has its own <c>kind: ContentSafety</c> account with local auth disabled and
+/// the role granted to the stamp's identity (customer.bicep). The key branch below is for local development only:
+/// appsettings.template.json has no key setting.
 ///
-/// ⚠️ CORRECT AUTH IS NOT SUFFICIENT FOR A WORKING PERIMETER. Over the full 90-day App
-/// Insights retention window measured 2026-08-21, dev recorded 122 Prompt Shield scans and
-/// ZERO completions: every one was cancelled at the 100ms
-/// <see cref="PromptShieldService"/> deadline and failed OPEN. Auth is not the bottleneck —
-/// <c>DefaultAzureCredential.GetToken</c> averages 7ms (p95 1ms) and the token is cached by
-/// <see cref="ContentSafetyTokenProvider"/>; the shieldPrompt call itself does not answer
-/// inside the budget (43 dependency records, all resultCode=0, p50 92ms / p95 99ms — i.e.
-/// client-side cancellation, never a server response). Restoring an API key would NOT fix
-/// this. Before trusting this perimeter in ANY environment, check
-/// scripts/kql/ai-metering/shield-coverage.kql for a non-zero completed count.
+/// Completed checks per environment: scripts/kql/ai-metering/shield-coverage.kql.
+///
+/// One instance serves the named client for the life of the process, so it keeps no setting and no token itself.
 /// </summary>
 public sealed class ContentSafetyAuthHandler : DelegatingHandler
 {

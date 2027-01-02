@@ -422,37 +422,39 @@ public class DirectUnfileGenericPathTests
         _calls.Should().BeEmpty("no participant is granted and no owner is written");
     }
 
-    // ── Pass 2 (K2): the writer passes every column the rule reads ───────────────────────────────────────────────────────
+    // ── Pass 2 (K2): the columns the rule reads are none a generic writer sets ───────────────────────────────────────────
 
     [Fact]
-    public async Task UpdateHandler_SettingTheTypeToMessage_AndClearingTheMatter_ReturnsTheMessageToTheDirectTeam()
+    public async Task UpdateHandler_SettingTheType_AndClearingTheMatter_IsRefusedWhole_AndMovesNothing()
     {
-        // The pair columns are BFF-owned (054b: a generic writer refuses them), so the type is the rule's column a writer can write.
+        // The pair columns are BFF-owned (054b) and the type is a message column, so the rule reads each from the stored row.
         var world = World().WithMessageFiledUnder(MatterId, FakeDirectory.ChildBu, FakeDirectory.ChildTeam, type: CommunicationType.Email);
-        var (handler, _) = UpdateHandler(world, Resolved());
+        var (handler, writes) = UpdateHandler(world, Resolved());
 
-        await handler.UpdateAsync("sprk_communication", MessageId, new Dictionary<string, object?>
+        var act = () => handler.UpdateAsync("sprk_communication", MessageId, new Dictionary<string, object?>
         {
             ["sprk_regardingmatter"] = null,
             ["sprk_communicationtype"] = (int)CommunicationType.Message,
         },
             ConcurrencyMode.None, maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
 
-        OwningTeam(world).Should().Be(DirectTeam);
-        _calls.Should().Equal("grant DirectParticipants", "owner sprk_communication", "grant DirectParticipants");
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should()
+            .Be(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.MessageServicesOnlyReasonCode);
+        writes.Should().BeEmpty();
+        OwningTeam(world).Should().Be(FakeDirectory.ChildTeam);
+        _calls.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task UpdateHandler_SettingTheTypeToEmail_AndClearingTheMatter_WithAPartialConfig_IsNotRefused_AndMovesNoOwner()
+    public async Task UpdateHandler_ClearingTheMatterOfAnEmail_WithAPartialConfig_IsNotRefused_AndMovesNoOwner()
     {
-        var world = World().WithMessageFiledUnder(MatterId, FakeDirectory.ChildBu, FakeDirectory.ChildTeam);
+        var world = World().WithMessageFiledUnder(MatterId, FakeDirectory.ChildBu, FakeDirectory.ChildTeam, type: CommunicationType.Email);
         var (handler, writes) = UpdateHandler(world, DirectMessageOwnerStepTests.PartiallyConfigured(
             DirectMessageOwnerTeam.OwnerTeamNameConfigKey));
 
         await handler.UpdateAsync("sprk_communication", MessageId, new Dictionary<string, object?>
         {
             ["sprk_regardingmatter"] = null,
-            ["sprk_communicationtype"] = (int)CommunicationType.Email,
         },
             ConcurrencyMode.None, maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
 

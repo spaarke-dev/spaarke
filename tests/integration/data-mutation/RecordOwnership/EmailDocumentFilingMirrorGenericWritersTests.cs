@@ -184,7 +184,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
                 _writes.Add((table, id, new Dictionary<string, object?>(payload)));
                 _world.Directory.ApplyPatch(table, id, payload);
                 var plain = payload
-                    .Where(p => p.Key is "sprk_regardingrecordid" or "sprk_subject")
+                    .Where(p => p.Key is "sprk_regardingrecordid" or "sprk_name")
                     .ToDictionary(p => p.Key, p => p.Value);
                 if (plain.Count > 0)
                     _world.Directory.Write(table, id, plain);
@@ -278,7 +278,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
     {
         Given(Change.Organization);
 
-        await Handler().UpdateAsync("sprk_communication", CommunicationId, new() { ["sprk_subject"] = "Renamed" }, ConcurrencyMode.None,
+        await Handler().UpdateAsync("sprk_communication", CommunicationId, new() { ["sprk_name"] = "Renamed" }, ConcurrencyMode.None,
             maxRetries: 1, CancellationToken.None, impersonateSystemUserId: Person);
 
         _writes.Should().ContainSingle();
@@ -393,7 +393,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
 
         await UpdateRecordCore().UpdateAsync(
             new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null,
-                LegacyFields: new Dictionary<string, string?> { ["sprk_subject"] = "Renamed" }, Lookups: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_name"] = "Renamed" }, Lookups: null,
                 ImpersonateSystemUserId: Person),
             CancellationToken.None);
 
@@ -524,7 +524,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
     {
         Given(Change.Organization);
 
-        var push = await PushAsync(Rule("sprk_subjectsource", "sprk_subject", "Text"), "Renamed");
+        var push = await PushAsync(Rule("sprk_namesource", "sprk_name", "Text"), "Renamed");
 
         push.Updated.Should().Be(1, string.Join("; ", push.Errors.Select(e => e.Error)));
         NoSessionReadTheCommunication();
@@ -688,7 +688,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
     {
         Given(Change.Resolved);
         var payload = PayloadOf(Change.Resolved);
-        payload["sprk_subject"] = null;
+        payload["sprk_name"] = null;
 
         await Handler().UpdateAsync("sprk_communication", CommunicationId, payload, ConcurrencyMode.None, maxRetries: 1,
             CancellationToken.None, impersonateSystemUserId: Person);
@@ -719,7 +719,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
     {
         // Must-not-fire: the same two shapes without the status carry no AssociationStatusSet, so C's documents are left alone.
         Given(Change.Resolved);
-        var payload = reSendsTheHeldParent ? HeldMatterBind() : new Dictionary<string, object?> { ["sprk_subject"] = null };
+        var payload = reSendsTheHeldParent ? HeldMatterBind() : new Dictionary<string, object?> { ["sprk_name"] = null };
 
         await Handler().UpdateAsync("sprk_communication", CommunicationId, payload, ConcurrencyMode.None, maxRetries: 1,
             CancellationToken.None, impersonateSystemUserId: Person);
@@ -738,7 +738,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
     {
         Given(Change.Resolved);
         var fields = ResolvedStatus();
-        fields["sprk_subject"] = null;
+        fields["sprk_name"] = null;
 
         await UpdateRecordCore().UpdateAsync(
             new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null, LegacyFields: fields,
@@ -772,7 +772,7 @@ public sealed class EmailDocumentFilingMirrorGenericWritersTests
 
         await UpdateRecordCore().UpdateAsync(
             new UpdateRecordActionInput("sprk_communication", CommunicationId, FieldMappings: null,
-                LegacyFields: reSendsTheHeldParent ? null : new Dictionary<string, string?> { ["sprk_subject"] = null },
+                LegacyFields: reSendsTheHeldParent ? null : new Dictionary<string, string?> { ["sprk_name"] = null },
                 Lookups: reSendsTheHeldParent ? [HeldMatterLookup()] : null,
                 ImpersonateSystemUserId: Person),
             CancellationToken.None);

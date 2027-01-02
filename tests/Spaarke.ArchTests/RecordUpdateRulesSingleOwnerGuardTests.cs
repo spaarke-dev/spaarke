@@ -41,7 +41,7 @@ public class RecordUpdateRulesSingleOwnerGuardTests
 
     /// <summary>The update rules' entry points (one alternative each), as calls in code text.</summary>
     internal static readonly Regex RuleToken = new(
-        @"\bRecordTableRules\s*\.\s*(?:RefuseFixedAfterCreateColumns|RefuseWriterOnlyTableUpdate|RefuseWriterOnlyColumns|DropSearchIndexFromUpdate)\b"
+        @"\bRecordTableRules\s*\.\s*(?:RefuseFixedAfterCreateColumns|RefuseWriterOnlyTableUpdate|RefuseWriterOnlyColumns|RefuseMessageColumns|DropSearchIndexFromUpdate)\b"
         + @"|\bInvoiceFamilyLockedWrite\s*\.\s*PatchAsCallerAsync\b"
         + @"|\bOwnedChildWrite\s*\.\s*(?:RefileAsync|KeepPairInStepAsync)\b"
         + @"|\bProjectMatterFiling\s*\.\s*FileAsync\b"
@@ -132,7 +132,7 @@ public class RecordUpdateRulesSingleOwnerGuardTests
         foreach (var expected in new[]
                  {
                      "RecordTableRules.RefuseFixedAfterCreateColumns", "RecordTableRules.RefuseWriterOnlyTableUpdate",
-                     "RecordTableRules.RefuseWriterOnlyColumns", "RecordTableRules.DropSearchIndexFromUpdate",
+                     "RecordTableRules.RefuseWriterOnlyColumns", "RecordTableRules.RefuseMessageColumns", "RecordTableRules.DropSearchIndexFromUpdate",
                      "InvoiceFamilyLockedWrite.PatchAsCallerAsync", "OwnedChildWrite.RefileAsync", "OwnedChildWrite.KeepPairInStepAsync",
                      "ProjectMatterFiling.FileAsync", "InquiryTodoCloseRefusalAsync", ".PatchAsync(",
                  })

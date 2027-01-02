@@ -113,6 +113,41 @@ public sealed class NotPaidOutcomeTests
             Assert.Equal((ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.Abandoned), (expected.Status, expected.Code));
     }
 
+    [Fact(DisplayName = "405ah: the golden right whose latest recorded period is Not paid has nothing planned after it, with the information that it was abandoned or not paid")]
+    public void TheSample_PlansNothingAfterIt()
+    {
+        var golden = GoldenFacts("renewal-not-paid-patent-us");
+        var facts = golden.Names.ToDictionary(name => name, name => golden.TryGet(name, out var value) ? value : FactValue.Null, StringComparer.Ordinal);
+        Assert.Equal((2L, 1L), (facts["asset.renewal.lastRecordedPeriod"].Integer, facts["asset.renewal.lastPaidPeriod"].Integer));
+
+        OutcomePlan Plan(Dictionary<string, FactValue> of)
+        {
+            var right = Right(of);
+            return Evaluator.Evaluate(new EvaluationContext
+            {
+                Action = Action("US.PAT.GRANTED", Date("2018-05-15")),
+                Facts = right.Facts,
+                Rules = right.Rules,
+                Calendars = right.Calendars,
+                Parameters = [],
+                Settings = right.Settings,
+                AsOf = right.AsOf,
+                CalendarKnownAt = right.CalendarKnownAt,
+                OpenBlocks = [],
+            });
+        }
+
+        var plan = Plan(facts);
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.Abandoned, Assert.Single(plan.Diagnostics).Kind);
+        var expected = Expected(facts);
+        Assert.Equal((ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.Abandoned, (int?)null), (expected.Status, expected.Code, expected.Period));
+
+        // The control: the same right with its second period paid has a third one.
+        var paid = facts.Recorded(2, 2);
+        Assert.Equal(3, Assert.Single(Plan(paid).Intents.OfType<RaiseRenewalIntent>()).PeriodNumber);
+    }
+
     [Fact(DisplayName = "405ah: Not paid on the period's own row is a value of its own in the fingerprint, and never taken as what the run itself wrote")]
     public void NotPaid_HasItsOwnFingerprint()
     {

@@ -38,9 +38,9 @@ public sealed class FactResolverSeamTests
     }
 
     [Fact]
-    public void FixtureFolder_HoldsTheTwelveFixtures()
+    public void FixtureFolder_HoldsTheThirteenFixtures()
     {
-        RulesFactTestSupport.FixtureNames().Should().HaveCount(12);
+        RulesFactTestSupport.FixtureNames().Should().HaveCount(13);
     }
 
     [Theory]

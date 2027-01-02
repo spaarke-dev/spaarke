@@ -128,7 +128,7 @@ public readonly record struct MigrationSuppression(bool IsSuppressed, string? Re
 /// </remarks>
 public class MigrationGuard
 {
-    /// <summary>The landing lookup to the batch that last wrote the row (task 012).</summary>
+    /// <summary>The landing lookup to the batch that created the row (task 012).</summary>
     public const string ImportBatchColumn = LandingColumns.ImportBatch;
 
     /// <summary><c>sprk_event.sprk_source</c> (task 012 adds 4, Migration).</summary>

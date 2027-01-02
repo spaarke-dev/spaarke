@@ -102,10 +102,10 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         _user.Columns["sprk_communication"] = new()
         {
             ["sprk_subject"] = ("String", true),
-            ["sprk_body"] = ("Memo", true),
+            ["sprk_name"] = ("String", true),
             ["sprk_regardingmatter"] = ("Lookup", true),
         };
-        Profile("sprk_matter", "sprk_communication", Rule("sprk_matterdescription", "sprk_body", Memo));
+        Profile("sprk_matter", "sprk_communication", Rule("sprk_matterdescription", "sprk_name", Text));
 
         var outcome = await Service().CreateAsync(
             Request("sprk_communication", new Dictionary<string, object?>
@@ -116,7 +116,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var fields = _creates.Should().ContainSingle().Subject.Fields;
-        StringOf(fields, "sprk_body").Should().Be("From the restricted matter");
+        StringOf(fields, "sprk_name").Should().Be("From the restricted matter");
         ServerInt(fields, InheritedAccessPermission.Column).Should().Be(InheritedAccessPermission.Restricted);
         outcome.MappingWarnings.Should().NotContain(w => w.Code == RecordCreationWarning.MappingSourceRestrictedCode);
     }
@@ -129,8 +129,8 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     [Theory]
     [InlineData("sprk_document", "sprk_documentdescription", true)]
     [InlineData("sprk_document", "sprk_documentdescription", false)]
-    [InlineData("sprk_communication", "sprk_body", true)]
-    [InlineData("sprk_communication", "sprk_body", false)]
+    [InlineData("sprk_communication", "sprk_name", true)]
+    [InlineData("sprk_communication", "sprk_name", false)]
     public async Task RestrictedSource_TheCallerCannotReadItsAccessPermission_TheChildIsStillCreatedRestricted(
         string table, string businessTarget, bool withAccessRule)
     {
@@ -139,7 +139,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         _user.Columns["sprk_communication"] = new()
         {
             ["sprk_subject"] = ("String", true),
-            ["sprk_body"] = ("Memo", true),
+            ["sprk_name"] = ("String", true),
             ["sprk_regardingmatter"] = ("Lookup", true),
             [InheritedAccessPermission.Column] = ("Picklist", true),
         };

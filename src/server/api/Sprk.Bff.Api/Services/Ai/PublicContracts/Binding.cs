@@ -73,6 +73,9 @@ public sealed record Binding
     /// <summary>Output routing disposition (<c>sprk_disposition</c>). Null/unknown defaults to <see cref="BindingDisposition.Informational"/> (canonical §5: informational is the platform default rendering).</summary>
     public BindingDisposition Disposition { get; init; } = BindingDisposition.Informational;
 
+    /// <summary>False when the row has no <c>sprk_disposition</c>, or one that is not in <see cref="BindingDisposition"/>, so that <see cref="Disposition"/> is the default.</summary>
+    public bool HasKnownDisposition { get; init; } = true;
+
     /// <summary>Curated next-step chips (<c>sprk_chiptransitions</c> JSON, D4). Empty on legacy rows or malformed JSON.</summary>
     public IReadOnlyList<ChipTransition> ChipTransitions { get; init; } = Array.Empty<ChipTransition>();
 

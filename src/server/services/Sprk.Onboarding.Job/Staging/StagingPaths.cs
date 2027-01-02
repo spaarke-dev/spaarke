@@ -240,6 +240,21 @@ public static class StagingPaths
         return $"{batchId:D}/ledger/{table}/";
     }
 
+    /// <summary>The chunk id in <paramref name="name"/>, a whole name listed under <paramref name="ledgerPrefix"/> (<see cref="LedgerPrefix"/>), or
+    /// null when it is the name of no ledger entry.</summary>
+    public static string? LedgerChunkIdOf(string ledgerPrefix, string name)
+    {
+        ArgumentNullException.ThrowIfNull(ledgerPrefix);
+        ArgumentNullException.ThrowIfNull(name);
+        return name.Length > ledgerPrefix.Length + LedgerSuffix.Length
+            && name.StartsWith(ledgerPrefix, StringComparison.Ordinal)
+            && name.EndsWith(LedgerSuffix, StringComparison.Ordinal)
+            && name[ledgerPrefix.Length..^LedgerSuffix.Length] is var id
+            && IsValidChunkId(id)
+                ? id
+                : null;
+    }
+
     /// <summary>True when <paramref name="table"/> is a valid table logical name (used to ignore any stray blob when listing).</summary>
     public static bool IsValidTable(string? table) => table is not null && TableRegex.IsMatch(table);
 
