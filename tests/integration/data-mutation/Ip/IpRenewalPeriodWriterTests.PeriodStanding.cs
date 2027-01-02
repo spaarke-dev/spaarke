@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Tests.Domain.Ip;
 using Xunit;
@@ -60,6 +61,29 @@ public sealed partial class IpRenewalPeriodWriterTests
         var updated = await Send(IpRenewalSamples.Period(4, through: 5));
 
         (updated.Outcome, updated.DecidedOn).Should().Be((IpRenewalWriteOutcome.Updated, IpRenewalDecisionWriterTests.DecidedOnOfTheRecordIn(_records)));
+    }
+
+    /// <summary>The rules engine acts on this value alone: a kept payment is an open period, never an abandoned or settled one.</summary>
+    [Theory]
+    [InlineData(IpRenewalDecisionRules.PipelineInstructedToPay, false)]
+    [InlineData(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt, true)]
+    [InlineData(987654321L, true)]
+    public async Task APayThatBecomesDoNotRenew_IsOpenWhileItsPaymentIsUnderWay(long pipeline, bool kept)
+    {
+        InstructRight(PayAutoInstruction);
+        await Send();
+        _renewals[IdOf(4)][IpRenewalDecisionRules.PipelineColumn] = new OptionSetValue((int)pipeline);
+        InstructRight(DoNotRenewInstruction);
+        var records = _records.Count;
+
+        var first = await Send();
+        var again = await Send();
+
+        var standing = kept ? IpRenewalPeriodStanding.Open : IpRenewalPeriodStanding.StandingAbandoned;
+        (first.Outcome, first.PeriodStanding, first.DecidedOn is null).Should().Be((IpRenewalWriteOutcome.AlreadyWritten, standing, kept));
+        (again.Outcome, again.PeriodStanding, again.DecidedOn is null).Should().Be((IpRenewalWriteOutcome.AlreadyWritten, standing, kept));
+        _records.Count.Should().Be(kept ? records : records + 1);
+        OptionOf(_renewals[IdOf(4)], "sprk_decision").Should().Be(kept ? IpRenewalDecisionRules.DecisionPay : IpRenewalDecisionRules.DecisionAbandon);
     }
 
     [Fact]

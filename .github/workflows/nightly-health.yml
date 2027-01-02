@@ -2,7 +2,7 @@ name: nightly-health
 
 # Nightly health checks for the Spaarke repo. Runs on master, reports to a
 # tracking issue. Catches problems that the per-PR SDAP CI doesn't surface:
-#   - flake-hunt:    runs unit tests 3x (3 parallel runs, each split in 5 shards);
+#   - flake-hunt:    runs unit tests 3x (3 parallel runs, each split in 7 shards);
 #                    flags tests that didn't pass all 3 runs (intermittent failures
 #                    = flakes)
 #   - bundle-size:   builds key client artifacts; flags >10% size regressions
@@ -87,11 +87,12 @@ jobs:
   # runs the unchanged analysis.
   #
   # KEEP THE SHARD FILTERS IN SYNC with `full-unit-tests-shard` in
-  # ci-tier2-advisory.yml and with `coverage-shard` below: `rest` is the complement
+  # ci-tier2-advisory.yml and with `coverage-shard` below: `remainder` is the complement
   # of the named shards, so a test in a new namespace always runs somewhere.
   # Two allowed differences: the PR run leaves out the two seam namespaces, which Tier 1
   # runs (these nightly legs keep them), and it runs `api-office`, `api-insights-integration`,
-  # `office-version-save` and `api-seam` as the one shard `api-integration`. Do not merge
+  # `office-version-save` and `api-seam` as the one shard `api-integration`, and `access-data` and
+  # `remainder` as the one shard `rest`. Do not merge
   # them here: each runs three times, and the coverage shards are slower.
   # Enforced by TestShardFilterSyncGuardTests (ArchTests). 2026-11-30 (#3255): mirrored
   # the PR run's `office-version-save` split out of `api-insights-integration`.
@@ -101,6 +102,10 @@ jobs:
   # here grew to ~10,500 tests (~29 min in run 44991863888) and hit the 30-min flake
   # cap / 45-min coverage cap from 2026-11-19 on. Mirrored the five-shard split; in that
   # run's TRX the three moved namespaces were ~41% of api-seam's test time.
+  #
+  # 2027-01-02 (quality-alert #2067): `rest` had grown from ~13 min to 18-29 min per leg (~70,000 tests) and
+  # was cancelled at the 30-min cap on 2027-01-01 and 2027-01-02, so it is now `access-data` (the four
+  # namespaces with the most test time per test, ~56% of it) and `remainder`.
   #
   # `lfs: true`: tests/fixtures/compose-corpus/*.docx are Git-LFS pointers
   # (.gitattributes). Without the smudge ~1,084 Compose seam tests failed on every
@@ -118,7 +123,7 @@ jobs:
       fail-fast: false
       matrix:
         run: [1, 2, 3]
-        shard: [api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, rest]
+        shard: [api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, access-data, remainder]
         include:
           - shard: api-office
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.'
@@ -130,8 +135,10 @@ jobs:
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
           - shard: api-seam
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
-          - shard: rest
-            filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
+          - shard: access-data
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.AccessControl.|FullyQualifiedName~Sprk.Bff.Api.Tests.Auth.|FullyQualifiedName~Sprk.Bff.Api.Tests.DataMutation.|FullyQualifiedName~Sprk.Bff.Api.Tests.Regression.'
+          - shard: remainder
+            filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.AccessControl.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Auth.&FullyQualifiedName!~Sprk.Bff.Api.Tests.DataMutation.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Regression.'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -212,7 +219,7 @@ jobs:
           set -euo pipefail
           mkdir -p flake-runs
 
-          # Parse the TRX files (3 runs x 5 shards); identify tests that PASSED in some
+          # Parse the TRX files (3 runs x 7 shards); identify tests that PASSED in some
           # runs and FAILED in others. The shards of one run are merged into that run.
           python3 <<'PY'
           import xml.etree.ElementTree as ET
@@ -223,7 +230,7 @@ jobs:
           from pathlib import Path
 
           EXPECTED_RUNS = 3
-          EXPECTED_SHARDS = 6  # KEEP IN SYNC with flake-hunt-run's shard list
+          EXPECTED_SHARDS = 7  # KEEP IN SYNC with flake-hunt-run's shard list
 
           runs = {}
           shards_seen = defaultdict(set)
@@ -639,7 +646,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, rest, other-projects]
+        shard: [api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, access-data, remainder, other-projects]
         include:
           - shard: api-office
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.'
@@ -651,8 +658,10 @@ jobs:
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
           - shard: api-seam
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
-          - shard: rest
-            filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.'
+          - shard: access-data
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.AccessControl.|FullyQualifiedName~Sprk.Bff.Api.Tests.Auth.|FullyQualifiedName~Sprk.Bff.Api.Tests.DataMutation.|FullyQualifiedName~Sprk.Bff.Api.Tests.Regression.'
+          - shard: remainder
+            filter: 'FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.AccessControl.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Auth.&FullyQualifiedName!~Sprk.Bff.Api.Tests.DataMutation.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Regression.'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -858,7 +867,7 @@ jobs:
           # other-projects). KEEP IN SYNC with that matrix; a shard that left no ledger fails here.
           ./scripts/quality/Compare-TestHostBudget.ps1 `
             -LedgerPath 'host-ledgers/host-ledger-*.tsv' `
-            -MinLedgerFiles 6 `
+            -MinLedgerFiles 7 `
             -SummaryPath $env:GITHUB_STEP_SUMMARY
           exit $LASTEXITCODE
 

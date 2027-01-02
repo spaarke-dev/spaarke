@@ -174,6 +174,25 @@ public sealed class SessionOwnershipTests
     }
 
     [Fact]
+    public async Task Evaluate_TheRefusal_CarriesItsTextCodeAndCorrelationId_AndNoSessionId()
+    {
+        var manager = BuildManager();
+        var victim = await manager.CreateSessionAsync(Tenant, TestSessionOwner.Oid, documentId: null);
+        var ctx = ContextFor(TestSessionOwner.OtherOid, victim.SessionId);
+        ctx.TraceIdentifier = "trace-404";
+
+        var result = await SessionOwnershipFilterExtensions.EvaluateAsync(ctx, manager);
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject.ProblemDetails;
+        problem.Status.Should().Be(404);
+        problem.Title.Should().Be("Not Found");
+        problem.Detail.Should().Be("The chat session was not found.");
+        problem.Type.Should().Be("https://tools.ietf.org/html/rfc7231#section-6.5.4");
+        problem.Extensions["errorCode"].Should().Be(SessionOwnershipFilterExtensions.NotFoundOrNotOwnedErrorCode);
+        problem.Extensions["correlationId"].Should().Be("trace-404");
+    }
+
+    [Fact]
     public async Task Evaluate_ForAPreIssue863SessionWithNoOwner_DeniesEveryone()
     {
         // The migration decision, made executable. A session written before OwnerOid existed matches

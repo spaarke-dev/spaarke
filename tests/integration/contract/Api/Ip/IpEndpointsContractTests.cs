@@ -30,6 +30,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.Integration.Workspace;
 using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
@@ -91,7 +92,12 @@ public partial class IpEndpointsContractTests
             GatewaySlot = SharedHost.CreateSlot<IIpRulesEngineGateway>();
             InProgressSlot = SharedHost.CreateSlot<IIpRenewalCloseInProgress>();
             MetadataSlot = SharedHost.CreateSlot<DataverseWebApiClient>();
+            SharedHost.Register(_callerOid.NewCaller);
         }
+
+        /// <summary>A new caller for every test: "dataverse-query" allows 50 requests a minute per caller, and on the host this class shares
+        /// the requests over that wait in its queue for up to a minute (#2067).</summary>
+        private readonly FakeCallerOid _callerOid = new();
 
         public SharedHostFixture SharedHost { get; }
 
@@ -122,6 +128,7 @@ public partial class IpEndpointsContractTests
             base.ConfigureWebHost(builder);
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton(_callerOid);
                 var defaultProbe = RegisteredDefault.Of<CallerRecordAccessProbe>(services);
                 services.RemoveAll<CallerRecordAccessProbe>();
                 services.AddTransient(sp => ProbeSlot.IsSet ? ProbeSlot.Current : defaultProbe(sp));
@@ -204,6 +211,8 @@ public partial class IpEndpointsContractTests
     [
         ("GET", $"/api/ip/renewals/{Renewal:D}/close-period", null),
         ("POST", $"/api/ip/renewals/{Renewal:D}/close-period", new { outcome = "PAID_OTHER_CHANNEL", reason = "why", rowVersion = "1" }),
+        ("GET", $"/api/ip/renewals/{Renewal:D}/decision", null),
+        ("POST", $"/api/ip/renewals/{Renewal:D}/decision", new { decision = "PAY", rowVersion = "1" }),
         ("GET", $"/api/ip/renewals/{Renewal:D}/closed-by-mistake", null),
         ("POST", $"/api/ip/renewals/{Renewal:D}/closed-by-mistake", new { reason = "why", rowVersion = "1" }),
         ("POST", $"/api/ip/renewals/{Renewal:D}/true-outcome", new { statementId = Right, outcome = "NOT_PAYABLE", reason = "why", rowVersion = "1" }),

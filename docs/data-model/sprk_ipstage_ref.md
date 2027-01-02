@@ -56,7 +56,7 @@ Stage values to seed (design 5.5.5): Planned, Pending, In force and Closed stage
 | Content version | `sprk_contentversion` | Text (50) | Reference-data release that wrote the row (NFR-08) |
 | Source note | `sprk_sourcenote` | Multiline text (4,000) | Where the content comes from (NFR-08) |
 
-The seven closed reasons added in v0.4.2 are `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION` and `NO_EXAM_REQUEST`, beside the existing reasons of design 5.5.5. The ST.27 stage of a Closed right is Termination for every reason except Not filed (Unspecified); it comes from the Closed stage row, not from this table.
+The seven closed reasons added in v0.4.2 are `NATIONAL_PHASE_FILED`, `PCT_FILED`, `NON_PROVISIONAL_FILED`, `VALIDATIONS_FILED`, `NOT_FILED`, `STOP_PROSECUTION` and `NO_EXAM_REQUEST`, beside the existing reasons of design 5.5.5. `LAPSED_ANSWER` (an answer to the office was missed) is a reason of its own: only `LAPSED` says that the fee of a period was not paid. It is in the file, and it comes to an environment in a step of its own (`projects/spaarke-ip-module-r1/notes/release-order.md`). The ST.27 stage of a Closed right is Termination for every reason except Not filed (Unspecified); it comes from the Closed stage row, not from this table.
 
 ## Global choices
 

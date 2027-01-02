@@ -69,6 +69,9 @@ internal sealed class FallbackTeamCheck(
 
     private const string AccessModeColumn = "accessmode";
 
+    /// <summary>What <see cref="IsEnabledPerson"/> reads of a <c>systemuser</c>.</summary>
+    internal static readonly string[] PersonColumns = ["isdisabled", AccessModeColumn, ApplicationUserCheck.ApplicationIdAttribute];
+
     private readonly Dictionary<Guid, FallbackTeamAnswer> _told = [];
     private readonly Dictionary<Guid, int> _people = [];
 
@@ -109,8 +112,7 @@ internal sealed class FallbackTeamCheck(
 
         try
         {
-            var query = SecureRecordIsolationCensus.Query(
-                "systemuser", "systemuserid", "isdisabled", AccessModeColumn, ApplicationUserCheck.ApplicationIdAttribute);
+            var query = SecureRecordIsolationCensus.Query("systemuser", ["systemuserid", .. PersonColumns]);
             query.AddLink("teammembership", "systemuserid", "systemuserid", JoinOperator.Inner)
                 .LinkCriteria.AddCondition("teamid", ConditionOperator.Equal, teamId);
             var members = (await SecureRecordIsolationCensus.RetrieveAllAsync(dataverse, query, ct).ConfigureAwait(false)).DistinctBy(u => u.Id).ToList();
@@ -120,8 +122,7 @@ internal sealed class FallbackTeamCheck(
                 return null;
             }
 
-            return _people[teamId] = members.Count(u => u.GetAttributeValue<bool?>("isdisabled") == false
-                && !ApplicationUserCheck.IsApplicationUser(u) && InternalShareEndpoints.IsPerson(AccessModeOf(u), applicationId: null));
+            return _people[teamId] = members.Count(IsEnabledPerson);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -129,6 +130,12 @@ internal sealed class FallbackTeamCheck(
             return null;
         }
     }
+
+    /// <summary>Whether a <c>systemuser</c> row, read with <see cref="PersonColumns"/>, is an enabled person. A row without its state or its access
+    /// mode is none, and neither is an application user.</summary>
+    internal static bool IsEnabledPerson(Entity user) =>
+        user.GetAttributeValue<bool?>("isdisabled") == false
+        && !ApplicationUserCheck.IsApplicationUser(user) && InternalShareEndpoints.IsPerson(AccessModeOf(user), applicationId: null);
 
     private async Task<FallbackTeamAnswer> DecideAsync(Guid teamId, CancellationToken ct)
     {

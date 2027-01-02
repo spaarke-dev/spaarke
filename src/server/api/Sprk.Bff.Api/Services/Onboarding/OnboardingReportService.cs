@@ -120,7 +120,8 @@ public class OnboardingReportService(
                 return (OnboardingReportOutcome.RunsUnclear, null);
             }
 
-            if (stageRuns.Open.Count > 0)
+            // A baseline pass changes nothing that the report is about.
+            if (stageRuns.Open.Any(run => run.Stage != ImportBatchStageRuns.BaselineStage))
             {
                 return (OnboardingReportOutcome.RunOpen, null);
             }

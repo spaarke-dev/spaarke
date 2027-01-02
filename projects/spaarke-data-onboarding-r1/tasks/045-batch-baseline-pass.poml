@@ -4,7 +4,7 @@
     <title>Batch baseline pass: queued handler, policy hash check, N baselined / M will raise</title>
     <phase>4 Cutover</phase>
     <gate>after 041 and 036 (Baselining status, round 2)</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api: a new ADR-004 job handler in the BFF that writes Signals and batch counts at release.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -69,6 +69,8 @@
     <constraint source="uac-r2 2027-01-01">Scope: the file. Ids, policy codes and numbers only, with the hash and the batch row version they were made for. The acting user is a person; without one there is no file and no counts, with a code. The confirm step (062) takes counts and file together and only for that version, shows an id only where the reader has Read on the record and the number of the others, and offers no download.</constraint>
     <constraint source="ontology-r1 2027-01-01">Scope: the catch-up. `ScheduledJobHost.TriggerNowAsync`, after the job's definition says it is enabled. Only a run skipped as `lease-held-elsewhere` counts, and a later run that succeeded makes it unnecessary. Looked at after each page. The time of the nightly run is taken from the job's definition. Its result is read afterwards; a failure is logged as an error.</constraint>
     <constraint source="uac-r2 2027-01-01">Scope: the cap. Without a configured cap the pass does not run. The codes of the policy are resolved again at the start of each message. Two independent reviews for 045b.</constraint>
+    <constraint source="ontology-r1 2027-01-01">Scope: a call that ends with an exception (a read fault of metadata or reference rows leaves `BaselineBatchAsync` that way). Keep the cursor that was sent, count it as a failed attempt with a limit, and look for a skipped nightly run after it too.</constraint>
+    <constraint source="ontology-r1 2027-01-02">Scope: the measurement on dev that gives `BaselineCap`. It also writes down the longest call: a call holds one of the queue's places for as long as it runs, so the cap keeps it to minutes. The call that only counts, over all policies, is measured too, because the cap does not shorten it.</constraint>
   </constraints>
 
   <knowledge>
@@ -137,7 +139,8 @@
     <criterion testable="true">A test compares `SignalWriter.ResolutionBaselined` with the option value in the packaged `sprk_Signal` Entity.xml.</criterion>
   </acceptance-criteria>
 
-  <notes>Seeding proof requested for the policy-hash check (a changed policy silently applied releases or baselines the wrong rows). The confirm route and the Released transition are task 062.</notes>
+  <notes>Merged 2027-01-02 in two PRs: 045a PR 5209 (ad3b4ef008), 045b PR 5212 (5799b047d1). Design, proofs and known limits in `notes/045-baseline-pass.md`. Open, each with the owner's go: the measurement on dev that gives `BaselineCap` (unset until then), and the live check. rework: fix-round-3 task 045
+    Seeding proof requested for the policy-hash check (a changed policy silently applied releases or baselines the wrong rows). The confirm route and the Released transition are task 062.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

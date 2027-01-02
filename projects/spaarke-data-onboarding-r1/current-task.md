@@ -1,20 +1,20 @@
 # Current Task State
 
-> **Last Updated**: 2027-01-01
+> **Last Updated**: 2027-01-02
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`, from master 90423c6799. Merged: 041 and the 012 amendment, 043 (#5144), 046 (#5173, 4b8b0e898e), 044 (#5199, 90423c6799). |
-| **Active** | 045a (codes on reference lookups): commit c41cbba03a, its one Opus review is done (one F1: letter case of `matchColumn`, two wording points), fixes being applied. 041 done. 046 stays in progress until its own live check. |
-| **Next action** | 1. 045a: finish the three fixes (`PolicyStep.SourcesOf` lower case with a test, `SignalBaseline` remark and comment, note 041), affected tests, merge master, ArchTests and complete run in a copy `C:\code_files\onboarding-run045a` (from the scratchpad's `run-044.ps1`), package size, PR; full SHA to uac-r2 (AGREE at the head), ontology-r1 and rules-engine-r1; merge under the owner's standing go. 2. 2027-01-02 after 02:30Z: read what the nightly run of build 129 wrote (`counts041.py` in the scratchpad, job status route), to uac-r2. 3. 045b per the constraints in POML 045 and the two answers in the shared notes folder. 4. Monitoring administrators team with its setting, own go of the owner; then the live check of 046 and the time of one record's pass. 5. Measurement with about 10,000 hits on dev before the first real pass, owner's OK first. |
+| **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`, master 5799b047d1 merged in. Merged: 041 and the 012 amendment, 043 (#5144), 046 (#5173), 044 (#5199), 045 (#5209, #5212). |
+| **Active** | No open PR. 045 done. 046 stays in progress until its own live check. Next to build: 037 (the load). |
+| **Next action** | 1. 037: slices and the shape of slice 1 in `notes/037-load-design.md`, agreed. Slice 1 is built (commit 03807ce6fb, local): independent review running; then fix its points, complete run in a copy, package size, PR, full SHA to uac-r2. Slice 6: read `uac-r2-onboarding-037-slice6-order-2027-01-02-PRIVATE.md` in the shared notes first. 2. Before the live check of 045b: read only on dev, the access of the BFF's user per the shared notes. 3. ASKED 2027-01-02, no answer yet: the Monitoring administrators team on dev (unit `ExternalAccess__CustomerBusinessUnitId` of dev, the signed-in account stays its only member), then, after uac-r2 saw `-Verify`, its setting at a time from the coordinator; then the live check of 046 and the time of one record's pass. 4. Measurement with about 10,000 hits on dev before the first real pass (longest call, counting call over all policies), owner's OK and the coordinator's time first; it gives `BaselineCap`, which stays unset until then. 5. Before code to uac-r2: 061, 062, and the one shape for settling a listed row or leftover (with condition C of 044). |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
 | **Uncommitted** | Nothing. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
-| **Open owner questions** | None now. Later: the Monitoring administrators team per environment, asked together with its setting; each `-RecordTypeRowOnly -Apply` at a customer; before the first load: the import identity's extra Read, its field security profile (with the two IP dates, task 070), and CREATE only on the communication's access record. |
+| **Open owner questions** | The Monitoring administrators team on dev with its setting (asked 2027-01-02). Later: the Monitoring administrators team per environment, asked together with its setting; each `-RecordTypeRowOnly -Apply` at a customer; before the first load: the import identity's extra Read, its field security profile (with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
 ## For later tasks
 
@@ -25,7 +25,7 @@
 
 ## State
 
-- **Last complete run, at c081c12f21 (044):** ArchTests 5818 (one missing inventory entry, fixed in 85dda5852e), BFF 102877, job 2678 (84 skipped, no Azurite), Spe 431, BFF integration 429, control plane 5666. **DEV:** build 129 (e59661bb02) with #5173. Tell the Release coordinator before the first match confirmation on DEV.
+- **Last complete run, 045b, at 14748bbe47 and a83b5d0a1d:** ArchTests 5819 (0 failed, 0 skipped), BFF 103532, job 2716 (84 skipped, no Azurite), Spe 431, BFF integration 429, control plane 5666; package 47.527 MB. **DEV:** build 129 (e59661bb02) with #5173; 045a and 045b are not on it. Nightly run of 2027-01-02 clean (note 041). Tell the Release coordinator before the first match confirmation on DEV.
 - **Migration role on DEV:** the plan has one privilege more than the role (dry run 2026-12-29). The step needs the owner's yes through uac-r2, asked when needed, with a fresh dry run and the hash of `config/onboarding-migration-role.json`.
 - **For 037 (uac-r2, 2026-12-30):** both environment checks again just before the first write, refused on anything but "passed"; the limits of the automations' fingerprint go back to uac-r2 with the slice that does the first write; each later pass (037, 061, 062) is a line in `LoadWriters` with a proof of its sends.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.

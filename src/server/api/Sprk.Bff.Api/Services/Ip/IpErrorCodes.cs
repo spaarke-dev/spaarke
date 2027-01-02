@@ -315,6 +315,15 @@ public static class IpErrorCodes
     /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
     public const string RenewalTrueOutcomeRecorded = IpRefusalCodes.RenewalTrueOutcomeRecorded;
 
+    /// <summary>A payment of the period is under way, so the decision cannot become Hold or Abandon. Nothing was written. 409.</summary>
+    public const string RenewalPaymentUnderWay = IpRefusalCodes.RenewalPaymentUnderWay;
+
+    /// <summary>The period already has this decision, made by a person. Nothing was written. 409.</summary>
+    public const string RenewalDecisionSame = IpRefusalCodes.RenewalDecisionSame;
+
+    /// <summary>The right has a later renewal period, so the decision on this one is not changed. Nothing was written. 409.</summary>
+    public const string RenewalDecisionLaterPeriod = IpRefusalCodes.RenewalDecisionLaterPeriod;
+
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => IpRefusalCodes.IsIpCode(code);
 }

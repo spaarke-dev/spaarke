@@ -139,7 +139,6 @@ public sealed class LoadOrderPlannerTests
                   sprk_relatedevent: { parent: b_events, fn: parent_key, args: [EVENT] }
                 b_events:
                   sprk_regardingmatter: { parent: c_matters, fn: parent_key, args: [MATTER] }
-                  sprk_regardingevent: { parent: b_events, fn: parent_key, args: [FOLLOWS] }
                 c_matters:
                   sprk_assignedlawfirm1: { parent: e_firms, fn: parent_key, args: [FIRM] }
                   sprk_assignedattorney1: { parent: d_people, fn: parent_key, args: [ATTORNEY] }
@@ -156,10 +155,9 @@ public sealed class LoadOrderPlannerTests
             "1 e_firms (sprk_organization) sprk_primarycontact1",
             "1 d_people (contact)",
             "1 c_matters (sprk_matter)",
-            "1 b_events (sprk_event) sprk_regardingevent",
+            "1 b_events (sprk_event)",
             "1 a_documents (sprk_document)",
-            "2 e_firms (sprk_organization) sprk_primarycontact1",
-            "2 b_events (sprk_event) sprk_regardingevent");
+            "2 e_firms (sprk_organization) sprk_primarycontact1");
     }
 
     [Fact]

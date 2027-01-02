@@ -54,6 +54,13 @@ public static class RecordInvariants
         IpInvariants.Entries.Select(entry => entry.TableLogicalName).Concat(IpLanding.Tables).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The tables whose stored records a load never updates because a row matches them (<c>againstDataverse: update</c> of a mapping): a
+    /// captured message is the record of what was sent. <c>skip</c> and a question to a person stay possible, for both leave the record as it is.
+    /// </summary>
+    public static FrozenSet<string> NeverUpdatedByAMatch { get; } =
+        new[] { PrivateMessageNeverFiledCheck.TableName }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first three checks (205, 207, 209, where the table has them), the row-2 check, the column-supply check, then (where
     /// the table has them) the row-9, row-10, row-NEW-7 and row-NEW-8 checks, the row-4 derivation and check, the private message
     /// check, the Secure check, the project's pair check, the row-7 derivation and check, the row-3 derivation, the owner and owner-scope checks, and the row-3 check, in their
