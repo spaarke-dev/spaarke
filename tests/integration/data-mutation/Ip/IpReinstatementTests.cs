@@ -165,7 +165,8 @@ public sealed partial class IpReinstatementTests
         };
 
     /// <summary>The real writer over the harness's doubles, with a record-type catalog that has the two IP tables.</summary>
-    internal static DecisionRecordWriter WriterOver(DecisionRecordWriterTests.Harness harness, CoreAncestorAfterWriteRestamp? restamp = null)
+    internal static DecisionRecordWriter WriterOver(
+        DecisionRecordWriterTests.Harness harness, CoreAncestorAfterWriteRestamp? restamp = null, TimeProvider? clock = null)
     {
         var catalog = new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1, StringComparer.Ordinal)
         {
@@ -182,7 +183,7 @@ public sealed partial class IpReinstatementTests
         return new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => harness.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             harness.Ownership.Object, coreAncestors, harness.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing,
+            clock ?? new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing,
             restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
@@ -1498,7 +1499,7 @@ public sealed partial class IpReinstatementTests
         if (allowed)
         {
             Done(result);
-            _routineWrites.Should().ContainSingle().Which["sprk_closedreasonid"].Should().Be(new EntityReference("sprk_ipclosedreason_ref", NotFiled));
+            RecordedAs("ip-right-closed")["sprk_closedreasonid"].Should().Be(new EntityReference("sprk_ipclosedreason_ref", NotFiled));
         }
         else
         {
@@ -1507,19 +1508,30 @@ public sealed partial class IpReinstatementTests
         }
     }
 
+    /// <summary>The right's update in the one transaction, whose record has <paramref name="code"/> and names the caller; the application wrote nothing.</summary>
+    private Entity RecordedAs(string code)
+    {
+        _routineWrites.Should().BeEmpty();
+        var requests = _transactions.Should().ContainSingle().Subject.Requests;
+        var record = requests.OfType<CreateRequest>().Should().ContainSingle().Subject.Target;
+        record.GetAttributeValue<string>("sprk_actioncode").Should().Be(code);
+        record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(ActingUser);
+        return requests.OfType<UpdateRequest>().Should().ContainSingle().Subject.Target;
+    }
+
     private const string Corrected = "closed reason corrected";
 
-    /// <summary>NOT_FILED is the application's own write; ABANDONED is recorded, in the writer's transaction.</summary>
+    /// <summary>Each is recorded in the writer's transaction: NOT_FILED as a routine close, ABANDONED as the non-routine one.</summary>
     [Theory]
-    [InlineData("NOT_FILED", false)]
-    [InlineData("ABANDONED", true)]
-    public async Task ACorrectedLapsedReason_IsLoggedOnce_WithBothCodesAndThePerson(string after, bool recorded)
+    [InlineData("NOT_FILED", "ip-right-closed")]
+    [InlineData("ABANDONED", "ip-close-abandoned")]
+    public async Task ACorrectedLapsedReason_IsLoggedOnce_WithBothCodesAndThePerson(string after, string recorded)
     {
         Renewal(5, IpFactCodes.OutcomePaid);
 
-        Done(await ChangeStage(ClosedStage, recorded ? Abandoned : NotFiled));
+        Done(await ChangeStage(ClosedStage, after == "ABANDONED" ? Abandoned : NotFiled));
 
-        (_transactions.Count, _routineWrites.Count).Should().Be(recorded ? (1, 0) : (0, 1));
+        RecordedAs(recorded);
         _log.Entries.Where(e => e.Message.Contains(Corrected)).Should().Equal((Microsoft.Extensions.Logging.LogLevel.Information,
             $"[IP-STAGE-CHANGE] {RightId:D}: closed reason corrected from LAPSED to {after} by {ActingUser:D} (traceId=trace-064)"));
     }
@@ -1547,10 +1559,10 @@ public sealed partial class IpReinstatementTests
     }
 
     [Theory]
-    [InlineData("the application's write fails")]
-    [InlineData("the application's write meets another version")]
-    [InlineData("the recorded write fails")]
-    [InlineData("the recorded write meets another version")]
+    [InlineData("the routine close fails")]
+    [InlineData("the routine close meets another version")]
+    [InlineData("the non-routine close fails")]
+    [InlineData("the non-routine close meets another version")]
     [InlineData("the history shows a lapse")]
     [InlineData("the history cannot be read")]
     [InlineData("the lapsed reason again")]
@@ -1563,10 +1575,10 @@ public sealed partial class IpReinstatementTests
             Renewal(5, pipeline: IpRenewalDecisionRules.PipelineLapsed);
         switch (change)
         {
-            case "the application's write fails": RoutineWriteFaults(new TimeoutException("scripted")); break;
-            case "the application's write meets another version": RoutineWriteFaults(new System.Data.DBConcurrencyException("scripted")); break;
-            case "the recorded write fails": TransactionFaults(Generic); break;
-            case "the recorded write meets another version": TransactionFaults(VersionMismatch); break;
+            case "the routine close fails":
+            case "the non-routine close fails": TransactionFaults(Generic); break;
+            case "the routine close meets another version":
+            case "the non-routine close meets another version": TransactionFaults(VersionMismatch); break;
             case "the history cannot be read": _faultedTable = "sprk_iprenewal"; break;
             case "a right closed for another reason, corrected":
             case "a right closed for another reason, reopened": StoreRight(ClosedStage, Closed, Abandoned, version: 7); break;
@@ -1575,7 +1587,7 @@ public sealed partial class IpReinstatementTests
 
         var result = await (change switch
         {
-            "the recorded write fails" or "the recorded write meets another version" => ChangeStage(ClosedStage, Abandoned),
+            "the non-routine close fails" or "the non-routine close meets another version" => ChangeStage(ClosedStage, Abandoned),
             "the lapsed reason again" => ChangeStage(ClosedStage, Lapsed),
             "a right closed for another reason, reopened" => ChangeStage(Granted),
             _ => ChangeStage(ClosedStage, NotFiled),
@@ -1587,11 +1599,6 @@ public sealed partial class IpReinstatementTests
             result.Should().BeOfType<ProblemHttpResult>();
         _log.Messages.Should().NotContain(m => m.Contains(Corrected));
     }
-
-    private void RoutineWriteFaults(Exception fault) =>
-        _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
-                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(fault);
 
     [Fact]
     public async Task AnotherClosedReasonOnALapsedRight_WithAHistoryThatCannotBeRead_IsARetryableRefusal()
@@ -1609,6 +1616,7 @@ public sealed partial class IpReinstatementTests
 
         Done(await ChangeStage(ClosedStage, Lapsed));
         _applicationQueries.Should().BeEmpty();
+        NothingWrittenOrRaised();
     }
 
     [Fact]
@@ -1618,7 +1626,7 @@ public sealed partial class IpReinstatementTests
         StoreRight(ClosedStage, Closed, Abandoned, version: 7);
 
         Done(await ChangeStage(Granted));
-        _routineWrites.Should().ContainSingle();
+        RecordedAs("ip-right-reopened")["sprk_closedreasonid"].Should().BeNull();
         _applicationQueries.Should().BeEmpty();
     }
 

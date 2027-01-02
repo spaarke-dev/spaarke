@@ -118,7 +118,7 @@ public class DirectCreateRestampGuardTests
 
     [Theory(DisplayName = "#4948 must fire on the writers themselves: each create of theirs is one the guard reads")]
     [InlineData("SignalWriter.cs", 1)]
-    [InlineData("DecisionRecordWriter.cs", 3)]
+    [InlineData("DecisionRecordWriter.cs", 2)]
     [InlineData("CommunicationService.cs", 2)]
     [InlineData("TodoGenerationService.cs", 1)]
     [InlineData("TaskActionCore.cs", 1)]

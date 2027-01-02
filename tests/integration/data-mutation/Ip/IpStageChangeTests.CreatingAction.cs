@@ -94,7 +94,7 @@ public partial class IpStageChangeTests
 
     private Task<IResult> ChangeAndRaise(object body, IpCreatingActionRaiser raiser, CancellationToken ct = default, ILogger? log = null) =>
         IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, log ?? NullLogger.Instance,
-            "trace-062", ct, new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken));
+            "trace-062", ct, new FixedClock(Now), _records, new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken));
 
     private void StoredAt(Guid stage, long lifecycle)
     {

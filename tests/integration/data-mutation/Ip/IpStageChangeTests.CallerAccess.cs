@@ -30,7 +30,7 @@ public partial class IpStageChangeTests
 
     private Task<IResult> ChangeLogged(object body, IpBaseDateChange.WriteAccess? access) =>
         IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, access, _log, "trace-def40c",
-            CancellationToken.None, new FixedClock(Now));
+            CancellationToken.None, new FixedClock(Now), _records);
 
     private Task<IResult> ChangeLogged(object body) => ChangeLogged(body, Access);
 

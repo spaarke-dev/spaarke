@@ -53,8 +53,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// the non-routine close and any write.</para>
 /// <para><b>A non-routine close is a Decision (task 023 criterion 4, owner option a, 2026-12-09; uac-r2 conditions).</b> A close for a
 /// non-routine reason (abandon, withdraw, surrender, stop prosecution) is written with its Decision Record entry in ONE transaction on the
-/// writer identity, after every check above, the caller's access included (<see cref="CloseNonRoutineAsync"/>). A routine close
-/// (Expired, Not filed, a route-completed reason, and so on) is the application's ordinary write and records no decision.</para>
+/// writer identity, after every check above, the caller's access included (<see cref="CloseNonRoutineAsync"/>).</para>
+/// <para><b>Every other change into, out of or within Closed is recorded too.</b> A close for a routine reason (Expired, Not filed, a route-completed reason, and so
+/// on), another closing stage or closed reason of a closed right, and a reopening are written with their Decision Record in ONE transaction on the writer
+/// identity, after the same checks (<see cref="WriteClosedStateAsync"/>). <see cref="WriteStageAsync"/> refuses them.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="IpKeyFieldChange"/> (the typed key-field change) and the
 /// generic update paths. Extension: the key-field change takes key fields and writes only what it changes; a stage change also
 /// derives and writes the status, stamps the approval and decides a close, so it is a second typed operation over the same reads and
@@ -210,7 +212,7 @@ internal static partial class IpStageChange
         var now = (clock ?? TimeProvider.System).GetUtcNow();
 
         // ── Task 064: a right closed as lapsed goes back to an active stage through the reinstatement only, which records the decision ──────
-        var (correctsLapsed, reinstatementRequired) = await ReinstatementRequiredAsync(
+        var (closedAs, correctsLapsed, reinstatementRequired) = await ReinstatementRequiredAsync(
             onRight, access, derived, status.ClosedReason, user, entities, resolveGateway, logger, traceId, now, ct).ConfigureAwait(false);
         if (reinstatementRequired is not null)
             return reinstatementRequired;
@@ -225,11 +227,21 @@ internal static partial class IpStageChange
 
         // ── A non-routine close is a Decision (FR-14): written with its Decision Record (CloseNonRoutineAsync), never by the routine write ──
         var nonRoutine = IpStatusRules.NonRoutineCloseRefusal(status) is not null ? status.ClosedReason : null;
-        if (nonRoutine is not null && (change.NamedUser || change.NamedContact || change.NamedOn))
+        // ── So is every other change into, out of or within Closed (WriteClosedStateAsync) ──
+        var ofClosed = derived.IsClosed || IsClosed(stored);
+        if (ofClosed && !derived.IsClosed && string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase))
+        {
+            // That stage stamps the filing approval, which is not among the columns of a recorded change.
+            return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid,
+                "Reopen the right to another stage first, then approve it.", traceId);
+        }
+
+        if (ofClosed && (change.NamedUser || change.NamedContact || change.NamedOn))
         {
             // It changes the status only; the filing approval is a separate change (nothing from the body reaches the writer).
             return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid,
-                "Nothing was changed: a close for this reason does not change the filing approval; send the approval in a separate change.", traceId);
+                $"Nothing was changed: {(derived.IsClosed ? "a close for this reason" : "a reopening")} does not change the filing approval; send the approval in a separate change.",
+                traceId);
         }
 
         // ── The approval stamp (design §5.5.6): a move to Approved to file stamps what the caller did not give ──────────────
@@ -270,13 +282,15 @@ internal static partial class IpStageChange
 
         // The checks are done: a caller who disconnects stops neither the write nor what follows it (the log of who did it, the raise).
         var reopens = Reopens(stored, derived);
-        var (notWritten, outcomeUnknown) = await WriteStageAsync(write!, entities, clock ?? TimeProvider.System, logger, traceId, CancellationToken.None).ConfigureAwait(false);
-        if (notWritten is not null)
+        var (ended, outcomeUnknown) = ofClosed
+            ? await WriteClosedStateAsync(write!, stage, closedAs, status.ClosedReason, user, closeRecords, logger, traceId, now, ct).ConfigureAwait(false)
+            : await WriteStageAsync(write!, entities, clock ?? TimeProvider.System, logger, traceId, CancellationToken.None).ConfigureAwait(false);
+        if (ended is not null)
         {
             // Rules-engine task 405d: a reopen that may have been saved is signalled all the same; the answer stays what it is.
             if (outcomeUnknown && reopens && await ReopenMayBeSavedAsync(id, stored.Version, stage.Id, derived, entities, logger, traceId).ConfigureAwait(false))
                 await Engine.IpReopenRaise.AfterReopenAsync(resolveGateway, id, stored.Version, onRight.ActingUser, logger).ConfigureAwait(false);
-            return notWritten;
+            return ended;
         }
 
         // DEF-40 (c): the row's Modified By is the application, so this line is the record of who moved it (their systemuserid).
@@ -596,7 +610,7 @@ internal static partial class IpStageChange
     }
 
     /// <summary>
-    /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
+    /// The ONE application write of a stage change that neither starts from nor ends in Closed (any other throws, before the write): exactly the checked columns, in one update, conditional on the version read before the
     /// check. <c>null</c> when it committed. After a version conflict the stored right decides (<see cref="IpProcessingJobStore.HeldAfterConflictAsync"/>):
     /// when it holds every column written, the write is saved (<c>null</c>); when it does not, 409 <see cref="IpErrorCodes.ChangeConflict"/>. A right that
     /// could not be read then, and any other failure (the right deleted in between, Dataverse throttling, no answer), is 500
@@ -606,6 +620,9 @@ internal static partial class IpStageChange
         CheckedWrite write, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId, CancellationToken ct)
     {
         var id = write.Right.RightId;
+        if (IsClosed(write.Right.Stored) || write.Fields.GetValueOrDefault(IpStatusRules.LifecycleColumn) is OptionSetValue { Value: (int)IpStatusRules.ClosedLifecycle })
+            throw new InvalidOperationException("A change into, out of or within Closed is written with its Decision Record.");
+
         try
         {
             await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, id, write.RowVersion,
@@ -799,8 +816,8 @@ internal static partial class IpStageChange
     // =====================================================================================
 
     /// <summary>
-    /// uac-r2 condition 3: the ONE set of IP right columns the stage change owns. The application's update (routine path) and the writer-identity
-    /// update (non-routine close) set columns from this set only, and never an owner, state, status or access column. Pinned by
+    /// uac-r2 condition 3: the ONE set of IP right columns the stage change owns. The application's update and the writer-identity
+    /// updates (into, out of or within Closed) set columns from this set only, and never an owner, state, status or access column. Pinned by
     /// <c>IpStageChangeFieldSecurityGuardTests</c> (condition 2, as amended 2026-12-22: one of them may be field-secured only while both writes
     /// require the caller's record-rights check, <see cref="CheckedWrite"/>).
     /// </summary>
@@ -828,8 +845,8 @@ internal static partial class IpStageChange
         IpStatusRules.St27StageColumn,
     ];
 
-    /// <summary>The columns the writer-identity close sets: the stage, the closed reason, the three derived status columns and who closed it (a subset of
-    /// <see cref="StageChangeColumns"/>; a non-routine close never changes the filing approval).</summary>
+    /// <summary>The columns the writer identity sets on a right (a close, a reopening, a reinstatement): the stage, the closed reason, the three derived status columns and who closed it (a subset of
+    /// <see cref="StageChangeColumns"/>; none of them changes the filing approval).</summary>
     internal static readonly IReadOnlyList<string> NonRoutineCloseColumns =
     [
         IpClassificationRules.StageColumn,
@@ -959,14 +976,14 @@ internal static partial class IpStageChange
 
     /// <summary>
     /// Task 031 (walls) hook point: an ethical wall around the right is checked HERE, after the caller's access and before either writer-identity
-    /// transaction (the non-routine close, and task 064's reinstatement). Walls are not on this branch, so it does nothing yet; it exists so the check has one named place to land.
+    /// transaction (the non-routine close, task 064's reinstatement, and every other change into, out of or within Closed). Walls are not on this branch, so it does nothing yet; it exists so the check has one named place to land.
     /// </summary>
     private static void NonRoutineCloseWallHook()
     {
     }
 
     /// <summary>
-    /// Condition 3: the writer-identity update of the right (the close's, and task 064's reinstatement: the same columns), built server-side from <paramref name="fields"/> (<see cref="StatusFields"/>:
+    /// Condition 3: the writer-identity update of the right (the closes', the reopening's and task 064's reinstatement: the same columns), built server-side from <paramref name="fields"/> (<see cref="StatusFields"/>:
     /// <see cref="NonRoutineCloseColumns"/> only; a cleared one null), conditional on <paramref name="rowVersion"/> (read in this request).
     /// </summary>
     internal static UpdateRequest BuildCloseUpdate(Guid rightId, string rowVersion, IReadOnlyDictionary<string, object> fields)

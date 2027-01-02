@@ -77,7 +77,7 @@ public class DecisionRecordContextImmutabilityTests
     /// identity, so the "already recorded" lookups match only rows the writer created); it writes nothing.</remarks>
     // spaarke-ip-module-r1 task 023 criterion 4 (owner option a, 2026-12-09): + ExecuteTransactionAsync, the IP close's one transaction. It
     // CREATES the Decision Record (a CreateRequest) beside the right's version-conditional update; it never updates a Decision Record
-    // (CommitIpCloseAsync refuses a target that is not sprk_ipright), so the record stays create-only. Task 064's CommitIpReinstateAsync likewise.
+    // (each commit refuses a target that is not sprk_ipright), so the record stays create-only. SendIpRightAsync sends it for every commit.
     private static readonly HashSet<string> AllowedWriterClientCalls = new(StringComparer.Ordinal) { "CreateAsync", "RetrieveAsync", "GetWriterUserIdAsync", "ExecuteTransactionAsync" };
 
     /// <summary>A Decision Record row addressed for an update through a string literal: a Web API path to one row
@@ -217,9 +217,9 @@ public class DecisionRecordContextImmutabilityTests
 
     private static readonly Regex WriterClientCreate = new(@"\b_writerClient\s*\.\s*CreateAsync\s*\(", RegexOptions.Compiled);
 
-    /// <summary>The members that create a record inside a transaction with the right's update, one CreateRequest each: the IP close, and task 064's
-    /// reinstatement.</summary>
-    private static readonly string[] IpTransactionCommits = ["CommitIpCloseAsync", "CommitIpReinstateAsync"];
+    /// <summary>The member that creates a record inside a transaction with the right's update, with one CreateRequest: every commit of an IP right sends
+    /// through it.</summary>
+    private static readonly string[] IpTransactionSenders = ["SendIpRightAsync"];
 
     private static readonly Regex IpCloseCreateRequest = new(@"\bnew\s+(?:Microsoft\.Xrm\.Sdk\.Messages\.)?CreateRequest\b", RegexOptions.Compiled);
 
@@ -270,15 +270,12 @@ public class DecisionRecordContextImmutabilityTests
         var batchCountReaching = matchReaching.Replace("WriteMatchConfirmationAsync", "WriteImportBatchDontMonitorDecisionAsync");
         var batchCountNotReaching = matchNotReaching.Replace("WriteMatchConfirmationAsync", "WriteImportBatchDontMonitorDecisionAsync");
 
-        // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the IP close's ONE CreateRequest, inside CommitIpCloseAsync; task 064: the
-        // reinstatement's ONE, inside CommitIpReinstateAsync.
-        const string reinstateCommit = "    internal async Task CommitIpReinstateAsync(IpReinstateDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)\n"
-            + "    {\n        await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct);\n    }";
-        const string ipCommit = "    internal async Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)\n"
-            + "    {\n        await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct);\n    }";
+        // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the ONE CreateRequest of every IP right commit, inside SendIpRightAsync.
+        const string ipSend = "    private async Task SendIpRightAsync(UpdateRequest rightUpdate, Entity create, CancellationToken ct)\n"
+            + "    {\n        await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = create }], ct);\n    }";
 
         string Writer(string gateBody, string extra = "", string clearedBody = "        return await CreateAsync(review, plan, null, ct);", string billing = billingReaching,
-            string procedure = procedureReaching, string importBatch = importBatchReaching, string match = matchReaching, string commit = ipCommit, string reinstate = reinstateCommit,
+            string procedure = procedureReaching, string importBatch = importBatchReaching, string match = matchReaching, string send = ipSend,
             string? dontMonitor = null, string? batchCount = null) => SourceScan.CodeText(new[]
         {
             "public sealed class DecisionRecordWriter",
@@ -309,9 +306,7 @@ public class DecisionRecordContextImmutabilityTests
             "",
             batchCount ?? batchCountReaching,
             "",
-            commit,
-            "",
-            reinstate,
+            send,
             "",
             "    private async Task<R> CreateAsync(A request, Plan plan, DecisionRecordOwner? o, CancellationToken ct)",
             "    {",
@@ -374,22 +369,22 @@ public class DecisionRecordContextImmutabilityTests
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
             batchCount: batchCountReaching.Replace("WriteImportBatchDontMonitorDecisionAsync", "WriteBatchCountAsync"))));
 
-        // Must fire (uac-r2 review item 1): a second CreateRequest (another member builds its own transaction create), the IP close's create
-        // moved out of CommitIpCloseAsync, or none at all.
+        // Must fire (uac-r2 review item 1): a second CreateRequest (another member, a commit included, builds its own transaction create), the one create
+        // moved out of SendIpRightAsync, none at all, or a second one inside it.
+        foreach (var member in new[] { "Other", "CommitIpCloseAsync", "CommitIpReinstateAsync", "CommitIpRightClosedAsync" })
+        {
+            Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+                $"    private async Task {member}(Entity e) {{ await _writerClient.ExecuteTransactionAsync([new CreateRequest {{ Target = e }}], CancellationToken.None); }}")));
+        }
+
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
-            "    private async Task Other(Entity e) { await _writerClient.ExecuteTransactionAsync([new CreateRequest { Target = e }], CancellationToken.None); }")));
+            send: ipSend.Replace("SendIpRightAsync", "SendAnythingAsync"))));
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", send: "")));
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
-            commit: ipCommit.Replace("CommitIpCloseAsync", "CommitAnythingAsync"))));
-        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", commit: "")));
-        // Must fire (task 064): the reinstatement's create moved out of its commit, gone, or a second one inside it.
-        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
-            reinstate: reinstateCommit.Replace("CommitIpReinstateAsync", "CommitAnythingAsync"))));
-        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", reinstate: "")));
-        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
-            reinstate: reinstateCommit.Replace("[rightUpdate,", "[new CreateRequest(),"))));
+            send: ipSend.Replace("[rightUpdate,", "[new CreateRequest(),"))));
         // Must fire: odd spacing does not hide a second one (a new spread over two lines, in another member).
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
-            commit: ipCommit.Replace("new CreateRequest {", "new   CreateRequest  {") + "\n    private void Two(Entity e) { var c = new\n CreateRequest(); }")));
+            send: ipSend.Replace("new CreateRequest {", "new   CreateRequest  {") + "\n    private void Two(Entity e) { var c = new\n CreateRequest(); }")));
     }
 
     [Fact(DisplayName = "Issue #2212 / D-34: every public Decision Record write-result member of the writer is a listed entry point")]
@@ -493,7 +488,7 @@ public class DecisionRecordContextImmutabilityTests
         }
 
         // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the IP close's transaction creates the record through a CreateRequest, a second
-        // create site beside the shared CreateAsync. Exactly one per commit (each checks its table and derived id; task 064 adds the second); the IL half
+        // create site beside the shared CreateAsync. Exactly one, in the member every commit sends through (each commit checks its table and derived id first); the IL half
         // (any newobj CreateRequest in the writer's types, target-typed new included) is IpCloseWriterCallSiteGuardTests.
         var createRequests = IpCloseCreateRequest.Matches(code).ToList();
         var createRequestOwners = new List<string>();
@@ -502,17 +497,17 @@ public class DecisionRecordContextImmutabilityTests
             var owner = members.LastOrDefault(d => d.Index <= createRequest.Index);
             var name = owner is null ? "(file)" : NameOf(owner);
             createRequestOwners.Add(name);
-            if (!IpTransactionCommits.Contains(name))
+            if (!IpTransactionSenders.Contains(name))
             {
-                problems.Add($"new CreateRequest in {name} (line {SourceScan.LineOf(code, createRequest.Index)}), not in {string.Join(" or ", IpTransactionCommits)}");
+                problems.Add($"new CreateRequest in {name} (line {SourceScan.LineOf(code, createRequest.Index)}), not in {string.Join(" or ", IpTransactionSenders)}");
             }
         }
 
-        foreach (var commit in IpTransactionCommits)
+        foreach (var sender in IpTransactionSenders)
         {
-            var count = createRequestOwners.Count(o => o == commit);
+            var count = createRequestOwners.Count(o => o == sender);
             if (count != 1)
-                problems.Add($"{count} new CreateRequest sites in {commit} (expected exactly 1)");
+                problems.Add($"{count} new CreateRequest sites in {sender} (expected exactly 1)");
         }
 
         foreach (var entry in CreateEntryPoints)

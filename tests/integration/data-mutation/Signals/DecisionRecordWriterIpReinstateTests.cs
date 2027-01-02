@@ -326,7 +326,11 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
     public static TheoryData<string, string> EachWayWithEachCode()
     {
         var data = new TheoryData<string, string>();
-        foreach (var code in new[] { DecisionActionCatalog.IpReinstateCode, DecisionActionCatalog.IpRenewalLapsedCode, " IP-Reinstate ", "IP-Renewal-Lapsed" })
+        foreach (var code in new[]
+                 {
+                     DecisionActionCatalog.IpReinstateCode, DecisionActionCatalog.IpRenewalLapsedCode, " IP-Reinstate ", "IP-Renewal-Lapsed",
+                     DecisionActionCatalog.IpRightClosedCode, DecisionActionCatalog.IpRightReopenedCode, " IP-Right-Closed ", "IP-RIGHT-REOPENED",
+                 })
         {
             foreach (var way in new[]
                      {
@@ -346,10 +350,11 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
         return data;
     }
 
-    /// <summary>Every general way of recording a decision, each with everything else in order. The code of the reinstatement and that of the system's lapse are refused.</summary>
+    /// <summary>Every general way of recording a decision, each with everything else in order. The codes of the reinstatement, of the system's lapse,
+    /// and of a right's routine close and reopening are refused.</summary>
     [Theory]
     [MemberData(nameof(EachWayWithEachCode))]
-    public async Task EveryGeneralWayOfRecordingADecision_RefusesTheReinstateCode(string way, string code)
+    public async Task EveryGeneralWayOfRecordingADecision_RefusesACodeOfItsOwnEntry(string way, string code)
     {
         var (h, writer) = World();
         var right = new DecisionRecordRef("sprk_ipright", RightId);

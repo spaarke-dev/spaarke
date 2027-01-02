@@ -624,7 +624,7 @@ public partial class IpEndpointsContractTests
         gateway.VerifyNoOtherCalls();
     }
 
-    /// <summary>A reopen over HTTP: the application's write, and the rules engine is told which right, which version it left and which person.</summary>
+    /// <summary>A reopen over HTTP: the writer's one transaction with its Decision Record, and the rules engine is told which right, which version it left and which person.</summary>
     [Fact]
     public async Task ChangeIpStage_FromClosedToAnActiveStage_Returns204_AndTellsTheEngineOfTheReopen()
     {
@@ -664,14 +664,16 @@ public partial class IpEndpointsContractTests
             .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.Append);
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
-        application.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", Right, "7", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+        var writer = new DecisionRecordWriterTests.Harness();
+        IpReinstatementTests.FiledUnder(writer, Right, Guid.NewGuid());
+        writer.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ExecuteTransactionResponse());
         var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
         gateway.Setup(g => g.RaiseReopenedAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
         _factory.CallerSlot.Set(caller);
         _factory.ProbeSlot.Set(probe.Object);
         _factory.AppSlot.Set(application.Object);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(writer));
         _factory.GatewaySlot.Set(gateway.Object);
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
@@ -679,6 +681,9 @@ public partial class IpEndpointsContractTests
         var response = await client.PatchAsJsonAsync($"/api/ip/rights/{Right:D}/stage", new { sprk_stageid = granted });
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        var record = DecisionRecordWriter.DecisionRecordIdOf(IpRightStateDecisionKey.IdOf(Right, "7"));
+        writer.Org.Verify(o => o.ExecuteAsync(
+            It.Is<ExecuteTransactionRequest>(t => t.Requests.OfType<CreateRequest>().Single().Target.Id == record), It.IsAny<CancellationToken>()), Times.Once);
         gateway.Verify(g => g.RaiseReopenedAsync(Right, 7, person, It.IsAny<CancellationToken>()), Times.Once);
         gateway.VerifyNoOtherCalls();
     }

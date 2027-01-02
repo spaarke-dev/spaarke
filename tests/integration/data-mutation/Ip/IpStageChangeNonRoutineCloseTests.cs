@@ -825,36 +825,45 @@ public sealed class IpStageChangeNonRoutineCloseTests
     }
 
     // =====================================================================================
-    // The routine close is the application's ordinary write (no Decision Record)
+    // A routine close has its own record, never a non-routine one
     // =====================================================================================
 
     [Fact]
-    public async Task ARoutineClose_IsTheApplicationsOneWrite_WithNoDecisionRecord_AndNoWriterTransaction()
+    public async Task ARoutineClose_IsTheWritersTransaction_WithItsOwnRecord_AndNoNonRoutineOne()
     {
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") })).Should().BeOfType<NoContent>();
 
-        var (table, id, version, fields) = _writes.Should().ContainSingle().Subject;
-        (table, id, version).Should().Be(("sprk_ipright", RightId, "7"));
-        fields["sprk_lifecycle"].Should().Be(new OptionSetValue((int)Closed));
-        _transactions.Should().BeEmpty();
+        RoutinelyClosed(NotFiled);
         _asked.Should().ContainSingle("a routine close is checked as the caller by the same check").Which.Should().Equal(("sprk_iprights", RightId));
+    }
+
+    /// <summary>The one transaction of a routine close: the right's conditional update, and the record of the routine close that names the caller.</summary>
+    private void RoutinelyClosed(Guid reason)
+    {
+        var requests = _transactions.Should().ContainSingle().Subject.Requests;
+        requests.Should().HaveCount(2);
+        var right = requests.OfType<UpdateRequest>().Should().ContainSingle().Subject.Target;
+        (right.LogicalName, right.Id, right.RowVersion).Should().Be(("sprk_ipright", RightId, "7"));
+        right["sprk_lifecycle"].Should().Be(new OptionSetValue((int)Closed));
+        right["sprk_closedreasonid"].Should().Be(new EntityReference("sprk_ipclosedreason_ref", reason));
+        var record = requests.OfType<CreateRequest>().Should().ContainSingle().Subject.Target;
+        record.GetAttributeValue<string>("sprk_actioncode").Should().Be("ip-right-closed");
+        record.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(ActingUser);
+        _writes.Should().BeEmpty("the application writes no close");
+        _h.Created.Should().BeEmpty("the record is created only inside the transaction");
     }
 
     /// <summary>
     /// Task 064a (task-064-notes.md §4, AC2; owner R8): after the renewal's abandon (W5 ABANDON or a standing DO_NOT_RENEW, whose Decision
-    /// Record is the decision of record), a person closing the right as Lapsed is a ROUTINE close: the application's ordinary write, with no second
-    /// Decision Record and no writer transaction. The stage route reads no renewal, so nothing about the abandon changes this.
+    /// Record is the decision of record), a person closing the right as Lapsed is a ROUTINE close: it has the routine close's own record, and no second
+    /// record of the abandon. The stage route reads no renewal, so nothing about the abandon changes this.
     /// </summary>
     [Fact]
-    public async Task AfterTheRenewalsAbandon_ALapsedClose_IsRoutine_WithNoSecondDecisionRecord()
+    public async Task AfterTheRenewalsAbandon_ALapsedClose_IsRoutine_WithNoSecondRecordOfTheAbandon()
     {
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Lapsed.ToString("D") })).Should().BeOfType<NoContent>();
 
-        var fields = _writes.Should().ContainSingle().Subject.Fields;
-        fields["sprk_lifecycle"].Should().Be(new OptionSetValue((int)Closed));
-        fields["sprk_closedreasonid"].Should().Be(new EntityReference("sprk_ipclosedreason_ref", Lapsed));
-        _transactions.Should().BeEmpty();
-        _h.Created.Should().BeEmpty("the abandon's record is the decision of record; the lapse close writes none");
+        RoutinelyClosed(Lapsed);
         _h.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         _caller.Rows.Keys.Should().NotContain(k => k.StartsWith("sprk_iprenewal", StringComparison.Ordinal));
     }

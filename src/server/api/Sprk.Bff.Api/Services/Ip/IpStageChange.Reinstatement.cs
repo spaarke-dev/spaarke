@@ -360,7 +360,7 @@ internal static partial class IpStageChange
         {
             record = await records.BuildIpReinstateDecisionAsync(facts, person, now, ct).ConfigureAwait(false);
             // The writer's connection and identity first: without them nothing is sent, so that failure is known to have changed nothing.
-            if (!await WriterAnswersAsync(id, records, logger, traceId, ct).ConfigureAwait(false))
+            if (!await WriterAnswersAsync(id, records, ReinstateTag, "not reinstated", logger, traceId, ct).ConfigureAwait(false))
                 return CheckFailed(NotRecordedDetail, traceId);
             // Never the request's token: the checks are done, and a caller who disconnects stops neither the write nor what follows it.
             await records.CommitIpReinstateAsync(record, BuildCloseUpdate(id, write.RowVersion, write.Fields), CancellationToken.None).ConfigureAwait(false);
@@ -398,7 +398,8 @@ internal static partial class IpStageChange
     private const string NotRecordedDetail = "The reinstatement could not be recorded as a Decision, so nothing was changed.";
 
     /// <summary>Whether the identity that writes the Decision Record can be reached now. False: nothing was sent.</summary>
-    private static async Task<bool> WriterAnswersAsync(Guid id, DecisionRecordWriter records, ILogger logger, string traceId, CancellationToken ct)
+    private static async Task<bool> WriterAnswersAsync(
+        Guid id, DecisionRecordWriter records, string tag, string notDone, ILogger logger, string traceId, CancellationToken ct)
     {
         try
         {
@@ -407,8 +408,8 @@ internal static partial class IpStageChange
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError("{Tag} {Id}: not reinstated: the Decision Record writer does not answer ({ExceptionType}) (traceId={TraceId})",
-                ReinstateTag, id, ex.GetType().Name, traceId);
+            logger.LogError("{Tag} {Id}: {NotDone}: the Decision Record writer does not answer ({ExceptionType}) (traceId={TraceId})",
+                tag, id, notDone, ex.GetType().Name, traceId);
             return false;
         }
     }
@@ -492,10 +493,11 @@ internal static partial class IpStageChange
     /// The stage route, for a right that is Closed as LAPSED: a move to a stage that does not close is always refused (the reinstatement records it),
     /// and another closed reason is refused when the right's renewals show a lapse (<see cref="IpReinstatementRules.ShowsALapse"/>), because the right
     /// did lapse. Another reason is a correction, and allowed, when they show none; the caller's rights on the renewal rows are asked first. The same reason again is no change. A history that cannot be read
-    /// refuses, retryable. No refusal: allowed, or the right is not one of those; <c>CorrectsLapsed</c> says that the move is that correction. Asked
+    /// refuses, retryable. No refusal: allowed, or the right is not one of those; <c>CorrectsLapsed</c> says that the move is that correction, and
+    /// <c>ClosedAs</c> is the code of the stored closed reason, null where there is none. Asked
     /// after the caller's Write and before any write. The refusal says whether the right can be reinstated here.
     /// </summary>
-    private static async Task<(bool CorrectsLapsed, IResult? Refusal)> ReinstatementRequiredAsync(
+    private static async Task<(string? ClosedAs, bool CorrectsLapsed, IResult? Refusal)> ReinstatementRequiredAsync(
         CallerOnRight onRight, IpBaseDateChange.WriteAccess? access, IpStatusRules.Derived moved, IpStatusRules.IpClosedReason? reason, IDataverseUserClient user,
         IGenericEntityService entities, Func<Engine.IIpRulesEngineGateway?>? resolveGateway, ILogger logger, string traceId, DateTimeOffset now,
         CancellationToken ct)
@@ -503,24 +505,24 @@ internal static partial class IpStageChange
         var id = onRight.RightId;
         var (closedAs, failure) = await StoredClosedReasonAsync(id, onRight.Stored, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (failure is not null)
-            return (false, failure);
+            return (null, false, failure);
         if (closedAs != IpRenewalDecisionWriter.LapsedClosedReasonCode)
-            return (false, null);
+            return (closedAs, false, null);
 
         if (moved.IsClosed)
         {
             if (reason?.Code == closedAs)
-                return (false, null);
+                return (closedAs, false, null);
             if (await RenewalsRefusalAsync(onRight, access, HistoryColumns, entities, logger, traceId, ct).ConfigureAwait(false) is { } notReadable)
-                return (false, notReadable);
+                return (closedAs, false, notReadable);
             var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
             if (unreadable is not null)
-                return (false, unreadable);
+                return (closedAs, false, unreadable);
             if (!IpReinstatementRules.ShowsALapse(history!, now.UtcDateTime))
-                return (true, null);
+                return (closedAs, true, null);
         }
 
-        return (false, Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired,
+        return (closedAs, false, Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired,
             TakesReinstatement(id, resolveGateway, logger, traceId)
                 ? "This right is closed as lapsed, so nothing was changed. Reinstate it first. If it must be closed for another reason, close it again after that."
                 : "This right is closed as lapsed, so nothing was changed. " + NotAvailableDetail,
@@ -702,7 +704,7 @@ internal static partial class IpStageChange
         IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, detail, traceId);
 
     // =====================================================================================
-    // What the two transactions may do to the right (asked by DecisionRecordWriter)
+    // What the writer identity's transactions may do to the right (asked by DecisionRecordWriter)
     // =====================================================================================
 
     /// <summary>Whether an update of a right closes it: the Closed lifecycle and a closed reason, with a stage. Pure.</summary>
@@ -714,6 +716,12 @@ internal static partial class IpStageChange
     /// cleared (named, and null). Pure.</summary>
     internal static bool Opens(Entity right) =>
         NamesAStage(right) && LifecycleOf(right) is { } lifecycle && lifecycle is not (IpFilingTypeReader.PlannedLifecycle or IpStatusRules.ClosedLifecycle)
+        && right.Attributes.TryGetValue(IpStatusRules.ClosedReasonColumn, out var reason) && reason is null;
+
+    /// <summary>Whether an update of a right leaves it not closed: a lifecycle other than Closed (Planned or an active one), a stage, and the closed reason
+    /// cleared. Pure.</summary>
+    internal static bool LeavesClosed(Entity right) =>
+        NamesAStage(right) && LifecycleOf(right) is { } lifecycle && lifecycle != IpStatusRules.ClosedLifecycle
         && right.Attributes.TryGetValue(IpStatusRules.ClosedReasonColumn, out var reason) && reason is null;
 
     private static bool NamesAStage(Entity right) =>

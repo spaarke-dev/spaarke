@@ -18,7 +18,7 @@ namespace Spaarke.ArchTests;
 /// none as the user. <c>WriteStageAsync</c> and <c>CloseNonRoutineAsync</c> take a <c>CheckedWrite</c>; it and the <c>CallerOnRight</c> it is made from
 /// have private constructors that only their own check calls, are sealed classes (a record could be copied with other columns), and every step is reached
 /// from <c>ApplyAsync</c> only. The reinstatement (task 064) uses the same two checks, named step by step in <see cref="ReinstatementSteps"/>; its write is the
-/// writer identity's, takes the same result first, and is pinned by <see cref="IpCloseWriterCallSiteGuardTests"/>. The compiler already refuses a write without the check; this guard stops the check from being widened.</item>
+/// writer identity's, takes the same result first, and is pinned by <see cref="IpCloseWriterCallSiteGuardTests"/>, as is <c>WriteClosedStateAsync</c>'s (a routine close or a reopening). The compiler already refuses a write without the check; this guard stops the check from being widened.</item>
 /// <item><b>No second status writer.</b> No other type that writes and names the right names one of its five status columns (stage, closed reason, lifecycle,
 /// ST.27 state and stage), in the BFF or the shared Dataverse library, outside <see cref="Reviewed"/>.</item>
 /// <item><b>Every change of a stored right compares its status first</b> (uac-r2, 2026-12-22). No other type that writes and names the right names one of its
@@ -87,10 +87,14 @@ public class IpStageChangeAppWriteGuardTests
     {
         using var module = Bff();
         var problems = Problems(module, References(module), Real, ReinstatementSteps);
-        // The reinstatement's write takes the same check result first, as the close's does.
-        if (CommitReinstatement.Parameters.Split(',')[0] != Real.WriteType)
-            problems.Add($"{CommitReinstatement.Name} does not take the check's result ({Real.WriteType}) first");
-        problems.AddRange(DeclarationProblems(module, CommitReinstatement, "reinstatement's write"));
+        // The reinstatement's write, and the one of a routine close or a reopening, take the same check result first, as the non-routine close's does.
+        foreach (var write in new[] { CommitReinstatement, WriteClosedState })
+        {
+            if (write.Parameters.Split(',')[0] != Real.WriteType)
+                problems.Add($"{write.Name} does not take the check's result ({Real.WriteType}) first");
+            problems.AddRange(DeclarationProblems(module, write, "write of the writer identity"));
+        }
+
         Assert.True(problems.Count == 0,
             "The stage change writes as the application, so its write must stay single and behind the caller's record-rights check (uac-r2, DEF-40 (c)):\n  "
             + string.Join("\n  ", problems));
@@ -243,8 +247,8 @@ public class IpStageChangeAppWriteGuardTests
     internal static readonly IReadOnlyDictionary<string, (string Columns, string Reason)> Reviewed = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
     {
         ["Sprk.Bff.Api.Services.Signals.DecisionRecordWriter"] = ("NonRoutineCloseColumns",
-            "The non-routine close's transaction: the list only refuses an attribute outside it. The update is built by IpStageChange.BuildCloseUpdate from a "
-            + "CheckedWrite, and its one caller is pinned (IpCloseWriterCallSiteGuardTests)."),
+            "The transactions of the closes, the reinstatement and the reopening: the list only refuses an attribute outside it. The update is built by "
+            + "IpStageChange.BuildCloseUpdate from a CheckedWrite, and the callers are pinned (IpCloseWriterCallSiteGuardTests)."),
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService"] = ("sprk_lifecycle",
             "The create: reads the lifecycle the status rule derived, to log a create with no creating-action request. The status columns are writer-only or derived there."),
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange"] = ("DerivedColumns, sprk_closedreasonid, sprk_lifecycle, sprk_stageid",
