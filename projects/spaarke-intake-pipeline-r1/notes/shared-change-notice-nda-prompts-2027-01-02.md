@@ -35,15 +35,27 @@ the draft's own words; and a sentence must stay complete after an edit.
 
 | | Old text | Final text |
 |---|---|---|
-| Edits refused | 1 of 52 | 0 of 53 |
+| Edits refused | 1 of 52 | 0 of 47 |
 | Return clause that meets the Fallback | rewritten in 3 of 3 | accepted in 3 of 3 |
-| Use clause that meets the Fallback | rewritten in 3 of 3 | accepted in 2 of 3 |
+| Use clause that meets the Fallback | rewritten in 3 of 3 | accepted in 3 of 3 |
+| Prior-possession exclusion that meets the Fallback | rewritten in 3 of 3 | accepted in 3 of 3 |
 | Business facts asked | 0 of 3 | 3 of 3 |
 | Venue | replaced in 3 of 3 | asked in 3 of 3 |
+| Governing law | changed with the venue in 3 of 3 | changed in 3 of 3, with its own comment and row |
 | Whole clauses not word for word | 1 | 0 |
 
-The model varies from run to run, and three documents are a small sample. The comment on the governing-law edit was asked for after
-the last run.
+Three more made-up drafts, final text: courts named but no law (only the law sentence is added), an unrelated law with non-exclusive courts
+(the law is changed), and no home state shown (a question, no change). Perpetual obligations get a comment, as the standard asks.
+
+The model varies from run to run, and six documents are a small sample. The line on an acceptable venue was
+tightened after these runs; only the second extra draft was run again with it.
+
+## Two readings of the standard, for its owner to confirm
+
+- Non-exclusive jurisdiction, the second alternative in the governing-law Fallback, excuses only the courts, never an unrelated law.
+- A Representatives clause that binds them but is silent on responsibility meets the Fallback and is accepted, by the owner's decision
+  of 2026-12-31: a Fallback excuses what a clause leaves out. The Prohibited line "No responsibility for Representatives" then
+  applies only to a clause that says so.
 
 ## Who must change something
 
