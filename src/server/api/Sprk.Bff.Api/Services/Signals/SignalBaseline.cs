@@ -23,6 +23,9 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// same lease and renews it as the scheduler does (<see cref="ScheduledJobLeaseHold"/>), so the two never run together; a scheduled run that
 /// falls due meanwhile is skipped by the scheduler. Event triggers and the re-evaluation after a publish take no lease: the key of a Signal's
 /// episode decides between them and a pass.</para>
+/// <para><b>The batch.</b> Nothing locks it. A call reads it again before each policy and before every
+/// <see cref="SignalReevaluationJob.BaselineWritesPerCheck"/> writes, and stops when it is not as the call found it
+/// (<see cref="BatchChanged"/>).</para>
 /// <para><b>Codes.</b> A code on a lookup column compares with the text of the match column that the trigger policy names for it; a policy that
 /// names none for a tested lookup is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
 /// <para><b>Registration.</b> <c>MonitoringModule</c>, for its first caller, the Don't Monitor route.</para>
@@ -40,6 +43,10 @@ public sealed class SignalBaseline
 
     /// <summary>The batch is not in Baselining.</summary>
     public const string BatchNotBaselining = "batch_not_baselining";
+
+    /// <summary>The batch's status, policy hash or row version changed during the call. What was written before that stands
+    /// (<see cref="SignalBaselineResult.Baselined"/>).</summary>
+    public const string BatchChanged = "batch_changed";
 
     /// <summary>The policy, its hash as the caller has it and the hash stored on the batch are not all the same.</summary>
     public const string TriggerPolicyChanged = "trigger_policy_changed";
@@ -116,6 +123,7 @@ public sealed class SignalBaseline
 
         return UnderLeaseAsync(cursor, async (hold, token) =>
         {
+            var startedOn = _time.GetUtcNow().UtcDateTime;
             var batch = await _batches.ReadAsync(batchId, extraColumns: null, token).ConfigureAwait(false);
             var refusal = batch is null ? BatchNotFound
                 : batch.Status != ImportBatchStatus.Baselining ? BatchNotBaselining
@@ -128,13 +136,13 @@ public sealed class SignalBaseline
             }
 
             var run = await _evaluator.BeginRunAsync(token, alsoCounted: batchId).ConfigureAwait(false);
-            var scope = new BatchScope(_entities, hold, policy, batchId, Today());
-            var result = await PassAsync(run, scope, cursor, cap, token).ConfigureAwait(false);
+            var scope = new BatchScope(_entities, _batches, hold, policy, batch!, Today());
+            var result = await PassAsync(run, scope, cursor, cap, token).ConfigureAwait(false) with { BatchVersion = batch!.RowVersion, StartedOn = startedOn };
             _logger.LogInformation(
                 "Baseline pass of import batch {ImportBatchId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} willRaise={WillRaise} " +
-                "refused={Refused} pastDue={PastDue} passedOver={PassedOver}.",
+                "refused={Refused} pastDue={PastDue} liveButBaselined={LiveButBaselined} passedOver={PassedOver}.",
                 batchId, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused, result.PastDue.Count,
-                result.PassedOver.Count);
+                result.LiveButBaselined.Count, result.PassedOver.Count);
             return result;
         }, ct);
     }
@@ -259,12 +267,13 @@ public sealed class SignalBaseline
             var total = new SignalBaselineResult(SignalBaselineOutcome.Completed);
             var pastDue = new List<SignalBaselineItem>();
             var passedOver = new List<string>();
+            var liveButBaselined = new List<SignalBaselineItem>();
             foreach (var policy in enabled.Policies.Where(p => cursor is null || StringComparer.OrdinalIgnoreCase.Compare(p.Code, cursor) >= 0))
             {
                 scope.PastDue.Clear();
                 var part = await _job.BaselinePolicyAsync(policy, run, scope, cap - total.Baselined, token).ConfigureAwait(false);
                 // What is written is not met again; everything else of a policy that is not done is, so it is counted when it is done.
-                total = total with { Baselined = total.Baselined + part.Baselined, PastDue = pastDue, PassedOver = passedOver };
+                total = total with { Baselined = total.Baselined + part.Baselined, PastDue = pastDue, PassedOver = passedOver, LiveButBaselined = liveButBaselined };
                 var goOnHere = total with { Cursor = policy.Code };
                 if (scope.IsLeaseLost)
                 {
@@ -275,6 +284,8 @@ public sealed class SignalBaseline
                 {
                     case PolicyBaselineState.Failed:
                         return goOnHere with { Outcome = SignalBaselineOutcome.Failed, Reason = PolicyFailed, PolicyCode = policy.Code };
+                    case PolicyBaselineState.MayNotWrite:
+                        return goOnHere with { Outcome = SignalBaselineOutcome.Refused, Reason = BatchChanged, PolicyCode = policy.Code };
                     case PolicyBaselineState.More:
                         return goOnHere with { Outcome = SignalBaselineOutcome.More };
                     case PolicyBaselineState.NotEvaluated:
@@ -289,6 +300,7 @@ public sealed class SignalBaseline
                         };
                         pastDue.AddRange(scope.PastDue.Where(row => part.BaselinedSubjects.Contains(row.Id))
                             .Select(row => new SignalBaselineItem(policy.Code, row.Table, row.Id)));
+                        liveButBaselined.AddRange(part.LiveButBaselined.Select(hit => new SignalBaselineItem(policy.Code, hit.SubjectEntity, hit.SubjectId)));
                         break;
                 }
             }
@@ -347,6 +359,20 @@ public sealed class SignalBaseline
 
         public abstract Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct);
 
+        public abstract Task<bool> MayWriteAsync(CancellationToken ct);
+
+        public async Task<IReadOnlyList<SignalHit>> OfScopeAsync(IReadOnlyList<SignalHit> hits, CancellationToken ct)
+        {
+            var own = new HashSet<(string, Guid)>();
+            foreach (var table in hits.SelectMany(h => h.Witnesses.Select(w => (w.Table, w.Id)).Append((Table: h.SubjectEntity, Id: h.SubjectId)))
+                .GroupBy(row => row.Table, row => row.Id, StringComparer.Ordinal))
+            {
+                own.UnionWith((await RowsOfScopeAsync(table.Key, table, ct).ConfigureAwait(false)).Keys.Select(id => (table.Key, id)));
+            }
+
+            return hits.Where(h => own.Contains((h.SubjectEntity, h.SubjectId)) || h.Witnesses.Any(w => own.Contains((w.Table, w.Id)))).ToList();
+        }
+
         public async Task<IReadOnlySet<Guid>> NotLiveAsync(SignalEvaluationPolicy policy, IReadOnlyList<SignalHit> hits, CancellationToken ct)
         {
             var isDoLane = policy.Lane == SignalWriter.LaneDo;
@@ -401,6 +427,9 @@ public sealed class SignalBaseline
         public override async Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct) =>
             await evaluator.SubjectsDependingOnAsync(policy, record, ct).ConfigureAwait(false);
 
+        /// <summary>A record alone has no state that could change what the pass is about.</summary>
+        public override Task<bool> MayWriteAsync(CancellationToken ct) => Task.FromResult(true);
+
         protected override Task<IReadOnlyDictionary<Guid, bool>> RowsOfScopeAsync(string table, IEnumerable<Guid> ids, CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<Guid, bool>>(
                 ids.Distinct().Where(id => table == record.Table && id == record.Id).ToDictionary(id => id, _ => false));
@@ -411,7 +440,8 @@ public sealed class SignalBaseline
 
     /// <summary>The rows of one batch, judged by its trigger policy.</summary>
     private sealed class BatchScope(
-        IGenericEntityService entities, ScheduledJobLeaseHold hold, ImportTriggerPolicy policy, Guid batchId, DateTime today) : Scope(hold, today)
+        IGenericEntityService entities, ImportBatchStore batches, ScheduledJobLeaseHold hold, ImportTriggerPolicy policy, ImportBatchSnapshot batch,
+        DateTime today) : Scope(hold, today)
     {
         // A row's answer does not change within a pass.
         private readonly Dictionary<(string Table, Guid Id), bool?> _live = new();
@@ -419,6 +449,10 @@ public sealed class SignalBaseline
 
         public override Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy signalPolicy, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<Guid>?>(null);
+
+        public override async Task<bool> MayWriteAsync(CancellationToken ct) =>
+            await batches.ReadAsync(batch.Id, extraColumns: null, ct).ConfigureAwait(false) is { } now
+            && now.Status == batch.Status && now.TriggerPolicyHash == batch.TriggerPolicyHash && now.RowVersion == batch.RowVersion;
 
         protected override bool OpenFutureDoItemsAreLive(string table) => policy.OpenFutureDoLaneLive(table);
 
@@ -457,7 +491,7 @@ public sealed class SignalBaseline
             return asked.Where(id => _live[(table, id)] is not null).ToDictionary(id => id, id => _live[(table, id)]!.Value);
         }
 
-        private bool IsOfBatch(Entity row) => row.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == batchId;
+        private bool IsOfBatch(Entity row) => row.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == batch.Id;
 
         /// <summary>The rows, each of them: one that does not come back cannot be judged.</summary>
         private async Task<IReadOnlyList<Entity>> ReadAsync(string table, IReadOnlyCollection<Guid> ids, string[] columns, CancellationToken ct)
@@ -495,7 +529,8 @@ public enum SignalBaselineOutcome
     /// <summary>A Signal evaluation holds the lease, or the pass could not keep it: try again later.</summary>
     Busy,
 
-    /// <summary>The batch is not one this pass may run for; nothing was evaluated.</summary>
+    /// <summary>The batch is not one this pass may run for, and nothing was evaluated; or it changed during the call
+    /// (<see cref="SignalBaseline.BatchChanged"/>), and what was written before that stands.</summary>
     Refused,
 
     /// <summary>The pass stopped. What it wrote stands, and repeating the call goes on from there.</summary>
@@ -530,11 +565,21 @@ public sealed record SignalBaselineResult(SignalBaselineOutcome Outcome, string?
     /// person.</summary>
     public IReadOnlyList<SignalBaselineItem> PastDue { get; init; } = Array.Empty<SignalBaselineItem>();
 
+    /// <summary>The hits of a batch's rows (the subject, or a row of its evidence) that are live but whose latest Signal stands as Baselined, so that
+    /// nothing raises them now. The pass neither closes nor changes them. They are not in <see cref="StandsBaselined"/>.</summary>
+    public IReadOnlyList<SignalBaselineItem> LiveButBaselined { get; init; } = Array.Empty<SignalBaselineItem>();
+
+    /// <summary>The row version of the batch that the call ran for; null for a record, and when the call ended before its first policy.</summary>
+    public string? BatchVersion { get; init; }
+
+    /// <summary>When the call began, UTC; null as <see cref="BatchVersion"/> is.</summary>
+    public DateTime? StartedOn { get; init; }
+
     /// <summary>The codes of the enabled policies that no pass evaluates in this environment: their scope, or a table or column that it does not
     /// have. They raise nothing.</summary>
     public IReadOnlyList<string> PassedOver { get; init; } = Array.Empty<string>();
 
-    /// <summary>Where the next call goes on; null when it is complete or was refused. A call that ended before its first policy returns the
+    /// <summary>Where the next call goes on; null when it is complete, or was refused before its first policy. A call that ended before its first policy returns the
     /// cursor it was given, so it is null too when that call was to start from the beginning.</summary>
     public string? Cursor { get; init; }
 
