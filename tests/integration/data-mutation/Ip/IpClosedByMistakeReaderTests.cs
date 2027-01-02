@@ -98,6 +98,39 @@ public sealed class IpClosedByMistakeReaderTests
         OnlySettled(await ReadAsync(), SettledBy(answer));
     }
 
+    /// <summary>A person's change of the decision is no statement and no answer, whatever became of its record: the answer is the one without it.</summary>
+    [Theory]
+    [InlineData("as written")]
+    [InlineData("changed for a person")]
+    [InlineData("created for a person")]
+    [InlineData("with facts that cannot be read")]
+    [InlineData("without facts")]
+    public async Task ARecordOfAChangedDecision_ChangesNothingHere(string how)
+    {
+        Row();
+        void AChange()
+        {
+            var record = Record(Change(toWrite: ClosedAt));
+            switch (how)
+            {
+                case "changed for a person": ChangedForAPerson(record); break;
+                case "created for a person": record["createdonbehalfby"] = new EntityReference("systemuser", OtherPerson); break;
+                case "with facts that cannot be read": record["sprk_factsnapshot"] = "{\"facts\":{\"changedDecision\":7}}"; break;
+                case "without facts": record["sprk_factsnapshot"] = null; break;
+            }
+
+            Store(record);
+        }
+
+        AChange();
+        (await ReadAsync()).Should().BeEquivalentTo(new IpMistakeStatements([], []));
+        (await Reader().RightsWithRecordsAsync(10, default)).Rights.Should().BeEmpty();
+
+        Store(Record(Mistake()));
+        (await ReadAsync()).InForce.Should().ContainSingle().Which.StatementId.Should().Be(Mistake().RecordId);
+        Lines().Should().BeEmpty();
+    }
+
     /// <summary>A row that is deleted and created again has the same id: a statement is about the earlier one, also when the new one holds the same data.</summary>
     [Theory]
     [InlineData(false)]

@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// IP rights. It reads everything fresh, stores nothing and writes nothing.
 /// </summary>
 /// <remarks>
-/// <para><b>Six sources</b>, each found as the application:</para>
+/// <para><b>Seven sources</b>, each found as the application:</para>
 /// <list type="number">
 /// <item>the change requests (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>): open for <see cref="IpFactsChangedJob.OldAfter"/> or longer
 /// (<see cref="ChangeOpen"/>; with <see cref="IpPctFilingDateCorrection.SettingOffCode"/> when only the setting of the copy holds it back, which is no
@@ -33,11 +33,13 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpKeyFieldChange.DecideAction"/>): an Action that is left, and one a person deleted earlier. No mark of a deleted Action is stored yet
 /// (<see cref="IpCreatingActionWriter.NoDeletedMark"/>), so the second has no entries today;</item>
 /// <item>rights that state "No priority claimed" and have a claimed priority link (<see cref="PriorityStatement"/>). A right that takes the answer of the right above it
-/// has no entry of its own.</item>
+/// has no entry of its own;</item>
+/// <item>rights that are not closed and have a renewal period with the outcome Not paid (<see cref="NotPaidNotClosed"/>). A period that a reinstatement left behind
+/// (<see cref="IpRenewalHistory.IsSkipped"/>) is not one of them.</item>
 /// </list>
 /// <para><b>What the caller sees.</b> Each right is then read AS THE CALLER (id and name). Only a right they can read is in the answer. An entry that is decided
 /// on, or takes something from, another right as well needs that right too: a right with another filing date is shown only to a caller who can also read the
-/// PCT application or European patent it is compared with, and a statement or true outcome only to one who can read every right that its records and its renewal name. An entry about a statement or true outcome also
+/// PCT application or European patent it is compared with, and a statement or true outcome only to one who can read every right that its records and its renewal name. An entry about a statement or true outcome, and one of <see cref="NotPaidNotClosed"/>, also
 /// follows the caller's rights on the renewal rows of those rights (<see cref="IpRenewalReadRights.HeldAsync"/>, asked once for each right, before the answer is
 /// made): without them it is one that is not shown, as for a right they can't read. The time of a refusal comes from the change request of
 /// the changed right, and is given only to a caller who can read that one. When there is at least one entry that is not shown, the answer has one general mark
@@ -89,9 +91,13 @@ internal static class IpUnfinishedList
     /// <summary>The right states that no priority is claimed, and a claimed link of it claims priority. Without a code and a time.</summary>
     internal const string PriorityStatement = "PRIORITY_STATEMENT";
 
+    /// <summary>A renewal period of the right has the outcome Not paid, and the right is not closed. Without a code and a time. A period of a design item stays an entry after a
+    /// reinstatement too: what a reinstatement leaves behind is known for the right's own periods only.</summary>
+    internal const string NotPaidNotClosed = "NOT_PAID_NOT_CLOSED";
+
     /// <summary>Every kind, in the order of the answer.</summary>
     internal static readonly IReadOnlyList<string> Kinds =
-        [ChangeOpen, ChangeNotUsable, OtherFilingDate, EngineRefused, MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer, FilingTypeAction, PriorityStatement];
+        [ChangeOpen, ChangeNotUsable, OtherFilingDate, EngineRefused, MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer, FilingTypeAction, PriorityStatement, NotPaidNotClosed];
 
     /// <summary>The right holds another date.</summary>
     internal const string OtherDateCode = "OTHER_DATE";
@@ -104,6 +110,8 @@ internal static class IpUnfinishedList
 
     private static readonly string[] ChangeKinds = [ChangeOpen, ChangeNotUsable, EngineRefused];
     private static readonly string[] MistakeKinds = [MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer];
+    private static readonly string[] NotPaidKinds = [NotPaidNotClosed];
+    private static readonly string[][] RenewalKinds = [MistakeKinds, NotPaidKinds];
 
     // ── The limits ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -129,6 +137,9 @@ internal static class IpUnfinishedList
 
     /// <summary>The most Actions of one creating code that are looked at.</summary>
     internal const int MaxActionsPerCode = 200;
+
+    /// <summary>The most renewal periods Not paid of rights that are not closed that are looked at, those a reinstatement left behind included.</summary>
+    internal const int MaxNotPaidPeriods = 500;
 
     /// <summary>The filing types are one page of reference data; more than this is not read.</summary>
     internal const int MaxFilingTypes = 5000;
@@ -172,6 +183,7 @@ internal static class IpUnfinishedList
         await FromAsync(MistakeKinds, () => MistakesAsync(mistakes, found, ct)).ConfigureAwait(false);
         await FromAsync([FilingTypeAction], () => ActionsAsync(entities, types, deletedMark ?? IpCreatingActionWriter.NoDeletedMark, found, ct)).ConfigureAwait(false);
         await FromAsync([PriorityStatement], () => PriorityStatementsAsync(entities, types, found, logger, ct)).ConfigureAwait(false);
+        await FromAsync(NotPaidKinds, () => NotPaidAsync(entities, mistakes, found, ct)).ConfigureAwait(false);
 
         IReadOnlyDictionary<Guid, string?> readable;
         try
@@ -187,17 +199,18 @@ internal static class IpUnfinishedList
 
         // The renewal rows were judged as the application: what was found about a right is shown to a caller with the rights on its rows.
         var onRenewals = new HashSet<Guid>();
-        foreach (var right in found.RightsOf(MistakeKinds).Where(readable.ContainsKey))
+        foreach (var right in RenewalKinds.SelectMany(found.RightsOf).Distinct().Where(readable.ContainsKey))
         {
+            string[] about = [.. RenewalKinds.Where(kinds => found.RightsOf(kinds).Contains(right)).SelectMany(kinds => kinds)];
             var answered = false;
-            await FromAsync(MistakeKinds, async () =>
+            await FromAsync(about, async () =>
             {
                 if (await renewals.HeldAsync(right, changes: null, ct).ConfigureAwait(false))
                     onRenewals.Add(right);
                 answered = true;
             }).ConfigureAwait(false);
             if (!answered)
-                found.Drop(MistakeKinds, right);
+                found.Drop(about, right);
         }
 
         return Results.Ok(AnswerOf(found, readable, onRenewals));
@@ -223,11 +236,11 @@ internal static class IpUnfinishedList
         new(person, probe, entities, IpRenewalDecisionWriter.PersonCloseRowColumns, logger, "[IP-ADMIN]");
 
     /// <summary>What the caller gets of <paramref name="found"/>: the entries that need only rights in <paramref name="readable"/>, those of
-    /// <see cref="MistakeKinds"/> only with rights in <paramref name="onRenewals"/> as well, and one mark for all others. Pure.</summary>
+    /// <see cref="RenewalKinds"/> only with rights in <paramref name="onRenewals"/> as well, and one mark for all others. Pure.</summary>
     private static Answer AnswerOf(Findings found, IReadOnlyDictionary<Guid, string?> readable, IReadOnlySet<Guid> onRenewals)
     {
         var order = Kinds.ToList();
-        var (shown, others) = found.For((kind, right) => readable.ContainsKey(right) && (!MistakeKinds.Contains(kind) || onRenewals.Contains(right)));
+        var (shown, others) = found.For((kind, right) => readable.ContainsKey(right) && (!RenewalKinds.Any(kinds => kinds.Contains(kind)) || onRenewals.Contains(right)));
         var entries = shown
             .Select(e => new Entry(e.Kind, e.RightId is { } right ? new EntryRight(right, readable[right]) : null, e.Code, e.Since))
             .OrderBy(e => order.IndexOf(e.Kind)).ThenBy(e => e.Since is null).ThenBy(e => e.Since)
@@ -438,6 +451,44 @@ internal static class IpUnfinishedList
                 found.Add(SettlementNotTrusted, settled.RightId, settled.NotTrustedCode, settled.SettledOn, read.OtherRightsOf(settled.StatementId));
             foreach (var clash in read.Clashes)
                 found.Add(AnswersDiffer, clash.RightId, IpClosedByMistakeReader.AnswersDifferCode, null, read.OtherRightsOf(clash.StatementId));
+        }
+    }
+
+    /// <summary>The rights that are not closed and have a period with the outcome Not paid that no reinstatement left behind.</summary>
+    private static async Task NotPaidAsync(IGenericEntityService entities, IpClosedByMistakeReader mistakes, Findings found, CancellationToken ct)
+    {
+        var query = new QueryExpression(IpRenewalPeriodWriter.Table)
+        {
+            ColumnSet = new ColumnSet(IpRenewalPeriodWriter.RightColumn, IpRenewalPeriodWriter.DesignItemColumn, IpRenewalPeriodWriter.PeriodColumn, IpRenewalPeriodWriter.PeriodsCoveredColumn),
+            TopCount = MaxNotPaidPeriods + 1,
+        };
+        query.Criteria.AddCondition(IpRenewalDecisionRules.OutcomeColumn, ConditionOperator.Equal, (int)IpFactCodes.OutcomeNotPaid);
+        var of = query.AddLink(IpFamilyInvariant.RightTable, IpRenewalPeriodWriter.RightColumn, IpFactRows.RightIdColumn, JoinOperator.Inner);
+        var notClosed = of.LinkCriteria.AddFilter(LogicalOperator.Or);
+        notClosed.AddCondition(IpStatusRules.LifecycleColumn, ConditionOperator.NotEqual, (int)IpStatusRules.ClosedLifecycle);
+        notClosed.AddCondition(IpStatusRules.LifecycleColumn, ConditionOperator.Null);
+        query.AddOrder("sprk_iprenewalid", OrderType.Ascending);
+
+        var rows = (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The renewal periods were not answered.")).Entities;
+        found.NotComplete |= rows.Count > MaxNotPaidPeriods;
+        var periods = rows.Take(MaxNotPaidPeriods).Select(IpRenewalDecisionWriter.RowOf)
+            .ToLookup(r => r.RightId ?? throw new InvalidOperationException("The right of a renewal period was not answered."));
+        foreach (var rights in periods.Select(p => p.Key).Chunk(CorrectedCompletionActions.RightsPerRead))
+        {
+            IReadOnlyDictionary<Guid, int?> skippedThrough;
+            try
+            {
+                skippedThrough = await mistakes.SkippedThroughAsync(rights, ct).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException)
+            {
+                // The reader has logged it with its code. The other rights are still read.
+                found.NotRead.UnionWith(NotPaidKinds);
+                continue;
+            }
+
+            foreach (var right in rights.Where(r => periods[r].Any(row => !IpRenewalHistory.IsSkipped(row, skippedThrough[r]))))
+                found.Add(NotPaidNotClosed, right, null, null);
         }
     }
 

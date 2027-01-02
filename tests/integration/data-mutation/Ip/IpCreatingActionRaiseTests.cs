@@ -1287,6 +1287,9 @@ public sealed class IpCreatingActionRaiseTests
 
         public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
             engine.ReadDeletedByPersonAsync(actionIds, ct);
+
+        public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) =>
+            engine.LastPayableDateAsync(rightId, renewalId, period, ct);
     }
 
     internal sealed class ListLogger<T> : ILogger<T>, ILogger

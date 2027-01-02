@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Ip;
@@ -157,6 +158,37 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         (first.Outcome, first.PeriodStanding).Should().Be((IpRenewalWriteOutcome.Written, IpRenewalPeriodStanding.StandingAbandoned));
         (again.Outcome, again.PeriodStanding).Should().Be((IpRenewalWriteOutcome.AlreadyWritten, IpRenewalPeriodStanding.StandingAbandoned));
+    }
+
+    /// <summary>A standing Pay whose payment is under way stays when the instruction becomes "do not renew": nothing is written, and the period stays open.</summary>
+    [Theory]
+    [InlineData(IpRenewalDecisionRules.PipelineReminderSent)]
+    [InlineData(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt)]
+    [InlineData(987654321L)]
+    [InlineData(null)]
+    public async Task AStandingPayUnderWay_StaysWhenTheInstructionBecomesDoNotRenew(long? pipeline)
+    {
+        Instruct(_rights[Right], PayAuto);
+        await Standing();
+        if (pipeline is { } step)
+            Row["sprk_pipeline"] = new OptionSetValue((int)step);
+        else
+            Row.Attributes.Remove("sprk_pipeline");
+        Instruct(_rights[Right], DoNotRenew);
+        var (writes, before, records) = (Writes, Copy(Row), _records.Count);
+
+        var (first, again) = await StandingTwice();
+
+        foreach (var answer in new[] { first, again })
+        {
+            (answer.Outcome, answer.Code, answer.PeriodStanding, answer.DecidedOn).Should()
+                .Be((IpRenewalWriteOutcome.NotDecided, IpRenewalDecisionRules.StandingPayKeptCode, IpRenewalPeriodStanding.Open, null));
+        }
+
+        Parts(await ReadStanding()).Should().Be((IpRenewalPeriodStanding.Open, null, null));
+        (Writes, _records.Count).Should().Be((writes, records));
+        (Row.RowVersion, Row.Attributes).Should().BeEquivalentTo((before.RowVersion, before.Attributes));
+        _log.Entries.Count(e => e.Level == LogLevel.Information && e.Message.Contains(IpRenewalDecisionRules.StandingPayKeptCode)).Should().Be(2, "one line for each message");
     }
 
     public static TheoryData<string> FinishedRows => new()

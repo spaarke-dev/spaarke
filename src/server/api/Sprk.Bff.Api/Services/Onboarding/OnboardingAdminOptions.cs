@@ -24,6 +24,7 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 /// recorded in the deployment guide; while off, the stager may approve and the Decision Record says four-eyes was off.</para>
 /// <para><b>Job</b> (task 042): <see cref="JobResourceId"/> is the one Azure resource <see cref="OnboardingJobStarter"/> calls. Unset is a
 /// runtime state: no stage can be started. Setting it in an environment is a live step on the owner's go.</para>
+/// <para><b>Baseline</b> (task 045): <see cref="BaselineCap"/> has no default. Unset is a runtime state: no baseline pass runs.</para>
 /// </remarks>
 public sealed class OnboardingAdminOptions
 {
@@ -67,6 +68,9 @@ public sealed class OnboardingAdminOptions
     /// <summary>The <c>systemuserid</c> of the application user that the job works as; empty: no stage can be started, because nobody can say
     /// whether that user holds the rollback role (<see cref="Spaarke.Dataverse.Onboarding.RollbackRole"/>).</summary>
     public string? MigrationApplicationUserId { get; set; }
+
+    /// <summary>The most Signals that one call of a batch's baseline pass writes; empty: no pass runs. It is chosen from a measurement.</summary>
+    public int? BaselineCap { get; set; }
 
     /// <summary>True when the job is set.</summary>
     public bool IsJobConfigured => !string.IsNullOrWhiteSpace(JobResourceId);
@@ -146,6 +150,8 @@ public sealed partial class OnboardingAdminOptionsValidator : IValidateOptions<O
             failures.Add($"{OnboardingAdminOptions.SectionName}:StagingContainer must be a valid blob container name.");
         if (options.MaxReportBytes is < 1 or > OnboardingAdminOptions.MaxMaxReportBytes)
             failures.Add($"{OnboardingAdminOptions.SectionName}:MaxReportBytes must be from 1 to {OnboardingAdminOptions.MaxMaxReportBytes}.");
+        if (options.BaselineCap is < 1)
+            failures.Add($"{OnboardingAdminOptions.SectionName}:BaselineCap must be greater than 0 when set.");
         if (options.IsJobConfigured && !JobId().IsMatch(options.JobResourceId!.Trim()))
             failures.Add($"{OnboardingAdminOptions.SectionName}:JobResourceId must be the resource id of a Container Apps job (Microsoft.App/jobs) when set.");
 

@@ -57,6 +57,7 @@ export const UNFINISHED_KINDS = [
   'ANSWERS_DIFFER',
   'FILING_TYPE_ACTION',
   'PRIORITY_STATEMENT',
+  'NOT_PAID_NOT_CLOSED',
 ] as const;
 
 /** One entry; `kind` and `code` are the server's own, so a newer server's are kept as they are. */

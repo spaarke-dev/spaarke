@@ -1,6 +1,6 @@
 /**
  * ipRenewalActionsService.ts - the data side of the three commands on the IP Renewal form (spaarke-ip-module-r1, closing a renewal
- * period by hand, slice S9): "Close period", "Closed by mistake" and "Record true outcome".
+ * period by hand, slice S9): "Close period", "Closed by mistake" and "Record true outcome". And the change of the decision on a period.
  *
  *   - `GET  /api/ip/renewals/{id}/close-period`       - what can be closed, and with which answers. Writes nothing.
  *   - `POST /api/ip/renewals/{id}/close-period`       - `{ outcome, reason, rowVersion }`.
@@ -9,6 +9,8 @@
  *   - `POST /api/ip/renewals/{id}/true-outcome`       - `{ statementId, outcome, reason, rowVersion }`, with `paidOn` and `reference`
  *                                                       for the outcome Paid and for no other.
  *   - `POST /api/ip/admin/renewals/{id}/true-outcome` - the same body, for a statement that can't be used; IP administrators only.
+ *   - `GET  /api/ip/renewals/{id}/decision`           - the decision now and what it can be changed to. Writes nothing.
+ *   - `POST /api/ip/renewals/{id}/decision`           - `{ decision, rowVersion }`, with `reason` when one is given.
  *
  * What the person was shown is what is sent: the request states the row version of the preview, a string of digits that can be larger
  * than a JavaScript number holds, so it is never turned into one. The server knows the same request sent again and answers success
@@ -19,7 +21,8 @@
  *
  * Pure rules and calls only; the state is in `useIpRenewalAction.ts`. Nothing here logs or writes through `Xrm.WebApi`.
  *
- * @see src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalByHand.cs, IpRenewalByHand.Close.cs, IpRenewalByHand.Mistake.cs
+ * @see src/server/api/Sprk.Bff.Api/Services/Ip/IpRenewalByHand.cs, IpRenewalByHand.Close.cs, IpRenewalByHand.Mistake.cs,
+ *   IpRenewalByHand.Decision.cs
  */
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isAuthFailure } from '../../utils/thrownFetchError';
@@ -37,7 +40,7 @@ import {
 // The launch
 // ---------------------------------------------------------------------------
 
-export const IP_RENEWAL_ACTIONS = ['close', 'mistake', 'outcome'] as const;
+export const IP_RENEWAL_ACTIONS = ['close', 'mistake', 'outcome', 'decision'] as const;
 export type IpRenewalAction = (typeof IP_RENEWAL_ACTIONS)[number];
 
 /** What the launch names. `renewalId` is `''` when it names none, or something that is not a GUID. */
@@ -68,8 +71,27 @@ function isOutcome(value: unknown): value is IpRenewalOutcome {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(IP_RENEWAL_OUTCOME_LABELS, value);
 }
 
+/** The decisions a person can choose. */
+export const IP_RENEWAL_DECISION_LABELS = {
+  PAY: 'Pay',
+  HOLD: 'Hold',
+  ABANDON: 'Do not pay',
+} as const;
+export type IpRenewalDecision = keyof typeof IP_RENEWAL_DECISION_LABELS;
+
+/** What one command offers to choose from: results, or for `decision` the decisions. */
+export type IpRenewalChoice = IpRenewalOutcome | IpRenewalDecision;
+export const IP_RENEWAL_CHOICE_LABELS: Readonly<Record<IpRenewalChoice, string>> = {
+  ...IP_RENEWAL_OUTCOME_LABELS,
+  ...IP_RENEWAL_DECISION_LABELS,
+};
+
+function isDecision(value: unknown): value is IpRenewalDecision {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(IP_RENEWAL_DECISION_LABELS, value);
+}
+
 /** Whether a period with this result can be reported as closed by mistake: the server takes that only for these two. */
-export function canBeReported(outcome: IpRenewalOutcome): boolean {
+export function canBeReported(outcome: IpRenewalChoice): boolean {
   return outcome === 'PAID_OTHER_CHANNEL' || outcome === 'NOT_PAYABLE';
 }
 
@@ -77,6 +99,7 @@ export function canBeReported(outcome: IpRenewalOutcome): boolean {
 export function renewalStateLabel(outcome: string): string {
   if (isOutcome(outcome)) return IP_RENEWAL_OUTCOME_LABELS[outcome];
   if (outcome === 'NONE') return 'Open';
+  if (outcome === 'NOT_PAID') return 'Not paid';
   return outcome === 'ON_HOLD' ? 'On hold' : 'Another result';
 }
 
@@ -226,6 +249,14 @@ const TEXTS: Readonly<Record<string, IText>> = {
     title: "The record of this change can't be used",
     body: `${NOTHING} ${ASK_ADMIN}`,
   },
+  'ip_renewal.dates_do_not_fit': {
+    title: 'The dates of this renewal do not fit together',
+    body: `${NOTHING} Ask an administrator to look at them.`,
+  },
+  'ip_renewal.decision_unknown': {
+    title: 'The decision on this period is not one that is known here',
+    body: `${NOTHING} ${ASK_ADMIN}`,
+  },
   'ip_renewal.record_of_earlier_row': {
     title: 'This renewal was deleted and created again in the meantime',
     body: `${NOTHING} Close this dialog, reload the renewal and look at it before you try again.`,
@@ -246,13 +277,57 @@ const TEXTS: Readonly<Record<string, IText>> = {
     title: 'Your access could not be checked',
     body: `${NOTHING} ${SOON}`,
   },
+  ip_family_missing: {
+    title: 'The family of this right could not be read or is missing',
+    body: `${NOTHING} ${ASK_ADMIN}`,
+  },
+  ip_renewal_payment_under_way: {
+    title: 'A payment for this period is under way',
+    body: `${NOTHING} This page cannot stop the payment.`,
+  },
+  ip_renewal_decision_same: {
+    title: 'The period already has this decision',
+    body: NOTHING,
+  },
+  ip_renewal_decision_later_period: {
+    title: 'This right has a later renewal period',
+    body: NOTHING,
+  },
+};
+
+/** Where the words of a close do not fit a change of the decision. */
+const DECISION_TEXTS: Readonly<Record<string, IText>> = {
+  ip_renewal_close_invalid: {
+    title: 'The decision was not changed',
+    body: 'The server did not accept this answer. Close this dialog, reload the renewal and try again. If it happens again, tell an administrator.',
+  },
+  ip_renewal_close_design_item: {
+    title: "The decision on this renewal can't be changed here",
+    body: `${NOTHING} It belongs to one design of the right, and the decision on such a renewal is not changed here. If it has to be changed, ask an administrator.`,
+  },
+  ip_renewal_mistake_already_stated: {
+    title: 'The result of this period is already reported as wrong',
+    body: `${NOTHING} Its decision can't be changed while that stands. Use "Record true outcome" on the renewal.`,
+  },
+  ip_check_failed: {
+    title: 'The decision was not changed',
+    body: SOON,
+  },
+  // Says nothing of whether this person's change took place.
+  ip_change_conflict: {
+    title: 'The period was changed in the meantime',
+    body: 'Reload it to see its decision.',
+  },
 };
 
 /** The codes with a text of their own. */
 export const IP_RENEWAL_TEXT_CODES: readonly string[] = Object.keys(TEXTS);
 
-function textOfCode(code: string | undefined): IText | undefined {
-  return code !== undefined && Object.prototype.hasOwnProperty.call(TEXTS, code) ? TEXTS[code] : undefined;
+function textOfCode(code: string | undefined, action?: IpRenewalAction): IText | undefined {
+  if (code === undefined || !Object.prototype.hasOwnProperty.call(TEXTS, code)) return undefined;
+  return action === 'decision' && Object.prototype.hasOwnProperty.call(DECISION_TEXTS, code)
+    ? DECISION_TEXTS[code]
+    : TEXTS[code];
 }
 
 /** The texts of an answer without a code of ours. */
@@ -286,17 +361,18 @@ const NOT_TRUSTED_BY_ADMINISTRATOR: IIpRenewalText = {
 /** What the person reads for a failure: never a code, and the server's own sentence only where it says more. */
 export function renewalProblemText(
   problem: Pick<IIpActionProblem, 'status' | 'code' | 'detail'>,
-  asAdministrator = false
+  asAdministrator = false,
+  action?: IpRenewalAction
 ): IIpRenewalText {
   if (asAdministrator && problem.code === IP_RENEWAL_CODES.notTrusted) return NOT_TRUSTED_BY_ADMINISTRATOR;
-  const text = textOfCode(problem.code);
+  const text = textOfCode(problem.code, action);
   if (!text) return textOfStatus(problem.status);
   return { title: text.title, body: text.detail && problem.detail ? problem.detail : text.body };
 }
 
 /** The same for a refusal that is part of a preview. */
-export function renewalRefusalText(refusal: IIpRenewalRefusal): IIpRenewalText {
-  return renewalProblemText({ status: 409, code: refusal.code, detail: refusal.detail });
+export function renewalRefusalText(refusal: IIpRenewalRefusal, action?: IpRenewalAction): IIpRenewalText {
+  return renewalProblemText({ status: 409, code: refusal.code, detail: refusal.detail }, false, action);
 }
 
 // ---------------------------------------------------------------------------
@@ -310,9 +386,21 @@ export interface IIpRenewalRefusal {
 }
 
 export interface IIpRenewalAnswer {
-  outcome: IpRenewalOutcome;
+  /** The result, or for the command `decision` the decision. */
+  outcome: IpRenewalChoice;
   /** `null`: it can be recorded now. */
   refusal: IIpRenewalRefusal | null;
+  /** Only for a decision: whether this one needs a reason. Every other answer needs one. */
+  reasonRequired?: boolean;
+}
+
+/** The decision a period has, as the preview of a change shows it. */
+export interface IIpRenewalDecisionNow {
+  /** The server's word: `UNDECIDED`, `PAY`, `HOLD`, `ABANDON`, or one that is not known here. */
+  decision: string;
+  decidedBy: 'PERSON' | 'INSTRUCTION' | null;
+  /** The server's sentence about a standing instruction, or `null`. */
+  instructionNotice: string | null;
 }
 
 export interface IIpStatedMistake {
@@ -339,7 +427,15 @@ export interface IIpRenewalPeriodView {
   /** Why the command can't be used now; `null`: it can. */
   refusal: IIpRenewalRefusal | null;
   closesOpenTasks: boolean;
+  /** What is said of a payment that is under way, or `null`. */
+  paymentNotice: string | null;
+  /** Only for the command `decision`. */
+  decision: IIpRenewalDecisionNow | null;
 }
+
+/** Shown while a payment is under way and "Pay" can be chosen. */
+export const IP_RENEWAL_PAY_UNDER_WAY =
+  'A payment for this period is under way. Choosing Pay records you as the person who decided; the payment goes on.';
 
 export const IP_RENEWAL_CODES = {
   notAvailable: 'ip_renewal_close_not_available',
@@ -347,6 +443,7 @@ export const IP_RENEWAL_CODES = {
   notTrusted: 'ip_renewal_mistake_not_trusted',
   unreadable: 'ip_renewal_mistake_unreadable',
   notConfirmed: 'ip_renewal_close_not_confirmed',
+  conflict: 'ip_change_conflict',
 } as const;
 
 const NOT_AVAILABLE: IIpRenewalRefusal = { code: IP_RENEWAL_CODES.notAvailable, detail: '' };
@@ -383,7 +480,22 @@ function parseAnswers(
   return answers;
 }
 
+function parseDecisionAnswers(value: unknown): IIpRenewalAnswer[] | null {
+  if (!Array.isArray(value)) return null;
+  const answers: IIpRenewalAnswer[] = [];
+  for (const row of value as unknown[]) {
+    if (typeof row !== 'object' || row === null) return null;
+    const { decision, reasonRequired, refusal: given } = row as Record<string, unknown>;
+    const refusal = parseRefusal(given);
+    if (refusal === undefined || typeof reasonRequired !== 'boolean') return null;
+    // A decision this page has no words for is not offered.
+    if (isDecision(decision)) answers.push({ outcome: decision, refusal, reasonRequired });
+  }
+  return answers;
+}
+
 const plainDate = (value: unknown): string => (typeof value === 'string' && isDateOnly(value) ? value : '');
+const sentence = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
 /** The answer's body as the view of a command, or `null` when it is not one. */
 export function parseRenewalView(action: IpRenewalAction, body: unknown): IIpRenewalPeriodView | null {
@@ -398,13 +510,37 @@ export function parseRenewalView(action: IpRenewalAction, body: unknown): IIpRen
     outcome: b.outcome,
     paidOn: plainDate(b.paidOn),
     rowVersion: b.rowVersion,
+    paymentNotice: null,
+    decision: null,
   };
+
+  if (action === 'decision') {
+    const refusal = parseRefusal(b.refusal);
+    const answers = parseDecisionAnswers(b.answers);
+    if (refusal === undefined || !answers) return null;
+    if (typeof b.decision !== 'string' || typeof b.paymentUnderWay !== 'boolean') return null;
+    const payOffered = refusal === null && answers.some(a => a.outcome === 'PAY' && a.refusal === null);
+    return {
+      ...facts,
+      stated: null,
+      answers,
+      refusal,
+      closesOpenTasks: false,
+      paymentNotice: b.paymentUnderWay && payOffered ? IP_RENEWAL_PAY_UNDER_WAY : null,
+      decision: {
+        decision: b.decision,
+        decidedBy: b.decidedBy === 'PERSON' || b.decidedBy === 'INSTRUCTION' ? b.decidedBy : null,
+        instructionNotice: sentence(b.instructionNotice),
+      },
+    };
+  }
 
   if (action === 'close') {
     const refusal = parseRefusal(b.refusal);
     const answers = parseAnswers(b.answers, row => (row.available === true ? null : NOT_AVAILABLE));
     if (refusal === undefined || !answers) return null;
-    return { ...facts, stated: null, answers, refusal, closesOpenTasks: b.closesOpenTasks === true };
+    const closesOpenTasks = b.closesOpenTasks === true;
+    return { ...facts, stated: null, answers, refusal, closesOpenTasks, paymentNotice: sentence(b.paymentNotice) };
   }
 
   const stated = parseStated(b.stated);
@@ -428,6 +564,15 @@ function renewalPath(renewalId: string, route: string, admin = false): string {
   return `/api/ip/${admin ? 'admin/' : ''}renewals/${id}/${route}`;
 }
 
+/** The route of each command's preview, and of its change. */
+const VIEW_ROUTES: Record<IpRenewalAction, string> = {
+  close: 'close-period',
+  mistake: 'closed-by-mistake',
+  outcome: 'closed-by-mistake',
+  decision: 'decision',
+};
+const ROUTES: Record<IpRenewalAction, string> = { ...VIEW_ROUTES, outcome: 'true-outcome' };
+
 /** Asks what the command can do now. Rejects with an {@link IpRightActionError}. */
 export async function readRenewalView(
   authenticatedFetch: ResponseFetchFn,
@@ -435,7 +580,7 @@ export async function readRenewalView(
   renewalId: string,
   action: IpRenewalAction
 ): Promise<IIpRenewalPeriodView> {
-  const path = renewalPath(renewalId, action === 'close' ? 'close-period' : 'closed-by-mistake');
+  const path = renewalPath(renewalId, VIEW_ROUTES[action]);
   const response = await sendIpRequest(authenticatedFetch, bffBaseUrl, 'GET', path);
   const view = parseRenewalView(action, await response.json().catch(() => null));
   if (!view) throw new IpRightActionError({ status: 502, title: '' });
@@ -463,7 +608,7 @@ export const IP_RENEWAL_REFERENCE_MAX = 100;
 export const IP_RENEWAL_EARLIEST_PAID_ON = '1900-01-01';
 
 export interface IIpRenewalForm {
-  outcome: IpRenewalOutcome | '';
+  outcome: IpRenewalChoice | '';
   reason: string;
   /** `yyyy-MM-dd`, or `''`. */
   paidOn: string;
@@ -521,7 +666,14 @@ export function buildRenewalRequest(
 ): IIpRenewalRequest | null {
   if (!view || commandRefusal(action, view, asAdministrator)) return null;
   const reason = form.reason.trim();
-  if (reason === '' || reason.length > IP_RENEWAL_REASON_MAX) return null;
+  if (reason.length > IP_RENEWAL_REASON_MAX) return null;
+  if (action === 'decision') {
+    const chosen = offeredAnswers(view, false).find(a => a.outcome === form.outcome);
+    if (!chosen || chosen.refusal || (chosen.reasonRequired && reason === '')) return null;
+    const body = { decision: chosen.outcome, rowVersion: view.rowVersion };
+    return { action, asAdministrator: false, body: reason === '' ? body : { ...body, reason } };
+  }
+  if (reason === '') return null;
   const shown = { reason, rowVersion: view.rowVersion };
   if (action === 'mistake') return { action, asAdministrator: false, body: shown };
 
@@ -548,6 +700,7 @@ export function buildRenewalRequest(
  * `not_taken`: they were not updated yet. `not_confirmed`: it could not be told. After these two the same request can be sent again.
  * `switched_off`: renewals are switched off, so nothing was planned. `task_closed`: the Task for the change is already closed.
  * `unassigned`: the Task was created for nobody. After these three, sending it again changes nothing now.
+ * `missing_tasks_daily_check` and `open_tasks_stay_open`: after a change of the decision.
  */
 export type IpRenewalFollowUp =
   | 'never_planned'
@@ -556,7 +709,9 @@ export type IpRenewalFollowUp =
   | 'not_confirmed'
   | 'switched_off'
   | 'task_closed'
-  | 'unassigned';
+  | 'unassigned'
+  | 'missing_tasks_daily_check'
+  | 'open_tasks_stay_open';
 
 const FOLLOW_UPS: readonly unknown[] = [
   'never_planned',
@@ -566,6 +721,8 @@ const FOLLOW_UPS: readonly unknown[] = [
   'switched_off',
   'task_closed',
   'unassigned',
+  'missing_tasks_daily_check',
+  'open_tasks_stay_open',
 ];
 
 /** Whether sending the same request again can still change what is left. */
@@ -582,15 +739,21 @@ function followUpOf(body: { followUp?: unknown; followsWithDailyCheck?: unknown 
 
 /** What came of a request. `unknown`: no answer that says whether it was recorded. */
 export type IpRenewalAnswer =
-  | { outcome: 'done'; followUp: IpRenewalFollowUp | null }
+  /** `paymentNotice`: what the server says of a payment that was under way; absent when it says nothing. */
+  | { outcome: 'done'; followUp: IpRenewalFollowUp | null; paymentNotice?: string }
   | { outcome: 'refused'; problem: IIpActionProblem }
   | { outcome: 'unknown'; problem: IIpActionProblem };
 
-/** The codes with which the server itself says that the change may have been recorded, and to send the same request again. */
-const LEAVES_IT_OPEN: readonly string[] = [IP_RENEWAL_CODES.notConfirmed, IP_RENEWAL_CODES.unreadable];
+/**
+ * Whether the server itself says with `code` that the change may have been recorded, and to send the same request again. A change of the
+ * decision gets "could not be read" only while the period still has the version that was sent, so it was not changed.
+ */
+function leavesItOpen(action: IpRenewalAction, code: string | undefined): boolean {
+  return code === IP_RENEWAL_CODES.notConfirmed || (code === IP_RENEWAL_CODES.unreadable && action !== 'decision');
+}
 
-function isLostAnswer(err: unknown, problem: IIpActionProblem): boolean {
-  if (problem.code !== undefined && LEAVES_IT_OPEN.includes(problem.code)) return true;
+function isLostAnswer(action: IpRenewalAction, err: unknown, problem: IIpActionProblem): boolean {
+  if (leavesItOpen(action, problem.code)) return true;
   // A code with a text of its own is an answer. A server error with a code that is not known here says nothing certain.
   if (textOfCode(problem.code)) return false;
   // A request without a sign-in was never carried out.
@@ -607,12 +770,6 @@ export function settlesRenewalRequest(problem: IIpActionProblem): boolean {
   return problem.code === IP_RENEWAL_CODES.notTrusted || problem.status === 400 || problem.status === 409;
 }
 
-const ROUTES: Record<IpRenewalAction, string> = {
-  close: 'close-period',
-  mistake: 'closed-by-mistake',
-  outcome: 'true-outcome',
-};
-
 /** Sends one request. Never rejects for a failed one. */
 export async function sendRenewalRequest(
   authenticatedFetch: ResponseFetchFn,
@@ -623,10 +780,12 @@ export async function sendRenewalRequest(
   try {
     const path = renewalPath(renewalId, ROUTES[request.action], request.asAdministrator);
     const response = await sendIpRequest(authenticatedFetch, bffBaseUrl, 'POST', path, request.body);
-    return { outcome: 'done', followUp: followUpOf(await response.json().catch(() => null)) };
+    const body = await response.json().catch(() => null);
+    const paymentNotice = sentence(body?.paymentNotice);
+    return { outcome: 'done', followUp: followUpOf(body), ...(paymentNotice ? { paymentNotice } : {}) };
   } catch (err) {
     const problem = problemOfThrown(err);
-    return { outcome: isLostAnswer(err, problem) ? 'unknown' : 'refused', problem };
+    return { outcome: isLostAnswer(request.action, err, problem) ? 'unknown' : 'refused', problem };
   }
 }
 
@@ -650,6 +809,12 @@ export function describeRenewal(view: IIpRenewalPeriodView): string[] {
   const lines = [`Renewal ${periodName(view)}`];
   const last = longDate(view.lastPayableDate);
   if (last && view.lastPayableDate !== view.dueDate) lines.push(`The fee can be paid until ${last}`);
+  if (view.decision) {
+    const { decision, decidedBy } = view.decision;
+    if (decision === 'UNDECIDED') lines.push('Decision: Undecided');
+    else if (isDecision(decision)) lines.push(`Decision: ${IP_RENEWAL_DECISION_LABELS[decision]}`);
+    if (decidedBy) lines.push(decidedBy === 'PERSON' ? 'Decided by a person' : 'Decided by an instruction');
+  }
   const paid = longDate(view.paidOn);
   lines.push(`State: ${renewalStateLabel(view.outcome)}${paid ? `, paid on ${paid}` : ''}`);
   if (view.stated) {

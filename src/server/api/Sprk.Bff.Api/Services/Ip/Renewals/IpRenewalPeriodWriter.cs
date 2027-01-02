@@ -242,14 +242,18 @@ internal sealed class IpRenewalPeriodWriter
     internal const string RightStateColumn = "statecode";
     internal const string NextRenewalDateColumn = IpFactRows.NextRenewalDateColumn;
 
-    /// <summary>The engine-only columns: written on create and overwritten on an update. Nothing else is ever updated.</summary>
+    /// <summary>The engine-only columns: written on create and overwritten on an update. Nothing else of the row is ever updated, except the name
+    /// as <see cref="CreateOnlyColumns"/> says.</summary>
     internal static readonly IReadOnlyList<string> EngineColumns =
     [
         RightColumn, DesignItemColumn, PeriodColumn, PeriodsCoveredColumn, BasisDateColumn, BasisKindColumn, DueDateColumn, GraceEndColumn,
         InstructionDeadlineColumn, RuleRefColumn, RuleVersionColumn, OfficeZoneColumn,
     ];
 
-    /// <summary>The columns written on create only, besides <see cref="EngineColumns"/> and the resolver's owner.</summary>
+    /// <summary>The columns written on create only, besides <see cref="EngineColumns"/> and the resolver's owner, with one exception: an update
+    /// of an open row that changes the period number or the periods covered also writes <see cref="NameColumn"/>, in the same conditional write,
+    /// when the stored name is exactly the one W3 gives for the row's old values (<see cref="IpRenewalPeriodRules.NameFollowing"/>). A name a
+    /// person changed stays.</summary>
     internal static readonly IReadOnlyList<string> CreateOnlyColumns = [NameColumn, FamilyStampColumn, OriginalDueDateColumn, OutcomeColumn];
 
     /// <summary>With the office zone (task 064h), the engine's period values no generic write may set or map (the registry's entry, task 064,
@@ -267,6 +271,8 @@ internal sealed class IpRenewalPeriodWriter
         RuleRefColumn, RuleVersionColumn, OfficeZoneColumn, VersionColumn,
         // Task 064g: read only, for after_abandon on the prior period's CURRENT decision; W3 never writes it.
         IpRenewalDecisionRules.DecisionColumn,
+        // Read with the row version, so an update knows whether the stored name is still W3's own.
+        NameColumn,
     ];
 
     private readonly IGenericEntityService _entities;
@@ -506,13 +512,14 @@ internal sealed class IpRenewalPeriodWriter
                 if (judged.AtId?.RowVersion is not { Length: > 0 } version)
                     return Unavailable(period, id, IpRenewalPeriodRules.UnavailableCode, null);
                 var zone = IpRenewalPeriodRules.OfficeZoneAfter(judged.AtId, period);
+                var name = IpRenewalPeriodRules.NameFollowing(judged.AtId, period);
                 if (!await LeaseStillHeldAsync(period.RightId, leaseToken, ct).ConfigureAwait(false))
                     return Unavailable(period, id, IpRenewalPeriodRules.LeaseLostCode, null);
                 try
                 {
                     await _entities.ExecuteTransactionAsync(
                         [
-                            new UpdateRequest { Target = UpdateTarget(period, id, version, zone, decision.ZoneOnly), ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
+                            new UpdateRequest { Target = UpdateTarget(period, id, version, zone, decision.ZoneOnly, name), ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
                             .. RightUpdate(period),
                         ], ct).ConfigureAwait(false);
                 }
@@ -669,13 +676,19 @@ internal sealed class IpRenewalPeriodWriter
     private Task<bool> LeaseStillHeldAsync(Guid rightId, string token, CancellationToken ct) =>
         _lease.RenewAsync(LeaseIdOf(rightId), token, LeaseDuration, ct);
 
-    /// <summary>The update of an open row: the engine-only columns only (the office zone alone for <paramref name="zoneOnly"/>), never the owner,
-    /// basis facts or any user column; conditional on <paramref name="version"/>, the row version read (task 064a).</summary>
-    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id, string version, string? zone, bool zoneOnly)
+    /// <summary>The update of an open row: the engine-only columns (the office zone alone for <paramref name="zoneOnly"/>) and, when
+    /// <paramref name="name"/> is given, the name that follows them (<see cref="IpRenewalPeriodRules.NameFollowing"/>); never the owner, basis
+    /// facts or any other column; conditional on <paramref name="version"/>, the row version read (task 064a).</summary>
+    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id, string version, string? zone, bool zoneOnly, string? name)
     {
         var row = new Entity(Table, id) { RowVersion = version };
         if (!zoneOnly)
+        {
             SetEngineColumns(row, period);
+            if (name is not null)
+                row[NameColumn] = name;
+        }
+
         row[OfficeZoneColumn] = zone;
         return row;
     }
@@ -757,6 +770,7 @@ internal sealed class IpRenewalPeriodWriter
         DesignItemId = e.GetAttributeValue<EntityReference>(DesignItemColumn)?.Id,
         PeriodNumber = e.GetAttributeValue<int?>(PeriodColumn),
         PeriodsCovered = e.GetAttributeValue<int?>(PeriodsCoveredColumn),
+        Name = e.GetAttributeValue<string>(NameColumn),
         Outcome = e.GetAttributeValue<OptionSetValue>(OutcomeColumn)?.Value,
         Decision = e.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.DecisionColumn)?.Value,
         BasisDate = DateOf(e, BasisDateColumn),

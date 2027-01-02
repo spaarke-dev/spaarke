@@ -28,10 +28,10 @@ No registration, package, column, endpoint or setting.
 | Any application's, on behalf of someone | `ApplicationOnBehalfOf` | Unreadable |
 | Another application's | `OtherApplication` | Unreadable |
 | This application's, but its id is not the computed one | `IdMismatch` | Unreadable |
-| This application's, at its computed id, but `sprk_outcome` is not one of its six option values | `UnknownOutcome` | Unreadable |
+| This application's, at its computed id, but `sprk_outcome` is not one of its seven option values | `UnknownOutcome` | Unreadable |
 | Its creator is not found | `CreatorNotFound` | Unreadable |
 
-- **The outcome.** The known values are 100000000 to 100000005 (`scripts/Set-IpRenewalSchema.ps1`: paid, paid by another channel, not payable, abandoned, cancelled, on hold; `IpFactCodes.IsKnownOutcome`). Not payable and cancelled are known: such a row counts and is neither open nor recorded. `CountedPeriod` gives no period for any other value, so a caller that asks it alone is held to the same rule. A new option value is added to `IpFactCodes` and deployed before any row holds it.
+- **The outcome.** The known values are 100000000 to 100000006 (`scripts/Set-IpRenewalSchema.ps1`: paid, paid by another channel, not payable, abandoned, cancelled, on hold, not paid; `IpFactCodes.IsKnownOutcome`). Not payable and cancelled are known: such a row counts and is neither open nor recorded. `CountedPeriod` gives no period for any other value, so a caller that asks it alone is held to the same rule. A new option value is added to `IpFactCodes` and deployed before any row holds it.
 - **The creator.** `systemuser` is read by id. Dataverse's not-found (`0x80040217`) is a completed read: the row is unreadable, and no retry changes that. Every other fault is a failed read, and is retried. The on-behalf-of user of a person's row never fails the read: the row is ignored whoever that user is, so not found and not read are both "not known". A cancellation the caller asked for ends the call. `ApplicationUserCheck.IsApplicationUserAsync` gives one answer for both, and stays as it is for its other callers.
 - Judged for a right: the rows that name it, and the rows at one of its 200 computed right-level ids, whatever right they name. A row moved from one right to another makes both unreadable.
 - All design items are judged together: one unreadable row makes every series of the right unreadable. Readable rows are then split (`Readable.Series`).

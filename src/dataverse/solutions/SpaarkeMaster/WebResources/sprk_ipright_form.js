@@ -30,7 +30,7 @@
  *   4. RENEWAL PERIOD CHANGED BY HAND (IP Renewal form). The notice "Reported as closed by mistake", or "The state could not be read"
  *      when the read fails, or, on a period that a person closed, that it can't be shown while the feature is not available. While one
  *      of them is shown the agent's payment confirmation is not editable. The rules and the
- *      launchers of "Close period", "Closed by mistake" and "Record true outcome": a command is offered only when the server says that
+ *      launchers of "Close period", "Closed by mistake", "Record true outcome" and "Change decision": a command is offered only when the server says that
  *      it is available; the page sprk_iprightactions does the change through the BFF.
  *   5. DECIDED ON (IP Renewal form) is shown only beside a decision or an outcome. An open period whose standing decision was taken back
  *      keeps the date, for the BFF's own use, and nobody has decided it.
@@ -43,7 +43,7 @@
  * Numbers, Dates, Parties) and logs one console.warn; it never throws into the form.
  *
  * @namespace Spaarke.IpRight
- * @version 1.1.2
+ * @version 1.1.3
  */
 var Spaarke = window.Spaarke || {};
 Spaarke.IpRight = Spaarke.IpRight || {};
@@ -51,7 +51,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
 (function (ns) {
   "use strict";
 
-  ns.VERSION = "1.1.2";
+  ns.VERSION = "1.1.3";
 
   var FILING_TYPE_COLUMN = "sprk_filingtypeid";
   var FILING_TYPE_TABLE = "sprk_ipfilingtype_ref";
@@ -232,7 +232,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     });
   };
 
-  // ---------------------------------------------------------------- the renewal period: its state and its three commands
+  // ---------------------------------------------------------------- the renewal period: its state and its four commands
 
   /** Reported as closed by mistake, or not known: one notice, replaced in place. */
   ns.RENEWAL_NOTICE_ID = "sprk_ip_renewal_mistake";
@@ -245,6 +245,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   var ACTIONS_PAGE = "sprk_iprightactions";
   var CLOSE_ROUTE = "close-period";
   var MISTAKE_ROUTE = "closed-by-mistake";
+  var DECISION_ROUTE = "decision";
   var NOT_AVAILABLE = "ip_renewal_close_not_available";
   var TASK_CLOSE_IN_PROGRESS = "ip_renewal_task_close_in_progress";
   var PERIOD_NOT_OPEN = "ip_renewal_period_not_open";
@@ -489,6 +490,13 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     });
   };
 
+  /** Enable rule of "Change decision": the period takes a decision now, and at least one can be made. */
+  ns.canChangeDecision = function (primaryControl) {
+    return whenAnswered(primaryControl, DECISION_ROUTE, function (body) {
+      return body.refusal === null && anyAnswer(body, function (answer) { return answer.refusal === null; });
+    });
+  };
+
   /** Opens the page for one command, and shows the period again when it closes. */
   function openRenewalPage(primaryControl, action, title) {
     var id = savedRecordId(primaryControl);
@@ -522,6 +530,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   ns.openClosePeriod = function (primaryControl) { return openRenewalPage(primaryControl, "close", "Close period"); };
   ns.openReportMistake = function (primaryControl) { return openRenewalPage(primaryControl, "mistake", "Closed by mistake"); };
   ns.openRecordTrueOutcome = function (primaryControl) { return openRenewalPage(primaryControl, "outcome", "Record true outcome"); };
+  ns.openChangeDecision = function (primaryControl) { return openRenewalPage(primaryControl, "decision", "Change decision"); };
 
   // ---------------------------------------------------------------- handlers
 

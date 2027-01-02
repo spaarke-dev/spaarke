@@ -172,6 +172,10 @@ public sealed partial class ExternalFileStoreRouteCensusTests
             "Writes the run's report through StoredFileService.CreateRulesChangeSetReportFileAsync (413a-2b; purpose Rules simulation report, parent the run's sprk_rulesimulation "
             + "row, deterministic file id) and reads it back through OpenForProcessingAsync by that id; lists and serves no other Stored File."),
 
+        ["Sprk.Bff.Api.Services.Onboarding.OnboardingBaselinePassJobHandler"] = new(Reach.NotOnAnExternalRoute,
+            "A Service Bus job: writes the report of an import batch's baseline pass through StoredFileService.CreateForAppAsync (purpose Import report, parent "
+            + "the batch); reads, lists and serves no Stored File."),
+
         // spaarke-rules-engine-r1 task 413a-4: the Recalculation area's registration builds ChangeSetStore by factory (so its owner question
         // goes to the registered app-only resolver), which names StoredFileService as a constructor argument. Registration only.
         ["Sprk.Bff.Api.Infrastructure.DI.RulesModule"] = new(Reach.NotOnAnExternalRoute,

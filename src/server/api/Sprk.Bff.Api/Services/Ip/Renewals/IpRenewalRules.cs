@@ -77,7 +77,7 @@ internal static class IpRenewalRules
             [RightColumn] = "the right: set by W3 at create and fixed after it",
             [IpFamilyInvariant.StampColumn] = "the family stamp: server-owned, fixed after create",
             ["sprk_designitemid"] = engine,
-            ["sprk_name"] = "the period's title: written by W3 at create",
+            ["sprk_name"] = "the period's title: written by W3 (at create; on an update it follows the period number and periods covered)",
             ["sprk_periodnumber"] = engine,
             ["sprk_periodscovered"] = engine,
             ["sprk_basisdate"] = engine,

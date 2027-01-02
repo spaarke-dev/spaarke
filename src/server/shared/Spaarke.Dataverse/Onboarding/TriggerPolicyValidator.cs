@@ -112,18 +112,46 @@ public static class TriggerPolicyValidator
     /// Reported only by <see cref="Validate"/>, before a policy is stored; the bulk writer refuses a request with such a policy itself.</summary>
     public const string UnknownFlagTableCode = "trigger-policy-unknown-flag-table";
 
+    /// <summary><c>codeColumns</c> names a column that no rule tests.</summary>
+    public const string CodeColumnNotTestedCode = "trigger-policy-code-column-not-tested";
+
+    /// <summary>A rule tests a lookup, and <c>codeColumns</c> does not say where its codes are.</summary>
+    public const string CodeColumnMissingCode = "trigger-policy-code-column-missing";
+
+    /// <summary><c>codeColumns</c> names a column that is no lookup, a table the lookup does not point to, or a match column that is no text
+    /// column of a table with active rows; or a document names another place than the batch's mapping.</summary>
+    public const string CodeColumnMismatchCode = "trigger-policy-code-column-mismatch";
+
+    /// <summary>A rule tests a code on a column whose type has no code.</summary>
+    public const string CodeTypeUnsupportedCode = "trigger-policy-code-type-unsupported";
+
+    /// <summary>A rule tests a lookup that no code list of the batch's mapping fills.</summary>
+    public const string CodeListMissingCode = "trigger-policy-code-list-missing";
+
+    /// <summary>The code lists that fill a tested lookup find its rows in different places.</summary>
+    public const string CodeListsDifferCode = "trigger-policy-code-lists-differ";
+
+    /// <summary>A code of a rule is the code of no active row of the reference table, or is not spelled as that row spells it.</summary>
+    public const string CodeNotFoundCode = "trigger-policy-code-not-found";
+
+    /// <summary>A code of a rule is the code of more than one active row of the reference table.</summary>
+    public const string CodeAmbiguousCode = "trigger-policy-code-ambiguous";
+
     /// <summary>The stored policy does not hash to the approved hash (<see cref="ImportTriggerPolicy.ParseApproved"/>).</summary>
     public const string HashMismatchCode = "trigger-policy-hash-mismatch";
 
     private const int MaxRuleNameLength = 100;
 
-    private static readonly string[] RootProperties = ["columns", "default", "schemaVersion", "tables"];
+    private static readonly string[] RootProperties = ["codeColumns", "columns", "default", "schemaVersion", "tables"];
+    private static readonly string[] CodeColumnProperties = ["column", "table"];
     private static readonly string[] TableProperties = ["dontMonitorWhen", "liveWhen", "openFutureDoLaneLive"];
     private static readonly string[] RuleProperties = ["name", "when"];
     private static readonly string[] PredicateProperties = ["code", "date", "in", "notIn", "onOrAfter", "statusIn"];
 
     // The typographic apostrophe variant is reserved too: a rule named "Don’t Monitor" would read as the flag in a decision.
     private static readonly string[] ReservedRuleNames = [LiveDecision.DefaultRule, LiveDecision.DontMonitorRule, "Don’t Monitor"];
+
+    private static readonly Regex LogicalName = new(@"^[a-z][a-z0-9_]*\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     private static readonly Regex ShortOffset = new(
         @"^\d+\s*(d|w|m|y|days?|weeks?|months?|years?)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
@@ -277,6 +305,7 @@ public static class TriggerPolicyValidator
                 }
             }
 
+            var codeColumns = properties.TryGetValue("codeColumns", out var codeColumnsElement) ? ReadCodeColumns(codeColumnsElement) : [];
             if (Errors.Count > 0)
             {
                 return null;
@@ -284,7 +313,88 @@ public static class TriggerPolicyValidator
 
             var columnSection = new TriggerPolicyColumns(_columns.Select(c =>
                 new KeyValuePair<string, IReadOnlyDictionary<string, TriggerPolicyColumnKind>>(c.Key, c.Value)));
-            return new ImportTriggerPolicy(columnSection, tables);
+            var policy = new ImportTriggerPolicy(columnSection, tables, codeColumns);
+            foreach (var (table, column, _) in codeColumns)
+            {
+                if (!policy.Tables.TryGetValue(table, out var rules)
+                    || !policy.ColumnsTestedBy(table, rules.LiveWhen.Concat(rules.DontMonitorWhen)).ContainsKey(column))
+                {
+                    Add(CodeColumnNotTestedCode, table, null, column, $"codeColumns names column '{column}' of table '{table}', which no rule tests.");
+                }
+            }
+
+            return Errors.Count > 0 ? null : policy;
+        }
+
+        /// <summary>The <c>codeColumns</c> section. An empty one is refused: a policy that needs none has none.</summary>
+        private List<(string Table, string Column, TriggerPolicyCodeColumn Source)> ReadCodeColumns(JsonElement element)
+        {
+            var found = new List<(string Table, string Column, TriggerPolicyCodeColumn Source)>();
+            if (!IsFilledObject(element))
+            {
+                Add(InvalidValueCode, null, null, "codeColumns", "codeColumns must be an object that names a table.");
+                return found;
+            }
+
+            foreach (var (table, tableElement) in ReadObject(element, null, null, null))
+            {
+                if (!_columns.TryGetValue(table, out var declared))
+                {
+                    Add(UnknownColumnCode, table, null, null, $"codeColumns names table '{table}', which columns does not declare.");
+                    continue;
+                }
+
+                if (!IsFilledObject(tableElement))
+                {
+                    Add(InvalidValueCode, table, null, "codeColumns", $"codeColumns of table '{table}' must be an object that names a column.");
+                    continue;
+                }
+
+                foreach (var (column, sourceElement) in ReadObject(tableElement, null, table, null))
+                {
+                    if (!declared.TryGetValue(column, out var kind))
+                    {
+                        Add(UnknownColumnCode, table, null, column, $"codeColumns names column '{column}', which table '{table}' does not declare.");
+                    }
+                    else if (kind == TriggerPolicyColumnKind.Date)
+                    {
+                        Add(WrongKindCode, table, null, column, $"codeColumns names column '{column}' of table '{table}', which is a date column.");
+                    }
+                    else if (sourceElement.ValueKind != JsonValueKind.Object)
+                    {
+                        Add(InvalidValueCode, table, null, column, $"codeColumns of column '{column}' of table '{table}' must be an object.");
+                    }
+                    else
+                    {
+                        var source = ReadObject(sourceElement, CodeColumnProperties, table, null);
+                        if (ReadLogicalName(source, "column", table) is { } match && ReadLogicalName(source, "table", table) is { } reference)
+                        {
+                            found.Add((table, column, new TriggerPolicyCodeColumn(reference, match)));
+                        }
+                    }
+                }
+            }
+
+            return found;
+
+            static bool IsFilledObject(JsonElement value) => value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Any();
+        }
+
+        private string? ReadLogicalName(Dictionary<string, JsonElement> properties, string property, string table)
+        {
+            if (!properties.TryGetValue(property, out var element))
+            {
+                Missing(property, table, null);
+                return null;
+            }
+
+            if (element.ValueKind == JsonValueKind.String && element.GetString() is { } name && LogicalName.IsMatch(name))
+            {
+                return name;
+            }
+
+            Add(InvalidValueCode, table, null, property, $"{property} in codeColumns of table '{table}' must be a logical name.");
+            return null;
         }
 
         private void ReadColumns(JsonElement element)

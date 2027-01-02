@@ -212,7 +212,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     public static TheoryData<string> ClosedRows => new()
     {
-        "outcome Paid", "outcome Paid by another channel", "outcome Cancelled", "pipeline Lapsed", "right Closed, reason LAPSED",
+        "outcome Paid", "outcome Paid by another channel", "outcome Cancelled", "outcome Not paid", "pipeline Lapsed", "right Closed, reason LAPSED",
         "right Closed, reason unreadable", "right Closed, no reason",
     };
 
@@ -225,6 +225,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "outcome Paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
             case "outcome Paid by another channel": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel); break;
             case "outcome Cancelled": Row["sprk_outcome"] = new OptionSetValue(100000004); break;
+            case "outcome Not paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "pipeline Lapsed": Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed); break;
             case "right Closed, reason LAPSED": CloseRight(LapsedReason, IpRenewalDecisionWriter.LapsedClosedReasonCode); break;
             case "right Closed, reason unreadable": CloseRight(Guid.NewGuid(), code: null); break;
@@ -450,6 +451,105 @@ public sealed partial class IpRenewalDecisionWriterTests
             .Should().NotBe(IpRenewalPeriodRules.AfterAbandonCode, "a reversed Abandon (now Pay, outcome cleared by W5) is not judged by a past Abandon");
         Next(prior with { Decision = null, Outcome = IpFactCodes.OutcomeAbandoned }).Code
             .Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "no decision: the outcome, fail closed");
+    }
+
+    // =====================================================================================
+    // A payment under way
+    // =====================================================================================
+
+    /// <summary>The period holds a Pay that a standing instruction made, and its pipeline is at <paramref name="step"/>.</summary>
+    private async Task APayAt(long? step)
+    {
+        Instruct(_rights[Right], PayAuto);
+        (await Standing()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Row["sprk_pipeline"] = step is { } value ? new OptionSetValue((int)value) : null;
+        _transactions.Clear();
+        _log.Entries.Clear();
+    }
+
+    [Theory]
+    [InlineData(IpRenewalDecisionRules.PipelineReminderSent, null)]
+    [InlineData(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt, null)]
+    [InlineData(IpRenewalDecisionRules.PipelineReceiptReceived, IpFactCodes.OutcomeOnHold)]
+    [InlineData(null, null)]
+    public async Task APaymentUnderWay_RefusesAHoldAndAnAbandon_AndAPayNamesThePersonAndLeavesThePipeline(long? step, long? outcome)
+    {
+        await APayAt(step);
+        Row["sprk_outcome"] = outcome is { } held ? new OptionSetValue((int)held) : null;
+        var before = Copy(Row);
+
+        foreach (var decision in new[] { IpRenewalDecisionKey.Hold, IpRenewalDecisionKey.Abandon })
+        {
+            (await Decide(decision, SecretReason, at: At.AddDays(3))).Should().Be(
+                new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.PaymentUnderWayCode, IpRenewalPeriodStanding.Open), decision);
+        }
+
+        _transactions.Should().BeEmpty();
+        Row.Attributes.Should().BeEquivalentTo(before.Attributes);
+
+        (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        Option(Row, "sprk_decisionactor").Should().Be(IpRenewalDecisionRules.ActorUser);
+        Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Decider);
+        DecidedOn.Should().Be(At.UtcDateTime.AddDays(3));
+        Option(Row, "sprk_outcome").Should().BeNull();
+        Option(Row, "sprk_pipeline").Should().Be(step);
+        _transactions.Should().ContainSingle().Which.Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>()
+            .Which.Target.Attributes.Keys.Should().NotContain("sprk_pipeline");
+        _log.Entries.Count(e => e.Message.Contains(IpRenewalDecisionRules.PaymentStepMissingCode) && e.Message.Contains(Renewal.ToString()))
+            .Should().Be(step is null ? 3 : 0, "an empty pipeline is logged, once for each request");
+        _log.Messages.Should().NotContain(m => m.Contains(SecretReason));
+    }
+
+    [Theory]
+    [InlineData(IpRenewalDecisionKey.Pay, IpRenewalDecisionRules.PipelineInstructedToPay)]
+    [InlineData(IpRenewalDecisionKey.Hold, null)]
+    [InlineData(IpRenewalDecisionKey.Abandon, IpRenewalDecisionRules.PipelineAbandoned)]
+    public async Task APayThatIsStillInstructed_TakesEveryDecision(string decision, long? pipeline)
+    {
+        await APayAt(IpRenewalDecisionRules.PipelineInstructedToPay);
+
+        (await Decide(decision, SecretReason, at: At.AddDays(3))).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        Option(Row, "sprk_pipeline").Should().Be(pipeline);
+        _transactions.Should().ContainSingle().Which.OfType<UpdateRequest>().Single().Target.Attributes.Keys.Should().Contain("sprk_pipeline");
+        _log.Messages.Should().NotContain(m => m.Contains(IpRenewalDecisionRules.PaymentStepMissingCode));
+    }
+
+    [Fact]
+    public async Task APaidPeriod_IsNotOpen_BeforeItsPaymentIsUnderWay()
+    {
+        await APayAt(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt);
+        Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+        IpRenewalDecisionRules.IsPaymentUnderWay(IpRenewalDecisionWriter.RowOf(Row)).Should().BeTrue();
+
+        foreach (var decision in IpRenewalDecisionKey.UserDecisions)
+            (await Decide(decision, SecretReason, at: At.AddDays(3))).Code.Should().Be(IpRenewalDecisionRules.DecisionClosedCode, decision);
+
+        _transactions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionRules.PipelineInstructedToPay, false, null)]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, IpFactCodes.OutcomeOnHold, IpRenewalDecisionRules.PipelineInstructedToPay, false, null)]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionRules.PipelineReminderSent, true, "REMINDER_SENT")]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, IpFactCodes.OutcomeOnHold, IpRenewalDecisionRules.PipelinePaidAwaitingReceipt, true, "PAID_AWAITING_RECEIPT")]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, null, 100000042L, true, "OPT100000042")]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, null, null, true, "NOT_STATED")]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, null, IpRenewalDecisionRules.PipelineLapsed, true, null)]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, IpFactCodes.OutcomePaid, IpRenewalDecisionRules.PipelineInstructedToPay, true, null)]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.PipelineAbandoned, true, null)]
+    [InlineData(IpRenewalDecisionRules.DecisionHold, IpFactCodes.OutcomeOnHold, IpRenewalDecisionRules.PipelineReminderSent, false, null)]
+    [InlineData(IpRenewalDecisionRules.DecisionAbandon, IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.PipelineAbandoned, false, null)]
+    [InlineData(null, null, null, false, null)]
+    public void WhetherAPaymentIsUnderWay_FollowsFromTheRowAsRead_AndItsStepIsNamedOnlyForAnOpenPeriod(
+        long? decision, long? outcome, long? pipeline, bool underWay, string? step)
+    {
+        var row = new IpRenewalDecisionRow { Id = Renewal, Decision = decision, Outcome = outcome, Pipeline = pipeline };
+
+        IpRenewalDecisionRules.IsPaymentUnderWay(row).Should().Be(underWay);
+        IpRenewalDecisionRules.PaymentStepOf(row).Should().Be(step);
     }
 
     private static IpRenewalRow W3Row(Entity e) => new()

@@ -65,7 +65,7 @@ public class IpRenewalHistoryTests
             "ours, its period number cleared" => (intact with { PeriodNumber = null }, IpRenewalRowKind.IdMismatch),
             "ours, past the last period" => (Row(IpRenewalRowId.MaxPeriod + 1), IpRenewalRowKind.IdMismatch),
             "ours, its right cleared" => (intact with { RightId = null }, IpRenewalRowKind.IdMismatch),
-            "ours, its outcome not a known value" => (intact with { Outcome = 100000006 }, IpRenewalRowKind.UnknownOutcome),
+            "ours, its outcome not a known value" => (intact with { Outcome = 100000007 }, IpRenewalRowKind.UnknownOutcome),
             "a creator that is not found" => (intact with { CreatedBy = Missing }, IpRenewalRowKind.CreatorNotFound),
             _ => (intact with { Id = Guid.NewGuid() }, IpRenewalRowKind.IdMismatch),
         };
@@ -77,7 +77,7 @@ public class IpRenewalHistoryTests
         IpRenewalHistory.CountedPeriod(row, Me).Should().BeNull();
     }
 
-    /// <summary>The option values of <c>sprk_outcome</c> (<c>scripts/Set-IpRenewalSchema.ps1</c>, six labels from 100000000), and none.</summary>
+    /// <summary>The option values of <c>sprk_outcome</c> (<c>scripts/Set-IpRenewalSchema.ps1</c>, seven labels from 100000000), and none.</summary>
     [Theory]
     [InlineData(null)]
     [InlineData(100000000L)] // Paid
@@ -86,6 +86,7 @@ public class IpRenewalHistoryTests
     [InlineData(100000003L)] // Abandoned
     [InlineData(100000004L)] // Cancelled
     [InlineData(100000005L)] // On hold
+    [InlineData(100000006L)] // Not paid
     public void ARowWithAKnownOutcome_Counts(long? outcome)
     {
         Readable(Row(4, outcome)).Series(null).Should().ContainSingle().Which.Period.Should().Be(4);
@@ -95,7 +96,7 @@ public class IpRenewalHistoryTests
     [Theory]
     [InlineData(0L)]
     [InlineData(99999999L)]
-    [InlineData(100000006L)]
+    [InlineData(100000007L)]
     [InlineData(659490000L)]
     public void ARowWithAnyOtherOutcome_IsUnreadable_AndGivesNoPeriod(long outcome)
     {
@@ -106,8 +107,8 @@ public class IpRenewalHistoryTests
     [Fact]
     public void AnUnknownOutcome_OnARowThatDoesNotCountAnyway_ChangesNothing()
     {
-        Readable(Row(4, 100000006) with { CreatedBy = Person }).Series(null).Should().BeEmpty("a person's row stays ignored");
-        Unreadable(Right, Row(4, 100000006) with { PeriodNumber = 9 }).Should().ContainSingle().Which.Reason.Should().Be(IpRenewalRowKind.IdMismatch);
+        Readable(Row(4, 100000007) with { CreatedBy = Person }).Series(null).Should().BeEmpty("a person's row stays ignored");
+        Unreadable(Right, Row(4, 100000007) with { PeriodNumber = 9 }).Should().ContainSingle().Which.Reason.Should().Be(IpRenewalRowKind.IdMismatch);
     }
 
     [Fact]
