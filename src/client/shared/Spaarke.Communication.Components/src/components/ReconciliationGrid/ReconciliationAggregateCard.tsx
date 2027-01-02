@@ -1,6 +1,6 @@
 /**
- * ReconciliationAggregateCard - the worklist's single aggregate reconciliation item: "N emails await a
- * match confirmation" linking to the reconciliation tab. A computed count, NOT a Signal and not a lane.
+ * ReconciliationAggregateCard - the worklist's single aggregate reconciliation item: "N emails need
+ * review" linking to the reconciliation tab. A computed count, NOT a Signal and not a lane.
  * The count comes from {@link useNeedsReviewCount} (the Needs Review grid configuration's FetchXML), so it
  * equals the tab's. Placement (top of the Do lane, outside lane counts, hidden under a Do filter) is the
  * worklist host's (task 059). Reuses the console kit's AggregateCard; tokens only.
@@ -34,14 +34,14 @@ export const ReconciliationAggregateCard: React.FC<ReconciliationAggregateCardPr
   if (loading) {
     return (
       <div className={className} data-testid="aggregate-card-loading" role="status" aria-busy="true">
-        <Spinner size="tiny" label="Counting emails awaiting a match confirmation" labelPosition="after" />
+        <Spinner size="tiny" label="Counting emails that need review" labelPosition="after" />
       </div>
     );
   }
   return (
     <AggregateCard
       count={count}
-      label={count === 1 ? 'email awaits a match confirmation' : 'emails await a match confirmation'}
+      label={count === 1 ? 'email needs review' : 'emails need review'}
       linkLabel="Open Email Review"
       onOpen={onOpen}
       icon={<MailInboxRegular />}

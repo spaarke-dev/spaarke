@@ -531,6 +531,7 @@
     <RolePrivilege name="prvReadsprk_documenttype_ref" level="Global" />
     <RolePrivilege name="prvReadsprk_ebillingsetting" level="Global" />
     <RolePrivilege name="prvReadsprk_EmailArtifact" level="Deep" />
+    <RolePrivilege name="prvReadsprk_EmailReviewLog" level="Deep" />
     <RolePrivilege name="prvReadsprk_EmailSaveRule" level="Deep" />
     <RolePrivilege name="prvReadsprk_EmailUpdateField" level="Global" />
     <RolePrivilege name="prvReadsprk_Event" level="Deep" />

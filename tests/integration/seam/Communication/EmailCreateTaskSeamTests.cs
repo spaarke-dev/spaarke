@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -285,5 +286,41 @@ public sealed class EmailCreateTaskSeamTests
 
         capturedCreates.Should().BeEmpty(
             "append-only + idempotent: an OPEN Proposed row for the same candidate suppresses a duplicate on re-enrichment");
+    }
+
+    /// <summary>
+    /// The "Needs Review" list finds a waiting task by the prefixes and actions its rows are stored with. The list's definition is data, so
+    /// a new prefix or a changed value would hide waiting tasks without an error.
+    /// </summary>
+    [Fact]
+    public void TheNeedsReviewList_FindsBothKindsOfTaskProposal_ByTheirStoredPrefixAndAction()
+    {
+        using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(
+            RepoRoot(), "src", "client", "shared", "Spaarke.Communication.Components", "src", "components", "ReconciliationGrid",
+            "needs-review.gridconfiguration.json")));
+        var fetch = XDocument.Parse(config.RootElement.GetProperty("source").GetProperty("fetchXml").GetString()!);
+
+        var open = fetch.Descendants("link-entity").Single(l => (string?)l.Attribute("link-type") == "any");
+        ((string?)open.Attribute("name")).Should().Be(ReviewLogEntity);
+        var conditions = open.Element("filter")!;
+        ((string?)conditions.Elements("condition").Single().Attribute("value")).Should().Be($"{ReviewActionProposed}");
+
+        var prefixes = typeof(EmailTaskProposal).GetFields().Where(f => f.IsLiteral && f.Name.EndsWith("Prefix", StringComparison.Ordinal))
+            .Select(f => (string)f.GetRawConstantValue()!).ToList();
+        prefixes.Should().HaveCount(2).And.BeEquivalentTo(EmailTaskProposal.FromEmailPrefix, EmailTaskProposal.FromAttachmentPrefix);
+        conditions.Elements("filter").Elements("condition").Select(c => (string?)c.Attribute("value"))
+            .Should().BeEquivalentTo(prefixes.Select(p => p.Replace("_", "[_]", StringComparison.Ordinal) + "%"));
+
+        // Every later action closes it: Approved, Overriden, Dismissed, Applied.
+        open.Descendants("link-entity").Single().Descendants("value").Select(v => v.Value)
+            .Should().BeEquivalentTo("100000002", "100000003", "100000004", "100000005");
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "client", "shared")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new DirectoryNotFoundException("The repository root was not found.");
     }
 }

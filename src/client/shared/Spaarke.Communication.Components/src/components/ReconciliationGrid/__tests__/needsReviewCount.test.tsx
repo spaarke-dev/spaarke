@@ -2,10 +2,11 @@
  * needsReviewCount.test.tsx - task 054: the aggregate card's count equals the Needs Review tab's.
  *
  * A fake IDataverseClient holds a fixture of sprk_communication rows and a small FetchXML evaluator
- * (and/or filters; eq/ne/null). The "tab" path runs the config's own FetchXML exactly as the grid does
+ * (and/or filters; eq/ne/null/in/like; `any` / `not any` links to the email review log). The "tab" path runs
+ * the config's own FetchXML exactly as the grid does
  * (rows listed); the "card" path goes through loadNeedsReviewCount / ReconciliationAggregateCard. Both
  * must agree on the same fixture, including rows a naive status count would get wrong (inactive rows,
- * outgoing mail, null status).
+ * Teams Messages, null status).
  */
 import * as React from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -20,24 +21,95 @@ import { ReconciliationAggregateCard } from '../ReconciliationAggregateCard';
 const configJson = fs.readFileSync(path.join(__dirname, '..', 'needs-review.gridconfiguration.json'), 'utf8');
 const CONFIG_FETCHXML: string = JSON.parse(configJson).source.fetchXml;
 
-type Row = Record<string, number | null>;
+type Row = Record<string, number | string | null>;
 const RESOLVED = 100000000;
-const INCOMING = 100000000;
+const EMAIL = 100000000;
 const FIXTURE: Row[] = [
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: 100000001 }, // pending: counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: 100000003 }, // suggested: counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: null }, // null: counts
-  { statecode: 0, sprk_communicationtype: INCOMING, sprk_associationstatus: RESOLVED }, // resolved: no
-  { statecode: 1, sprk_communicationtype: INCOMING, sprk_associationstatus: 100000001 }, // inactive: no
-  { statecode: 0, sprk_communicationtype: 100000001, sprk_associationstatus: 100000001 }, // outgoing: no
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: 100000001 }, // pending: counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: 100000003 }, // suggested: counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: null }, // null: counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED }, // resolved: no
+  { statecode: 1, sprk_communicationtype: EMAIL, sprk_associationstatus: 100000001 }, // inactive: no
+  { statecode: 0, sprk_communicationtype: 100000001, sprk_associationstatus: 100000001 }, // a Teams Message: no
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED, sprk_communicationid: 'waiting' }, // counts
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED, sprk_communicationid: 'attach' }, // counts
+  {
+    statecode: 0,
+    sprk_communicationtype: EMAIL,
+    sprk_associationstatus: RESOLVED,
+    sprk_communicationid: 'one-left',
+  }, // counts
+  {
+    statecode: 0,
+    sprk_communicationtype: EMAIL,
+    sprk_associationstatus: RESOLVED,
+    sprk_communicationid: 'all-done',
+  }, // no
+  { statecode: 0, sprk_communicationtype: EMAIL, sprk_associationstatus: RESOLVED, sprk_communicationid: 'field' }, // no
+  {
+    statecode: 1,
+    sprk_communicationtype: EMAIL,
+    sprk_associationstatus: RESOLVED,
+    sprk_communicationid: 'inactive',
+  }, // no
 ];
-const EXPECTED = 3;
+const PROPOSED = 100000001;
+/** The email review log: a proposal is closed by a later row of the same email and target field. */
+const log = (email: string, field: string, action: number): Row => ({
+  sprk_communication: email,
+  sprk_targetfield: field,
+  sprk_action: action,
+});
+const LOG: Row[] = [
+  log('waiting', '__create_task__:AA', PROPOSED),
+  log('attach', '__attach_action__:BB', PROPOSED),
+  log('one-left', '__create_task__:CC', PROPOSED),
+  log('one-left', '__create_task__:DD', PROPOSED),
+  log('one-left', '__create_task__:CC', 100000005),
+  // The same task subject as in 'waiting' (the same target field): its close must not hide the other email.
+  log('all-done', '__create_task__:AA', PROPOSED),
+  log('all-done', '__create_task__:AA', 100000004),
+  log('field', 'sprk_duedate', PROPOSED),
+  log('field', '__regarding_intent__:EE', PROPOSED),
+  log('inactive', '__create_task__:FF', PROPOSED),
+];
+const EXPECTED = 6;
 
-function evalFilter(el: Element, row: Row): boolean {
+const isLike = (v: unknown, pattern: string): boolean =>
+  typeof v === 'string' &&
+  new RegExp(
+    `^${pattern
+      .replace(/\[_\]/g, '\u0000')
+      .replace(/_/g, '.')
+      .replace(/\u0000/g, '_')
+      .replace(/%/g, '.*')}$`
+  ).test(v);
+
+/** `root` is the email the query is asked about: a `valueof` names it by its table. */
+function evalFilter(el: Element, row: Row, root: Row = row): boolean {
   const results = Array.from(el.children).map(k => {
-    if (k.tagName === 'filter') return evalFilter(k, row);
+    if (k.tagName === 'filter') return evalFilter(k, row, root);
+    if (k.tagName === 'link-entity') {
+      if (k.getAttribute('name') !== 'sprk_emailreviewlog') throw new Error('unsupported link');
+      const inner = Array.from(k.children).find(c => c.tagName === 'filter')!;
+      const from = k.getAttribute('from') as string;
+      const to = row[k.getAttribute('to') as string];
+      const found = LOG.some(l => to !== undefined && l[from] === to && evalFilter(inner, l, root));
+      const type = k.getAttribute('link-type');
+      if (type === 'any') return found;
+      if (type === 'not any') return !found;
+      throw new Error(`unsupported link type ${type}`);
+    }
     const v = row[k.getAttribute('attribute') as string];
     const op = k.getAttribute('operator');
+    const other = k.getAttribute('valueof');
+    if (other) {
+      const [table, column] = other.split('.');
+      if (op !== 'eq' || table !== 'sprk_communication') throw new Error(`unsupported valueof ${other}`);
+      return v === root[column];
+    }
+    if (op === 'in') return Array.from(k.children).some(c => Number(c.textContent) === v);
+    if (op === 'like') return isLike(v, k.getAttribute('value') as string);
     const want = Number(k.getAttribute('value'));
     if (op === 'eq') return v === want;
     if (op === 'ne') return v !== null && v !== undefined && v !== want;
@@ -101,6 +173,13 @@ describe('loadNeedsReviewCount', () => {
     expect(client.retrieveRecord).toHaveBeenCalledWith('sprk_gridconfiguration', NEEDS_REVIEW_CONFIG_ID, [
       'sprk_configjson',
     ]);
+  });
+
+  it('lists an email while a task found in it waits, whatever its match, and no longer once each is decided', async () => {
+    const ids = matching(CONFIG_FETCHXML)
+      .map(r => r.sprk_communicationid)
+      .filter(Boolean);
+    expect(ids).toEqual(['waiting', 'attach', 'one-left']);
   });
 
   it('is null (not 0) when the config, its JSON or the query is unavailable', async () => {
@@ -169,7 +248,7 @@ describe('ReconciliationAggregateCard', () => {
       </FluentProvider>
     );
     await waitFor(() =>
-      expect(screen.getByTestId('aggregate-count')).toHaveTextContent(`${EXPECTED} emails await a match confirmation`)
+      expect(screen.getByTestId('aggregate-count')).toHaveTextContent(`${EXPECTED} emails need review`)
     );
     fireEvent.click(screen.getByText(/Open Email Review/));
     expect(onOpen).toHaveBeenCalledTimes(1);
@@ -197,9 +276,7 @@ describe('ReconciliationAggregateCard', () => {
         <ReconciliationAggregateCard dataverseClient={one} onOpen={jest.fn()} />
       </FluentProvider>
     );
-    await waitFor(() =>
-      expect(screen.getByTestId('aggregate-count')).toHaveTextContent('1 email awaits a match confirmation')
-    );
+    await waitFor(() => expect(screen.getByTestId('aggregate-count')).toHaveTextContent('1 email needs review'));
     unmount();
     const failing = makeClient({ retrieveRecord: jest.fn().mockRejectedValue(new Error('x')) });
     render(
