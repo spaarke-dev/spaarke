@@ -64,7 +64,7 @@
       "old": "ten",
       "replace": "thirty",
       "topic": "nda.oral-disclosure",
-      "comment": "Extended the written-summary window for oral disclosures to 30 days.",
+      "comment": "Extended the written-summary window for oral disclosures to 30 days, our standard fallback.",
       "summary": {
         "n": 2,
         "section": "§1 Oral disclosure",
