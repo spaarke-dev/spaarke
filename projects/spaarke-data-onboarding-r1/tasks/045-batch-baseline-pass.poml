@@ -70,6 +70,7 @@
     <constraint source="ontology-r1 2027-01-01">Scope: the catch-up. `ScheduledJobHost.TriggerNowAsync`, after the job's definition says it is enabled. Only a run skipped as `lease-held-elsewhere` counts, and a later run that succeeded makes it unnecessary. Looked at after each page. The time of the nightly run is taken from the job's definition. Its result is read afterwards; a failure is logged as an error.</constraint>
     <constraint source="uac-r2 2027-01-01">Scope: the cap. Without a configured cap the pass does not run. The codes of the policy are resolved again at the start of each message. Two independent reviews for 045b.</constraint>
     <constraint source="ontology-r1 2027-01-01">Scope: a call that ends with an exception (a read fault of metadata or reference rows leaves `BaselineBatchAsync` that way). Keep the cursor that was sent, count it as a failed attempt with a limit, and look for a skipped nightly run after it too.</constraint>
+    <constraint source="ontology-r1 2027-01-02">Scope: the measurement on dev that gives `BaselineCap`. It also writes down the longest call: a call holds one of the queue's places for as long as it runs, so the cap keeps it to minutes. The call that only counts, over all policies, is measured too, because the cap does not shorten it.</constraint>
   </constraints>
 
   <knowledge>

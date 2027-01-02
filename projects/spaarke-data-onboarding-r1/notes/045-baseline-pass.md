@@ -234,6 +234,7 @@ Otherwise it stays hidden, also after the release. Tests: `Baseline_ALeftoverTha
 - The history of runs is of one process. A started run that a restart ended is logged as unknown, and so is one that another instance started: with several instances, unknown can also mean that it still runs.
 - `Numbers.RecordedVersion` is the version that is read back after the counts are stored. A change of another column of the batch between the two is part of it; status, policy and person are checked on that read.
 - The start of a catch-up run that waited is noted on the baseline run, and counts once as a sign of life of it.
+- A call that loses the lease before its first policy answers as one that never had it, and its entry is dropped. A start of the nightly run in that short time is not made up for. The call wrote nothing.
 - The copies of a page use its attempts too: five failures of any of them end the pass, also while another delivery's call still runs.
 - The log line of a page has N, M, the refused ones and how many were written. It has no number of the hits judged: the result has none, and N and M can hold the same hit, so they do not add up to it.
 - A fault of a service is logged as it is, as `SignalEvaluationTriggerHandler` does. The handler's own exceptions hold codes only.
