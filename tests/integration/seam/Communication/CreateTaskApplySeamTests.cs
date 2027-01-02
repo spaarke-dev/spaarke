@@ -67,6 +67,24 @@ public sealed class CreateTaskApplySeamTests
     private bool _auditThrows;
     private CreateTaskResult _createResult = new(true, CreatedTaskId, null);
 
+    /// <summary>The text of the email's attachments as the caller may read them; null = the caller may read none.</summary>
+    private string? _attachmentText;
+    private int _attachmentReads;
+
+    private Task<CommunicationAttachmentTextResponse> ReadAttachments(Guid communicationId, CancellationToken ct)
+    {
+        communicationId.Should().Be(CommunicationId);
+        _attachmentReads++;
+        return Task.FromResult(new CommunicationAttachmentTextResponse
+        {
+            Attachments =
+            [
+                new() { AttachmentId = Guid.NewGuid(), FileName = "other.pdf", Extractable = true, Text = "Something else." },
+                new() { AttachmentId = Guid.NewGuid(), FileName = "notice.pdf", Extractable = _attachmentText is not null, Text = _attachmentText },
+            ],
+        });
+    }
+
     private static ApplyCreateTaskRequest DefaultRequest() => new()
     {
         BaseDate = new DateOnly(2026, 8, 1),
@@ -131,13 +149,79 @@ public sealed class CreateTaskApplySeamTests
             .Returns((Guid id, CancellationToken ct) => service.ReconstructEnvelopeAsync(id, ct));
     }
 
+    [Theory]
+    [InlineData("__attach_action__:abcd1234")] // found in one attachment
+    [InlineData(SentinelField)] // found in the email step, quoting an attachment
+    public async Task ApplyAsync_WhenTheQuoteIsInAnAttachmentTheCallerMayRead_CreatesTheTask_AndClosesTheSameProposal(string targetField)
+    {
+        var sut = BuildSut();
+        _targetField = targetField;
+        _reviewLogWalk = new(new List<Entity> { ProposedRow(targetField) });
+        _bodyText = "Please see the attached notice.";
+        _attachmentText = "NOTICE\nPlease file the discovery\n responses by September 1.";
+
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
+
+        _actionSeam.Verify(s => s.CreateTaskAsync(
+            It.Is<CreateTaskRequest>(r => r.Description!.Contains($"Provenance: source communication {CommunicationId:D};")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _generic.Verify(g => g.CreateAsync(
+            It.Is<Entity>(e => e.LogicalName == "sprk_emailreviewlog" && (string)e["sprk_targetfield"] == targetField
+                && ((OptionSetValue)e["sprk_action"]).Value == ActionApplied),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheProposalIsResolvedWhileTheAttachmentsAreRead_Returns409_AndCreatesNothing()
+    {
+        var sut = BuildSut();
+        _targetField = "__attach_action__:abcd1234";
+        _reviewLogWalk = new(new List<Entity> { ProposedRow(_targetField) });
+        _bodyText = "Please see the attached notice.";
+        _attachmentText = "Please file the discovery responses by September 1.";
+
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), (id, ct) =>
+        {
+            _reviewLogWalk = new(new List<Entity>());
+            return ReadAttachments(id, ct);
+        }, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("PROPOSAL_ALREADY_RESOLVED");
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null, "ATTACHMENT_UNREADABLE")] // the caller may not read it, or its text could not be taken
+    [InlineData("Another text.", "CITATION_NOT_FOUND")]
+    public async Task ApplyAsync_WhenNoReadableAttachmentHoldsTheQuote_Returns422_AndCreatesNothing(string? attachmentText, string code)
+    {
+        var sut = BuildSut();
+        _targetField = "__attach_action__:abcd1234";
+        _reviewLogWalk = new(new List<Entity> { ProposedRow(_targetField) });
+        _bodyText = "Please see the attached notice.";
+        _attachmentText = attachmentText;
+
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(code);
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheEmailItselfHoldsTheQuote_ReadsNoAttachment()
+    {
+        await BuildSut().ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
+
+        _attachmentReads.Should().Be(0);
+    }
+
     [Fact]
     public async Task ApplyAsync_WhenTheQuoteIsInTheBodyOfAStoredHtmlEmail_CreatesTheTask()
     {
         var sut = BuildSut();
         TheStoredEmailIsHtml("<html><body><p>Please <b>file</b> the discovery responses&nbsp;by <i>September 1</i></p></body></html>");
 
-        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -148,7 +232,9 @@ public sealed class CreateTaskApplySeamTests
         var sut = BuildSut();
         TheStoredEmailIsHtml("<html><body><p>The discovery responses were filed.</p></body></html>");
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        _attachmentText = "Another text."; // every attachment was read, and none holds the quote
+
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("CITATION_NOT_FOUND");
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -171,7 +257,7 @@ public sealed class CreateTaskApplySeamTests
             .Callback<UpdateRecordRequest, CancellationToken>((r, _) => patched = r)
             .ReturnsAsync(new UpdateRecordResult(true, new[] { "sprk_basedate", "sprk_finalduedate", "statuscode", "statecode" }, null));
 
-        var result = await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var result = await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         // The create went through the blessed write core with the extracted subject + the confirmed association +
         // the human-supplied owner. (App-only create is intentional — the facade exposes no impersonated create and
@@ -221,7 +307,7 @@ public sealed class CreateTaskApplySeamTests
     {
         var sut = BuildSut();
 
-        var result = await sut.ApplyAsync(ReviewLogId, request: null, new ClaimsPrincipal(), CancellationToken.None);
+        var result = await sut.ApplyAsync(ReviewLogId, request: null, new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -240,7 +326,7 @@ public sealed class CreateTaskApplySeamTests
             .Callback<CreateTaskRequest, CancellationToken>((r, _) => created = r)
             .ReturnsAsync(new CreateTaskResult(true, CreatedTaskId, null));
 
-        await sut.ApplyAsync(ReviewLogId, DefaultRequest() with { AssignedTo = null }, new ClaimsPrincipal(), CancellationToken.None);
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest() with { AssignedTo = null }, new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         created!.OwnerId.Should().BeNull();
         created.ActingUserId.Should().Be(CallerSystemUserId);
@@ -255,7 +341,7 @@ public sealed class CreateTaskApplySeamTests
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Unresolved("no oid"));
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(403);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -276,7 +362,7 @@ public sealed class CreateTaskApplySeamTests
         var sut = BuildSut();
         var request = System.Text.Json.JsonSerializer.Deserialize<ApplyCreateTaskRequest>(oldBody, WebJson);
 
-        var act = () => sut.ApplyAsync(ReviewLogId, request, new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, request, new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
         ex.StatusCode.Should().Be(422);
@@ -320,7 +406,7 @@ public sealed class CreateTaskApplySeamTests
         _targetField = "sprk_closingdate"; // a Job B field-update row, not a create-task sentinel
         var sut = BuildSut();
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(422);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -333,7 +419,7 @@ public sealed class CreateTaskApplySeamTests
         _bodyText = "This message no longer contains the quoted sentence at all.";
         var sut = BuildSut();
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(422);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -351,7 +437,7 @@ public sealed class CreateTaskApplySeamTests
         _reviewLogWalk = new EntityCollection(new List<Entity> { ProposedRow(SentinelField), terminal });
         var sut = BuildSut();
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(409);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -366,7 +452,7 @@ public sealed class CreateTaskApplySeamTests
         _createResult = new CreateTaskResult(true, Guid.Empty, "Dataverse rejected the create");
         var sut = BuildSut();
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(422);
         _generic.Verify(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -383,7 +469,7 @@ public sealed class CreateTaskApplySeamTests
             .Setup(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UpdateRecordResult(false, Array.Empty<string>(), "statuscode: value '99' is not a valid option."));
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(422);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once, "the task was created before the field PATCH");
@@ -398,7 +484,7 @@ public sealed class CreateTaskApplySeamTests
         _auditThrows = true;
         var sut = BuildSut();
 
-        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(500);
         _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -651,7 +737,7 @@ public sealed class CreateTaskApplySeamTests
         _dueDate = null;
         var sut = BuildSut();
 
-        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), ReadAttachments, CancellationToken.None);
 
         _actionSeam.Verify(s => s.CreateTaskAsync(
             It.Is<CreateTaskRequest>(r => r.Subject == "Follow up on discovery" && r.DueDate == null),

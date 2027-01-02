@@ -463,3 +463,202 @@ describe('Opening another chat clears the state of the previous one (#5059)', ()
     expect(screen.getByTestId(CHIP_A)).toBeInTheDocument();
   });
 });
+
+/** The workspace says which tab is active. */
+async function announceTab(bus: PaneEventBus, tabId: string, extra: Record<string, unknown> = {}): Promise<void> {
+  await act(async () => {
+    bus.dispatch('workspace', {
+      type: 'active_widget_changed',
+      widgetType: 'document-viewer',
+      tabId,
+      displayName: `${tabId}.docx`,
+      ...extra,
+    } as never);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  });
+}
+
+/** What the pane adds to the next message it sends. */
+async function send(message = 'revise this document'): Promise<Record<string, unknown> | null> {
+  let body: Record<string, unknown> | null = null;
+  await act(async () => {
+    body = await sprkChatPropsRef.current!.onDecorateOutboundBody!({ message });
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  });
+  return body;
+}
+
+const sentTab = async (): Promise<unknown> => (await send())?.activeContext;
+const messages = (): string[] => injectedMessages.map((m) => m.content);
+
+describe('The active tab sent with a message is one of the open chat', () => {
+  it('after a switch through History, is none until the workspace names one of the chat now open', async () => {
+    const { bus } = renderPane();
+    await announceTab(bus, 'tab-of-a');
+    expect(await sentTab()).toEqual(expect.objectContaining({ tabId: 'tab-of-a' }));
+
+    await openChat(bus, SESSION_B);
+
+    expect(await sentTab()).toBeUndefined();
+    await announceTab(bus, 'tab-of-b');
+    expect(await sentTab()).toEqual(expect.objectContaining({ tabId: 'tab-of-b' }));
+  });
+
+  it('is not one of the other chat after switching back', async () => {
+    const { bus } = renderPane();
+    await announceTab(bus, 'tab-of-a');
+    await openChat(bus, SESSION_B);
+    await announceTab(bus, 'tab-of-b');
+
+    await openChat(bus, SESSION_A);
+
+    expect(await sentTab()).toBeUndefined();
+  });
+
+  it('is none after /new-session, whose confirmation is shown in the new session', async () => {
+    const answer = authenticatedFetchMock.getMockImplementation()!;
+    authenticatedFetchMock.mockImplementation(async (url: unknown, init?: unknown) =>
+      String(url).endsWith('/api/ai/chat/sessions')
+        ? { ok: true, status: 200, json: async () => ({ sessionId: SESSION_B }) }
+        : answer(url, init)
+    );
+    const { bus } = renderPane();
+    await announceTab(bus, 'tab-of-a');
+
+    await send('/new-session');
+
+    expect(mockSessionId).toBe(SESSION_B);
+    expect(messages()).toContain('New session started.');
+    expect(await sentTab()).toBeUndefined();
+  });
+
+  it('is still the open tab after "New session" in the header, which leaves the tabs open', async () => {
+    const { bus } = renderPane();
+    await announceTab(bus, 'tab-open');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    });
+
+    expect(mockSessionId).toBeNull();
+    expect(await sentTab()).toEqual(expect.objectContaining({ tabId: 'tab-open' }));
+  });
+
+  it('is none once the last tab is closed', async () => {
+    const { bus } = renderPane();
+    await announceTab(bus, 'tab-of-a');
+
+    await act(async () => {
+      bus.dispatch('workspace', { type: 'tab_count_change', tabCount: 0 });
+    });
+
+    expect(await sentTab()).toBeUndefined();
+  });
+
+  it('answers "Summarize this email" with no email open by saying so', async () => {
+    const { bus } = renderPane();
+    await announceTab(bus, 'mail', {
+      widgetType: 'email',
+      widgetContextType: 'email',
+      widgetData: { kind: 'Email', emlDocumentId: 'eml-1' },
+    });
+    await act(async () => {
+      bus.dispatch('workspace', { type: 'tab_count_change', tabCount: 0 });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Summarize this email'));
+    });
+
+    expect(messages()).toContain('No email is open. Open the email you want summarized.');
+    expect(sprkChatPropsRef.current?.pendingOutboundMessage ?? null).toBeNull();
+  });
+});
+
+describe('The confirmation of an attached file is shown in the chat it was attached in', () => {
+  const attached = (): string[] => messages().filter((m) => m.includes('a.txt'));
+
+  it('is shown when that chat is still open', async () => {
+    renderPane();
+    await uploadBatch([{ id: 'chip-a', filename: 'a.txt' }]);
+
+    await act(async () => jest.advanceTimersByTime(5_000));
+
+    expect(attached()).not.toEqual([]);
+  });
+
+  it('is not shown in a new session started before it was due', async () => {
+    renderPane();
+    await uploadBatch([{ id: 'chip-a', filename: 'a.txt' }]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    });
+
+    await act(async () => jest.advanceTimersByTime(5_000));
+
+    expect(attached()).toEqual([]);
+  });
+});
+
+describe('The message of a finished save is shown in the chat the save started in', () => {
+  const SAVED = /Saved .*a\.docx/;
+  const saved = { documentRecordId: 'doc-saved', fileName: 'a.docx' };
+  /** What the editor holds on to when a save starts. */
+  const startSave = () => bridgeRef.current!.notifyComposeSaveCompleted;
+  const finish = (announce: ReturnType<typeof startSave>): Promise<void> =>
+    act(async () => {
+      announce(saved);
+    });
+
+  it('is shown when that chat is still open', async () => {
+    renderPane();
+
+    await finish(startSave());
+
+    expect(messages()).toEqual([expect.stringMatching(SAVED)]);
+  });
+
+  it('is not shown in the chat opened while the save was running', async () => {
+    const { bus } = renderPane();
+    const announce = startSave();
+    await openChat(bus, SESSION_B);
+
+    await finish(announce);
+
+    expect(messages().filter((m) => SAVED.test(m))).toEqual([]);
+  });
+
+  it('is shown when the person has come back to that chat', async () => {
+    const { bus } = renderPane();
+    const announce = startSave();
+    await openChat(bus, SESSION_B);
+    await openChat(bus, SESSION_A);
+
+    await finish(announce);
+
+    expect(messages().filter((m) => SAVED.test(m))).toHaveLength(1);
+  });
+
+  it('is not shown in a new session started while the save was running', async () => {
+    renderPane();
+    const announce = startSave();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    });
+
+    await finish(announce);
+
+    expect(messages().filter((m) => SAVED.test(m))).toEqual([]);
+  });
+
+  it('is shown for a chat that got its session id while the save was running', async () => {
+    mockSessionId = null;
+    renderPane();
+    const announce = startSave();
+    await act(async () => mockSetSessionId(SESSION_A));
+
+    await finish(announce);
+
+    expect(messages().filter((m) => SAVED.test(m))).toHaveLength(1);
+  });
+});

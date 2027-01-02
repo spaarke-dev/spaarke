@@ -744,7 +744,9 @@ public partial class RouteAuthorizationGuardTests
             + "written by the application (see its HandlerDecision). "
             + "GET and POST /api/ip/renewals/{id:guid}/close-period (a person closes a renewal period, and what the form shows before), GET and POST /api/ip/renewals/{id:guid}/closed-by-mistake and "
             + "POST /api/ip/renewals/{id:guid}/true-outcome (a person states that the close was a mistake, and records what is true): the caller's Read, and Write for a POST, on the renewal's right "
-            + "are asked AS THE CALLER before the availability, the row or a rule; a renewal that is not there and a right the caller may not use are one 404 (see their HandlerDecisions)."),
+            + "are asked AS THE CALLER before the availability, the row or a rule; a renewal that is not there and a right the caller may not use are one 404 (see their HandlerDecisions). "
+            + "GET and POST /api/ip/renewals/{id:guid}/decision (a user may change the decision on a renewal period until it is paid or the right has lapsed, and what the form shows before): "
+            + "the same questions in the same order, with Write for both (see their HandlerDecisions)."),
 
         // ---- IP administration: added by spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27) ----
         new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -3324,17 +3326,29 @@ public partial class RouteAuthorizationGuardTests
             + "row, while the right holds the saved date (LateActionLeftAsync, IpLateActionMove.MoveLateActionAsync, the same trust check); when it is not, the 200 answer has one fixed sentence without an id or a date."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },
-            "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync (IpRenewalByHand.cs:94) identifies the caller (GetCallerSystemUserIdAsync, OBO WhoAmI), reads app-only the row's "
+            "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync (IpRenewalByHand.cs:98) identifies the caller (GetCallerSystemUserIdAsync, OBO WhoAmI), reads app-only the row's "
             + "lookup to its right and nothing else of the row (IpRenewalHistorySource.ReadRightOfAsync), and asks the caller's own rights on that right through CallerRecordAccessProbe (GetCallerRightsForAuthorizationGateOrUnknownAsync, OBO RetrievePrincipalAccess): Read is required. A renewal that is not "
             + "there and a denied right are ONE 404 ip_record_not_found; a check that is not answered is 503 ip_renewal_access_not_checked. Only then the availability (503 ip_renewal_close_not_available), then the caller's rights on the right's renewal rows, "
             + "as the named person (IpRenewalReadRights: Read on the table, each row and each column that is used, Write on this row), with the same 404, and only then the row's content is read app-only (IpRenewalDecisionWriter.LookAsync, caller-pinned). A Task that is being closed is named only to a caller whose Read on that Task is confirmed. Writes nothing."),
         new HandlerDecision("POST /api/ip/renewals/{id:guid}/close-period", "ClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.CloseAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync); the shape is refused before any I/O (a closed set of properties). The caller check is the "
-            + "preview's (IpRenewalByHand.Close.cs:85 CallerOfAsync), with Read AND Write on the renewal's right; then the availability with the chosen outcome (IpRenewalCloseAvailability.IsAvailableAsync); then the preview's question about the renewal rows (IpRenewalReadRights); then the row is read app-only and judged. The writes are the "
+            + "preview's (IpRenewalByHand.Close.cs:94 CallerOfAsync), with Read AND Write on the renewal's right; then the availability with the chosen outcome (IpRenewalCloseAvailability.IsAvailableAsync); then the preview's question about the renewal rows (IpRenewalReadRights); then the row is read app-only and judged. The writes are the "
             + "application's: a keyed Decision Record that names the caller as the person who confirmed it (DecisionRecordWriter.WriteIpPeriodCloseAsync), then the renewal's outcome and decision columns by "
             + "W5 (IpRenewalDecisionWriter.RecordPersonCloseAsync: under the right's lease, conditional on the version the person saw, judged again, only with that record, and the person's Write on the row is asked again before it), then the raise to the rules engine. Each "
             + "has this one caller (IpPeriodCloseCallerGuardTests, IpRenewalDecisionWriterCallerGuardTests). Known limit: rights checked before the write can change in between."),
+        new HandlerDecision("GET /api/ip/renewals/{id:guid}/decision", "PreviewDecisionAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.PreviewDecisionAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, change the decision on a renewal period: internal users only (RequireInternalCallerAsync). The caller check is the one of GET /api/ip/renewals/{id:guid}/close-period "
+            + "(IpRenewalByHand.Decision.cs:78 CallerOfAsync, which asks the rights as the caller), with Read AND Write on the renewal's right. Only then the availability (IpRenewalCloseAvailability.IsAvailableAsync), then the "
+            + "caller's rights on the right's renewal rows (IpRenewalReadRights: Read on the table, each row and each column that is used, Write on this row), and only then the row is read app-only (IpRenewalDecisionWriter.LookAsync, caller-pinned). "
+            + "One 404 ip_record_not_found for a renewal that is not there, a denied right and a check that is not answered. The instruction's sentence is shown only to a caller who may read every record it comes from, with its columns. Writes nothing."),
+        new HandlerDecision("POST /api/ip/renewals/{id:guid}/decision", "ChangeDecisionAsync", "CallerRecordAccessProbe",
+            new[] { "IpRenewalByHand.ChangeDecisionAsync", "IpRenewalByHand.CallerOfAsync" },
+            "spaarke-ip-module-r1, change the decision on a renewal period: internal users only; the shape is refused before any I/O (a closed set of properties). The same caller check with Read AND Write on the renewal's right "
+            + "(IpRenewalByHand.Decision.cs:128 CallerOfAsync), then the availability, then the caller's rights on the right's renewal rows (IpRenewalReadRights), then the row app-only; one 404 as for the GET. The writes are the application's, both by W5 "
+            + "(IpRenewalDecisionWriter.RecordDecisionChangeAsync, caller-pinned) under the right's lease: a keyed Decision Record that names the caller as the person who confirmed it, then the renewal's decision columns, conditional on the version the "
+            + "person saw. The caller's Read and Write on the right, asked as the caller, and Write on the row are asked again before the record and once more before the row; a no or no answer writes nothing more. Known limit: rights checked before the write can change in between."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/closed-by-mistake", "PreviewMistakeAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewMistakeAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S6: internal users only (RequireInternalCallerAsync). The caller check is the one of GET /api/ip/renewals/{id:guid}/close-period "
@@ -3472,23 +3486,24 @@ public partial class RouteAuthorizationGuardTests
             new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
             "The in-memory run when the caller started it (PlaybookOrchestrationService.cs:683, token oid equals StartedByOid), else the durable sprk_playbookrun row (app-only) at Status scope "
             + "(PlaybookOrchestrationService.cs:486, ReadOwnedStoredRunAsync :717 with the request's principal), returned only when "
-            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants this caller: the starter (token oid equals "
+            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1854) grants this caller: the starter (token oid equals "
             + "sprk_triggeredby's), or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a caller passing the SystemAdmin policy, "
             + "or, for a run no person started (sprk_triggersource not Person "
-            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :1861) or its "
-            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :1879) passes, one check per read, "
+            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :2054) or its "
+            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :2067) passes (an intake run: on its "
+            + "sprk_servicerequest only, never a document, SubjectOf), one check per read, "
             + "bounded, a fault refusing; that reader's status leaves out the free-text errorMessage. Anyone else, and an unknown id, get "
             + "the same 404 (PlaybookRunEndpoints.cs:252)."),
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/stream", "StreamRunStatus", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
             "Reads through GetRunStatusAsync (PlaybookRunEndpoints.cs:287), as GET .../runs/{runId}: the in-memory run when the caller started it, "
-            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) at Status scope (the starter, "
+            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1854) at Status scope (the starter, "
             + "or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, a subject reader of a no-starter run). A caller it "
             + "refuses, and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:290); a running run streams metrics only."),
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/detail", "GetRunDetail", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunDetailAsync" },
             "The in-memory run when the caller started it (PlaybookOrchestrationService.cs:683), else the durable row at Full scope (PlaybookOrchestrationService.cs:576), returned only "
-            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants the starter, or the sprk_onbehalfofuser "
+            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:1854) grants the starter, or the sprk_onbehalfofuser "
             + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), or a SystemAdmin; a "
             + "document or record reader of a run no person started gets the status route, never the detail. A caller it refuses, "
             + "and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:477)."),
@@ -3535,9 +3550,10 @@ public partial class RouteAuthorizationGuardTests
             // seam is the store read that always applies it (both overloads; the three-argument one reads at Full scope).
             ["GetOwnedRunAsync"] = ("Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs",
                 "The run row's one read decision (FR-15): PlaybookRunRecordStore.GetOwnedRunAsync returns the app-only row only when "
-                + "DecideReadAsync (PlaybookRunRecordStore.cs:1692) grants the request's principal: its starter, or the sprk_onbehalfofuser "
+                + "DecideReadAsync (PlaybookRunRecordStore.cs:1854) grants the request's principal: its starter, or the sprk_onbehalfofuser "
                 + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, or, at Status scope for a run no person "
-                + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService) "
+                + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService; an intake "
+                + "run: its service request only) "
                 + "passes; otherwise null, the unknown-run answer."),
         };
 

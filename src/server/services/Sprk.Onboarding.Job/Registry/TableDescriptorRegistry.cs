@@ -165,7 +165,7 @@ public sealed partial class TableDescriptorRegistry
             yield return $"the column '{column}' is listed more than once.";
         }
 
-        foreach (var column in held.Where(LandingColumns.WriterOwned.Contains).Distinct(StringComparer.Ordinal))
+        foreach (var column in held.Where(column => LandingColumns.WriterOwned.Contains(column) || DontMonitorStamp.Names(column)).Distinct(StringComparer.Ordinal))
         {
             yield return $"the column '{column}' is set by the bulk writer, never by a mapping.";
         }

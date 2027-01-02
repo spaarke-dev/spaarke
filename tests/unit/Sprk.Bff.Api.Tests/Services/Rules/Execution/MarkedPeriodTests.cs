@@ -260,9 +260,9 @@ public sealed class MarkedPeriodTests
             var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
             stamps.On(entities);
 
-            (await RenewalTaskCloseGuard.RefuseCompletionAsync(entities.Object, stamps.Renewals, due, NullLogger.Instance, CancellationToken.None))!
+            (await RenewalTaskCloseGuard.RefuseCompletionAsync(entities.Object, stamps.Renewals, stamps.Releases, due, NullLogger.Instance, CancellationToken.None))!
                 .RefusalCode.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
-            (await RenewalTaskCloseGuard.RefuseCompletionAsync(entities.Object, stamps.Renewals, instruction, NullLogger.Instance, CancellationToken.None)).Should().BeNull();
+            (await RenewalTaskCloseGuard.RefuseCompletionAsync(entities.Object, stamps.Renewals, stamps.Releases, instruction, NullLogger.Instance, CancellationToken.None)).Should().BeNull();
         },
         ["ChangeSetItem: an unchanged date of the period's Task is a renewal Task's, and a claim-only item is refused"] = () =>
         {

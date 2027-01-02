@@ -95,6 +95,10 @@ public sealed record DurableStepDefinition(string Name, DurableStepKind Kind = D
 /// <summary>A step's result, by reference (ADR-015, ADR-004 claim-check; from <c>IntakeHarnessResultReference</c>).</summary>
 /// <param name="Kind">A workflow-defined kind token (e.g. <c>segmentation</c>, <c>edit-plan</c>).</param>
 /// <param name="Reference">Where the result lives: a staging blob path or a record id. Never content.</param>
+/// <remarks>
+/// A reference is a pointer, not a right: a later step that follows a record id checks first that the record belongs to this run. The BFF
+/// runner stores only the kinds and forms of <c>DurableRunResultPointer</c>.
+/// </remarks>
 public sealed record StepResultReference(string Kind, string Reference);
 
 /// <summary>How a step ended.</summary>
@@ -182,6 +186,9 @@ public sealed record DurableStepContext
 {
     /// <summary>The run.</summary>
     public required Guid RunId { get; init; }
+
+    /// <summary>The documents the run covers, in the order it was started with; empty for a run without documents.</summary>
+    public IReadOnlyList<Guid> DocumentIds { get; init; } = [];
 
     /// <summary>The run's arguments, validated against <see cref="DurableWorkflowDefinition.Arguments"/> at start.</summary>
     public required RunArguments Arguments { get; init; }

@@ -578,6 +578,11 @@ public sealed partial class IpRenewalDecisionWriterTests
                     () => Writer().RecordOutcomeOfUntrustedStatementAsync(
                         IpRenewalDecisionInput.ForUntrustedStatement(Renewal, Paid, statement.RecordId, administrators.RecordId, Why, Row.RowVersion), MayWrite, CancellationToken.None),
                 ],
+                IpRenewalDecisionEntry.DecisionChange =>
+                [
+                    .. IpRenewalDecisionKey.UserDecisions.Select(d => (Func<Task<IpRenewalWriteResult>>)(() => Writer().RecordDecisionChangeAsync(
+                        IpRenewalDecisionInput.ForDecisionChange(Renewal, d, Ben, Why, Row.RowVersion), MayWrite, CancellationToken.None))),
+                ],
                 _ => throw new InvalidOperationException($"{entry} is not covered: it must not write decided-on while a statement is in force."),
             };
             foreach (var call in calls)

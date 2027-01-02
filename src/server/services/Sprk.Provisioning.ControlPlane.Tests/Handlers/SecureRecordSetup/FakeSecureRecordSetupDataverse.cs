@@ -324,9 +324,7 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         return dv;
     }
 
-    // ---- S32: the monitoring-flag profiles, by the names, tables and rights SpaarkeMaster ships (literals, not the constants) ----
-
-    internal const string MonitoringFlagColumn = "sprk_dontmonitor";
+    // ---- S32: the monitoring-flag profiles, by the names, tables and rights SpaarkeMaster ships (literals; the column is the constant, which the package pins) ----
 
     internal static readonly string[] MonitoringFlagTables =
     [
@@ -352,10 +350,10 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         MonitoringReaderProfileId = AddProfile("Spaarke Monitoring Flag Reader");
         MonitoringWriterProfileId = AddProfile("Spaarke Monitoring Flag Writer");
         MonitoringStampProfileId = AddProfile("Spaarke Onboarding Monitoring Flag Stamp");
-        var permissions = ColumnPermissions(MonitoringFlagColumn);
+        var permissions = ColumnPermissions(MonitoringFlagProfilesSetup.Column);
         foreach (var table in MonitoringFlagTables)
         {
-            SecuredColumns[ColumnKey(table, MonitoringFlagColumn)] = true;
+            SecuredColumns[ColumnKey(table, MonitoringFlagProfilesSetup.Column)] = true;
             permissions.Add(new SecureSetupFieldPermission(MonitoringReaderProfileId, table, 4, 0, 0));
             permissions.Add(new SecureSetupFieldPermission(MonitoringWriterProfileId, table, 4, 4, 4));
             permissions.Add(new SecureSetupFieldPermission(SystemAdministratorProfileId, table, 4, 4, 4));

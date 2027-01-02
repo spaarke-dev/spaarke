@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -165,9 +166,13 @@ public class IntakeRunStore
     /// <summary>The runner core's reads and conditional writes of the run row; this store keeps the request, the logs and the exceptions.</summary>
     private readonly DurableRunRowStore<IntakeRunState> _runs;
 
+    /// <summary>The run record of the ends this store writes: a rejection and a finished fail.</summary>
+    private readonly IntakeRunRecording _record;
+
+    /// <param name="recorder">The run record's writer, or null where it is not registered: then no run is recorded.</param>
     public IntakeRunStore(
         IGenericEntityService entities, IRecordOwnershipResolver ownership, SignalEvaluationTrigger signals, IntakeStatusNotifier statusEmails,
-        TimeProvider time, ILogger<IntakeRunStore> logger)
+        TimeProvider time, ILogger<IntakeRunStore> logger, DurableRunRecorder? recorder = null)
     {
         _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _statusEmails = statusEmails ?? throw new ArgumentNullException(nameof(statusEmails));
@@ -176,6 +181,7 @@ public class IntakeRunStore
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _runs = new DurableRunRowStore<IntakeRunState>(_entities, _time, Codec, [RunRequest]);
+        _record = new IntakeRunRecording(recorder, this, _time, _logger);
     }
 
     /// <summary>The deterministic run id of one pass over a request: the same door key always names the same run (FR-07b).</summary>
@@ -272,11 +278,16 @@ public class IntakeRunStore
     public virtual async Task<Guid?> ReadRunInitiatorAsync(Guid runId, CancellationToken ct) =>
         (await _entities.RetrieveAsync(RunEntity, runId, [RunInitiatedBy], ct).ConfigureAwait(false)).GetAttributeValue<EntityReference>(RunInitiatedBy)?.Id;
 
+    /// <summary>When the run started (<c>sprk_starteddate</c>, written at Receive), or null. Read for the run record only.</summary>
+    internal async Task<DateTimeOffset?> ReadRunStartAsync(Guid runId, CancellationToken ct) =>
+        AsUtc((await _entities.RetrieveAsync(RunEntity, runId, [RunStarted], ct).ConfigureAwait(false)).GetAttributeValue<DateTime?>(RunStarted));
+
     // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
     /// One page of intake runs, newest first, optionally of one status and one current stage. Only rows of job type Intake run are ever
-    /// read (an Office row never appears, FR-06b); <see cref="IntakeRunAdminView.State"/> is not read.
+    /// read (an Office row never appears, FR-06b), without a workflow's run (<see cref="IsWorkflowRun"/>); <see cref="IntakeRunAdminView.State"/>
+    /// is not read.
     /// </summary>
     /// <param name="status">A <see cref="ProcessingJobStatus"/> value, or null for every status.</param>
     /// <param name="stage">An <see cref="IntakeRunStage"/> name (<c>sprk_currentstage</c>), or null for every stage.</param>
@@ -289,6 +300,7 @@ public class IntakeRunStore
             PageInfo = new PagingInfo { Count = pageSize, PageNumber = page },
         };
         query.Criteria.AddCondition(RunJobType, ConditionOperator.Equal, (int)ProcessingJobType.IntakeRun);
+        query.Criteria.AddFilter(NotAWorkflowRun());
         if (status is { } s)
         {
             query.Criteria.AddCondition(RunStatus, ConditionOperator.Equal, s);
@@ -344,11 +356,31 @@ public class IntakeRunStore
     /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>
     private const int MaxWithoutRunRead = 500;
 
-    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
+    /// <summary>
+    /// A workflow's run, not intake's: it names no service request and its harness key says so. An intake run may name no request (its request
+    /// was deleted) and may have no harness key yet.
+    /// </summary>
+    internal static bool IsWorkflowRun(Guid? requestId, string? harnessKey) =>
+        requestId is null && DurableRunIds.IsWorkflowHarnessKey(harnessKey);
+
+    /// <summary>The query's form of "not <see cref="IsWorkflowRun"/>". An empty key is named, so the result does not depend on how a
+    /// negative condition treats it.</summary>
+    private static FilterExpression NotAWorkflowRun()
+    {
+        var filter = new FilterExpression(LogicalOperator.Or);
+        filter.AddCondition(RunRequest, ConditionOperator.NotNull);
+        filter.AddCondition(RunHarnessKey, ConditionOperator.Null);
+        filter.AddCondition(RunHarnessKey, ConditionOperator.DoesNotBeginWith, DurableRunIds.WorkflowHarnessKeyPrefix);
+        return filter;
+    }
+
+    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row, and a workflow's
+    /// run, are never returned).</summary>
     public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
     {
         var row = await RetrieveOrNullAsync(RunEntity, runId, AdminDetailColumns, ct).ConfigureAwait(false);
         return row is null || row.GetAttributeValue<OptionSetValue>(RunJobType)?.Value != (int)ProcessingJobType.IntakeRun
+            || IsWorkflowRun(row.GetAttributeValue<EntityReference>(RunRequest)?.Id, row.GetAttributeValue<string>(RunHarnessKey))
             ? null
             : ToAdminView(row, withState: true);
     }
@@ -902,7 +934,8 @@ public class IntakeRunStore
     /// triage and its triage trigger is sent (<see cref="RaiseNeedsTriageAsync"/>), then the run's terminal status is written last.
     /// Skipped (the hold stands) when the held run was touched since. A trigger that was not queued is
     /// <see cref="IntakeExternalWriteResult.TriggerNotQueued"/>: the run is NOT failed, so it stays held (the fence) and a redelivery of
-    /// the completion finishes the fail; the run never ends Failed without its trigger.
+    /// the completion finishes the fail; the run never ends Failed without its trigger. The run record gets the end only when the terminal
+    /// status was written, never while the hold stands.
     /// </summary>
     private async Task<IntakeExternalWriteResult> FailHeldRunAsync(IntakeRunSnapshot fenced, IntakeExternalStop stop, CancellationToken ct)
     {
@@ -914,10 +947,15 @@ public class IntakeRunStore
             return IntakeExternalWriteResult.TriggerNotQueued;
         }
 
-        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
+        var endedAt = _time.GetUtcNow();
+        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct, endedAt).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
         {
             // A re-drive claimed the run (or a result was recorded) since the fence: the hold stands, the run is not failed over it.
             _logger.LogInformation("Intake run {RunId}: held for {Code}, then changed before it could be failed; the hold stands", fenced.RunId, stop.Code);
+        }
+        else if (fenced.RequestId is { } request)
+        {
+            await _record.RecordEndAsync(request, fenced.RunId, PlaybookRunState.Failed, endedAt, fenced.State, stop.Code).ConfigureAwait(false);
         }
 
         return IntakeExternalWriteResult.Written;
@@ -1352,8 +1390,16 @@ public class IntakeRunStore
 
         if (written == IntakeApprovalWriteResult.Written)
         {
-            // Task 020: a run is rejected at most once (the rejection ends it), so "reject" with the run id is this entry into In review.
-            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, stageUnchanged: false, ct).ConfigureAwait(false);
+            try
+            {
+                // Task 020: a run is rejected at most once (the rejection ends it), so "reject" with the run id is this entry into In review.
+                await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, stageUnchanged: false, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                // The rejection is written, also when the caller went away during the email; a second rejection writes nothing.
+                await _record.RecordEndAsync(request.RequestId, run.RunId, PlaybookRunState.Cancelled, now, state).ConfigureAwait(false);
+            }
         }
 
         return written;

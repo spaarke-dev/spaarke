@@ -16,7 +16,7 @@ public sealed class MonitoringFlagProfilesSetupTests
     private const string Reader = "Spaarke Monitoring Flag Reader";
     private const string Writer = "Spaarke Monitoring Flag Writer";
     private const string Stamp = "Spaarke Onboarding Monitoring Flag Stamp";
-    private const string Column = "sprk_dontmonitor";
+    private const string Column = MonitoringFlagProfilesSetup.Column;
 
     private static readonly SecureRecordOwnerRoleSet Set = SecureRecordOwnerRoleSet.Embedded;
     private static readonly SecureRecordSetupTarget Target = new("https://spaarke-acme.crm.dynamics.com/", "tenant", "bff-app");

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -45,6 +46,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <para><b>Logging (ADR-015, NFR-06).</b> Every log line is inside a scope carrying the job's <c>CorrelationId</c>, the run
 /// and request ids; lines carry ids, stage names and codes only — never document text, classification reasoning or plan
 /// content.</para>
+/// <para><b>Run record.</b> When intake runs are recorded (<see cref="IntakeRunRecording"/>), the run is written to
+/// <c>sprk_playbookrun</c> as Running once Receive is complete, and as ended after its terminal write. Nothing here waits for it longer
+/// than its own limits, or depends on it. A hold is not an end.</para>
 /// <para>§11: <i>Existing</i> - <c>InvoiceSubmissionProcessingJobHandler</c> / <c>InvoiceSubmissionRerunJobHandler</c>
 /// (reuse-scan row 1). <i>Extension</i> - invoice-typed throughout and frozen until eBilling UAT; the generic framework
 /// (<see cref="IJobHandler"/>, <see cref="JobContract"/>) is reused as is. <i>Cost of doing nothing</i> - Front Door,
@@ -74,7 +78,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
     private readonly SignalEvaluationTrigger _signals;
     private readonly TimeProvider _time;
     private readonly ILogger<IntakeRunJobHandler> _logger;
+    private readonly IntakeRunRecording _record;
 
+    /// <param name="recorder">The run record's writer, or null where it is not registered: then no run is recorded.</param>
     public IntakeRunJobHandler(
         IntakeRunStore store,
         IntakeHarnessRegistry registry,
@@ -83,7 +89,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
         IOptionsMonitor<IntakePipelineOptions> options,
         SignalEvaluationTrigger signals,
         TimeProvider time,
-        ILogger<IntakeRunJobHandler> logger)
+        ILogger<IntakeRunJobHandler> logger,
+        DurableRunRecorder? recorder = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -93,6 +100,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _record = new IntakeRunRecording(recorder, _store, _time, _logger);
     }
 
     public string JobType => JobTypeName;
@@ -212,10 +220,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // 1. Receive: "Processing" before any AI call, then the request points at this run.
         if (!state.IsCompleted(IntakeRunStage.Receive))
         {
+            var startedAt = _time.GetUtcNow();
             await WriteAsync(d, IntakeRunStage.Receive, null, ct, new Dictionary<string, object>
             {
                 [IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
-                [IntakeRunStore.RunStarted] = _time.GetUtcNow().UtcDateTime,
+                [IntakeRunStore.RunStarted] = startedAt.UtcDateTime,
                 [IntakeRunStore.RunStages] = StagesJson,
             }).ConfigureAwait(false);
             await _store.WriteRequestStageAsync(d.RequestId, d.RunId, IntakeRequestStages.InReview, makeCurrentRun: true, IntakeStatusCycles.Receive, ct).ConfigureAwait(false);
@@ -228,6 +237,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
             }
 
             state = await WriteAsync(d, IntakeRunStage.Receive, s => s.MarkCompleted(IntakeRunStage.Receive), ct).ConfigureAwait(false);
+
+            // Every document the run can read: Classify picks the subjects from these.
+            await _record.RecordStartAsync(
+                d.RequestId, d.RunId, startedAt, request.RequestType,
+                state.ContentDocumentIds.Concat(FixedSubjects(state) ?? []).Distinct().ToList()).ConfigureAwait(false);
         }
 
         // 2. Store: the door filed the content and named it on the run; every id must be a live document of THIS request. Task 021c-1:
@@ -985,10 +999,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
         }
     }
 
-    /// <summary>The terminal Completed write: the LAST write of the run, in the same write that releases the claim.</summary>
+    /// <summary>The terminal Completed write: the LAST write of the run, in the same write that releases the claim. The run record follows it.</summary>
     private async Task<JobOutcome> CompleteAsync(Delivery d, IntakeRunStage stage, CancellationToken ct, Action<IntakeRunState>? alsoWrite = null)
     {
-        await WriteAsync(d, stage, s =>
+        var endedAt = _time.GetUtcNow();
+        var written = await WriteAsync(d, stage, s =>
         {
             alsoWrite?.Invoke(s);
             s.MarkCompleted(stage);
@@ -996,25 +1011,29 @@ public sealed class IntakeRunJobHandler : IJobHandler
         }, ct, new Dictionary<string, object>
         {
             [IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Completed),
-            [IntakeRunStore.RunCompleted] = _time.GetUtcNow().UtcDateTime,
+            [IntakeRunStore.RunCompleted] = endedAt.UtcDateTime,
             [IntakeRunStore.RunErrorCode] = DBNull.Value,
             [IntakeRunStore.RunErrorMessage] = DBNull.Value,
         }, release: true).ConfigureAwait(false);
         _logger.LogInformation("Intake run {RunId} completed at {Stage}", d.RunId, stage);
+        await _record.RecordEndAsync(d.RequestId, d.RunId, PlaybookRunState.Completed, endedAt, written).ConfigureAwait(false);
         return Done(d);
     }
 
-    /// <summary>A permanent failure (the run can never succeed): terminal Failed with the code, written last; Poisoned.</summary>
+    /// <summary>A permanent failure (the run can never succeed): terminal Failed with the code, written last; Poisoned. A run that has a run
+    /// record (it passed Receive in an earlier delivery) gets its end there; one that has none gets no record, and the log line says how it ended.</summary>
     private async Task<JobOutcome> FailAsync(Delivery d, IntakeRunStage stage, string code, CancellationToken ct)
     {
-        await WriteAsync(d, stage, null, ct, new Dictionary<string, object>
+        var endedAt = _time.GetUtcNow();
+        var written = await WriteAsync(d, stage, null, ct, new Dictionary<string, object>
         {
             [IntakeRunStore.RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Failed),
-            [IntakeRunStore.RunCompleted] = _time.GetUtcNow().UtcDateTime,
+            [IntakeRunStore.RunCompleted] = endedAt.UtcDateTime,
             [IntakeRunStore.RunErrorCode] = code,
             [IntakeRunStore.RunErrorMessage] = AttentionText(d.RunId, stage, code, null),
         }, release: true).ConfigureAwait(false);
         _logger.LogError("Intake run {RunId} failed at {Stage} ({ReasonCode})", d.RunId, stage, code);
+        await _record.RecordEndAsync(d.RequestId, d.RunId, PlaybookRunState.Failed, endedAt, written, code, onlyWhenRecorded: true).ConfigureAwait(false);
         return JobOutcome.Poisoned(d.Job.JobId, JobType, code, d.Job.Attempt, d.Stopwatch.Elapsed);
     }
 

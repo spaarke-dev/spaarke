@@ -69,7 +69,7 @@ public sealed class TaskWriteToolsTests
             host.RecordCreation, host.CallerClient, host.Ownership, host.Probe, NullLogger<EventsCapability>.Instance);
 
         var services = new ServiceCollection().AddSingleton<CallerRecordAccessProbe>(host.Probe)
-            .AddSingleton(host.RenewalStamps.Renewals).BuildServiceProvider();
+            .AddSingleton(host.RenewalStamps.Renewals).AddSingleton(host.RenewalStamps.Releases).BuildServiceProvider();
         HttpContext Request(string oid)
         {
             var context = new DefaultHttpContext
@@ -510,6 +510,142 @@ public sealed class TaskWriteToolsTests
         ReasonOf(result).Should().Be("rules.close.use_closure_route");
         Body(result).GetProperty("message").GetString().Should().Contain(says).And.NotContain(neverSays);
         VerifyWrites(host, id, Times.Never());
+    }
+
+    [Theory(DisplayName = "#4428 must-fire: the MCP tool refuses an engine Task whose type records an Action, in both positions of the renewals switch, in words that do not speak of a renewal, and answers a missing release as unavailable; nothing is written")]
+    [InlineData(true, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.InForce, "rules.close.use_closure_route", 409)]
+    [InlineData(false, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.InForce, "rules.close.use_closure_route", 409)]
+    [InlineData(false, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.None, "rules.close.use_closure_route.check_unavailable", 503)]
+    [InlineData(true, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.Faults, "rules.close.use_closure_route.check_unavailable", 503)]
+    public async Task Complete_ATaskThatRecordsAnAction_IsRefused(
+        bool renewalsOn, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead release, string code, int status)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Open);
+        host.RenewalStamps.MemberKeys[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.BlockMember;
+        host.RenewalStamps.TypeCodes[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction;
+        host.RenewalStamps.RenewalsOn = renewalsOn;
+        host.RenewalStamps.Release = release;
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-records" });
+
+        ReasonOf(result).Should().Be(code);
+        Body(result).GetProperty("status").GetInt32().Should().Be(status);
+        var message = Body(result).GetProperty("message").GetString();
+        message.Should().NotContainEquivalentOf("renewal").And.NotContain(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.TheAction);
+        if (status == 409)
+            message.Should().Be("This task was not completed. It has to be completed in the docket task list in Spaarke with Close, so that its next steps are started.");
+        VerifyWrites(host, id, Times.Never());
+    }
+
+    [Fact(DisplayName = "#4428: the MCP tool's own words for a refusal that brings none are the complete core's words for a Task, not only of a renewal")]
+    public void Complete_ARefusalWithoutWords_SpeaksOfATask() =>
+        CompleteTaskTool.ErrorOf(new EventCapabilityResult<EventActionResponse>(EventCapabilityStatus.UseClosureRoute))
+            .Message.Should().Be("This task was not completed. It has to be completed in the docket task list in Spaarke with Close, so that its next steps are started.");
+
+    [Theory(DisplayName = "#4428 must-not-fire: the MCP tool completes a person's Task, also while the release in force cannot be read")]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.None)]
+    [InlineData(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.Faults)]
+    public async Task Complete_APersonsTask_WithoutARelease_IsCompleted(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead release)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Open);
+        host.RenewalStamps.Release = release;
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-person" });
+
+        result.IsError.Should().NotBe(true, result.StructuredContent?.ToString());
+        VerifyWrites(host, id, Times.Once());
+        host.RenewalStamps.ReleaseReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "#4428 must-not-fire: an engine Task that is already completed, whose type records an Action, is the usual success: nothing is written, nothing refused")]
+    public async Task Complete_AnAlreadyCompletedTaskThatRecordsAnAction_IsSuccess_AndWritesNothing()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Completed);
+        host.RenewalStamps.MemberKeys[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.BlockMember;
+        host.RenewalStamps.TypeCodes[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction;
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-records-done" });
+
+        result.IsError.Should().NotBe(true, result.StructuredContent?.ToString());
+        Body(result).GetProperty("alreadyCompleted").GetBoolean().Should().BeTrue();
+        VerifyWrites(host, id, Times.Never());
+    }
+
+    [Theory(DisplayName = "#4428 access first: a caller without the right to an engine Task gets the access answer (the uniform not-found; for a reader, the usual 403), never 409 or 503; neither the stamps nor the release are read")]
+    [InlineData(false, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.InForce, 404)]
+    [InlineData(false, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.Faults, 404)]
+    [InlineData(true, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.InForce, 403)]
+    [InlineData(true, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.Faults, 403)]
+    public async Task Complete_ATaskTheCallerMayNotComplete_IsTheAccessAnswer(
+        bool reader, Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead release, int status)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var id = Guid.NewGuid();
+        if (reader)
+            host.Probe.Grant(EventEndpoints.EventEntitySet, id, AccessRights.Read);
+        host.RenewalStamps.MemberKeys[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.BlockMember;
+        host.RenewalStamps.TypeCodes[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction;
+        host.RenewalStamps.Release = release;
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-no-right" });
+
+        Body(result).GetProperty("status").GetInt32().Should().Be(status);
+        if (status == 404)
+        {
+            ReasonOf(result).Should().Be(TaskToolSupport.NotFound.ReasonCode);
+            Body(result).GetProperty("message").GetString().Should().Be(TaskToolSupport.NotFound.Message);
+        }
+
+        VerifyWrites(host, id, Times.Never());
+        host.RenewalStamps.Asked.Should().BeEmpty();
+        host.RenewalStamps.ReleaseReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "#4428: the same retry key after a 503, and after a 409, gets a fresh answer")]
+    public async Task Complete_TheSameKeyAfterARefusal_AnswersAfresh()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Open);
+        host.RenewalStamps.MemberKeys[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.BlockMember;
+        host.RenewalStamps.TypeCodes[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction;
+        host.RenewalStamps.Release = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.Faults;
+        var (capability, request) = CapabilityOver(host);
+        var cache = new InMemoryTenantCache();
+        var arguments = new { taskId = id, idempotencyKey = "c-same-key" };
+
+        var unavailable = await Complete(capability, request(OidOne), cache, arguments);
+        host.RenewalStamps.Release = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.ReleaseRead.InForce;
+        var refused = await Complete(capability, request(OidOne), cache, arguments);
+        VerifyWrites(host, id, Times.Never());
+        host.RenewalStamps.TypeCodes[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsNothing;
+        var completed = await Complete(capability, request(OidOne), cache, arguments);
+
+        Body(unavailable).GetProperty("status").GetInt32().Should().Be(503);
+        Body(refused).GetProperty("status").GetInt32().Should().Be(409);
+        completed.IsError.Should().NotBe(true, completed.StructuredContent?.ToString());
+        Body(completed).GetProperty("replayed").GetBoolean().Should().BeFalse();
+        VerifyWrites(host, id, Times.Once());
+    }
+
+    [Fact(DisplayName = "#4428 must-not-fire: the MCP tool completes an engine Task whose type records nothing as before")]
+    public async Task Complete_ATaskThatRecordsNothing_IsCompleted()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Open);
+        host.RenewalStamps.MemberKeys[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.BlockMember;
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-records-nothing" });
+
+        result.IsError.Should().NotBe(true, result.StructuredContent?.ToString());
+        VerifyWrites(host, id, Times.Once());
     }
 
     [Fact(DisplayName = "405b switch off: the MCP tool completes a renewal due Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]

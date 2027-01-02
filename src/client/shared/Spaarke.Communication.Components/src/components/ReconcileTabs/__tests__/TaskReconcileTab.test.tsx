@@ -328,6 +328,29 @@ describe('TaskReconcileTab', () => {
     expect(await within(adhocCard).findByRole('alert')).toHaveTextContent(REFUSED_WORDS);
   });
 
+  it('says that an attachment could not be read when that is why nothing was created', async () => {
+    wireCreateFailure(
+      Object.assign(new Error('x'), {
+        name: 'ApiError',
+        status: 422,
+        problemDetails: { type: 'https://spaarke.com/errors/ATTACHMENT_UNREADABLE', status: 422, detail: 'x' },
+      })
+    );
+    renderTab();
+    const card = await screen.findByTestId('task-reconcile-card');
+    fireEvent.click(within(card).getByTestId('task-reconcile-accept'));
+
+    expect(await within(card).findByRole('alert')).toHaveTextContent(/^The task was not created: an attachment/);
+  });
+
+  it('asks for the proposals of this email, not for a page of the whole record', async () => {
+    wireDefault();
+    renderTab();
+    await screen.findByTestId('task-reconcile-card');
+
+    expect(mockAuthenticatedFetch.mock.calls[0][0]).toContain(`&communicationId=${encodeURIComponent(COMM_ID)}`);
+  });
+
   it('405h: any other create failure keeps the general message', async () => {
     wireCreateFailure(patchFailure('The status value is not valid.'));
     renderTab();

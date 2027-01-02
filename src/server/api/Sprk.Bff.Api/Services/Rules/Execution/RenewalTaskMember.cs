@@ -14,7 +14,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// <remarks>
 /// <para><b>Trust.</b> A member key is only as good as what binds it. A caller that acts on the period (the close, IP's Task confirmation) asks
 /// <c>EngineTaskOrigin</c> first, so the key is the one the Task's intent key was computed from. <see cref="IsDueOrGraceTask"/> reads the stamps
-/// alone; its one caller only ever refuses (<see cref="RenewalTaskCloseGuard"/>).</para>
+/// alone, as the row has them. Its one caller (<see cref="RenewalTaskCloseGuard"/>) writes nothing and answers by it: while renewals are on it refuses such a Task, and with
+/// the renewals switch off it lets that Task pass. The guard takes the Task type as the row has it too.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>ClosureRelease.CycleLoneRule</c> parses the same keys for a rule's
 /// close mode, and gives no period. (2) Extension: it needs the rule; the confirmation and the event routes have none. (3) Cost of doing nothing:
 /// three copies of the parse, and a completion Action, W5 call and refusal that could name different periods.</para>

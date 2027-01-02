@@ -72,7 +72,7 @@ public sealed partial class IpRenewalHistoryReadersTests
 
     private static IpRenewalDecisionWriter Decisions(IpFactsScenario scenario, IScheduledJobLease lease) =>
         new(scenario.World.Entities.Object, lease, new NoEngineRenewalTaskConfirmation(),
-            _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), TimeProvider.System,
+            _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), IpPeriodCloseSamples.NoDecisionChange, TimeProvider.System,
             IpReinstatementSamples.Reader(scenario.World.Entities.Object), IpPeriodCloseSamples.MistakeReader(scenario.World.Entities.Object), NullLogger<IpRenewalDecisionWriter>.Instance);
 
     /// <summary>W5's answer for one row, through its outcome entry. Past the row it is <see cref="IpRenewalDecisionRules.TaskUnconfirmedCode"/>:

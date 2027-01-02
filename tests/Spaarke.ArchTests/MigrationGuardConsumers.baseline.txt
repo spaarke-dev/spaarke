@@ -23,6 +23,8 @@ PlaybookSchedulerJob | pending-coordination (PR #1507, PR #4196) | Notification 
 # Signals readers: guarded by task 041's compiler term, not by this task (Services/Signals/** is not edited here).
 SignalEvaluationTriggerHandler | guarded-by-compiler-term (task 041) | Signal evaluation over record changes; task 041 adds the migration term
 SignalReevaluationJob | guarded-by-compiler-term (task 041) | Scheduled signal re-evaluation; task 041 adds the migration term
+OnboardingBaselinePassJobHandler | not-a-consumer | Baseline pass of a batch a person releases; it is about that batch's rows before they count and writes only closed Signals; the Signal rules that read the rows carry the term of task 041
+OnboardingBaselineCatchUp | not-a-consumer | Starts SignalReevaluationJob, which has its own verdict above; reads no landing row
 AssignTaskEmailJobHandler | not-a-consumer | Sends the assign-task email for a user action on a sprk_todo (not a landing table)
 GateDecisionRecordJobHandler | not-a-consumer | Writes a Decision Record for a user's gate decision; no landing row is read as a trigger
 RecordProcedureDecisionJobHandler | not-a-consumer | Writes a procedure decision for a user action; no landing row is read as a trigger
@@ -55,6 +57,7 @@ IntakeEngineCompletionJobHandler | not-a-consumer | Intake engine completion for
 IntakeEngineCompletionProcessor | not-a-consumer | Service Bus processor for intake completions
 IntakeEngineTimeoutJobHandler | not-a-consumer | Intake engine timeouts for a user's intake run
 IntakeRunJobHandler | not-a-consumer | Runs a user's intake
+DurableRunJobHandler | not-a-consumer | Runs a workflow a person started over documents that person chose; reads no landing rows on its own
 ContractEngineTimeoutJobHandler | not-a-consumer | Ends a user's contract review run whose engine dispatch timed out; writes run records only
 RecordPrefillJobHandler | not-a-consumer | Pre-fills a user's Copilot draft from the files they attached; reads and writes the draft only, no Dataverse row
 ContractReviewJobHandler | not-a-consumer | Finishes a contract review a signed-in user started on one document; writes run records only

@@ -97,6 +97,7 @@ public sealed class DecisionRecordUpdateGuardTests
         [BffRoot + "Services/Rules/Evaluation/RunRecorder.CloseChoice.cs"] = (2, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
         [BffRoot + "Services/Rules/Evaluation/RunRecorder.CloseFinish.cs"] = (1, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
         [BffRoot + "Services/Rules/Evaluation/RunRecorder.TaskChoice.cs"] = (1, "its own rules run rows, sprk_processingjob (a constant of the other part of the class)"),
+        ["src/server/shared/Spaarke.Dataverse/Onboarding/ImportBatchStageRuns.Baseline.cs"] = (1, "its own stage run row, sprk_processingjob (a constant of the other part of the class)"),
         ["src/server/shared/Spaarke.Rules.Data/WholeRead.cs"] = (4, "refuses every write"),
         ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] = (7, "the BFF's connection itself; each caller is a call of this scan"),
     };

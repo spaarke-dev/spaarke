@@ -50,7 +50,7 @@ function load(retrieveRecord: jest.Mock) {
   script.textContent = fs.readFileSync(SCRIPT, 'utf8');
   document.head.appendChild(script);
   const ns = win.Spaarke.IpRight;
-  expect(ns.VERSION).toBe('1.1.2'); // the real script ran
+  expect(ns.VERSION).toBe('1.1.3'); // the real script ran
   ns.resetCache();
   return { ns, writes };
 }

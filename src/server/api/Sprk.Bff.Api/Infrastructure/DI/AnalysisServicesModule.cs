@@ -1464,6 +1464,10 @@ public static class AnalysisServicesModule
         // (NullPlaybookOrchestrationService does not take it; ADR-032 F.1 static scan: no endpoint injects it).
         services.AddScoped<Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore>();
         services.AddScoped<IPlaybookOrchestrationService, PlaybookOrchestrationService>();
+        // The durable runs' side of the same record: who a run may name (RunOnBehalfOfResolver) and its start and end (DurableRunRecorder).
+        // Scoped, as the store and the access evaluator the resolver asks are.
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.RunOnBehalfOfResolver>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRecorder>();
         services.AddHttpClient<IPlaybookSharingService, PlaybookSharingService>();
         // NotificationService promoted to unconditional registration (task 011 Phase 1b Tier 1, D-09 §2 B1).
         // See AddUnconditionalChatAndNotificationServices below.

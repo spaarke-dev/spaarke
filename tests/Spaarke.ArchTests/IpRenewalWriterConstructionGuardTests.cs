@@ -122,13 +122,17 @@ internal static class IpRenewalWriterConstructionFixtures
     private static readonly Guid Forged = Guid.Parse("064a0000-0000-4000-8000-00000000f00d");
 
     internal static IpRenewalDecisionWriter ForgedW5(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
-        new(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged), (_, _) => Task.CompletedTask, TimeProvider.System,
+        new(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged), (_, _) => Task.CompletedTask, NoChange, TimeProvider.System,
             ForgedReinstatementReader(entities), ForgedMistakeReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
 
     internal static Func<IpRenewalDecisionWriter> ForgedW5Lambda(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
         () => new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged),
-            (_, _) => Task.CompletedTask, TimeProvider.System, ForgedReinstatementReader(entities), ForgedMistakeReader(entities),
+            (_, _) => Task.CompletedTask, NoChange, TimeProvider.System, ForgedReinstatementReader(entities), ForgedMistakeReader(entities),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
+
+    private static Task<Sprk.Bff.Api.Services.Signals.DecisionRecordWriteResult> NoChange(
+        IpDecisionChangeFacts facts, string? reason, Spaarke.Rules.Data.ApplicationRecordIdentities identities, CancellationToken ct) =>
+        Task.FromException<Sprk.Bff.Api.Services.Signals.DecisionRecordWriteResult>(new InvalidOperationException());
 
     internal static IpRenewalPeriodWriter SecondW3(
         Spaarke.Dataverse.IGenericEntityService entities, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,

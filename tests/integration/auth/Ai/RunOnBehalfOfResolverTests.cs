@@ -4,7 +4,7 @@
 // per-person record evaluator, asked AS that user, allows the subject record and every subject document; anything else Status).
 //
 // WHAT IS REAL: RunOnBehalfOfResolver, InternalShareEndpoints.ClassifyEligibility (the one eligibility rule).
-// SUBSTITUTED at the boundaries only: the app-only Dataverse seam (the systemuser read), and NotificationRecipientAccess.CheckAsync (the
+// SUBSTITUTED at the boundaries only: the app-only Dataverse seam (the systemuser read), and NotificationRecipientAccess.CheckReadAsync (the
 // evaluator's answer per record; its own composition, Dataverse's answer plus the No Access wall plus external visibility, is pinned by
 // NotificationRecipientAccessTests).
 // KEEP path: auth (who a run may name, and how much they may read).
@@ -252,15 +252,15 @@ public sealed class RunOnBehalfOfResolverTests
                 });
 
             var access = new Mock<NotificationRecipientAccess>(MockBehavior.Strict, null!, null!, null!, null!, null!, null!, null!, null!);
-            access.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            access.Setup(a => a.CheckReadAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .Returns((Guid user, string? table, Guid id, CancellationToken _) =>
                 {
                     Asked.Add((user, table!, id));
                     return EvaluatorFault switch
                     {
-                        Fault.Throw => Task.FromException<NotificationRecipientDecision>(new InvalidOperationException("SECRET-063f evaluator")),
-                        Fault.Hang => new TaskCompletionSource<NotificationRecipientDecision>().Task,
-                        _ => Task.FromResult(Answers.TryGetValue(id, out var answer) ? answer : NotificationRecipientDecision.Allowed),
+                        Fault.Throw => Task.FromException<(NotificationRecipientDecision, string)>(new InvalidOperationException("SECRET-063f evaluator")),
+                        Fault.Hang => new TaskCompletionSource<(NotificationRecipientDecision, string)>().Task,
+                        _ => Task.FromResult((Answers.TryGetValue(id, out var answer) ? answer : NotificationRecipientDecision.Allowed, "test_reason")),
                     };
                 });
 
