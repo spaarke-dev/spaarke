@@ -4446,3 +4446,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5208 (IP, DEF-66) landed as 1cfb9b531936f7357805412fd5fb88e0b3c5440c; tree checked against the agreed head 6d843f284c.
 - 2027-01-02: PR 5213 (IP, button to change a renewal decision): AGREE at b8400d640aac097e650e332a07a1a9ef82c7dafc, by reading; same terms as PR 5208; form script 1.1.3 and the ribbon are live steps of their own.
 - 2027-01-02: rules 405o S2c-2: one more question answered; one more condition before `Rules:IpRenewals:Enabled` (private notes).
+- 2027-01-02: PR 5213 landed as 9c9fd07a15f0db219eac8ae6f677ed04604f3680; tree checked against the agreed head.
