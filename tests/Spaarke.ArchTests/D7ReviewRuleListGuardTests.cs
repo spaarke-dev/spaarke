@@ -47,24 +47,6 @@ public sealed class D7ReviewRuleListGuardTests
     /// </summary>
     internal static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
     {
-        ["nda.review.fallback-passes | Plan"] =
-            "Owner decision C2 (2026-12-25): the server accepts a clause at the Fallback. Intake corrects the prompt in its prompt PR.",
-        ["nda.review.governing-law-state | Plan"] =
-            "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The prompt takes any state the draft names; intake corrects it in its prompt PR.",
-        ["nda.review.governing-law-state | Replan"] =
-            "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The prompt takes any state the draft names; intake corrects it in its prompt PR.",
-        ["nda.review.no-outside-authority | Replan"] =
-            "Agreed gap (intake, 2026-12-24): intake adds the wording to the re-plan prompt in its own prompt PR.",
-        ["nda.review.no-repeated-wording | Plan"] =
-            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
-        ["nda.review.no-repeated-wording | Replan"] =
-            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
-        ["nda.review.drafted-wording-flagged | Plan"] =
-            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
-        ["nda.review.drafted-wording-flagged | Replan"] =
-            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
-        ["nda.review.business-confirmations | Plan"] =
-            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
         ["nda.review.house-positions | Plan"] =
             "Intake r2 scope: the server does not receive the attorney's house positions yet.",
     };

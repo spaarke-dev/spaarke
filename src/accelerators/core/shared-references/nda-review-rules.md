@@ -67,8 +67,8 @@ Replan: "Only party role names may change, to the terms the draft itself defines
 ## rule: nda.review.governing-law-state
 Rule: Replace the model language's state only with a party's home state, and only where the topic's Preferred or If missing line calls for it.
 Skill: SKILL.md "only to the home state that the topic's Preferred or "If missing" line names"
-Plan: conflicts: "Where the draft's governing law or venue names a different U.S. state, that state (and its county) may replace the one in the Model language."
-Replan: conflicts: "Where the draft's governing law or venue names a different U.S. state, that state (and its county) may replace the one in the Model language."
+Plan: "may be replaced only by a party's home state"
+Replan: "may be replaced only by a party's home state"
 
 ## rule: nda.review.deleted-clause
 Rule: Delete a clause body by replacing it with "Intentionally Omitted.", so the numbering stays.
@@ -98,7 +98,7 @@ Replan: "It never quotes more than a few words of the agreement"
 Rule: A comment does not bring in legal authority that the standard and the document do not give.
 Skill: comment-library.md "Do not cite case law or statutes unless they are in the playbook"
 Plan: "never say what the law requires"
-Replan: missing
+Replan: "never says what the law requires"
 
 ## rule: nda.review.no-disclaimers
 Rule: No disclaimer or AI notice in any output.
@@ -127,7 +127,7 @@ Replan: n/a: a replacement adds no new finding
 ## rule: nda.review.fallback-passes
 Rule: A clause that meets the standard's Fallback is accepted and not edited. Skill only: when the attorney chose the Aggressive approach, the plan may move it to the Preferred, and the comment says it is a request.
 Skill: SKILL.md "**A clause at the playbook's fallback passes.**"
-Plan: conflicts: "or to the Fallback where the position says the Preferred cannot be reached by a small edit and the Fallback is acceptable"
+Plan: "A clause that meets the topic's Fallback is accepted"
 Replan: n/a: the first pass decides which clauses are edited
 
 ## rule: nda.review.house-positions
@@ -145,19 +145,19 @@ Replan: "never insert a clause for it"
 ## rule: nda.review.no-repeated-wording
 Rule: Leave out model language sentences that the clause already states.
 Skill: SKILL.md "Do not re-insert wording that is already in the clause: add only what is missing."
-Plan: missing
-Replan: missing
+Plan: "leave out Model language sentences that the clause already states"
+Replan: "Where the original inserts Model language sentences that the clause already states, leave those out"
 
 ## rule: nda.review.drafted-wording-flagged
 Rule: When an edit writes new words for a topic without model language, its comment says that the wording was drafted.
 Skill: SKILL.md "When a topic has no model language, the comment says the wording was drafted"
-Plan: missing
-Replan: missing
+Plan: "says that the wording was drafted"
+Replan: "says that the wording was drafted"
 
 ## rule: nda.review.business-confirmations
 Rule: Business facts get a comment that asks for confirmation, never an edit: effective date, legal names, notice details and signatory authority under nda.housekeeping, venue under nda.governing-law-venue.
 Skill: SKILL.md "comment-only entries (omit `replace`) for business confirmations, never an edit"
-Plan: missing
+Plan: "Business facts are confirmed, never edited."
 Replan: n/a: a replacement adds no new finding
 
 ## one side only

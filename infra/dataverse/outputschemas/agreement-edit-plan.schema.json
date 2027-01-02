@@ -10,7 +10,7 @@
   "properties": {
     "edits": {
       "type": "array",
-      "description": "Topic-keyed edits the model can anchor, in document order and, within one section, later text first. Empty when the draft meets the standard.",
+      "description": "Topic-keyed edits the model can anchor, in document order and, within one section, later text first. Empty when there is nothing to change or to comment on.",
       "items": {
         "type": "object",
         "additionalProperties": false,
