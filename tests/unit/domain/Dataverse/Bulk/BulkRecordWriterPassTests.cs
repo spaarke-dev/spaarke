@@ -742,6 +742,7 @@ public class BulkRecordWriterPassTests
         SourceAsOf = new(2026, 12, 1, 8, 30, 0, TimeSpan.Zero),
         IdentityProfile = "migration",
         ApproverSystemUserId = Guid.Parse("0a000000-0000-0000-0000-000000000001"),
+        LoadingIdentityId = FakeDataverse.Loader,
         CorrelationId = "corr-037",
     };
 

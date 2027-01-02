@@ -630,6 +630,7 @@ public class BulkRecordWriterDontMonitorTests
         SourceAsOf = AsOf,
         IdentityProfile = "migration",
         ApproverSystemUserId = Guid.Parse("0a000000-0000-0000-0000-000000000001"),
+        LoadingIdentityId = FakeDataverse.Loader,
         TriggerPolicy = policy,
         NoTriggerPolicyApplies = policy is null,
         CorrelationId = "corr-044",

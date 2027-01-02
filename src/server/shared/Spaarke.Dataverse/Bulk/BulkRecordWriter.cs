@@ -45,7 +45,8 @@ namespace Spaarke.Dataverse.Bulk;
 /// (<see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>, §2.7); a row whose stored state cannot be read is rejected
 /// (<see cref="BulkWriteCodes.OperationUndecided"/>). Where the table takes the origin stamp, a stored row must hold the origin
 /// this writer stamps: another one, or none, rejects the row (<see cref="BulkWriteCodes.StoredOriginDiffers"/>), and an origin the
-/// identity cannot read is never taken as none. The stamp is written by a create only. The Create target is built only by the owner seam
+/// identity cannot read is never taken as none. A stored row of this batch that is not known to be its own create rejects the row too
+/// (<see cref="BulkWriteCodes.RowNotOwnCreate"/>). The stamp is written by a create only. The Create target is built only by the owner seam
 /// <see cref="BuildCreateTarget"/>, which refuses a row with no <see cref="BulkWriteRow.Owner"/>; the Update target only by
 /// <see cref="BuildUpdateTarget"/>, which never sets <c>ownerid</c> (§2.8). Every pending chunk is read before any row is judged,
 /// so a row filed under another row of this call is rejected (<see cref="BulkWriteCodes.ParentInSameCall"/>) whichever chunk holds
@@ -74,15 +75,17 @@ namespace Spaarke.Dataverse.Bulk;
 /// records.</para>
 /// <para><b>Unknown outcomes are read, never assumed (K4, review F2).</b> A create whose outcome is unknown (a lost reply, or a
 /// duplicate-key fault: an earlier attempt may have created the row) is resolved by a keyed read: a stored row carrying this
-/// batch's <c>sprk_importbatch</c> and the row's source key is reported Created; another batch's is rejected; an absent one is
-/// created once more.</para>
+/// batch's <c>sprk_importbatch</c> and the row's source key, created by the loading identity, is reported Created; any other is refused; an
+/// absent one is created once more.</para>
 /// <para><b>A later pass (task 037)</b> fills lookups, each given by record id, of records the first pass created, and nothing else. Its rows are never
 /// created: a row whose record is not there, is not of this batch and source, or cannot be told to be, is refused. A column is sent only where the record
 /// holds nothing, on the row version that was read (<see cref="LaterOutcome"/>), and no landing column, owner or stamp goes with it. After a
 /// version conflict the record is read once more: a value that is there by then is done, or refused when it is another one. Every rule of the
 /// registry judges the row as on any update.</para>
 /// <para><b>A row that is written already.</b> On a first pass a record of this batch with the row's own <c>sprk_sourceetag</c>, for which the
-/// registry derives nothing, is not sent again (<see cref="BulkWriteCodes.NothingToWrite"/>), whichever level and chunk the row stands in now.</para>
+/// registry derives nothing, is not sent again (<see cref="BulkWriteCodes.NothingToWrite"/>), whichever level and chunk the row stands in now.
+/// A row that one release of the checks wrote stays written: a rule that refuses it now is stated
+/// (<see cref="BulkWriteCodes.WrittenRowRefused"/>), and the row is never unwritten in the ledger.</para>
 /// <para><b>The Don't Monitor stamp (task 044).</b> Only <see cref="CreateTargetOf"/> sets the column, so it goes out with a create, a
 /// message that fails when the record exists, and on every resend of one. It is this writer's alone: contract row 1 refuses the column on
 /// every row it judges, so the registry judges the row without it. When a stamped row's record is already there, nothing of the row is
@@ -117,6 +120,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             .Where(column => !string.Equals(column, OwnerColumn, StringComparison.OrdinalIgnoreCase))
             .Append("sprk_securitybu"),
         StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The user Dataverse says created a record.</summary>
+    private const string CreatedByColumn = "createdby";
 
     /// <summary><c>ConcurrencyVersionMismatch</c> (0x80060882): the stored row's version differs from the one sent.</summary>
     internal const int ConcurrencyVersionMismatchErrorCode = -2147088254;
@@ -667,18 +673,24 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             }
         }
 
-        // An entry whose rows are all written holds under every release of the checks; one that lists unwritten rows, only under its own.
-        foreach (var entry in entries
-                     .Where(e => e.Unwritten.Count == 0 || string.Equals(e.ChecksVersion, request.ChecksVersion, StringComparison.Ordinal))
-                     .OrderByDescending(e => e.Unwritten.Count)) // of two that hold, the one without unwritten rows is the later answer
+        foreach (var answers in entries.GroupBy(e => e.ChunkId, StringComparer.Ordinal))
         {
+            // An entry whose rows are all written holds under every release of the checks; one that lists unwritten rows, only under its own.
+            if (answers.Where(e => e.Unwritten.Count == 0 || string.Equals(e.ChecksVersion, request.ChecksVersion, StringComparison.Ordinal))
+                    .MinBy(e => e.Unwritten.Count) is not { } entry)
+            {
+                continue;
+            }
+
             var chunk = byId[entry.ChunkId];
             chunk.CompleteInLedger = true;
 
             // Rows the recording run did not write are reported again by name: that run may have been stopped before its result
-            // reached the caller (FR-14). Every other row of the chunk is written and needs nothing.
+            // reached the caller (FR-14). Every other row of the chunk is written and needs nothing. What one release wrote stays written,
+            // so a row counts as unwritten only when no release wrote it.
+            var perRelease = answers.Select(e => e.Unwritten.Select(r => r.SourceId).ToHashSet(StringComparer.Ordinal)).ToList();
             var unwritten = new Dictionary<string, BulkWriteLedgerRow>(StringComparer.Ordinal);
-            foreach (var row in entry.Unwritten)
+            foreach (var row in entry.Unwritten.Where(r => perRelease.All(ids => ids.Contains(r.SourceId))))
             {
                 unwritten[row.SourceId] = row;
             }
@@ -981,7 +993,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
-        if (OriginRefusal(run, row, existing) is { } refused)
+        if ((OriginRefusal(run, row, existing) ?? CreatorRefusal(run, row, existing, afterCreate: false)) is { } refused)
         {
             run.Outcomes[row.Index] = refused;
             return;
@@ -1003,22 +1015,51 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>
     /// Pure: the created record a keyed read proves for <paramref name="row"/>, or null. It is the one place that says which stored row is this
     /// batch's own create: one row stands under the key, it carries this batch's id and this source (<see cref="IsThisBatchRow"/>; an update never
-    /// writes the batch's id), and, where the table takes the origin stamp, the origin a load writes. On every other table the batch's id and
-    /// the key are the whole proof. A matched or foreign record is none. A row that takes the Don't Monitor stamp waits until the column can be
-    /// read: one that was not read is not "not stamped".
+    /// writes the batch's id), where the table takes the origin stamp it holds the origin a load writes, and the loading identity created it
+    /// (<see cref="CreatorRefusal"/>). A matched or foreign record is none. A row that takes the Don't Monitor stamp waits until the column can
+    /// be read: one that was not read is not "not stamped".
     /// </summary>
     private static BulkWriteCreatedRecord? OwnCreateFound(RunContext run, PreparedRow row, List<Entity>? matches)
     {
         if (matches is not [{ } found]
             || found.Id == Guid.Empty
             || !IsThisBatchRow(run, row, found)
-            || OriginRefusal(run, row, found) is not null)
+            || OriginRefusal(run, row, found) is not null
+            || CreatorRefusal(run, row, found, afterCreate: false) is not null)
         {
             return null;
         }
 
         var stamped = DontMonitorStamp.IsHeldBy(found, run.Read);
         return stamped is null && row.StampDontMonitor ? null : new BulkWriteCreatedRecord(row.SourceId, found.Id, stamped is true);
+    }
+
+    /// <summary>
+    /// Pure: the refusal of <paramref name="row"/> when <paramref name="stored"/>, a record with this batch's id and the row's key, is not known to
+    /// be this batch's own create; null when it is. It is when the ledger names it, or when its stored <c>createdby</c> is the identity the
+    /// call states (<see cref="BulkWriteRequest.LoadingIdentityId"/>). A creator that was not read, and an identity that is not stated, are a no.
+    /// After an ambiguous create (<paramref name="afterCreate"/>) such an unknown is Failed, not Rejected: the create may have landed.
+    /// </summary>
+    private static BulkWriteRowResult? CreatorRefusal(RunContext run, PreparedRow row, Entity stored, bool afterCreate)
+    {
+        if (run.Created.GetValueOrDefault(row.SourceId)?.RecordId == stored.Id)
+        {
+            return null;
+        }
+
+        var creator = stored.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id ?? Guid.Empty;
+        var loader = run.Request.LoadingIdentityId ?? Guid.Empty;
+        var isKnown = creator != Guid.Empty && loader != Guid.Empty;
+        return isKnown && creator == loader
+            ? null
+            : Rejected(row, BulkWriteCodes.RowNotOwnCreate, CreatedByColumn) with
+            {
+                Status = afterCreate && !isKnown ? BulkWriteRowStatus.Failed : BulkWriteRowStatus.Rejected,
+                Id = stored.Id,
+                Reason = isKnown
+                    ? "The record carries this batch's id, but the loading identity did not create it, so the load leaves it as it is."
+                    : "The record carries this batch's id, but whether the loading identity created it is not known, so the load leaves it as it is.",
+            };
     }
 
     /// <summary>
@@ -1242,8 +1283,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// The supplied caller columns (never <c>ownerid</c>) and the writer's landing stamps, onto <paramref name="target"/>. The
-    /// batch's id and the origin stamp go on a Create only (<see cref="PreparedRow.Stored"/> is null): an Update never writes them, so a record
-    /// that carries this batch's id was created by it. A later pass writes no landing
+    /// batch's id and the origin stamp go on a Create only (<see cref="PreparedRow.Stored"/> is null): the id names the batch that created the
+    /// record, and an Update never writes it. A later pass writes no landing
     /// stamp at all, so the record keeps the <c>sprk_sourceetag</c> of the row that created it. Every
     /// value is a deep copy (<see cref="CopyValue"/>; uac-r2 round 2): each build gets its own SDK objects, so what is sent shares
     /// no object with the target the registry saw, and a registry that changes a lookup or a choice in place changes nothing sent.
@@ -1456,8 +1497,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <see cref="BulkWriteCodes.DontMonitorWriterOwned"/>. The one value that may replace a stored one is a
     /// <see cref="RaisedAccessPermission"/> on an Update's own column (contract row 7): it is kept as it is, and only
     /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row. A later pass writes the columns
-    /// of its rows only, so there any derived value refuses the row. An Update of a first pass that derives nothing and has the etag its
-    /// record holds is done, and is not sent.
+    /// of its rows only, so there any derived value refuses the row. An Update of a first pass whose record holds the row's etag
+    /// (<see cref="WrittenRecordOf"/>) is written: without a derived value it is done and is not sent, and a rejection says so
+    /// (<see cref="BulkWriteCodes.WrittenRowRefused"/>).
     /// </summary>
     private static void ApplyDecision(RunContext run, ChunkPlan chunk, PreparedRow row, InvariantRowDecision? decision, int position)
     {
@@ -1467,13 +1509,23 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 $"The invariant registry returned no decision for row {position} of chunk {chunk.Id}; nothing was sent.");
         }
 
+        var written = WrittenRecordOf(run, row);
         if (!decision.IsAccepted)
         {
-            run.Outcomes[row.Index] = new BulkWriteRowResult(
+            var rejected = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: decision.Code, Column: decision.Column, Reason: decision.Reason)
             {
                 IsLasting = decision.IsLasting,
             };
+            run.Outcomes[row.Index] = written is null
+                ? rejected
+                : rejected with
+                {
+                    Status = BulkWriteRowStatus.Skipped,
+                    Id = written.Id,
+                    Code = BulkWriteCodes.WrittenRowRefused,
+                    RefusalCode = decision.Code,
+                };
             return;
         }
 
@@ -1542,10 +1594,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
-        if (row.Stored is { } written
-            && !run.IsLaterPass
-            && !decision.DerivedValues.Values.Any(RowSupply.IsSupplied)
-            && string.Equals(written.Row.GetAttributeValue<string>(LandingColumns.SourceEtag), row.Etag, StringComparison.Ordinal))
+        if (written is not null && !decision.DerivedValues.Values.Any(RowSupply.IsSupplied))
         {
             run.Outcomes[row.Index] = WrittenAlready(row, written.Id);
             return;
@@ -1564,6 +1613,15 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             }
         }
     }
+
+    /// <summary>The record of an Update of a first pass that holds what the source gives already (the row's own <c>sprk_sourceetag</c>), or null.
+    /// An earlier send wrote that row.</summary>
+    private static StoredRow? WrittenRecordOf(RunContext run, PreparedRow row) =>
+        !run.IsLaterPass
+        && row.Stored is { } stored
+        && string.Equals(stored.Row.GetAttributeValue<string>(LandingColumns.SourceEtag), row.Etag, StringComparison.Ordinal)
+            ? stored
+            : null;
 
     /// <summary>A refusal of the writer's own that is not lasting: what was read, the owner it was handed or the call is why.</summary>
     private static BulkWriteRowResult Rejected(PreparedRow row, string code, string? column) =>
@@ -1671,7 +1729,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// A row is settled when its outcome is LASTING: Dataverse confirmed that it wrote the row, its record was read and holds what the row
-    /// writes (<see cref="BulkWriteCodes.NothingToWrite"/>), or Dataverse named a fault of the row's own data
+    /// writes (<see cref="BulkWriteCodes.NothingToWrite"/>, or <see cref="BulkWriteCodes.WrittenRowRefused"/> when that refusal is lasting), or
+    /// Dataverse named a fault of the row's own data
     /// (the closed list <see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>), or the row was refused for a lasting reason
     /// (<see cref="BulkWriteRowResult.IsLasting"/>, which the refusal itself states; no code is looked at). Only when
     /// every row of a chunk is settled is the chunk recorded as complete and its refusals replayed from the ledger. Anything else is read
@@ -1682,7 +1741,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     internal static bool IsConfirmed(BulkWriteRowResult outcome) => outcome.Status switch
     {
         BulkWriteRowStatus.Created or BulkWriteRowStatus.Updated => true,
-        BulkWriteRowStatus.Skipped => outcome.Code == BulkWriteCodes.NothingToWrite,
+        BulkWriteRowStatus.Skipped => outcome.Code == BulkWriteCodes.NothingToWrite
+                                      || (outcome.Code == BulkWriteCodes.WrittenRowRefused && outcome.IsLasting),
         BulkWriteRowStatus.Rejected => outcome.IsLasting,
         BulkWriteRowStatus.Failed => outcome.Code == BulkFaultCodes.RowFaulted
                                      && outcome.ErrorCode is { } errorCode
@@ -1836,9 +1896,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// <summary>
     /// Resolves Create rows whose outcome is unknown by a keyed read (review F2): a stored row carrying THIS batch's
     /// <c>sprk_importbatch</c> and the row's key is reported Created (an earlier attempt wrote it), unless its origin is refused
-    /// (<see cref="OriginRefusal"/>) or was not read (outcome unknown: the create may have landed), and a stamped row also unless its record
-    /// is as the create left it (<see cref="StampedRowAlreadyThere"/>); another batch's (or none's) is
-    /// rejected <see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>; two stored rows leave the row undecided. Returns the rows no
+    /// (<see cref="OriginRefusal"/>) or was not read (outcome unknown: the create may have landed), unless it is not known to be this batch's
+    /// own create (<see cref="CreatorRefusal"/>), and a stamped row also unless its record is as the create left it
+    /// (<see cref="StampedRowAlreadyThere"/>); another batch's (or none's) is rejected <see cref="BulkWriteCodes.RowOwnedByOtherBatch"/>; two stored rows leave the row undecided. Returns the rows no
     /// stored row holds: those were not applied and may be created. A failed read leaves every row unconfirmed (Failed,
     /// outcome unknown) for the next run.
     /// </summary>
@@ -1866,6 +1926,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 : !IsThisBatchRow(run, row, matches[0])
                     ? Rejected(row, BulkWriteCodes.RowOwnedByOtherBatch, LandingColumns.ImportBatch)
                     : OriginRefusalAfterCreate(run, row, matches[0])
+                      ?? CreatorRefusal(run, row, matches[0], afterCreate: true)
                       ?? (row.StampDontMonitor ? StampedRowAlreadyThere(run, row, matches[0], afterCreate: true) : null)
                       ?? new BulkWriteRowResult(row.Index, row.SourceId, BulkWriteRowStatus.Created, Id: matches[0].Id);
         }

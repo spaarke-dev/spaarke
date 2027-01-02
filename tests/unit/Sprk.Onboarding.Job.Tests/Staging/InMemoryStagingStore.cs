@@ -225,23 +225,30 @@ public sealed class InMemoryStagingStore : IStagingStore
     {
         var prefix = StagingPaths.LedgerPrefix(batchId, table);
         var single = chunkId is null ? null : StagingPaths.LedgerEntry(batchId, table, chunkId);
-        List<StagingLedgerEntry> entries;
+        List<(string? ChunkId, byte[] Content)> entries;
         lock (_gate)
         {
             LedgerReads++;
             entries = _blobs
                 .Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal) && (single is null || kv.Key == single))
-                .Select(kv => new StagingLedgerEntry(kv.Key[prefix.Length..^StagingPaths.LedgerSuffix.Length], BinaryData.FromBytes(kv.Value)))
+                .Select(kv => (StagingPaths.LedgerChunkIdOf(prefix, kv.Key), kv.Value))
                 .ToList();
         }
 
         return Stream(entries);
 
-        static async IAsyncEnumerable<StagingLedgerEntry> Stream(List<StagingLedgerEntry> entries, [EnumeratorCancellation] CancellationToken ct = default)
+        static async IAsyncEnumerable<StagingLedgerEntry> Stream(
+            List<(string? ChunkId, byte[] Content)> entries, [EnumeratorCancellation] CancellationToken ct = default)
         {
-            foreach (var entry in entries)
+            if (entries.Any(entry => entry.ChunkId is null))
             {
-                yield return entry;
+                throw new StagingException(
+                    StagingErrorCodes.LedgerUnreadable, $"{StagingErrorCodes.LedgerUnreadable}: a stored ledger entry has a name that is no chunk id.");
+            }
+
+            foreach (var (chunkId, content) in entries)
+            {
+                yield return new StagingLedgerEntry(chunkId!, BinaryData.FromBytes(content));
             }
 
             await Task.CompletedTask;

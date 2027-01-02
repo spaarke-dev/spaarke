@@ -19,7 +19,8 @@ public sealed record BulkWriteLedgerRow(string SourceId, BulkWriteRowStatus Stat
 /// </summary>
 /// <remarks>
 /// An entry without <see cref="Unwritten"/> rows holds under every release of the checks. One with such rows holds only under its own
-/// <see cref="ChecksVersion"/>: under another release the chunk is judged again and gets an entry of its own beside this one. So
+/// <see cref="ChecksVersion"/>: under another release the chunk is judged again and gets an entry of its own beside this one. A row that
+/// one of several entries does not list as unwritten is written. So
 /// <see cref="Created"/> and <see cref="Updated"/> say what the call that made the entry did, and are never added up; what a batch created is
 /// <see cref="IBulkWriteLedger.ReadCreatedAsync"/>.
 /// </remarks>

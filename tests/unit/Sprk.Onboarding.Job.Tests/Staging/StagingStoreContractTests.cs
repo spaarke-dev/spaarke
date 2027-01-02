@@ -510,6 +510,28 @@ public abstract class StagingStoreContractTests
         (await ToListAsync(Store.ReadLedgerAsync(BatchA, "contact"))).Should().ContainSingle().Which.Content.ToString().Should().Be("{\"n\":9}");
     }
 
+    /// <summary>A whole table is read or none of it. An entry asked for by its id is read beside a name that is none.</summary>
+    [SkippableTheory]
+    [InlineData("Bad Chunk.json")]
+    [InlineData("00002-b.txt")]
+    [InlineData("00002-b")]
+    [InlineData(".json")]
+    [InlineData("deeper/00002-b.json")]
+    public async Task Ledger_ANameThatIsNoChunkId_StopsTheReadOfTheTable_AndOfNoOther(string name)
+    {
+        await Store.AppendLedgerEntryAsync(BatchA, "sprk_matter", "00001-a", Json("{\"n\":1}"));
+        await Store.AppendLedgerEntryAsync(BatchA, "contact", "00001-a", Json("{\"n\":9}"));
+        await PlantAsync(StagingPaths.LedgerPrefix(BatchA, "sprk_matter") + name, [1]);
+
+        var read = () => ToListAsync(Store.ReadLedgerAsync(BatchA, "sprk_matter"));
+
+        var thrown = (await read.Should().ThrowAsync<StagingException>()).Which;
+        thrown.Code.Should().Be(StagingErrorCodes.LedgerUnreadable);
+        thrown.Message.Should().NotContain(name);
+        (await ToListAsync(Store.ReadLedgerAsync(BatchA, "sprk_matter", "00001-a"))).Should().ContainSingle();
+        (await ToListAsync(Store.ReadLedgerAsync(BatchA, "contact"))).Should().ContainSingle();
+    }
+
     // ---- arguments: refused before any I/O ----
 
     public static TheoryData<string> BadTables() => new()

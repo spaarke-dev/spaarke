@@ -65,3 +65,4 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 8. On a resume of the same round the rows of a finished chunk are not read again. Whether their records are still there is a question of the verify stage (061), which reads back every created record.
 9. A row that one release wrote stays written: when a chunk has entries of several releases, only a row that is unwritten in every one of them is replayed as unwritten. A written row that a newer rule refuses is listed with a code of its own, not as unwritten.
 10. Known limit: a create that landed, was not recorded, and whose record was deleted before the next run is created again.
+11. `onboarding.written_row_refused` is known only to the run that saw it, so the load stage (slice 6) keeps it in its own run's report. The validation's tie by batch id and key (`DedupeDecisions`) asks for the loading identity too (slice 4).

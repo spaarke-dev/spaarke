@@ -2008,6 +2008,7 @@ public class BulkRecordWriterTests
             SourceAsOf = AsOf,
             IdentityProfile = "migration",
             ApproverSystemUserId = Approver,
+            LoadingIdentityId = FakeDataverse.Loader,
             CorrelationId = "corr-014",
             Options = new BulkWriterOptions { ChunkSize = chunkSize },
         };
@@ -2069,6 +2070,9 @@ public class BulkRecordWriterTests
         public const int PoisonErrorCode = unchecked((int)0x80044331); // StringLengthTooLong: a fault of the row's own data
         public const int DuplicateKeyErrorCode = -2147088238;
         public const string PoisonMessage = "Fault text quoting COLVALUE-SECRET";
+
+        /// <summary>The identity the writer's calls run as: Dataverse names it as the creator of every row they create.</summary>
+        public static readonly Guid Loader = Invariants.OwnerFixture.LoadingIdentity;
 
         private readonly object _sync = new();
         private readonly Dictionary<string, List<Stored>> _rows = new(SourceKey.Comparer);
@@ -2158,8 +2162,8 @@ public class BulkRecordWriterTests
         public int BatchReads { get; private set; }
 
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by this test's batch.</summary>
-        /// <remarks>Like every row the writer creates, it holds the Migration origin unless <paramref name="values"/> says otherwise
-        /// (a null origin: the row holds none).</remarks>
+        /// <remarks>Like every row the writer creates, it holds the Migration origin and the <see cref="Loader"/> as its creator, unless
+        /// <paramref name="values"/> says otherwise (null: the row holds none).</remarks>
         public void Existing(string sourceId, IReadOnlyDictionary<string, object?>? values = null) => Store(sourceId, values, BatchId);
 
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by <paramref name="batch"/> (null: by no batch).</summary>
@@ -2171,10 +2175,11 @@ public class BulkRecordWriterTests
             {
                 var stored = new Stored { Id = Guid.NewGuid(), Batch = batch };
                 stored.Values[LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue);
+                stored.Values["createdby"] = new EntityReference("systemuser", Loader);
                 foreach (var (name, value) in values ?? new Dictionary<string, object?>())
                 {
                     stored.Values[name] = value;
-                    if (value is null && name == LandingColumns.Source)
+                    if (value is null && name is (LandingColumns.Source or "createdby"))
                     {
                         stored.Values.Remove(name); // Dataverse returns no attribute for an empty column
                     }
@@ -2195,7 +2200,11 @@ public class BulkRecordWriterTests
             {
                 Id = Guid.NewGuid(),
                 Batch = BatchId,
-                Values = { [LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue) },
+                Values =
+                {
+                    [LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue),
+                    ["createdby"] = new EntityReference("systemuser", Loader),
+                },
             };
         }
 
@@ -2554,6 +2563,7 @@ public class BulkRecordWriterTests
                 WriteCounts.AddOrUpdate(key, 1, (_, n) => n + 1);
                 var stored = new Stored { Id = Guid.NewGuid(), Batch = ((EntityReference)target[LandingColumns.ImportBatch]).Id };
                 Copy(target, stored);
+                stored.Values["createdby"] = new EntityReference("systemuser", Loader);
                 _rows[key] = [stored];
                 return new BulkRowOutcome(index, BulkRowOutcomeKind.Created, AnswersWithoutIds ? null : stored.Id);
             }

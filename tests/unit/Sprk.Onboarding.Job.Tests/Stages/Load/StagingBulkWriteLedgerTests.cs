@@ -179,6 +179,22 @@ public sealed class StagingBulkWriteLedgerTests
         (await one.ReadCreatedAsync(Batch, Table)).Should().ContainSingle("what was not stored is not held");
     }
 
+    /// <summary>A chunk's entry was stored and the answer was lost: the instance that did not see it may record it again.</summary>
+    [Fact]
+    public async Task AnEntryThatStandsThereUnseen_IsAcceptedWithTheSameContent_AndHeld()
+    {
+        var ledger = Ledger();
+        await ledger.ReadAsync(Batch, Table, BulkWritePass.First, 2, 1);
+        await Ledger().RecordAsync(Entry());
+        (await ledger.ReadAsync(Batch, Table, BulkWritePass.First, 2, 1)).Should().BeEmpty("the table was read before");
+
+        await ledger.RecordAsync(Entry());
+
+        (await ledger.ReadAsync(Batch, Table, BulkWritePass.First, 2, 1)).Should().ContainSingle();
+        (await ((Func<Task>)(() => ledger.RecordAsync(Entry() with { Created = 0 }))).Should().ThrowAsync<StagingException>())
+            .Which.Code.Should().Be(StagingErrorCodes.LedgerConflict);
+    }
+
     [Fact]
     public async Task TwoStoredRecordsForOneSourceRow_StopTheLoad()
     {

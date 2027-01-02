@@ -23,6 +23,7 @@ public class BulkRecordWriterLedgerTests
     private const string Flag = "sprk_dontmonitor";
     private const string Kind = "sprk_kind";
     private const string Firm = "sprk_billingfirm";
+    private const string CreatedBy = "createdby";
 
     private static readonly Guid Batch = Guid.Parse("0b000000-0000-0000-0000-000000000014"); // the batch of FakeDataverse
 
@@ -130,6 +131,7 @@ public class BulkRecordWriterLedgerTests
     public static TheoryData<string> Strangers => new()
     {
         "another batch", "no batch", "another source", "another origin", "no origin", "the origin is masked", "two records",
+        "a person's record with this batch's id and key", "no creator", "the creator is masked", "the loading identity is not stated",
     };
 
     /// <summary>Only this batch's own create is named. A record that another load, a person or a match left there never is.</summary>
@@ -146,6 +148,8 @@ public class BulkRecordWriterLedgerTests
             fake.Existing("A", new Dictionary<string, object?>
             {
                 [LandingColumns.Source] = stranger == "no origin" ? null : new OptionSetValue(stranger == "another origin" ? 0 : LandingColumns.SourceMigrationValue),
+                [CreatedBy] = stranger == "no creator" ? null
+                    : new EntityReference("systemuser", stranger.StartsWith("a person", StringComparison.Ordinal) ? Guid.NewGuid() : FakeDataverse.Loader),
             });
         if (stranger == "another source")
             fake.StoredSystem["A"] = "another-system";
@@ -155,16 +159,96 @@ public class BulkRecordWriterLedgerTests
             fake.Columns[LandingColumns.Source] = fake.Columns[LandingColumns.Source] with { IsSecured = true };
         }
 
-        foreach (var request in new[] { Plain(Open("A")), Stamping(Closed("A")) })
+        if (stranger == "the creator is masked")
+            fake.Masked.Add(CreatedBy);
+        var isCreator = stranger is "a person's record with this batch's id and key" or "no creator" or "the creator is masked" or "the loading identity is not stated";
+
+        foreach (var given in new[] { Plain(Open("A")), Stamping(Closed("A")) })
         {
             var ledger = new WatchedLedger();
+            var request = stranger == "the loading identity is not stated" ? given with { LoadingIdentityId = null } : given;
 
             var result = await WriteAsync(fake, request, ledger);
 
-            result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Rejected);
+            var row = result.Rows.Single();
+            (row.Status, row.IsLasting, row.Code == "onboarding.row_not_own_create").Should().Be((BulkWriteRowStatus.Rejected, false, isCreator));
             (await ledger.ReadCreatedAsync(Batch, Matter)).Should().BeEmpty();
+            (await ledger.ReadAsync(Batch, Matter)).Should().BeEmpty("the next run reads the record again");
             (result.BatchCreatedCount, result.DontMonitorStampedCount).Should().Be((0, 0));
+            if (isCreator)
+                (row.Column, row.Id).Should().Be((CreatedBy, fake.IdOf("A")));
         }
+
+        fake.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>A person's record takes the key between the read and the create. The create meets it, and the read after it does not take it as
+    /// this batch's own.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACreateThatMeetsAPersonsRecord_IsNotSettledAsCreated(bool rowByRow)
+    {
+        var fake = Dataverse(new FakeDataverse { EntityName = Matter, BulkUnsupported = rowByRow });
+        fake.AfterKeyedRead = () =>
+        {
+            fake.AfterKeyedRead = null;
+            fake.Existing("A", new Dictionary<string, object?> { [CreatedBy] = new EntityReference("systemuser", Guid.NewGuid()) });
+        };
+        var ledger = new WatchedLedger();
+
+        var result = await WriteAsync(fake, Plain(Open("A")), ledger);
+
+        (result.Rows.Single().Status, result.Rows.Single().Code).Should().Be((BulkWriteRowStatus.Rejected, BulkWriteCodes.RowNotOwnCreate));
+        (result.CreatedCount, result.BatchCreatedCount).Should().Be((0, 0));
+        (await ledger.ReadCreatedAsync(Batch, Matter)).Should().BeEmpty();
+        (await ledger.ReadAsync(Batch, Matter)).Should().BeEmpty();
+    }
+
+    /// <summary>The create landed and its answer was lost. While the record's creator is not read, or the call does not say who loads, the create
+    /// is neither confirmed nor named; the next run that knows both names it.</summary>
+    [Theory]
+    [InlineData("the creator is masked", false)]
+    [InlineData("the loading identity is not stated", false)]
+    [InlineData("the loading identity is not stated", true)]
+    public async Task ACreateWithoutAnAnswer_IsConfirmedOnlyByItsCreator(string unknown, bool duplicateKey)
+    {
+        var fake = Dataverse(new FakeDataverse
+        {
+            EntityName = Matter,
+            UnknownOutcomeAfterApplyOnCall = duplicateKey ? null : 1,
+            DuplicateKeyAfterApplyOnCall = duplicateKey ? 1 : null,
+        });
+        if (unknown == "the creator is masked")
+            fake.Masked.Add(CreatedBy);
+        var ledger = new WatchedLedger();
+        var request = Plain(Open("A"));
+
+        var result = await WriteAsync(
+            fake, unknown == "the loading identity is not stated" ? request with { LoadingIdentityId = null } : request, ledger);
+
+        (result.Rows.Single().Status, result.Rows.Single().Code).Should().Be((BulkWriteRowStatus.Failed, BulkWriteCodes.RowNotOwnCreate));
+        result.BatchCreatedCount.Should().Be(0);
+        (await ledger.ReadCreatedAsync(Batch, Matter)).Should().BeEmpty();
+        (await ledger.ReadAsync(Batch, Matter)).Should().BeEmpty();
+
+        fake.Masked.Clear();
+        var next = await WriteAsync(fake, request, ledger);
+        (next.Rows.Single().Code, next.BatchCreatedCount).Should().Be((BulkWriteCodes.NothingToWrite, 1));
+        fake.WriteCounts["A"].Should().Be(1);
+    }
+
+    /// <summary>A record the ledger names was confirmed as this batch's create, so its creator is not asked about again.</summary>
+    [Fact]
+    public async Task ARecordTheLedgerNames_IsThisBatchsOwn_WhoeverLoadsNow()
+    {
+        var fake = Dataverse();
+        var ledger = new WatchedLedger();
+        await WriteAsync(fake, Plain(Open("A")), ledger);
+
+        var result = await WriteAsync(fake, Plain(Row("A", (Kind, "CHANGED"))) with { Round = 1, LoadingIdentityId = null }, ledger);
+
+        result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Updated);
     }
 
     /// <summary>A row that takes the stamp, and a column that was not read: whether the record carries the stamp is not known, so it is not
@@ -254,8 +338,9 @@ public class BulkRecordWriterLedgerTests
     [Theory]
     [InlineData("the read failed")]
     [InlineData("two records")]
-    [InlineData("the key is masked")]
-    public async Task AReadThatIsNotCertain_IsNotGone(string cause)
+    [InlineData("masked", LandingColumns.SourceSystem)]
+    [InlineData("masked", LandingColumns.SourceId)]
+    public async Task AReadThatIsNotCertain_IsNotGone(string cause, string? key = null)
     {
         var fake = Dataverse();
         var ledger = new WatchedLedger();
@@ -265,10 +350,11 @@ public class BulkRecordWriterLedgerTests
             fake.KeyedReadFailures = 1;
         if (cause == "two records")
             fake.DuplicateStored("A");
-        if (cause == "the key is masked")
+        if (key is not null)
         {
-            fake.Masked.Add(LandingColumns.SourceSystem);
-            fake.Columns[LandingColumns.SourceSystem] = new ColumnMetadata(LandingColumns.SourceSystem, "String", true, true, 50);
+            foreach (var column in new[] { LandingColumns.SourceSystem, LandingColumns.SourceId })
+                fake.Columns[column] = new ColumnMetadata(column, "String", true, column == key, 50);
+            fake.Masked.Add(key);
         }
 
         var result = await WriteAsync(fake, Plain(Open("A")) with { Round = 1 }, ledger);
@@ -324,6 +410,70 @@ public class BulkRecordWriterLedgerTests
                 r => r.Code == BulkWriteCodes.LedgerCompleted, "one answer without unwritten rows holds under every release");
             settled.Rows.Should().BeEmpty();
         }
+    }
+
+    /// <summary>Release 1 refuses A and B, and release 2 refuses A and writes B. Under release 1 its own answer holds again, and B stays
+    /// written.</summary>
+    [Fact]
+    public async Task ARowThatOneReleaseWrote_IsNotUnwrittenUnderTheReleaseThatRefusedIt()
+    {
+        var (fake, ledger, request) = (Dataverse(), new WatchedLedger(), Stamping(Open("A"), Closed("B")));
+        var first = await WriteAsync(fake, request, ledger, new Accepting { Refuses = { ["A"] = true, ["B"] = true } });
+        var second = await WriteAsync(fake, request with { ChecksVersion = "checks-2" }, ledger, new Accepting { Refuses = { ["A"] = true } });
+        fake.Calls.Clear();
+        var asked = new Accepting();
+
+        var again = await WriteAsync(fake, request, ledger, asked);
+
+        first.Rows.Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Rejected);
+        second.Rows.Select(r => r.Status).Should().Equal(BulkWriteRowStatus.Rejected, BulkWriteRowStatus.Created);
+        again.Rows.Select(r => (r.Status, r.Code, r.IsLasting)).Should().Equal(
+            (BulkWriteRowStatus.Rejected, "test.refused", true), (BulkWriteRowStatus.Skipped, BulkWriteCodes.LedgerCompleted, false));
+        new[] { first, second, again }.Select(r => (r.CreatedCount, r.RejectedCount, r.BatchCreatedCount, r.DontMonitorStampedCount))
+            .Should().Equal((0, 2, 0, 0), (1, 1, 1, 1), (0, 1, 1, 1));
+        asked.Rows.Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>Release 1 writes B and refuses A, and release 2 writes A and refuses B. B is listed as a written row with the rule that refuses
+    /// it, its record stays as it is, and the chunk is done under every release.</summary>
+    [Fact]
+    public async Task AWrittenRowThatANewerReleaseRefuses_IsListedAsWritten_AndItsChunkIsDone()
+    {
+        var (fake, ledger, request) = (Dataverse(), new WatchedLedger(), Plain(Open("A"), Open("B")));
+        var first = await WriteAsync(fake, request, ledger, new Accepting { Refuses = { ["A"] = true } });
+
+        var second = await WriteAsync(fake, request with { ChecksVersion = "checks-2" }, ledger, new Accepting { Refuses = { ["B"] = true } });
+
+        second.Rows[0].Status.Should().Be(BulkWriteRowStatus.Created);
+        second.Rows[1].Should().Be(new BulkWriteRowResult(
+            1, "B", BulkWriteRowStatus.Skipped, fake.IdOf("B"), "onboarding.written_row_refused", Kind, "Test.")
+        { RefusalCode = "test.refused", IsLasting = true });
+        new[] { first, second }.Select(r => (r.CreatedCount, r.RejectedCount, r.SkippedCount, r.BatchCreatedCount))
+            .Should().Equal((1, 1, 0, 1), (1, 0, 1, 2));
+        (await ledger.ReadAsync(Batch, Matter)).Should().HaveCount(2).And.ContainSingle(e => e.ChecksVersion == "checks-2")
+            .Which.Should().Match<BulkWriteLedgerEntry>(e => e.Unwritten.Count == 0 && e.Created == 1);
+        fake.WriteCounts.Should().BeEquivalentTo(new Dictionary<string, int> { ["A"] = 1, ["B"] = 1 });
+        foreach (var release in new[] { "checks-1", "checks-2", "checks-3" })
+        {
+            var again = await WriteAsync(fake, request with { ChecksVersion = release }, ledger);
+            again.Rows.Should().OnlyContain(r => r.Code == BulkWriteCodes.LedgerCompleted);
+            (again.CreatedCount, again.BatchCreatedCount).Should().Be((0, 2));
+        }
+    }
+
+    /// <summary>The source gives other values than the record holds, and the rule refuses them: those were never written.</summary>
+    [Fact]
+    public async Task ARefusedChangeOfAWrittenRow_IsUnwritten()
+    {
+        var (fake, ledger) = (Dataverse(), new WatchedLedger());
+        await WriteAsync(fake, Plain(Open("A")), ledger);
+
+        var result = await WriteAsync(
+            fake, Plain(Row("A", (Kind, "CHANGED"))) with { Round = 1 }, ledger, new Accepting { Refuses = { ["A"] = true } });
+
+        (result.Rows.Single().Status, result.Rows.Single().Code).Should().Be((BulkWriteRowStatus.Rejected, "test.refused"));
+        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.First, 0, 1)).Should().ContainSingle().Which.Unwritten.Should().ContainSingle();
     }
 
     [Fact]
@@ -485,6 +635,7 @@ public class BulkRecordWriterLedgerTests
         SourceAsOf = new(2026, 12, 1, 8, 30, 0, TimeSpan.Zero),
         IdentityProfile = "migration",
         ApproverSystemUserId = Guid.Parse("0a000000-0000-0000-0000-000000000001"),
+        LoadingIdentityId = FakeDataverse.Loader,
     };
 
     private static BulkWriteRequest Stamping(params BulkWriteRow[] rows) =>

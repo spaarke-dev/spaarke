@@ -93,6 +93,8 @@ public interface IStagingStore
     Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default);
 
     /// <summary>A table's ledger entries in chunk-id order, or only <paramref name="chunkId"/>'s entry when given (none if absent).</summary>
+    /// <remarks>A table is read whole or not at all: something in its area whose name is no chunk id, or an entry that is listed and cannot be
+    /// found, fails with <see cref="StagingErrorCodes.LedgerUnreadable"/>.</remarks>
     IAsyncEnumerable<StagingLedgerEntry> ReadLedgerAsync(Guid batchId, string table, string? chunkId = null, CancellationToken ct = default);
 }
 
@@ -111,7 +113,8 @@ public static class StagingErrorCodes
     /// <summary>A ledger entry exists with different content.</summary>
     public const string LedgerConflict = "staging-ledger-conflict";
 
-    /// <summary>A stored ledger entry is not one its reader wrote: an unknown format version or name, a missing or unknown field, or no JSON.</summary>
+    /// <summary>A stored ledger entry is not one its reader wrote: an unknown format version or name, a missing or unknown field, or no JSON.
+    /// Also one that is listed and cannot be found.</summary>
     public const string LedgerUnreadable = "staging-ledger-unreadable";
 
     /// <summary>A report or a text file exists with different content.</summary>
