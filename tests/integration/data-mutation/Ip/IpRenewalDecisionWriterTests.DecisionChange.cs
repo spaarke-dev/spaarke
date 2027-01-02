@@ -240,7 +240,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("a design item", IpRenewalDecisionRules.NotFoundCode)]
     [InlineData("no due date", IpRenewalDecisionRules.NotFoundCode)]
     [InlineData("a grace end before the due date", IpRenewalDecisionRules.DatesDoNotFitCode)]
-    [InlineData("a decision that is not known", IpRenewalDecisionRules.DecisionRecordInvalidCode)]
+    [InlineData("a decision that is not known", IpRenewalDecisionRules.DecisionUnknownCode)]
     [InlineData("a later period", IpRenewalDecisionRules.LaterPeriodExistsCode)]
     [InlineData("a later period that is abandoned", IpRenewalDecisionRules.LaterPeriodExistsCode)]
     [InlineData("left behind by a reinstatement", IpRenewalDecisionRules.DecisionClosedCode)]
@@ -446,6 +446,33 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         (Option(Row, "sprk_decisionactor"), Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id).Should().Be((IpRenewalDecisionRules.ActorUser, Ann));
         ChangeIn(_recordStore.Created.Should().ContainSingle().Subject).PriorDecision.Should().Be(decision);
+    }
+
+    /// <summary>An instruction's Abandon can be taken over after the last day to pay too: only a move away from it ends there.</summary>
+    [Theory]
+    [InlineData(IpRenewalDecisionKey.Abandon, null)]
+    [InlineData(IpRenewalDecisionKey.Hold, IpRenewalDecisionRules.LapseDatePassedCode)]
+    public async Task AnAbandonOfAnInstruction_AfterTheLastDayToPay_CanOnlyBeTakenOver(string to, string? refused)
+    {
+        await TheRowIsAt(IpRenewalDecisionKey.Abandon);
+        Row["sprk_decisionactor"] = new OptionSetValue((int)IpRenewalDecisionRules.ActorStanding);
+        Row.Attributes.Remove("sprk_decidedbyid");
+        Row["sprk_officetimezone"] = "Europe/Berlin";
+        _time.SetUtcNow(new DateTimeOffset(2026, 12, 3, 8, 0, 0, TimeSpan.Zero));
+
+        if (refused is not null)
+        {
+            await IsRefused(() => ChangeTo(to), refused);
+            _recordStore.Created.Should().BeEmpty();
+            return;
+        }
+
+        (await ChangeTo(to)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        (Option(Row, "sprk_decisionactor"), Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id).Should().Be((IpRenewalDecisionRules.ActorUser, Ann));
+        (Option(Row, "sprk_outcome"), Option(Row, "sprk_pipeline")).Should().Be((IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.PipelineAbandoned));
+        var change = ChangeIn(_recordStore.Created.Should().ContainSingle().Subject);
+        (change.PriorDecision, change.PriorActor).Should().Be((IpRenewalDecisionKey.Abandon, IpRenewalDecisionKey.ActorInstruction));
     }
 
     /// <summary>A close by hand after a change that did not land is later than that change's record.</summary>

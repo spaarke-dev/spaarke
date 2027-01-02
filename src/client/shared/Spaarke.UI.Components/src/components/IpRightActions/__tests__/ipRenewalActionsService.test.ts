@@ -724,6 +724,12 @@ describe('the change of a decision', () => {
     expect(byHand).toContain(`$"${text.title}, {NotChanged}"`);
     expect(text.body).toBe('The period was not changed. Ask an administrator to look at them.');
   });
+
+  it("a decision that is not known: the server's words, and an administrator", () => {
+    const text = renewalProblemText({ status: 409, code: 'ip_renewal.decision_unknown' }, false, 'decision');
+    expect(byHand).toContain(`$"${text.title}, {NotChanged} Ask an administrator`);
+    expect(text.body).toBe('The period was not changed. Ask an administrator to look at it.');
+  });
 });
 
 describe('a payment under way at a close', () => {
