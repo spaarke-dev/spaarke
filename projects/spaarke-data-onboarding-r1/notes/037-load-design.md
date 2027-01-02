@@ -1,0 +1,51 @@
+# 037 Load stage: slices and design
+
+Status 2027-01-02: slices and the shape of slice 1 agreed with uac-r2, with the rules below. Slice 1 is being built.
+
+## What exists
+
+- The bulk writer creates and updates by landing key, suppresses flows, stamps Don't Monitor and keeps a ledger per (batch, table, chunk). The ledger is in memory only. The job does not call the writer yet.
+- Validate has the parts the load asks again: `AcceptedRows`, `RoleCheck`, `AutomationCheck`, `MatchConfirmations`, `UsersMapResolver.PrepareAsync`, `FieldMappingRules`, `TriggerPolicyCodeColumns`, the owner and person answers clients, `LoadOrderPlanner` (pass 1 and 2).
+- Every R1 table is closed to loads (`RecordInvariants.ClosedToLoads`) until slice 4f of 015.
+
+## Slices, one PR each
+
+| # | Content |
+|---|---|
+| 1 | The writer's contract for more than one pass: update-only later pass, ledger key with a part, an explicit statement when no policy applies; `againstDataverse: update` refused on `sprk_communication` |
+| 2 | The durable ledger in staging: created record ids, `DontMonitorStamped`, the version of the checks; lasting refusals and recorded row faults judged again under another version; `CreatedByBatchId` |
+| 3 | `LoadGate`: status, approved fields, mapping version, report, content and policy hashes, loading identity |
+| 4 | Asked again directly before the first write: role, automations, rules hash, policy codes, landing keys Active, record types, import window, people, confirmed matches |
+| 5 | The writer per write block: batch status and approval read again, parents judged again; update by record id and row version (D-ON-28) |
+| 6 | `LoadStage`, first pass: plan order, one call per level, lookups resolved to ids, owners asked after the parents exist, counts, resume |
+| 7 | Second pass: deferred lookups, `without` rows, contacts of an organization; its line in `LoadWriters` |
+| 8 | Starting the load (start rule, guard entries) and the staged BFF passes |
+| 9 | The gates before the first load in an environment, with the schema and scripts they need |
+
+Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), and slice 4 in short: one line per check with its source, the identity that asks, and what happens when the answer cannot be read (always: nothing is written). Slices 2, 3 and 6 go there finished, at a full SHA. Independent reviews: two for 4, 5 and 6, one for the others. A change to the list of tables closed to loads goes to uac-r2 first.
+
+## Slice 1, shape
+
+1. `BulkWriteRequest.Pass`: `First` or `Later`, and `Level` (0 and up). Both are required, no default; they come from the plan. Both are in the ledger key and in the chunk hash, so a later pass or a second level never meets the chunks of the first.
+2. `Later` only updates. It sends the supplied columns and no landing column, owner, creator or stamp; `sprk_sourceetag` stays. A row that is not there is refused with a code of its own and nothing is sent for it. The stored row must carry this batch and this source; otherwise refused with a code.
+3. `Later` takes only columns the caller names as deferred (`DeferredColumns`); another column refuses the call. All invariants run as for any update.
+4. On the four tables that take the stamp, a `First` call needs `TriggerPolicy` or `NoTriggerPolicyApplies = true`. Neither, or both, refuses the call before the first read. `Later` takes neither.
+5. `againstDataverse: update` on `sprk_communication` is refused when the mapping is loaded, with its own code. The list of such tables is in the shared library (`RecordInvariants`), for the job's loader and, in slice 5, for the writer.
+6. Tests: a stamped row refused in pass one is not created by pass two, and pass one again creates it with the stamp; same batch and table, two passes and two levels, each chunk sent once; a row of another batch; an undeclared column; each policy combination per table; `skip` and `flag` leave a captured message as it was.
+
+### Rules added with the agreement
+
+- A landing column that cannot be read on a later pass is refused with a code of its own, not as another batch.
+- `DeferredColumns` refuses, by table and with a code: every filing column and parent link that owner, container, level or core stamps follow, and every column the batch's trigger policy tests. The lists come from the shared code. Refused when the mapping is validated, and again in the writer. A parent in the same table goes by `Level`; a circle is refused.
+- A later pass fills and does not overwrite: the update goes on the row version that was read, and only where the column is empty. The same value already there: nothing is sent. Another value: refused with a code and listed. An own write that landed and answered with a conflict is not such a case.
+- The record a deferred lookup names is judged as in the first pass.
+- A resumed load with another level for the same row writes nothing twice.
+- `sprk_communication` with `update`: until slice 5 the writer refuses it too if a request can reach it; if none can, a test says so.
+- Logs and refusal lists hold ids, codes, counts and column names only.
+
+### For later slices
+
+- Slice 3: `NoTriggerPolicyApplies` is set only when the approved batch, read again, has no policy text, no policy hash and no approved policy hash; one without the others refuses. A guard lists the files that name it. The approver sees "no trigger policy" as a statement of its own before the approval.
+- Until slice 5 writes the deferred lookups of a matched row by record id and row version, a load that has such rows is refused before the first write, with a count.
+- Slice 6: the order between tables, and events under an event or a communication: agreed with conditions (private notes). A resume computes the same levels as the run it continues.
+- Slice 6 also: the two event lookups `sprk_regardingevent` and `sprk_regardingcommunication` lose their `deferred` mark in the descriptor and the canonical format is generated again. Until then a mapping that fills either is refused when it is loaded.

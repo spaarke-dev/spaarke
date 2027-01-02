@@ -134,7 +134,7 @@ public class BulkRecordWriterRegistryInputTests
         ((EntityReference)fake.StoredValue(Row, "ownerid")!).Id.Should().Be(OwnerFixture.OwnerTeam);
         registry.Judged(Row).SuppliedColumns.Should().NotContain("ownerid");
 
-        var again = await WriteAsync(fake, Admitting.Over(WithAnAttorney()), Under(Row));
+        var again = await WriteAsync(fake, Admitting.Over(WithAnAttorney()), Under(Row, ("sprk_description", "new in the source")));
         again.Rows[0].Status.Should().Be(BulkWriteRowStatus.Updated);
         fake.Calls[^1].Targets.Should().OnlyContain(t => !t.Contains("ownerid"));
     }
@@ -193,7 +193,7 @@ public class BulkRecordWriterRegistryInputTests
         var with = await RecordedAsync(row);
         var another = await RecordedAsync(row with { MappedCreatorId = Guid.NewGuid() });
 
-        without.Should().Be(("91694343024c538d18178e7a3562292540d602bf016226998777d2486e7e3da7", "7824c0fd4397a29b4a61084087c0c44daece6539796215206cd6a8d45af38915"));
+        without.Should().Be(("91694343024c538d18178e7a3562292540d602bf016226998777d2486e7e3da7", "da8aef544c07710ecd9421b54222b0acede3b3df9eeb9d4d6c027dac437200ea"));
         new[] { with.Etag, another.Etag }.Should().OnlyContain(etag => etag == without.Etag);
         new[] { without.Chunk, with.Chunk, another.Chunk }.Should().OnlyHaveUniqueItems();
 
@@ -239,7 +239,7 @@ public class BulkRecordWriterRegistryInputTests
     };
 
     /// <summary>One ledger, every registered rule. The chunk is not recorded; once the cause is gone the refused row is created, and the row
-    /// that was written the first time is found by its key and updated: the same record, no second one.</summary>
+    /// that was written the first time is found by its key, holds what the source gives and is not sent again.</summary>
     [Theory]
     [MemberData(nameof(CausesThatPass))]
     public async Task ARefusalThatPasses_IsNotRecorded_AndTheRowIsCreatedOnceItsCauseIsGone(string cause, string code)
@@ -274,11 +274,12 @@ public class BulkRecordWriterRegistryInputTests
         world.Facts.Parent["sprk_issecure"] = false;
         var second = await Load();
 
-        second.Rows.Select(r => (r.Status, r.Code)).Should().Equal((BulkWriteRowStatus.Created, null), (BulkWriteRowStatus.Updated, null));
+        second.Rows.Select(r => (r.Status, r.Code)).Should().Equal(
+            (BulkWriteRowStatus.Created, null), (BulkWriteRowStatus.Skipped, BulkWriteCodes.NothingToWrite));
         fake.StoredValue(Row, ClientName).Should().Be("Acme");
         fake.IdOf(free).Should().Be(record);
-        fake.Calls.SelectMany(c => c.Requests).Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>();
-        fake.WriteCounts.Should().BeEquivalentTo(new Dictionary<string, int> { [Row] = 1, [free] = 2 });
+        fake.Calls.Should().OnlyContain(c => c.Message == "CreateMultiple");
+        fake.WriteCounts.Should().BeEquivalentTo(new Dictionary<string, int> { [Row] = 1, [free] = 1 });
         (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
 
         (await Load()).Rows.Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Skipped && r.Code == BulkWriteCodes.LedgerCompleted);
@@ -303,7 +304,8 @@ public class BulkRecordWriterRegistryInputTests
         (await Load(corrected: false)).Rows[0].Code.Should().Be(code);
         (await ledger.ReadAsync(FieldMappingFixture.Batch, Event)).Should().BeEmpty();
 
-        (await Load(corrected: true)).Rows[0].Status.Should().Be(isCreator ? BulkWriteRowStatus.Created : BulkWriteRowStatus.Updated);
+        (await Load(corrected: true)).Rows[0].Should().Match<BulkWriteRowResult>(
+            r => isCreator ? r.Status == BulkWriteRowStatus.Created : r.Code == BulkWriteCodes.NothingToWrite);
     }
 
     /// <summary>The source row alone causes it, so it is recorded with its chunk and reported again without a rule being asked.</summary>
@@ -405,7 +407,7 @@ public class BulkRecordWriterRegistryInputTests
             "who loads is not stated" => UnchangedSinceLoadCheck.UndecidedCode,
             "somebody changed it" => UnchangedSinceLoadCheck.ChangedCode,
             "somebody changed it between the read and the send" => BulkWriteCodes.ConcurrentEdit,
-            _ => null,
+            _ => BulkWriteCodes.NothingToWrite,
         });
     }
 
@@ -508,7 +510,7 @@ public class BulkRecordWriterRegistryInputTests
         var ledger = new InMemoryBulkWriteLedger();
         BulkWriteRow[] both = [Bare("SRC-A"), child with { SourceId = "SRC-C" }, .. Between(ChunkSize - 1).Select(r => r with { SourceId = "SRC-A" + r.SourceId })];
         var first = await WriteAsync(fake, Admitting.Everything(), r => r, ledger, ChunkSize, both);
-        first.Rows.Take(2).Select(r => r.Code).Should().Equal(null, BulkWriteCodes.ParentInSameCall);
+        first.Rows.Take(2).Select(r => r.Code).Should().Equal(BulkWriteCodes.NothingToWrite, BulkWriteCodes.ParentInSameCall);
         var again = await WriteAsync(fake, Admitting.Everything(), r => r, ledger, ChunkSize, both);
         again.Rows.Take(2).Select(r => r.Code).Should().Equal(BulkWriteCodes.LedgerCompleted, null);
         again.Rows[1].Status.Should().Be(BulkWriteRowStatus.Created);
@@ -551,6 +553,9 @@ public class BulkRecordWriterRegistryInputTests
                 Table = Event,
                 Rows = rows,
                 Mode = BulkWriteMode.Upsert,
+                Pass = BulkWritePass.First,
+                Level = 0,
+                NoTriggerPolicyApplies = true,
                 BatchId = FieldMappingFixture.Batch,
                 SourceSystem = Source,
                 SourceAsOf = AsOf,

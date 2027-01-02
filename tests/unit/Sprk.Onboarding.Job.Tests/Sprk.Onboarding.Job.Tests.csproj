@@ -24,6 +24,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Task 032: synthetic mapping definitions and a source template, read from disk as the job reads them. -->
+    <!-- The one set of cases for a code on a lookup, which the tests of the writer and of the baseline pass judge too. -->
+    <Compile Include="..\domain\Dataverse\ReferenceCodeCases.cs" Link="Stages\Validate\ReferenceCodeCases.cs" />
     <Content Include="Mapping\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- Task 034: the report of the validate stage's sample; Spaarke.ArchTests gives the same file to the BFF's reader. -->
     <Content Include="Stages\Validate\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />

@@ -153,6 +153,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("paid")]
     [InlineData("abandoned")]
     [InlineData("cancelled")]
+    [InlineData("not paid")]
     [InlineData("lapsed")]
     public async Task APeriodThatNoPersonClosed_TakesNoStatement(string state)
     {
@@ -162,6 +163,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
             case "abandoned": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned); break;
             case "cancelled": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeCancelled); break;
+            case "not paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "lapsed": Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed); break;
         }
 
@@ -446,6 +448,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                 { "no statement", new { outcome = OtherChannel, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "a statement that is no id", new { statementId = "x", outcome = OtherChannel, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "cancelled", new { statementId, outcome = "CANCELLED", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
+                { "not paid", new { statementId, outcome = "NOT_PAID", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "paid without a date", new { statementId, outcome = Paid, reference, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "paid without a reference", new { statementId, outcome = Paid, paidOn, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "a blank reference", new { statementId, outcome = Paid, paidOn, reference = " ", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },

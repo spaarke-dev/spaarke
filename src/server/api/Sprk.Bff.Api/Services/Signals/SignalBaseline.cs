@@ -1,5 +1,4 @@
 using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
@@ -24,8 +23,11 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// same lease and renews it as the scheduler does (<see cref="ScheduledJobLeaseHold"/>), so the two never run together; a scheduled run that
 /// falls due meanwhile is skipped by the scheduler. Event triggers and the re-evaluation after a publish take no lease: the key of a Signal's
 /// episode decides between them and a pass.</para>
-/// <para><b>Codes.</b> A trigger policy does not say which column of a reference table its codes are, so a policy with a rule that tests a
-/// code on a lookup column is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
+/// <para><b>The batch.</b> Nothing locks it. A call reads it again before each policy and before every
+/// <see cref="SignalReevaluationJob.BaselineWritesPerCheck"/> writes, and stops when it is not as the call found it
+/// (<see cref="BatchChanged"/>).</para>
+/// <para><b>Codes.</b> A code on a lookup column compares with the text of the match column that the trigger policy names for it; a policy that
+/// names none for a tested lookup is refused (<see cref="CodeColumnNotComparable"/>). A choice compares as its option number, a text trimmed.</para>
 /// <para><b>Registration.</b> <c>MonitoringModule</c>, for its first caller, the Don't Monitor route.</para>
 /// <para>§11: <i>Existing</i> - <see cref="SignalReevaluationJob"/> evaluates every policy, but with no batch or record of its own and it raises.
 /// <i>Extension</i> - a scheduled job may not depend on the lease (Enforced by: <c>WorkloadPlacementGuardTests</c>), and which hits are live is a
@@ -42,12 +44,26 @@ public sealed class SignalBaseline
     /// <summary>The batch is not in Baselining.</summary>
     public const string BatchNotBaselining = "batch_not_baselining";
 
+    /// <summary>The batch's status, policy hash or row version changed during the call. What was written before that stands
+    /// (<see cref="SignalBaselineResult.Baselined"/>).</summary>
+    public const string BatchChanged = "batch_changed";
+
     /// <summary>The policy, its hash as the caller has it and the hash stored on the batch are not all the same.</summary>
     public const string TriggerPolicyChanged = "trigger_policy_changed";
 
-    /// <summary>A rule of the trigger policy tests a code on a lookup column, or on a column whose metadata does not say that it is a choice or
-    /// a text.</summary>
+    /// <summary>A rule of the trigger policy tests a code on a lookup that the policy's <c>codeColumns</c> does not name, or on a column whose
+    /// metadata does not say that it is a choice, a text or a lookup.</summary>
     public const string CodeColumnNotComparable = "code_column_not_comparable";
+
+    /// <summary>The policy's <c>codeColumns</c> names a column that is no lookup to the stated table, or a match column that the table does not
+    /// have as a text.</summary>
+    public const string CodeColumnMismatch = "code_column_mismatch";
+
+    /// <summary>A column that a live rule tests, or the match column of a reference table, is field-secured and not proven to be readable.</summary>
+    public const string PolicyColumnNotProven = "policy_column_not_proven";
+
+    /// <summary>A code of the policy on a lookup is not the code of exactly one active reference row, spelled as the policy has it.</summary>
+    public const string CodeNotResolved = "code_not_resolved";
 
     /// <summary>The enabled policies could not be read to the end.</summary>
     public const string PoliciesIncomplete = "policies_incomplete";
@@ -66,13 +82,6 @@ public sealed class SignalBaseline
 
     /// <summary>The longest a call may keep the nightly run from starting (the scheduler's own default for a run).</summary>
     internal static readonly TimeSpan MaxDuration = TimeSpan.FromHours(2);
-
-    /// <summary>The types of column whose value is its own code.</summary>
-    private static readonly IReadOnlySet<string> ComparableTypes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        nameof(AttributeTypeCode.Picklist), nameof(AttributeTypeCode.State), nameof(AttributeTypeCode.Status),
-        nameof(AttributeTypeCode.String), nameof(AttributeTypeCode.Memo),
-    };
 
     private readonly SignalReevaluationJob _job;
     private readonly SignalEvaluator _evaluator;
@@ -114,12 +123,12 @@ public sealed class SignalBaseline
 
         return UnderLeaseAsync(cursor, async (hold, token) =>
         {
+            var startedOn = _time.GetUtcNow().UtcDateTime;
             var batch = await _batches.ReadAsync(batchId, extraColumns: null, token).ConfigureAwait(false);
             var refusal = batch is null ? BatchNotFound
                 : batch.Status != ImportBatchStatus.Baselining ? BatchNotBaselining
                 : !IsHash(policy.Hash, policyHash) || !IsHash(batch.TriggerPolicyHash, policyHash) ? TriggerPolicyChanged
-                : !await CodesAreComparableAsync(policy, token).ConfigureAwait(false) ? CodeColumnNotComparable
-                : null;
+                : await CodesRefusalAsync(policy, token).ConfigureAwait(false);
             if (refusal is not null)
             {
                 _logger.LogWarning("Baseline pass of import batch {ImportBatchId} was refused ({Reason}); nothing was evaluated.", batchId, refusal);
@@ -127,13 +136,13 @@ public sealed class SignalBaseline
             }
 
             var run = await _evaluator.BeginRunAsync(token, alsoCounted: batchId).ConfigureAwait(false);
-            var scope = new BatchScope(_entities, hold, policy, batchId, Today());
-            var result = await PassAsync(run, scope, cursor, cap, token).ConfigureAwait(false);
+            var scope = new BatchScope(_entities, _batches, hold, policy, batch!, Today());
+            var result = await PassAsync(run, scope, cursor, cap, token).ConfigureAwait(false) with { BatchVersion = batch!.RowVersion, StartedOn = startedOn };
             _logger.LogInformation(
                 "Baseline pass of import batch {ImportBatchId}: {Outcome} {Reason} {PolicyCode}; baselined={Baselined} willRaise={WillRaise} " +
-                "refused={Refused} pastDue={PastDue} passedOver={PassedOver}.",
+                "refused={Refused} pastDue={PastDue} liveButBaselined={LiveButBaselined} passedOver={PassedOver}.",
                 batchId, result.Outcome, result.Reason, result.PolicyCode, result.Baselined, result.WillRaise, result.Refused, result.PastDue.Count,
-                result.PassedOver.Count);
+                result.LiveButBaselined.Count, result.PassedOver.Count);
             return result;
         }, ct);
     }
@@ -180,32 +189,69 @@ public sealed class SignalBaseline
 
     private static bool IsHash(string? stored, string asked) => string.Equals(stored?.Trim(), asked.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether each column that a rule of <paramref name="policy"/> tests a code on is a choice or a text, by the table's metadata. A
-    /// code column that no rule tests is not asked about.</summary>
-    private async Task<bool> CodesAreComparableAsync(ImportTriggerPolicy policy, CancellationToken ct)
+    /// <summary>Why the rows of a batch cannot be judged by <paramref name="policy"/>, or null. Asked in every call, before anything is evaluated:
+    /// the metadata, the field security and the reference rows may have changed since the policy was approved. A column that no rule tests is
+    /// not asked about.</summary>
+    private async Task<string?> CodesRefusalAsync(ImportTriggerPolicy policy, CancellationToken ct)
     {
-        foreach (var (table, rules) in policy.Tables)
+        var metadataOf = TriggerPolicyCodeColumns.MetadataOnce(table => _entities.GetColumnMetadataAsync(table, ct));
+        if (await TriggerPolicyCodeColumns.CheckColumnsAsync(policy, metadataOf).ConfigureAwait(false) is { Count: > 0 } columns)
         {
-            var tested = TestedColumns(policy, table, rules.LiveWhen.Concat(rules.DontMonitorWhen))
-                .Where(c => c.Value != TriggerPolicyColumnKind.Date).Select(c => c.Key).ToList();
-            if (tested.Count == 0) continue;
-            var columns = await _entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
-            if (!tested.All(c => columns.GetValueOrDefault(c)?.AttributeType is { } type && ComparableTypes.Contains(type)))
+            return Refused(columns, columns[0].Code == TriggerPolicyValidator.CodeColumnMismatchCode ? CodeColumnMismatch : CodeColumnNotComparable);
+        }
+
+        if (!await ColumnsAreReadableAsync(policy, metadataOf, ct).ConfigureAwait(false))
+        {
+            return PolicyColumnNotProven;
+        }
+
+        return await TriggerPolicyCodeColumns.CheckCodesAsync(_entities, policy, ct).ConfigureAwait(false) is { Count: > 0 } codes
+            ? Refused(codes, CodeNotResolved)
+            : null;
+
+        string Refused(IReadOnlyList<TriggerPolicyError> errors, string reason)
+        {
+            _logger.LogWarning("Baseline pass: the trigger policy is not usable: {Errors}.",
+                string.Join(", ", errors.Select(error => $"{error.Code} {error.Table}.{error.Column}").Distinct(StringComparer.Ordinal)));
+            return reason;
+        }
+    }
+
+    /// <summary>Whether this connection reads every column that a live rule tests and every match column. A field-secured one needs the proof;
+    /// no answer about a column counts as secured.</summary>
+    private async Task<bool> ColumnsAreReadableAsync(
+        ImportTriggerPolicy policy, Func<string, Task<IReadOnlyDictionary<string, ColumnMetadata>>> metadataOf, CancellationToken ct)
+    {
+        var read = policy.Tables.SelectMany(table => policy.ColumnsTestedBy(table.Key, table.Value.LiveWhen).Keys.Select(column => (Table: table.Key, Column: column)))
+            .Concat(policy.CodeColumns.Select(entry => (entry.Source.Table, entry.Source.Column)))
+            .Distinct().GroupBy(column => column.Table, column => column.Column, StringComparer.Ordinal);
+        foreach (var table in read)
+        {
+            var metadata = await metadataOf(table.Key).ConfigureAwait(false);
+            var secured = table.Where(column => metadata.GetValueOrDefault(column)?.IsSecured != false).ToArray();
+            if (secured.Length == 0) continue;
+            string[] open;
+            try
             {
+                var proven = await ColumnReadProof.ProvenAsync(
+                    new SdkColumnReadPermissionSource(_entities), table.Key, secured, orAdministrator: false, ct).ConfigureAwait(false);
+                open = secured.Where(column => !proven.Contains(column)).ToArray();
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Baseline pass: whether columns of {Table} can be read is not known ({ExceptionType}).", table.Key, ex.GetType().Name);
+                return false;
+            }
+
+            if (open.Length > 0)
+            {
+                _logger.LogWarning("Baseline pass: no field security profile grants Read on {Columns} of {Table}.", string.Join(", ", open), table.Key);
                 return false;
             }
         }
 
         return true;
     }
-
-    /// <summary>The columns of <paramref name="table"/> that <paramref name="rules"/> test, with their kinds.</summary>
-    private static IReadOnlyDictionary<string, TriggerPolicyColumnKind> TestedColumns(
-        ImportTriggerPolicy policy, string table, IEnumerable<TriggerPolicyRule> rules) =>
-        rules.SelectMany(rule => rule.When)
-            .Select(predicate => predicate.Column ?? policy.Columns.StatusColumnOf(table)!) // a parsed policy has a status column where a rule tests one
-            .Distinct(StringComparer.Ordinal)
-            .ToDictionary(column => column, column => policy.Columns.ColumnsOf(table)![column], StringComparer.Ordinal);
 
     /// <summary>The policies in the order of their codes, from <paramref name="cursor"/> on. It stops at the first that fails, so nobody confirms
     /// a count that leaves one out.</summary>
@@ -221,12 +267,13 @@ public sealed class SignalBaseline
             var total = new SignalBaselineResult(SignalBaselineOutcome.Completed);
             var pastDue = new List<SignalBaselineItem>();
             var passedOver = new List<string>();
+            var liveButBaselined = new List<SignalBaselineItem>();
             foreach (var policy in enabled.Policies.Where(p => cursor is null || StringComparer.OrdinalIgnoreCase.Compare(p.Code, cursor) >= 0))
             {
                 scope.PastDue.Clear();
                 var part = await _job.BaselinePolicyAsync(policy, run, scope, cap - total.Baselined, token).ConfigureAwait(false);
                 // What is written is not met again; everything else of a policy that is not done is, so it is counted when it is done.
-                total = total with { Baselined = total.Baselined + part.Baselined, PastDue = pastDue, PassedOver = passedOver };
+                total = total with { Baselined = total.Baselined + part.Baselined, PastDue = pastDue, PassedOver = passedOver, LiveButBaselined = liveButBaselined };
                 var goOnHere = total with { Cursor = policy.Code };
                 if (scope.IsLeaseLost)
                 {
@@ -237,6 +284,8 @@ public sealed class SignalBaseline
                 {
                     case PolicyBaselineState.Failed:
                         return goOnHere with { Outcome = SignalBaselineOutcome.Failed, Reason = PolicyFailed, PolicyCode = policy.Code };
+                    case PolicyBaselineState.MayNotWrite:
+                        return goOnHere with { Outcome = SignalBaselineOutcome.Refused, Reason = BatchChanged, PolicyCode = policy.Code };
                     case PolicyBaselineState.More:
                         return goOnHere with { Outcome = SignalBaselineOutcome.More };
                     case PolicyBaselineState.NotEvaluated:
@@ -251,6 +300,7 @@ public sealed class SignalBaseline
                         };
                         pastDue.AddRange(scope.PastDue.Where(row => part.BaselinedSubjects.Contains(row.Id))
                             .Select(row => new SignalBaselineItem(policy.Code, row.Table, row.Id)));
+                        liveButBaselined.AddRange(part.LiveButBaselined.Select(hit => new SignalBaselineItem(policy.Code, hit.SubjectEntity, hit.SubjectId)));
                         break;
                 }
             }
@@ -309,6 +359,20 @@ public sealed class SignalBaseline
 
         public abstract Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct);
 
+        public abstract Task<bool> MayWriteAsync(CancellationToken ct);
+
+        public async Task<IReadOnlyList<SignalHit>> OfScopeAsync(IReadOnlyList<SignalHit> hits, CancellationToken ct)
+        {
+            var own = new HashSet<(string, Guid)>();
+            foreach (var table in hits.SelectMany(h => h.Witnesses.Select(w => (w.Table, w.Id)).Append((Table: h.SubjectEntity, Id: h.SubjectId)))
+                .GroupBy(row => row.Table, row => row.Id, StringComparer.Ordinal))
+            {
+                own.UnionWith((await RowsOfScopeAsync(table.Key, table, ct).ConfigureAwait(false)).Keys.Select(id => (table.Key, id)));
+            }
+
+            return hits.Where(h => own.Contains((h.SubjectEntity, h.SubjectId)) || h.Witnesses.Any(w => own.Contains((w.Table, w.Id)))).ToList();
+        }
+
         public async Task<IReadOnlySet<Guid>> NotLiveAsync(SignalEvaluationPolicy policy, IReadOnlyList<SignalHit> hits, CancellationToken ct)
         {
             var isDoLane = policy.Lane == SignalWriter.LaneDo;
@@ -363,6 +427,9 @@ public sealed class SignalBaseline
         public override async Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy policy, CancellationToken ct) =>
             await evaluator.SubjectsDependingOnAsync(policy, record, ct).ConfigureAwait(false);
 
+        /// <summary>A record alone has no state that could change what the pass is about.</summary>
+        public override Task<bool> MayWriteAsync(CancellationToken ct) => Task.FromResult(true);
+
         protected override Task<IReadOnlyDictionary<Guid, bool>> RowsOfScopeAsync(string table, IEnumerable<Guid> ids, CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<Guid, bool>>(
                 ids.Distinct().Where(id => table == record.Table && id == record.Id).ToDictionary(id => id, _ => false));
@@ -373,13 +440,19 @@ public sealed class SignalBaseline
 
     /// <summary>The rows of one batch, judged by its trigger policy.</summary>
     private sealed class BatchScope(
-        IGenericEntityService entities, ScheduledJobLeaseHold hold, ImportTriggerPolicy policy, Guid batchId, DateTime today) : Scope(hold, today)
+        IGenericEntityService entities, ImportBatchStore batches, ScheduledJobLeaseHold hold, ImportTriggerPolicy policy, ImportBatchSnapshot batch,
+        DateTime today) : Scope(hold, today)
     {
         // A row's answer does not change within a pass.
         private readonly Dictionary<(string Table, Guid Id), bool?> _live = new();
+        private readonly ReferenceTexts _texts = new();
 
         public override Task<IReadOnlyList<Guid>?> SubjectsAsync(SignalEvaluationPolicy signalPolicy, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<Guid>?>(null);
+
+        public override async Task<bool> MayWriteAsync(CancellationToken ct) =>
+            await batches.ReadAsync(batch.Id, extraColumns: null, ct).ConfigureAwait(false) is { } now
+            && now.Status == batch.Status && now.TriggerPolicyHash == batch.TriggerPolicyHash && now.RowVersion == batch.RowVersion;
 
         protected override bool OpenFutureDoItemsAreLive(string table) => policy.OpenFutureDoLaneLive(table);
 
@@ -393,13 +466,23 @@ public sealed class SignalBaseline
 
             // Only what a live rule tests. Without one nothing is tested, and the policy's default answers.
             var columns = policy.Tables.TryGetValue(table, out var rules)
-                ? TestedColumns(policy, table, rules.LiveWhen)
+                ? policy.ColumnsTestedBy(table, rules.LiveWhen)
                 : new Dictionary<string, TriggerPolicyColumnKind>();
             foreach (var chunk in asked.Where(id => !_live.ContainsKey((table, id))).Chunk(SignalEvaluator.PageSize))
             {
-                foreach (var row in await ReadAsync(table, chunk, [LandingColumns.ImportBatch, .. columns.Keys], ct).ConfigureAwait(false))
+                var rows = await ReadAsync(table, chunk, [LandingColumns.ImportBatch, .. columns.Keys], ct).ConfigureAwait(false);
+                foreach (var column in columns.Keys)
                 {
-                    _live[(table, row.Id)] = row.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == batchId
+                    if (policy.CodeColumnOf(table, column) is { } source)
+                    {
+                        var named = rows.Where(IsOfBatch).Select(row => row.GetAttributeValue<object?>(column)).OfType<EntityReference>();
+                        await _texts.ReadAsync(entities, source, named.Select(reference => reference.Id), ct).ConfigureAwait(false);
+                    }
+                }
+
+                foreach (var row in rows)
+                {
+                    _live[(table, row.Id)] = IsOfBatch(row)
                         ? policy.IsLive(table, FactsOf(table, row, columns)).IsLive
                         : null;
                 }
@@ -407,6 +490,8 @@ public sealed class SignalBaseline
 
             return asked.Where(id => _live[(table, id)] is not null).ToDictionary(id => id, id => _live[(table, id)]!.Value);
         }
+
+        private bool IsOfBatch(Entity row) => row.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch)?.Id == batch.Id;
 
         /// <summary>The rows, each of them: one that does not come back cannot be judged.</summary>
         private async Task<IReadOnlyList<Entity>> ReadAsync(string table, IReadOnlyCollection<Guid> ids, string[] columns, CancellationToken ct)
@@ -425,10 +510,10 @@ public sealed class SignalBaseline
         /// <summary>The facts of a stored row, made as the import makes them. A flagged row is no subject and no witness of the run, so none is
         /// judged here.</summary>
         private RowFacts FactsOf(string table, Entity row, IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns) =>
-            RowFacts.FromValues(table, policy.Columns, columns, row.GetAttributeValue<object?>, column => NotReadable(table, column));
+            RowFacts.FromValues(policy, table, columns, row.GetAttributeValue<object?>, _texts, column => NotReadable(table, column));
 
         private static InvalidOperationException NotReadable(string table, string column) =>
-            new($"{table}.{column} holds a value of a type the trigger policy cannot be asked about.");
+            new($"{table}.{column} holds a value the trigger policy cannot be asked about.");
     }
 }
 
@@ -444,7 +529,8 @@ public enum SignalBaselineOutcome
     /// <summary>A Signal evaluation holds the lease, or the pass could not keep it: try again later.</summary>
     Busy,
 
-    /// <summary>The batch is not one this pass may run for; nothing was evaluated.</summary>
+    /// <summary>The batch is not one this pass may run for, and nothing was evaluated; or it changed during the call
+    /// (<see cref="SignalBaseline.BatchChanged"/>), and what was written before that stands.</summary>
     Refused,
 
     /// <summary>The pass stopped. What it wrote stands, and repeating the call goes on from there.</summary>
@@ -479,11 +565,21 @@ public sealed record SignalBaselineResult(SignalBaselineOutcome Outcome, string?
     /// person.</summary>
     public IReadOnlyList<SignalBaselineItem> PastDue { get; init; } = Array.Empty<SignalBaselineItem>();
 
+    /// <summary>The hits of a batch's rows (the subject, or a row of its evidence) that are live but whose latest Signal stands as Baselined, so that
+    /// nothing raises them now. The pass neither closes nor changes them. They are not in <see cref="StandsBaselined"/>.</summary>
+    public IReadOnlyList<SignalBaselineItem> LiveButBaselined { get; init; } = Array.Empty<SignalBaselineItem>();
+
+    /// <summary>The row version of the batch that the call ran for; null for a record, and when the call ended before its first policy.</summary>
+    public string? BatchVersion { get; init; }
+
+    /// <summary>When the call began, UTC; null as <see cref="BatchVersion"/> is.</summary>
+    public DateTime? StartedOn { get; init; }
+
     /// <summary>The codes of the enabled policies that no pass evaluates in this environment: their scope, or a table or column that it does not
     /// have. They raise nothing.</summary>
     public IReadOnlyList<string> PassedOver { get; init; } = Array.Empty<string>();
 
-    /// <summary>Where the next call goes on; null when it is complete or was refused. A call that ended before its first policy returns the
+    /// <summary>Where the next call goes on; null when it is complete, or was refused before its first policy. A call that ended before its first policy returns the
     /// cursor it was given, so it is null too when that call was to start from the beginning.</summary>
     public string? Cursor { get; init; }
 

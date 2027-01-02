@@ -89,6 +89,8 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | PlaybookSchedulerJob | Services.Ai | pending-coordination (PR #1507, PR #4196) | open PRs; its notification playbooks are being retired by ontology 131 |
 | SignalEvaluationTriggerHandler | Services.Signals | guarded-by-compiler-term (task 041) | Signals not edited here |
 | SignalReevaluationJob | Services.Signals | guarded-by-compiler-term (task 041) | Signals not edited here (SignalEvaluator is their shared reader) |
+| OnboardingBaselinePassJobHandler | Services.Onboarding | not-a-consumer | task 045: the baseline pass is about a batch's rows before they count, and writes only closed Signals; the Signal rules that read the rows carry task 041's term |
+| OnboardingBaselineCatchUp | Services.Onboarding | not-a-consumer | task 045: starts SignalReevaluationJob, which has its own verdict; reads no landing row |
 | AssignTaskEmailJobHandler, GateDecisionRecordJobHandler, RecordProcedureDecisionJobHandler, TodoAssigneeOwnerReconciliationJob | Services.Signals | not-a-consumer | user actions or sprk_todo (not landing) |
 | SpeContainerMembershipSyncJob | Services.Access | not-a-consumer | users and teams only |
 | DeletedDocumentIndexSweepJob, MatterTypeIndexSyncJob, StaleIndexNameReindexJob | Services.Ai.Jobs | not-a-consumer | act only on existing chunks or product index stamps |

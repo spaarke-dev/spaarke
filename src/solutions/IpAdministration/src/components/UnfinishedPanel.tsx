@@ -49,6 +49,7 @@ const SAYS: Record<string, string> = {
   ANSWERS_DIFFER: 'The true outcomes recorded for one renewal of this right are not the same.',
   FILING_TYPE_ACTION: 'The filing type of this right was changed, and the Action of the earlier type is still there.',
   PRIORITY_STATEMENT: 'This right says that no priority is claimed, and it has a link that claims priority.',
+  NOT_PAID_NOT_CLOSED: 'A renewal of this right is recorded as not paid, and the right is not closed.',
 };
 
 /** The codes that change what a kind says. */
@@ -72,6 +73,7 @@ const PARTS: Record<string, string> = {
   ANSWERS_DIFFER: 'true outcomes that are not the same',
   FILING_TYPE_ACTION: 'Actions of an earlier filing type',
   PRIORITY_STATEMENT: 'statements about priority',
+  NOT_PAID_NOT_CLOSED: 'renewals that are not paid, of rights that are not closed',
 };
 
 export const saysOf = (entry: UnfinishedEntry): string => (entry.code && SAYS_BY_CODE[entry.code]) || SAYS[entry.kind] || 'Something is not finished.';

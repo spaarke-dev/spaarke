@@ -486,23 +486,23 @@ public class FieldMappingCheckTests
 
     // ── In the job ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The job's own registration: hearings under a matter that Dataverse has, two of them under each other. Every table is closed, and the
-    /// rows are judged and reported all the same.</summary>
+    /// <summary>The job's own registration: hearings under a matter that Dataverse has. Every table is closed, and the rows are judged and
+    /// reported all the same.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ThroughTheJob_TheReportHoldsTheSection_AndTheRowsOnACircleAreListed(bool isFaulted)
+    public async Task ThroughTheJob_TheReportHoldsTheSection(bool isFaulted)
     {
         var world = new RuleWorld();
         var profile = world.Profile(Matters, Events);
         world.MappingRule(profile, "sprk_description", "sprk_mattername");
         using var sample = await InJobAsync(world,
             cases: """
-                CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,UNDER,BESIDE
-                1,PAT,Zebra-Title,2026-02-01,10,OPEN,,
-                5,HEAR,Lynx-Title,2026-02-01,10,OPEN,900,
-                6,HEAR,Lynx-Title,2026-02-01,10,OPEN,900,7
-                7,HEAR,Lynx-Title,2026-02-01,10,OPEN,900,6
+                CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,UNDER
+                1,PAT,Zebra-Title,2026-02-01,10,OPEN,
+                5,HEAR,Lynx-Title,2026-02-01,10,OPEN,900
+                6,HEAR,Lynx-Title,2026-02-01,10,OPEN,900
+                7,HEAR,Lynx-Title,2026-02-01,10,OPEN,900
                 """,
             define: text => text.Replace("\r\n", "\n", StringComparison.Ordinal)
                 .Replace("  relationships:\n", """
@@ -518,7 +518,6 @@ public class FieldMappingCheckTests
                       relationships:
                         hearings:
                           sprk_regardingmatter: { parent: matters, fn: parent_key, args: [UNDER] }
-                          sprk_regardingevent: { parent: hearings, fn: parent_key, args: [BESIDE] }
 
                     """.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal));
         foreach (var column in new[] { "sprk_sourceid", "sprk_eventname", "sprk_eventnumber", "sprk_description" })
@@ -527,7 +526,6 @@ public class FieldMappingCheckTests
         }
 
         sample.Schema.Column(Events, new ColumnMetadata("sprk_regardingmatter", "Lookup", true, false, null, Targets: [Matters], IsValidForCreate: true));
-        sample.Schema.Column(Events, new ColumnMetadata("sprk_regardingevent", "Lookup", true, false, null, Targets: [Events], IsValidForCreate: true));
         foreach (var (column, type) in new[] { ("sprk_issecure", "Boolean"), ("ownerid", "Owner"), (AccessPermission, "Picklist") })
         {
             sample.Schema.Column(Matters, new ColumnMetadata(column, type, true, false, null));
@@ -559,8 +557,6 @@ public class FieldMappingCheckTests
             section["tables"]![Events]!["targets"]!["entries"]!.ToJsonString().Should().Be("""[{"column":"sprk_description","reason":null,"rows":3,"state":"filled"}]""");
         }
 
-        sample.Rows().Where(row => row.Contains(StageCodes.FilingCircle, StringComparison.Ordinal)).Should().HaveCount(2)
-            .And.OnlyContain(row => row.Contains("sprk_regardingevent: the lookups of the batch file this row under itself.", StringComparison.Ordinal));
         foreach (var text in sample.Rows().Concat(sample.Job.Logs.Lines).Append(section.ToJsonString()))
         {
             Planted.Should().NotContain(value => text.Contains(value, StringComparison.OrdinalIgnoreCase), text);

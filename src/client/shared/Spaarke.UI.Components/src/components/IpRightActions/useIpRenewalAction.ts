@@ -1,6 +1,7 @@
 /**
  * useIpRenewalAction.ts - the state of one command of the IP Renewal form (spaarke-ip-module-r1, closing a renewal period by hand,
- * slice S9): the period as the server shows it, the answers, the confirmation, the request and what came of it.
+ * slice S9, and the change of the decision on a period): the period as the server shows it, the answers, the confirmation, the request
+ * and what came of it.
  *
  *   - The period is read again after every refusal that can mean that it changed. What the person typed stays, and nothing is sent until
  *     they confirm again.
@@ -58,6 +59,8 @@ export interface IIpRenewalActionState {
   view: IIpRenewalPeriodView | null;
   /** Reads the period again, and who the person is. */
   askAgain: () => void;
+  /** The same, and the refusal of the last request is taken off the screen. */
+  reload: () => void;
   form: IIpRenewalForm;
   setForm: (form: IIpRenewalForm) => void;
   /** The person's own today, `yyyy-MM-dd`. */
@@ -81,7 +84,7 @@ export interface IIpRenewalActionState {
   /** Set while it is not known whether the last request was recorded. */
   lost: IIpActionProblem | null;
   /** The change is recorded. `sendingAgainFailed`: the last {@link sendAgain} had another answer. */
-  done: { followUp: IpRenewalFollowUp | null; sendingAgainFailed: boolean } | null;
+  done: { followUp: IpRenewalFollowUp | null; paymentNotice: string | null; sendingAgainFailed: boolean } | null;
   submit: () => Promise<void>;
   retry: () => Promise<void>;
   /** Sends the recorded request once more. */
@@ -178,7 +181,8 @@ export function useIpRenewalAction({
     setBusy(false);
     if (answer.outcome === 'done') {
       setLost(null);
-      setDone({ request: toSend, followUp: answer.followUp, sendingAgainFailed: false });
+      const { followUp, paymentNotice = null } = answer;
+      setDone({ request: toSend, followUp, paymentNotice, sendingAgainFailed: false });
       return;
     }
     if (done !== null) {
@@ -200,6 +204,10 @@ export function useIpRenewalAction({
     state,
     view,
     askAgain,
+    reload: () => {
+      setRefused(null);
+      askAgain();
+    },
     form,
     setForm,
     today,

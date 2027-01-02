@@ -169,7 +169,7 @@ internal sealed partial class RightNotice
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _releases = releases ?? throw new ArgumentNullException(nameof(releases));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _readers = new RightReaderCheck(people, scopes, _logger, Producer);
+        _readers = new RightReaderCheck(_dataverse, people, scopes, _logger, Producer);
     }
 
     /// <summary>Test seam: the kinds (production: <see cref="RightNoticeKinds.Declared"/>).</summary>

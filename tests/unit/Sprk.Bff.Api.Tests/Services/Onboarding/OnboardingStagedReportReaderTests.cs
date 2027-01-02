@@ -319,7 +319,7 @@ public sealed class OnboardingStagedReportReaderTests
     public static TheoryData<string> BadOptions() => new()
     {
         "team-id-not-a-guid", "team-id-empty-guid", "name-without-unit", "unit-without-name", "name-and-unit-without-id", "endpoint-with-key",
-        "endpoint-http", "container-invalid", "cap-zero", "cap-too-large",
+        "endpoint-http", "container-invalid", "cap-zero", "cap-too-large", "baseline-cap-zero", "baseline-cap-negative",
     };
 
     [Theory(DisplayName = "036c must-fire: a malformed option fails at start")]
@@ -341,10 +341,22 @@ public sealed class OnboardingStagedReportReaderTests
             "endpoint-http" => new OnboardingAdminOptions { StagingBlobEndpoint = "http://staging.blob.core.windows.net" },
             "container-invalid" => new OnboardingAdminOptions { StagingContainer = "Bad_Name" },
             "cap-zero" => new OnboardingAdminOptions { MaxReportBytes = 0 },
+            "baseline-cap-zero" => new OnboardingAdminOptions { BaselineCap = 0 },
+            "baseline-cap-negative" => new OnboardingAdminOptions { BaselineCap = -1 },
             _ => new OnboardingAdminOptions { MaxReportBytes = OnboardingAdminOptions.MaxMaxReportBytes + 1 },
         };
 
         new OnboardingAdminOptionsValidator().Validate(null, options).Failed.Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "045: the cap of the baseline pass is set or empty, and has no default")]
+    [InlineData(null)]
+    [InlineData(1)]
+    [InlineData(250)]
+    public void BaselineCap_SetOrEmpty_IsValid(int? cap)
+    {
+        new OnboardingAdminOptions().BaselineCap.Should().BeNull();
+        new OnboardingAdminOptionsValidator().Validate(null, new OnboardingAdminOptions { BaselineCap = cap }).Succeeded.Should().BeTrue();
     }
 
     /// <summary>Delegates to <see cref="InMemoryBlobGateway"/> and records the buffer length of the first read of an opened stream.</summary>

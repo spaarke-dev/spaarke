@@ -1977,15 +1977,14 @@ public class ProjectClosureCascadeTests
 
         await CloseProject(client, participations: participations);
 
-        foreach (var member in members)
-        {
-            cache.Verify(
-                c => c.RemoveAsync(
-                    TenantId, ExternalParticipationService.ExternalAccessResource,
-                    member.ToString(), ExternalParticipationService.CacheVersion,
-                    It.IsAny<string>(), It.IsAny<CancellationToken>()),
-                Times.Once);
-        }
+        // Read from the recorded calls in one pass: a Verify per member compares every call each time (205 x 205, over a minute, #2067).
+        var removals = cache.Invocations
+            .Where(i => i.Method.Name == nameof(ITenantCache.RemoveAsync)
+                && Equals(i.Arguments[0], TenantId)
+                && Equals(i.Arguments[1], ExternalParticipationService.ExternalAccessResource)
+                && Equals(i.Arguments[3], ExternalParticipationService.CacheVersion))
+            .ToLookup(i => (string)i.Arguments[2]);
+        members.Where(member => removals[member.ToString()].Count() != 1).Should().BeEmpty("each member's entry is removed exactly once");
     }
 
     /// <summary>
