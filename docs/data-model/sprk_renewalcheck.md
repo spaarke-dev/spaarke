@@ -109,9 +109,11 @@ When a right cannot be decided about, its slots that a later tick acts on get th
 
 What a person has to decide is a finding of the check itself, with the finding code `start_needs_person` and the code of the decision in Reason Code.
 
+A renewal decision needs the right's family. While it is not known, a period that lacks something has the start kind `wait` with the start code `rules.check.family_unknown`, and while a period of the right is expected or open the right has one finding with the finding code `right_family_unknown`. It is about the whole right, so Period and Member are empty; its Due Date is that of the first period. Both go with the first pass that finds the family.
+
 | Display name | Logical name | Type | Description |
 |---|---|---|---|
-| Attempts | `sprk_attempts` | Whole number from 0 | How often a start was made once more for the inputs in Attempts Of: a failed run sent again, or a start that left no run (task 405o). Every other attempt is read from the runs. Written before the start is made. |
+| Attempts | `sprk_attempts` | Whole number from 0 | How often a start was made once more for the inputs in Attempts Of: a failed run sent again, or a start that left no run (task 405o). A run that ended because the right's family was not known is not counted. Every other attempt is read from the runs. Written before the start is made. |
 | Attempts Of | `sprk_attemptsof` | Code (text 100) | What the attempts are counted for: planner number, period and fingerprint, as they begin a check pass key, and the Action (task 405o). |
 | Start Kind | `sprk_startkind` | Code (text 16) | What the check decided about a start for the slot: `evaluate`, `resend`, `check_pass`, `started`, `wait`, `show`, or `unread` when it could not be decided (task 405o). Empty when there is nothing to start. |
 | Start Code | `sprk_startcode` | Code (text 100) | The stable code that says why the slot waits or is shown (task 405o). |

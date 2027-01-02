@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
 
 namespace Spaarke.Dataverse.Bulk;
 
@@ -71,7 +72,9 @@ namespace Spaarke.Dataverse.Bulk;
 /// message that fails when the record exists, and on every resend of one. It is this writer's alone: contract row 1 refuses the column on
 /// every row it judges, so the registry judges the row without it. When a stamped row's record is already there, nothing of the row is
 /// sent: a record of this batch that carries the stamp is reported Created, anything else is listed
-/// (<see cref="StampedRowAlreadyThere"/>). A row counts as stamped only when Dataverse confirmed the create or the record was read back.</para>
+/// (<see cref="StampedRowAlreadyThere"/>). A row counts as stamped only when Dataverse confirmed the create or the record was read back.
+/// When a rule for the stamp tests a lookup of the policy's <c>codeColumns</c>, the texts of the rows it points to are read once for the
+/// request, before anything else (<see cref="DontMonitorStamp.ReadTextsAsync"/>).</para>
 /// <para><b>ADR-002.</b> The writer sends no bypass parameter, skips no invariant, and has no option to do either. It never
 /// branches on a table name (FR-11), except to refuse a policy that stamps a table outside
 /// <see cref="LandingColumns.MonitoringStampTables"/>.</para>
@@ -168,7 +171,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             throw new BulkWriteRefusedException(sourceSystemCode, "The request's source system is not a valid landing-key value.");
         }
 
-        if (request.TriggerPolicy is { } policy && DontMonitorStamp.AsksForAnotherTable(policy, DontMonitorStamp.TableOf(policy, table)))
+        if (request.TriggerPolicy is { } policy && DontMonitorStamp.AsksForAnotherTable(policy, TableInPolicy(request)))
         {
             _logger.LogWarning(
                 "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} (correlation {CorrelationId})",
@@ -181,7 +184,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         var started = _time.GetTimestamp();
         var run = new RunContext(request, options, new DegreeOfParallelismGate(options.MaxDegreeOfParallelism, options.DopRefreshInterval, _time));
 
-        var chunks = PlanChunks(run);
+        var texts = await DontMonitorStamp.ReadTextsAsync(_entities, request.TriggerPolicy, TableInPolicy(request), request.Rows, ct).ConfigureAwait(false);
+        var chunks = PlanChunks(run, texts);
         await SkipLedgerCompletedChunksAsync(run, chunks, ct).ConfigureAwait(false);
         var pending = chunks.Where(c => !c.CompleteInLedger).ToList();
 
@@ -288,7 +292,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         }
     }
 
-    private static List<ChunkPlan> PlanChunks(RunContext run)
+    private static string TableInPolicy(BulkWriteRequest request) =>
+        request.TriggerPolicy is { } policy ? DontMonitorStamp.TableOf(policy, request.Table) : request.Table;
+
+    private static List<ChunkPlan> PlanChunks(RunContext run, ReferenceTexts texts)
     {
         var rows = run.Request.Rows;
 
@@ -380,7 +387,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 SourceNamesOwner = sourceNamesOwner,
                 MappedCreatorId = row.MappedCreatorId,
                 StampDontMonitor = run.Request.TriggerPolicy is { } policy
-                    && DontMonitorStamp.IsDecidedFor(policy, DontMonitorStamp.TableOf(policy, run.Request.Table), attributes),
+                    && DontMonitorStamp.IsDecidedFor(policy, TableInPolicy(run.Request), attributes, texts),
             });
         }
 

@@ -129,10 +129,7 @@ internal sealed class RenewalCheckStore
         foreach (var key in ofOneRight.Select(r => r.Key))
         {
             foreach (var gone in read.Of(key, RenewalCheckRowKind.Finding).Where(r => !wanted.Has(r.Id)).ToList())
-            {
-                var row = wanted.AddStored(gone);
-                (row[Column.ReasonCode], row[Column.StoredDate], row[Column.DueDate], row[Column.FirstSeenOn], row[Column.PassesSeen]) = (null, null, null, null, 0);
-            }
+                Empty(wanted.AddStored(gone));
 
             foreach (var gone in read.Of(key, RenewalCheckRowKind.AcceptedDate).Where(r => !wanted.Has(r.Id)).ToList())
             {
@@ -194,7 +191,7 @@ internal sealed class RenewalCheckStore
 
     /// <summary>
     /// Keeps that the start <paramref name="record"/> says is made now (task 405o), before it is made: conditional on the row as it was read for the decision, so of two writers one
-    /// makes it. A run that is started once more is counted here, for the inputs and the Action of the decision.
+    /// makes it. A run that is started once more is counted here, for the inputs and the Action of the decision, unless the decision says not to (<see cref="RenewalStartDecision.IsNotCounted"/>).
     /// </summary>
     /// <remarks>
     /// It holds for the whole right: the same transaction writes every other slot row the right has, each conditional on its version in that read and with the values it has. So of two writers
@@ -214,7 +211,7 @@ internal sealed class RenewalCheckStore
         var row = ofTheRight.Select(r => (r.Id, Values: wanted.AddStored(r, always: true))).ToList().Single(r => r.Id == slot.Id).Values;
         SetStart(row, record.Key.RightId, new RenewalStartDecision(RenewalStartKind.Started));
         (row[Column.LastRunId], row[Column.LastAttemptOn]) = (run, now);
-        if (start.Kind == RenewalStartKind.Resend || slot.LastStart?.RunId == run)
+        if (!start.IsNotCounted && (start.Kind == RenewalStartKind.Resend || slot.LastStart?.RunId == run))
         {
             var of = record.StartInputsOf(start.ActionId!.Value);
             (row[Column.Attempts], row[Column.AttemptsOf]) = (slot.AttemptsFor(of) + 1, of);
@@ -231,22 +228,40 @@ internal sealed class RenewalCheckStore
     /// already, the right could not be checked twice in a row: that is a finding, with the earliest due date that is known of the right. The row also keeps the start of the
     /// pass, so that <see cref="ReadNotCheckedAsync"/> finds the right again, whichever instance runs the next tick.
     /// </summary>
+    /// <param name="unsettled">For a right whose family is not known: the due date, where one is known, of each sign of a period that is not settled. With any, the finding is
+    /// <see cref="RenewalOwnCodes.RightFamilyUnknown"/> from the first pass on; with none, that finding goes. Null for every other right: that finding stays as it is.</param>
     internal async Task<RenewalWriteResult> RecordNotCheckedAsync(
-        Guid rightId, string reason, DateTimeOffset passStartedOn, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct)
+        Guid rightId, string reason, DateTimeOffset passStartedOn, RenewalCheckRows read, RenewalIdentityAnswer identity, CancellationToken ct, IReadOnlyList<LocalDate?>? unsettled = null)
     {
         var app = identity.Confirmed();
         var wanted = new WantedRows();
         var key = new RenewalCheckKey(rightId, null);
         var row = wanted.Add(RenewalCheckRowKind.Slot, KeyValues(key));
         (row[Column.CheckState], row[Column.ReasonCode], row[Column.PassStartedOn]) = (RenewalOwnCodes.CouldNotCheck, reason, passStartedOn);
-        if (read.Slot(key)?.State == RenewalOwnCodes.CouldNotCheck)
+        if (unsettled is { Count: > 0 })
+        {
+            AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.RightFamilyUnknown)), [], null, null, unsettled.Min(), passStartedOn);
+        }
+        else if (read.Slot(key)?.State == RenewalOwnCodes.CouldNotCheck)
         {
             var due = read.SlotsOf(rightId).Select(slot => read.Slot(key with { Slot = slot })?.DueDate).Min();
             AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.CouldNotCheck)), [], reason, null, due, passStartedOn);
         }
 
+        if (unsettled is not null)
+        {
+            // One of the two is said of the right, never both.
+            foreach (var gone in read.Of(key, RenewalCheckRowKind.Finding).Where(r => !wanted.Has(r.Id)
+                         && Column.CodeIn(r.Row, Column.FindingCode) is RenewalOwnCodes.RightFamilyUnknown or RenewalOwnCodes.CouldNotCheck).ToList())
+                Empty(wanted.AddStored(gone));
+        }
+
         return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
     }
+
+    /// <summary>What the row of a finding holds once no pass has the finding any more.</summary>
+    private static void Empty(Values row) =>
+        (row[Column.ReasonCode], row[Column.StoredDate], row[Column.DueDate], row[Column.FirstSeenOn], row[Column.PassesSeen]) = (null, null, null, null, 0);
 
     /// <summary>
     /// Keeps what the check knows of the right's finding Task and of its lines (task 405m), in one transaction. A stored line that is not in <paramref name="lines"/> keeps its row,
@@ -286,7 +301,9 @@ internal sealed class RenewalCheckStore
         }
     }
 
-    /// <summary>The rights that could not be checked when the pass that started at <paramref name="passStartedOn"/> asked last, by the rows this application wrote.</summary>
+    /// <summary>The rights that could not be checked when the pass that started at <paramref name="passStartedOn"/> asked last, by the rows this application wrote, each with
+    /// since when it is a finding: <see cref="RenewalOwnCodes.CouldNotCheck"/>, or <see cref="RenewalOwnCodes.RightFamilyUnknown"/> for a right whose family's row was not found. A right that
+    /// could not be checked for another reason can have the second one from an earlier pass, which says nothing of this one.</summary>
     internal async Task<IReadOnlyList<RenewalNotChecked>> ReadNotCheckedAsync(DateTimeOffset passStartedOn, RenewalIdentityAnswer identity, CancellationToken ct)
     {
         var app = identity.Confirmed();
@@ -296,17 +313,23 @@ internal sealed class RenewalCheckStore
                 new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.Slot), new(Column.CheckState, ConditionOperator.Equal, RenewalOwnCodes.CouldNotCheck),
                 new(Column.Slot, ConditionOperator.Null), new(Column.PassStartedOn, ConditionOperator.NotNull),
             ], app, ct).ConfigureAwait(false);
-        var rights = slots.Where(r => r.Used && Column.InstantIn(r.Row, Column.PassStartedOn) == start).Select(r => Column.IdIn(r.Row, Column.RightId)).OfType<Guid>().ToList();
+        var rights = slots.Where(r => r.Used && Column.InstantIn(r.Row, Column.PassStartedOn) == start)
+            .Select(r => (Id: Column.IdIn(r.Row, Column.RightId)!.Value, Reason: Column.CodeIn(r.Row, Column.ReasonCode))).ToList();
         if (rights.Count == 0)
             return [];
 
         var findings = await AllRowsAsync(
             [
-                new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.Finding), new(Column.FindingCode, ConditionOperator.Equal, RenewalOwnCodes.CouldNotCheck),
-                new(Column.FirstSeenOn, ConditionOperator.NotNull),
+                new(Column.Kind, ConditionOperator.Equal, (int)RenewalCheckRowKind.Finding),
+                new(Column.FindingCode, ConditionOperator.In, RenewalOwnCodes.CouldNotCheck, RenewalOwnCodes.RightFamilyUnknown), new(Column.FirstSeenOn, ConditionOperator.NotNull),
             ], app, ct).ConfigureAwait(false);
-        var since = findings.Where(r => r.Used).ToLookup(r => Column.IdIn(r.Row, Column.RightId), r => Column.InstantIn(r.Row, Column.FirstSeenOn));
-        return [.. rights.Select(id => new RenewalNotChecked(id, since[id].Min()))];
+        var since = findings.Where(r => r.Used).ToLookup(r => Column.IdIn(r.Row, Column.RightId));
+        return
+        [
+            .. rights.Select(right => new RenewalNotChecked(right.Id, since[right.Id]
+                .Where(f => right.Reason == RenewalReadCodes.FamilyNotFound || Column.CodeIn(f.Row, Column.FindingCode) == RenewalOwnCodes.CouldNotCheck)
+                .Min(f => Column.InstantIn(f.Row, Column.FirstSeenOn)))),
+        ];
     }
 
     /// <summary>Every row that names one of <paramref name="tasks"/>: the findings of rights, and those of single Tasks.</summary>

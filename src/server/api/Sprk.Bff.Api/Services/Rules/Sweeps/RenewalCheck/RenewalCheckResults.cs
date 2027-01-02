@@ -57,10 +57,13 @@ internal static class RenewalOwnCodes
     /// </summary>
     internal const string StartNeedsPerson = "start_needs_person";
 
+    /// <summary>A renewal decision needs the right's family, and it is not known, while a period of the right is expected or open. Said once for the right as a whole.</summary>
+    internal const string RightFamilyUnknown = "right_family_unknown";
+
     internal static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
         CouldNotCheck, SourceActionEmpty, PlanForReview, AbandonedWithoutRecord, NoPeriodClaim, PeriodNotRecorded, CompletionActionWithoutRun, NoCompletionAction, RenewalRunFailed,
-        PeriodWithoutOfficeZone, PeriodOfficeZoneInvalid, StartNeedsPerson,
+        PeriodWithoutOfficeZone, PeriodOfficeZoneInvalid, StartNeedsPerson, RightFamilyUnknown,
     };
 }
 

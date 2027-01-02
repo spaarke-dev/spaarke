@@ -55,6 +55,36 @@ public sealed class RenewalCheckAlertsTests
         row.GetAttributeValue<string>(SystemAlertColumns.ReasonCode).Should().BeNull();
     }
 
+    /// <summary>A finding Task that no owner was given for is a case of the alert; every pass asks again, and makes the Task once there is an owner.</summary>
+    [Fact]
+    public async Task ATaskWithoutAnOwner_RaisesLook_AndTheNextPassAsksAgain()
+    {
+        var world = await RaisingAsync();
+        await AddFindingAsync(world);
+        world.Finding.Ownership.TeamId = null;
+        await world.PassAsync();
+        world.Alerts.Writes.Should().BeEmpty("nothing is shown before the second pass");
+
+        for (var seen = 1; seen <= 2; seen++)
+        {
+            world.Clock.Advance(TimeSpan.FromDays(1));
+            await world.PassAsync();
+            (StatusOf(world.Alert(Look)!), world.Alert(Look)!.GetAttributeValue<int>(SystemAlertColumns.TimesSeen)).Should().Be((Open, seen));
+            (await world.StateAsync()).Counts.FindingTasksWithoutOwner.Should().Be(1);
+            world.Log.Of(RenewalCheckEvents.PassAlerts)[^1].Should().Contain("without an owner: True (1)");
+            world.Finding.Sent.Should().BeEmpty();
+        }
+
+        world.Finding.Ownership.Requests.Should().HaveCount(2).And.OnlyContain(r => r.RequestedBy == null);
+        world.Finding.Ownership.TeamId = Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble.DefaultTeamId;
+        world.Clock.Advance(TimeSpan.FromDays(1));
+        await world.PassAsync();
+
+        world.Finding.Sent.Should().ContainSingle();
+        (await world.StateAsync()).Counts.FindingTasksWithoutOwner.Should().Be(0);
+        world.Alert(Look)!.GetAttributeValue<int>(SystemAlertColumns.TimesSeen).Should().Be(2, "with an owner it is no case any more");
+    }
+
     /// <summary>At the threshold a missing seal is a finding of its own.</summary>
     [Fact]
     public async Task AtTheThreshold_NothingIsRaised()

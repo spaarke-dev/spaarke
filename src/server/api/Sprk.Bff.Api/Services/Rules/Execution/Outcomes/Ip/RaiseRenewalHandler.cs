@@ -31,7 +31,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// the writer comes from DI (IP's factory, <c>IpModule.AddIpModule</c>), never constructed here.</para>
 /// <para><b>The answer (<see cref="ResultOf"/>).</b> Every <see cref="IpRenewalWriteOutcome"/> member is mapped by name, with no default branch:
 /// Written, Updated and AlreadyWritten are Done, with W3's <see cref="IpRenewalWriteResult.PeriodStanding"/> passed through (task 405c); Refused is a final <see cref="OutcomeApplyResult.Refused"/> with IP's own code (for example
-/// <c>ip_renewal.after_abandon</c>); Unavailable throws <see cref="RaiseRenewalUnavailableException"/>, a handler fault, so the executor
+/// <c>ip_renewal.after_abandon</c>); Unavailable (also when the right's family, which a renewal decision needs, is not known) throws
+/// <see cref="RaiseRenewalUnavailableException"/>, a handler fault, so the executor
 /// releases the claim and the job retries the run, and on the final delivery it is <see cref="OutcomeApplyResult.StillOwed"/> with IP's code:
 /// the rest of the plan runs and the run then fails, so a re-drive raises the period; NotDecided, which W3 never answers (it is W5's), is refused with
 /// <see cref="Codes.UnexpectedOutcome"/>.</para>
@@ -368,7 +369,8 @@ internal sealed class RaiseRenewalHandler : IRenewalOutcomeHandler
 }
 
 /// <summary>
-/// W3 answered Unavailable (a lease held, a read or write that faulted, or the standing hand-off still pending): nothing final happened, so
+/// W3 answered Unavailable (a lease held, a read or write that faulted, the standing hand-off still pending, or a right whose family is not known, which a renewal decision needs:
+/// <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>): nothing final happened, so
 /// <see cref="RaiseRenewalHandler"/> throws this and the executor treats it as a handler fault, releases the intent's claim and fails the run
 /// for the job to retry; the re-send finishes what is left. The same when IP's row of a period paid by another channel cannot be read, or its completion
 /// Action cannot be recorded, now (task 405b part 2). Carries IP's code, the record's or the handler's; never a message (the executor logs the type only,
