@@ -1316,7 +1316,7 @@ public class DocumentEntity
     public DateTime? SearchIndexCompletedOn { get; set; }
 
     /// <summary>
-    /// The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row
+    /// The landing batch lookup (sprk_importbatch): the onboarding batch that created the row; null for a native row
     /// (data onboarding task 016, FR-19; read by <c>GetDocumentAsync</c> for <c>MigrationGuard</c>).
     /// </summary>
     public Guid? ImportBatchId { get; set; }
@@ -1650,7 +1650,7 @@ public class EventEntity
     /// <summary>Source: User (0), System (1), Workflow (2), External (3), Migration (4, data onboarding task 012)</summary>
     public int? Source { get; set; }
 
-    /// <summary>The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row.</summary>
+    /// <summary>The landing batch lookup (sprk_importbatch): the onboarding batch that created the row; null for a native row.</summary>
     public Guid? ImportBatchId { get; set; }
 
     /// <summary>Remind at (sprk_remindat)</summary>

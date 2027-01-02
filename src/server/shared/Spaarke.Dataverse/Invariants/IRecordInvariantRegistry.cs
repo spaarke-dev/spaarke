@@ -264,7 +264,7 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
 
     /// <summary>
     /// The <c>sprk_importbatch</c> whose load CREATED the stored row, from the record of what each batch created. Not the row's own
-    /// batch column, which names the last batch that wrote it. Null is "not known", which allows nothing
+    /// batch column, which is no record of a create. Null is "not known", which allows nothing
     /// (<see cref="SameBatchRefill"/>).
     /// </summary>
     public Guid? CreatedByBatchId { get; init; }
