@@ -4047,42 +4047,9 @@ public sealed class DecisionRecordWriter
         try
         {
             var plan = ValidateIpReinstate(facts, confirmedByUserId);
-            var key = IpReinstateDecisionKey.IdOf(facts.RightId, facts.RowVersion);
-            reviewId = key;
-            var subject = new DecisionRecordRef(IpRightTable, facts.RightId);
-            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
-            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new DecisionRecordRefusedException(
-                    DecisionRecordRefusalReason.SubjectUnfileable,
-                    "The IP right is not filed under exactly one family, so its reinstatement cannot be recorded; nothing was written.");
-            }
-
-            var review = new DecisionRecordRequest(
-                ReviewId: key,
-                PolicyVersionId: Guid.Empty,
-                Core: core,
-                ItemSubject: subject,
-                ConfirmedByUserId: confirmedByUserId,
-                DecidedOn: decidedOn,
-                Steps: plan.Steps.Select(s => s.Step).ToList(),
-                FollowOns: [],
-                GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
-                ResolvedSignalIds: [],
-                FactValues: facts.ToFactValues(),
-                DeciderRole: "ip-right-editor",
-                Because: null,
-                Reason: null);
-            var content = Content(review, plan);
-            var (entity, owner) = await FiledAndOwnedAsync(review, handed: null, ct, derived).ConfigureAwait(false);
-            foreach (var (column, value) in content)
-            {
-                entity[column] = value;
-            }
-
-            var recordId = DecisionRecordIdOf(key);
-            entity.Id = recordId;
-            return IpReinstateDecisionRecord.Of(recordId, entity, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
+            reviewId = IpReinstateDecisionKey.IdOf(facts.RightId, facts.RowVersion);
+            var (entity, secureOwnerTeamId) = await IpReinstateRowAsync(facts, confirmedByUserId, decidedOn, plan, ct).ConfigureAwait(false);
+            return IpReinstateDecisionRecord.Of(entity.Id, entity, secureOwnerTeamId);
         }
         catch (DecisionRecordRefusedException ex)
         {
@@ -4091,16 +4058,62 @@ public sealed class DecisionRecordWriter
         }
     }
 
+    /// <summary>The row of a reinstatement's Decision Record, at its derived id, and the Secure Record Owners team when its owner is one. It
+    /// writes nothing. Only <see cref="BuildIpReinstateDecisionAsync"/> makes a record that can be committed from it.</summary>
+    /// <exception cref="DecisionRecordRefusedException">The right cannot be filed under exactly one family, its filing failed, or the owner was refused.</exception>
+    private async Task<(Entity Row, Guid? SecureOwnerTeamId)> IpReinstateRowAsync(
+        IpReinstatementFacts facts, Guid confirmedByUserId, DateTimeOffset decidedOn, Plan plan, CancellationToken ct)
+    {
+        var key = IpReinstateDecisionKey.IdOf(facts.RightId, facts.RowVersion);
+        var subject = new DecisionRecordRef(IpRightTable, facts.RightId);
+        var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+        if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.SubjectUnfileable,
+                "The IP right is not filed under exactly one family, so its reinstatement cannot be recorded; nothing was written.");
+        }
+
+        var review = new DecisionRecordRequest(
+            ReviewId: key,
+            PolicyVersionId: Guid.Empty,
+            Core: core,
+            ItemSubject: subject,
+            ConfirmedByUserId: confirmedByUserId,
+            DecidedOn: decidedOn,
+            Steps: plan.Steps.Select(s => s.Step).ToList(),
+            FollowOns: [],
+            GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+            ResolvedSignalIds: [],
+            FactValues: facts.ToFactValues(),
+            DeciderRole: "ip-right-editor",
+            Because: null,
+            Reason: null);
+        var content = Content(review, plan);
+        var (entity, owner) = await FiledAndOwnedAsync(review, handed: null, ct, derived).ConfigureAwait(false);
+        foreach (var (column, value) in content)
+        {
+            entity[column] = value;
+        }
+
+        entity.Id = DecisionRecordIdOf(key);
+        return (entity, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
+    }
+
     /// <summary>
     /// Creates <paramref name="record"/> and applies <paramref name="rightUpdate"/> (the right's move to an active stage, version-conditional) in ONE
     /// <c>ExecuteTransaction</c> on the writer identity's connection: both land or neither does. As strict as <see cref="CommitIpCloseAsync"/>
     /// (the same column set, version condition, derived id, and nothing else on either request), and it only OPENS: an active lifecycle and the closed
     /// reason cleared (<see cref="Ip.IpStageChange.Opens"/>).
+    /// <para>After a refusal the caller decides whether the record is stored all the same, and hands a stored one to
+    /// <see cref="FinishStoredIpReinstateAsync"/>, which runs the steps that follow the commit here.</para>
     /// </summary>
     /// <exception cref="DecisionRecordRefusedException">Nothing was written: <see cref="DecisionRecordRefusalReason.IpReinstateAlreadyRecorded"/>,
     /// <see cref="DecisionRecordRefusalReason.IpReinstateRightChanged"/>, <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>,
     /// <see cref="DecisionRecordRefusalReason.ReviewInvalid"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/> (after a timeout the
-    /// transaction may have committed).</exception>
+    /// transaction may have committed). The first two can also be the answer to a reinstatement that is stored. <b>Who logs it:</b> those two are not
+    /// logged here: every caller looks for the record and then calls <see cref="LogIpReinstateRefusal"/>, whatever it found. Any other refusal of the
+    /// transaction is logged and metered here.</exception>
     internal async Task CommitIpReinstateAsync(IpReinstateDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -4127,20 +4140,96 @@ public sealed class DecisionRecordWriter
                             "Dataverse refused the reinstatement for lack of a privilege; nothing was written.", innerException: ex)
                         : new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
                             "The reinstatement transaction failed; the right and its record may not have been written.", innerException: ex);
-            LogRefusal(record.RecordId, refusal);
+            if (refusal.Reason is not (DecisionRecordRefusalReason.IpReinstateAlreadyRecorded or DecisionRecordRefusalReason.IpReinstateRightChanged))
+                LogRefusal(record.RecordId, refusal);
             throw refusal;
         }
 
         // #4948: directly after the commit, before the owner read-back.
         await _restamp.RestampAfterCreateAsync(Table, record.RecordId, record.Create.Attributes.Keys.ToArray(), _logger, "Decision Record")
             .ConfigureAwait(false);
+        await AfterIpReinstateStampAsync(record.RecordId, record.SecureOwnerTeamId, rightUpdate.Target.Id, ct).ConfigureAwait(false);
+    }
 
-        if (record.SecureOwnerTeamId is { } expectedTeam)
+    /// <summary>The one log line of a <see cref="CommitIpReinstateAsync"/> refused because the record's id is taken or the right's version moved. Its caller
+    /// calls it once, when it has looked for the record and before any step that follows.</summary>
+    /// <param name="stored">This reinstatement is stored: one warning, as for a close. Otherwise, also when that could not be read, the refusal is
+    /// logged and metered as any other.</param>
+    internal void LogIpReinstateRefusal(Guid recordId, Guid rightId, DecisionRecordRefusedException refusal, bool stored)
+    {
+        ArgumentNullException.ThrowIfNull(refusal);
+        if (!stored)
         {
-            await VerifySecureOwnerAsync(record.RecordId, expectedTeam, ct).ConfigureAwait(false);
+            LogRefusal(recordId, refusal);
+            return;
         }
 
-        _logger.LogInformation("Decision Record {RecordId} written with the reinstatement of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+        _logger.LogWarning(
+            "Decision Record {RecordId}: the reinstatement of IP right {RightId} ended in a fault ({ExceptionType}) and is stored | Code: {Code}",
+            recordId, rightId, (refusal.InnerException ?? refusal).GetType().Name, Ip.IpProcessingJobStore.LandedAfterFaultCode);
+    }
+
+    /// <summary>
+    /// The steps of <see cref="CommitIpReinstateAsync"/> after its commit, for a reinstatement whose Decision Record was found stored: the after-create
+    /// step, the owner read-back of a secure record, and the log line. Called once per request that finds the record. It sends no transaction, takes no
+    /// token of the request, and never throws: what comes of it changes no answer.
+    /// </summary>
+    /// <param name="stored">The record as <see cref="IpReinstatementRecord"/> trusts it: the one check, and the caller's to ask.</param>
+    /// <param name="built">The record this request built and sent. <c>null</c>: it built none, so the row is built again from <paramref name="stored"/>'s own
+    /// facts and person, for its column names and its owner only. When that is refused, fails or is not answered within
+    /// <see cref="Ip.IpProcessingJobStore.MaxLandingRead"/>, no step runs and one warning says so.</param>
+    /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="CommitIpReinstateAsync"/>. Extension: it takes the right's update
+    /// and sends it, and a repeat has neither an update nor a record to send. Need: every request that writes or finds the record runs the same
+    /// steps, once.
+    /// <para>With no <paramref name="built"/> the expected owner is the one of today: when the family was made secure after the record was written, the
+    /// read-back can show a mismatch until the record has its new owner.</para></remarks>
+    internal async Task FinishStoredIpReinstateAsync(IpReinstatementTrust.Trusted stored, IpReinstateDecisionRecord? built)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        var (facts, person) = (stored.Facts, stored.ConfirmedBy);
+        var recordId = IpReinstateDecisionKey.RecordIdOf(facts.RightId, facts.RowVersion);
+        string[] columns;
+        Guid? secureOwnerTeamId;
+        if (built is not null)
+        {
+            (columns, secureOwnerTeamId) = ([.. built.Create.Attributes.Keys], built.SecureOwnerTeamId);
+        }
+        else
+        {
+            try
+            {
+                using var time = new CancellationTokenSource(Ip.IpProcessingJobStore.MaxLandingRead, _timeProvider);
+                // The wait ends at the limit, also where a read does not end with its token. The time of the decision is not used.
+                var building = IpReinstateRowAsync(facts, person, _timeProvider.GetUtcNow(), ValidateIpReinstate(facts, person), time.Token);
+                // After the limit nobody awaits it, so its fault is observed here.
+                _ = building.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                var (row, team) = await building.WaitAsync(time.Token).ConfigureAwait(false);
+                (columns, secureOwnerTeamId) = ([.. row.Attributes.Keys], team);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    "Decision Record {RecordId}: the reinstatement of IP right {RightId} is stored; the steps after its commit did not run | Code: {Code}",
+                    recordId, facts.RightId, ex is DecisionRecordRefusedException refused ? refused.Reason : ex.GetType().Name);
+                return;
+            }
+        }
+
+        await _restamp.RestampAfterCreateAsync(Table, recordId, columns, _logger, "Decision Record").ConfigureAwait(false);
+        await AfterIpReinstateStampAsync(recordId, secureOwnerTeamId, facts.RightId, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>What follows the after-create step of a reinstatement's Decision Record, committed now or found stored: the owner read-back of a secure
+    /// record, then the log line. The after-create step itself stands in the member that sends the create (<c>DirectCreateRestampGuardTests</c>).</summary>
+    private async Task AfterIpReinstateStampAsync(Guid recordId, Guid? secureOwnerTeamId, Guid rightId, CancellationToken ct)
+    {
+        if (secureOwnerTeamId is { } expectedTeam)
+        {
+            await VerifySecureOwnerAsync(recordId, expectedTeam, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation("Decision Record {RecordId} written with the reinstatement of IP right {RightId}.", recordId, rightId);
     }
 
     /// <summary>What stops <paramref name="rightUpdate"/> and <paramref name="record"/> from being one reinstatement, or null. Names only, never values.</summary>

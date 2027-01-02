@@ -25,7 +25,7 @@ namespace Spaarke.ArchTests;
 /// <c>IpStageChange.CloseNonRoutineAsync</c>; <c>IpCloseDecisionRecord.Of</c> (the record's one factory; its constructor is private) from
 /// <c>DecisionRecordWriter.BuildIpCloseDecisionAsync</c>. The reinstatement's build and commit come from
 /// <c>IpStageChange.CommitReinstatementAsync</c>, that from <c>WriteReinstatementAsync</c>, that from <c>ReinstateAsync</c>, and that from the one
-/// endpoint.</item>
+/// endpoint; the steps for a reinstatement found stored (<c>FinishStoredIpReinstateAsync</c>) come from <c>IpStageChange.RecordedAlreadyAsync</c>.</item>
 /// <item><b>One Decision Record create per commit.</b> Inside <c>DecisionRecordWriter</c> (every nested and compiler-generated type), exactly two
 /// <c>newobj CreateRequest</c>, one in <c>CommitIpCloseAsync</c> and one in <c>CommitIpReinstateAsync</c> (review item 1; the source-scan half is in
 /// <see cref="DecisionRecordContextImmutabilityTests"/>).</item>
@@ -132,11 +132,19 @@ public class IpCloseWriterCallSiteGuardTests
     /// <summary>The one method that commits a reinstatement. It takes the caller check's result first, as the close does.</summary>
     internal static readonly MemberSig CommitReinstatement = Sig(StageChange, "CommitReinstatementAsync",
         $"{StageChange}/CheckedWrite", $"{StageChange}/Reinstatement", "Spaarke.Rules.Data.IpReinstatementFacts", EntitiesType, RecordsWriter,
-        ApplicationIdsType, LoggerType, "System.String", "System.DateTimeOffset", Ct);
+        ApplicationIdsType, LoggerType, "System.String", "System.DateTimeOffset", "System.TimeProvider", Ct);
+
+    /// <summary>The steps after the commit, for a reinstatement found stored, and the one method that finds it.</summary>
+    internal static readonly MemberSig FinishStoredReinstate =
+        Sig(RecordsWriter, "FinishStoredIpReinstateAsync", "Spaarke.Rules.Data.IpReinstatementTrust/Trusted", ReinstateRecord);
+
+    internal static readonly MemberSig RecordedAlready = Sig(StageChange, "RecordedAlreadyAsync",
+        "System.Guid", $"{StageChange}/Reinstatement", "System.Guid", $"{StageChange}/RefusedTransaction", "System.Boolean", EntitiesType, RecordsWriter,
+        ApplicationIdsType, LoggerType, "System.String", Ct);
 
     internal static readonly MemberSig WriteReinstatement = Sig(StageChange, "WriteReinstatementAsync",
         $"{StageChange}/CallerOnRight", $"{StageChange}/Reinstatement", UserClientType, EntitiesType, MistakesType, RecordsWriter, ApplicationIdsType, LoggerType,
-        "System.String", "System.DateTimeOffset", Ct);
+        "System.String", "System.DateTimeOffset", "System.TimeProvider", Ct);
 
     internal static readonly MemberSig Reinstate = Sig(StageChange, "ReinstateAsync",
         "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, WriteAccessType, MistakesType, LoggerType, "System.String", Ct,
@@ -164,6 +172,7 @@ public class IpCloseWriterCallSiteGuardTests
         [BuildIpReinstateDecision] = [CommitReinstatement],
         [ReinstateRecordFactory] = [BuildIpReinstateDecision],
         [ReinstateRecordConstructor] = [ReinstateRecordFactory],
+        [FinishStoredReinstate] = [RecordedAlready],
         [CommitReinstatement] = [WriteReinstatement],
         [WriteReinstatement] = [Reinstate],
         [Reinstate] = [ReinstateEndpoint],
@@ -315,6 +324,8 @@ public class IpCloseWriterCallSiteGuardTests
     [InlineData(nameof(IpCloseGuardControlFixtures.ReinstateCommitMethodGroup), "CommitIpReinstateAsync", "Ldftn")]
     [InlineData(nameof(IpCloseGuardControlFixtures.SecondReinstateBuilder), "BuildIpReinstateDecisionAsync", "Callvirt")]
     [InlineData(nameof(IpCloseGuardControlFixtures.ForgedReinstateRecord), "Of", "Call")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.SecondFinishCaller), "FinishStoredIpReinstateAsync", "Callvirt")]
+    [InlineData(nameof(IpCloseGuardControlFixtures.FinishMethodGroup), "FinishStoredIpReinstateAsync", "Ldftn")]
     [InlineData(nameof(IpCloseGuardControlFixtures.SecondReinstateRoute), "ReinstateAsync", "Call")]
     public void PinFiresOnEachForbiddenShape(string fixture, string member, string opcode)
     {
@@ -818,6 +829,12 @@ internal static class IpCloseGuardControlFixtures
 
     internal static Task SecondReinstateBuilder(DecisionRecordWriter records, Spaarke.Rules.Data.IpReinstatementFacts facts) =>
         records.BuildIpReinstateDecisionAsync(facts, Guid.Empty, DateTimeOffset.MinValue, CancellationToken.None);
+
+    internal static Task SecondFinishCaller(DecisionRecordWriter records, Spaarke.Rules.Data.IpReinstatementTrust.Trusted stored) =>
+        records.FinishStoredIpReinstateAsync(stored, built: null);
+
+    internal static Func<Spaarke.Rules.Data.IpReinstatementTrust.Trusted, IpReinstateDecisionRecord?, Task> FinishMethodGroup(DecisionRecordWriter records) =>
+        records.FinishStoredIpReinstateAsync;
 
     internal static IpReinstateDecisionRecord ForgedReinstateRecord() =>
         IpReinstateDecisionRecord.Of(Guid.Empty, new Entity("sprk_ipright", Guid.Empty), null);
