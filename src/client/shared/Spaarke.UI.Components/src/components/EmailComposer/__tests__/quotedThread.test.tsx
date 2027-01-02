@@ -450,6 +450,37 @@ describe('splitAtQuotedThread, the quote inside a paragraph', () => {
       quoted: '<p>From: A<br>Subject: S<br>Older</p><p>More</p>',
     }));
 
+  it('works in the parsed document only: no node of the markup belongs to the page', () => {
+    const inPage: string[] = [];
+    const note = (node: Node) => {
+      if (node.ownerDocument === document) inPage.push(node.nodeName);
+    };
+    const spies = [
+      jest.spyOn(document, 'createElement'),
+      jest.spyOn(document, 'importNode'),
+      jest.spyOn(document, 'adoptNode'),
+    ];
+    const realClone = Node.prototype.cloneNode;
+    const clone = jest.spyOn(Node.prototype, 'cloneNode').mockImplementation(function (this: Node, deep?: boolean) {
+      const copy = realClone.call(this, deep);
+      note(copy);
+      return copy;
+    });
+    const realAppend = Element.prototype.append;
+    const append = jest.spyOn(Element.prototype, 'append').mockImplementation(function (this: Element, ...nodes) {
+      note(this);
+      realAppend.apply(this, nodes);
+    });
+    try {
+      const parts = split('<p><img src="x" onerror="void 0">Hi<br>From: A<br>Subject: S<br>Older</p>');
+      expect(parts?.above).toBe('<p><img src="x" onerror="void 0">Hi</p>');
+      expect(inPage).toEqual([]);
+      spies.forEach(spy => expect(spy).not.toHaveBeenCalled());
+    } finally {
+      [...spies, clone, append].forEach(spy => spy.mockRestore());
+    }
+  });
+
   it('reads a paragraph of many lines', () => {
     const lines = Array.from({ length: 20_000 }, (_, n) => `line ${n}`).join('<br>');
     expect(split(`<p>${lines}</p>`)).toBeNull();

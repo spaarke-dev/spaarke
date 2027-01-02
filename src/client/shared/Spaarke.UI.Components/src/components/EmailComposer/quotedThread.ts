@@ -26,8 +26,8 @@ const words = (text: string): string => text.replace(/\s+/g, ' ').trim();
 // DOMParser builds an inert document: nothing in the markup runs.
 const parseBody = (html: string): HTMLElement => new DOMParser().parseFromString(html, 'text/html').body;
 
-/** The lines a node shows, each as its words; a line without text is left out. */
-function linesOf(node: Node): string[] {
+/** The lines that nodes standing side by side show, each as its words; a line without text is left out. */
+function linesOf(...nodes: Node[]): string[] {
   const textOf = (n: Node): string => {
     if (n.nodeType === Node.TEXT_NODE) return (n.textContent ?? '').replace(/\s+/g, ' ');
     if (n.nodeType !== Node.ELEMENT_NODE) return '';
@@ -36,7 +36,7 @@ function linesOf(node: Node): string[] {
     const inner = Array.from(n.childNodes).map(textOf).join('');
     return LINE_ELEMENTS.has(tag) ? `\n${inner}\n` : inner;
   };
-  return textOf(node).split('\n').map(words).filter(Boolean);
+  return nodes.map(textOf).join('').split('\n').map(words).filter(Boolean);
 }
 
 /** The lines of the first block of a quote that shows text. A quote in HTML starts with a tag. */
@@ -44,7 +44,7 @@ function firstBlockOf(quotedThread: string): string[] {
   if (/^\s*<[a-z]/i.test(quotedThread)) {
     return (
       Array.from(parseBody(quotedThread).childNodes)
-        .map(linesOf)
+        .map(node => linesOf(node))
         .find(lines => lines.length > 0) ?? []
     );
   }
@@ -62,16 +62,16 @@ function firstBlockOf(quotedThread: string): string[] {
  */
 function startInBlock(block: Node, start: string[]): number {
   const shown: { text: string; child: number }[] = [];
-  let line = document.createElement('span');
+  let line: Node[] = [];
   let child = 0;
-  const endLine = () => linesOf(line).forEach((text, n) => shown.push({ text, child: n === 0 ? child : -1 }));
+  const endLine = () => linesOf(...line).forEach((text, n) => shown.push({ text, child: n === 0 ? child : -1 }));
   Array.from(block.childNodes).forEach((node, index) => {
     if (node.nodeName === 'BR') {
       endLine();
-      line = document.createElement('span');
+      line = [];
       child = index + 1;
     } else {
-      line.append(node.cloneNode(true));
+      line.push(node);
     }
   });
   endLine();
