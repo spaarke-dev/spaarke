@@ -133,6 +133,9 @@ export {
   // Dataverse rejects as "Error in query syntax"). No-op on already-bare ids.
   cleanGuid,
   findNavProp,
+  findHostRegardingLookup,
+  NO_REGARDING_LOOKUP_MESSAGE,
+  REGARDING_LOOKUPS_UNREAD_MESSAGE,
   // Shared nav-prop discovery — consolidated 2026-07-09 (task 011, Path A).
   // Used by the array-form wizard services + the field-mapping engine (task 012).
   discoverNavProps,
@@ -166,6 +169,7 @@ export type {
 export {
   TODO_REGARDING_CATALOG,
   resolveAllowedCatalog,
+  regardingCatalogForHost,
   findRegardingCatalogEntry,
   buildTodoRegardingUpdate,
   buildTodoRegardingClear,

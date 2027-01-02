@@ -14,7 +14,7 @@ import {
   DocumentText20Regular,
 } from '@fluentui/react-icons';
 import { TODO_REGARDING_CATALOG, type RecordTypeCatalogEntry } from '@spaarke/ui-components';
-import { entityLabel, type ProvenanceDoc } from '../../logic/connections';
+import { COMMUNICATION_REGARDING_FIELDS, entityLabel, type ProvenanceDoc } from '../../logic/connections';
 
 // `sprk_associationstatus` = Resolved (task 002 verified integer; mirrors the
 // same constant in `ConnectionsWriteHandler.ts` — kept local here, not
@@ -66,11 +66,14 @@ export const DEFAULT_LINK_CATALOG: RecordTypeCatalogEntry[] = TODO_REGARDING_CAT
   recordTypeRefId: c.entityType,
   displayName: entityLabel(c.entityType),
   logicalName: c.entityType,
-  regardingField: c.lookupAttribute,
+  regardingField: fieldFor(c.entityType),
 }));
 
+/** The message's own lookup for a record type (a contact is its `sprk_regardingperson`), the key its review slot has. */
 export function fieldFor(entityType: string): string {
   return (
-    TODO_REGARDING_CATALOG.find(c => c.entityType === entityType)?.lookupAttribute ?? `sprk_regarding_${entityType}`
+    COMMUNICATION_REGARDING_FIELDS.find(f => f.entityType === entityType)?.field ??
+    TODO_REGARDING_CATALOG.find(c => c.entityType === entityType)?.lookupAttribute ??
+    `sprk_regarding_${entityType}`
   );
 }

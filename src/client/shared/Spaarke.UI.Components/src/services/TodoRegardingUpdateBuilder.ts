@@ -27,7 +27,7 @@
 import {
   buildRegardingSelectionPayload,
   discoverNavProps,
-  findHostNavPropForLookup,
+  findHostRegardingLookup,
   _resetNavPropCacheForTests,
   CORE_ANCESTOR_LOOKUPS,
   type INavPropEntry,
@@ -138,6 +138,21 @@ export const TODO_REGARDING_CATALOG: ReadonlyArray<ITodoRegardingTargetCatalogEn
     navPropHint: 'reportcard',
   },
 ] as const;
+
+/** The regarding lookups whose name on a host differs from the catalog's, by host and target table. */
+const HOST_LOOKUP_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  sprk_communication: { contact: 'sprk_regardingperson' },
+};
+
+/** The catalog with the lookup names `hostEntity` has (#5206), for code that addresses a form's fields by name. */
+export function regardingCatalogForHost(
+  hostEntity: string,
+  catalog: readonly ITodoRegardingTargetCatalogEntry[] = TODO_REGARDING_CATALOG
+): readonly ITodoRegardingTargetCatalogEntry[] {
+  const names = HOST_LOOKUP_NAMES[(hostEntity ?? '').toLowerCase()];
+  if (!names) return catalog;
+  return catalog.map(c => (names[c.entityType] ? { ...c, lookupAttribute: names[c.entityType] } : c));
+}
 
 /**
  * Parse an optional comma-separated allow-list of regarding target logical names
@@ -304,9 +319,7 @@ export function buildTodoRegardingClear(navProps: INavPropEntry[]): ITodoRegardi
 
   // 1. Null all 11 entity-specific lookups.
   for (const target of TODO_REGARDING_CATALOG) {
-    const navProp = navProps.find(
-      n => n.referencedEntity === target.entityType && n.columnName.toLowerCase().includes(target.navPropHint)
-    );
+    const navProp = findHostRegardingLookup(navProps, target.entityType, target.lookupAttribute);
     const key = navProp?.navPropName ?? target.lookupAttribute;
     entity[`${key}@odata.bind`] = null;
   }
@@ -323,7 +336,7 @@ export function buildTodoRegardingClear(navProps: INavPropEntry[]): ITodoRegardi
   //     Dataverse reject the whole update with "Invalid property".
   for (const core of CORE_ANCESTOR_LOOKUPS) {
     if (TODO_REGARDING_CATALOG.some(t => t.entityType === core.entityType)) continue;
-    const navProp = findHostNavPropForLookup(navProps, core.entityType, core.lookupAttribute);
+    const navProp = findHostRegardingLookup(navProps, core.entityType, core.lookupAttribute)?.navPropName;
     if (!navProp) continue;
     entity[`${navProp}@odata.bind`] = null;
   }

@@ -181,6 +181,21 @@ describe('the form is completed, and nothing more', () => {
     expect(form.store).toEqual(emailOnForm());
   });
 
+  test('a contact on a new message is completed in its person lookup (#5206)', () => {
+    const form = makeForm(
+      { ...emailOnForm(), sprk_regardingmatter: null, sprk_regardingperson: null },
+      { table: 'sprk_communication' }
+    );
+    save(form, {
+      ...emailPick(),
+      hostEntity: 'sprk_communication',
+      entityType: 'contact',
+      lookupAttribute: 'sprk_regardingperson',
+      ancestorStamps: [],
+    });
+    expect(form.store.sprk_regardingperson).toEqual(lookup(COMM, 'Re: discovery', 'contact'));
+  });
+
   test('a stamp in another column that was changed is set back', () => {
     const form = makeForm({ ...emailOnForm(), sprk_regardingmatter: lookup(PROJECT, 'B', 'sprk_matter') });
     save(form, emailPick());
