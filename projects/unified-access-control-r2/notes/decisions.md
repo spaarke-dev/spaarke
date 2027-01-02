@@ -4491,3 +4491,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5224 LANDED as df573957e030ce98cacb42cabee1c095c2187f40; tree checked against the agreed head 3eacd06b8d.
 - 2027-01-02: PR 5239 (code pages on MSAL 5.31.1, sign-in screen): AGREE at 052ec30bee779c6d8f88e599d303ef0865ca59e7 by reading (library and gate as at 7afb25934a; the five pages with their own start use the same settings). Merge after the open To Do window look on dev and once build 130 is named; browser looks on dev before any other environment.
 - 2027-01-02: the 24 old build folders C:\wtdep* go after 17:30Z (owner agreed to clearing old deploy folders, asked in the clean-up session); their commits are kept in local branches archive/uac-wtdep<number>.
+- 2027-01-02: rules-engine-r1, last payable day at a named stage: AGREE at d3f4340d0fdf9b599dd6d11f46c59730e9725586 by reading; PR number and landed SHA to come; its first caller comes to uac-r2.
