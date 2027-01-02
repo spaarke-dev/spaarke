@@ -813,6 +813,7 @@ jobs:
             'tests/scripts/Deploy-ControlPlane.Tests.ps1'
             'tests/scripts/Deploy-BffApi.StopFirst.Tests.ps1'
             'tests/scripts/Set-IpFactsChangedJobType.Tests.ps1'
+            'tests/scripts/Add-DocketingRequestType.Tests.ps1'
             'tests/scripts/Set-IpFilingTypeCreatingActions.Tests.ps1'
             'tests/scripts/IpSchemaChecks.Tests.ps1'
           )

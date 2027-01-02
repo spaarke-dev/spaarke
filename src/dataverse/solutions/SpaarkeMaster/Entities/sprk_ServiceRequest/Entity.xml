@@ -1837,6 +1837,11 @@
                   <label description="Trademark Search" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000004" ExternalValue="" IsHidden="0">
+                <labels>
+                  <label description="Docketing" languagecode="1033" />
+                </labels>
+              </option>
             </options>
           </optionset>
           <displaynames>
