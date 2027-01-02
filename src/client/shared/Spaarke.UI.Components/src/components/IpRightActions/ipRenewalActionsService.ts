@@ -99,6 +99,7 @@ export function canBeReported(outcome: IpRenewalChoice): boolean {
 export function renewalStateLabel(outcome: string): string {
   if (isOutcome(outcome)) return IP_RENEWAL_OUTCOME_LABELS[outcome];
   if (outcome === 'NONE') return 'Open';
+  if (outcome === 'NOT_PAID') return 'Not paid';
   return outcome === 'ON_HOLD' ? 'On hold' : 'Another result';
 }
 

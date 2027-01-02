@@ -452,7 +452,7 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// Whether the period is finished another way than a standing instruction (agreed with rules-engine-r1): paid, paid by another channel, not
-    /// payable or cancelled; a person's own Abandon (actor User); or a lapse positively read (the row's pipeline Lapsed, or the right Closed
+    /// payable, cancelled or not paid; a person's own Abandon (actor User); or a lapse positively read (the row's pipeline Lapsed, or the right Closed
     /// with a closed reason read as LAPSED). A standing instruction's Abandon is never Settled merely because it is abandoned. Every column it
     /// reads is in <see cref="SettledColumns"/>.
     /// </summary>
@@ -465,7 +465,7 @@ internal static class IpRenewalDecisionRules
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(right);
         return IpFactCodes.IsPaidOutcome(row.Outcome)
-               || row.Outcome is OutcomeNotPayable or OutcomeCancelled
+               || row.Outcome is OutcomeNotPayable or OutcomeCancelled or IpFactCodes.OutcomeNotPaid
                || (row.Decision == DecisionAbandon && row.DecisionActor == ActorUser)
                || row.Pipeline == PipelineLapsed
                || right.LapseRead;

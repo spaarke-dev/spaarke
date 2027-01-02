@@ -358,7 +358,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "it names no right": Row.Attributes.Remove("sprk_rightid"); break;
             case "it names a design item": Row["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", Guid.NewGuid()); break;
             case "it names another period": Row["sprk_periodnumber"] = 9; break;
-            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000006); break;
+            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000007); break;
             case "its creator is not found": Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.MissingUser); break;
             case "it names another right":
                 Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);

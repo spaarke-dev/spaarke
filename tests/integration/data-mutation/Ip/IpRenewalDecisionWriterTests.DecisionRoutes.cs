@@ -378,6 +378,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         { "a paid period", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "a payment that was made", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "closed by another way", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
+        { "not paid", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "the pipeline is lapsed", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "a closed right", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "left behind by a reinstatement", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
@@ -404,6 +405,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                 Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
                 break;
             case "closed by another way": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel); break;
+            case "not paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "the pipeline is lapsed": Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed); break;
             case "a closed right": CloseRight("SOLD"); break;
             case "left behind by a reinstatement": OfThisWriter(Reinstated(4)); break;

@@ -1833,8 +1833,11 @@ public sealed class DecisionRecordWriter
         if (g.Reason.Length > ReasonMaxLength) throw Invalid("Reason is too long for sprk_reason.");
         if (string.IsNullOrWhiteSpace(g.ProposedActionCode)) throw Invalid("ProposedActionCode is required.");
         if (g.ProposedActionCode.Length > ActionCodeMaxLength) throw Invalid("ProposedActionCode is too long for sprk_actioncode.");
-        // Free text here, and stored in the column the reinstatement's readers ask: that code belongs to the reinstatement's own entry (task 064).
-        if (DecisionActionCatalog.TryGetIpReinstate(g.ProposedActionCode.Trim(), out _)) throw Invalid("ProposedActionCode is a code of another entry.");
+        // Free text here, and stored in the column the readers of a reinstatement and of a lapse ask: those codes belong to entries of their own (task 064),
+        // in whatever case they are typed.
+        var typed = g.ProposedActionCode.Trim().ToLowerInvariant();
+        if (DecisionActionCatalog.TryGetIpReinstate(typed, out _) || DecisionActionCatalog.TryGetIpLapse(typed, out _))
+            throw Invalid("ProposedActionCode is a code of another entry.");
         if (string.IsNullOrWhiteSpace(g.ProposedActionLabel)) throw Invalid("ProposedActionLabel is required.");
 
         var definition = new DecisionActionDefinition(

@@ -235,6 +235,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("the same decision of a person", IpRenewalDecisionRules.DecisionSameCode)]
     [InlineData("a payment under way", IpRenewalDecisionRules.PaymentUnderWayCode)]
     [InlineData("a paid period", IpRenewalDecisionRules.DecisionClosedCode)]
+    [InlineData("a period that was not paid", IpRenewalDecisionRules.DecisionClosedCode)]
     [InlineData("a closed right", IpRenewalDecisionRules.NotFoundCode)]
     [InlineData("an inactive right", IpRenewalDecisionRules.NotFoundCode)]
     [InlineData("a design item", IpRenewalDecisionRules.NotFoundCode)]
@@ -258,6 +259,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                 Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineReminderSent);
                 break;
             case "a paid period": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
+            case "a period that was not paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "a closed right": CloseRight("SOLD"); break;
             case "an inactive right": _rights[Right]["statecode"] = new OptionSetValue(1); break;
             case "no due date": Row.Attributes.Remove("sprk_duedate"); break;

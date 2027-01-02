@@ -319,18 +319,34 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
         DecisionActionCatalog.TryGetIpRenewal(code, out _).Should().BeFalse();
     }
 
-    /// <summary>Every general way of recording a decision, each with everything else in order.</summary>
-    [Theory]
-    [InlineData("a Signal's decision")]
-    [InlineData("a follow-on")]
-    [InlineData("a billing decision")]
-    [InlineData("a Procedure's decision")]
-    [InlineData("a gate's decision")]
-    [InlineData("a close")]
-    [InlineData("a standing renewal instruction")]
-    public async Task EveryGeneralWayOfRecordingADecision_RefusesTheReinstateCode(string way)
+    public static TheoryData<string, string> EachWayWithEachCode()
     {
-        const string code = DecisionActionCatalog.IpReinstateCode;
+        var data = new TheoryData<string, string>();
+        foreach (var code in new[] { DecisionActionCatalog.IpReinstateCode, DecisionActionCatalog.IpRenewalLapsedCode, " IP-Reinstate ", "IP-Renewal-Lapsed" })
+        {
+            foreach (var way in new[]
+                     {
+                         "a Signal's decision",
+                         "a follow-on",
+                         "a billing decision",
+                         "a Procedure's decision",
+                         "a gate's decision",
+                         "a close",
+                         "a standing renewal instruction",
+                     })
+            {
+                data.Add(way, code);
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>Every general way of recording a decision, each with everything else in order. The code of the reinstatement and that of the system's lapse are refused.</summary>
+    [Theory]
+    [MemberData(nameof(EachWayWithEachCode))]
+    public async Task EveryGeneralWayOfRecordingADecision_RefusesTheReinstateCode(string way, string code)
+    {
         var (h, writer) = World();
         var right = new DecisionRecordRef("sprk_ipright", RightId);
         var values = new Dictionary<string, object?> { ["stage"] = StageId, ["reinstatedOn"] = "2026-12-01", ["fee"] = "PAID" };

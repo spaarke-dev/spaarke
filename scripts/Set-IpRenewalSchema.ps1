@@ -24,7 +24,7 @@
     Column groups (design 9.2): what (right, design item, classes renewed, period, basis date and kind), when (due date,
     grace-period end, instruction deadline, original due date, manually pinned, due with the grant fee, periods covered),
     decision (decision, who and when, reason; the decision actor can be the standing instruction), outcome (Paid, Paid by
-    another channel, Not payable, Abandoned, Cancelled, On hold), agent confirmation (value, by, on), payer (kind, reference,
+    another channel, Not payable, Abandoned, Cancelled, On hold, Not paid), agent confirmation (value, by, on), payer (kind, reference,
     paid on), money (official fee, service fee, surcharge, estimate or actual, quote and order links, the invoice lookup; the currency is
     the platform's transactioncurrencyid, created with the first money column), pipeline, basis facts (entity size applied,
     claims counted, classes or designs counted), engine output reference, the family stamp sprk_regardingipfamily and the
@@ -155,7 +155,7 @@ function Test-RuleColumn {
 $BasisKindLabels = @('Filing date', 'Grant date', 'Registration date', 'International registration date', 'Term expiry')
 $DecisionLabels = @('Undecided', 'Pay', 'Abandon', 'Hold')
 $DecisionActorLabels = @('User', 'Standing instruction')
-$OutcomeLabels = @('Paid', 'Paid by another channel', 'Not payable', 'Abandoned', 'Cancelled', 'On hold')
+$OutcomeLabels = @('Paid', 'Paid by another channel', 'Not payable', 'Abandoned', 'Cancelled', 'On hold', 'Not paid')
 $PayerKindLabels = @('Provider', 'Agent', 'In-house')
 $AmountBasisLabels = @('Estimate', 'Actual')
 $PipelineLabels = @('Unprocessed', 'Reminder sent', 'Instructed to pay', 'Instructed to abandon', 'Paid, awaiting receipt', 'Receipt received', 'Closed', 'Abandoned', 'Lapsed')
@@ -205,7 +205,7 @@ $RenewalColumns = @(
     L 'sprk_decidedbyid' 'sprk_DecidedById' 'Decided By' 'systemuser' 'The user who decided. Empty when the standing instruction decided.' -Delete 'RemoveLink' -Rel 'sprk_systemuser_iprenewal_decidedby'
     Dtm 'sprk_decidedon' 'sprk_DecidedOn' 'Decided On' 'When the decision was recorded.'
     @{ K = 'Memo'; N = 'sprk_decisionreason'; S = 'sprk_DecisionReason'; D = 'Decision Reason'; Max = 2000; Desc = 'Why (required for an abandon; the Decision Record holds the entry).' }
-    C 'sprk_outcome' 'sprk_Outcome' 'Outcome' $OutcomeLabels 'The terminal outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled or on hold. A period is recorded when it has a terminal outcome.'
+    C 'sprk_outcome' 'sprk_Outcome' 'Outcome' $OutcomeLabels 'The outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled, on hold or not paid. A period is recorded when it is paid, paid by another channel, abandoned or not paid.'
     # Agent confirmation
     S 'sprk_agentconfirmation' 'sprk_AgentConfirmation' 'Agent Confirmation' 200 'The agent''s confirmation (a reference or a value), separate from the client''s instruction (R-07).'
     S 'sprk_agentconfirmedby' 'sprk_AgentConfirmedBy' 'Agent Confirmed By' 100 'The person at the agent who confirmed, as the agent gave it (R-07).'

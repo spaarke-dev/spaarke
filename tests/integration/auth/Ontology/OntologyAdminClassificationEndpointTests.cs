@@ -41,6 +41,10 @@ public class OntologyAdminClassificationEndpointTests : IClassFixture<Classifica
 
     private readonly ClassificationTestFixture _f;
 
+    /// <summary>A new caller for every test: "dataverse-query" allows 50 requests a minute per caller on the host this class shares, and the
+    /// requests over that wait in its queue for up to a minute (#2067).</summary>
+    private readonly string _callerOid = $"oid-103-{Guid.NewGuid():N}";
+
     public OntologyAdminClassificationEndpointTests(ClassificationTestFixture fixture)
     {
         _f = fixture;
@@ -52,7 +56,7 @@ public class OntologyAdminClassificationEndpointTests : IClassFixture<Classifica
         using var client = _f.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         if (authenticated)
         {
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "oid-103");
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _callerOid);
         }
 
         using var request = new HttpRequestMessage(method, route);
