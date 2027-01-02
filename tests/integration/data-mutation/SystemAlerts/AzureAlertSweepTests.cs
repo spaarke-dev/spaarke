@@ -114,6 +114,18 @@ public sealed class AzureAlertSweepTests
     }
 
     [Fact]
+    public async Task Run_AnyAnswer_LogsHowManyAlertsAzureReturnedAndHowManyAreFired()
+    {
+        _azure.Answer(Page([Alert("Kestrel-rule"), Alert("Kestrel-quiet", "Resolved"), Alert("Kestrel-quiet", "Resolved")]));
+        await RunAsync();
+        _logs.AllText().Should().Contain("Azure returned 3 alerts, 1 of them fired");
+
+        _azure.Answer(Page([]));
+        await RunAsync();
+        _logs.AllText().Should().Contain("Azure returned 0 alerts, 0 of them fired");
+    }
+
+    [Fact]
     public async Task Run_FiredAlertOfAnUnknownRuleWithLineBreaksAndALongName_LogsOneShortLine()
     {
         var start = "Kestrel\r\nSecond\u2028Third";

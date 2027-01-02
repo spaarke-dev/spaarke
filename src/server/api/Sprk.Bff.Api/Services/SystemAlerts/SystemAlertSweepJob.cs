@@ -160,6 +160,10 @@ public sealed class SystemAlertSweepJob : IScheduledJob
     {
         var alerts = await azure.ReadAsync(resourceGroupId, ct).ConfigureAwait(false); // throws unless the whole answer was read
 
+        // Without the right to read them Azure can also answer with an empty list, which no alert row would show.
+        _logger.LogInformation(
+            "System alert sweep: Azure returned {Returned} alerts, {Fired} of them fired", alerts.Count, alerts.Count(alert => alert.Fired));
+
         foreach (var kind in alerts.GroupBy(alert => alert.Code))
         {
             var fired = kind.Where(alert => alert.Fired).ToList();

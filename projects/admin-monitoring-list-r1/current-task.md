@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 018 - Step 1 on dev. 24 of 30 done; the last merges are PR 5038 and, for 025, PR 5145 of spaarke-rules-engine-r1 |
+| **Task** | 018 - Step 1 on dev. 24 of 30 done; last merge PR 5228. No uncommitted code |
 | **Step** | The read-only checks are done (`notes/018-step-1-dev.md`, `notes/028-step-2-on-dev.md`) |
-| **Status** | waits for the owner. The alerts are on for dev since 2026-12-30; no group is named, so no bell and no e-mail |
-| **Next Action** | With the owner's answer: group and role on dev, then the bell, the e-mail and a test user without the role |
+| **Status** | The release coordinator reports the owner's yes to both (2027-01-02, dev only) and has the instructions for the group, the role and the two settings. It carries them out with BFF build 130 or later; uac-r2 first confirms that the yes covers the role |
+| **Next Action** | The build must hold the log line with the number of Azure alerts. After the restart: one source more in the sweep's heartbeat, unread 0; that number equals an administrator's read of the same minute (an empty answer or 403 goes to uac-r2 first); the owner closes the row `communications:held`, which opens again with one bell and one e-mail; then a test user without the role |
 
 ## State
 
