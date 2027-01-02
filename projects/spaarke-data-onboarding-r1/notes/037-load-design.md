@@ -49,3 +49,6 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 - Until slice 5 writes the deferred lookups of a matched row by record id and row version, a load that has such rows is refused before the first write, with a count.
 - Slice 6: the order between tables, and events under an event or a communication: agreed with conditions (private notes). A resume computes the same levels as the run it continues.
 - Slice 6 also: the two event lookups `sprk_regardingevent` and `sprk_regardingcommunication` lose their `deferred` mark in the descriptor and the canonical format is generated again. Until then a mapping that fills either is refused when it is loaded.
+- Slice 3, or the first product caller: in both passes the writer reads the two policy columns of the batch. `NoTriggerPolicyApplies` on a batch with a text or a hash, a policy whose hash is not the batch's, and columns that cannot be read each refuse the call.
+- Slice 6, tests: levels come from the stored plan or from the same frozen rows; a parent that is there already on a resume does not move its children to another level.
+- To uac-r2 before a change: `DeferredColumnRule` and the lists it reads, `PassRefusal`, `LaterOutcome`, the skip in `ApplyDecision`, `EnsureNoPolicyTestsAsync`, `NeverUpdatedByAMatch`, and the first product caller of the writer.
