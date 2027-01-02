@@ -1141,6 +1141,9 @@ public static class DecisionActionCatalog
     /// <summary>A person records the true outcome of a renewal period that is stated as closed by mistake.</summary>
     public const string IpRenewalTrueOutcomeCode = "ip-renewal-true-outcome";
 
+    /// <summary>A person changes the decision on a renewal period without closing a Task.</summary>
+    public const string IpRenewalDecisionChangedCode = "ip-renewal-decision-changed";
+
     private static DecisionActionDefinition IpPeriodClose(string code, string label, string effect, params DecisionActionParameter[] parameters) =>
         new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
             [new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"), .. parameters],
@@ -1150,11 +1153,12 @@ public static class DecisionActionCatalog
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: false, RecordOfTruthImpact: true) };
 
     /// <summary>
-    /// What a person records about closing a renewal period by hand, a closed set of its own, recorded ONLY by
-    /// <c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c> (the two closes) and <c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c> (the statement of a
-    /// mistake and the true outcome). It is not part of <see cref="IpRenewalActions"/>, so the standing entry and the rules engine's user decisions accept none
-    /// of these codes; and it is in no other set, so no other entry does. Judgement: a person states what happened. Not reversible: a record stands, and a
-    /// mistake is stated in a record of its own. Each parameter code is the <c>Values</c> key the writer records.
+    /// What a person records about a renewal period by hand, a closed set of its own, recorded ONLY by
+    /// <c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c> (the two closes), <c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c> (the statement of a
+    /// mistake and the true outcome) and <c>DecisionRecordWriter.WriteIpPeriodDecisionChangeAsync</c> (a change of the decision). It is not part of
+    /// <see cref="IpRenewalActions"/>, so the standing entry and the rules engine's user decisions accept none of these codes; and it is in no other set, so no
+    /// other entry does. Judgement: a person states what happened, or decides. Not reversible: a record stands, and a mistake is stated in a record of its own.
+    /// Each parameter code is the <c>Values</c> key the writer records.
     /// </summary>
     private static readonly DecisionActionDefinition[] IpPeriodCloseDefinitions = SeparateIpPeriodClose(
     [
@@ -1170,6 +1174,10 @@ public static class DecisionActionCatalog
             new("outcome", "Outcome", DecisionParameterKind.Text, Required: true),
             new("paidOn", "Paid on", DecisionParameterKind.Date, Required: false),
             new("reference", "Reference", DecisionParameterKind.Text, Required: false)),
+        IpPeriodClose(IpRenewalDecisionChangedCode, "Change the decision on the period", "Replaces the decision on the renewal period",
+            new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+            new("lastPayableDate", "Last payable date", DecisionParameterKind.Date, Required: true),
+            new("decision", "Decision", DecisionParameterKind.Text, Required: true)),
     ]);
 
     /// <summary>Throws when a period-close code is also a code of another set.</summary>

@@ -4811,8 +4811,8 @@ public sealed class DecisionRecordWriter
     /// and reason again return the first record (AlreadyRecorded).
     /// </summary>
     /// <param name="facts">What was closed and by whom, without <see cref="Ip.Renewals.IpPeriodRecordFacts.DecidedOnToWrite"/>: this entry sets it, later
-    /// than the row's decided-on and than every earlier trusted close of the same renewal. A close whose row write did not follow therefore never states the
-    /// value a later close writes.</param>
+    /// than the row's decided-on and than every earlier trusted close, and change of the decision, of the same renewal. A close whose row write did not follow
+    /// therefore never states the value a later close writes.</param>
     /// <param name="reason">Why, in the person's words; stored without the space around it, never logged.</param>
     /// <param name="identities">The identities the earlier records are checked with.</param>
     /// <remarks>
@@ -4850,8 +4850,48 @@ public sealed class DecisionRecordWriter
             correction.Facts, correction.Person, correction.Reason, correction.Reference, correction.RowDecidedOn, identities, ct);
     }
 
+    /// <summary>
+    /// Writes the ONE Decision Record of a person's change of the decision on a period, as <see cref="WriteIpPeriodCloseAsync"/> writes a close, before the
+    /// row changes. Its decided-on is later than the row's and than every trusted close and change of the same renewal states. The reason may be left out,
+    /// except to and from Abandon.
+    /// </summary>
+    /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: the entries of a close and of a correction. Extension: they take a close's facts and
+    /// a correction; the lookup, the comparison, the filing and the create are the shared ones. Cost of doing nothing: a decision is changed with no record of
+    /// who did it. <b>Callers.</b> Internal and pinned: <c>IpPeriodCloseCallerGuardTests</c>.</remarks>
+    /// <param name="facts">What the change is about. <c>DecidedOnToWrite</c> is set here and refused when it is handed in.</param>
+    /// <param name="reason">Why, or null; stored without the space around it, never logged.</param>
+    /// <param name="identities">The identities the earlier records are checked with.</param>
+    /// <exception cref="DecisionRecordRefusedException">As <see cref="WriteIpPeriodCloseAsync"/>.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal Task<DecisionRecordWriteResult> WriteIpPeriodDecisionChangeAsync(
+        Ip.Renewals.IpDecisionChangeFacts facts, string? reason, ApplicationRecordIdentities identities, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return WriteIpPeriodRecordAsync(facts, facts.ChangedBy, reason, reference: null, facts.PriorDecidedOn, identities, ct);
+    }
+
+    /// <summary>
+    /// Whether a Decision Record about IP right <paramref name="rightId"/> can be filed: the right is there and names exactly one family. By the derivation that
+    /// the entries above file by. Writes nothing. For a route that answers before it writes.
+    /// </summary>
+    /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: the filing step of the entries above. Extension: it runs inside a write. Cost of
+    /// doing nothing: a form offers an answer that cannot be recorded, and the person is told to try again.</remarks>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.FilingFailed"/>: it could not be read; a retry may answer.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<bool> IsIpRightUnderOneFamilyAsync(Guid rightId, CancellationToken ct)
+    {
+        var subject = new DecisionRecordRef(IpRightTable, rightId);
+        var derived = await _coreAncestors.ResolveStampsAsync(subject.Entity, subject.Id, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
+        if (!derived.Succeeded)
+        {
+            return derived.IsPermanent ? false : throw FilingFailed(subject, derived.Error);
+        }
+
+        return derived.Stamps is [var own] && string.Equals(own.EntityType, IpFamilyTable, StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<DecisionRecordWriteResult> WriteIpPeriodRecordAsync(
-        Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string reason, string? reference, DateTime? rowDecidedOn, ApplicationRecordIdentities identities,
+        Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string? reason, string? reference, DateTime? rowDecidedOn, ApplicationRecordIdentities identities,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(identities);
@@ -5002,16 +5042,17 @@ public sealed class DecisionRecordWriter
     }
 
     /// <summary>The stable hash of such an entry (stored in <c>sprk_steps</c> beside the key): its code, the facts as handed in (without the decided-on
-    /// this writer sets), the person and the reason's hash.</summary>
-    internal static string IpPeriodRecordHash(Ip.Renewals.IpPeriodRecordFacts facts, string code, Guid person, string reason)
+    /// this writer sets, and for a close without who made the earlier decision, which a repeat takes from the stored record), the person and the reason's
+    /// hash.</summary>
+    internal static string IpPeriodRecordHash(Ip.Renewals.IpPeriodRecordFacts facts, string code, Guid person, string? reason)
     {
         ArgumentNullException.ThrowIfNull(facts);
         var canonical = new
         {
             code,
-            facts = facts.ToFactValues(),
+            facts = (facts is Ip.Renewals.IpPeriodCloseFacts close ? close with { PriorActor = null, PriorDecidedBy = null } : facts).ToFactValues(),
             person,
-            reasonHash = Ip.Renewals.IpPeriodCloseRecords.HashOf(reason),
+            reasonHash = reason is null ? null : Ip.Renewals.IpPeriodCloseRecords.HashOf(reason),
         };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
     }
@@ -5033,22 +5074,25 @@ public sealed class DecisionRecordWriter
 
     /// <summary>The checks of such an entry, with no I/O, and its plan: one taken step under the facts' code, Judgement, Authorized, asked by the person who
     /// confirmed it. No refusal repeats the reason or the reference.</summary>
-    private static Plan ValidateIpPeriodRecord(Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string reason, string? reference)
+    private static Plan ValidateIpPeriodRecord(Ip.Renewals.IpPeriodRecordFacts facts, Guid person, string? reason, string? reference)
     {
         static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
 
         if (!facts.IsComplete()) throw Invalid("The entry's facts are not complete, or do not fit the renewal period.");
         if (facts.DecidedOnToWrite is not null) throw Invalid("The decided-on for the row is set here, never handed in.");
         if (person == Guid.Empty || (facts.Person is { } named && named != person)) throw Invalid("The entry names the person who made it.");
-        if (string.IsNullOrWhiteSpace(reason)) throw Invalid("A reason is required.");
-        if (reason.Trim().Length > ReasonMaxLength) throw Invalid("The reason is too long for sprk_reason.");
+        // Only a change of the decision can be without one, and its facts then name none.
+        var withoutReason = reason is null && facts is Ip.Renewals.IpDecisionChangeFacts { ReasonHash: null };
+        if (!withoutReason && string.IsNullOrWhiteSpace(reason)) throw Invalid("A reason is required.");
+        if (reason?.Trim().Length > ReasonMaxLength) throw Invalid("The reason is too long for sprk_reason.");
         var (reasonHash, referenceHash) = facts switch
         {
             Ip.Renewals.IpPeriodCloseFacts close => (close.ReasonHash, null),
             Ip.Renewals.IpTrueOutcomeFacts answer => (answer.ReasonHash, answer.ReferenceHash),
+            Ip.Renewals.IpDecisionChangeFacts change => (change.ReasonHash ?? string.Empty, null),
             _ => ((string?)null, (string?)null),
         };
-        if (reasonHash is not null && reasonHash != Ip.Renewals.IpPeriodCloseRecords.HashOf(reason)) throw Invalid("The facts name another reason.");
+        if (reasonHash is not null && reasonHash != (reason is null ? string.Empty : Ip.Renewals.IpPeriodCloseRecords.HashOf(reason))) throw Invalid("The facts name another reason.");
         if ((referenceHash is null) != string.IsNullOrWhiteSpace(reference)
             || (referenceHash is not null && referenceHash != Ip.Renewals.IpPeriodCloseRecords.HashOf(reference!)))
         {
@@ -5081,6 +5125,12 @@ public sealed class DecisionRecordWriter
                 values["reference"] = reference?.Trim();
                 outcome = "Recorded";
                 break;
+            case Ip.Renewals.IpDecisionChangeFacts change:
+                values["dueDate"] = Day(change.DueDate);
+                values["lastPayableDate"] = Day(change.LastPayableDate);
+                values["decision"] = change.ChangedDecision;
+                outcome = "Changed";
+                break;
         }
 
         var step = new DecisionRecordStep(definition.Code, Taken: true, values, outcome, [new DecisionRecordRef(IpRightTable, facts.RightId)]);
@@ -5092,7 +5142,7 @@ public sealed class DecisionRecordWriter
     /// <summary>The review shape the shared builders read: the person as confirmer, no policy version, no Signal, filed under the right, the family as the
     /// core.</summary>
     private static DecisionRecordRequest IpPeriodRecordReview(
-        Ip.Renewals.IpPeriodRecordFacts facts, Plan plan, Guid key, DecisionRecordCore core, Guid person, string reason, DateTimeOffset decidedOn) => new(
+        Ip.Renewals.IpPeriodRecordFacts facts, Plan plan, Guid key, DecisionRecordCore core, Guid person, string? reason, DateTimeOffset decidedOn) => new(
         ReviewId: key,
         PolicyVersionId: Guid.Empty,
         Core: core,
@@ -5106,7 +5156,7 @@ public sealed class DecisionRecordWriter
         FactValues: facts.ToFactValues(),
         DeciderRole: "ip-right-editor",
         Because: null,
-        Reason: reason.Trim());
+        Reason: reason?.Trim());
 
     /// <summary>
     /// The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a human billing decision stores the D-122 set it read before its

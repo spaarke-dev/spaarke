@@ -86,7 +86,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
-            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time,
+            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync,
+            Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, _time,
             Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _log, _bffApplications);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>

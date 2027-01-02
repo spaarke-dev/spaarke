@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
@@ -84,6 +85,10 @@ internal sealed record IpRenewalStandingFacts(
     /// here, and answer <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>.</summary>
     public bool FamilyUnread { get; init; }
 
+    /// <summary>The parent and the family that the right names, whether or not their rows were found; null when it names none.</summary>
+    public Guid? ParentId { get; init; }
+    public Guid? FamilyId { get; init; }
+
     /// <summary>The three levels in resolution order, for <see cref="IpFactCodes.InstructionFor"/> (task 064c-1): the ONE resolver.</summary>
     internal IReadOnlyList<IpInstructionLevel> InstructionLevels =>
     [
@@ -147,6 +152,9 @@ internal sealed record IpRenewalDecisionVerdict(
     /// close it (<see cref="IpRenewalDecisionRules.LapseDateNoZoneCode"/>; the writer logs and counts it).</summary>
     public bool LapseDateNoZone { get; init; }
 
+    /// <summary>The period has a payment under way and its pipeline is empty (<see cref="IpRenewalDecisionRules.PaymentStepMissingCode"/>; the writer logs it).</summary>
+    public bool PaymentStepMissing { get; init; }
+
     internal static IpRenewalDecisionVerdict Refuse(string code) => new(IpRenewalDecisionVerdictKind.Refuse, code, Empty);
 
     internal static IpRenewalDecisionVerdict Already() =>
@@ -169,13 +177,14 @@ internal sealed record IpRenewalDecisionVerdict(
 /// <para><b>Columns written</b> (task-064-notes.md §2; option values by label order, Set-IpRenewalSchema.ps1):</para>
 /// <list type="bullet">
 /// <item>PAY: decision Pay, actor User, decided by and on, the reason (or cleared), On hold cleared (any other outcome untouched), pipeline
-/// Instructed to pay.</item>
+/// Instructed to pay; while a payment is under way (<see cref="IsPaymentUnderWay"/>) the pipeline is untouched. Then neither ABANDON nor HOLD is written.</item>
 /// <item>ABANDON: decision Abandon, actor User, decided by and on, the reason (required), outcome Abandoned, pipeline Abandoned; the right moves
 /// to Will lapse (owner 2026-12-19; a seam until 064f seeds the stage).</item>
 /// <item>HOLD: decision Hold, actor User, decided by and on, the reason (or cleared), outcome On hold; pipeline untouched.</item>
 /// <item>The due-date outcome: outcome Paid, pipeline Paid, awaiting receipt, paid on; the decision columns untouched.</item>
 /// <item>The withdrawal of a standing decision: decision, actor, decided by, reason and pipeline cleared, and the outcome when it is Abandoned; decided on is
 /// the withdrawal's own, because the next decision's record is keyed on it.</item>
+/// <item>A person's change of the decision (<see cref="DecideChange"/>): the columns of PAY, ABANDON or HOLD above.</item>
 /// <item>A person's close: the outcome (Paid by another channel or Not payable), decided by and on; pipeline cleared; decision, actor and reason
 /// untouched.</item>
 /// <item>The true outcome of a period closed by mistake: the outcome, decided by and on, always, also for the outcome the row already has; paid on for Paid,
@@ -224,8 +233,13 @@ internal static class IpRenewalDecisionRules
 
     // sprk_pipeline: Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed,
     // Abandoned, Lapsed.
+    internal const long PipelineUnprocessed = 100000000;
+    internal const long PipelineReminderSent = 100000001;
     internal const long PipelineInstructedToPay = 100000002;
+    internal const long PipelineInstructedToAbandon = 100000003;
     internal const long PipelinePaidAwaitingReceipt = 100000004;
+    internal const long PipelineReceiptReceived = 100000005;
+    internal const long PipelineClosed = 100000006;
     internal const long PipelineAbandoned = 100000007;
     internal const long PipelineLapsed = 100000008;
 
@@ -324,8 +338,35 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final (correction): the period cannot become Abandoned while the right has a later period of the same series.</summary>
     internal const string LaterPeriodExistsCode = "ip_renewal.later_period_exists";
 
-    /// <summary>Final (a person's entries): the person does not hold Write on the renewal row now. Nothing was written.</summary>
+    /// <summary>Final (a person's entries): the person does not hold Write on the renewal row now, or for a change of the decision on the right. The row was not
+    /// written.</summary>
     internal const string WriteNotHeldCode = "ip_renewal.write_not_held";
+
+    /// <summary>Final (change of the decision): the period already has this decision, made by a person.</summary>
+    internal const string DecisionSameCode = "ip_renewal.decision_same";
+
+    /// <summary>Final (change of the decision): the period is stated as closed by mistake.</summary>
+    internal const string MistakeStatedCode = "ip_renewal.mistake_stated";
+
+    /// <summary>Retryable (change of the decision): whether the period is stated as closed by mistake could not be read.</summary>
+    internal const string StatementsUnreadableCode = "ip_renewal.statements_unreadable";
+
+    /// <summary>Final (change of the decision): the period is abandoned, and its last day to pay has passed.</summary>
+    internal const string LapseDatePassedCode = "ip_renewal.lapse_date_passed";
+
+    /// <summary>Final (a person's close, before its record, and a change of the decision): the dates of the row do not fit together
+    /// (<see cref="DatesFit"/>).</summary>
+    internal const string DatesDoNotFitCode = "ip_renewal.dates_do_not_fit";
+
+    /// <summary>Final (change of the decision): the right is not under exactly one family, so the change cannot be recorded. Not
+    /// <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>, which a retry can answer.</summary>
+    internal const string FamilyMissingCode = "ip_renewal.family_missing";
+
+    /// <summary>Final: a payment of the period is under way (<see cref="IsPaymentUnderWay"/>), so neither a Hold nor an Abandon is stored.</summary>
+    internal const string PaymentUnderWayCode = "ip_renewal.payment_under_way";
+
+    /// <summary>Not an error, for the log: the period has a payment under way and its pipeline is empty.</summary>
+    internal const string PaymentStepMissingCode = "ip_renewal.payment_step_missing";
 
     /// <summary>Final: the engine does not confirm the due-date Task the outcome entry names.</summary>
     internal const string TaskUnconfirmedCode = "ip_renewal.task_unconfirmed";
@@ -661,8 +702,25 @@ internal static class IpRenewalDecisionRules
         hasLaterPeriod || LapseDatePassed(row, nowUtc) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
 
     /// <summary>
+    /// Whether a payment of the period is under way, by the row as read (its decision, outcome and pipeline): the decision is Pay and its pipeline is no longer
+    /// Instructed to pay, or its outcome is no longer open. THE one predicate, for W5, for a preview and for a caller that asks before it closes a Task; W5's own
+    /// judgement of the current row decides. An empty pipeline counts. A closed outcome counts as well, so a caller asks first whether the period is open, or asks
+    /// <see cref="PaymentStepOf"/>. Pure.
+    /// </summary>
+    internal static bool IsPaymentUnderWay(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.Decision == DecisionPay && (row.Pipeline != PipelineInstructedToPay || !IpFactCodes.IsOpenOutcome(row.Outcome));
+    }
+
+    /// <summary>The step of the payment under way (<see cref="IsPaymentUnderWay"/>) of a period that is still open, as a record's facts name it
+    /// (<see cref="IpRenewalDecisionKey.PaymentStepText"/>); null when there is none, and for a period that is not open.</summary>
+    internal static string? PaymentStepOf(IpRenewalDecisionRow row) =>
+        IsPaymentUnderWay(row) && IpFactCodes.IsOpenOutcome(row.Outcome) && !IsDecisionClosed(row) ? IpRenewalDecisionKey.PaymentStepText(row.Pipeline) : null;
+
+    /// <summary>
     /// The verdict for a row that <see cref="HoldsEndedStandingDecision"/>, withdrawn at <paramref name="now"/> (<see cref="IpRenewalDecisionKey.NextDecidedOn"/>):
-    /// a Pay is withdrawn while its pipeline is still Instructed to pay, because any later step means that somebody acted on it; an Abandon unless it
+    /// a Pay is withdrawn unless its payment is under way (<see cref="IsPaymentUnderWay"/>); an Abandon unless it
     /// <paramref name="abandonStays"/> (<see cref="AbandonStays"/>). What stays is not written. Every cleared column is named, so
     /// <see cref="AfterWrite"/> sees the row as it will be.
     /// </summary>
@@ -670,7 +728,7 @@ internal static class IpRenewalDecisionRules
     {
         ArgumentNullException.ThrowIfNull(row);
         var isAbandon = row.Decision == DecisionAbandon;
-        if (isAbandon ? abandonStays : row.Pipeline != PipelineInstructedToPay || !IpFactCodes.IsOpenOutcome(row.Outcome))
+        if (isAbandon ? abandonStays : IsPaymentUnderWay(row))
         {
             return new IpRenewalDecisionVerdict(
                 IpRenewalDecisionVerdictKind.NothingToDecide, isAbandon ? StandingAbandonKeptCode : StandingPayKeptCode, new Dictionary<string, object?>());
@@ -895,7 +953,8 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>Whether <paramref name="facts"/>, of a trusted record, are those of <paramref name="input"/>: a person's close or a true outcome of this
-    /// renewal, with this outcome and, for a true outcome, this statement and this reason. A record that says the statement was not trusted is for the
+    /// renewal, with this outcome and, for a true outcome, this statement and this reason; or a change of its decision to this one, by this person, with this
+    /// reason or none. A record that says the statement was not trusted is for the
     /// administrator's entry alone, and that entry takes no other.</summary>
     internal static bool IsThisCallsRecord(IpRenewalDecisionInput input, IpPeriodRecordFacts facts)
     {
@@ -907,6 +966,10 @@ internal static class IpRenewalDecisionRules
                                          && answer.TrueOutcome == input.Outcome
                                          && answer.StatementId == input.StatementId
                                          && input.Reason is { } reason && answer.ReasonHash == IpPeriodCloseRecords.HashOf(reason),
+            IpDecisionChangeFacts change => input.Entry == IpRenewalDecisionEntry.DecisionChange
+                                            && change.ChangedDecision == input.Decision
+                                            && change.ChangedBy == input.Person
+                                            && change.ReasonHash == (input.Reason is { } why ? IpPeriodCloseRecords.HashOf(why) : null),
             _ => false,
         };
     }
@@ -931,7 +994,8 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// Whether the row was written with the record of <paramref name="facts"/>: its outcome, its person and its decided-on, and the date paid for a true
-    /// outcome. The person is part of it, so another person's record of the same moment and outcome is never "already written".
+    /// outcome; for a change of the decision its decision and the actor User, whatever the outcome. The person is part of it, so another person's record of the
+    /// same moment and outcome is never "already written".
     /// </summary>
     internal static bool HoldsRecord(IpRenewalDecisionRow row, IpPeriodRecordFacts facts, Guid person)
     {
@@ -940,6 +1004,7 @@ internal static class IpRenewalDecisionRules
         {
             IpPeriodCloseFacts close => row.Outcome == OutcomeOptionOf(close.Outcome),
             IpTrueOutcomeFacts answer => row.Outcome == OutcomeOptionOf(answer.TrueOutcome) && row.PaidOn == answer.PaidOn,
+            IpDecisionChangeFacts change => row.Decision == OptionOf(change.ChangedDecision) && row.DecisionActor == ActorUser,
             _ => false,
         };
     }
@@ -1042,23 +1107,31 @@ internal static class IpRenewalDecisionRules
         if (decision == IpRenewalDecisionKey.Abandon && input.Reason is null)
             return IpRenewalDecisionVerdict.Refuse(ReasonRequiredCode);
 
-        var option = decision switch
-        {
-            IpRenewalDecisionKey.Pay => DecisionPay,
-            IpRenewalDecisionKey.Abandon => DecisionAbandon,
-            _ => DecisionHold,
-        };
-        // Task 064g: the one instant, strictly after the row's (to the second, as Dataverse stores it; uac-r2 review 2, F4).
-        var decidedOn = ClosureInstant(input, row);
-
         // D-21a: final once Paid or Lapsed, before any outcome write (a Paid row is never reopened by leaving Abandon).
         if (IsDecisionClosed(row))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         // The same decision again BY THE SAME PERSON: a no-op, nothing written, no change of decider or time (rules-engine: AlreadyRecorded).
         // Another person's same decision is its own change (uac-r2 review 1 of 064g-1, F1): its own record (keyed on the row's prior decided-on,
         // so unique), and the row names them. Never "already written" to a person whose decision the row does not hold.
-        if (row.Decision == option && row.DecisionActor == ActorUser && row.DecidedBy == by)
+        if (row.Decision == OptionOf(decision) && row.DecisionActor == ActorUser && row.DecidedBy == by)
             return IpRenewalDecisionVerdict.Already();
+        // Task 064g: the one instant, strictly after the row's (to the second, as Dataverse stores it; uac-r2 review 2, F4).
+        return DecisionOfAPerson(row, decision, by, ClosureInstant(input, row), input.Reason, nowUtc);
+    }
+
+    /// <summary>
+    /// A person's <paramref name="decision"/> on a period whose decision is not closed (<see cref="IsDecisionClosed"/>): THE rules that the closure entry and a
+    /// change of the decision share, and the columns both write.
+    /// </summary>
+    private static IpRenewalDecisionVerdict DecisionOfAPerson(
+        IpRenewalDecisionRow row, string decision, Guid by, DateTime decidedOn, string? reason, DateTime nowUtc)
+    {
+        var option = OptionOf(decision);
+        // A payment under way: a Hold and an Abandon are refused, and a Pay leaves the pipeline as it is.
+        var paymentStep = PaymentStepOf(row);
+        var stepMissing = paymentStep == IpRenewalDecisionKey.PaymentStepNotStated;
+        if (paymentStep is not null && option != DecisionPay)
+            return IpRenewalDecisionVerdict.Refuse(PaymentUnderWayCode) with { PaymentStepMissing = stepMissing };
         // A move away from Abandon: only before the period's lapse date (uac-r2). Rules task 410's route checks Write on the right (one check).
         var leavesAbandon = option != DecisionAbandon && IsAbandoned(row);
         var noZone = leavesAbandon && (row.GraceEnd ?? row.DueDate) is not null && !IpOfficeLocalDate.HasZone(row.OfficeZoneId);
@@ -1071,7 +1144,7 @@ internal static class IpRenewalDecisionRules
             [DecisionActorColumn] = new OptionSetValue((int)ActorUser),
             [DecidedByColumn] = new EntityReference("systemuser", by),
             [DecidedOnColumn] = decidedOn,
-            [DecisionReasonColumn] = input.Reason,
+            [DecisionReasonColumn] = reason,
         };
         switch (decision)
         {
@@ -1079,7 +1152,8 @@ internal static class IpRenewalDecisionRules
                 // On hold, or Abandoned when leaving Abandon (D-21a): cleared, so the period is open again.
                 if (row.Outcome is IpFactCodes.OutcomeOnHold or IpFactCodes.OutcomeAbandoned)
                     columns[OutcomeColumn] = null;
-                columns[PipelineColumn] = new OptionSetValue((int)PipelineInstructedToPay);
+                if (paymentStep is null)
+                    columns[PipelineColumn] = new OptionSetValue((int)PipelineInstructedToPay);
                 break;
             case IpRenewalDecisionKey.Abandon:
                 columns[OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
@@ -1098,7 +1172,110 @@ internal static class IpRenewalDecisionRules
         return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, columns, WillLapse: decision == IpRenewalDecisionKey.Abandon)
         {
             LapseDateNoZone = noZone,
+            PaymentStepMissing = stepMissing,
         };
+    }
+
+    /// <summary>
+    /// A person's change of the decision on the trusted <paramref name="row"/>, whose dates, statements and series were judged by the caller. The checks, in this
+    /// order: the period's decision is closed, or a reinstatement left it behind (<see cref="IpRenewalHistory.IsSkipped"/>); a move away from Abandon after the
+    /// lapse date; a later period; the same decision, made by whichever person; a payment under way; a row that no record can name
+    /// (<see cref="RecordingProblem"/>); the reason, for Abandon and for leaving it. A standing instruction's decision can be taken over with the same one.
+    /// </summary>
+    internal static IpRenewalDecisionVerdict DecideChange(
+        IpRenewalDecisionRow row, string decision, Guid by, DateTime decidedOn, string? reason, DateTime nowUtc, int? skippedThroughPeriod, bool hasLaterPeriod)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var leavesAbandon = decision != IpRenewalDecisionKey.Abandon && IsAbandoned(row);
+        if (IsClosedForAChange(row, skippedThroughPeriod))
+            return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
+        if (leavesAbandon && LapseDatePassed(row, nowUtc))
+            return IpRenewalDecisionVerdict.Refuse(LapseDatePassedCode);
+        if (hasLaterPeriod)
+            return IpRenewalDecisionVerdict.Refuse(LaterPeriodExistsCode);
+        if (row.Decision == OptionOf(decision) && row.DecisionActor == ActorUser)
+            return IpRenewalDecisionVerdict.Refuse(DecisionSameCode);
+        var verdict = DecisionOfAPerson(row, decision, by, decidedOn, reason, nowUtc);
+        return verdict.Kind != IpRenewalDecisionVerdictKind.Write ? verdict
+            : RecordingProblem(row) is { } problem ? IpRenewalDecisionVerdict.Refuse(problem)
+            : reason is null && (leavesAbandon || decision == IpRenewalDecisionKey.Abandon) ? IpRenewalDecisionVerdict.Refuse(ReasonRequiredCode)
+            : verdict;
+    }
+
+    /// <summary>Why <see cref="DecideChange"/> refuses every decision on <paramref name="row"/>; null when that depends on the decision.</summary>
+    internal static string? ChangeProblemOfThePeriod(IpRenewalDecisionRow row, int? skippedThroughPeriod, bool hasLaterPeriod) =>
+        IsClosedForAChange(row, skippedThroughPeriod) ? DecisionClosedCode
+        : hasLaterPeriod ? LaterPeriodExistsCode
+        : RecordingProblem(row);
+
+    private static bool IsClosedForAChange(IpRenewalDecisionRow row, int? skippedThroughPeriod) =>
+        IsDecisionClosed(row) || IpRenewalHistory.IsSkipped(row, skippedThroughPeriod);
+
+    /// <summary>Why no record can name what the row holds (<see cref="IpDecisionChangeFacts.IsComplete"/>): its dates, when it was created, and an earlier decision;
+    /// null when one can.</summary>
+    private static string? RecordingProblem(IpRenewalDecisionRow row) =>
+        !DatesFit(row) ? DatesDoNotFitCode
+        : row.CreatedOn is not null && row.DueDate is not null && (row.Decision is null or DecisionUndecided || IsDecided(row.Decision)) ? null
+        : DecisionRecordInvalidCode;
+
+    /// <summary>Whether the last day the fee can be paid is not before the due date. A row without one of the two dates has none that do not fit.</summary>
+    internal static bool DatesFit(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return !(row.GraceEnd < row.DueDate);
+    }
+
+    /// <summary>Who made the row's decision, as a record's facts name it; null without a decision or an actor.</summary>
+    internal static string? ActorTextOf(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return !IsDecided(row.Decision) ? null : row.DecisionActor switch
+        {
+            ActorUser => IpRenewalDecisionKey.ActorPerson,
+            ActorStanding => IpRenewalDecisionKey.ActorInstruction,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Who made the decision that <paramref name="row"/> holds, as the facts of a close and of a change name it: the actor, and the person's id for a person's decision. What the row
+    /// does not say of its decision is <see cref="IpRenewalDecisionKey.NotStated"/>. An instruction's decision has no person; without a decision both are null.
+    /// </summary>
+    internal static (string? Actor, string? By) DecidedBefore(IpRenewalDecisionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (IpRenewalDecisionKey.PriorText(row.Decision) == IpRenewalDecisionKey.PriorText(null))
+            return (null, null);
+        var actor = ActorTextOf(row) ?? IpRenewalDecisionKey.NotStated;
+        return actor == IpRenewalDecisionKey.ActorInstruction
+            ? (actor, null)
+            : (actor, row.DecidedBy is { } by && by != Guid.Empty ? by.ToString("D", CultureInfo.InvariantCulture) : IpRenewalDecisionKey.NotStated);
+    }
+
+    /// <summary>The facts of the Decision Record for <paramref name="decision"/> by <paramref name="person"/> on the row as read, which
+    /// <see cref="DecideChange"/> takes; null when they would not be complete.</summary>
+    internal static IpDecisionChangeFacts? ChangeFactsOf(
+        IpRenewalDecisionRow row, Guid rightId, int period, string decision, Guid person, string? reason)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (row is not { CreatedOn: { } created, DueDate: { } due, RowVersion: { Length: > 0 } version })
+            return null;
+        var (priorActor, priorDecidedBy) = DecidedBefore(row);
+        var facts = new IpDecisionChangeFacts(
+            row.Id, rightId, row.DesignItemId, period, IpRenewalDecisionKey.ToStoredSecond(created), version, IpRenewalDecisionKey.OutcomeText(row.Outcome),
+            IpRenewalDecisionKey.PriorText(row.Decision), StoredOn(row.DecidedOn), priorActor, priorDecidedBy, due, row.GraceEnd ?? due, decision, person,
+            reason is null ? null : IpPeriodCloseRecords.HashOf(reason));
+        return facts.IsComplete() ? facts : null;
+    }
+
+    /// <summary>Whether a statement "closed by mistake" in force is about <paramref name="row"/>: by the renewal it names, or by the id computed from the row,
+    /// which one whose facts cannot be read still has.</summary>
+    internal static bool IsStatedAsMistake(IpMistakeStatements statements, IpRenewalDecisionRow row, Guid rightId, int period)
+    {
+        ArgumentNullException.ThrowIfNull(statements);
+        ArgumentNullException.ThrowIfNull(row);
+        var computed = StatementIdOf(row, rightId, period);
+        return statements.InForce.Any(s => s.RenewalId == row.Id || s.StatementId == computed);
     }
 
     /// <summary>
@@ -1154,12 +1331,17 @@ internal static class IpRenewalDecisionRules
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
         if (close.PriorOutcome != IpRenewalDecisionKey.OutcomeText(row.Outcome) || close.PriorDecision != IpRenewalDecisionKey.PriorText(row.Decision)
             || StoredOn(close.PriorDecidedOn) != StoredOn(row.DecidedOn) || close.DueDate != row.DueDate
-            || close.LastPayableDate != (row.GraceEnd ?? row.DueDate) || !IsAfterRow(close.DecidedOnToWrite, row))
+            || close.LastPayableDate != (row.GraceEnd ?? row.DueDate) || close.PriorPaymentStep != PaymentStepOf(row) || !IsAfterRow(close.DecidedOnToWrite, row)
+            // A close recorded without who decided before says nothing of it.
+            || (close.PriorActor is not null && (close.PriorActor, close.PriorDecidedBy) != DecidedBefore(row)))
         {
             return IpRenewalDecisionVerdict.Refuse(ChangedCode);
         }
 
-        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, ByHandColumns(close.Outcome, by, close.DecidedOnToWrite));
+        return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.Write, WrittenCode, ByHandColumns(close.Outcome, by, close.DecidedOnToWrite))
+        {
+            PaymentStepMissing = close.PriorPaymentStep == IpRenewalDecisionKey.PaymentStepNotStated,
+        };
     }
 
     /// <summary>
