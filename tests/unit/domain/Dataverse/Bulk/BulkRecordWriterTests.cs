@@ -2076,6 +2076,9 @@ public class BulkRecordWriterTests
         /// <summary>The table the rows are of.</summary>
         public string EntityName { get; init; } = Table;
 
+        /// <summary>A reference table that a lookup of the rows points to.</summary>
+        public ReferenceTable? Types { get; init; }
+
         /// <summary>What Dataverse itself puts on a row with every write.</summary>
         public Dictionary<string, object?> SetByDataverse { get; } = new(StringComparer.Ordinal);
 
@@ -2235,6 +2238,11 @@ public class BulkRecordWriterTests
             if (query.EntityName is "systemuser" or "fieldpermission")
             {
                 return Task.FromResult(PermissionRows(query));
+            }
+
+            if (Types is not null && query.EntityName == ReferenceTable.Name)
+            {
+                return Task.FromResult(Types.Answer(query));
             }
 
             query.EntityName.Should().Be(EntityName);

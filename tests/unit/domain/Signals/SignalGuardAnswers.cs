@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Domain.Dataverse;
 
 namespace Sprk.Bff.Api.Tests.Domain.Signals;
 
@@ -66,7 +67,19 @@ internal sealed class SignalGuardAnswers
         [("sprk_matter", "sprk_matterstatus")] = "Picklist",
         [("sprk_matter", "sprk_mattertype")] = "Lookup",
         [("sprk_event", "statuscode")] = "Status",
+        [("sprk_matter", "sprk_opendate")] = "DateTime",
+        [("sprk_communication", "sprk_receiveddate")] = "DateTime",
+        [("sprk_event", "sprk_duedate")] = "DateTime",
     };
+
+    /// <summary>The whole metadata of a column, by table, in place of its type above.</summary>
+    public Dictionary<(string Table, string Column), ColumnMetadata> Columns { get; } = new();
+
+    /// <summary>Columns of these that a field security profile of the user grants Read on.</summary>
+    public HashSet<(string Table, string Column)> Granted { get; } = new();
+
+    /// <summary>A reference table that a lookup of a subject points to.</summary>
+    public ReferenceTable? Types { get; set; }
 
     public HashSet<string> WithoutBatchColumn { get; } = new(StringComparer.Ordinal);
 
@@ -145,7 +158,16 @@ internal sealed class SignalGuardAnswers
                 {
                     ["entityname"] = ImportBatchStore.EntityName,
                     ["attributelogicalname"] = c,
+                })).Concat(Granted.Where(_ => !throughTeam).Select(c => new Entity("fieldpermission", Guid.NewGuid())
+                {
+                    ["entityname"] = c.Table,
+                    ["attributelogicalname"] = c.Column,
                 })).ToList());
+        }
+
+        if (Types is not null && query.EntityName == ReferenceTable.Name)
+        {
+            return Types.Answer(query);
         }
 
         if (query.EntityName == ImportBatchStore.EntityName)
@@ -192,7 +214,10 @@ internal sealed class SignalGuardAnswers
             return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(columns);
         }
 
+        if (Types is not null && table == ReferenceTable.Name) return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(Types.Columns);
+
         foreach (var ((_, name), type) in ColumnTypes.Where(c => c.Key.Table == table)) columns[name] = new(name, type, true, false, null);
+        foreach (var ((_, name), metadata) in Columns.Where(c => c.Key.Table == table)) columns[name] = metadata;
         columns[SignalGuardTerms.FlagColumn] = new(SignalGuardTerms.FlagColumn, "Boolean", true, !FlagNotSecured.Contains(table), null);
         if (!WithoutBatchColumn.Contains(table)) columns[SignalGuardTerms.BatchColumn] = new(SignalGuardTerms.BatchColumn, "Lookup", true, false, null);
         if (table == MigrationGuard.EventTable) columns[SignalGuardTerms.EventSourceColumn] = new(SignalGuardTerms.EventSourceColumn, "Picklist", true, false, null);

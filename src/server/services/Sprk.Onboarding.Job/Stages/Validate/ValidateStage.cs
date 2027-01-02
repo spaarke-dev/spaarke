@@ -63,7 +63,8 @@ public sealed class ValidateStage(
         var (lastExtract, lastMap, stopped) = await LastRunsAsync(batchId, ct).ConfigureAwait(false);
         var context = await ReadContextAsync(batch, lastExtract, lastMap, stopped, ct).ConfigureAwait(false);
 
-        var policy = policies.Decide(batch.Extra[ImportBatchStore.TriggerPolicyRequestColumn] as string);
+        var policy = await policies.DecideAsync(
+            batch.Extra[ImportBatchStore.TriggerPolicyRequestColumn] as string, context.Definition, ct).ConfigureAwait(false);
         var owner = await owners.AskAsync(batchId, batch.FallbackTeamId, context.Definition.Entities.Select(entity => entity.Table), ct).ConfigureAwait(false);
 
         context = context with { ConferringColumns = owner.ConferringColumns, FirstOwnerAnswers = owner.Response };
@@ -354,6 +355,31 @@ public sealed class ValidateStage(
         }
     }
 
+    /// <summary>The texts of the reference rows that the accepted rows name, where the policy tests such a lookup of the table. The rows are
+    /// streamed once more for it, so that the reference rows are read in pages.</summary>
+    private async Task<ReferenceTexts> TextsOfAsync(
+        ValidationContext context, string table, StagedDecisionList list, ImportTriggerPolicy? policy, CancellationToken ct)
+    {
+        var texts = new ReferenceTexts();
+        if (policy is null || policy.CodeColumns.All(entry => entry.Table != table))
+        {
+            return texts;
+        }
+
+        var named = new HashSet<(TriggerPolicyCodeColumn Source, Guid Id)>();
+        await foreach (var row in accepted.ReadAsync(context.BatchId, context.Mapping, list, ct).ConfigureAwait(false))
+        {
+            named.UnionWith(PolicyStep.ReferencesOf(policy, table, row));
+        }
+
+        foreach (var source in named.GroupBy(reference => reference.Source, reference => reference.Id))
+        {
+            await texts.ReadAsync(dataverse, source.Key, source, ct).ConfigureAwait(false);
+        }
+
+        return texts;
+    }
+
     /// <summary>Writes the table's decision list, and hashes and counts the rows it leaves, in one pass.</summary>
     private async Task<ValidationReportTable> AcceptAsync(
         ValidationContext context, MappedTableCounts table, ValidationFindings findings, List<RowDecision> lookups, ImportTriggerPolicy? policy,
@@ -371,16 +397,18 @@ public sealed class ValidateStage(
         var columns = policy is null
             ? new Dictionary<string, ColumnMetadata>()
             : await dataverse.GetColumnMetadataAsync(table.Table, ct).ConfigureAwait(false);
+        var texts = await TextsOfAsync(context, table.Table, list, policy, ct).ConfigureAwait(false);
         var content = await accepted.HashAsync(context.BatchId, context.Mapping, list, row =>
         {
             updates += row.RecordId is null ? 0 : 1;
             if (policy is not null)
             {
-                monitoring[(int)PolicyStep.MonitoringOf(policy, table.Table, row, columns)]++;
+                monitoring[(int)PolicyStep.MonitoringOf(policy, table.Table, row, columns, texts)]++;
             }
         }, ct).ConfigureAwait(false);
 
-        // The schema check rejects a row whose date the load cannot write, so this holds only when a column changed since.
+        // The schema check rejects a row whose date the load cannot write, so a date is undecided only when a column changed since. A lookup is
+        // when the row it names has no text.
         var undecided = monitoring[(int)RowMonitoring.Undecided];
         if (undecided > 0)
         {
