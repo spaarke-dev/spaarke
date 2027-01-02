@@ -70,6 +70,7 @@ import {
   previewAskOf,
   previewFailureText,
   readFailureText,
+  receivedText,
   statusLabel,
   stoppedCard,
   type CorrectionDraft,
@@ -642,7 +643,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
           {[
             candidate.actionTypeCode,
             `Office date ${candidate.officeDate}`,
-            candidate.receivedOn ? `Received ${candidate.receivedOn}` : null,
+            receivedText(candidate),
             ageLabel(candidate.ageDays),
             candidate.channels.map(channelLabel).join(', '),
           ]

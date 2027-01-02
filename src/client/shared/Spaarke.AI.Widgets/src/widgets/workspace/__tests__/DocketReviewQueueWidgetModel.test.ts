@@ -21,6 +21,8 @@ import {
   hasWithheld,
   plannedTasks,
   readFailureText,
+  receivedText,
+  sourceLabel,
   sourceRecord,
   type ReviewCard,
   type ReviewFailure,
@@ -505,5 +507,30 @@ describe('names', () => {
     const webApi = fakeWebApi();
     expect(await createReviewNames(webApi).right("x' or 1")).toBeNull();
     expect(webApi.retrieveRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe('the day of a source', () => {
+  const day = '2026-12-10';
+
+  it.each([
+    [['Request'], 'Filed in Spaarke on 2026-12-10'],
+    [['Email'], 'Received 2026-12-10'],
+    [['Email', 'Request'], 'Received 2026-12-10'],
+    [[], 'Received 2026-12-10'],
+  ])('reads for the channels %j as "%s"', (channels, text) => {
+    expect(receivedText({ channels, receivedOn: day })).toBe(text);
+  });
+
+  it('is nothing without a day', () => {
+    expect(receivedText({ channels: ['Request'], receivedOn: null })).toBeNull();
+  });
+
+  it.each([
+    ['Request', day, 'Request filed in Spaarke on 2026-12-10'],
+    ['Request', null, 'Request'],
+    ['Email', day, 'Email received 2026-12-10'],
+  ])('reads for evidence in a source of the channel %s on %s as "%s"', (channel, receivedOn, text) => {
+    expect(sourceLabel('ref', [{ channel, signalRef: 'ref', receivedOn }])).toBe(text);
   });
 });

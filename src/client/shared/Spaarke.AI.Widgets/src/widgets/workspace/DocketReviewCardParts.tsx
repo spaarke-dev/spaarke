@@ -21,7 +21,6 @@ import {
   DATE_PASSED_TEXT,
   PREVIEW_TEXT,
   WITHHELD_VALUE_TEXT,
-  channelLabel,
   evidenceLabel,
   factLabels,
   isWithheld,
@@ -30,6 +29,7 @@ import {
   positionLabel,
   sourceLabel,
   sourceRecord,
+  sourceText,
   todayIso,
   type PlannedTask,
   type ReviewCard,
@@ -98,11 +98,10 @@ export const CardSource: React.FC<CardSourceProps> = ({ card, openRecord }) => {
       <ul className={styles.list}>
         {card.sources.map((source, index) => {
           const record = sourceRecord(source.signalRef);
-          const label = `${channelLabel(source.channel)}${source.receivedOn ? ` received ${source.receivedOn}` : ''}`;
           return (
             <li key={`${source.signalRef ?? source.channel}-${index}`} className={styles.item}>
               <div className={styles.line}>
-                <Text>{label}</Text>
+                <Text>{sourceText(source)}</Text>
                 {record && openRecord ? (
                   <Button size="small" onClick={() => openRecord(record.entityName, record.id)}>
                     {record.entityName === 'sprk_communication' ? 'Open the email' : 'Open the document'}
