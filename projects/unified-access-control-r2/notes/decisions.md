@@ -4467,3 +4467,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5221 (IP: a reinstatement found stored runs the same steps after the commit, #5101): AGREE at 6bf7420fb066531d75a2fc6c7b40ae93d4d241ea, by reading. Terms: green run with three ArchTests parts 0/0, size, landed SHA.
 - 2027-01-02: PR 5223 (onboarding 037 slice 2, durable ledger): AGREE at 0ddf7391ae7c040609145e327a54cd61ba5a0f31, by reading. Conditions for later slices sent by message. Terms: complete run with three ArchTests parts 0/0, Azurite tests and image build green, size, landed SHA.
 - 2027-01-02: PR 5224 (mcp-r2: a drafted email's formatting is limited to text at Send): AGREE carried from ce2be94761 to 3eacd06b8d1bb1204d0a584e32f150eca989b431 (notes and a clean master merge only). Terms unchanged; landed SHA due.
+- 2027-01-02: contracts-r2, agreement review: questions answered (private notes); full SHA due after one Opus review.
