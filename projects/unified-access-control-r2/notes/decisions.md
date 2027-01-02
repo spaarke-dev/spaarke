@@ -4456,3 +4456,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5215 (IP: the renewal outcome Not paid is known to every reader): AGREE at ef960f1d89df5b663440dc6e22c1d9ae87a91eeb, by reading. Terms: green checks with three ArchTests parts 0/0, size, landed SHA; the next slice gets two reviews.
 - 2027-01-02: PR 5215: AGREE carried to 8f7d039b949aaf775507b3ff3043b7cc10290759 (one guard entry, one comment), same terms.
 - 2027-01-02: onboarding 037, order of tables for slice 6: agreed with conditions (private notes). Rules S2c-2: two more questions answered (private notes).
+- 2027-01-02: PR 5216 (onboarding 037 slice 1, the bulk writer in more than one pass): AGREE at 4dfef6772dd4a2c051fd0a32b5350da05c7e1103, by reading. Terms: complete run with three ArchTests parts 0/0, size, landed SHA; one addition due with the first product caller (private notes).
