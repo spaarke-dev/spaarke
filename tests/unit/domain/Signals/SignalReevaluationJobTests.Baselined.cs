@@ -40,6 +40,28 @@ public partial class SignalReevaluationJobTests
     [Fact]
     public void Baselined_IsTheNextResolutionValue() => SignalWriter.ResolutionBaselined.Should().Be(100000005);
 
+    /// <summary>The value the pass writes is the option of the packaged column, so a Signal it closes is not refused or shown as another.</summary>
+    [Fact]
+    public void Baselined_IsTheOptionOfThePackagedColumn()
+    {
+        var entity = XDocument.Load(Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_Signal", "Entity.xml"));
+        var options = entity.Descendants("optionset").Single(set => (string?)set.Attribute("Name") == "sprk_signal_sprk_resolutiontype").Descendants("option");
+
+        options.Where(option => option.Descendants("label").Any(label => (string?)label.Attribute("description") == "Closed - before monitoring"))
+            .Select(option => (int)option.Attribute("value")!).Should().Equal(SignalWriter.ResolutionBaselined);
+
+        static string RepoRoot()
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "src", "server", "api", "Sprk.Bff.Api", "Program.cs")))
+            {
+                directory = directory.Parent;
+            }
+
+            return directory?.FullName ?? throw new InvalidOperationException("The repository root was not found.");
+        }
+    }
+
     // ── When a Baselined condition raises again ───────────────────────────────────────────────────────────────────
 
     [Theory]

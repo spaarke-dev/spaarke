@@ -4,7 +4,7 @@
     <title>Signals baseline mode, Baselined resolution, batch and Don't Monitor guard terms</title>
     <phase>4 Cutover</phase>
     <gate>after 012 (Don't Monitor section) and 040; built on OUR branch, ontology-r1 reviews `Services/Signals/**`</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api: modifies `SignalWriter`, `PredicateCompiler`, the episode planner and the worklist read filters, plus a schema value read by that code.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -145,7 +145,8 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Known limit (D-ON-22 gap 2, decided): a Signal policy enabled after release can raise on active historical rows that were not flagged; the flag covers inactive history. Seeding proofs requested for the witness-term placement and the Baselined count exclusion (a silent failure floods or hides worklists).</notes>
+  <notes>Live check (step 7.5) done on dev 2027-01-01 with the owner's OK: `notes/041-signals-baseline.md`, "Live check on dev". rework: fix-round-2 task 041
+    Known limit (D-ON-22 gap 2, decided): a Signal policy enabled after release can raise on active historical rows that were not flagged; the flag covers inactive history. Seeding proofs requested for the witness-term placement and the Baselined count exclusion (a silent failure floods or hides worklists).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

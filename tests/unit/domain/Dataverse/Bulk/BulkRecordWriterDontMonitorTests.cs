@@ -458,11 +458,142 @@ public class BulkRecordWriterDontMonitorTests
         result.DontMonitorStampedCount.Should().Be(1);
     }
 
+    // ── Codes on a lookup ────────────────────────────────────────────────────────────────────────────────────────
+
+    public static TheoryData<string> LookupCases => new(ReferenceCodeCase.All.Keys);
+
+    /// <summary>The cases that validation and the baseline pass judge too.</summary>
+    [Theory]
+    [MemberData(nameof(LookupCases))]
+    public async Task ACodeOnALookup_IsJudgedByTheTextOfItsRow(string name)
+    {
+        var lookup = ReferenceCodeCase.All[name];
+        var (types, id) = lookup.Arrange();
+        var fake = Dataverse(types: types);
+
+        var write = () => WriteAsync(fake, Request(Matter, lookup.PolicyOf("dontMonitorWhen"), Row("C-1", (ReferenceCodeCase.Column, TypeOf(id)))));
+
+        if (lookup.Holds is { } holds)
+        {
+            (await write()).Rows.Single().IsDontMonitorStamped.Should().Be(holds);
+            Sent(fake).Should().ContainSingle();
+            return;
+        }
+
+        (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DontMonitorFactUnreadable);
+        fake.Calls.Should().BeEmpty();
+        fake.KeyedReads.Should().BeEmpty();
+    }
+
+    /// <summary>One row that cannot be judged refuses the request, also when it comes last and its record is there already.</summary>
+    [Fact]
+    public async Task OneRowWhoseLookupHasNoText_RefusesTheWholeRequest()
+    {
+        var types = new ReferenceTable();
+        var (patent, blank) = (types.Add("Patent"), types.Add(" "));
+        var fake = Dataverse(types: types);
+        fake.Existing("Z-1");
+
+        var write = () => WriteAsync(fake, Request(Matter, ReferenceCodeCase.Policy("dontMonitorWhen", "in"), chunkSize: 100,
+            [.. Enumerable.Range(0, 150).Select(i => Row($"R-{i:D4}", (ReferenceCodeCase.Column, TypeOf(patent)))),
+             Row("Z-1", (ReferenceCodeCase.Column, TypeOf(blank)))]));
+
+        (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DontMonitorFactUnreadable);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheTextsAreReadOnceForTheRequest_ForItsOwnIds_InPages()
+    {
+        var types = new ReferenceTable { RowsPerPage = 400 };
+        var ids = Enumerable.Range(0, 600).Select(i => types.Add(i == 599 ? "Patent" : $"Type {i}")).ToArray();
+        types.Add("Nobody's");
+        var fake = Dataverse(types: types);
+
+        var result = await WriteAsync(fake, Request(Matter, ReferenceCodeCase.Policy("dontMonitorWhen", "in"), chunkSize: 100,
+            [.. Enumerable.Range(0, 1200).Select(i => Row($"R-{i:D4}", (ReferenceCodeCase.Column, TypeOf(ids[i % 600]))))]));
+
+        result.DontMonitorStampedCount.Should().Be(2);
+        types.Asked.Should().HaveCount(3, "500 ids in two pages and 100 in one");
+        types.Asked.SelectMany(asked => asked).Distinct().Should().BeEquivalentTo(ids.Cast<object>());
+    }
+
+    [Fact]
+    public async Task ARecordThatIsThereAlready_IsNotStampedByARuleOnALookup()
+    {
+        var types = new ReferenceTable();
+        var patent = types.Add("Patent");
+        var fake = Dataverse(types: types);
+        fake.Existing("C-1");
+
+        var result = await WriteAsync(fake, Request(Matter, ReferenceCodeCase.Policy("dontMonitorWhen", "in"), Row("C-1", (ReferenceCodeCase.Column, TypeOf(patent)))));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.DontMonitorStoredStateDiffers);
+        result.DontMonitorStampedCount.Should().Be(0);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>A lookup that only a live rule tests decides nothing here, so its text is neither read nor needed.</summary>
+    [Fact]
+    public async Task ALookupThatOnlyALiveRuleTests_IsNotRead()
+    {
+        var types = new ReferenceTable();
+        var fake = Dataverse(types: types);
+
+        var result = await WriteAsync(fake, Request(Matter, ReferenceCodeCase.Policy("liveWhen", "in"), Row("C-1", (ReferenceCodeCase.Column, TypeOf(Guid.NewGuid())))));
+
+        result.CreatedCount.Should().Be(1);
+        types.Queries.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("a text")]
+    [InlineData("an id")]
+    [InlineData("a lookup without an id")]
+    public async Task AValueThatIsNoLookup_InALookupOfThePolicy_RefusesTheRequest(string what)
+    {
+        var types = new ReferenceTable();
+        var patent = types.Add("Patent");
+        var fake = Dataverse(types: types);
+        object value = what switch { "a text" => "Patent", "an id" => patent, _ => new EntityReference(ReferenceTable.Name) };
+
+        var write = () => WriteAsync(fake, Request(Matter, ReferenceCodeCase.Policy("dontMonitorWhen", "in"), Row("C-1", (ReferenceCodeCase.Column, value))));
+
+        (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DontMonitorFactUnreadable);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    /// <summary><c>statusIn</c> is a test of the status column, so a lookup there is refused alike.</summary>
+    [Theory]
+    [InlineData("dontMonitorWhen", true)]
+    [InlineData("liveWhen", false)]
+    public async Task AStatusThatIsALookup_RefusesTheRequest_WhenAStampRuleTestsIt(string rules, bool refused)
+    {
+        var policy = ImportTriggerPolicy.Parse(
+            """{"schemaVersion":1,"default":"baseline","columns":{"sprk_matter":{"sprk_kind":"status"}},"tables":{"sprk_matter":{"RULES":[{"name":"r","when":[{"statusIn":["1"]}]}]}}}"""
+                .Replace("RULES", rules, StringComparison.Ordinal));
+        var fake = Dataverse();
+
+        var write = () => WriteAsync(fake, Request(Matter, policy, Row("C-1", (Kind, TypeOf(Guid.NewGuid())))));
+
+        if (refused)
+        {
+            (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DontMonitorFactUnreadable);
+            fake.Calls.Should().BeEmpty();
+            return;
+        }
+
+        (await write()).CreatedCount.Should().Be(1);
+    }
+
+    private static EntityReference? TypeOf(Guid? id) => id is { } type ? new EntityReference(ReferenceTable.Name, type) : null;
+
     // ── Builders ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static FakeDataverse Dataverse(string table = Matter, bool bulkUnsupported = false, int? lostAnswerOnCall = null)
+    private static FakeDataverse Dataverse(
+        string table = Matter, bool bulkUnsupported = false, int? lostAnswerOnCall = null, ReferenceTable? types = null)
     {
-        var fake = new FakeDataverse { EntityName = table, BulkUnsupported = bulkUnsupported, UnknownOutcomeAfterApplyOnCall = lostAnswerOnCall };
+        var fake = new FakeDataverse { EntityName = table, Types = types, BulkUnsupported = bulkUnsupported, UnknownOutcomeAfterApplyOnCall = lostAnswerOnCall };
         fake.Columns[Flag] = new ColumnMetadata(Flag, "Boolean", true, false, null);
         return fake;
     }

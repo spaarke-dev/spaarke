@@ -51,6 +51,9 @@ internal sealed class StoredParents
         return record;
     }
 
+    public Entity Find(string table, string column, string value) =>
+        _records.Single(record => record.LogicalName == table && record.GetAttributeValue<string>(column) == value);
+
     /// <summary>Lets this store answer for records of another one too.</summary>
     public void Answers(params Entity[] records) => _records.AddRange(records);
 
@@ -88,6 +91,7 @@ internal sealed class StoredParents
 
         var found = _records.Where(record => record.LogicalName == query.EntityName && query.Criteria.Conditions.All(condition => condition.Operator is ConditionOperator.NotNull
             ? record.GetAttributeValue<object>(condition.AttributeName) is not null
+            : condition.Values is [int state] ? record.GetAttributeValue<OptionSetValue>(condition.AttributeName)?.Value == state
             : condition.Values.All(value => value is Guid) ? condition.Values.Contains(record.Id)
             : condition.Values.Cast<string>().Contains(record.GetAttributeValue<string>(condition.AttributeName), StringComparer.OrdinalIgnoreCase))).ToList();
         var page = query.PageInfo.PagingCookie is { } cookie ? int.Parse(cookie.Split(' ')[^1], CultureInfo.InvariantCulture) + 1 : 1;

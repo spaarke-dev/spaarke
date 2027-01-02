@@ -236,8 +236,9 @@ public static class BulkWriteCodes
     /// (<see cref="LandingColumns.MonitoringStampTables"/>); the whole request is refused before any I/O.</summary>
     public const string DontMonitorTableRefused = "dont-monitor-table-refused";
 
-    /// <summary>A column the trigger policy tests holds a value of a type the policy cannot be asked about (a lookup without an id
-    /// included), so whether the row is stamped is not known; the whole request is refused before any I/O.</summary>
+    /// <summary>A column the trigger policy tests holds a value the policy cannot be asked about: a type without a code, a lookup without an
+    /// id, a lookup that the policy's <c>codeColumns</c> does not name, or one whose reference row has no text. Whether the row is stamped is not
+    /// known, so the whole request is refused before any write.</summary>
     public const string DontMonitorFactUnreadable = "dont-monitor-fact-unreadable";
 
     /// <summary>A row that is created with the stamp has a record of this batch already, and that record does not carry the stamp, could not
