@@ -74,7 +74,7 @@ The `##` headings inside Step 6 and Step 7 (Handler outcomes, Sign-off and so on
 | Trap catalog | 7 traps T1-T7 (see design §4B) — each handler asserts its trap clear before reporting success |
 | Tenant-isolation invariants | 5 invariants I1-I5 (see design §4D) — asserted by ArchTests; I2-I5 also sample-verified on the stamp at H13 acceptance (I1 is a build gate — T230a) |
 | Estimated wall-clock (Model 2 fresh stamp) | ≤ 1 hour (NFR-03) if no lead-time gates (Azure quota / SPE 24h / customer admin consent) |
-| Cost envelope | One envelope per customer stamp, both models: ≤ $400/mo empty (NFR-04; ≈ $362 fixed: $337 at 2026-10-06 list prices + about $25 for the alert e-mails — T229). H0 refuses an estimate above the tier ceiling (smb $700 / enterprise $2,500 / dedicated $5,000); H13 flags > 20% drift |
+| Cost envelope | One envelope per customer stamp, both models: ≤ $455/mo empty (NFR-04; ≈ $417 fixed: $392 at 2027-01-02 list prices + about $25 for the alert e-mails — T229). H0 refuses an estimate above the tier ceiling (smb $700 / enterprise $2,500 / dedicated $5,000); H13 flags > 20% drift |
 | Handoff report path | `runs/{runId}.md` in operator's cwd (NOT under `.claude/`) |
 
 ---
@@ -882,7 +882,7 @@ Model 2 by the customer — so the cost check applies to both models and has no 
 `warnAndProceed` waiver are retired).
 
 - `estimatedMonthlyUsd` — the stamp's projected monthly Azure spend in USD (digits, optional `.`). An empty stamp costs
-  about **$360/month fixed** (2026-10-06 list prices, westus2: App Service S1 Linux $58, AI Search S1 $245, Managed Redis
+  about **$417/month fixed** (2027-01-02 list prices, westus2: App Service P1v3 Linux $113, AI Search S1 $245, Managed Redis
   B0 with high availability $23, Service Bus Standard $10; plus about $25 for the alert e-mails); add the customer's expected OpenAI, Document Intelligence,
   Content Safety, Cosmos DB, storage and log volume.
 - `tier` — the budget class whose monthly ceiling covers that estimate: `smb` ($700), `enterprise` ($2,500) or
@@ -890,7 +890,7 @@ Model 2 by the customer — so the cost check applies to both models and has no 
 
 ```powershell
 if (-not $script:SkipInteractiveIntake) {
-  $estimatedMonthlyUsd = Read-Host "Projected monthly Azure spend of the stamp in USD (empty stamp ≈ 360 + usage)"
+  $estimatedMonthlyUsd = Read-Host "Projected monthly Azure spend of the stamp in USD (empty stamp ≈ 417 + usage)"
   $tier = Read-Host "Cost tier: smb (≤ 700) | enterprise (≤ 2500) | dedicated (≤ 5000)"
 }
 if ($tier -cnotin @('smb', 'enterprise', 'dedicated')) { Write-Error "❌ tier must be smb | enterprise | dedicated (exact case; T229)."; exit 1 }
@@ -1500,9 +1500,9 @@ foreach ($pin in $pins) {
 
 **F3 — Primary region App Service quota feasibility**:
 ```powershell
-# Deploy a throwaway S1 App Service Plan via what-if to test quota
-az deployment group what-if --resource-group $tempRg --template-file .claude/skills/provision-environment/refs/test-s1-plan.bicep `
-  --parameters location=$candidateRegion --subscription $subId
+# Preview the stamp's P1v3 App Service plan (what-if creates nothing) to test quota
+az deployment group what-if --resource-group $tempRg --template-file infrastructure/bicep/modules/app-service-plan.bicep `
+  --parameters planName=quota-probe-plan sku=P1v3 os=Linux location=$candidateRegion --subscription $subId
 # If SubscriptionIsOverQuotaForSku → this region has quota walls; auto-fallback to westus2 (Spaarke canonical)
 ```
 

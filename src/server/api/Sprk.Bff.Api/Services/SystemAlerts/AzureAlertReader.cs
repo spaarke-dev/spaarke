@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -8,7 +9,7 @@ namespace Sprk.Bff.Api.Services.SystemAlerts;
 
 /// <summary>One alert as Azure reports it.</summary>
 /// <param name="Code">The alert code of its rule; <see cref="SystemAlertCode.AzureOther"/> for a rule that has none.</param>
-/// <param name="RuleName">The rule's own name. For the log only: it never goes into a row or a message.</param>
+/// <param name="RuleName">The rule's own name, on one line and cut to <see cref="AzureAlertReader.MaxRuleNameLength"/>. For the log only: it never goes into a row or a message.</param>
 /// <param name="Fired">True while the alert's condition holds; false once Azure reports it resolved.</param>
 /// <param name="StartedAt">When the alert started, or the earliest possible time when the answer does not say.</param>
 /// <param name="AlertId">The alert's GUID, or null when the answer has none.</param>
@@ -31,6 +32,9 @@ public sealed partial class AzureAlertReader
 
     /// <summary>The most pages of one read, of up to 250 alerts each.</summary>
     internal const int MaxPages = 20;
+
+    /// <summary>The longest rule name that goes into the log.</summary>
+    internal const int MaxRuleNameLength = 100;
 
     /// <summary>The time the token and all pages of one read have together.</summary>
     internal static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(60);
@@ -122,6 +126,14 @@ public sealed partial class AzureAlertReader
                 : ruleName.StartsWith(known.Rule[..^1], StringComparison.OrdinalIgnoreCase))
             .Code ?? SystemAlertCode.AzureOther;
 
+    /// <summary>The name without anything that could start a new line or hide text in the log, and not longer than <see cref="MaxRuleNameLength"/>.</summary>
+    private static string ForLog(string ruleName) =>
+        string.Concat(ruleName.Take(MaxRuleNameLength).Select(character => char.GetUnicodeCategory(character)
+            is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+            or UnicodeCategory.Surrogate
+                ? ' '
+                : character));
+
     private static AzureAlert ToAlert(JsonElement alert)
     {
         var essentials = alert.GetProperty("properties").GetProperty("essentials");
@@ -146,7 +158,7 @@ public sealed partial class AzureAlertReader
                 ? guid.ToString("D")
                 : null;
 
-        return new AzureAlert(CodeFor(rule), rule, fired, started, id);
+        return new AzureAlert(CodeFor(rule), ForLog(rule), fired, started, id);
     }
 
     /// <summary>The next page, or null after the last one. A link that leads away from Azure Resource Manager throws.</summary>
