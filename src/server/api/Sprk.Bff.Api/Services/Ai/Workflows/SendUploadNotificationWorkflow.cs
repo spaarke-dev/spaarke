@@ -38,6 +38,10 @@ public sealed class SendUploadNotificationWorkflow : ICodedWorkflow
     public string WorkflowClassRef => nameof(SendUploadNotificationWorkflow);
 
     /// <inheritdoc />
+    /// <remarks>False: its result is an email to the acting user, made to be sent.</remarks>
+    public bool OnlyReads => false;
+
+    /// <inheritdoc />
     public Task<object?> ExecuteAsync(CodedWorkflowContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);

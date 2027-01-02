@@ -141,6 +141,8 @@ public sealed class RecordingHostCodedWorkflow : ICodedWorkflow
 
     public string WorkflowClassRef => ClassRef;
 
+    public bool OnlyReads => true;
+
     public IReadOnlyList<CodedWorkflowContext> Contexts
     {
         get

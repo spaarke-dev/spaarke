@@ -111,6 +111,26 @@ public sealed class ManagePinnedContextHandlerTests : TypedToolHandlerTestFixtur
         payload.PinType.Should().Be(ManagePinnedContextHandler.PinTypeUserPreference);
     }
 
+    [Theory]
+    [InlineData(ManagePinnedContextHandler.PinTypeUserPreference)]
+    [InlineData(ManagePinnedContextHandler.PinTypeSystemRule)]
+    [InlineData(ManagePinnedContextHandler.PinTypeMatterFact)]
+    public async Task ExecuteChatAsync_StoresAPinWithoutAMatter_InAChatOfAMatter(string pinType)
+    {
+        var ctx = BuildContext(BuildArgsJson(ManagePinnedContextHandler.ActionCreate, pinType, "Terse responses"));
+        ctx = ctx with { MatterId = Guid.NewGuid() };
+        PinnedContextItem? captured = null;
+        _pinnedContextRepository
+            .Setup(r => r.CreateAsync(It.IsAny<PinnedContextItem>(), It.IsAny<CancellationToken>()))
+            .Callback<PinnedContextItem, CancellationToken>((p, _) => captured = p)
+            .Returns(Task.CompletedTask);
+
+        (await CreateHandler().ExecuteChatAsync(ctx, BuildManageTool(), CancellationToken.None)).Success.Should().BeTrue();
+
+        captured.Should().NotBeNull();
+        captured!.MatterId.Should().BeNull();
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════
     // "always X" — create with pinType = system-rule
     // ═════════════════════════════════════════════════════════════════════════════

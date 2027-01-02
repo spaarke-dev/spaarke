@@ -98,16 +98,51 @@ public class PromptShieldChatMiddlewareTests
         _ = await DrainAsync(middleware.SendMessageAsync("summarize this matter", [], CancellationToken.None));
         signal.Degraded.Should().BeTrue("a fail-open scan degrades the perimeter for THIS turn");
 
-        // Consumer: a REAL Tier-2b gate reading the SAME signal via its overlay-2 probe must suspend the
+        // Consumer: a REAL Tier-2b gate reading the SAME signal (overlay 2) must suspend the
         // write it would otherwise auto-execute (proves the producer feeds the consumer end-to-end).
         var handler = new SpyHandler { CreatedRecord = new ToolCreatedRecord("sprk_task", Guid.NewGuid()) };
-        var gate = BuildTier2bGate(handler, safetyPerimeterDegradedProbe: () => signal.Degraded);
+        var gate = BuildTier2bGate(handler, signal);
 
         var result = await gate.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_task" }, CancellationToken.None);
 
         result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED",
             "overlay 2: the degraded perimeter the shield produced degrades a gated WRITE to confirm-required");
         handler.ExecuteChatCalled.Should().BeFalse("the write suspends rather than auto-executing under a degraded perimeter");
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_WithoutAShieldService_HasNoAnswer_AndTheTurnGoesOn()
+    {
+        var signal = new SafetyPerimeterSignal();
+        var middleware = new PromptShieldChatMiddleware(
+            new FakeInnerAgent(["ok"]), new ServiceCollection().BuildServiceProvider(), signal, SessionId, NullLogger.Instance);
+
+        var updates = await DrainAsync(middleware.SendMessageAsync("summarize this matter", [], CancellationToken.None));
+
+        signal.Degraded.Should().BeTrue("the check is switched on and nothing checked the message");
+        string.Concat(updates.Select(u => u.Text)).Should().Be("ok");
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]   // the turn that it runs in has no answer: its own passed check changes nothing
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task ANestedTurn_HasNoAnswer_WhenItsOwnCheckOrTheOuterOneHasNone_AndOnlyTheOuterTurnTellsThePerson(
+        bool outerWithoutAnswer, bool ownWithoutAnswer, bool withoutAnswer)
+    {
+        var outer = new SafetyPerimeterSignal();
+        outer.Set(outerWithoutAnswer);
+        var nested = new SafetyPerimeterSignal(outer);
+        var middleware = BuildMiddleware(
+            new FakeInnerAgent(["ok"], nested.MarkNotStarted), nested,
+            ownWithoutAnswer ? PromptShieldResult.FailOpen(1.0) : PromptShieldResult.Safe(1.0));
+
+        var updates = await DrainAsync(middleware.SendMessageAsync("list my tasks", [], CancellationToken.None));
+
+        nested.Degraded.Should().Be(withoutAnswer);
+        outer.Degraded.Should().Be(outerWithoutAnswer, "a nested turn does not change the answer of the outer one");
+        outer.NotStarted.Should().BeTrue();
+        string.Concat(updates.Select(u => u.Text)).Should().Be("ok");
     }
 
     // =====================================================================================
@@ -422,11 +457,11 @@ public class PromptShieldChatMiddlewareTests
 
     /// <summary>
     /// A real Tier-2b write gate over the real ConfirmationPolicyEngine (NOT mocked), mirroring the F-8
-    /// gate idioms in <c>ConfirmationPolicyGateLiveDecisionTests</c>. Only the overlay-2 probe varies.
+    /// gate idioms in <c>ConfirmationPolicyGateLiveDecisionTests</c>. Only the overlay-2 signal varies.
     /// </summary>
     private static SideEffectGateAIFunction BuildTier2bGate(
         SpyHandler handler,
-        Func<bool> safetyPerimeterDegradedProbe)
+        SafetyPerimeterSignal safetyPerimeter)
     {
         const string tier2bReversibleCreate =
             """{"riskProfile":{"tier":"2b","reversible":true,"recordOfTruthImpact":true}}""";
@@ -488,7 +523,7 @@ public class PromptShieldChatMiddlewareTests
             NullLogger.Instance,
             sseWriter: (_, _) => Task.CompletedTask,
             dispatchUncertaintyProbe: null,
-            safetyPerimeterDegradedProbe: safetyPerimeterDegradedProbe);
+            safetyPerimeter: safetyPerimeter);
     }
 
     // -------------------------------------------------------------------------
@@ -499,12 +534,15 @@ public class PromptShieldChatMiddlewareTests
     {
         private readonly IReadOnlyList<string> _chunks;
         private readonly CitationContext _citations = new();
+        private readonly Action? _duringTurn;
 
         public int SendMessageCallCount { get; private set; }
 
         public string? Received { get; private set; }
 
-        public FakeInnerAgent(IEnumerable<string> chunks) => _chunks = chunks.ToList();
+        /// <param name="duringTurn">What happens before the first chunk, as when a tool runs.</param>
+        public FakeInnerAgent(IEnumerable<string> chunks, Action? duringTurn = null) =>
+            (_chunks, _duringTurn) = (chunks.ToList(), duringTurn);
 
         public ChatContext Context => TestContext;
         public CitationContext? Citations => _citations;
@@ -516,6 +554,7 @@ public class PromptShieldChatMiddlewareTests
         {
             SendMessageCallCount++;
             Received = message;
+            _duringTurn?.Invoke();
             foreach (var chunk in _chunks)
             {
                 await Task.Yield();

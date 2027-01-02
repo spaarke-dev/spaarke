@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.EventRules;
 using Sprk.Bff.Api.Services.Ai.Handlers;
@@ -1706,6 +1707,10 @@ public class SessionDispatchOrchestrator
 /// Default <c>null</c> = no override; behavior is byte-identical to pre-task-011 (the Action's own tier
 /// governs).
 /// </param>
+/// <param name="SafetyPerimeter">
+/// The answer of the message check of the chat turn that starts this dispatch. A nested turn of the dispatch
+/// (<see cref="AdvisoryCapabilityRunner"/>) takes it over. Null when no chat turn starts it, or when the check is switched off.
+/// </param>
 public sealed record SessionDispatchRequest(
     string TenantId,
     string SessionId,
@@ -1714,7 +1719,8 @@ public sealed record SessionDispatchRequest(
     string? CorrelationId = null,
     string? ActingUserEmail = null,
     bool DispatchUncertain = false,
-    AiModelTier? ModelTierOverride = null);
+    AiModelTier? ModelTierOverride = null,
+    SafetyPerimeterSignal? SafetyPerimeter = null);
 
 /// <summary>
 /// A Click dispatch that was refused at the catalog-resolution boundary (ADR-039:

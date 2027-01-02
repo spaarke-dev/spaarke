@@ -183,6 +183,7 @@ public sealed class AdvisoryCapabilityRunnerBehaviorTests
             IReadOnlyCollection<string>? advisoryToolAllowList = null,
             string? advisorySystemPrompt = null,
             ChatTurnScanInput? turnScanInput = null,
+            SafetyPerimeterSignal? outerSafetyPerimeter = null,
             CancellationToken cancellationToken = default)
         {
             CapturedAllowList = advisoryToolAllowList;
