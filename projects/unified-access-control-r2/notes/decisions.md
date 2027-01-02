@@ -4489,3 +4489,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: System alerts task 032: the owner answered yes in the release session (dev only); enough for the agreed conditions.
 - 2027-01-02: PR 5198: texts approved by the owner (in rre-408b); AGREE at ce2e68a46322dbdf698362309b1b079aab5be259; landed SHA due.
 - 2027-01-02: PR 5224 LANDED as df573957e030ce98cacb42cabee1c095c2187f40; tree checked against the agreed head 3eacd06b8d.
+- 2027-01-02: PR 5239 (code pages on MSAL 5.31.1, sign-in screen): AGREE at 052ec30bee779c6d8f88e599d303ef0865ca59e7 by reading (library and gate as at 7afb25934a; the five pages with their own start use the same settings). Merge after the open To Do window look on dev and once build 130 is named; browser looks on dev before any other environment.
+- 2027-01-02: the 24 old build folders C:\wtdep* go after 17:30Z (owner agreed to clearing old deploy folders, asked in the clean-up session); their commits are kept in local branches archive/uac-wtdep<number>.
