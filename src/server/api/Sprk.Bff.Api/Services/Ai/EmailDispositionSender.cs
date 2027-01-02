@@ -32,7 +32,9 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// (an <c>email</c> object: <c>to[]</c>, <c>subject</c>, <c>htmlBody</c>). The router
 /// supplies storage + delivery; the capability supplies presentation. This keeps the
 /// router generic — it never knows how a briefing (or any future email capability)
-/// renders itself.
+/// renders itself. The router sends only the output of a coded Action, and the code that writes
+/// <c>htmlBody</c> encodes every text in it that it did not write itself
+/// (enforced by <c>EmailDispositionProducersContractTests</c>, which lists that code).
 /// </para>
 /// <para>
 /// <b>Send mode</b>: delivered as the acting user via OBO (<see cref="SendMode.User"/> —

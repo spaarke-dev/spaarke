@@ -181,6 +181,11 @@ const useStyles = makeStyles({
     fontSize: tokens.fontSizeBase200,
     ...shorthands.padding(tokens.spacingVerticalXS, tokens.spacingHorizontalM),
   },
+  notice: {
+    color: tokens.colorNeutralForeground2,
+    fontSize: tokens.fontSizeBase200,
+    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
+  },
 });
 
 export interface EmailPerItemCardsDeps {
@@ -242,6 +247,7 @@ export function useEmailPerItemCards(deps: EmailPerItemCardsDeps): EmailPerItemC
   const [expanded, setExpanded] = React.useState(true);
   const [busyLabel, setBusyLabel] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [formattingLeftOut, setFormattingLeftOut] = React.useState(false);
 
   const activeEmail = activeItem?.type === EMAIL_WIDGET_TYPE ? activeItem : null;
 
@@ -251,6 +257,7 @@ export function useEmailPerItemCards(deps: EmailPerItemCardsDeps): EmailPerItemC
   React.useEffect(() => {
     setBusyLabel(null);
     setError(null);
+    setFormattingLeftOut(false);
   }, [activeEmailId]);
 
   const handleCardClick = React.useCallback(
@@ -258,6 +265,7 @@ export function useEmailPerItemCards(deps: EmailPerItemCardsDeps): EmailPerItemC
       if (!activeEmail) return;
       setBusyLabel(card.label);
       setError(null);
+      setFormattingLeftOut(false);
       try {
         // ADR-015: content is fetched BY id at click time — never read off the conduit handle
         // (which carries id/type/label only) or a prompt/tab snapshot.
@@ -274,6 +282,7 @@ export function useEmailPerItemCards(deps: EmailPerItemCardsDeps): EmailPerItemC
           setError('AI drafting is unavailable right now. Please try again later.');
           return;
         }
+        setFormattingLeftOut(draftResult.formattingLeftOut === true);
 
         if (card.landing === 'composer') {
           const mode = COMPOSER_MODE_BY_LABEL[card.label];
@@ -337,11 +346,16 @@ export function useEmailPerItemCards(deps: EmailPerItemCardsDeps): EmailPerItemC
                 {error}
               </Text>
             ) : null}
+            {formattingLeftOut ? (
+              <Text className={styles.notice} role="status">
+                Some formatting was left out of the draft.
+              </Text>
+            ) : null}
           </div>
         ) : null}
       </div>
     );
-  }, [activeEmail, expanded, busyLabel, error, handleCardClick, styles]);
+  }, [activeEmail, expanded, busyLabel, error, formattingLeftOut, handleCardClick, styles]);
 
   return React.useMemo(() => ({ cardSlot, composerDialog }), [cardSlot, composerDialog]);
 }

@@ -82,7 +82,7 @@ export interface ISendEmailDialogProps {
    * D-5 fix (spaarkeai-assistant-enhancements-r3 task 025): the quoted-thread
    * block for a reply/forward opened WITHOUT `sourceRecord` (e.g.
    * `useEmailComposeActions`), so the engine's `state.quotedThread` is seeded and
-   * the in-dialog AI sparkle re-append preserves it. Forwarded to the engine
+   * the in-dialog AI sparkle keeps the quote in the body. Forwarded to the engine
    * unchanged via `...composerProps`. See `IEmailComposerProps.initialQuotedThread`.
    */
   initialQuotedThread?: string;

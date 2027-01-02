@@ -135,6 +135,14 @@ public static class DispositionRoutability
     public static bool IsAdmissible(BindingDisposition disposition) => For(disposition).Routable;
 
     /// <summary>
+    /// Whether an Action of this kind may have this disposition: an email is sent from the output of a
+    /// <see cref="ActionKind.Coded"/> Action only. There the recipients, the subject and the HTML are written by code, and
+    /// text from a model or a user is encoded in it. The dispatch admit-gate and <see cref="OutputRouter"/> both ask this.
+    /// </summary>
+    public static bool TakesOutputOf(BindingDisposition disposition, ActionKind kind) =>
+        disposition != BindingDisposition.Email || kind == ActionKind.Coded;
+
+    /// <summary>
     /// Whether the disposition is registered as one that writes nothing, on the server or through a save that the page makes by itself
     /// (<see cref="Entry.Writes"/>).
     /// </summary>

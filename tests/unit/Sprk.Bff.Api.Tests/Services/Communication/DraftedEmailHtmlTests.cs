@@ -465,6 +465,39 @@ public class DraftedEmailHtmlTests
         DraftedEmailHtml.Reduce(expected).Html.Should().Be(expected);
     }
 
+    // "{0}" is the link, as the editor writes one: its words in a span, and the text around it in spans too.
+    [Theory]
+    [InlineData("<p class=\"editor-paragraph\"><span style=\"white-space: pre-wrap\">See </span>{0}<span style=\"white-space: pre-wrap\"> (https://example.test/a) now</span></p>")]
+    [InlineData("<p class=\"editor-paragraph\">{0}<span style=\"white-space: pre-wrap\"> (</span><span style=\"white-space: pre-wrap\">https://example.test/a</span><span style=\"white-space: pre-wrap\">).</span></p>")]
+    [InlineData("<p>{0}<span> </span><strong class=\"editor-text-bold\"><span>(https://</span>example.test/a</strong>)</p>")]
+    [InlineData("<p><b><i>{0}</i></b> (https://example.test/a)</p>")]
+    [InlineData("<b>{0}</b><span></span> (https://example.test/a)")]
+    public void ReduceWithAddresses_WithTheAddressBehindTheLinkInInlineElements_WritesItNoSecondTime(string body)
+    {
+        var html = string.Format(body, "<a href=\"https://example.test/a\" class=\"editor-link\"><span style=\"white-space: pre-wrap\">the matter</span></a>");
+
+        var result = DraftedEmailHtml.ReduceWithAddresses(html);
+
+        result.Html.Should().Be(html);
+        result.DifferingLinks.Should().Equal(new DraftedEmailLink("the matter", "https://example.test/a"));
+    }
+
+    [Theory]
+    [InlineData("<p>{0}</p><p> (https://example.test/a)</p>")]
+    [InlineData("<p><b>{0}</b><br> (https://example.test/a)</p>")]
+    [InlineData("<ul><li>{0}</li></ul> (https://example.test/a)")]
+    [InlineData("<p>{0}<span> (</span><a>https://example.test/a</a>)</p>")]
+    [InlineData("<p>{0}<span> (https://example.test/</span><b>b)</b></p>")]
+    [InlineData("<p>{0}<span> and then (https://example.test/a)</span></p>")]
+    public void ReduceWithAddresses_WithTheAddressOnAnotherLineOrNotRightBehindTheLink_WritesItBehindTheLink(string body)
+    {
+        const string link = "<a href=\"https://example.test/a\">the matter</a>";
+
+        var result = DraftedEmailHtml.ReduceWithAddresses(string.Format(body, link));
+
+        result.Html.Should().Be(string.Format(body, link + " (https://example.test/a)"));
+    }
+
     [Fact]
     public void Reduce_WithALinkInsideALink_ComparesEachLinkAsAMailClientReadsIt()
     {
@@ -487,6 +520,7 @@ public class DraftedEmailHtmlTests
             "</h1>", "<blockquote>", "</blockquote>", "<button>", "</button>", "<pre>", "\n", "</pre>", "<img src=x>", "<br>", "<svg>", "</svg>", "<object>",
             "</object>", "<font size=1>", "</font>", "<form>", "<select>", "<option>", "<math><mi>", "<center>", "<nobr>", "<h3 style='text-align:left'>",
             "text", " ", "&nbsp;", "&amp;lt;", "&#13;", "example.com", "\u200B", "<!--", "-->", "\"", "<", "<marquee>", "<dd>", "<code>", "</code>",
+            "<span> (https://example.test/a)</span>", "<span> (</span>", "<b>https://example.test/a</b>", "<span>)</span>", " (a@example.test)",
         ];
         var random = new Random(20270101);
         for (var i = 0; i < 40; i++)

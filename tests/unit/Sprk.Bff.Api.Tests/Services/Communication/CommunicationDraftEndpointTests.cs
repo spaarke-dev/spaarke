@@ -52,6 +52,77 @@ public class CommunicationDraftEndpointTests
         ok.Value.IsHtml.Should().BeTrue("the response echoes the request body format");
     }
 
+    private async Task<IResult> DraftAsync(string drafted, bool isHtml, string currentBody = "")
+    {
+        _emailDraftAiMock
+            .Setup(s => s.DraftAsync(It.IsAny<EmailDraftAiRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(drafted);
+        return await InvokeAsync(new CommunicationDraftRequest { Intent = "formal", CurrentBody = currentBody, IsHtml = isHtml });
+    }
+
+    [Fact]
+    public async Task Draft_Html_ReturnsTheDraftWithItsFormattingLimitedToText()
+    {
+        var result = await DraftAsync(
+            "<div onclick=\"x\">See <a href=\"https://example.test/a\">the matter</a>.<img src=\"https://example.test/b.png\"></div>",
+            isHtml: true);
+
+        var ok = result.Should().BeOfType<Ok<CommunicationDraftResponse>>().Subject;
+        ok.Value!.Text.Should().Be("See <a href=\"https://example.test/a\">the matter</a> (https://example.test/a).");
+        ok.Value.IsHtml.Should().BeTrue();
+        ok.Value.FormattingLeftOut.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("<p class=\"editor-paragraph\">Dear <b>all</b>, see <a href=\"https://example.test/a\">the matter</a></p>", true)]
+    [InlineData("<img src=x> in a plain text", false)]
+    public async Task Draft_WithItsFormattingKept_SaysThatNothingWasLeftOut(string drafted, bool isHtml)
+    {
+        var result = await DraftAsync(drafted, isHtml);
+
+        result.Should().BeOfType<Ok<CommunicationDraftResponse>>().Which.Value!.FormattingLeftOut.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Draft_Html_TreatsALinkFromTheCurrentBodyAsAnyOther()
+    {
+        const string body =
+            "<p><a href=\"http://example.test/a\">one</a> <a href=\"https://example.test/b\">example.com</a> <a href=\"https://example.test/c\">three</a></p>";
+
+        var result = await DraftAsync(body, isHtml: true, currentBody: body);
+
+        result.Should().BeOfType<Ok<CommunicationDraftResponse>>().Which.Value!.Text
+            .Should().Be("<p>one example.com <a href=\"https://example.test/c\">three</a> (https://example.test/c)</p>");
+    }
+
+    [Fact]
+    public async Task Draft_PlainText_ReturnsTheDraftAsItIs()
+    {
+        const string drafted = "if a <b and c> d: <img src=x>\n\n  http://example.test";
+
+        var result = await DraftAsync(drafted, isHtml: false);
+
+        result.Should().BeOfType<Ok<CommunicationDraftResponse>>().Which.Value!.Text.Should().Be(drafted);
+    }
+
+    public static TheoryData<string> UnusableHtmlDrafts => new()
+    {
+        new string('x', 200_000),
+        string.Concat(Enumerable.Repeat("<b>", 20_000)) + "words",
+        "<p><img src=\"https://example.test/a.png\"></p>",
+    };
+
+    [Theory]
+    [MemberData(nameof(UnusableHtmlDrafts))]
+    public async Task Draft_HtmlThatCannotBeUsedOrShowsNoText_ReturnsProblem503WithNothingOfIt(string drafted)
+    {
+        var result = await DraftAsync(drafted, isHtml: true);
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.StatusCode.Should().Be(503);
+        problem.ProblemDetails.Detail.Should().Be("AI drafting is currently unavailable. Please try again later.");
+    }
+
     [Fact]
     public async Task Draft_ForwardsIntentAndContextToFacade()
     {

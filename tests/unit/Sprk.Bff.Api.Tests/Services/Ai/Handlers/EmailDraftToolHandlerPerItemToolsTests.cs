@@ -203,6 +203,105 @@ public sealed class EmailDraftToolHandlerPerItemToolsTests : TypedToolHandlerTes
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
+    // HTML drafts: the formatting is limited to text (DraftedEmailHtml), on the draft only
+    // ═════════════════════════════════════════════════════════════════════════════
+
+    private const int HtmlBodyFormat = 100000001;
+    private const string HtmlSourceBody =
+        "<table style=\"color:red\"><tr><td>Older words</td></tr></table><img src=\"https://example.test/logo.png\">";
+
+    private async Task<(ToolResult Result, EmailDraftAiRequest? Request)> ComposeAsync(string method, string draft, int bodyFormat = HtmlBodyFormat)
+    {
+        SetupCommunicationRead(HtmlSourceBody, bodyFormat);
+        EmailDraftAiRequest? captured = null;
+        SetupAiDraft(draft, req => captured = req);
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: ArgsFor(CommunicationId)),
+            BuildTool(method, "SYS-Email Tool"),
+            CancellationToken.None);
+        return (result, captured);
+    }
+
+    [Theory]
+    [InlineData("reply")]
+    [InlineData("forward")]
+    public async Task ExecuteChatAsync_HtmlDraftWithMoreThanText_ReturnsTheReducedDraftAndSaysSo(string method)
+    {
+        var (result, request) = await ComposeAsync(method,
+            "<div onclick=\"x\">See <a href=\"https://example.test/a\">the matter</a>.<img src=\"https://example.test/b.png\"></div>");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        DataOf(result).GetProperty("draft").GetString()
+            .Should().Be("See <a href=\"https://example.test/a\">the matter</a> (https://example.test/a).");
+        DataOf(result).GetProperty("isHtml").GetBoolean().Should().BeTrue();
+        result.Summary.Should().EndWith(" Some formatting was left out of the draft.");
+        request!.CurrentBody.Should().Be(HtmlSourceBody, "the source email is read as it is stored");
+    }
+
+    [Theory]
+    [InlineData("reply")]
+    [InlineData("forward")]
+    public async Task ExecuteChatAsync_HtmlDraftOfTextOnly_IsReturnedAsItIsAndNothingIsSaidAboutIt(string method)
+    {
+        const string draft = "<p>Dear <b>all</b>,</p><p>https://example.test/a</p>";
+
+        var (result, _) = await ComposeAsync(method, draft);
+
+        DataOf(result).GetProperty("draft").GetString().Should().Be(draft);
+        result.Summary.Should().NotContain("formatting", "nothing of the source email's own formatting is counted");
+    }
+
+    [Theory]
+    [InlineData("reply")]
+    [InlineData("forward")]
+    public async Task ExecuteChatAsync_DraftForAPlainTextEmail_IsReturnedAsItIs(string method)
+    {
+        const string draft = "if a <b and c> d: <img src=x>\n\n  http://example.test";
+
+        var (result, _) = await ComposeAsync(method, draft, bodyFormat: 100000000);
+
+        DataOf(result).GetProperty("draft").GetString().Should().Be(draft);
+        DataOf(result).GetProperty("isHtml").GetBoolean().Should().BeFalse("the result says that the draft is plain text");
+        result.Summary.Should().NotContain("formatting");
+    }
+
+    [Theory]
+    [InlineData("reply")]
+    [InlineData("forward")]
+    public async Task ExecuteChatAsync_HtmlDraftThatCannotBeUsed_ReturnsNoDraftAndAsksForPlainText(string method)
+    {
+        foreach (var draft in new[] { new string('x', 200_000), string.Concat(Enumerable.Repeat("<b>", 20_000)) + "words" })
+        {
+            var (result, _) = await ComposeAsync(method, draft);
+
+            result.Success.Should().BeFalse();
+            result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+            result.ErrorMessage.Should().Be(
+                "The draft could not be used. Try again, or write the text yourself with the email draft tool, as plain text.");
+            result.Data.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_HtmlDraftWithoutText_IsNoDraft()
+    {
+        var (result, _) = await ComposeAsync("reply", "<p><img src=\"https://example.test/a.png\"></p>");
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.DependencyUnavailable);
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_HtmlDraftReduced_LogsNothingOfIt()
+    {
+        await ComposeAsync("reply", "<div>Dear reader<a href=\"https://example.test/a\">link text</a></div>");
+        await ComposeAsync("forward", new string('x', 200_000) + "link text");
+
+        AssertTelemetryRespectsAdr015("Dear reader", "example.test", "link text", "<div>", "Older words");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════
     // summarize_thread — plain narrative in chat, identical to file-summarize
     // ═════════════════════════════════════════════════════════════════════════════
 

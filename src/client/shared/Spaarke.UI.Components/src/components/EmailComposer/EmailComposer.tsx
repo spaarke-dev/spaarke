@@ -92,7 +92,13 @@ import {
   useComposerAttachments,
 } from './useComposerAttachments';
 
-import { emailComposerReducer, initialState, validateState, mapStateToSendRequest } from './EmailComposer.reducer';
+import {
+  BODY_REQUIRED_MESSAGE,
+  emailComposerReducer,
+  initialState,
+  validateState,
+  mapStateToSendRequest,
+} from './EmailComposer.reducer';
 import type {
   EmailComposerState,
   IAttachmentItem,
@@ -113,7 +119,8 @@ import type { RichTextEditorRef } from '../RichTextEditor';
 import type { InlineAiAction } from '../InlineAiToolbar';
 
 import { useFocusReturn } from '../../utils/focusReturn';
-import { isSafeHref } from './composeOnlyText';
+import { isSafeHref, plainTextToHtml, toPlainText } from './composeOnlyText';
+import { splitAtQuotedThread } from './quotedThread';
 import { RecipientField } from './subcomponents/RecipientField';
 import { BodyEditor } from './subcomponents/BodyEditor';
 import { AttachmentList } from './subcomponents/AttachmentList';
@@ -207,6 +214,11 @@ const DEFAULT_AI_DRAFT_ACTIONS: IEmailAiDraftAction[] = [
   { intent: 'friendly', label: 'Friendly tone' },
   { intent: 'grammar', label: 'Fix grammar & tone' },
 ];
+
+// The intents that rewrite the person's own text. Any other can be about the quoted email: the AI gets the whole body.
+const AI_REWRITE_INTENTS: ReadonlySet<string> = new Set(['concise', 'formal', 'friendly', 'grammar']);
+
+const NO_DRAFT_MESSAGE = 'No draft was produced. Please try again.';
 
 // Floating "select text → AI" toolbar actions (owner UAT item 5). These transform ONLY the
 // highlighted text (the shared `InlineAiToolbar` appears above the selection; the result
@@ -625,7 +637,7 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // plus a "+" quick-responses menu — all WHOLE-DRAFT. Selection transforms live in the
   // separate floating `InlineAiToolbar` that appears over a text highlight (owner UAT item 5).
   const [aiDrafting, setAiDrafting] = React.useState(false);
-  const [aiError, setAiError] = React.useState<string | null>(null);
+  const [aiNotice, setAiNotice] = React.useState<string | null>(null);
   const [aiMenuOpen, setAiMenuOpen] = React.useState(false);
   const [aiPromptText, setAiPromptText] = React.useState('');
   const aiPromptInputRef = React.useRef<HTMLTextAreaElement>(null);
@@ -943,6 +955,10 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // Rendered only when the host wires `onDraftWithAi` and the composer is editable. The engine passes
   // the CURRENT body/subject; the host builds the prompt + calls the BFF; the returned text REPLACES the
   // body (the user explicitly invoked a draft). A short in-flight guard prevents double-submits.
+  // On a reply/forward the quoted email stays below the returned text, as it stands in the editor. A rewrite works on the
+  // text above it. Every other action sends it along, and the returned text ends where the quote starts in it, if it does.
+  // When the quote's first block is not in the body (taken out, changed, or the body came from a template), the whole body
+  // goes out and is replaced.
   const showSparkle = !state.readOnly && !!props.onDraftWithAi;
   const aiDraftActions = props.aiDraftActions ?? DEFAULT_AI_DRAFT_ACTIONS;
 
@@ -954,40 +970,63 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
       // Only scope to the selection in HTML mode — that's where Lexical retains the range
       // we can replace via insertAtCursor (the plain textarea exposes no selection here).
       const scopeToSelection = !!selectionText && stateRef.current.bodyFormat === 'HTML' && !!bodyEditorRef.current;
-      setAiDrafting(true);
-      setAiError(null);
+      const splitBody = () => {
+        const { body, bodyFormat, quotedThread } = stateRef.current;
+        return scopeToSelection ? null : splitAtQuotedThread(body, bodyFormat, quotedThread);
+      };
+      const parts = splitBody();
+      const ownText = parts && AI_REWRITE_INTENTS.has(intent) ? parts.above : null;
+      const sendsQuote = parts !== null && ownText === null;
       setAiMenuOpen(false);
+      if (ownText === '') {
+        // Nothing to rewrite.
+        setAiNotice(BODY_REQUIRED_MESSAGE);
+        return;
+      }
+      setAiDrafting(true);
+      setAiNotice(null);
       const isHtml = stateRef.current.bodyFormat === 'HTML';
       void draft({
         intent,
         userInstruction: opts?.userInstruction,
-        // Selection-scoped actions transform ONLY the selected text; whole-draft actions
-        // send the full body.
-        currentBody: scopeToSelection ? (selectionText as string) : stateRef.current.body,
+        // Selection-scoped actions transform ONLY the selected text.
+        currentBody: scopeToSelection ? (selectionText as string) : (ownText ?? stateRef.current.body),
         isHtml,
         subject: stateRef.current.subject,
       })
         .then(result => {
           if (!result || !result.text) {
-            setAiError('No draft was produced. Please try again.');
+            setAiNotice(NO_DRAFT_MESSAGE);
             return;
           }
           const resultIsHtml = result.isHtml ?? isHtml;
+          const answer = sendsQuote
+            ? splitAtQuotedThread(result.text, resultIsHtml ? 'HTML' : 'PlainText', stateRef.current.quotedThread)
+            : null;
+          const text = answer ? answer.above : result.text;
+          if (!text) {
+            // Only the quote came back: the body stays as it is.
+            setAiNotice(NO_DRAFT_MESSAGE);
+            return;
+          }
           if (scopeToSelection) {
             // Replace the retained editor selection with the transformed text (leaves the
             // rest of the draft untouched). The editor's onChange propagates the new body.
-            bodyEditorRef.current?.insertAtCursor(result.text, resultIsHtml ? 'html' : 'text');
+            bodyEditorRef.current?.insertAtCursor(text, resultIsHtml ? 'html' : 'text');
           } else {
-            // owner UAT 2026-08-03 R5 items 1/2 — on a reply/forward, KEEP the quoted previous
-            // thread: the AI generates the author's message, then we re-append the stored quoted
-            // block below it (so the thread survives the draft AND is included when sent).
-            const quoted = stateRef.current.quotedThread;
-            const nextBody = quoted ? `${result.text}${resultIsHtml ? '<p></p>' : '\n\n'}${quoted}` : result.text;
+            // The quote is read again: it can have been edited or taken out while the AI was writing.
+            const bodyIsHtml = stateRef.current.bodyFormat === 'HTML';
+            let quoted = parts ? splitBody()?.quoted : undefined;
+            if (quoted && resultIsHtml !== bodyIsHtml) {
+              quoted = resultIsHtml ? plainTextToHtml(quoted) : toPlainText(quoted, 'HTML');
+            }
+            const nextBody = quoted ? `${text}${resultIsHtml ? '<p></p>' : '\n\n'}${quoted}` : text;
             dispatch({ type: 'SET_BODY_FORMAT', value: resultIsHtml ? 'HTML' : 'PlainText' });
             dispatch({ type: 'SET_FIELD', field: 'body', value: nextBody });
           }
+          if (result.formattingLeftOut) setAiNotice('Some formatting was left out of the draft.');
         })
-        .catch(() => setAiError('AI drafting is unavailable right now.'))
+        .catch(() => setAiNotice('AI drafting is unavailable right now.'))
         .finally(() => setAiDrafting(false));
     },
     [props.onDraftWithAi]
@@ -1016,7 +1055,7 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // transforms now live in the floating InlineAiToolbar above the selection, so the popover's
   // quick actions always apply to the WHOLE draft.
   const handleAiMenuOpenChange = React.useCallback((open: boolean) => {
-    if (open) setAiError(null);
+    if (open) setAiNotice(null);
     setAiMenuOpen(open);
   }, []);
 
@@ -1748,9 +1787,9 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
         </DialogSurface>
       </Dialog>
 
-      {aiError && (
+      {aiNotice && (
         <MessageBar intent="warning">
-          <MessageBarBody>{aiError}</MessageBarBody>
+          <MessageBarBody>{aiNotice}</MessageBarBody>
         </MessageBar>
       )}
 

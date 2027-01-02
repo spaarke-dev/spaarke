@@ -205,14 +205,15 @@ export function useEmailComposeActions(deps: EmailComposeActionsDeps): UseEmailC
   // `initialBody` itself via `deriveComposerFields` above — so the engine's OWN
   // `deriveReplyState`/`deriveForwardState` (which populate `state.quotedThread`)
   // never run. Without a separate `initialQuotedThread`, a re-draft via the
-  // in-dialog AI sparkle (`EmailComposer.runAiDraft`, which re-appends
-  // `state.quotedThread`) silently drops an already-seeded quoted thread — this
+  // in-dialog AI sparkle (`EmailComposer.runAiDraft`, which finds the quote in the
+  // body by `state.quotedThread`) silently drops an already-seeded quoted thread — this
   // is the SAME `buildQuotedThread` computation `deriveComposerFields` already
   // uses internally to build `composerFields.initialBody`, so the seeded
   // `quotedThread` state is byte-identical to what is already in the body.
-  // Empty string (compose mode, `dialogState.prefill === null`) → `undefined`.
-  const initialQuotedThread =
-    dialogState && isRecordScoped ? buildQuotedThread(dialogState.prefill) || undefined : undefined;
+  // Empty string (`dialogState.prefill === null`) → `undefined`. Only these three modes
+  // have a quote in their body.
+  const isQuoting = activeMode === 'reply' || activeMode === 'replyAll' || activeMode === 'forward';
+  const initialQuotedThread = (isQuoting && buildQuotedThread(dialogState?.prefill ?? null)) || undefined;
 
   // Header title override — "Reply: <subject>" / "Reply All: <subject>" /
   // "Forward: <subject>" for the record-scoped modes (New keeps the engine's

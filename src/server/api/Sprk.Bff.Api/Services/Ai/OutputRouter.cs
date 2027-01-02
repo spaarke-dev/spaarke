@@ -365,7 +365,7 @@ public sealed class OutputRouter : IOutputRouter
             // store-precedes-render); a delivery failure propagates AFTER the ledger write —
             // the entry stays addressable, the invocation fails loudly.
             case BindingDisposition.Email:
-                await DeliverEmailAsync(entry, cancellationToken).ConfigureAwait(false);
+                await DeliverEmailAsync(entry, binding, cancellationToken).ConfigureAwait(false);
                 return new RoutedOutput { Entry = entry, Session = updated, Outcome = outcome };
 
             // Work product (FR-P3-08, task 047): persist the STORED entry's envelope to the
@@ -408,10 +408,21 @@ public sealed class OutputRouter : IOutputRouter
     /// <summary>
     /// FR-P3-04 email leg: parse the capability-supplied <c>email</c> envelope from the
     /// STORED payload and deliver via <see cref="IEmailDispositionSender"/>. Loud on every
-    /// failure mode (missing sender, missing/malformed envelope) — never a silent skip.
+    /// failure mode (an Action that is not coded, missing sender, missing/malformed envelope) — never a silent skip.
     /// </summary>
-    private async Task DeliverEmailAsync(SessionOutput entry, CancellationToken cancellationToken)
+    /// <remarks>
+    /// Only the output of a coded Action is sent (<see cref="DispositionRoutability.TakesOutputOf"/>).
+    /// </remarks>
+    private async Task DeliverEmailAsync(SessionOutput entry, Binding binding, CancellationToken cancellationToken)
     {
+        if (!DispositionRoutability.TakesOutputOf(binding.Disposition, binding.ActionKind))
+        {
+            throw new InvalidOperationException(
+                $"OutputRouter: output '{entry.Key}' declares the email disposition but its Action is of kind " +
+                $"'{binding.ActionKind}'. Only a coded Action's output is sent as an email. The entry WAS stored (ADR-040); " +
+                "fix the Binding's disposition or its Action.");
+        }
+
         if (_emailSender is null)
         {
             throw new InvalidOperationException(

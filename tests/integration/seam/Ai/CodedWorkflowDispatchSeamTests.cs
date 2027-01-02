@@ -90,6 +90,30 @@ public sealed class CodedWorkflowDispatchSeamTests
     }
 
     [Fact]
+    public async Task PromptedDispatch_EmailDisposition_Rejects422_AndTheActionDoesNotRun()
+    {
+        var h = new Harness();
+        await h.SeedSessionAsync();
+        h.GivenBinding(new Binding
+        {
+            BindingId = BindingId,
+            ConsumerType = "prompted-email-seam-test",
+            ActionId = ActionId,
+            ActionKind = ActionKind.Prompted,
+            Disposition = BindingDisposition.Email,
+        });
+
+        var act = () => h.DispatchToCompletionAsync(new { fileName = "x.pdf" });
+
+        var rejected = (await act.Should().ThrowAsync<DispatchRejectedException>()).Which;
+        rejected.ErrorCode.Should().Be(DispatchRejectedException.DispositionUnsupported);
+        rejected.StatusCode.Should().Be(422);
+        h.Runner.Invocations.Should().BeEmpty("the Action is refused before it runs");
+        (await h.GetStoredOutputAsync()).Should().BeNull();
+        h.SentEmails.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task CodedDispatch_MissingWorkflowClass_Rejects422()
     {
         var h = new Harness();
@@ -116,6 +140,7 @@ public sealed class CodedWorkflowDispatchSeamTests
         public ChatSessionManager Sessions { get; }
         public Mock<IConsumerRoutingService> Routing { get; } = new();
         public Mock<IScopeResolverService> Scope { get; } = new();
+        public Mock<IActionRunner> Runner { get; } = new();
         public Mock<IEmailDispositionSender> EmailSender { get; } = new();
         public List<EmailDispositionEnvelope> SentEmails { get; } = new();
         public SessionDispatchOrchestrator Orchestrator { get; }
@@ -144,7 +169,7 @@ public sealed class CodedWorkflowDispatchSeamTests
 
             Orchestrator = new SessionDispatchOrchestrator(
                 Sessions, Routing.Object, Scope.Object,
-                Mock.Of<IActionRunner>(), Mock.Of<IContextBinder>(),
+                Runner.Object, Mock.Of<IContextBinder>(),
                 registry.Object, Mock.Of<ISessionFileTextSource>(), router, pending,
                 FakeFileCheck.SentTextsUnchecked,
                 Options.Create(new EventRulesOptions { ReadinessProbeAttempts = 1, ReadinessProbeDelayMs = 0 }),

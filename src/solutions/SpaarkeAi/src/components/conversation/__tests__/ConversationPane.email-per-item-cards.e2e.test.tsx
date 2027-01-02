@@ -303,6 +303,21 @@ describe('task 025 (FR-09/FR-10): email per-item action cards', () => {
     await screen.findByDisplayValue(`Re: ${ACTIVE_SUBJECT}`);
   });
 
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])('Reply: the cards say that formatting was left out when the draft says so (%s)', async (formattingLeftOut, notices) => {
+    onDraftWithAiMock.mockResolvedValueOnce({ text: '<p>MOCK DRAFT</p>', isHtml: true, formattingLeftOut });
+    renderPane();
+    await publishActiveEmail();
+    await screen.findByTestId('email-per-item-cards');
+
+    fireEvent.click(screen.getByTestId('email-card-draft_reply-reply'));
+    await screen.findByRole('alertdialog');
+
+    expect(screen.queryAllByText('Some formatting was left out of the draft.')).toHaveLength(notices);
+  });
+
   it('(b) Reply All: SAME reply intent, but opens with the Reply All title (mode disambiguated by card label)', async () => {
     renderPane();
     await publishActiveEmail();

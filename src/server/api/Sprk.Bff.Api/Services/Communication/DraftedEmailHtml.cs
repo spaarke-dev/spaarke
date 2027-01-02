@@ -565,12 +565,54 @@ public static class DraftedEmailHtml
         internal void WriteAddress(IDocument document)
         {
             var address = $" ({Target.Text})";
-            if (Element.NextSibling is IText next && next.Data.StartsWith(address, StringComparison.Ordinal))
+            if (!TextBehind(address.Length).StartsWith(address, StringComparison.Ordinal))
             {
-                return;
+                Element.Parent!.InsertBefore(document.CreateTextNode(address), Element.NextSibling);
+            }
+        }
+
+        /// <summary>
+        /// The text behind the link on its line, in and out of inline elements, up to the next link. It ends with the text
+        /// node that brings it to <paramref name="length"/> characters.
+        /// </summary>
+        private string TextBehind(int length)
+        {
+            var text = new StringBuilder();
+            for (var node = NextOnLine(Element, goesInside: false);
+                 node is not null && text.Length < length;
+                 node = NextOnLine(node, goesInside: true))
+            {
+                if (node is IText shown)
+                {
+                    text.Append(shown.Data);
+                }
+                else if (node is IElement element && (element.LocalName == "a" || EndsALine(element.LocalName)))
+                {
+                    break;
+                }
             }
 
-            Element.Parent!.InsertBefore(document.CreateTextNode(address), Element.NextSibling);
+            return text.ToString();
+        }
+
+        private static INode? NextOnLine(INode node, bool goesInside)
+        {
+            if (goesInside && node.FirstChild is { } child)
+            {
+                return child;
+            }
+
+            while (node.NextSibling is null)
+            {
+                if (node.ParentElement is not { } parent || EndsALine(parent.LocalName))
+                {
+                    return null;
+                }
+
+                node = parent;
+            }
+
+            return node.NextSibling;
         }
     }
 

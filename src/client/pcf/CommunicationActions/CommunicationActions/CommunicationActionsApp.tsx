@@ -69,6 +69,7 @@ import { readSourceIsInternalOnly } from './sourceInternalOnly';
 // `./attachmentsSource`, and `./launchCreate` copies are deleted
 // (email-communication-solution-r5 FR-08/FR-18 two-layer split).
 import {
+  buildQuotedThread,
   deriveComposerFields,
   type ComposerMode,
   fetchSourceAttachments,
@@ -558,6 +559,7 @@ export const CommunicationActionsApp: React.FC<ICommunicationActionsAppProps> = 
     // Offer the source attachments on reply/replyAll/forward (not '+ New'). The engine
     // applies the per-mode attach default (forward → on, reply → off).
     const carryAttachments = composerMode === 'compose' ? undefined : sourceAttachments;
+    const isQuoting = composerMode === 'reply' || composerMode === 'replyAll' || composerMode === 'forward';
     return {
       mode: sendMode,
       communicationId: composerMode === 'compose' ? undefined : communicationId,
@@ -587,6 +589,9 @@ export const CommunicationActionsApp: React.FC<ICommunicationActionsAppProps> = 
         void refreshHostForm();
       },
       onClose: () => setComposerMode(null),
+      // The same quoted thread as in the initial body: the composer finds the quote in the body by it, and keeps the
+      // quote below an AI draft.
+      initialQuotedThread: (isQuoting && buildQuotedThread(prefill)) || undefined,
       ...deriveComposerFields(composerMode, prefill),
     };
   }, [
