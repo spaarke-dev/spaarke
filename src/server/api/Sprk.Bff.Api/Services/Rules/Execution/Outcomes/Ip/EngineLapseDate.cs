@@ -83,7 +83,7 @@ internal abstract class EngineLapseDateAnswer
 /// facts, all read now (<see cref="RenewalInputsReader.PlanOwnPeriodAsync"/>). The date on the period's row or on a Task is never read, and no answer is kept.</para>
 /// <para><b>Known</b> needs exactly one rule that plans the period, through the same last period as the row, no renewal slot of the right that could not be decided, and for a
 /// European divisional a day that is not before the last day for the fees already due at its filing, and for a European entry from a PCT application that claims no priority one that is not
-/// before the last day for year 3. Everything else is NotKnown, with one code of a closed list.</para>
+/// before the last day for year 3. The day of year 3 of such an entry also needs to know whether priority is claimed. Everything else is NotKnown, with one code of a closed list.</para>
 /// <para><b>A fault is thrown</b>, never NotKnown: the caller asks again later.</para>
 /// <para><b>Nothing is written, and the renewal switch is not asked.</b> The log holds ids and the code (ADR-015).</para>
 /// <para><b>The caller</b> names the background run the facts are read as; a user is refused. Who may call is pinned (<c>IpLapseDateGuardTests</c>).</para>
