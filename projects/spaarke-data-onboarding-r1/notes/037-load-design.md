@@ -52,3 +52,12 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 - Slice 3, or the first product caller: in both passes the writer reads the two policy columns of the batch. `NoTriggerPolicyApplies` on a batch with a text or a hash, a policy whose hash is not the batch's, and columns that cannot be read each refuse the call.
 - Slice 6, tests: levels come from the stored plan or from the same frozen rows; a parent that is there already on a resume does not move its children to another level.
 - To uac-r2 before a change: `DeferredColumnRule` and the lists it reads, `PassRefusal`, `LaterOutcome`, the skip in `ApplyDecision`, `EnsureNoPolicyTestsAsync`, `NeverUpdatedByAMatch`, and the first product caller of the writer.
+
+## Slice 2, shape: the durable ledger
+
+1. **Created records.** After each confirmed create, also of a create settled by a read after an unknown outcome and of a row found with this batch's id, the writer records source id, record id and whether the row carries the Don't Monitor stamp, before the chunk is finished. These records belong to (batch, table), across passes, levels and rounds.
+2. With them the writer states `CreatedByBatchId`. A row that was created and whose record is gone is refused with a code of its own and never created again. A row that was created is not reported as created a second time; the stamped total counts each record once.
+3. **Checks version.** A chunk's entry carries the release of the checks. An entry without unwritten rows holds under every version. One with unwritten rows (refusals and row faults alike) holds only under its own version; under another the chunk is judged again. A version that cannot be told refuses the load.
+4. **Round.** `BulkWriteRequest.Round` (0 and up, required) is a part of the ledger key. A resume keeps its round. A higher round loads the same rows again on purpose, with the same or with changed content.
+5. A refusal because of the loading identity is not lasting.
+6. **Store.** `StagingBulkWriteLedger` (job, `Stages/Load`) keeps entries, start marks and created records in the staging ledger area, create-only. An entry that lacks a field, `DontMonitorStamped` included, or cannot be read stops the load; it never reads as 0 or as absent. No column value is stored.
