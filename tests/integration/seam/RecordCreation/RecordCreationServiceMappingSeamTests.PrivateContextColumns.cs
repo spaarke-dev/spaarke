@@ -38,13 +38,13 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         {
             [column] = ("Lookup", true),
             ["sprk_subject"] = ("String", true),
-            ["sprk_body"] = ("Memo", true),
+            ["sprk_name"] = ("String", true),
             ["sprk_regardingmatter"] = ("Lookup", true),
         };
         var privateRule = ruleKind == Copy
             ? Rule("sprk_matterdescription", $" {column.ToUpperInvariant()} ", Lookup)
             : Rule(null, $" {column.ToUpperInvariant()} ", Lookup, Default, Guid.NewGuid().ToString("D"));
-        Profile("sprk_matter", "sprk_communication", privateRule, Rule("sprk_matterdescription", "sprk_body", Memo));
+        Profile("sprk_matter", "sprk_communication", privateRule, Rule("sprk_matterdescription", "sprk_name", Text));
 
         var outcome = await Service().CreateAsync(
             Request("sprk_communication", new Dictionary<string, object?>
@@ -59,7 +59,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         var fields = _creates.Should().ContainSingle().Subject.Fields;
         fields.Keys.Should().NotContain(k => Normalized(k).StartsWith(Normalized(column), StringComparison.Ordinal),
             $"{column} is the BFF's own: a mapping rule never writes it (must fire)");
-        StringOf(fields, "sprk_body").Should().Be("From the matter", "an ordinary column of the same profile is still mapped (must not fire)");
+        StringOf(fields, "sprk_name").Should().Be("From the matter", "an ordinary column of the same profile is still mapped (must not fire)");
         outcome.MappingWarnings.Should().ContainSingle()
             .Which.Should().Match<RecordCreationWarning>(w =>
                 w.Code == RecordCreationWarning.MappingRuleSkippedCode

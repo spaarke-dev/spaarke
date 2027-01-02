@@ -95,10 +95,10 @@ Wrap-up                           (090)
 - [x] 022 Held e-mail: settle the two open questions
 - [ ] 023 to 023d Held e-mail: the row, the admin commands, the list in the app, then removal of the bells the row replaces
 - [ ] 024 Rules: runs that failed for good
-- [ ] 025 Rules: daily check not finished, rights without a paralegal
+- [x] 025 Rules: daily check not finished, rights without a paralegal
 - [ ] 026 Rules: Tasks nobody could be given, run stopped at its limit
 - [ ] 027 Rules: job outside the BFF
-- [ ] 028 Step 2 on dev
+- [x] 028 Step 2 on dev
 
 **Requirements**: FR-21 to FR-25.
 

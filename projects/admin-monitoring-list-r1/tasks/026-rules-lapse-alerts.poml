@@ -3,7 +3,7 @@
   <metadata>
     <title>Rules: Tasks nobody could be given, run stopped at its limit</title>
     <phase>3 More producers and e-mail</phase>
-    <gate>blocked: lapse of rights in spaarke-rules-engine-r1; uac-r2 reviews the producer</gate>
+    <gate>waits for 405ah and the lapse of rights in spaarke-rules-engine-r1, which builds it; uac-r2 reviews the producer</gate>
     <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>

@@ -162,6 +162,10 @@ public class DailyBriefingNarrator : ICodedWorkflow
     public string WorkflowClassRef => nameof(DailyBriefingNarrator);
 
     /// <inheritdoc />
+    /// <remarks>True: it reads its Action row, calls the model on its arguments and returns the text.</remarks>
+    public bool OnlyReads => true;
+
+    /// <inheritdoc />
     /// <remarks>
     /// FR-P0-06 convention entry point: deserializes <see cref="CodedWorkflowContext.ArgumentsJson"/>
     /// into the narrator's request DTO and delegates to <see cref="NarrateAsync"/> (the virtual

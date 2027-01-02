@@ -59,12 +59,12 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         {
             [column] = ("Boolean", true),
             ["sprk_subject"] = ("String", true),
-            ["sprk_body"] = ("Memo", true),
+            ["sprk_name"] = ("String", true),
             ["sprk_regardingmatter"] = ("Lookup", true),
         };
         Profile("sprk_matter", "sprk_communication",
             Rule(null, column, CreateTimeFieldMapping.FieldTypeBoolean, Default, "false"),
-            Rule("sprk_matterdescription", "sprk_body", Memo));
+            Rule("sprk_matterdescription", "sprk_name", Text));
 
         var outcome = await Service().CreateAsync(
             Request("sprk_communication", new Dictionary<string, object?>
@@ -78,7 +78,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var fields = _creates.Should().ContainSingle().Subject.Fields;
         fields.Should().NotContainKey(column, "a communication's internal-only flag is the server's (must fire)");
-        StringOf(fields, "sprk_body").Should().Be("From the matter", "an ordinary column is still mapped (must not fire)");
+        StringOf(fields, "sprk_name").Should().Be("From the matter", "an ordinary column is still mapped (must not fire)");
         outcome.MappingWarnings.Should().ContainSingle()
             .Which.Should().Match<RecordCreationWarning>(w =>
                 w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Column == column
