@@ -4464,3 +4464,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5220 (IP: the title of an open renewal period follows its number, #4860): AGREE at c329d5d339539745a24259a45ad3e58ef677f1d6, by reading. Terms: green run with three ArchTests parts 0/0, size, landed SHA.
 - 2027-01-02: rules engine, last payable day through the IP gateway: AGREE at c868e74190dba9ddfedb7948e4803f9458698614, by reading; second named caller of the background fact read accepted, with conditions for each later caller (private notes). Terms: complete run with three ArchTests parts 0/0, size, landed SHA.
 - 2027-01-02: PR 5220 landed as 894cc93d3d1e7d1db8eb62050c9e18c4dd283531; tree checked against the agreed head.
+- 2027-01-02: PR 5221 (IP: a reinstatement found stored runs the same steps after the commit, #5101): AGREE at 6bf7420fb066531d75a2fc6c7b40ae93d4d241ea, by reading. Terms: green run with three ArchTests parts 0/0, size, landed SHA.
