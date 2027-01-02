@@ -33,7 +33,7 @@ public sealed class RenewalStartFindingTests
     private static readonly string[] Shown =
     [
         Start.NoUsableAction, Start.SeveralActions, Start.AttemptsUsed, Start.TooManyRuns, Start.RunCompleted, Start.PlannedAgain, Start.NoPassKey, Start.TaskChoiceNotTrusted,
-        Start.RunLastWriteUnknown, Start.ReadUnavailable,
+        Start.RunLastWriteUnknown, Start.ReadUnavailable, Start.StandingKept, Start.StandingNotTold, Start.OpenWorkNotTold,
     ];
 
     /// <summary>The codes of what passes by itself, so that nobody is told.</summary>

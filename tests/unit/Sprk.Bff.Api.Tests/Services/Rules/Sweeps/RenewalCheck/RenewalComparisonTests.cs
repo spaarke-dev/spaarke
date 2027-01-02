@@ -1266,9 +1266,20 @@ public sealed class RenewalComparisonTests
     {
         var codes = typeof(RenewalCheckCodes).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
             .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
-        Assert.Equal(27, codes.Count);
+        Assert.Equal(28, codes.Count);
         Assert.Equal(codes.Order(StringComparer.Ordinal), RenewalCheckCodes.NextOf.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(["None", "Show", "Start", "LookAgain", "ByRefusalCode", "CountAsFault"], Enum.GetNames<RenewalCheckNext>().AsEnumerable());
+    }
+
+    [Fact(DisplayName = "405o: another decision than today's is the state of a period whose rows agree, with a start; beside a state the period has already, and for a period whose Tasks have no seal, it is not said")]
+    public void StandingDiffers()
+    {
+        var differs = Only(RenewalCheckCodes.StandingDiffers, Whole with { StandingDiffersAt = N });
+        Assert.Equal((N, RenewalCheckNext.Start), (differs.Period!.Value, differs.Next));
+        Assert.DoesNotContain(RenewalCheckCodes.StandingDiffers, Codes(Whole));
+
+        Assert.DoesNotContain(RenewalCheckCodes.StandingDiffers, Codes(Nothing with { StandingDiffersAt = N }));
+        Assert.DoesNotContain(RenewalCheckCodes.StandingDiffers, Codes(Whole with { Tasks = [.. Whole.Tasks.Select(t => t with { Seal = RenewalTaskSeal.HasNoSeal })], StandingDiffersAt = N }));
     }
 
     [Fact(DisplayName = "A period that could not be planned shows the reason and forgets nothing")]

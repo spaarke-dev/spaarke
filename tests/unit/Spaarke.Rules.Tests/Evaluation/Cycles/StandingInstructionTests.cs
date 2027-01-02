@@ -97,6 +97,7 @@ public sealed class StandingInstructionTests
             Check("the check's period", raise.PeriodNumber, check.Period);
             Check("the check's due date", raise.DueDate, check.DueDate);
             Check("the check's decision", raise.StandingDecision, check.StandingDecision);
+            Check("what the instruction decides for the check", (period.DueDate is null ? probe.Decides(raise.DueDate) : decided) ? expected.Code : "NONE", check.InstructionDecides);
             Check("the check's Tasks", string.Join(" ", plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey)), string.Join(" ", check.Tasks.Select(t => t.MemberKey)));
             yield return wrong;
         }
@@ -125,6 +126,29 @@ public sealed class StandingInstructionTests
         Assert.Contains("\"standingDecision\":\"" + expected + "\"", Json(plan), StringComparison.Ordinal);
         Assert.Contains("StandingDecision = " + expected, Raise(plan).ToString(), StringComparison.Ordinal);
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(Json(plan))));
+    }
+
+    [Theory(DisplayName = "405o: what the instruction decides of a period is the planner's own answer: Pay automatically from its service start on, Do not renew always, and nothing for every other code and for Monitor only")]
+    [InlineData("PAY_AUTO", null, "ENGINE_MANAGED", "PAY_AUTO")]
+    [InlineData("PAY_AUTO", "2020-01-01", "ENGINE_MANAGED", "PAY_AUTO")]
+    [InlineData("PAY_AUTO", "2099-01-01", "ENGINE_MANAGED", "NONE")]
+    [InlineData("DO_NOT_RENEW", null, "ENGINE_MANAGED", "DO_NOT_RENEW")]
+    [InlineData("DO_NOT_RENEW", "2099-01-01", "ENGINE_MANAGED", "DO_NOT_RENEW")]
+    [InlineData("PAID_OTHER_CHANNEL", null, "ENGINE_MANAGED", "NONE")]
+    [InlineData("ASK", null, "ENGINE_MANAGED", "NONE")]
+    [InlineData("ASK_LATER", null, "ENGINE_MANAGED", "NONE")]
+    [InlineData("PAY_AUTO", null, "MONITOR_ONLY", "NONE")]
+    [InlineData("DO_NOT_RENEW", null, "MONITOR_ONLY", "NONE")]
+    public void WhatTheInstructionDecides(string code, string? serviceStart, string scope, string expected)
+    {
+        foreach (var asks in new[] { true, false })
+        {
+            var rule = InstructionLevelCases.Rule(Fourth);
+            var context = ContextOf(Level(code, null, serviceStart), scope, asks ? rule : AsksNobody(rule));
+
+            Assert.Equal(expected, Assert.Single(ExpectedRenewal.For(InstructionLevelCases.CheckContext(context))).InstructionDecides);
+            Assert.Equal(expected, InstructionWalk.DecisionOf(Raise(PlanJson.Parse(Json(Evaluator.Evaluate(context)))))); // and of the plan as it is stored
+        }
     }
 
     [Fact(DisplayName = "405f: an unknown code holds its level, so the levels below it are not asked")]

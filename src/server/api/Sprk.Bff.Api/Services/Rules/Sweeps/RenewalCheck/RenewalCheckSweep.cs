@@ -1,8 +1,10 @@
+using System.Globalization;
 using Microsoft.Extensions.Options;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -107,6 +109,11 @@ internal static class RenewalTickCodes
 /// <para><b>The close records</b> (task 405o) that hold a start are read once at the end of the pass, before it is kept (<see cref="RunRecorder.LookAtCloseChoicesAsync"/>): one that cannot be used is
 /// a case of the "look" alert, whether or not its right has anything to start, and each is named in the log (<see cref="RenewalCheckEvents.CloseRecords"/>). When they cannot be read the tick ends and
 /// the next one ends the pass; a pass that does not end has its own alert (<see cref="RenewalCheckLateness"/>).</para>
+/// <para><b>A right that could not be checked for long</b> is a case of the "look" alert too: since <see cref="NotCheckedIsShownAfter"/>, counted from the first pass that could not check it to one
+/// complete check of it, or at once when what the check remembers of it cannot be read or written. However many they are, it is one alert, and the log has their number and the first
+/// <see cref="RightsNamed"/> of them (<see cref="RenewalCheckEvents.RightsNotChecked"/>), also in a mode that raises no alert. A right whose family is not known has a finding of its own and is not counted,
+/// and the days without the family do not count for another reason either. When the number of rights that are in no row can't be read, that is a case as well.</para>
+/// <para><b>What is left out</b> of the check or of the findings, one period at a time, is in the log with its right (<see cref="RenewalCheckEvents.LeftOut"/>).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="RenewalCheckService"/> checks one page; <c>MissSweepService</c> is the same shape for another
 /// sweep. (2) Extension: the page service has no state between pages, which its own tests hold, and a job type decides nothing (ADR-036). (3) Cost of doing nothing: no pass opens,
 /// goes on or ends, and nothing calls the page service.</para>
@@ -121,10 +128,16 @@ internal sealed class RenewalCheckSweep
 
     internal const int RightsPerPage = 50;
 
+    /// <summary>How long a right may be without a complete check before an administrator looks at it, in days of the passes.</summary>
+    internal static readonly TimeSpan NotCheckedIsShownAfter = TimeSpan.FromDays(3);
+
     internal const int TasksPerPage = 200;
 
     /// <summary>The most close records that one line of the log names.</summary>
     internal const int RecordsPerLine = 50;
+
+    /// <summary>The most rights that could not be checked that the log names for a pass.</summary>
+    internal const int RightsNamed = 50;
 
     private readonly IGenericEntityService _dataverse;
     private readonly RenewalCheckIdentity _identity;
@@ -190,6 +203,10 @@ internal sealed class RenewalCheckSweep
                 ex.GetType().Name, correlationId);
             run = tick.Result(RenewalTickCodes.Faulted) with { Fault = ex.GetType().Name };
         }
+        finally
+        {
+            tick.SayLeftOut();
+        }
 
         _logger.LogInformation(
             "[RENEWAL-CHECK] Tick {Code}: {Rights} rights and {Tasks} Tasks asked, {ToAskAgain} rights to ask again, slots by decision: {Starts}, evaluations started: {Started}, " +
@@ -223,9 +240,13 @@ internal sealed class RenewalCheckSweep
         private readonly Dictionary<RenewalStartKind, int> _starts = [];
         private RenewalStartCounts? _started;
         private CloseChoiceLook? _closeRecords;
+        private IReadOnlyList<RenewalNotChecked> _notChecked = [];
         private int _rightsAsked;
         private int _tasksAsked;
         private int _toAskAgain;
+
+        /// <summary>By right, what this tick left out of it: each entry with its period, where it has one, and why.</summary>
+        private readonly SortedDictionary<Guid, IReadOnlyList<(string Code, int? Period)>> _leftOut = [];
 
         /// <summary>What a page is run with: the same for all of them, but for the alert, which may open during the pass.</summary>
         private RenewalCheckTick Page => _tick! with { MissingSealAlertOpen = _state.MissingSealAlertRaised };
@@ -327,6 +348,8 @@ internal sealed class RenewalCheckSweep
                 SealChecked = true,
                 MissingSealAlertRaised = before?.MissingSealAlertRaised ?? false,
                 SealStart = before?.SealStart,
+                RightsNotKept = before?.OtherReason is null ? 0 : null,
+                OtherReason = before?.OtherReason,
             };
 
             // A row of the state that is not this application's own is replaced by the write that follows.
@@ -364,7 +387,7 @@ internal sealed class RenewalCheckSweep
                     await AlertAsync().ConfigureAwait(false); // From what was just written: the read that follows can fail, and no later tick would say it.
                 _stored = await _store.ReadRunStateAsync(identity, ct).ConfigureAwait(false);
                 if (_stored.State is { } now && now.PassStartedOn == _state.PassStartedOn && now.Rights.Position == _state.Rights.Position && now.Tasks.Position == _state.Tasks.Position
-                    && now.Counts == _state.Counts)
+                    && now.Counts == _state.Counts && now.RightsNotKept == _state.RightsNotKept)
                 {
                     return true;
                 }
@@ -409,19 +432,26 @@ internal sealed class RenewalCheckSweep
             {
                 var page = await sweep._service.CheckPageAsync(next, Page, ct).ConfigureAwait(false);
                 _rightsAsked += next.Count;
-                notKept.AddRange(page.Rights.Where(r => r.Code is not null && !r.CodeIsKept).Select(r => r.RightId));
+                var ofNoRow = NotKeptOf(page);
+                notKept.AddRange(ofNoRow);
                 Take(page, page.Counts);
-                _state = _state with { Rights = new RenewalWalk(next[^1], null) };
+                _state = _state with { Rights = new RenewalWalk(next[^1], null), RightsNotKept = _state.RightsNotKept + ofNoRow.Count };
                 if (!await SaveAsync().ConfigureAwait(false))
                     return false;
                 next = await sweep._reader.ReadPageAsync(_state.Rights.Position, RightsPerPage, ct).ConfigureAwait(false);
             }
 
             // That these could not be checked is in no row, so no later tick could find them.
-            foreach (var again in notKept.Chunk(RightsPerPage))
+            foreach (var again in notKept.ToList().Chunk(RightsPerPage))
             {
-                if (HasTime && !await AskAgainAsync(again).ConfigureAwait(false))
+                if (HasTime && !await AskAgainAsync(again, notKept).ConfigureAwait(false))
                     return false;
+            }
+
+            if (notKept.Count > 0)
+            {
+                sweep._logger.LogError(RenewalCheckEvents.RightsNotChecked, "[RENEWAL-CHECK] The pass {PassId} could not read or write what it remembers of {Count} rights, the first of them: {Rights}.",
+                    PassIdOf(_state.PassStartedOn), notKept.Count, string.Join(", ", notKept.Take(RightsNamed).Select(id => id.ToString("D"))));
             }
 
             // A right that this tick asked again and that still has no finding could not be recorded. It is counted, and the walk does not wait for it.
@@ -435,13 +465,20 @@ internal sealed class RenewalCheckSweep
             return await SaveAsync().ConfigureAwait(false);
         }
 
+        /// <summary>The rights of a page that could not be checked and of which that is not kept.</summary>
+        private static List<Guid> NotKeptOf(RenewalPageResult page) => [.. page.Rights.Where(r => r.Code is not null && !r.CodeIsKept).Select(r => r.RightId)];
+
         /// <summary>Asks rights that are counted as "could not check" again: each is taken from that count and counted by what it gives now.</summary>
-        private async Task<bool> AskAgainAsync(IReadOnlyList<Guid> rights)
+        /// <param name="rights">The rights.</param>
+        /// <param name="notKept">The rights that are in no row, when these are of them: one of which something is kept now is taken out.</param>
+        private async Task<bool> AskAgainAsync(IReadOnlyList<Guid> rights, List<Guid>? notKept = null)
         {
             var page = await sweep._service.CheckPageAsync(rights, Page, ct).ConfigureAwait(false);
             _rightsAsked += rights.Count;
             var before = _state.Counts with { CouldNotCheck = Math.Max(0, _state.Counts.CouldNotCheck - rights.Count) };
-            _state = _state with { Counts = before };
+            var left = NotKeptOf(page);
+            var kept = notKept?.RemoveAll(id => rights.Contains(id) && !left.Contains(id)) ?? 0;
+            _state = _state with { Counts = before, RightsNotKept = _state.RightsNotKept - kept };
 
             // The rows that were not used were counted when the right was asked first, unless what is remembered of it could not be read then.
             Take(page, page.Counts with { RowsIgnored = 0 });
@@ -450,12 +487,35 @@ internal sealed class RenewalCheckSweep
 
         private void Take(RenewalPageResult page, RenewalPassCounts counts)
         {
+            foreach (var right in page.Rights)
+                _leftOut[right.RightId] = LeftOutOf(right); // A right that is asked again is said as it was found last.
             foreach (var decided in page.Rights.SelectMany(r => r.Slots).Select(s => s.Start).OfType<RenewalStartDecision>())
                 _starts[decided.Kind] = _starts.GetValueOrDefault(decided.Kind) + 1;
             var offices = new Dictionary<string, int>(_state.NoRuleByOffice, StringComparer.Ordinal);
             foreach (var (office, count) in page.NoRuleByOffice)
                 offices[office] = offices.GetValueOrDefault(office) + count;
             _state = _state with { Counts = _state.Counts.Plus(counts), NoRuleByOffice = offices, MissingSealEarliestDue = Earliest(_state.MissingSealEarliestDue, page.MissingSealEarliestDue) };
+        }
+
+        private static IReadOnlyList<(string Code, int? Period)> LeftOutOf(RenewalRightResult right) =>
+        [
+            .. right.Slots.Where(s => s.State == RenewalOwnCodes.CouldNotCheck && s.Reason is { } reason && RenewalServiceReasons.OfOnePeriod.Contains(reason)).Select(s => (s.Reason!, s.Period)),
+            .. right.LeftOut.Select(l => (l.Why == IpRenewalKept.LaterPeriod ? "later_period" : "left_behind", (int?)l.Period)),
+        ];
+
+        /// <summary>
+        /// Says what this tick left out, however it ended: the number of periods for each reason, and each right with them, in as many lines as it takes. A pass of several ticks has the lines of each, all with
+        /// the id of the pass.
+        /// </summary>
+        internal void SayLeftOut()
+        {
+            var all = _leftOut.SelectMany(r => r.Value.Select(l => (Right: r.Key, l.Code, l.Period))).ToList();
+            var counts = string.Join(", ", all.GroupBy(l => l.Code, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Key}={g.Count()}"));
+            foreach (var part in all.Chunk(RightsNamed))
+            {
+                sweep._logger.LogInformation(RenewalCheckEvents.LeftOut, "[RENEWAL-CHECK] A tick of the pass {PassId} left out {Count} periods ({Counts}): {Rights}.",
+                    PassIdOf(_state.PassStartedOn), all.Count, counts, string.Join(", ", part.Select(l => $"{l.Right:D} ({l.Code}, period {l.Period?.ToString(CultureInfo.InvariantCulture) ?? "not known"})")));
+            }
         }
 
         private static LocalDate? Earliest(LocalDate? a, LocalDate? b) => new[] { a, b }.Min();
@@ -533,6 +593,7 @@ internal sealed class RenewalCheckSweep
         {
             // First, so that a fault leaves all that follows to the next tick.
             _closeRecords = _tick!.FindingTasks is not null ? await sweep._runs.LookAtCloseChoicesAsync(ct).ConfigureAwait(false) : null;
+            _notChecked = [.. (await _store.ReadNotCheckedAsync(_state.PassStartedOn, identity, ct).ConfigureAwait(false)).Where(IsNotCheckedForLong).OrderBy(r => r.Since).ThenBy(r => r.RightId)];
             var gone = await _store.ReadTasksNotSeenAsync(_state.PassStartedOn, identity, ct).ConfigureAwait(false);
             var replaced = 0;
             foreach (var some in gone.ById.Values.OrderBy(r => r.Id).Chunk(TasksPerPage))
@@ -553,30 +614,41 @@ internal sealed class RenewalCheckSweep
         }
 
         /// <summary>
-        /// The system alerts about the pass, which is complete and kept. Only when it raises findings; a call to the alerts never throws.
+        /// The pass could not check the right, as the one before it and so on since <see cref="NotCheckedIsShownAfter"/>, or at all because what it found about the right could not be
+        /// recorded: the code says so, or the right was asked twice and the second answer is in no finding. One of which not even that is kept is in <see cref="RenewalPassState.RightsNotKept"/>.
+        /// </summary>
+        private bool IsNotCheckedForLong(RenewalNotChecked right) => right.Reason != RenewalReadCodes.FamilyNotFound
+            && (right.Reason == RenewalServiceReasons.NotRecorded || right.FindingSince is null
+                || (right.Since is { } since && _state.PassStartedOn.UtcDateTime.Date - since.UtcDateTime.Date >= NotCheckedIsShownAfter));
+
+        /// <summary>
+        /// The system alerts about the pass, which is complete and kept. Only when it raises findings; the rights it could not check are in the log in every mode. A call to the alerts never throws.
         /// <para>"Look" is raised once, whatever and however much there is to look at, and never closed here: a person does that. A finding Task that no owner was given for is a case of it
         /// (<see cref="RenewalCheckEvents.FindingTaskNotDone"/> names the right and the code of the answer); the next pass asks for an owner again. "Unassigned" has the number of open finding Tasks
         /// that nobody is assigned to. It is closed at none, but only by a pass that checked every right and whose counts of finding Tasks not done, not its own and without an owner are 0, as such a Task may be one of them.</para>
         /// </summary>
         private async Task AlertAsync()
         {
+            var pass = PassIdOf(_state.PassStartedOn);
+            var notChecked = _notChecked.Count + (_state.RightsNotKept ?? 0);
+            SayNotChecked(notChecked, pass);
             if (_tick!.FindingTasks is null)
                 return;
 
             var counts = _state.Counts;
             var seals = IsOverTheThreshold(counts);
             var closes = _closeRecords ?? throw new InvalidOperationException("The close records were not looked at before the end of the pass.");
-            var look = seals || counts.RowsReplaced > 0 || closes.IsNeeded || counts.FindingTasksWithoutOwner > 0;
-            var pass = PassIdOf(_state.PassStartedOn);
+            var look = seals || counts.RowsReplaced > 0 || closes.IsNeeded || counts.FindingTasksWithoutOwner > 0 || notChecked > 0 || _state.RightsNotKept is null;
             if (look || counts.FindingTasksUnassigned > 0)
             {
                 sweep._logger.LogWarning(RenewalCheckEvents.PassAlerts,
                     "[RENEWAL-CHECK] The complete pass {PassId} needs a look: {Look}. Tasks with no seal over the threshold: {SealCase} ({MadeBeforeSeal} made before the seal, {HasNoSeal} without one). "
                     + "Rows replaced: {ReplacedCase} ({RowsReplaced}). "
                     + "Close records not used: {CloseCase} ({NotTrusted} not trusted, {NotRead} not readable, more than are read: {More}). "
-                    + "Finding Tasks not made, without an owner: {OwnerCase} ({WithoutOwner}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
+                    + "Finding Tasks not made, without an owner: {OwnerCase} ({WithoutOwner}). Rights not checked: {RightCase} ({NotChecked}). Finding Tasks assigned to nobody: {Unassigned} (in this pass {None} had nobody to name, {Refused} were refused, {NotAnswered} had no answer).",
                     pass, look, seals, counts.MadeBeforeSeal, counts.HasNoSeal, counts.RowsReplaced > 0, counts.RowsReplaced,
-                    closes.IsNeeded, closes.NotTrusted.Count, closes.NotRead.Count, closes.More, counts.FindingTasksWithoutOwner > 0, counts.FindingTasksWithoutOwner, counts.FindingTasksUnassigned,
+                    closes.IsNeeded, closes.NotTrusted.Count, closes.NotRead.Count, closes.More, counts.FindingTasksWithoutOwner > 0, counts.FindingTasksWithoutOwner, notChecked > 0 || _state.RightsNotKept is null, notChecked,
+                    counts.FindingTasksUnassigned,
                     counts.FindingAssigneesNone, counts.FindingAssigneesRefused, counts.FindingAssigneesNotAnswered);
             }
 
@@ -587,6 +659,17 @@ internal sealed class RenewalCheckSweep
                 await sweep._alerts.RaiseAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, affected: counts.FindingTasksUnassigned, correlationId: pass, ct: ct).ConfigureAwait(false);
             else if (counts is { CouldNotCheck: 0, FindingTasksNotDone: 0, FindingTasksNotOwn: 0, FindingTasksWithoutOwner: 0 })
                 await sweep._alerts.ResolveAsync(SystemAlertCode.RulesRenewalFindingsUnassigned, ct: ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Says how many rights were not checked for long and names the first of them, each with why. Those that are in no row are in the number only; the tick that asked them named them.</summary>
+        private void SayNotChecked(int count, string pass)
+        {
+            if (count == 0 && _state.RightsNotKept is not null)
+                return;
+            sweep._logger.LogError(RenewalCheckEvents.RightsNotChecked,
+                "[RENEWAL-CHECK] The complete pass {PassId} could not check {Count} rights, for {Days} days or because it could not read or write what it remembers of them ({NotKept} are in no row). The first of them: {Rights}.",
+                pass, count, NotCheckedIsShownAfter.Days, (object?)_state.RightsNotKept ?? "an unknown number",
+                string.Join(", ", _notChecked.Take(RightsNamed).Select(r => $"{r.RightId:D} ({(r.FindingSince is null ? RenewalServiceReasons.NotRecorded : r.Reason)})")));
         }
 
         /// <summary>Names each close record that cannot be used, with the right it names, in as many lines as it takes: the one place where an administrator finds which they are.</summary>

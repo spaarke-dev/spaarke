@@ -106,7 +106,7 @@ internal sealed partial class RenewalCheckReader
     /// <paramref name="asked"/>. A right with all of them and nothing asked costs no read.
     /// </summary>
     /// <remarks>
-    /// <para><b>One implementation.</b> Whether a period was raised is <see cref="IpRenewalCompletionIntake"/>'s answer, whether its outcome is stated as a mistake is
+    /// <para><b>One implementation.</b> Whether a person's Decision Record belongs to an abandonment is <see cref="IpRenewalRowReader.ReadWithRecordAsync"/>'s answer. Whether a period was raised is <see cref="IpRenewalCompletionIntake"/>'s answer, whether its outcome is stated as a mistake is
     /// <see cref="RenewalMistakeStatements"/>', and which Action an outcome records is <see cref="CorrectedCompletionActions"/>'. An abandonment under the client's standing instruction
     /// records no Action: its do-not-pay Task is the record.</para>
     /// <para><b>Limits.</b> A completion Action whose source Action was deleted is not verified by its seal: it counts as the period's Action, and is not asked for a run or beside an open
@@ -133,9 +133,11 @@ internal sealed partial class RenewalCheckReader
                 ??= await IpRenewalCompletionIntake.ReadPeriodRowsAsync(_dataverse, right.RightId, [.. RenewalTaskSealCheck.Columns], ct).ConfigureAwait(false)
                     ?? throw new InvalidOperationException(CompletionCodes.TooManyRows);
 
+            var neverRaised = await NeverRaisedAsync(right, asked.AbandonedWithoutRecord, PeriodRowsAsync).ConfigureAwait(false);
             return new RenewalCheckCompletions
             {
-                NeverRaised = await NeverRaisedAsync(right, asked.AbandonedWithoutRecord, PeriodRowsAsync).ConfigureAwait(false),
+                NeverRaised = neverRaised,
+                WithPersonsRecord = await WithPersonsRecordAsync(right, asked.AbandonedWithoutRecord.Where(p => !neverRaised.Contains(p)).ToHashSet(), ct).ConfigureAwait(false),
                 NeedsZone = await NeedsZoneAsync(right, asked.RuleNotRunning, ct).ConfigureAwait(false),
                 WithoutClaim = await WithoutClaimAsync(right, PeriodRowsAsync, seal, ct).ConfigureAwait(false),
                 WithoutAction = await WithoutActionAsync(right, seal, ct).ConfigureAwait(false),

@@ -86,6 +86,19 @@ public static class InstructionWalk
             ? date.Value
             : null;
 
+    /// <summary>
+    /// What the client's standing instruction decides of the renewal's period, one of <see cref="RenewalStandingDecision"/>, by the planner's own rule
+    /// (<see cref="StandingInstruction.Decides"/>): <see cref="RenewalStandingDecision.None"/> when it leaves the period to a person. Unlike
+    /// <see cref="RaiseRenewalIntent.StandingDecision"/>, which says the instruction whatever became of it.
+    /// </summary>
+    /// <param name="renewal">The renewal, of a plan just made or of a stored one.</param>
+    public static string DecisionOf(RaiseRenewalIntent renewal)
+    {
+        ArgumentNullException.ThrowIfNull(renewal);
+        var code = renewal.StandingDecision ?? RenewalStandingDecision.None;
+        return new StandingInstruction { Code = code, ServiceStart = TracedServiceStart(renewal), Walked = [] }.Decides(renewal.DueDate) ? code : RenewalStandingDecision.None;
+    }
+
     /// <summary>The first level of a right without any instruction (source DEFAULT): an answer, not a level, so nothing asks whether it ends the walk.</summary>
     internal static bool IsNoLevel(StandingInstructionLevel level, string? code, string? source, long? fromPeriod) =>
         level.Holder is null && code == StandingInstruction.AskCode && source == DefaultSource && fromPeriod is null;

@@ -42,7 +42,7 @@ public class RenewalStartRulesTests
     private static RenewalKnownRun Run(
         RulesRunStatus status = RulesRunStatus.Completed, string? code = null, string? recorded = null, string pass = "evaluate", Guid? action = null, int planner = Planner, string type = Type,
         string date = "2020-05-04", Guid? right = null, int hoursAgo = 48, int format = RenewalInputsFingerprint.TextFormat, bool lostPlan = false, bool plansNothing = false,
-        RunExecution? execution = null, int period = Period, string? notRaised = null, string? refused = null)
+        RunExecution? execution = null, int period = Period, string? notRaised = null, string? refused = null, RenewalNoRecord? noRecord = null)
     {
         var state = new RulesRunState
         {
@@ -67,6 +67,7 @@ public class RenewalStartRulesTests
             refusals[(Slot, period)] = new RenewalRunPeriod(status == RulesRunStatus.InProgress ? null : code, [])
             {
                 NotRaised = notRaised,
+                NoRecord = noRecord,
                 Refused = refused ?? (status == RulesRunStatus.InProgress || (ended && Waits.Contains(code)) ? null : code),
             };
         }
@@ -100,10 +101,13 @@ public class RenewalStartRulesTests
 
     private static RenewalAttemptRun[] Attempts(params bool[] appliedNothing) => [.. appliedNothing.Select((nothing, i) => new RenewalAttemptRun(i + 1, IsTrusted: true, nothing))];
 
+    /// <summary>The count that is kept for today's inputs since the run <paramref name="since"/>, the last one that was applied with other inputs; null: there was none.</summary>
+    private static RenewalKeptCount Kept(int times, RenewalKnownRun? since = null) => new(RenewalStartDecision.MarkOf(since?.State!.RunId), times);
+
     private static RenewalStartDecision Decide(RenewalStartReads reads, RenewalStartSlot? slot = null) => RenewalStartRules.Decide(slot ?? Found(), reads, Now);
 
-    private static void IsCheckPass(RenewalStartDecision decision, int attempt, bool isShown = false) =>
-        decision.Should().Be(new RenewalStartDecision(Kind.CheckPass) { ActionId = Action, PassKey = Pass(attempt), IsShown = isShown });
+    private static void IsCheckPass(RenewalStartDecision decision, int attempt, bool isShown = false, int resent = 0) =>
+        decision.Should().Be(new RenewalStartDecision(Kind.CheckPass) { ActionId = Action, PassKey = Pass(attempt), IsShown = isShown, Resent = resent, Mark = decision.Mark });
 
     private static void Is(RenewalStartDecision decision, Kind kind, string? code) => decision.Should().Be(new RenewalStartDecision(kind, code));
 
@@ -129,7 +133,7 @@ public class RenewalStartRulesTests
     [Fact(DisplayName = "405o: a failed run is sent again only when today's inputs, the planner and its Action are those of its plan")]
     public void FailedRun_OfTheSamePlan()
     {
-        Decide(Reads(Failed(IpRenewalPeriodRules.ChangedCode, Today))).Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = "evaluate" });
+        Decide(Reads(Failed(IpRenewalPeriodRules.ChangedCode, Today))).Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = "evaluate", Resent = 1 });
 
         foreach (var other in new[]
                  {
@@ -182,7 +186,7 @@ public class RenewalStartRulesTests
     [Fact(DisplayName = "405o: a failed check pass with today's inputs is sent again under its own key")]
     public void FailedRun_OfACheckPass() =>
         Decide(Reads(Failed(IpRenewalPeriodRules.BusyCode, Today, Pass(1))) with { Attempts = Attempts(false) })
-            .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(1) });
+            .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(1), Resent = 1 });
 
     [Theory(DisplayName = "405o: sending a run again counts as an attempt: three for one set of inputs, shown from the first repeat, once a day")]
     [InlineData(0, 48, Kind.Resend, null, false)]
@@ -193,7 +197,7 @@ public class RenewalStartRulesTests
     [InlineData(0, 1, Kind.Resend, null, false)]
     internal void ResendsAreCounted(int resent, int hoursAgo, RenewalStartKind kind, string? code, bool isShown)
     {
-        var decision = Decide(Reads(Run(RulesRunStatus.Failed, IpRenewalPeriodRules.BusyCode, Today, hoursAgo: hoursAgo)) with { Resent = resent });
+        var decision = Decide(Reads(Run(RulesRunStatus.Failed, IpRenewalPeriodRules.BusyCode, Today, hoursAgo: hoursAgo)) with { Resent = Kept(resent) });
         (decision.Kind, decision.Code, decision.IsShown).Should().Be((kind, code, isShown));
     }
 
@@ -211,7 +215,7 @@ public class RenewalStartRulesTests
 
         Is(RenewalStartRules.WithoutReads(slot)!, Kind.Wait, RenewalStartCodes.FamilyUnknown);
         Is(Decide(Reads(), slot), Kind.Wait, RenewalStartCodes.FamilyUnknown);
-        Is(Decide(Reads(Failed(IpRenewalPeriodRules.FamilyUnknownCode, Today)) with { Resent = 9 }, slot), Kind.Wait, RenewalStartCodes.FamilyUnknown);
+        Is(Decide(Reads(Failed(IpRenewalPeriodRules.FamilyUnknownCode, Today)) with { Resent = Kept(9) }, slot), Kind.Wait, RenewalStartCodes.FamilyUnknown);
         RenewalStartRules.WithoutReads(Found(RenewalCheckCodes.Equal) with { FamilyIsUnknown = true }).Should().Be(RenewalStartDecision.None);
     }
 
@@ -221,15 +225,15 @@ public class RenewalStartRulesTests
     {
         foreach (var resent in new[] { 0, 3, 50 })
         {
-            Decide(Reads(Failed(code, Today)) with { Resent = resent })
-                .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = "evaluate", IsNotCounted = true });
+            Decide(Reads(Failed(code, Today)) with { Resent = Kept(resent) })
+                .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = "evaluate", IsNotCounted = true, Resent = resent });
         }
 
         // A check pass too, also number nine, and also when it planned nothing: it is evaluated from the beginning.
         foreach (var recorded in new[] { Today, null })
         {
-            Decide(Reads(Failed(code, recorded, Pass(9))) with { Attempts = [new RenewalAttemptRun(9, IsTrusted: true, IsNotReal: true)], Resent = 50 })
-                .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(9), IsNotCounted = true });
+            Decide(Reads(Failed(code, recorded, Pass(9))) with { Attempts = [new RenewalAttemptRun(9, IsTrusted: true, IsNotReal: true)], Resent = Kept(50) })
+                .Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(9), IsNotCounted = true, Resent = 50 });
         }
     }
 
@@ -448,7 +452,7 @@ public class RenewalStartRulesTests
 
         if (isTriedAgain)
         {
-            Decide(After(false), Held()).Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(1) });
+            Decide(After(false), Held()).Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = Action, PassKey = Pass(1), Resent = 1, Mark = RenewalStartDecision.MarkOf(item.State!.RunId) });
             Is(Decide(After(false, false, false), Held()), Kind.Show, RenewalStartCodes.AttemptsUsed);
         }
         else
@@ -510,7 +514,7 @@ public class RenewalStartRulesTests
 
         Decide(Reads(Run(RulesRunStatus.InProgress, recorded: Today, hoursAgo: 2))).Kind.Should().Be(Kind.Resend);
         IsCheckPass(Decide(Reads(Run(RulesRunStatus.InProgress, recorded: Before, hoursAgo: 2))), 1);
-        Is(Decide(Reads(Run(RulesRunStatus.InProgress, recorded: Today)) with { Resent = 3 }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+        Is(Decide(Reads(Run(RulesRunStatus.InProgress, recorded: Today)) with { Resent = Kept(3) }), Kind.Show, RenewalStartCodes.AttemptsUsed);
     }
 
     // ── Never started ──
@@ -593,6 +597,302 @@ public class RenewalStartRulesTests
 
         // The check pass that filled it in is the last word.
         Is(Decide(Reads(Run(recorded: Before), Run(recorded: Today, pass: Pass(1))) with { Attempts = Attempts(false) }, slot), Kind.Show, RenewalStartCodes.RunCompleted);
+    }
+
+    [Fact(DisplayName = "405o: a period that holds another decision than today's instruction makes is started once after a run that ended well with other inputs; after that pass it is shown, and with today's inputs it is never started")]
+    public void AnotherDecision()
+    {
+        var slot = Found(RenewalCheckCodes.StandingDiffers);
+        IsCheckPass(Decide(Reads(Run(recorded: Before)), slot), 1);
+        IsCheckPass(Decide(Reads(Run(recorded: Before)), slot with { IsAbandoned = true }), 1);
+        IsCheckPass(Decide(Reads(Run(recorded: Before)), slot with { IsAbandoned = true, Results = [.. slot.Results, new RenewalCheckResult(RenewalCheckCodes.OpenTasksLeft) { Period = Period }] }), 1);
+
+        Is(Decide(Reads(Run(recorded: Before)) with { Attempts = Attempts(false) }, slot), Kind.Show, RenewalStartCodes.RunCompleted);
+        Is(Decide(Reads(Run(recorded: Today)), slot), Kind.Show, RenewalStartCodes.RunCompleted);
+        Is(Decide(Reads(Run()), slot), Kind.Show, RenewalStartCodes.RunCompleted);
+        Is(Decide(Reads(Run(recorded: Before), Run(recorded: Today, pass: Pass(1))) with { Attempts = Attempts(false) }, slot), Kind.Show, RenewalStartCodes.RunCompleted);
+
+        // What stops another start of a period with something missing stops this one.
+        Is(Decide(Reads(Failed(IpRenewalPeriodRules.IdForeignCode, Before)), slot), Kind.Show, IpRenewalPeriodRules.IdForeignCode);
+        Is(Decide(Reads(Run(recorded: Before)), slot with { Results = [.. slot.Results, new RenewalCheckResult(RenewalCheckCodes.Deleted) { Period = Period }] }), Kind.Show, RenewalCheckCodes.Deleted);
+        Is(Decide(Reads(Run(recorded: Before)), slot with { Results = [.. slot.Results, new RenewalCheckResult(RenewalCheckCodes.OpenTasksLeft) { Period = Period }] }), Kind.Show, RenewalCheckCodes.OpenTasksLeft);
+        Is(RenewalStartRules.WithoutReads(slot with { FamilyIsUnknown = true })!, Kind.Wait, RenewalStartCodes.FamilyUnknown);
+    }
+
+    [Fact(DisplayName = "405o: the inputs changed, a run was applied with the others, and they are today's again: one new check pass with the next number, whatever the earlier ones came to; after it the period is shown")]
+    public void TheInputsCameBack()
+    {
+        var slot = Found(RenewalCheckCodes.StandingDiffers);
+        RenewalKnownRun own = Run(recorded: Today, pass: Pass(1)), between = Run(recorded: Before, pass: Pass(1, Before)), again = Run(recorded: Today, pass: Pass(2));
+
+        IsCheckPass(Decide(Reads(own, between) with { Attempts = Attempts(false) }, slot), 2);
+        Is(Decide(Reads(own, between, again) with { Attempts = Attempts(false, false) }, slot), Kind.Show, RenewalStartCodes.RunCompleted);
+        IsCheckPass(Decide(Reads(own, between, again, Run(recorded: Before, pass: Pass(2, Before))) with { Attempts = Attempts(false, false) }, slot), 3);
+
+        // Three attempts made before the inputs changed count no more, nor does how often a start was repeated then.
+        RenewalKnownRun[] Tried(int attempts) => [.. Enumerable.Range(1, attempts).Select(n => Run(recorded: Today, pass: Pass(n))), between];
+        var last = Tried(3)[2];
+        IsCheckPass(Decide(Reads([.. Tried(2), last, between]) with { Attempts = Attempts(false, false, false), Resent = Kept(3) }, slot with { LastStart = new RenewalLastStart(last.State!.RunId, Now.AddDays(-3)) }), 4);
+        Is(Decide(Reads(Tried(9)) with { Attempts = Attempts([.. Enumerable.Repeat(false, 9)]) }, slot), Kind.Show, RenewalStartCodes.AttemptsUsed);
+    }
+
+    [Fact(DisplayName = "405o: nothing is started or shown for a period that a later one took over, whatever differs in it")]
+    public void ATakenOverPeriod()
+    {
+        Decide(Reads(), Found()).Starts.Should().BeTrue("the test's premise");
+
+        Decide(Reads(), Found() with { IsTakenOver = true }).Should().Be(RenewalStartDecision.None);
+    }
+
+    [Fact(DisplayName = "405o: a run with other inputs that was not applied to the period does not make the attempts for today's inputs count anew")]
+    public void OtherInputsThatWereNotApplied()
+    {
+        var busy = Run(code: IpRenewalPeriodRules.BusyCode, recorded: Today, pass: Pass(1));
+        foreach (var other in new[]
+                 {
+                     Failed(IpRenewalPeriodRules.BusyCode, Before), Run(recorded: Before, pass: Pass(1, Before), notRaised: ExecutorCodes.RenewalSuperseded),
+                     Run(code: IpRenewalPeriodRules.BusyCode, recorded: Before, pass: Pass(1, Before)), Run(recorded: Before, period: Period - 1),
+                     Run(recorded: Before) with { Applied = false },
+                 })
+        {
+            Is(Decide(Reads(other, busy) with { Attempts = Attempts(false, false, false) }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+            Is(Decide(Reads(busy, other, Run(code: IpRenewalPeriodRules.BusyCode, recorded: Today, pass: Pass(3))) with { Attempts = Attempts(false, false, false) }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+        }
+
+        IsCheckPass(Decide(Reads(busy, Run(recorded: Before, pass: Pass(1, Before)), Run(code: IpRenewalPeriodRules.BusyCode, recorded: Today, pass: Pass(2))) with { Attempts = Attempts(false, false) }), 3);
+    }
+
+    [Fact(DisplayName = "405o: an abandoned period without its record is started once after any run that ended well, whatever its inputs were, and always as a check pass")]
+    public void AnAbandonedPeriodWithoutItsRecord()
+    {
+        var slot = Found() with { Results = [], IsAbandoned = true, IsWithoutRecord = true };
+        IsCheckPass(Decide(Reads(), slot), 1);
+        foreach (var run in new[] { Run(recorded: Today), Run(recorded: Before), Run() })
+        {
+            IsCheckPass(Decide(Reads(run), slot), 1);
+            Is(Decide(Reads(run) with { Attempts = Attempts(false) }, slot), Kind.Show, RenewalStartCodes.RunCompleted);
+        }
+
+        IsCheckPass(Decide(Reads(Run(recorded: Before), Run(recorded: Before, pass: Pass(1, Before))), slot), 1);
+        Is(Decide(Reads(Run(recorded: Today)), Found() with { Results = [], IsAbandoned = true }), Kind.None, null);
+    }
+
+    private static readonly RenewalNoRecord Settled = new(ExecutorCodes.PeriodOpenSideKept);
+
+    [Theory(DisplayName = "405o: a run made no record of an abandoned period because of a row: while the row stands, or can't be told of, nothing is started, whatever the inputs are, and a person is shown why")]
+    [InlineData(ExecutorCodes.HeldItemKeepsKey, false, ExecutorCodes.HeldItemKeepsKey)]
+    [InlineData(ExecutorCodes.PeriodTaskUnproven, true, ExecutorCodes.PeriodTaskUnproven)]
+    [InlineData(null, true, RenewalStartCodes.OpenWorkNotTold)]
+    public void AnAbandonedPeriodWhoseReasonStands(string? stands, bool isNotTold, string shown)
+    {
+        var slot = Found() with { Results = [], IsAbandoned = true, IsWithoutRecord = true };
+        foreach (var recorded in new[] { Today, Before, null })
+        {
+            var run = Run(recorded: recorded, noRecord: new RenewalNoRecord(ExecutorCodes.PeriodOpenSideKept, stands, isNotTold));
+            Is(Decide(Reads(run), slot), Kind.Show, shown);
+            Is(Decide(Reads(run) with { Attempts = Attempts(false, false, false) }, slot), Kind.Show, shown);
+        }
+    }
+
+    public static TheoryData<bool, string, string, string> EveryCombination() => new()
+    {
+        // Today's decision is another one: the changed instruction gets its one pass, whatever kept the record from being made.
+        { true, "stands", "same", RenewalStartCodes.RunCompleted }, { true, "stands", "changed", "pass 1" }, { true, "stands", "returned", "pass 2" },
+        { true, "not told", "same", RenewalStartCodes.RunCompleted }, { true, "not told", "changed", "pass 1" }, { true, "not told", "returned", "pass 2" },
+        { true, "settled", "same", RenewalStartCodes.RunCompleted }, { true, "settled", "changed", "pass 1" }, { true, "settled", "returned", "pass 2" },
+        { true, "none", "same", RenewalStartCodes.RunCompleted }, { true, "none", "changed", "pass 1" }, { true, "none", "returned", "pass 2" },
+
+        // It is the one the row holds: the reason comes first.
+        { false, "stands", "same", ExecutorCodes.HeldItemKeepsKey }, { false, "stands", "changed", ExecutorCodes.HeldItemKeepsKey }, { false, "stands", "returned", ExecutorCodes.HeldItemKeepsKey },
+        { false, "not told", "same", RenewalStartCodes.OpenWorkNotTold }, { false, "not told", "changed", RenewalStartCodes.OpenWorkNotTold }, { false, "not told", "returned", RenewalStartCodes.OpenWorkNotTold },
+        { false, "settled", "same", "pass 2" }, { false, "settled", "changed", "pass 1" }, { false, "settled", "returned", "pass 2" },
+        { false, "none", "same", RenewalStartCodes.RunCompleted }, { false, "none", "changed", "pass 1" }, { false, "none", "returned", "pass 2" },
+    };
+
+    [Theory(DisplayName = "405o: an abandoned period without its record, by whether today's instruction decides otherwise, by what is so of the reason that no record was made, and by what became of the inputs since the last run")]
+    [MemberData(nameof(EveryCombination))]
+    public void AnAbandonedPeriodByCombination(bool differs, string reason, string inputs, string expected)
+    {
+        var why = reason switch
+        {
+            "stands" => new RenewalNoRecord(ExecutorCodes.PeriodOpenSideKept, ExecutorCodes.HeldItemKeepsKey),
+            "not told" => new RenewalNoRecord(ExecutorCodes.PeriodOpenSideKept, IsNotTold: true),
+            "settled" => Settled,
+            _ => null,
+        };
+        var (today, other) = (Run(recorded: Today, pass: Pass(1), noRecord: why), Run(recorded: Before, pass: Pass(1, Before), noRecord: why));
+        RenewalKnownRun[] runs = inputs switch { "same" => [today], "changed" => [other], _ => [today, other] };
+        var slot = Found() with
+        {
+            Results = differs ? [new RenewalCheckResult(RenewalCheckCodes.StandingDiffers) { Period = Period }] : [],
+            IsAbandoned = true,
+            IsWithoutRecord = true,
+        };
+
+        var decision = Decide(Reads(runs) with { Attempts = Attempts(inputs == "changed" ? [] : [false]) }, slot);
+
+        if (expected.StartsWith("pass ", StringComparison.Ordinal))
+            IsCheckPass(decision, int.Parse(expected[5..], System.Globalization.CultureInfo.InvariantCulture));
+        else
+            Is(decision, Kind.Show, expected);
+    }
+
+    [Theory(DisplayName = "405o: a Task that cannot be trusted keeps an abandonment from being taken back no more than its open Tasks do; it stops every other start of the period")]
+    [InlineData(RenewalCheckCodes.LookAlikeTask)]
+    [InlineData(RenewalCheckCodes.TaskChangedOutside)]
+    [InlineData(RenewalCheckCodes.TaskMadeBeforeSeal)]
+    [InlineData(RenewalCheckCodes.TaskHasNoSeal)]
+    public void AnAbandonmentBesideATaskThatIsNotTrusted(string code)
+    {
+        var found = new RenewalCheckResult(code) { Period = Period };
+        var slot = Found(RenewalCheckCodes.StandingDiffers) with { IsAbandoned = true };
+        slot = slot with { Results = [.. slot.Results, found] };
+
+        IsCheckPass(Decide(Reads(Run(recorded: Before)), slot), 1);
+
+        Is(Decide(Reads(Run(recorded: Before)), slot with { IsAbandoned = false }), Kind.Show, code);
+        Is(Decide(Reads(Run(recorded: Before)), slot with { Results = [slot.Results[0], found with { Period = null }] }), Kind.Show, code);
+        Is(Decide(Reads(Run(recorded: Before)), slot with { Results = [found], IsWithoutRecord = true }), Kind.Show, code);
+        Is(Decide(Reads(Run(recorded: Before)), slot with { Results = [.. slot.Results, found with { Code = RenewalCheckCodes.Deleted }] }), Kind.Show, RenewalCheckCodes.Deleted);
+    }
+
+    [Theory(DisplayName = "405o: how often a start was made once more, as it is kept with the start: one more for the same run, as it was for another attempt, and from the beginning once a run with other inputs was applied")]
+    [InlineData("the same run", 1, 2)]
+    [InlineData("the same pass, which left no run", 1, 2)]
+    [InlineData("the next pass", 1, 1)]
+    [InlineData("the first pass after the change", 2, 0)]
+    [InlineData("the first pass after the change, and another run since", 2, 0)]
+    [InlineData("the same pass number after the change, which left no run before it", 2, 0)]
+    [InlineData("the same pass, which left no run after the change", 1, 2)]
+    [InlineData("for the right's family", 1, 1)]
+    public void HowOftenAStartWasMadeOnceMore(string what, int before, int kept)
+    {
+        static Guid RunOf(string pass) => RunRecorder.RunIdFor(Action, Right, pass);
+        var slot = Found(RenewalCheckCodes.StandingDiffers) with { IsAbandoned = true };
+        var other = Run(recorded: Before, pass: Pass(1, Before), hoursAgo: 48);
+        var earlier = Run(recorded: Before);
+        var (own, attempts, last) = what switch
+        {
+            "the same run" => ([Failed(IpRenewalPeriodRules.BusyCode, Today, Pass(1))], Attempts(false), (Pass(1), 30)),
+            "the same pass, which left no run" => ([earlier], Attempts(), (Pass(1), 30)),
+            "the next pass" => ([Run(code: IpRenewalPeriodRules.BusyCode, recorded: Today, pass: Pass(1))], Attempts(false), (Pass(1), 30)),
+            "the first pass after the change" => ([Failed(IpRenewalPeriodRules.BusyCode, Today, Pass(1)), other], Attempts(false), (Pass(1, Before), 50)),
+            "the first pass after the change, and another run since" =>
+                ([Failed(IpRenewalPeriodRules.BusyCode, Today, Pass(1)), other, Failed(IpRenewalPeriodRules.BusyCode, Before, Pass(2, Before))], Attempts(false), (Pass(2, Before), 40)),
+            "the same pass number after the change, which left no run before it" => ([other], Attempts(), (Pass(1), 60)),
+            "the same pass, which left no run after the change" => ([other], Attempts(), (Pass(1), 30)),
+            _ => ((RenewalKnownRun[])[Failed(IpRenewalPeriodRules.FamilyUnknownCode, Today, Pass(1))], new[] { new RenewalAttemptRun(1, IsTrusted: true, IsNotReal: true) }, (Pass(1), 30)),
+        };
+
+        var since = what switch { "the same pass, which left no run" => earlier, "the same pass, which left no run after the change" => other, _ => null };
+        var decision = Decide(Reads(own) with { Attempts = attempts, Resent = Kept(before, since) }, slot with { LastStart = new RenewalLastStart(RunOf(last.Item1), Now.AddHours(-last.Item2)) });
+
+        decision.Starts.Should().BeTrue($"it is {decision}");
+        decision.Resent.Should().Be(kept);
+        decision.Mark.Should().Be(RenewalStartDecision.MarkOf(own.Contains(other) ? other.State!.RunId : own.Contains(earlier) ? earlier.State!.RunId : null));
+    }
+
+    [Fact(DisplayName = "405o: a kept count is for its inputs, its Action and the run it is counted from; a text of another form counts nothing, and the longest one fits in the column")]
+    public void WhatAKeptCountIsFor()
+    {
+        static string? InputsOf(Guid action, string fingerprint) => new RenewalCheckRecord(new RenewalCheckKey(Right, Slot), new RenewalComparisonOutcome([], RenewalMemory.None))
+        {
+            PassStartedOn = Now,
+            Period = 999,
+            Fingerprint = new RenewalStoredFingerprint(fingerprint, 99),
+        }.StartInputsOf(action);
+        var mark = RenewalStartDecision.MarkOf(Guid.NewGuid());
+        var text = RenewalSlotRow.AttemptsOfText(InputsOf(Action, Today), mark);
+        RenewalKeptCount? Of(string? stored, string? inputs) => new RenewalSlotRow(Guid.NewGuid(), new RenewalCheckKey(Right, Slot)) { Attempts = 2, AttemptsOf = stored }.CountFor(inputs);
+
+        text.Should().HaveLength(88);
+        text.Length.Should().BeLessThanOrEqualTo(RenewalCheckColumns.All[RenewalCheckColumns.AttemptsOf].Length);
+
+        Of(text, InputsOf(Action, Today)).Should().Be(new RenewalKeptCount(mark, 2));
+        Of(text, InputsOf(AnotherAction, Today)).Should().BeNull();
+        Of(text, InputsOf(Action, Before)).Should().BeNull();
+        foreach (var other in new[] { null, InputsOf(Action, Today), "x", ":", text + ":" })
+            Of(other, InputsOf(Action, Today)).Should().BeNull(other);
+    }
+
+    [Fact(DisplayName = "405o: a check pass that leaves no run is an attempt: of three attempts for today's inputs none is a fourth, however they ended")]
+    public void APassThatLeavesNoRunIsAnAttempt()
+    {
+        var slot = Found(RenewalCheckCodes.StandingDiffers) with { IsAbandoned = true };
+        RenewalLastStart Lost(int attempt) => new(RunRecorder.RunIdFor(Action, Right, Pass(attempt)), Now.AddDays(-1));
+        var busy = Run(code: IpRenewalPeriodRules.BusyCode, recorded: Today, pass: Pass(1));
+
+        var before = Run(recorded: Before);
+
+        IsCheckPass(Decide(Reads(before) with { Resent = Kept(1, before) }, slot with { LastStart = Lost(1) }), 1, isShown: true, resent: 2);
+        Is(Decide(Reads(before) with { Resent = Kept(2, before) }, slot with { LastStart = Lost(1) }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+
+        // The last start was for other inputs and left no run: the count of today's is kept, with the pass it began with.
+        var ofOthers = new RenewalLastStart(RunRecorder.RunIdFor(Action, Right, Pass(2, Before)), Now.AddDays(-1));
+        IsCheckPass(Decide(Reads(before) with { Resent = Kept(1, before) }, slot with { LastStart = ofOthers }), 1, isShown: true, resent: 2);
+        Is(Decide(Reads(before) with { Resent = Kept(2, before) }, slot with { LastStart = ofOthers }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+
+        // So it is when the one for other inputs has a run that ended because they were not the right's any more.
+        var othersRun = Run(RulesRunStatus.CompletedWithDiagnostics, pass: Pass(2, Before), execution: new RunExecution(EvaluateActionJobHandler.NothingToExecute, EvaluateActionJobHandler.CheckPassNotCurrentCode));
+        ofOthers = ofOthers with { RunId = othersRun.State!.RunId };
+        IsCheckPass(Decide(Reads(before, othersRun) with { Resent = Kept(1, before) }, slot with { LastStart = ofOthers }), 1, isShown: true, resent: 2);
+        Is(Decide(Reads(before, othersRun) with { Resent = Kept(2, before) }, slot with { LastStart = ofOthers }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+
+        IsCheckPass(Decide(Reads(busy) with { Attempts = Attempts(false) }, slot with { LastStart = Lost(2) }), 2, isShown: true, resent: 1);
+        Is(Decide(Reads(busy) with { Attempts = Attempts(false), Resent = Kept(1) }, slot with { LastStart = Lost(2) }), Kind.Show, RenewalStartCodes.AttemptsUsed);
+    }
+
+    [Fact(DisplayName = "405o: an abandoned period whose row is settled: the next pass is started on a later day than the last attempt, and on the same day after an evaluation or for other inputs")]
+    public void AnAbandonedPeriodWhoseReasonWasSettledToday()
+    {
+        var slot = Found() with { Results = [], IsAbandoned = true, IsWithoutRecord = true };
+        Is(Decide(Reads(Run(recorded: Today, pass: Pass(1), noRecord: Settled, hoursAgo: 1)) with { Attempts = Attempts(false) }, slot), Kind.Wait, RenewalStartCodes.TriedToday);
+        IsCheckPass(Decide(Reads(Run(recorded: Today, pass: Pass(1), noRecord: Settled, hoursAgo: 24)) with { Attempts = Attempts(false) }, slot), 2);
+        IsCheckPass(Decide(Reads(Run(recorded: Today, noRecord: Settled, hoursAgo: 1)), slot), 1);
+        IsCheckPass(Decide(Reads(Run(recorded: Before, pass: Pass(1, Before), noRecord: Settled, hoursAgo: 1)), slot), 1);
+    }
+
+    [Fact(DisplayName = "405o: a run made no record of an abandoned period because of its open work: once that work is closed one check pass is started, on the same inputs too, up to three attempts")]
+    public void AnAbandonedPeriodWhoseOpenWorkIsClosed()
+    {
+        var slot = Found() with { Results = [], IsAbandoned = true, IsWithoutRecord = true };
+        var pass = Run(recorded: Today, pass: Pass(1), noRecord: Settled);
+        IsCheckPass(Decide(Reads(pass) with { Attempts = Attempts(false) }, slot), 2);
+        IsCheckPass(Decide(Reads(pass) with { Attempts = Attempts(false, false) }, slot), 3);
+
+        Is(Decide(Reads(pass) with { Attempts = Attempts(false, false, false) }, slot), Kind.Show, RenewalStartCodes.AttemptsUsed);
+        Is(Decide(Reads(pass, Run(recorded: Today, pass: Pass(2))) with { Attempts = Attempts(false, false) }, slot), Kind.Show, RenewalStartCodes.RunCompleted);
+        Is(Decide(Reads(pass) with { Attempts = Attempts(false) }, slot with { IsWithoutRecord = false }), Kind.None, null);
+        Is(Decide(Reads(pass) with { Attempts = Attempts(false) }, Found(RenewalCheckCodes.StandingDiffers)), Kind.Show, RenewalStartCodes.RunCompleted);
+    }
+
+    [Theory(DisplayName = "405o: a decision that is not the check's to change is shown and never started, whatever the period lacks and whatever ran")]
+    [InlineData(RenewalStartCodes.StandingKept)]
+    [InlineData(RenewalStartCodes.StandingNotTold)]
+    [InlineData(RenewalStartCodes.OpenWorkNotTold)]
+    public void ForAPerson(string code)
+    {
+        foreach (var found in new[] { RenewalCheckCodes.TaskMissing, RenewalCheckCodes.Start, RenewalCheckCodes.StandingDiffers, RenewalCheckCodes.RunNotApplied })
+        {
+            var slot = Found(found) with { ForAPerson = code };
+            Is(RenewalStartRules.WithoutReads(slot)!, Kind.Show, code);
+            Is(RenewalStartRules.WithoutReads(slot with { IsAbandoned = true, IsWithoutRecord = true })!, Kind.Show, code);
+        }
+
+        Is(Decide(Reads(), Found() with { ForAPerson = code, NotChecked = "a.code" }), Kind.Wait, "a.code");
+    }
+
+    [Fact(DisplayName = "405o: a check pass that left the period for a person to look at gives its own code when the period still lacks something")]
+    public void WhatThePassSaid()
+    {
+        var pass = Run(recorded: Today, pass: Pass(1)) with { Review = ExecutorCodes.PeriodAbandonmentKept };
+        foreach (var found in new[] { RenewalCheckCodes.StandingDiffers, RenewalCheckCodes.TaskMissing })
+        {
+            Is(Decide(Reads(Run(recorded: Before), pass) with { Attempts = Attempts(false) }, Found(found)), Kind.Show, ExecutorCodes.PeriodAbandonmentKept);
+            Is(Decide(Reads(Run(recorded: Before) with { Review = ExecutorCodes.PeriodAbandonmentKept }) with { Attempts = Attempts(false) }, Found(found)), Kind.Show, ExecutorCodes.PeriodAbandonmentKept);
+        }
+
+        Is(Decide(Reads(pass), Found() with { Results = [] }), Kind.None, null);
     }
 
     [Fact(DisplayName = "405o: a period with a Task that was made and is gone is never started: not when the inputs are others now, and not when they changed and came back")]
@@ -741,7 +1041,7 @@ public class RenewalStartRulesTests
     [InlineData(25, 3, Kind.Show, RenewalStartCodes.AttemptsUsed, false)]
     internal void AStartThatLeftNoRun(int hoursAgo, int more, RenewalStartKind kind, string? code, bool isShown)
     {
-        var decision = Decide(Reads() with { Resent = more }, Found() with { LastStart = new RenewalLastStart(OwnRun, Now.AddHours(-hoursAgo)) });
+        var decision = Decide(Reads() with { Resent = Kept(more) }, Found() with { LastStart = new RenewalLastStart(OwnRun, Now.AddHours(-hoursAgo)) });
 
         (decision.Kind, decision.Code, decision.IsShown).Should().Be((kind, code, isShown));
     }
@@ -753,7 +1053,7 @@ public class RenewalStartRulesTests
     [InlineData(3, Kind.Show, RenewalStartCodes.AttemptsUsed, false)]
     internal void AFailedRunSentAgain(int more, RenewalStartKind kind, string? code, bool isShown)
     {
-        var decision = Decide(Reads(Failed(EvaluateActionJobHandler.RunFaultCode, Today)) with { Resent = more });
+        var decision = Decide(Reads(Failed(EvaluateActionJobHandler.RunFaultCode, Today)) with { Resent = Kept(more) });
 
         (decision.Kind, decision.Code, decision.IsShown).Should().Be((kind, code, isShown));
     }

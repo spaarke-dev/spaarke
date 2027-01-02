@@ -250,8 +250,8 @@ internal sealed partial class ClosureService
 
         if (openRecord is not null && openRecord.Closure != renewal.Close!.Closure)
         {
-            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the open closure record of {PreviousCloser} was replaced by the close of {Closer}.",
-                taskId, openRecord.Closure.ClosedBy, renewal.Close.Closure.ClosedBy);
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its open closure record was replaced by this close; the same person: {SamePerson}.",
+                taskId, openRecord.Closure.ClosedBy == renewal.Close.Closure.ClosedBy ? "yes" : "no");
         }
 
         if (renewal.RowProblem is { } rowProblem)

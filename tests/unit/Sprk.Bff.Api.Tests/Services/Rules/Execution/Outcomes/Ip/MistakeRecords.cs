@@ -28,6 +28,9 @@ internal sealed class MistakeRecords(Func<IEnumerable<Entity>> renewals)
     /// <summary>While set, no Decision Record can be read.</summary>
     public bool Fail { get; set; }
 
+    /// <summary>While set, the identity that writes the Decision Records can't be looked up.</summary>
+    public bool NoWriter { get; set; }
+
     /// <summary>Runs before each read of the Decision Records.</summary>
     public Action? OnAsk { get; set; }
 
@@ -42,6 +45,28 @@ internal sealed class MistakeRecords(Func<IEnumerable<Entity>> renewals)
 
     /// <summary>IP's reader of the statements and settlements, over the same records.</summary>
     public IpClosedByMistakeReader Reader() => IpPeriodCloseSamples.MistakeReader(Entities());
+
+    /// <summary>IP's reader of the reinstatements, which gives the identities a record is checked with, over the same records.</summary>
+    public IpReinstatementReader Reinstatements() => IpReinstatementSamples.Reader(Entities(), _ => NoWriter ? throw new TimeoutException() : Task.FromResult(IpReinstatementSamples.Writer));
+
+    /// <summary>The records that are there.</summary>
+    public IReadOnlyList<Entity> Records => _records;
+
+    /// <summary>A person abandoned <paramref name="renewal"/>, on the row and as its record, as IP writes them together. The record's id.</summary>
+    public Guid Abandon(Entity renewal, Guid person, DateTime at)
+    {
+        renewal["createdon"] = CreatedOn;
+        renewal[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
+        renewal[IpRenewalDecisionRules.DecisionColumn] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionAbandon);
+        renewal[IpRenewalDecisionRules.DecisionActorColumn] = new OptionSetValue((int)IpRenewalDecisionRules.ActorUser);
+        renewal[IpRenewalDecisionRules.DecidedByColumn] = new EntityReference("systemuser", person);
+        renewal[IpRenewalDecisionRules.DecidedOnColumn] = at;
+        renewal.Attributes.Remove(IpRenewalDecisionRules.PipelineColumn);
+        var (right, period) = (renewal.GetAttributeValue<EntityReference>("sprk_rightid").Id, renewal.GetAttributeValue<int>("sprk_periodnumber"));
+        var facts = IpPeriodCloseSamples.Change(IpRenewalDecisionKey.Abandon, person: person, right: right, period: period, toWrite: at) with { RowCreatedOn = CreatedOn };
+        _records.Add(IpPeriodCloseSamples.Record(facts));
+        return facts.RecordId;
+    }
 
     private IGenericEntityService Entities()
     {

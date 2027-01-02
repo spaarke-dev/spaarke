@@ -45,5 +45,11 @@ internal sealed record RenewalRightPlan(RenewalRightPlanState State, FactSnapsho
     /// <summary>The right names its family, and that family was read.</summary>
     public bool FamilyIsKnown { get; init; }
 
+    /// <summary>
+    /// What the rules give the newest period that stands abandoned under a standing instruction, as a check pass of it would be planned
+    /// (<see cref="RenewalInputsReader.CheckPassFactsAsync"/>), one entry for each slot that plans it. Empty when no period stands so, or none of the slots gives it.
+    /// </summary>
+    public IReadOnlyList<RenewalSlotPlan> OfAbandoned { get; init; } = [];
+
     internal static RenewalRightPlan NotAsked(RenewalRightPlanState state) => new(state, null, []);
 }

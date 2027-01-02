@@ -1,5 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Column = Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalCheckColumns;
 
@@ -42,7 +43,11 @@ internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)
 
     public string? Reason { get; init; }
 
+    /// <summary>The due date of the expected period.</summary>
     public LocalDate? DueDate { get; init; }
+
+    /// <summary>The due date of the abandoned period the start decision is about; null when it is about the expected one. For the order of the starts only.</summary>
+    public LocalDate? AskedDueDate { get; init; }
 
     public Guid? LastTaskId { get; init; }
 
@@ -57,13 +62,24 @@ internal sealed record RenewalSlotRow(Guid Id, RenewalCheckKey Key)
     /// <summary>How often a start was made once more for the inputs <see cref="AttemptsOf"/>. Every other attempt is read from the runs.</summary>
     public int Attempts { get; init; }
 
-    /// <summary>What <see cref="Attempts"/> counts for: the inputs (<see cref="RenewalCheckPassKey.InputsOf"/>) and the Action (<see cref="RenewalCheckRecord.StartInputsOf"/>).</summary>
+    /// <summary>What <see cref="Attempts"/> counts for (<see cref="AttemptsOfText"/>).</summary>
     public string? AttemptsOf { get; init; }
 
-    /// <summary>How often a start was made once more for these inputs and this Action.</summary>
-    internal int AttemptsFor(string? inputs) => string.Equals(AttemptsOf, inputs, StringComparison.Ordinal) ? Attempts : 0;
+    /// <summary>The count that is kept for these inputs and this Action, with its mark; null when the one that is kept is of others, or its text is of another form.</summary>
+    internal RenewalKeptCount? CountFor(string? inputs) =>
+        AttemptsOf?.LastIndexOf(':') is > 0 and { } at && string.Equals(AttemptsOf, AttemptsOfText(inputs, AttemptsOf[(at + 1)..]), StringComparison.Ordinal)
+            ? new RenewalKeptCount(AttemptsOf[(at + 1)..], Attempts)
+            : null;
+
+    /// <summary>What a count is kept for: the inputs and the Action (<see cref="RenewalCheckRecord.StartInputsOf"/>; a fixed word when they cannot be written), and the run it is counted from
+    /// (<see cref="RenewalStartDecision.Mark"/>). It has 88 characters at most.</summary>
+    internal static string AttemptsOfText(string? inputs, string mark) => $"{inputs ?? "unwritten"}:{mark}";
 
     public RenewalAcknowledgement? Acknowledgement { get; init; }
+
+    /// <summary>Of the row with no slot: the start of the first pass since the last complete check of the right that could not check it, later by every day on which the row of its family was not found; null when
+    /// no other day is to be counted.</summary>
+    public DateTimeOffset? NotCheckedSince { get; init; }
 }
 
 /// <summary>The stored states of a right's finding Task (task 405m).</summary>
@@ -196,7 +212,14 @@ internal readonly record struct RenewalTaskSeen(Guid TaskId, string? Code);
 /// <summary>A right that could not be checked when a pass asked last.</summary>
 /// <param name="RightId">The right.</param>
 /// <param name="FindingSince">The start of the pass that first had it as a finding; null while it failed once only.</param>
-internal readonly record struct RenewalNotChecked(Guid RightId, DateTimeOffset? FindingSince);
+internal readonly record struct RenewalNotChecked(Guid RightId, DateTimeOffset? FindingSince)
+{
+    /// <summary>Why the pass could not check it when it asked last.</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>As <see cref="RenewalSlotRow.NotCheckedSince"/>.</summary>
+    public DateTimeOffset? Since { get; init; }
+}
 
 /// <summary>For one log entry: the first ids of the rows a pass replaced, and of those that are still not this application's own.</summary>
 internal sealed record RenewalRowsNotOwn(IReadOnlyList<Guid> Replaced, IReadOnlyList<Guid> Left);
@@ -215,7 +238,8 @@ internal sealed record RenewalCheckRecord(RenewalCheckKey Key, RenewalComparison
 
     public LocalDate? DueDate { get; init; }
 
-    /// <summary>The fingerprint of today's inputs. Null when it was not computed: the stored one then stays as it is.</summary>
+    /// <summary>The fingerprint of today's inputs. Null when it was not computed, or when the tick decides nothing (<see cref="RenewalCheckTick.StartActions"/>): the stored one then stays as it is, so a
+    /// change stays a change until a tick decided about it.</summary>
     public RenewalStoredFingerprint? Fingerprint { get; init; }
 
     /// <summary>The Task last seen for the slot.</summary>
@@ -239,9 +263,30 @@ internal sealed record RenewalCheckRecord(RenewalCheckKey Key, RenewalComparison
     /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing, and nothing is then kept of an earlier decision.</summary>
     public RenewalStartDecision? Start { get; init; }
 
+    /// <summary>The newest period that stands abandoned under an instruction, as a check pass of it is planned, when the decision is about that one; null when it is about the expected one.</summary>
+    public RenewalSlotPlan? Abandoned { get; init; }
+
+    /// <summary>The period <see cref="Abandoned"/> is of has neither open work nor its closed record (<see cref="RenewalOwnCodes.AbandonedWithoutRecord"/>).</summary>
+    public bool IsWithoutRecord { get; init; }
+
+    /// <summary>Why a person decides about the period and nothing is started for it, by what its row or its Tasks hold: a code of <see cref="RenewalStartCodes"/>, or null.</summary>
+    public string? ForAPerson { get; init; }
+
+    /// <summary>A later period stands after the one that is expected, so the decision its row holds is nobody's to change any more: nothing is started for it and nobody is shown it.</summary>
+    public bool IsTakenOver { get; init; }
+
+    /// <summary>The period the decision is about; null when none is.</summary>
+    internal int? AskedPeriod => Abandoned is { } plan ? plan.Expected.Period : Period;
+
+    /// <summary>The due date the slot is taken by: of the period the decision is about, as its row has it, else the one of the expected period.</summary>
+    internal LocalDate? AskedDueDate => Abandoned?.Expected.Period is { } period && DueDates.TryGetValue(period, out var due) ? due : DueDate;
+
     /// <summary>What a start of <paramref name="actionId"/> for the slot is counted by: the inputs and the Action; null when the inputs cannot be written.</summary>
-    internal string? StartInputsOf(Guid actionId) =>
-        Period is { } period && Fingerprint is { } of && RenewalCheckPassKey.InputsOf(of.PlannerNumber, period, of.Value) is { } inputs ? $"{inputs}:{actionId:N}" : null;
+    internal string? StartInputsOf(Guid actionId)
+    {
+        (int planner, string? value) = Abandoned is { } plan ? (RenewalInputsFingerprint.PlannerNumber, plan.Fingerprint) : (Fingerprint?.PlannerNumber ?? 0, Fingerprint?.Value);
+        return AskedPeriod is { } period && value is not null && RenewalCheckPassKey.InputsOf(planner, period, value) is { } inputs ? $"{inputs}:{actionId:N}" : null;
+    }
 
     /// <summary>What is kept as the state: the result that asks for nothing, a start or another look, else the first finding.</summary>
     internal (string Code, string? Reason) State
@@ -429,6 +474,13 @@ internal sealed record RenewalPassState
     /// <summary>Of the rights this pass could not check, the one that is a finding for longest.</summary>
     public Guid? OldestUncheckedRight { get; init; }
 
+    /// <summary>The rights this pass could not check and of which it could not keep that either, so that no row of them says it. Null: the row holds something else in its place
+    /// (<see cref="OtherReason"/>), so how many they are can't be told.</summary>
+    public int? RightsNotKept { get; init; } = 0;
+
+    /// <summary>What the row holds where the number of <see cref="RightsNotKept"/> belongs, when it is not that number. It stays as it is, and it is no reason of anything the check says.</summary>
+    public string? OtherReason { get; init; }
+
     public RenewalCheckMode Mode { get; init; }
 
     public string? ReleaseId { get; init; }
@@ -489,6 +541,7 @@ internal sealed class RenewalCheckRows
             State = Column.CodeIn(row, Column.CheckState),
             Reason = Column.CodeIn(row, Column.ReasonCode),
             DueDate = Column.DateIn(row, Column.DueDate),
+            AskedDueDate = Column.DateIn(row, Column.StoredDate),
             LastTaskId = Column.IdIn(row, Column.TaskId),
             Fingerprint = FingerprintIn(row, Column.Fingerprint, Column.FingerprintPlanner),
             Start = RenewalStartKinds.Of(Column.CodeIn(row, Column.StartKind)) is { } start
@@ -501,6 +554,7 @@ internal sealed class RenewalCheckRows
                     && Column.InstantIn(row, Column.AckOn) is { } on
                 ? new RenewalAcknowledgement(period, by, on, Column.DateIn(row, Column.AckGraceDate))
                 : null,
+            NotCheckedSince = Column.InstantIn(row, Column.FirstSeenOn),
         };
     }
 

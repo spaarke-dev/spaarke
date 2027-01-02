@@ -51,6 +51,14 @@ internal static class RenewalCheckEvents
 
     /// <summary>Error, only for a complete pass: the close records the check cannot use, each with the right it names, under the correlation id of the alert that is raised for them.</summary>
     internal static readonly EventId CloseRecords = new(50583, nameof(CloseRecords));
+
+    /// <summary>Error: how many rights a complete pass could not check for <see cref="RenewalCheckSweep.NotCheckedIsShownAfter"/>, or has no readable and writable memory of, with the first of them and
+    /// why, under the correlation id of the alert that is raised for them. Also in a mode that raises no alert, and for a pass that is not complete yet when no row names the rights.</summary>
+    internal static readonly EventId RightsNotChecked = new(50584, nameof(RightsNotChecked));
+
+    /// <summary>Information, in every mode: the periods that one tick left out of the findings or of the check, each with its right and why, under the id of the pass. What is left out is said by the finding of
+    /// a Task, or can be settled by nobody.</summary>
+    internal static readonly EventId LeftOut = new(50585, nameof(LeftOut));
 }
 
 internal enum RenewalIdentityState

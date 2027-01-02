@@ -43,8 +43,8 @@ public sealed class RenewalCheckJobTests
         RenewalCheckJob.DefaultCronSchedule.Should().Be("*/15 * * * *");
         services.Should().ContainSingle(d => d.ServiceType == typeof(IValidateOptions<RenewalCheckOptions>));
 
-        // The host gives these; every other type has to come from the module.
-        Type[] host = [typeof(Spaarke.Dataverse.IGenericEntityService), typeof(ILogger<>), typeof(IOptions<>), typeof(Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService)];
+        // The host gives these, and the IP module its reader; every other type has to come from the module.
+        Type[] host = [typeof(Spaarke.Rules.Data.IpReinstatementReader), typeof(Spaarke.Dataverse.IGenericEntityService), typeof(ILogger<>), typeof(IOptions<>), typeof(Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService)];
         foreach (var type in new[]
                  {
                      typeof(RenewalCheckStore), typeof(RenewalCheckIdentity), typeof(RenewalCheckReader), typeof(RenewalCheckService), typeof(RenewalCheckSweep), typeof(RenewalCheckLateness),

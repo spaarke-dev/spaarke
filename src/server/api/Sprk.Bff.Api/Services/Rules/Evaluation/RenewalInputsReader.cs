@@ -490,8 +490,9 @@ internal class RenewalInputsReader
     }
 
     /// <summary>
-    /// What <paramref name="release"/> expects of every slot of the right now, for a caller that has no Action (task 405l): the planner of every other renewal plan
-    /// (<see cref="ExpectedRenewal.For"/>), the right's facts, read for this call, and the fingerprint every other plan's inputs get. No Action recorded the date a
+    /// What <paramref name="release"/> expects of every slot of the right now, and of its newest period that stands abandoned under an instruction
+    /// (<see cref="RenewalRightPlan.OfAbandoned"/>), for a caller that has no Action (task 405l): the planner of every other renewal plan (<see cref="ExpectedRenewal.For"/>), the right's facts,
+    /// read for this call, and the fingerprint every other plan's inputs get. No Action recorded the date a
     /// period is counted from, so the fingerprint has no recorded date. Nothing is written, and the renewal switch is not asked.
     /// </summary>
     /// <remarks>
@@ -539,9 +540,26 @@ internal class RenewalInputsReader
         if (!read.UnavailableFacts.Contains("renewal", StringComparer.Ordinal) && !Agrees(snapshot.Facts, rightId, rows))
             return RenewalRightPlan.NotAsked(RenewalRightPlanState.RowsDiffer);
 
-        var context = new ProjectionContext
+        var context = With(snapshot.Facts);
+        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
         {
-            Facts = snapshot.Facts,
+            AskedWith = context,
+            FamilyIsKnown = snapshot.FamilyId is not null,
+            OfAbandoned = OfAbandoned(),
+        };
+
+        // The newest period that stands abandoned under an instruction, from the facts a check pass of it is planned with. Nothing more is read for it.
+        IReadOnlyList<RenewalSlotPlan> OfAbandoned()
+        {
+            var (period, own) = rows.Where(r => IpRenewalRowReader.OutcomeOf(r.Row) is { } outcome && IsStandingAbandoned(outcome)).OrderByDescending(r => r.Period).FirstOrDefault();
+            return own is not null && !read.UnavailableFacts.Contains("renewal", StringComparer.Ordinal) && WithOnlyTheOthers(snapshot.Facts, rightId, rows, own, period) is { } others
+                ? [.. ExpectedRenewal.For(With(others)).Where(slot => slot.Period == period).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))]
+                : [];
+        }
+
+        ProjectionContext With(Spaarke.Rules.Evaluation.FactSnapshot facts) => new()
+        {
+            Facts = facts,
             Rules = release.Content.Rules,
             Calendars = release.Content.Calendars,
             Parameters = release.Content.Parameters,
@@ -549,11 +567,6 @@ internal class RenewalInputsReader
             Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = release.Content.ReleaseId },
             AsOf = now.InUtc().Date,
             CalendarKnownAt = now,
-        };
-        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
-        {
-            AskedWith = context,
-            FamilyIsKnown = snapshot.FamilyId is not null,
         };
 
         string? FingerprintNow(ExpectedRenewalResult slot) =>

@@ -84,11 +84,16 @@ internal sealed class RenewalCheckStore
             var slot = wanted.Add(RenewalCheckRowKind.Slot, KeyValues(record.Key));
             (slot[Column.CheckState], slot[Column.ReasonCode]) = record.State;
             slot[Column.Period] = record.Outcome.Remember.ExpectedPeriod;
-            slot[Column.DueDate] = record.DueDate;
+            (slot[Column.DueDate], slot[Column.StoredDate]) = (record.DueDate, record.Abandoned is null ? null : record.AskedDueDate);
             slot[Column.TaskId] = record.LastTaskId;
             SetStart(slot, record.Key.RightId, record.Start);
             if (record.Key.Slot is null)
+            {
                 slot[Column.PassStartedOn] = null;
+                if (ofOneRight.All(r => r.NotChecked is null))
+                    slot[Column.FirstSeenOn] = null; // a complete check of the right
+            }
+
             if (record.Fingerprint is { } fingerprint)
                 (slot[Column.Fingerprint], slot[Column.FingerprintPlanner]) = (fingerprint.Value, fingerprint.PlannerNumber);
 
@@ -111,6 +116,10 @@ internal sealed class RenewalCheckStore
             void AddFinding(Dictionary<string, object?> key, IReadOnlyList<Guid> rows, string? reason, LocalDate? stored, LocalDate? due) =>
                 RenewalCheckStore.AddFinding(wanted, read, key, rows, reason, stored, due, record.PassStartedOn);
         }
+
+        // Only what one period is left out for is said of that period alone: with any other reason the right was not checked.
+        if (ofOneRight.FirstOrDefault(r => r.NotChecked is { } code && !RenewalServiceReasons.OfOnePeriod.Contains(code)) is { } notChecked)
+            AddNotChecked(wanted, read, notChecked.Key.RightId, notChecked.NotChecked!, notChecked.PassStartedOn);
 
         // An accepted date is kept once for the right: in the row it is remembered in, else under the slot it is written for. Of the records that hold a date of one Task,
         // the one that compares the Task says what it is. Another row of the Task is emptied below, as any row that is gone.
@@ -151,7 +160,7 @@ internal sealed class RenewalCheckStore
         [
             .. rows.ById.Values.Where(r => r.Used)
                 .Select(r => rows.Slot(new RenewalCheckKey(Column.IdIn(r.Row, Column.RightId)!.Value, Column.CodeIn(r.Row, Column.Slot), Column.IdIn(r.Row, Column.DesignItemId))))
-                .Where(s => s?.Start is not null).Select(s => new RenewalDueStart(s!.Key, s.Start!, s.LastStart, s.DueDate)
+                .Where(s => s?.Start is not null).Select(s => new RenewalDueStart(s!.Key, s.Start!, s.LastStart, s.AskedDueDate ?? s.DueDate)
                 {
                     Version = long.TryParse(rows.ById[s.Id].Version, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version : 0,
                 }),
@@ -191,7 +200,7 @@ internal sealed class RenewalCheckStore
 
     /// <summary>
     /// Keeps that the start <paramref name="record"/> says is made now (task 405o), before it is made: conditional on the row as it was read for the decision, so of two writers one
-    /// makes it. A run that is started once more is counted here, for the inputs and the Action of the decision, unless the decision says not to (<see cref="RenewalStartDecision.IsNotCounted"/>).
+    /// makes it. How often a start was made once more is kept with it, for the inputs and the Action of the decision, as the decision counted it (<see cref="RenewalStartDecision.Resent"/>, <see cref="RenewalStartDecision.Mark"/>).
     /// </summary>
     /// <remarks>
     /// It holds for the whole right: the same transaction writes every other slot row the right has, each conditional on its version in that read and with the values it has. So of two writers
@@ -211,11 +220,10 @@ internal sealed class RenewalCheckStore
         var row = ofTheRight.Select(r => (r.Id, Values: wanted.AddStored(r, always: true))).ToList().Single(r => r.Id == slot.Id).Values;
         SetStart(row, record.Key.RightId, new RenewalStartDecision(RenewalStartKind.Started));
         (row[Column.LastRunId], row[Column.LastAttemptOn]) = (run, now);
-        if (!start.IsNotCounted && (start.Kind == RenewalStartKind.Resend || slot.LastStart?.RunId == run))
-        {
-            var of = record.StartInputsOf(start.ActionId!.Value);
-            (row[Column.Attempts], row[Column.AttemptsOf]) = (slot.AttemptsFor(of) + 1, of);
-        }
+        var of = record.StartInputsOf(start.ActionId!.Value);
+        var count = new RenewalKeptCount(start.Mark, start.Resent);
+        if (slot.CountFor(of) is { } kept ? kept != count : count.Times != 0)
+            (row[Column.Attempts], row[Column.AttemptsOf]) = (start.Resent, RenewalSlotRow.AttemptsOfText(of, start.Mark));
 
         return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
     }
@@ -226,7 +234,8 @@ internal sealed class RenewalCheckStore
     /// <summary>
     /// Keeps that a right could not be checked, with why, on the row it has with no slot. Everything else that is known about it stays as it is. When that row says so
     /// already, the right could not be checked twice in a row: that is a finding, with the earliest due date that is known of the right. The row also keeps the start of the
-    /// pass, so that <see cref="ReadNotCheckedAsync"/> finds the right again, whichever instance runs the next tick.
+    /// pass, so that <see cref="ReadNotCheckedAsync"/> finds the right again, whichever instance runs the next tick, and since when the right could not be checked
+    /// (<see cref="RenewalSlotRow.NotCheckedSince"/>): only a complete check of it sets that back. The days on which the row of its family was not found are not counted.
     /// </summary>
     /// <param name="unsettled">For a right whose family is not known: the due date, where one is known, of each sign of a period that is not settled. With any, the finding is
     /// <see cref="RenewalOwnCodes.RightFamilyUnknown"/> from the first pass on; with none, that finding goes. Null for every other right: that finding stays as it is.</param>
@@ -236,18 +245,7 @@ internal sealed class RenewalCheckStore
         var app = identity.Confirmed();
         var wanted = new WantedRows();
         var key = new RenewalCheckKey(rightId, null);
-        var row = wanted.Add(RenewalCheckRowKind.Slot, KeyValues(key));
-        (row[Column.CheckState], row[Column.ReasonCode], row[Column.PassStartedOn]) = (RenewalOwnCodes.CouldNotCheck, reason, passStartedOn);
-        if (unsettled is { Count: > 0 })
-        {
-            AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.RightFamilyUnknown)), [], null, null, unsettled.Min(), passStartedOn);
-        }
-        else if (read.Slot(key)?.State == RenewalOwnCodes.CouldNotCheck)
-        {
-            var due = read.SlotsOf(rightId).Select(slot => read.Slot(key with { Slot = slot })?.DueDate).Min();
-            AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.CouldNotCheck)), [], reason, null, due, passStartedOn);
-        }
-
+        AddNotChecked(wanted, read, rightId, reason, passStartedOn, unsettled);
         if (unsettled is not null)
         {
             // One of the two is said of the right, never both.
@@ -257,6 +255,34 @@ internal sealed class RenewalCheckStore
         }
 
         return await WriteAsync(wanted, read, app, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The right's row with no slot, as the one of a right that could not be checked, and its finding once that was so twice.</summary>
+    private static void AddNotChecked(WantedRows wanted, RenewalCheckRows read, Guid rightId, string reason, DateTimeOffset passStartedOn, IReadOnlyList<LocalDate?>? unsettled = null)
+    {
+        var key = new RenewalCheckKey(rightId, null);
+        var before = read.Slot(key);
+        var row = wanted.AddOrTake(RenewalCheckRowKind.Slot, KeyValues(key));
+        (row[Column.CheckState], row[Column.ReasonCode], row[Column.PassStartedOn]) = (RenewalOwnCodes.CouldNotCheck, reason, passStartedOn);
+        row[Column.FirstSeenOn] = reason == RenewalReadCodes.FamilyNotFound ? LaterBy(before) : before?.NotCheckedSince ?? passStartedOn;
+        if (unsettled is { Count: > 0 })
+        {
+            AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.RightFamilyUnknown)), [], null, null, unsettled.Min(), passStartedOn);
+        }
+        else if (before?.State == RenewalOwnCodes.CouldNotCheck)
+        {
+            var due = read.SlotsOf(rightId).Select(slot => read.Slot(key with { Slot = slot })?.DueDate).Min();
+            AddFinding(wanted, read, KeyValues(key, (Column.FindingCode, RenewalOwnCodes.CouldNotCheck)), [], reason, null, due, passStartedOn);
+        }
+
+        // A day without the family is not counted: the first day, when there is one, moves on by the time since the pass before this one.
+        DateTimeOffset? LaterBy(RenewalSlotRow? slot)
+        {
+            if (slot?.NotCheckedSince is not { } since)
+                return null;
+            var moved = since + (Column.InstantIn(read.ById[slot.Id].Row, Column.PassStartedOn) is { } last ? Column.ToSecond(passStartedOn) - last : TimeSpan.FromDays(1));
+            return moved > passStartedOn ? passStartedOn : moved;
+        }
     }
 
     /// <summary>What the row of a finding holds once no pass has the finding any more.</summary>
@@ -314,7 +340,7 @@ internal sealed class RenewalCheckStore
                 new(Column.Slot, ConditionOperator.Null), new(Column.PassStartedOn, ConditionOperator.NotNull),
             ], app, ct).ConfigureAwait(false);
         var rights = slots.Where(r => r.Used && Column.InstantIn(r.Row, Column.PassStartedOn) == start)
-            .Select(r => (Id: Column.IdIn(r.Row, Column.RightId)!.Value, Reason: Column.CodeIn(r.Row, Column.ReasonCode))).ToList();
+            .Select(r => (Id: Column.IdIn(r.Row, Column.RightId)!.Value, Reason: Column.CodeIn(r.Row, Column.ReasonCode), Since: Column.InstantIn(r.Row, Column.FirstSeenOn))).ToList();
         if (rights.Count == 0)
             return [];
 
@@ -328,7 +354,7 @@ internal sealed class RenewalCheckStore
         [
             .. rights.Select(right => new RenewalNotChecked(right.Id, since[right.Id]
                 .Where(f => right.Reason == RenewalReadCodes.FamilyNotFound || Column.CodeIn(f.Row, Column.FindingCode) == RenewalOwnCodes.CouldNotCheck)
-                .Min(f => Column.InstantIn(f.Row, Column.FirstSeenOn)))),
+                .Min(f => Column.InstantIn(f.Row, Column.FirstSeenOn))) { Reason = right.Reason, Since = right.Since }),
         ];
     }
 
@@ -447,6 +473,18 @@ internal sealed class RenewalCheckStore
             : new RenewalPassTimes(true, null, Column.InstantIn(row, Column.FirstTryOn) ?? Column.InstantIn(row, Column.PassStartedOn));
     }
 
+    /// <summary>The one written form of <see cref="RenewalPassState.RightsNotKept"/> in the reason code of the run-state row; null for none.</summary>
+    private static string? NotKeptText(int count) =>
+        count == 0 ? null : string.Create(CultureInfo.InvariantCulture, $"{RenewalServiceReasons.MemoryUnavailable}:{count}");
+
+    /// <summary>The one reader of that form: 0 for an empty column, null for any text that <see cref="NotKeptText"/> does not write.</summary>
+    private static int? RightsNotKeptIn(string? reason)
+    {
+        if (reason is null)
+            return 0;
+        return int.TryParse(reason.AsSpan(reason.LastIndexOf(':') + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var count) && NotKeptText(count) == reason ? count : null;
+    }
+
     /// <summary>Keeps the state of the pass and the counts by office. One write: all or nothing.</summary>
     internal async Task<RenewalWriteResult> WriteRunStateAsync(RenewalPassState state, RenewalPassStateRead read, RenewalIdentityAnswer identity, CancellationToken ct)
     {
@@ -465,6 +503,7 @@ internal sealed class RenewalCheckStore
         row[Column.SealAlert] = state.MissingSealAlertRaised ? RenewalYesNo.Yes : RenewalYesNo.No;
         row[Column.SealEarliestDue] = state.MissingSealEarliestDue;
         row[Column.OldestUncheckedRight] = state.OldestUncheckedRight;
+        row[Column.ReasonCode] = state.OtherReason ?? NotKeptText(state.RightsNotKept ?? throw new InvalidOperationException("The state has neither the number of rights nor another reason."));
         row[Column.Mode] = state.Mode;
         row[Column.Release] = state.ReleaseId;
         row[Column.Fingerprint] = Column.InstantCode(state.SealStart);
@@ -606,6 +645,8 @@ internal sealed class RenewalCheckStore
         },
         SealChecked = IsYes(row, Column.SealCheck),
         MissingSealAlertRaised = IsYes(row, Column.SealAlert),
+        RightsNotKept = RightsNotKeptIn(Column.CodeIn(row, Column.ReasonCode)),
+        OtherReason = RightsNotKeptIn(Column.CodeIn(row, Column.ReasonCode)) is null ? Column.CodeIn(row, Column.ReasonCode) : null,
         MissingSealEarliestDue = Column.DateIn(row, Column.SealEarliestDue),
         OldestUncheckedRight = Column.IdIn(row, Column.OldestUncheckedRight),
         Mode = row.GetAttributeValue<OptionSetValue>(Column.Mode)?.Value is { } mode && Enum.IsDefined((RenewalCheckMode)mode) ? (RenewalCheckMode)mode : RenewalCheckMode.Off,
@@ -816,6 +857,10 @@ internal sealed class RenewalCheckStore
         internal bool Has(Guid id) => _rows.ContainsKey(id);
 
         internal Values Add(RenewalCheckRowKind kind, Dictionary<string, object?> key) => Add(Column.IdOf(kind, key), kind, key);
+
+        /// <summary>As <see cref="Add(RenewalCheckRowKind, Dictionary{string, object?})"/>, or the row as it is when it is there already.</summary>
+        internal Values AddOrTake(RenewalCheckRowKind kind, Dictionary<string, object?> key) =>
+            _rows.TryGetValue(Column.IdOf(kind, key), out var there) ? new Values((Dictionary<string, object?>)there.Values) : Add(kind, key);
 
         internal Values AddRunState() => Add(Column.RunStateId, RenewalCheckRowKind.RunState, []);
 

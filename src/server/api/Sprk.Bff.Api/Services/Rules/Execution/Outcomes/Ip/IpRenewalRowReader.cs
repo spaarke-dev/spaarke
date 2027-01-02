@@ -96,6 +96,45 @@ internal readonly record struct IpRenewalRowRead(
     internal bool HasRuleKey { get; init; }
 }
 
+/// <summary>What a period's row says of the decision about the period, as the daily check compares it with today's standing instruction (task 405o).</summary>
+internal enum IpRenewalRowDecision
+{
+    /// <summary>Nobody and no instruction decided it.</summary>
+    None,
+
+    /// <summary>A standing instruction decided to pay.</summary>
+    Pay,
+
+    /// <summary>A standing instruction decided not to renew.</summary>
+    Abandon,
+
+    /// <summary>A person decided it.</summary>
+    ByPerson,
+
+    /// <summary>It holds a decision that names nobody who made it, a decision or an actor that is none of those above, any decision beside a pipeline step that IP has no name for, an
+    /// instruction's Pay of a period that is not open, or no decision beside an actor or a pipeline step that an undecided row does not have: nobody can say whose it is, or whether there is one.</summary>
+    NotTold,
+}
+
+/// <summary>Why IP keeps the decision that an instruction made of a period, whatever today's instruction says (task 405o).</summary>
+internal enum IpRenewalKept
+{
+    /// <summary>The series has a later period.</summary>
+    LaterPeriod,
+
+    /// <summary>A reinstatement of the right left the period behind.</summary>
+    LeftBehind,
+
+    /// <summary>The last day the period could be paid has passed.</summary>
+    LapseDatePassed,
+
+    /// <summary>Somebody acted on the decision to pay.</summary>
+    PaymentUnderWay,
+
+    /// <summary>The row holds the decision to pay and no payment step. IP takes that for a payment under way, and whether anybody acted on it can't be told.</summary>
+    PaymentStepMissing,
+}
+
 /// <summary>One renewal row at a period's own id, as the daily check needs it (task 405l).</summary>
 /// <param name="Id">The row's id.</param>
 /// <param name="Period">The period the id encodes, whatever the row says.</param>
@@ -119,6 +158,20 @@ internal readonly record struct IpRenewalPeriodRow(Guid Id, int Period, int? Per
 
     /// <summary>The row holds an office zone id that is not one the engine knows.</summary>
     public bool OfficeZoneInvalid { get; init; }
+
+    /// <summary>What it says of the decision; null when nothing is asked of it: it is not trusted, its outcome is not known, or its decision is final for everybody
+    /// (<see cref="IpRenewalDecisionRules.IsDecisionClosed"/>).</summary>
+    public IpRenewalRowDecision? Decision { get; init; }
+
+    /// <summary>Why IP keeps the instruction's decision it holds (<see cref="IpRenewalRowReader.WithKept"/>); null when it holds none, or one that IP would change.</summary>
+    public IpRenewalKept? Kept { get; init; }
+
+    /// <summary>The row as IP's rules take it, when it is trusted, stands abandoned and names a user as the one who decided; null otherwise. For
+    /// <see cref="IpRenewalRowReader.ReadWithRecordAsync"/> only.</summary>
+    internal IpRenewalDecisionRow? AbandonedByUser { get; init; }
+
+    /// <summary>It holds an instruction's decision that IP keeps whatever today's instruction says.</summary>
+    public bool IsKept => Kept is not null;
 }
 
 /// <summary>A right's renewal rows, from one read (task 405l; <see cref="IpRenewalRowReader.ReadForCheckAsync"/>).</summary>
@@ -218,7 +271,7 @@ internal static class IpRenewalRowReader
 
     /// <summary>
     /// The right's renewal rows for the daily check, active and inactive, from one query (task 405l): the trusted ones as <see cref="ReadRightAsync"/> gives them, every row at a
-    /// period's own id with its due date and whether it is trusted, whatever right it names now, and how many are a design item's. A fault is thrown, and so are an answer
+    /// period's own id with its due date, its decision and whether it is trusted, whatever right it names now, and how many are a design item's. A fault is thrown, and so are an answer
     /// that is not whole and an unknown application identity.
     /// </summary>
     /// <remarks>
@@ -237,16 +290,23 @@ internal static class IpRenewalRowReader
         var ofDesignItems = 0;
         foreach (var entity in stored)
         {
-            var row = RowOf(entity);
+            var zoneId = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn);
+            var row = RowOf(entity) with
+            {
+                DueDate = entity.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn) is { } due ? DateOnly.FromDateTime(due) : null,
+                GraceEnd = entity.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.GraceEndColumn) is { } grace ? DateOnly.FromDateTime(grace) : null,
+                OfficeZoneId = zoneId,
+                CreatedOn = entity.GetAttributeValue<DateTime?>(IpRenewalDecisionWriter.CreatedOnColumn),
+            };
             var trusted = OwnPeriodOf(row, rightId, app);
             if (trusted is { } period)
                 own.Add((period, row));
             if (periods.TryGetValue(row.Id, out var at))
             {
-                var zoneId = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn);
-                atPeriods.Add(new IpRenewalPeriodRow(row.Id, at, row.PeriodsCovered, trusted == at, OutcomeOf(row),
-                    entity.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn) is { } due ? DateOnly.FromDateTime(due) : null)
+                atPeriods.Add(new IpRenewalPeriodRow(row.Id, at, row.PeriodsCovered, trusted == at, OutcomeOf(row), row.DueDate)
                 {
+                    Decision = trusted == at ? DecisionOf(row) : null,
+                    AbandonedByUser = trusted == at && IpRenewalDecisionRules.IsAbandoned(row) && row.DecisionActor == IpRenewalDecisionRules.ActorUser ? row : null,
                     StoredOutcome = row.Outcome,
                     RuleKey = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.RuleRefColumn) is { Length: > 0 } rule ? rule : null,
                     RuleVersion = entity.GetAttributeValue<string>(IpRenewalPeriodWriter.RuleVersionColumn),
@@ -261,6 +321,123 @@ internal static class IpRenewalRowReader
         }
 
         return new IpRenewalRightRows(own, [.. atPeriods.OrderBy(r => r.Period)], ofDesignItems);
+    }
+
+    /// <summary>
+    /// <paramref name="rows"/>, each with whether and why IP keeps the decision an instruction made of its period (task 405o), by IP's own rules: a Pay of an open period whose payment is under way
+    /// (<see cref="IpRenewalDecisionRules.PaymentStepOf"/>), and an Abandon that stays (<see cref="IpRenewalDecisionRules.AbandonStays"/>). Of several reasons a later period is named first, then
+    /// a reinstatement: with either of them nobody can change the decision any more.
+    /// </summary>
+    /// <param name="rows">The right's rows, as <see cref="ReadForCheckAsync"/> gives them.</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements; null when there is none.</param>
+    /// <param name="now">The time of the check.</param>
+    internal static IpRenewalRightRows WithKept(IpRenewalRightRows rows, int? skippedThroughPeriod, Instant now)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        return rows with { AtPeriods = [.. rows.AtPeriods.Select(r => r with { Kept = KeptBy(r) })] };
+
+        IpRenewalKept? KeptBy(IpRenewalPeriodRow at)
+        {
+            if (at.Decision is not (IpRenewalRowDecision.Pay or IpRenewalRowDecision.Abandon))
+                return null;
+            var row = rows.Own.Single(o => o.Row.Id == at.Id).Row;
+            var hasLater = IpRenewalDecisionRules.HasLaterPeriod(rows.Own, row.Id, at.Period);
+            var stays = at.Decision == IpRenewalRowDecision.Pay
+                ? IpRenewalDecisionRules.PaymentStepOf(row) is not null
+                : IpRenewalDecisionRules.AbandonStays(row, now.ToDateTimeUtc(), hasLater, skippedThroughPeriod);
+            return !stays ? null
+                : hasLater ? IpRenewalKept.LaterPeriod
+                : IpRenewalHistory.IsSkipped(row, skippedThroughPeriod) ? IpRenewalKept.LeftBehind
+                : at.Decision == IpRenewalRowDecision.Abandon ? IpRenewalKept.LapseDatePassed
+                : IpRenewalDecisionRules.PaymentStepOf(row) == IpRenewalDecisionKey.PaymentStepNotStated ? IpRenewalKept.PaymentStepMissing
+                : IpRenewalKept.PaymentUnderWay;
+        }
+    }
+
+    /// <summary>
+    /// The periods of <paramref name="rows"/> that a person abandoned with a checked Decision Record of that very decision (task 405o): of the same row, by the same person and of the moment the row
+    /// holds (<see cref="IpRenewalDecisionRules.HoldsRecord"/>, <see cref="IpRenewalDecisionRules.IsOfThisRow"/>). It is the record of a change of the decision: a close by hand never abandons
+    /// (<see cref="IpRenewalDecisionKey.PersonCloseOutcomes"/>). A record that is not there, not trusted or of another decision is none. One query for all the right's records, and none without a row to ask for; a record is checked only when what it states is the row's decision.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md section 11). (1) Existing: <see cref="IpPeriodCloseRecords"/> reads and checks the records, and IP's rules say which one a row was written with. (2)
+    /// Extension: nobody asks both for a row that is already written; this only joins them. (3) Cost of doing nothing: a period that a person abandoned for good stays a finding that nobody can settle.</remarks>
+    /// <param name="dataverse">Reads as the application.</param>
+    /// <param name="reinstatements">Gives the identities of the trust check.</param>
+    /// <param name="rightId">The right.</param>
+    /// <param name="rows">Its periods, as <see cref="ReadForCheckAsync"/> gave them.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <exception cref="InvalidOperationException">The records, or an identity they are checked with, can't be read: nothing is known.</exception>
+    internal static async Task<IReadOnlySet<int>> ReadWithRecordAsync(
+        IGenericEntityService dataverse, IpReinstatementReader reinstatements, Guid rightId, IEnumerable<IpRenewalPeriodRow> rows, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(reinstatements);
+        var found = new HashSet<int>();
+        var asked = rows.Where(r => r.AbandonedByUser is { DecidedBy: not null }).ToList();
+        if (asked.Count == 0)
+            return found;
+
+        var identities = reinstatements.NewIdentities();
+        var writer = await identities.OntologyWriterAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The record writer's identity is not known.");
+        var records = await dataverse.RetrieveMultipleAsync(IpPeriodCloseRecords.QueryOf([rightId], writer), ct).ConfigureAwait(false);
+        if (records is null || records.MoreRecords)
+            throw new InvalidOperationException("The right's Decision Records were not read whole.");
+        foreach (var at in asked)
+        {
+            var (row, person) = (at.AbandonedByUser!, at.AbandonedByUser!.DecidedBy!.Value);
+
+            // Only the record of a change is compared, because a close by hand can't abandon a period: whoever lets it do so adds the close here.
+            foreach (var record in records.Entities.Where(r => IpPeriodCloseRecords.StatedFactsOf(r) is IpDecisionChangeFacts { ChangedDecision: IpRenewalDecisionKey.Abandon } change
+                         && change.RenewalId == row.Id && IpRenewalDecisionRules.HoldsRecord(row, change, person) && IpRenewalDecisionRules.IsOfThisRow(change.RowCreatedOn, row)))
+            {
+                switch (await IpPeriodCloseRecords.CheckAsync(record, rightId, identities, ct).ConfigureAwait(false))
+                {
+                    case IpPeriodRecordTrust.Trusted trusted when trusted.ConfirmedBy == person:
+                        found.Add(at.Period);
+                        break;
+                    case IpPeriodRecordTrust.Unavailable unavailable:
+                        throw new InvalidOperationException(unavailable.LogCode ?? "A Decision Record could not be checked.");
+                }
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// The pipeline steps that come before anybody decided: Unprocessed and Reminder sent. An undecided row has one of them or none. W3 (<see cref="IpRenewalPeriodWriter"/>) writes none when it makes the
+    /// row, and a withdrawal empties the column. Any other step says that something was decided or done.
+    /// </summary>
+    private static readonly IReadOnlySet<long> StepsOfAnUndecidedRow = new HashSet<long> { IpRenewalDecisionRules.PipelineUnprocessed, IpRenewalDecisionRules.PipelineReminderSent };
+
+    /// <summary>The row has no pipeline step, or one that IP has a name for.</summary>
+    private static bool IsKnownStep(long? pipeline) => pipeline is null or (>= IpRenewalDecisionRules.PipelineUnprocessed and <= IpRenewalDecisionRules.PipelineLapsed);
+
+    /// <summary>What <paramref name="row"/>, a trusted one, says of the decision about its period; null when nothing is asked of it (<see cref="IpRenewalPeriodRow.Decision"/>).</summary>
+    private static IpRenewalRowDecision? DecisionOf(IpRenewalDecisionRow row)
+    {
+        if (OutcomeOf(row) is null || IpRenewalDecisionRules.IsDecisionClosed(row))
+            return null;
+        if (!IsKnownStep(row.Pipeline))
+            return IpRenewalRowDecision.NotTold;
+        if (IpRenewalDecisionRules.HoldsOpenStandingDecision(row))
+        {
+            return row.Decision == IpRenewalDecisionRules.DecisionAbandon ? IpRenewalRowDecision.Abandon
+                : IpFactCodes.IsOpenOutcome(row.Outcome) ? IpRenewalRowDecision.Pay
+                : IpRenewalRowDecision.NotTold;
+        }
+
+        return (row.Decision, row.DecisionActor) switch
+        {
+            (null or IpRenewalDecisionRules.DecisionUndecided, _) =>
+                IpRenewalDecisionRules.IsAbandoned(row) ? IpRenewalRowDecision.ByPerson
+                : row.DecisionActor is null or IpRenewalDecisionRules.ActorUser or IpRenewalDecisionRules.ActorStanding && (row.Pipeline is not { } step || StepsOfAnUndecidedRow.Contains(step))
+                    ? IpRenewalRowDecision.None
+                    : IpRenewalRowDecision.NotTold,
+            (IpRenewalDecisionRules.DecisionPay or IpRenewalDecisionRules.DecisionAbandon or IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.ActorUser) =>
+                IpRenewalRowDecision.ByPerson,
+            _ => IpRenewalRowDecision.NotTold,
+        };
     }
 
     /// <summary>
@@ -427,9 +604,10 @@ internal static class IpRenewalRowReader
         IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn, IpRenewalDecisionRules.PipelineColumn,
         IpRenewalDecisionRules.DecidedOnColumn, IpRenewalDecisionRules.DecidedByColumn).Columns;
 
-    /// <summary>The columns of <see cref="ReadForCheckAsync"/>: those of <see cref="RowOf"/>, the due date, the rule and the office zone, who changed the row last and its version.</summary>
+    /// <summary>The columns of <see cref="ReadForCheckAsync"/>: those of <see cref="RowOf"/>, the due date, the last day of grace, the rule and the office zone, who changed the row last and its version.</summary>
     private static readonly IReadOnlyList<string> CheckColumns = [.. RowColumns, .. new ColumnSet(IpRenewalPeriodWriter.DueDateColumn,
-        IpRenewalPeriodWriter.RuleRefColumn, IpRenewalPeriodWriter.RuleVersionColumn, IpRenewalPeriodWriter.OfficeZoneColumn, IpRenewalPeriodWriter.ModifiedByColumn, IpRenewalPeriodWriter.ModifiedOnBehalfByColumn, IpRenewalPeriodWriter.VersionColumn).Columns];
+        IpRenewalPeriodWriter.GraceEndColumn, IpRenewalPeriodWriter.RuleRefColumn, IpRenewalPeriodWriter.RuleVersionColumn, IpRenewalPeriodWriter.OfficeZoneColumn, IpRenewalPeriodWriter.ModifiedByColumn, IpRenewalPeriodWriter.ModifiedOnBehalfByColumn, IpRenewalPeriodWriter.VersionColumn,
+        IpRenewalDecisionWriter.CreatedOnColumn).Columns];
 
     private static IpRenewalDecisionRow RowOf(Entity row) => new()
     {

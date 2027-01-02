@@ -60,6 +60,7 @@ internal sealed partial class RenewalCheckReader
     private readonly RunRecorder _runs;
     private readonly RenewalAttemptSource _attempts;
     private readonly RenewalMistakeStatements _mistakes;
+    private readonly IpReinstatementReader _reinstatements;
     private readonly Func<string, CancellationToken, Task<ReleaseContentRead>> _releases;
 
     /// <summary>The releases that were read, by id: a tick has a reader of its own, and most rows of a page name the same one.</summary>
@@ -67,22 +68,23 @@ internal sealed partial class RenewalCheckReader
     private readonly ILogger<RenewalCheckReader> _logger;
 
     public RenewalCheckReader(
-        IGenericEntityService dataverse, RenewalInputsReader inputs, RunRecorder runs, RenewalAttemptSource attempts, RenewalMistakeStatements mistakes, ReleaseRulesReader releases,
-        ILogger<RenewalCheckReader> logger)
-        : this(dataverse, inputs, runs, attempts, mistakes, (releases ?? throw new ArgumentNullException(nameof(releases))).ReadReleaseContentAsync, logger)
+        IGenericEntityService dataverse, RenewalInputsReader inputs, RunRecorder runs, RenewalAttemptSource attempts, RenewalMistakeStatements mistakes, IpReinstatementReader reinstatements,
+        ReleaseRulesReader releases, ILogger<RenewalCheckReader> logger)
+        : this(dataverse, inputs, runs, attempts, mistakes, reinstatements, (releases ?? throw new ArgumentNullException(nameof(releases))).ReadReleaseContentAsync, logger)
     {
     }
 
     /// <summary>The same over the read of a release itself (tests).</summary>
     internal RenewalCheckReader(
         IGenericEntityService dataverse, RenewalInputsReader inputs, RunRecorder runs, RenewalAttemptSource attempts, RenewalMistakeStatements mistakes,
-        Func<string, CancellationToken, Task<ReleaseContentRead>> releases, ILogger<RenewalCheckReader> logger)
+        IpReinstatementReader reinstatements, Func<string, CancellationToken, Task<ReleaseContentRead>> releases, ILogger<RenewalCheckReader> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _inputs = inputs ?? throw new ArgumentNullException(nameof(inputs));
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _attempts = attempts ?? throw new ArgumentNullException(nameof(attempts));
         _mistakes = mistakes ?? throw new ArgumentNullException(nameof(mistakes));
+        _reinstatements = reinstatements ?? throw new ArgumentNullException(nameof(reinstatements));
         _releases = releases ?? throw new ArgumentNullException(nameof(releases));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -202,6 +204,7 @@ internal sealed partial class RenewalCheckReader
         {
             var tasks = new List<RenewalCheckTask>();
             var held = new List<RenewalHeldItem>();
+            var keysOfClosedItems = new HashSet<string>(StringComparer.Ordinal);
             foreach (var row in events.OrderBy(r => r.Id))
             {
                 if (seal.Ask(row).State == RenewalSealState.NotAvailable && MemberOf(row.GetAttributeValue<string>(EngineEventColumns.MemberKey)) is not null)
@@ -210,6 +213,8 @@ internal sealed partial class RenewalCheckReader
                     tasks.Add(task);
                 else if (HeldItemOf(row, seal, slots) is { } item)
                     held.Add(item);
+                else if (seal.Ask(row).Verified is { IntentKey: { } key, TypeCode: null or "" } && StateOf(row).State != RenewalTaskState.Open)
+                    keysOfClosedItems.Add(key);
             }
 
             // The rows before the facts, so that a row written in between shows as a difference and is not missed.
@@ -233,6 +238,7 @@ internal sealed partial class RenewalCheckReader
             }
 
             var facts = plan.Facts!;
+            rows = IpRenewalRowReader.WithKept(rows, RenewalInputsRead.SkippedThroughPeriodIn(facts), plan.AskedWith!.CalendarKnownAt);
             var unavailable = RenewalInputsRead.UnavailableIn(facts);
             var verified = events.Select(r => seal.Ask(r).Verified).OfType<VerifiedEngineRow>().ToList(); // each names this right, by the column its seal covers
             return (null, new RenewalCheckRight
@@ -241,9 +247,11 @@ internal sealed partial class RenewalCheckReader
                 Closed = facts.TryGet(LifecycleFact, out var lifecycle) && string.Equals(lifecycle.Text, ClosedLifecycle, StringComparison.Ordinal),
                 FamilyIsUnknown = !plan.FamilyIsKnown,
                 Slots = planned,
+                OfAbandoned = plan.OfAbandoned,
                 AskedWith = plan.AskedWith,
                 Tasks = tasks,
                 HeldItems = held,
+                KeysOfClosedItems = keysOfClosedItems,
                 Rows = StatesOf(rows),
                 PeriodRows = rows.AtPeriods,
                 Claims = ClaimsIn(events, seal, rightId),
@@ -296,6 +304,10 @@ internal sealed partial class RenewalCheckReader
             },
             IsManaged: !isClosed && row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionWriter.ScopeColumn)?.Value != IpFactCodes.RenewalScopeOff);
     }
+
+    /// <summary>Of <paramref name="periods"/>, those that a person abandoned with a Decision Record of that decision (<see cref="IpRenewalRowReader.ReadWithRecordAsync"/>).</summary>
+    private Task<IReadOnlySet<int>> WithPersonsRecordAsync(RenewalCheckRight right, HashSet<int> periods, CancellationToken ct) =>
+        IpRenewalRowReader.ReadWithRecordAsync(_dataverse, _reinstatements, right.RightId, right.OwnRows.Where(r => periods.Contains(r.Period)), ct);
 
     private static IReadOnlyList<RenewalRowState> StatesOf(IpRenewalRightRows rows) =>
     [
@@ -409,7 +421,10 @@ internal sealed partial class RenewalCheckReader
             },
             row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id, source,
             Guid.TryParseExact(row.GetAttributeValue<string>(EngineEventColumns.RunId), "D", out var run) ? run : null,
-            row.GetAttributeValue<string>(EngineEventColumns.IntentKey));
+            row.GetAttributeValue<string>(EngineEventColumns.IntentKey))
+        {
+            StatusIsUnknown = !EventStatusCode.IsDefined(row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)!.Value),
+        };
     }
 
     /// <summary>The pending held item of a period that <paramref name="row"/> is, by its sealed stamps; null for every other row.</summary>

@@ -141,6 +141,9 @@ internal sealed record RenewalCheckTask(RenewalTaskRow Row, Guid? RightId, Guid?
     /// <summary>The slot of a Task whose slot is not known. No slot of a release has this name.</summary>
     internal const string NoSlot = "";
 
+    /// <summary>It holds a status that is none of <see cref="EventStatusCode.All"/>: whether it is open work can't be told.</summary>
+    public bool StatusIsUnknown { get; init; }
+
     /// <summary>The Task names no source Action.</summary>
     internal bool SourceActionEmpty => SourceActionId is null;
 
@@ -210,6 +213,9 @@ internal sealed record RenewalCheckRight
     /// <summary>One entry for each slot, never empty. A right no slot covers has one entry whose slot is null.</summary>
     public required IReadOnlyList<RenewalCheckSlot> Slots { get; init; }
 
+    /// <summary>What the rules give the newest period that stands abandoned under an instruction (<see cref="RenewalRightPlan.OfAbandoned"/>).</summary>
+    public IReadOnlyList<RenewalSlotPlan> OfAbandoned { get; init; } = [];
+
     /// <summary>What <see cref="Slots"/> were planned with, to ask the rules for the dates of another period (<see cref="ExpectedRenewal.OfPeriod"/>).</summary>
     public ProjectionContext? AskedWith { get; init; }
 
@@ -219,10 +225,13 @@ internal sealed record RenewalCheckRight
     /// <summary>The verified items of the right's periods that wait for a person. The comparison does not take them for Tasks.</summary>
     public IReadOnlyList<RenewalHeldItem> HeldItems { get; init; } = [];
 
+    /// <summary>The keys of the verified items of the right's periods that a person closed without confirming them.</summary>
+    public IReadOnlySet<string> KeysOfClosedItems { get; init; } = new HashSet<string>();
+
     /// <summary>The rows at periods' own ids, trusted or not.</summary>
     public required IReadOnlyList<RenewalRowState> Rows { get; init; }
 
-    /// <summary>The same rows with what the comparison does not take: the stored outcome, the rule and the office zone.</summary>
+    /// <summary>The same rows with what the comparison does not take: the stored outcome, the decision, the rule and the office zone.</summary>
     public IReadOnlyList<IpRenewalPeriodRow> PeriodRows { get; init; } = [];
 
     /// <summary>The verified claim of each period: the row that says under which Action the engine raised it.</summary>
@@ -378,6 +387,28 @@ internal sealed record RenewalRunPeriod(string? RefusalCode, IReadOnlyCollection
     /// waits for a person. For the decision only. Null: nothing of the period was refused.
     /// </summary>
     public string? Refused { get; init; }
+
+    /// <summary>What the instruction decided of the period in the plan whose raise was applied (<see cref="InstructionWalk.DecisionOf"/>); null when it was not, or the plan does not say.</summary>
+    public string? StandingDecision { get; init; }
+
+    /// <summary>Why the run made no do-not-pay record of the period, and what is so of it today; null when nothing says it.</summary>
+    public RenewalNoRecord? NoRecord { get; init; }
+}
+
+/// <summary>Why a run made no do-not-pay record of a period, because of the period's open work or of a row that keeps the record's place, and what is so of it today.</summary>
+/// <param name="Code">The code the record was left out with; null when the run says none.</param>
+/// <param name="Stands">The code of a row that keeps the record from being made today; null when none does.</param>
+/// <param name="IsNotTold">Of a row the run named it can't be told whether it still does.</param>
+internal sealed record RenewalNoRecord(string? Code, string? Stands = null, bool IsNotTold = false)
+{
+    /// <summary>The rows the run named, each with its code.</summary>
+    public IReadOnlyList<(Guid RowId, string Code)> Rows { get; init; } = [];
+
+    /// <summary>The keys of the plan's own open side: an item that a person closed keeps its key.</summary>
+    public IReadOnlySet<string> OwnKeys { get; init; } = new HashSet<string>();
+
+    /// <summary>The run named a reason, and it is settled.</summary>
+    internal bool IsSettled => Code is not null && Stands is null && !IsNotTold;
 }
 
 /// <summary>One trusted run of a right.</summary>
@@ -407,6 +438,9 @@ internal sealed record RenewalKnownRun(
 
     /// <summary>The run as the comparison takes it: why each period was not applied.</summary>
     public RenewalRunEvidence? Evidence { get; init; }
+
+    /// <summary>For a check pass: why it left its own period for a person to look at, by the code of its review item about the period as a whole; null when it has none.</summary>
+    public string? Review { get; init; }
 }
 
 /// <summary>The run rows of one Action, whatever they are of.</summary>
@@ -455,6 +489,10 @@ internal sealed record RenewalCheckRuns
     public IReadOnlyDictionary<(int Period, string Member), LocalDate> PlannedDates { get; init; } = new Dictionary<(int Period, string Member), LocalDate>();
 
     internal static RenewalCheckRuns NotRead(string code) => new() { Code = code };
+
+    /// <summary>What the instruction decided of the period in the last plan that was applied to it (<see cref="RenewalRunPeriod.StandingDecision"/>); null when no run says it.</summary>
+    internal string? DecisionOf(string slot, int period) =>
+        Known.Select(r => r.Evidence?.Periods.GetValueOrDefault((slot, period))?.StandingDecision).LastOrDefault(d => d is not null);
 
     /// <summary>
     /// What the runs say about one period: whether it is being applied, or why it was not, from the newest run that speaks for it; what was created, from all of
@@ -513,6 +551,9 @@ internal sealed record RenewalCheckCompletions
 
     /// <summary>Of <see cref="RenewalPeriodQuestions.AbandonedWithoutRecord"/>, the periods the engine never raised.</summary>
     public IReadOnlySet<int> NeverRaised { get; init; } = new HashSet<int>();
+
+    /// <summary>Of <see cref="RenewalPeriodQuestions.AbandonedWithoutRecord"/>, the periods that a person abandoned with a checked Decision Record of that decision, which is then the record.</summary>
+    public IReadOnlySet<int> WithPersonsRecord { get; init; } = new HashSet<int>();
 
     /// <summary>Of <see cref="RenewalPeriodQuestions.RuleNotRunning"/>, the periods that need an office zone.</summary>
     public IReadOnlySet<int> NeedsZone { get; init; } = new HashSet<int>();
