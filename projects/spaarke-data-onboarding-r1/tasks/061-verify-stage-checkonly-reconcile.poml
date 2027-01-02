@@ -59,6 +59,7 @@
     <constraint source="uac-r2, 2026-12-24, slice 4d-4 PR 3">Rows of a Secure family are not asked of `PlanFor`: ask Repair's plan-only answer. It writes nothing; a difference is reported and never repaired; "could not be told" is counted and reported as its own result, never as fine. Every other row is asked of `PlanFor` with the operation the load used.</constraint>
     <constraint source="uac-r2 review of PR #4695, 2026-12-25">The comparison reports rows whose parent changed owner or became secure between judgment and send.</constraint>
     <constraint source="uac-r2 2026-12-29 (notes/034-validation-design.md, slice 9)">Scope: any write to a loaded row. It sends `WriteRequestParameters.SuppressFlows`, and its type is a line of `LoadWriters.All` and is seen by `LoadWriterCensusTests` in the same change.</constraint>
+    <constraint source="uac-r2 and ontology-r1 2027-01-02 (task 045)">Scope: a rollback of a batch. It reads the batch and its row version first, then the batch's open runs (`ReadBatchRunsAsync(...).Open`; none of the stage `baseline` may be open), and then moves the batch on that version, in this order. It also settles what becomes of the Baselined Signals of rows that the rollback removes.</constraint>
   </constraints>
 
   <knowledge>

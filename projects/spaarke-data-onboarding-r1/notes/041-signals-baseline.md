@@ -54,7 +54,7 @@ Status: part A (scripts, write refusal) is merged; nothing live. C1 (evaluator) 
 
 ## C2: the baseline pass (`SignalBaseline`)
 
-Built 2026-12-31. Nothing calls it yet; 045 calls `BaselineBatchAsync`, 046 `BaselineRecordAsync`. No endpoint, no job, and no DI registration: a class without a caller needs none, so 045 adds it.
+Built 2026-12-31. Task 045 calls `BaselineBatchAsync` (`045-baseline-pass.md`, part 045b) and task 046 `BaselineRecordAsync`. Part 045b added that a batch call reads the batch again while it writes (`batch_changed`), the list of live hits that stand as Baselined, and the row version and time of the call.
 
 ### What it does
 
