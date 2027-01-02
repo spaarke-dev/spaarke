@@ -68,6 +68,63 @@ public class IpRenewalPeriodRulesTests
     public void TheName_IsReadable(int period, int? through, string expected) =>
         IpRenewalPeriodRules.NameOf(IpRenewalSamples.Period(period, through: through)).Should().Be(expected);
 
+    // =====================================================================================
+    // Issue #4860: the title an update writes
+    // =====================================================================================
+
+    /// <summary>The stored title follows a change of the number or the count, while it is the one W3 gives for the stored values.</summary>
+    [Theory]
+    [InlineData(5, 6, "Year 5-6", 5, 7, "Year 5-7")]
+    [InlineData(5, null, "Year 5", 5, 6, "Year 5-6")]
+    [InlineData(5, 6, "Year 5-6", 5, null, "Year 5")]
+    [InlineData(4, null, "Year 4", 5, null, "Year 5")]
+    [InlineData(4, 5, "Year 4-5", 6, 7, "Year 6-7")]
+    public void TheTitle_FollowsTheNumberAndTheCount_WhileItIsTheWritersOwn(
+        int oldPeriod, int? oldThrough, string stored, int period, int? through, string expected)
+    {
+        var row = IpRenewalSamples.RowFor(IpRenewalSamples.Period(oldPeriod, through: oldThrough)) with { Name = stored };
+
+        IpRenewalPeriodRules.NameFollowing(row, IpRenewalSamples.Period(period, through: through)).Should().Be(expected);
+    }
+
+    /// <summary>Compared exactly: nothing trimmed, case kept. An empty title is not one W3 gives. "Term 5-6" is what a row of another kind holds.</summary>
+    [Theory]
+    [InlineData("Second instalment")]
+    [InlineData("Year 5-6 ")]
+    [InlineData("year 5-6")]
+    [InlineData("Year 5")]
+    [InlineData("Term 5-6")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AnyOtherTitle_IsNotWritten(string? stored)
+    {
+        var row = IpRenewalSamples.RowFor(IpRenewalSamples.Period(5, through: 6)) with { Name = stored };
+
+        IpRenewalPeriodRules.NameFollowing(row, IpRenewalSamples.Period(5, through: 7)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("Year 5-6")]
+    [InlineData("Year 5")]
+    [InlineData("Second instalment")]
+    public void WithNoChangeOfNumberOrCount_NoTitleIsWritten_WhateverIsStored(string stored)
+    {
+        var period = IpRenewalSamples.Period(5, through: 6);
+        var row = IpRenewalSamples.RowFor(period) with { Name = stored };
+
+        IpRenewalPeriodRules.NameFollowing(row, IpRenewalSamples.Period(5, through: 6, due: new LocalDate(2026, 7, 1))).Should().BeNull();
+    }
+
+    [Fact]
+    public void ARowWithoutItsNumberOrCount_GivesNoTitleToCompareWith()
+    {
+        var row = IpRenewalSamples.RowFor(IpRenewalSamples.Period(5)) with { Name = "Year 5" };
+        var period = IpRenewalSamples.Period(5, through: 6);
+
+        IpRenewalPeriodRules.NameFollowing(row with { PeriodNumber = null }, period).Should().BeNull();
+        IpRenewalPeriodRules.NameFollowing(row with { PeriodsCovered = null }, period).Should().BeNull();
+    }
+
     [Fact]
     public void ADesignItem_IsRefused_UntilRules405ResolvesItsKey()
     {
