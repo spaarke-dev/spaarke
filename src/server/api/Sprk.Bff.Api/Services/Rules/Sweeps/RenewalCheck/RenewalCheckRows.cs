@@ -260,6 +260,12 @@ internal sealed record RenewalCheckRecord(RenewalCheckKey Key, RenewalComparison
     /// <summary>Why the expected period could not be checked, when that is so: it is then the state, and <see cref="Outcome"/> holds the results that stand.</summary>
     public string? NotChecked { get; init; }
 
+    /// <summary>
+    /// A part of the right was not compared: a period that was not checked, a history that cannot be relied on, or a plan that could not be made. That nothing was found there
+    /// does not say that nothing is left.
+    /// </summary>
+    internal bool IsNotCompared => NotChecked is not null || Outcome.Results.Any(r => r.Code is RenewalCheckCodes.HistoryUnreadable or RenewalCheckCodes.CouldNotPlan);
+
     /// <summary>What the check would start for the slot (task 405o); null when the tick decides nothing, and nothing is then kept of an earlier decision.</summary>
     public RenewalStartDecision? Start { get; init; }
 

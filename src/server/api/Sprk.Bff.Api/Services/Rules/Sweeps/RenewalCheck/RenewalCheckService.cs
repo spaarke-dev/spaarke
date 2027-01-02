@@ -125,7 +125,7 @@ internal sealed class RenewalCheckService
                 if (tick.FindingTasks is { } tasks)
                 {
                     // After the record: a fault of this step is counted there, and changes neither the record nor the answer about the right.
-                    var notChecked = records.Any(IsNotCompared);
+                    var notChecked = records.Any(r => r.IsNotCompared);
                     page.Count(await tasks.KeepAsync(
                         new RenewalFindingWork(
                             right.RightId,
@@ -322,13 +322,6 @@ internal sealed class RenewalCheckService
             }),
         ];
     }
-
-    /// <summary>
-    /// A part of the right was not compared: a period that was not checked, a history that cannot be relied on, or a plan that could not be made. That nothing was found there
-    /// does not say that nothing is left.
-    /// </summary>
-    private static bool IsNotCompared(RenewalCheckRecord record) =>
-        record.NotChecked is not null || record.Outcome.Results.Any(r => r.Code is RenewalCheckCodes.HistoryUnreadable or RenewalCheckCodes.CouldNotPlan);
 
     /// <summary>A result that the runs may change, or a finding of the check itself. With a history that cannot be relied on nothing is compared, so no run changes that.</summary>
     private static bool Differs(RenewalCheckRecord record) =>
@@ -680,7 +673,7 @@ internal sealed class RenewalCheckService
         /// that the pass judges itself as an ended one (<see cref="RenewalCheckRight.EndedPeriods"/>). One that is open, or was cancelled, lapsed or not paid, says nothing, nor does a paid or not payable one of a
         /// closed right: no pass judges what such a period lacks.
         /// </summary>
-        private bool IsTakenOver(int period, IReadOnlyList<RenewalCheckRecord> records) => !records.Any(IsNotCompared) && _notPlaced.All(p => p < period)
+        private bool IsTakenOver(int period, IReadOnlyList<RenewalCheckRecord> records) => !records.Any(r => r.IsNotCompared) && _notPlaced.All(p => p < period)
             && right.EndedPeriods.Any(r => r.Period != period && IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered) > period);
 
         /// <summary>That the right's family is not known, while the rules expect a period of the right. It has the due date of the first record, which is the earliest one.</summary>

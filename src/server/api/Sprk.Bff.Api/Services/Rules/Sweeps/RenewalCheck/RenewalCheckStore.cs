@@ -90,7 +90,7 @@ internal sealed class RenewalCheckStore
             if (record.Key.Slot is null)
             {
                 slot[Column.PassStartedOn] = null;
-                if (ofOneRight.All(r => r.NotChecked is null))
+                if (ofOneRight.All(r => !r.IsNotCompared))
                     slot[Column.FirstSeenOn] = null; // a complete check of the right
             }
 

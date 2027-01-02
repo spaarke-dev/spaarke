@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Rules.Bundles;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
@@ -73,7 +74,7 @@ public sealed class RenewalNotCheckedAlertTests
         var key = world.Stored.Release.Key;
         world.Release = CompiledRuleIndex.Build(key with { ReleaseId = "docketing/us/2027.Q9" }, world.Stored.Release.Content);
         world.Stored.Resolves.Clear();
-        world.Stored.Fault = q => q.EntityName == Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.Table ? new TimeoutException() : null;
+        world.Stored.Fault = q => q.EntityName == IpRenewalPeriodWriter.Table ? new TimeoutException() : null;
         await NothingAsync(world, 1);
         world.Stored.Fault = null;
         Fails(world, Rights.RightA);
@@ -144,7 +145,7 @@ public sealed class RenewalNotCheckedAlertTests
         var world = await RaisingAsync();
         for (var i = 0; i < RenewalCheckSweep.RightsPerPage; i++)
             world.Stored.AddPatent();
-        var first = world.Stored.Table(Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.RightTable).Keys.Order().First();
+        var first = world.Stored.Table(IpRenewalPeriodWriter.RightTable).Keys.Order().First();
         MemoryFails(world, "written", id => id == first);
         world.EveryPageTakes(TimeSpan.FromMinutes(11));
         (await world.TickAsync()).Code.Should().Be(Tick.InProgress);
@@ -288,6 +289,36 @@ public sealed class RenewalNotCheckedAlertTests
         NotPlaced(world);
         await NothingAsync(world, 1);
         world.Log.Of(RenewalCheckEvents.LeftOut).Should().ContainSingle("the test's premise");
+        Fails(world, Rights.RightA);
+        await NothingAsync(world, 2);
+
+        await DayAsync(world, 3);
+
+        SeenOf(world).Should().Be(1);
+    }
+
+    [Theory(DisplayName = "405o: a pass that reads the right and can compare nothing, as its history or its plan can't be relied on, sets nothing back either")]
+    [InlineData(RenewalCheckCodes.HistoryUnreadable)]
+    [InlineData(RenewalCheckCodes.CouldNotPlan)]
+    public async Task NothingComparedInBetween(string state)
+    {
+        var world = await WithAPeriodAsync();
+        Fails(world, Rights.RightA);
+        await NothingAsync(world, 0);
+        world.Stored.Resolves.Clear();
+        if (state == RenewalCheckCodes.HistoryUnreadable)
+        {
+            world.Stored.Unavailable("renewal");
+        }
+        else
+        {
+            world.Stored.Table(IpRenewalPeriodWriter.Table).Values.Single()[IpRenewalPeriodWriter.OutcomeColumn] = new OptionSetValue(100000099); // an outcome this build does not know
+            world.World.StateItsRows();
+        }
+
+        await NothingAsync(world, 1);
+        world.Table.Rows.Where(r => r.GetAttributeValue<string>(Column.RightId) == Rights.RightA.ToString("D")).Select(r => r.GetAttributeValue<string>(Column.CheckState))
+            .Should().Contain(state, "the test's premise");
         Fails(world, Rights.RightA);
         await NothingAsync(world, 2);
 
