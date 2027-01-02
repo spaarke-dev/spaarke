@@ -15,15 +15,17 @@ namespace Spaarke.ArchTests;
 /// fact resolver for the managed-identity caller, <see cref="FactCaller.ForBackgroundRun"/>. That caller reads a walled right, so a
 /// request-path type (an endpoint, a service a user calls) that built one would read facts the signed-in user cannot. A request path asks
 /// as <see cref="FactCaller.ForUser"/>. An exception is named by full method signature (<see cref="NamedCallers"/>), under a uac-r2 ruling;
-/// today there is one, and the methods that may call it are pinned too (<see cref="AskersOfTheNamedCaller"/>).
+/// today there are two, and the methods that may call each are pinned too (<see cref="AskersOfTheNamedCaller"/>, <c>IpLapseGuardTests</c>).
 /// </summary>
 /// <remarks>
 /// <para><b>How.</b> The compiled IL of every type of <c>Sprk.Bff.Api</c> (<see cref="IlCallScan"/>, so a call inside an async state
 /// machine counts for its declaring type): each type that references <c>FactCaller.ForBackgroundRun</c> must be, or be nested in, a type
 /// that implements the job-handler or the scheduled-job contract. The fact caller's own file is the definition and is exempt.</para>
-/// <para><b>Named callers.</b> One (task 405n slice 2c; uac-r2 2026-12-24, item 1): <c>HeldRenewalItem.AskAsync</c> compares what a held renewal item was
+/// <para><b>Named callers.</b> Two. The first (task 405n slice 2c; uac-r2 2026-12-24, item 1): <c>HeldRenewalItem.AskAsync</c> compares what a held renewal item was
 /// planned from with what is so now. It takes the verified item and no id of a request, and answers only equal, out of date or not available. The confirmation
-/// and the acceptance call it, each after its caller's own access checks, and nothing else does. A new one is a uac-r2 review item: a request-path method that
+/// and the acceptance call it, each after its caller's own access checks, and nothing else does. The second (task 405ah): IP's gateway asks
+/// for the last day a renewal period could be paid. It writes nothing and lets out that day with the rule it came from, or a code; its callers, none today, are a closed list in
+/// <c>IpLapseGuardTests</c>. A new one is a uac-r2 review item: a request-path method that
 /// asks one question after its caller's own access check, and lets only a code out. A second method of the same type is a violation like any other.</para>
 /// <para><b>Enforced by this test.</b> Must-fire controls (an endpoint-shaped type that calls it; another method, an overload and a lambda in a type
 /// with a named caller) and must-not-fire controls (a job handler that calls it; the named caller itself).</para>
@@ -39,8 +41,12 @@ public sealed class RulesBackgroundFactCallerTests
         "Sprk.Bff.Api.Services.Rules.Evaluation.HeldItemInputs", "System.String", "System.String", "System.Int32",
         "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter", "Microsoft.Extensions.Logging.ILogger", "System.Threading.CancellationToken");
 
+    /// <summary>Task 405ah: the last payable day of a renewal period, asked through IP's gateway.</summary>
+    internal static readonly MemberSig LastPayableDate = Sig("Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway", "LastPayableDateAsync",
+        "System.Guid", "System.Guid", "System.Int32", "System.Threading.CancellationToken");
+
     /// <summary>The request-path methods allowed to ask, each under uac-r2 review.</summary>
-    internal static readonly IReadOnlySet<MemberSig> NamedCallers = new HashSet<MemberSig> { AskOfAHeldItem };
+    internal static readonly IReadOnlySet<MemberSig> NamedCallers = new HashSet<MemberSig> { AskOfAHeldItem, LastPayableDate };
 
     /// <summary>
     /// The two methods that may call <see cref="AskOfAHeldItem"/> (uac-r2 2026-12-24, item 1): a person confirms a held Task (after the route's Write on the item and
