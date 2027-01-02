@@ -29,14 +29,16 @@ import {
   applyResolverFields,
   cleanGuid,
   discoverNavProps,
+  findHostRegardingLookup,
   findRegardingCatalogEntry,
   updateChildRecordViaBff,
   changeCommunicationStatusViaBff,
   isRefileUnfinished,
   nullRecordNumberWhenTargetHasNone,
+  NO_REGARDING_LOOKUP_MESSAGE,
+  REGARDING_LOOKUPS_UNREAD_MESSAGE,
   TODO_REGARDING_CATALOG,
   _resetNavPropCacheForTests as _resetSharedNavPropCacheForTests,
-  type INavPropEntry,
   type IPolymorphicWebApi,
   type IRegardingSelection,
   type ITodoRegardingTargetCatalogEntry,
@@ -231,17 +233,6 @@ export interface IResolverWriteResult {
 // Nav-prop discovery — the shared `discoverNavProps` (ui-components): one metadata query + cache for every writer.
 // ---------------------------------------------------------------------------
 
-/**
- * The host's REGARDING lookup to `targetEntity` (its column named `sprk_regarding…`) — never another lookup that happens
- * to reference the same table (a sender, a participant). UAC-r2 task 147 r1c (owner round 36): the communications
- * family's re-file route takes only the filing, so an unlink must name the regarding lookup itself.
- */
-function regardingNavPropFor(navProps: INavPropEntry[], targetEntity: string): INavPropEntry | undefined {
-  return navProps.find(
-    n => n.referencedEntity.toLowerCase() === targetEntity && n.columnName.toLowerCase().startsWith('sprk_regarding')
-  );
-}
-
 /** Reset the shared nav-prop cache (the cache is the shared one, not a private copy). Test-only. @internal */
 export function _resetNavPropCacheForTests(): void {
   _resetSharedNavPropCacheForTests();
@@ -299,6 +290,13 @@ export async function applyRegardingSelection(
 
   const navProps = await discoverNavProps(ctx.hostEntity, fetchImpl);
 
+  // #5206: a record type the host has no regarding lookup for is refused; nothing is written.
+  const targetLookup = findHostRegardingLookup(navProps, catalogEntry.entityType, catalogEntry.lookupAttribute);
+  if (!targetLookup) {
+    const error = navProps.length === 0 ? REGARDING_LOOKUPS_UNREAD_MESSAGE : NO_REGARDING_LOOKUP_MESSAGE;
+    return { success: false, catalogEntry, error };
+  }
+
   // ADDITIVE: start with an EMPTY payload — do NOT null sibling typed lookups.
   // `applyResolverFields` adds only the chosen `@odata.bind` + the 4 denormalized
   // resolver fields, so any regarding lookup already filed on this communication
@@ -314,7 +312,7 @@ export async function applyRegardingSelection(
     catalogEntry.entitySet,
     selection.recordId,
     selection.recordName,
-    catalogEntry.navPropHint
+    targetLookup.columnName
   );
 
   const hasHostGuid = Boolean(ctx.hostRecordId && cleanGuid(ctx.hostRecordId).length === 36);
@@ -383,7 +381,8 @@ export async function unlinkRegarding(
 
   const navProps = await discoverNavProps(ctx.hostEntity, fetchImpl);
   const target = entityType.toLowerCase();
-  const navProp = regardingNavPropFor(navProps, target);
+  if (navProps.length === 0) return { success: false, error: REGARDING_LOOKUPS_UNREAD_MESSAGE };
+  const navProp = findHostRegardingLookup(navProps, target);
   if (!navProp) {
     return {
       success: false,
@@ -473,7 +472,9 @@ export async function clearPrimaryRegarding(
   const target = entityType.trim().toLowerCase();
   if (target) {
     const navProps = await discoverNavProps(ctx.hostEntity, fetchImpl);
-    const navProp = regardingNavPropFor(navProps, target);
+    // #5206: without the lookups the message would keep this one and lose only the texts beside it.
+    if (navProps.length === 0) return { success: false, error: REGARDING_LOOKUPS_UNREAD_MESSAGE };
+    const navProp = findHostRegardingLookup(navProps, target);
     if (navProp) {
       payload[`${navProp.navPropName}@odata.bind`] = null;
     }

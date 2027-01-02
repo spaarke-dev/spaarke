@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Configuration;
@@ -16,6 +17,7 @@ using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 using Sprk.Bff.Api.Tests.TestSupport;
@@ -108,6 +110,34 @@ public class PromptShieldChatMiddlewareTests
         result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED",
             "overlay 2: the degraded perimeter the shield produced degrades a gated WRITE to confirm-required");
         handler.ExecuteChatCalled.Should().BeFalse("the write suspends rather than auto-executing under a degraded perimeter");
+    }
+
+    [Theory]
+    [InlineData(1_900, false)] // answered before the time limit of a check that is one call
+    [InlineData(null, true)] // not answered at the limit
+    public async Task SendMessageAsync_ACheckWithoutAnAnswerAtItsLimit_TheTurnRuns_AndTheSignalIsDegraded(int? answerAfterMs, bool degraded)
+    {
+        var time = new FakeTimeProvider();
+        var service = new SlowContentSafety(time, answerAfterMs is { } ms ? TimeSpan.FromMilliseconds(ms) : Timeout.InfiniteTimeSpan);
+        var clients = new Mock<IHttpClientFactory>();
+        clients.Setup(c => c.CreateClient(PromptShieldService.HttpClientName))
+            .Returns(() => new HttpClient(service, disposeHandler: false) { BaseAddress = new Uri("https://cs.example/") });
+        var services = new ServiceCollection();
+        services.AddScoped<IPromptShieldService>(_ => new PromptShieldService(
+            clients.Object, new PromptShieldTelemetry(), new AiTelemetry(), NullLogger<PromptShieldService>.Instance, timeProvider: time));
+        var signal = new SafetyPerimeterSignal();
+        var inner = new FakeInnerAgent(["ok"]);
+        var middleware = new PromptShieldChatMiddleware(inner, services.BuildServiceProvider(), signal, SessionId, NullLogger.Instance);
+
+        var turn = DrainAsync(middleware.SendMessageAsync("summarize this matter", [], CancellationToken.None));
+        await service.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        inner.SendMessageCallCount.Should().Be(0);
+        time.Advance(TimeSpan.FromMilliseconds(answerAfterMs ?? PromptShieldService.DefaultTimeoutMs));
+        var updates = await turn.WaitAsync(TimeSpan.FromSeconds(30));
+
+        inner.Received.Should().Be("summarize this matter");
+        string.Concat(updates.Select(u => u.Text)).Should().Be("ok");
+        signal.Degraded.Should().Be(degraded);
     }
 
     [Fact]
@@ -562,6 +592,23 @@ public class PromptShieldChatMiddlewareTests
                 update.Contents.Add(new TextContent(chunk));
                 yield return update;
             }
+        }
+    }
+
+    /// <summary>A service that finds no attack and answers after the given time.</summary>
+    private sealed class SlowContentSafety(TimeProvider time, TimeSpan answerAfter) : HttpMessageHandler
+    {
+        public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var answer = Task.Delay(answerAfter, time, cancellationToken);
+            Waiting.TrySetResult();
+            await answer;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"userPromptAnalysis":{"attackDetected":false},"documentsAnalysis":[]}"""),
+            };
         }
     }
 

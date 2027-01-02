@@ -101,7 +101,8 @@ public static class LandingColumns
     /// <summary>When the source row was extracted (date-time, UTC).</summary>
     public const string SourceAsOf = "sprk_sourceasof";
 
-    /// <summary>Lookup to the import batch that last wrote the row.</summary>
+    /// <summary>Lookup to the import batch that created the row; stamped on a create only. An update compares the stored value and never
+    /// writes it.</summary>
     public const string ImportBatch = "sprk_importbatch";
 
     /// <summary>The table <see cref="ImportBatch"/> points at.</summary>

@@ -246,6 +246,13 @@ internal sealed class UpdateRecordActionCore
             throw new RecordOwnerUnresolvedException(input.EntityLogicalName, writerOnly.RefusalCode!, writerOnly.Reason!);
         }
 
+        // The message columns of a communication are written only by the services that own message rows: refused whole for every
+        // payload source and identity, a proposal confirmed and written as its person included, before any row is read or written.
+        if (RecordTableRules.RefuseMessageColumns(input.EntityLogicalName, updatePayload.Keys) is { } messageColumn)
+        {
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(input.EntityLogicalName, messageColumn);
+        }
+
         // spaarkeai-word-add-in-r1 task 156c (invariant E-1; access reviewer ruling "(a)"): a change to a document's link columns is
         // asked THE email-document write gate before anything else is read or written. Only a write that changes no link
         // (Unchanged) and a document that keeps its own re-file (OwnRefile) go on; every other decision, a gate fault and a host

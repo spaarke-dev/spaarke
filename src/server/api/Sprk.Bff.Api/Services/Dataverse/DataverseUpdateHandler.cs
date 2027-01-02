@@ -164,6 +164,13 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             throw new RecordOwnerUnresolvedException(entityLogicalName, writerOnly.RefusalCode!, writerOnly.Reason!);
         }
 
+        // The message columns of a communication are written only by the services that own message rows: a mapping that names one
+        // is refused whole, before any row is read or written.
+        if (RecordTableRules.RefuseMessageColumns(entityLogicalName, fields.Keys) is { } messageColumn)
+        {
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(entityLogicalName, messageColumn);
+        }
+
         // spaarkeai-word-add-in-r1 task 156c (notes D4): a playbook output mapping never moves an email document. A link change on
         // a document is asked THE email-document write gate before anything else is read or written; only a document that is no
         // email document (OwnRefile) or a write that changes no link (Unchanged) goes on. Everything else is refused, with words
