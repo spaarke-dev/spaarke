@@ -4,7 +4,7 @@
     <title>IP owner team provisioning: declared role file, control-plane embedded resource, H7c v4, owner-role table guard</title>
     <phase>1 Patents end to end</phase>
     <gate>A published SpaarkeMaster release carrying all 10 IP tables (owner hold, decisions.md 2026-12-12)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Provisioning of an owner team and role on customer stamps; auth-relevant.</rigor-reason>
     <model-tier>opus</model-tier>
