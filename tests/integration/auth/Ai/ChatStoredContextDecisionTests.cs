@@ -201,6 +201,33 @@ public sealed class ChatStoredContextDecisionTests
         Logged($"{Denied}{_callerOid}: the SPE item's document is not shown to the caller ({verdict})");
     }
 
+    [Fact]
+    public async Task A_drafts_file_whose_document_is_shown_is_allowed_to_an_external_caller()
+    {
+        _caller = NarrowingCallerMode.External;
+        var document = Guid.NewGuid();
+        DocumentAnswers(document, readable: true);
+        var http = Http(documentOnTheItem: document);
+
+        var decided = await AiAuthorizationFilter.ForCaller(http).DecideStoredSpeDocumentReadAsync(http, Item, Drive);
+
+        decided.Should().Be(FinanceCheckVerdict.Allowed);
+    }
+
+    [Theory]
+    [InlineData(StatusCodes.Status403Forbidden, nameof(FinanceCheckVerdict.Denied))]
+    [InlineData(StatusCodes.Status503ServiceUnavailable, nameof(FinanceCheckVerdict.Faulted))]
+    public async Task An_external_callers_own_document_read_that_fails_is_a_refusal_only_when_Dataverse_refused_it(int status, string verdict)
+    {
+        _caller = NarrowingCallerMode.External;
+        var http = Http(ownRead: new DataverseUserResponse { StatusCode = status, IsSuccess = false });
+
+        var decided = await AiAuthorizationFilter.ForCaller(http).DecideStoredSpeDocumentReadAsync(http, Item, Drive);
+
+        decided.ToString().Should().Be(verdict);
+        Logged($"{Denied}{_callerOid}: the SPE item's document is not shown to the caller ({verdict})");
+    }
+
     // ── what is stated ────────────────────────────────────────────────────────────────────────────────────────────
 
     private static ChatSession Session() => new(
@@ -215,7 +242,7 @@ public sealed class ChatStoredContextDecisionTests
                 ? AuthorizationResult.Authorized([document])
                 : AuthorizationResult.Denied("no access") with { AnswerIncomplete = unanswered });
 
-    private DefaultHttpContext Http(bool withOid = true, Guid? documentOnTheItem = null)
+    private DefaultHttpContext Http(bool withOid = true, Guid? documentOnTheItem = null, DataverseUserResponse? ownRead = null)
     {
         var files = new Mock<ISpeFileOperations>();
         files.Setup(f => f.GetFileMetadataAsUserAsync(It.IsAny<HttpContext>(), Drive, Item, It.IsAny<CancellationToken>()))
@@ -230,7 +257,7 @@ public sealed class ChatStoredContextDecisionTests
 
         var callersOwn = new Mock<IDataverseUserClient>();
         callersOwn.Setup(u => u.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(DataverseUserResponse.Ok(200, JsonDocument.Parse("""{"value":[]}""").RootElement.Clone()));
+            .ReturnsAsync(ownRead ?? DataverseUserResponse.Ok(200, JsonDocument.Parse("""{"value":[]}""").RootElement.Clone()));
 
         var world = new AppOnlyDocumentWorld();
         var services = new ServiceCollection()
