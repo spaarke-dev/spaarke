@@ -11,6 +11,7 @@ import {
   createMcpEmailComposeHandlers,
   type McpDocumentListOutcome,
 } from '../createMcpEmailComposeHandlers';
+import { EmailBodyReviewError } from '../emailBodyReview';
 import type { McpToolCaller, McpToolCallResult } from '../mcpToolCaller';
 
 const MATTER = { id: 'matter-1', name: 'Smith v. Jones' };
@@ -293,6 +294,84 @@ describe('createMcpEmailComposeHandlers - Send', () => {
     const host = createMcpEmailComposeHandlers({ caller, regarding: MATTER });
     await expect(host.authenticatedFetch('/api/other', { method: 'POST', body: '{}' })).rejects.toThrow(/serves only/);
     expect(caller.callTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('createMcpEmailComposeHandlers - a body the server sent back', () => {
+  const LINK = { text: 'the matter', target: 'https://example.test/a' };
+  const refusal = (reasonCode: string, review: unknown): McpToolCallResult => ({
+    isError: true,
+    structuredContent: { reasonCode, message: 'm', status: 400, correlationId: 'corr-b', review },
+  });
+
+  /** Sends once per answer; returns each outcome and the arguments of each call. */
+  async function sendThrough(answers: Array<McpToolCallResult | Error>) {
+    const queue = [...answers];
+    const caller = fakeCaller(() => {
+      const next = queue.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    const host = createMcpEmailComposeHandlers({ caller, regarding: MATTER });
+    const outcomes: unknown[] = [];
+    for (let i = 0; i < answers.length; i += 1) {
+      outcomes.push(
+        await sendCommunication(sendOptions, { authenticatedFetch: host.authenticatedFetch }).catch(e => e)
+      );
+    }
+    return { outcomes, args: caller.callTool.mock.calls.map(c => c[1]) };
+  }
+
+  it('is an EmailBodyReviewError with the reduced body, the links and the refusal; nothing may have been sent', async () => {
+    const { outcomes, args } = await sendThrough([
+      refusal('mcp.email_body_reduced', { reducedBody: '', links: [LINK, 'junk', { text: 'x' }] }),
+    ]);
+    const err = outcomes[0] as EmailBodyReviewError;
+    expect(err).toBeInstanceOf(EmailBodyReviewError);
+    expect(err).toBeInstanceOf(SendCommunicationError);
+    expect(err).toMatchObject({
+      status: 400,
+      code: 'mcp.email_body_reduced',
+      correlationId: 'corr-b',
+      reducedBody: '',
+    });
+    expect(err.links).toEqual([LINK]);
+    expect(mayHaveBeenSent(err)).toBe(false);
+    expect(toSendCommunicationError(err)).toBe(err);
+    expect(args).toHaveLength(1);
+  });
+
+  it('gets a new key for the reduced body, and keeps the key when only links are to be shown', async () => {
+    const sent = { structuredContent: { communicationId: 'c' } };
+    const reduced = await sendThrough([
+      refusal('mcp.email_body_reduced', { reducedBody: '<p>x</p>', links: [] }),
+      sent,
+    ]);
+    expect(reduced.args[1].idempotencyKey).not.toBe(reduced.args[0].idempotencyKey);
+    const links = await sendThrough([refusal('mcp.email_links_not_acknowledged', { links: [LINK] }), sent]);
+    expect(links.args[1].idempotencyKey).toBe(links.args[0].idempotencyKey);
+  });
+
+  it.each([
+    ['no answer', new TypeError('Failed to fetch')],
+    ['a success without an id', {}],
+  ])('keeps the key for the reduced body after %s: that attempt may have gone out', async (_name, first) => {
+    const { args } = await sendThrough([
+      first,
+      refusal('mcp.email_body_reduced', { reducedBody: '<p>x</p>', links: [] }),
+      { structuredContent: { communicationId: 'c' } },
+    ]);
+    expect(new Set(args.map(a => a.idempotencyKey)).size).toBe(1);
+  });
+
+  it('says which links were shown until the email is sent, also on a retry after no answer', async () => {
+    const { args } = await sendThrough([
+      refusal('mcp.email_links_not_acknowledged', { links: [LINK] }),
+      new TypeError('Failed to fetch'),
+      { structuredContent: { communicationId: 'c' } },
+      { structuredContent: { communicationId: 'd' } },
+    ]);
+    expect(args.map(a => a.acknowledgedLinks)).toEqual([undefined, [LINK], [LINK], undefined]);
   });
 });
 

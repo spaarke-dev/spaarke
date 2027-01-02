@@ -41,6 +41,9 @@ export {
   SEND_FAILURE_UNCONFIRMED_CODE,
 } from './describeSendFailure';
 export type { ISendFailureDescription } from './describeSendFailure';
+// An email body the server sent back for the person to check (MCP host only), and every sentence about it.
+export { EMAIL_BODY_TEXT, EmailBodyReviewError } from './emailBodyReview';
+export type { IEmailReviewLink } from './emailBodyReview';
 
 // Xrm-backed compose-lookup handler factory (shared by the Email code page +
 // the SpaarkeAi `email` widget mounts — see file docblock). The engine stays

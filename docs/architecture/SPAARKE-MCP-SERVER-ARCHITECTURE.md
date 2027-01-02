@@ -169,7 +169,7 @@ Added by `spaarkeai-mcp-bff-api-r2`. All 20 are in area `legal-operations` with 
 
 **Playbook results reach only the card.** `spaarke_get_playbook_run` gives the model the state, counts and fixed sentences. The output goes to the widget through `spaarke_get_playbook_run_results` (ADR-015). A completed run's text also states, as a fact, that results are displayed in the card. Keep that sentence factual: when it was written as an instruction, Copilot refused to answer ([#4894](https://github.com/spaarke-dev/spaarke/issues/4894)).
 
-**Writes.** Every write takes a required `idempotencyKey` and runs through `McpIdempotency.RunOnceAsync`, whose lock is atomic (`ITenantCache.TrySetIfAbsentAsync`). `spaarke_send_email` fails closed when the key store does not answer. Its checks are the send route's own (`CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync`).
+**Writes.** Every write takes a required `idempotencyKey` and runs through `McpIdempotency.RunOnceAsync`, whose lock is atomic (`ITenantCache.TrySetIfAbsentAsync`). `spaarke_send_email` fails closed when the key store does not answer. Its checks are the send route's own (`CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync`). Before them it limits an HTML body to text formatting (`DraftedEmailHtml.Reduce`) and uses only that output. When something was left out, or a link's words are not its address, it sends nothing and returns what the person must check in `structuredContent.review`, for the widget.
 
 ### Work longer than 30 seconds
 

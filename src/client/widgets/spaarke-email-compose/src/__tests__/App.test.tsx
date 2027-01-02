@@ -16,6 +16,7 @@ import * as React from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { EmailComposer } from '@spaarke/ui-components/components/EmailComposer/EmailComposer';
+import { EMAIL_BODY_TEXT } from '@spaarke/ui-components/components/EmailComposer/emailBodyReview';
 import { App, RESULT_WAIT_MS, SENT_FILED, SENT_NOT_FILED, SENT_TITLE } from '../App';
 import { PICKER_TITLE } from '../compose/DocumentPicker';
 import { parseComposeResult, NO_DRAFT_MESSAGE, NO_MATTER_MESSAGE } from '../compose/draft';
@@ -489,6 +490,199 @@ describe('the compose widget: a call that gets no answer', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('may not have been sent');
     expect(dialog.textContent).not.toContain('-32001'); // the bridge text is never shown
+  });
+});
+
+describe('the compose widget: an email body the server sent back', () => {
+  const LINKS = [
+    { text: 'the matter', target: 'https://example.test/a' },
+    { text: '', target: 'a@example.test' },
+  ];
+
+  function bodyRefusal(reasonCode: string, review?: Record<string, unknown>) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: 'Server text.' }],
+      structuredContent: {
+        reasonCode,
+        message: 'Server text.',
+        status: 400,
+        correlationId: 'corr-body',
+        ...(review ? { review } : {}),
+      },
+    };
+  }
+
+  const REDUCED = bodyRefusal('mcp.email_body_reduced', { reducedBody: '<p>Dear all, only this text</p>', links: [] });
+
+  async function pressSend() {
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    fireEvent.click(sendButton());
+  }
+
+  async function dialogText() {
+    return (await screen.findByRole('alertdialog', { hidden: true }, { timeout: 3000 })).textContent ?? '';
+  }
+
+  it('puts the reduced body in the editor, says so in one sentence, and sends only when the person presses Send', async () => {
+    const { connection, calls } = host(draftResult(), { spaarke_send_email: [REDUCED, SENT] });
+    const { container } = mount(connection);
+    await pressSend();
+
+    const text = await dialogText();
+    expect(text).toContain(EMAIL_BODY_TEXT.reducedTitle);
+    expect(text).toContain(EMAIL_BODY_TEXT.reduced);
+    expect(text).not.toContain(EMAIL_BODY_TEXT.linksToo);
+    expect(text).not.toContain('Server text.');
+    await waitFor(() => expect(container.textContent).toContain('Dear all, only this text'));
+    expect(container.textContent).not.toContain(BODY_TEXT);
+
+    await dismissFailure();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(sendCalls(calls)).toHaveLength(1); // closing the message sends nothing
+    expect(screen.queryByText(SENT_TITLE)).toBeNull();
+
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    const sends = sendCalls(calls);
+    expect(sends).toHaveLength(2);
+    expect(String(sends[1].args.body)).toContain('Dear all, only this text');
+    expect(String(sends[1].args.body)).not.toContain(BODY_TEXT);
+    expect(sends[1].args.idempotencyKey).not.toBe(sends[0].args.idempotencyKey); // another body, another email
+    expect(sends[1].args).not.toHaveProperty('acknowledgedLinks');
+  });
+
+  it('keeps the key for the reduced body when an earlier attempt may have gone out', async () => {
+    const { connection, calls } = host(draftResult(), { spaarke_send_email: ['never', REDUCED, SENT] });
+    mount(connection, { callTimeoutMs: 150 });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await pressSend();
+      await dismissFailure();
+    }
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    expect(new Set(sendCalls(calls).map(c => c.args.idempotencyKey)).size).toBe(1);
+  });
+
+  it('shows where each link goes, and the next Send says which links were shown', async () => {
+    const { connection, calls } = host(draftResult(), {
+      spaarke_send_email: [bodyRefusal('mcp.email_links_not_acknowledged', { links: LINKS }), SENT],
+    });
+    const { container } = mount(connection);
+    await pressSend();
+
+    const text = await dialogText();
+    expect(text).toContain(EMAIL_BODY_TEXT.linksTitle);
+    expect(text).toContain(EMAIL_BODY_TEXT.links);
+    for (const part of ['the matter', 'https://example.test/a', EMAIL_BODY_TEXT.linkWithoutWords, 'a@example.test'])
+      expect(text).toContain(part);
+    const dialog = screen.getByRole('alertdialog', { hidden: true });
+    expect(dialog.querySelector('a')).toBeNull(); // the addresses are text, not links to open
+    expect(container.textContent).toContain(BODY_TEXT); // nothing was left out, so the body stays
+
+    await dismissFailure();
+    expect(sendCalls(calls)).toHaveLength(1);
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    const sends = sendCalls(calls);
+    expect(sends[0].args).not.toHaveProperty('acknowledgedLinks');
+    expect(sends[1].args.acknowledgedLinks).toEqual(LINKS);
+    expect(sends[1].args.idempotencyKey).toBe(sends[0].args.idempotencyKey);
+  });
+
+  it('shows the links that remain together with the reduced body, so one look is enough', async () => {
+    const { connection, calls } = host(draftResult(), {
+      spaarke_send_email: [
+        bodyRefusal('mcp.email_body_reduced', { reducedBody: '<p>Only this text</p>', links: LINKS }),
+        SENT,
+      ],
+    });
+    mount(connection);
+    await pressSend();
+    const text = await dialogText();
+    expect(text).toContain(`${EMAIL_BODY_TEXT.reduced} ${EMAIL_BODY_TEXT.linksToo}`);
+    expect(text).toContain('https://example.test/a');
+    await dismissFailure();
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    expect(sendCalls(calls)[1].args.acknowledgedLinks).toEqual(LINKS);
+  });
+
+  it('keeps what the person changed while the send ran, instead of the reduced body', async () => {
+    const { connection } = host(draftResult(), { spaarke_send_email: [REDUCED] });
+    mount(connection);
+    await pressSend();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
+    const text = await dialogText();
+    expect(text).toContain(EMAIL_BODY_TEXT.notSentTitle);
+    expect(text).toContain(EMAIL_BODY_TEXT.ownVersionKept);
+    expect(text).not.toContain(EMAIL_BODY_TEXT.reduced); // nothing in the editor was changed
+    expect(text).toContain('Reference: corr-body');
+    await dismissFailure();
+    expect(await screen.findByRole('textbox', { name: 'Message body' })).toHaveValue(BODY_TEXT);
+  });
+
+  it('still lists the links when the person changed the email while the send ran: the next Send says they were shown', async () => {
+    const { connection, calls } = host(draftResult(), {
+      spaarke_send_email: [
+        bodyRefusal('mcp.email_body_reduced', { reducedBody: '<p>Only this text</p>', links: LINKS }),
+        SENT,
+      ],
+    });
+    mount(connection);
+    await pressSend();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to plain text' }));
+    const text = await dialogText();
+    expect(text).toContain(`${EMAIL_BODY_TEXT.ownVersionKept} ${EMAIL_BODY_TEXT.linksToo}`);
+    for (const { target } of LINKS) expect(text).toContain(target);
+    await dismissFailure();
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    expect(sendCalls(calls)[1].args.acknowledgedLinks).toEqual(LINKS);
+    expect(sendCalls(calls)[1].args.body).toBe(BODY_TEXT);
+  });
+
+  it('does not add the lines of a linked document a second time to the reduced body', async () => {
+    const url = 'https://example.test/record';
+    const withLines = `<p>Text</p><p>Linked documents:</p><ul><li><a href="${url}">Witness list.docx</a></li></ul>`;
+    const { connection, calls } = host(draftResult(), {
+      spaarke_list_documents: [
+        { structuredContent: { documents: [{ id: DOC_OTHER, name: 'Witness list.docx', url }] } },
+      ],
+      spaarke_send_email: [bodyRefusal('mcp.email_body_reduced', { reducedBody: withLines, links: [] }), SENT],
+    });
+    mount(connection);
+    await openLinkDocuments();
+    fireEvent.click(pickerRows(await pickerDialog())[0]);
+    await pickerGone();
+    // By text and label: in jsdom the closed picker's modal trap can still hide the page, which empties accessible names.
+    fireEvent.click(await screen.findByText(/^Attachments \(2\)/));
+    fireEvent.click(
+      await screen.findByLabelText('Insert a link to the Spaarke record for Witness list.docx in the message body')
+    );
+    await pressSend();
+    await dismissFailure();
+    await pressSend();
+    await screen.findByText(SENT_TITLE);
+    const bodies = sendCalls(calls).map(c => String(c.args.body).split('Linked documents:').length - 1);
+    expect(bodies).toEqual([1, 1]);
+  });
+
+  it.each([
+    ['mcp.email_body_too_large', EMAIL_BODY_TEXT.tooLarge],
+    ['mcp.email_body_unreadable', EMAIL_BODY_TEXT.unreadable],
+    ['mcp.email_body_too_long', EMAIL_BODY_TEXT.tooLong],
+  ])('%s: says what to do, keeps the draft and sends nothing by itself', async (reasonCode, sentence) => {
+    const { connection, calls } = host(draftResult(), { spaarke_send_email: [bodyRefusal(reasonCode)] });
+    const { container } = mount(connection);
+    await pressSend();
+    const text = await dialogText();
+    expect(text).toContain(EMAIL_BODY_TEXT.notSentTitle);
+    expect(text).toContain(`${sentence} ${EMAIL_BODY_TEXT.draftKept}`);
+    expect(text).not.toContain('Server text.');
+    await expectDraftKept();
+    expect(container.textContent).toContain(BODY_TEXT);
+    expect(sendCalls(calls)).toHaveLength(1);
   });
 });
 
