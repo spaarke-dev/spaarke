@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2027-01-01
+> **Last Updated**: 2027-01-02
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1-next` in worktree `C:\code_files\spaarke-wt-spaarke-data-onboarding-r1`, from master 90423c6799. Merged: 041 and the 012 amendment, 043 (#5144), 046 (#5173, 4b8b0e898e), 044 (#5199, 90423c6799). |
-| **Active** | 045a (codes on reference lookups): commit c41cbba03a, its one Opus review is done (one F1: letter case of `matchColumn`, two wording points), fixes being applied. 041 done. 046 stays in progress until its own live check. |
-| **Next action** | 1. 045a: finish the three fixes (`PolicyStep.SourcesOf` lower case with a test, `SignalBaseline` remark and comment, note 041), affected tests, merge master, ArchTests and complete run in a copy `C:\code_files\onboarding-run045a` (from the scratchpad's `run-044.ps1`), package size, PR; full SHA to uac-r2 (AGREE at the head), ontology-r1 and rules-engine-r1; merge under the owner's standing go. 2. 2027-01-02 after 02:30Z: read what the nightly run of build 129 wrote (`counts041.py` in the scratchpad, job status route), to uac-r2. 3. 045b per the constraints in POML 045 and the two answers in the shared notes folder. 4. Monitoring administrators team with its setting, own go of the owner; then the live check of 046 and the time of one record's pass. 5. Measurement with about 10,000 hits on dev before the first real pass, owner's OK first. |
+| **Active** | 045b (the baseline pass of a batch): built, commit 0921249ad1 (local), in two independent Opus reviews (flow; results and access). 045a merged (#5209, ad3b4ef008). 041 done. 046 stays in progress until its own live check. |
+| **Next action** | 1. 045b: fix the review points, re-check the fix, merge master, complete run in a copy `C:\code_files\onboarding-run045b` (from the scratchpad's `run-045a.ps1`, `size-045a.ps1`), PR with "design agreed with conditions"; full SHA to uac-r2 (AGREE at the head) and ontology-r1; merge under the owner's standing go; then POML 045 and TASK-INDEX done. 2. Result of the nightly run of 2027-01-02 02:30Z (`night041.py`, `counts041.py` in the scratchpad) to uac-r2 and into note 041. 3. Before the live check of 045b: read only on dev, the access of the BFF's user per the shared notes. 4. Monitoring administrators team with its setting, own go of the owner; then the live check of 046 and the time of one record's pass. 5. Measurement with about 10,000 hits on dev before the first real pass, owner's OK first; it gives `BaselineCap`. 6. Then 037; 061 and 062 each go to uac-r2 before code. |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
 | **Uncommitted** | Nothing. |
