@@ -121,6 +121,9 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
         return answers;
     }
 
+    /// <summary>Until the engine is asked: <see cref="IpLapseDateAnswer.NoEngine"/>.</summary>
+    public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => Task.FromResult(IpLapseDateAnswer.NoEngine);
+
     /// <summary>The engine's answer about a mark as IP's. A state this build does not know is <see cref="IpActionDeletedAnswer.CannotTell"/>.</summary>
     internal static IpActionDeletedAnswer MapDeleted(ActionDeletedState state) => state switch
     {

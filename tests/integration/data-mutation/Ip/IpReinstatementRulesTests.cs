@@ -61,6 +61,7 @@ public sealed class IpReinstatementRulesTests
 
     private const long PipelineLapsed = IpRenewalDecisionRules.PipelineLapsed;
     private const long OutcomeAbandoned = IpFactCodes.OutcomeAbandoned;
+    private const long OutcomeNotPaid = IpFactCodes.OutcomeNotPaid;
 
     [Fact]
     public void ARowWhosePipelineIsLapsed_IsTheLapsedPeriod_AndIsOpenWithNoOutcome() =>
@@ -71,13 +72,17 @@ public sealed class IpReinstatementRulesTests
     public void ALapsedRowWithAnOutcome_IsNotOpen() =>
         Lapsed(Row(5, OutcomeAbandoned, "2026-03-31", PipelineLapsed)).Should().Be(new IpLapsedPeriod(5, new DateOnly(2026, 3, 31), StillOpen: false, HasDesignItemRows: false));
 
-    [Fact]
-    public void AnAbandonedRow_IsTheLapsedPeriod_UnlessALaterPaidRowFollows()
+    /// <summary>A row that was abandoned and one that ended as not paid count alike.</summary>
+    [Theory]
+    [InlineData(OutcomeAbandoned)]
+    [InlineData(OutcomeNotPaid)]
+    public void AnAbandonedOrNotPaidRow_IsTheLapsedPeriod_UnlessALaterPaidRowFollows(long outcome)
     {
-        Lapsed(Row(5, OutcomeAbandoned, "2026-03-31")).Should().Be(new IpLapsedPeriod(5, new DateOnly(2026, 3, 31), false, false));
-        Lapsed(Row(5, OutcomeAbandoned), Row(4, IpFactCodes.OutcomePaid)).Period.Should().Be(5, "an earlier payment does not follow it");
-        Lapsed(Row(5, OutcomeAbandoned), Row(6, IpFactCodes.OutcomePaid)).Period.Should().BeNull();
-        Lapsed(Row(5, OutcomeAbandoned), Row(6, IpFactCodes.OutcomePaidOtherChannel)).Period.Should().BeNull();
+        Lapsed(Row(5, outcome, "2026-03-31")).Should().Be(new IpLapsedPeriod(5, new DateOnly(2026, 3, 31), false, false));
+        Lapsed(Row(5, outcome, "2027-03-31")).Period.Should().Be(5, "it counts whatever its due date");
+        Lapsed(Row(5, outcome), Row(4, IpFactCodes.OutcomePaid)).Period.Should().Be(5, "an earlier payment does not follow it");
+        Lapsed(Row(5, outcome), Row(6, IpFactCodes.OutcomePaid)).Period.Should().BeNull();
+        Lapsed(Row(5, outcome), Row(6, IpFactCodes.OutcomePaidOtherChannel)).Period.Should().BeNull();
     }
 
     /// <summary>A row whose pipeline is Lapsed stops counting when a later period is paid, as an abandoned row does, with or without an outcome.</summary>
@@ -140,6 +145,7 @@ public sealed class IpReinstatementRulesTests
     /// <summary>A period that is itself paid is not the lapsed one, also when it is the last period of the paid block.</summary>
     [Theory]
     [InlineData(OutcomeAbandoned, null)]
+    [InlineData(OutcomeNotPaid, null)]
     [InlineData(null, PipelineLapsed)]
     public void ARowInsideAPaidBlock_IsNotTheLapsedPeriod(long? outcome, long? pipeline)
     {
@@ -238,13 +244,15 @@ public sealed class IpReinstatementRulesTests
     [InlineData(IpFactCodes.OutcomeCancelled, null, null, false)]
     [InlineData(null, IpRenewalDecisionRules.DecisionAbandon, null, true)]
     [InlineData(OutcomeAbandoned, null, null, true)]
+    [InlineData(OutcomeNotPaid, null, null, true)]
+    [InlineData(OutcomeNotPaid, IpRenewalDecisionRules.DecisionPay, null, true)]
     [InlineData(null, null, PipelineLapsed, true)]
     public void WithoutAStatement_TheRowAnswers(long? outcome, long? decision, long? pipeline, bool lapses) =>
         IpClosedByMistakeRules.LapseAnswer(Row(5, outcome, "2026-03-31", pipeline, decision), []).Should().Be(lapses ? IpLapseAnswer.Lapse : IpLapseAnswer.DoNotLapse);
 
     /// <summary>An outcome that this code does not know says nothing of the lapse, whatever else the row holds.</summary>
     [Theory]
-    [InlineData(IpFactCodes.OutcomeNotPaid)]
+    [InlineData(100000007L)]
     [InlineData(100000999L)]
     [InlineData(0L)]
     public void AnOutcomeThatIsNotKnown_IsNotKnownYet(long outcome)
@@ -293,6 +301,15 @@ public sealed class IpReinstatementRulesTests
         IpReinstatementRules.ShowsALapse(History(Row(5, OutcomeAbandoned, "2030-01-01") with { OfficeZoneId = "Not/AZone" }), now).Should().BeTrue();
         IpReinstatementRules.ShowsALapse(History(Row(5, OutcomeAbandoned)), now).Should().BeTrue();
         IpReinstatementRules.ShowsALapse(History(Row(5, OutcomeAbandoned, "2030-01-01")), now).Should().BeFalse();
+    }
+
+    /// <summary>The outcome itself says that the period's last payable day has passed: no date is asked.</summary>
+    [Fact]
+    public void ANotPaidRow_ShowsALapse()
+    {
+        var now = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc);
+        foreach (var due in new[] { "2026-03-31", "2030-01-01", null })
+            IpReinstatementRules.ShowsALapse(History(Row(5, OutcomeNotPaid, due)), now).Should().BeTrue($"due {due}");
     }
 
     /// <summary>The two differ on purpose: the right did lapse, so the stage route asks for a reinstatement, although no period is left to reinstate.</summary>

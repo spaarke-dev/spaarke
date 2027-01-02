@@ -300,6 +300,22 @@ describe('Close period', () => {
     await within(period()).findByText(new RegExp("The close of the Task 'Pay fee' was started by A\\. Person"));
     expect(button('Continue')).toBeNull();
   });
+
+  it.each([
+    ['NOT_PAID', 'State: Not paid'],
+    ['OPT100000007', 'State: Another result'],
+    ['', 'State: Another result'],
+  ])(
+    'a period that is closed with %s: its state in words, never as abandoned, and it is no answer to choose',
+    async (outcome, state) => {
+      const body = closeBody({ outcome, refusal: refusal('ip_renewal_period_not_open', 'This period is not open.') });
+      renderPage({ action: 'close', previews: [response(200, body)] });
+      await within(period()).findByText(state);
+      expect(document.body.textContent).not.toMatch(/abandoned/i);
+      expect(screen.queryByRole('radio', { name: 'Not paid' })).toBeNull();
+      expect(button('Continue')).toBeNull();
+    }
+  );
 });
 
 describe('after an answer of the server', () => {

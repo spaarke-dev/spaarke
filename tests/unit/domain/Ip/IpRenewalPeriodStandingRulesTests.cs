@@ -46,7 +46,7 @@ public sealed class IpRenewalPeriodStandingRulesTests
     public static TheoryData<string> SettledRows => new()
     {
         "paid", "paid by another channel", "not payable", "cancelled", "a person's Abandon", "a person's Abandon, outcome cleared",
-        "pipeline Lapsed", "right Closed LAPSED", "right Closed lapsed (any case)",
+        "pipeline Lapsed", "right Closed LAPSED", "right Closed lapsed (any case)", "not paid", "not paid, a standing Abandon", "not paid, right closed for another reason",
     };
 
     [Theory]
@@ -63,6 +63,9 @@ public sealed class IpRenewalPeriodStandingRulesTests
             "a person's Abandon, outcome cleared" => (Row(decision: IpRenewalDecisionRules.DecisionAbandon, actor: IpRenewalDecisionRules.ActorUser), Live),
             "pipeline Lapsed" => (Row(pipeline: IpRenewalDecisionRules.PipelineLapsed), Live),
             "right Closed LAPSED" => (StandingAbandon(), new IpRenewalRightStatus(true, Closed, IpRenewalDecisionWriter.LapsedClosedReasonCode)),
+            "not paid" => (Row(outcome: IpFactCodes.OutcomeNotPaid), Live),
+            "not paid, a standing Abandon" => (StandingAbandon() with { Outcome = IpFactCodes.OutcomeNotPaid }, Live),
+            "not paid, right closed for another reason" => (Row(outcome: IpFactCodes.OutcomeNotPaid), new IpRenewalRightStatus(true, Closed, "EXPIRED")),
             _ => (Row(), new IpRenewalRightStatus(true, Closed, "lapsed")),
         };
 
@@ -180,8 +183,20 @@ public sealed class IpRenewalPeriodStandingRulesTests
         Of(paid).Should().Be(IpRenewalPeriodStanding.Settled);
         var lapsed = Row() with { Pipeline = IpRenewalDecisionRules.PipelineLapsed };
         Of(lapsed).Should().Be(IpRenewalPeriodStanding.Settled);
-        Of(lapsed with { Outcome = 100000006 }).Should().Be(IpRenewalPeriodStanding.Open, "a row whose outcome is not a known value does not count");
+        Of(lapsed with { Outcome = 100000007 }).Should().Be(IpRenewalPeriodStanding.Open, "a row whose outcome is not a known value does not count");
         Of(Row()).Should().Be(IpRenewalPeriodStanding.Open, "the same row without the outcome: the gates alone settle nothing");
+    }
+
+    /// <summary>A missed answer to the office says nothing about the fee of a period: the code is compared as a whole, and only LAPSED is the lapse of a fee.</summary>
+    [Fact]
+    public void AnAnswerMissed_IsNotTheLapseOfAFee()
+    {
+        var answerMissed = new IpRenewalRightStatus(true, Closed, "LAPSED_ANSWER");
+
+        (answerMissed.LapseRead, answerMissed.LapsedForDecisions).Should().Be((false, false));
+        Of(Row(), answerMissed).Should().Be(IpRenewalPeriodStanding.Open, "the period itself is not finished by it");
+        var feeMissed = new IpRenewalRightStatus(true, Closed, IpRenewalDecisionWriter.LapsedClosedReasonCode);
+        (feeMissed.LapseRead, feeMissed.LapsedForDecisions).Should().Be((true, true), "the control");
     }
 
     [Fact]

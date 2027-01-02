@@ -98,6 +98,9 @@ internal static class IpRenewalDecisionKey
     /// <summary>The outcome "abandoned".</summary>
     internal const string OutcomeAbandoned = "ABANDONED";
 
+    /// <summary>The outcome "not paid": the last payable day passed without a payment. No person states it, so it is in none of the lists below.</summary>
+    internal const string OutcomeNotPaid = "NOT_PAID";
+
     /// <summary>What a close by a person can say, and so what can be stated as a mistake.</summary>
     internal static readonly IReadOnlyList<string> PersonCloseOutcomes = [OutcomePaidOtherChannel, OutcomeNotPayable];
 
@@ -318,6 +321,7 @@ internal static class IpRenewalDecisionKey
         IpFactCodes.OutcomePaidOtherChannel => OutcomePaidOtherChannel,
         IpFactCodes.OutcomeNotPayable => OutcomeNotPayable,
         IpFactCodes.OutcomeAbandoned => OutcomeAbandoned,
+        IpFactCodes.OutcomeNotPaid => OutcomeNotPaid,
         { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
     };
 
