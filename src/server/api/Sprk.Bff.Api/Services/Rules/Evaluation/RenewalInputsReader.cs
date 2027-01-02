@@ -135,7 +135,8 @@ internal enum RenewalPeriodPlanState
     /// <summary>The right's reinstatements leave the period behind: nothing is planned for it any more.</summary>
     LeftBehind,
 
-    /// <summary>The right's facts are not there in full (for a European divisional its filing date too), are not the IP module's, or do not state the same history as its rows.</summary>
+    /// <summary>The right's facts are not there in full (for a European divisional its filing date too, and for year 3 of a European entry from a PCT application whether priority is
+    /// claimed), are not the IP module's, or do not state the same history as its rows.</summary>
     FactsIncomplete,
 
     /// <summary>No release is in force.</summary>
@@ -196,6 +197,7 @@ internal class RenewalInputsReader
     private const string PriorityClaimFact = "asset.priorityClaim.code";
     private const string EuropeanDivisional = "EP-PAT-DIV";
     private const string EuropeanPctEntry = "EP-PAT-EPCT";
+    private const string PriorityClaimed = "CLAIMED";
     private const string NoPriorityClaimed = "NONE";
 
     private static readonly DatePeriod PassedFeesPeriod = DatePeriod.Parse("P6M");
@@ -390,9 +392,17 @@ internal class RenewalInputsReader
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
         }
 
+        // The day of year 3 of a European entry from a PCT application needs to know whether priority is claimed, whatever the rule in force tests.
+        var pctEntry = Says(facts, FilingTypeFact, EuropeanPctEntry);
+        if (pctEntry && period <= 3 && IpFactCodes.LastPeriodCovered(period, own.PeriodsCovered) >= 3
+            && !Says(facts, PriorityClaimFact, PriorityClaimed) && !Says(facts, PriorityClaimFact, NoPriorityClaimed))
+        {
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
+        }
+
         // A European divisional, and a European entry from a PCT application that claims no priority, can pay some fees later than the yearly series says.
         var divisional = Says(facts, FilingTypeFact, EuropeanDivisional);
-        var withoutPriority = !divisional && Says(facts, FilingTypeFact, EuropeanPctEntry) && Says(facts, PriorityClaimFact, NoPriorityClaimed);
+        var withoutPriority = pctEntry && Says(facts, PriorityClaimFact, NoPriorityClaimed);
         var filed = (divisional || withoutPriority) && facts.TryGet(divisional ? FilingFact : PctFilingFact, out var filing) ? filing.Date : null;
         if ((divisional || withoutPriority) && filed is null)
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);

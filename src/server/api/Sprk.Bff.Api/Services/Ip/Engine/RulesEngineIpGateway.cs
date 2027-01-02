@@ -1,6 +1,8 @@
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Facts;
 
 namespace Sprk.Bff.Api.Services.Ip.Engine;
 
@@ -21,6 +23,8 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 /// except for the caller's cancellation, which passes through.</para>
 /// <para><b>The read.</b> <see cref="ReadDeletedByPersonAsync"/> asks the engine for its marks (<see cref="RunRecorder.ReadDeletedActionsAsync"/>, which throws only for
 /// the caller's cancellation) and maps each answer; whatever is not a plain yes or no is <see cref="IpActionDeletedAnswer.CannotTell"/>.</para>
+/// <para><b>The last payable day.</b> <see cref="LastPayableDateAsync"/> asks <see cref="EngineLapseDate"/> as a background run and maps its answer one to one: the day with
+/// what it was worked out with, or the engine's code. A fault and the caller's cancellation are thrown as they come; nothing is caught or logged here.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpActionEntry"/> (the engine's entry point, concrete, no
 /// interface, nothing derives from it: the guard pins that) and <see cref="NoEngineGateway"/> (the same seam with no engine). (2) Extension: the
 /// entry point cannot implement IP's interface (it would then be callable through it, which the guard forbids) and IP's seam cannot name the
@@ -44,12 +48,14 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     private readonly IpActionEntry _entry;
     private readonly IGenericEntityService _dataverse;
     private readonly ILogger<RulesEngineIpGateway> _logger;
+    private readonly EngineLapseDate _lapseDate;
 
-    public RulesEngineIpGateway(IpActionEntry entry, IGenericEntityService dataverse, ILogger<RulesEngineIpGateway> logger)
+    public RulesEngineIpGateway(IpActionEntry entry, IGenericEntityService dataverse, ILogger<RulesEngineIpGateway> logger, EngineLapseDate lapseDate)
     {
         _entry = entry ?? throw new ArgumentNullException(nameof(entry));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _lapseDate = lapseDate ?? throw new ArgumentNullException(nameof(lapseDate));
     }
 
     /// <inheritdoc />
@@ -83,6 +89,7 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
     /// <summary>The answer to a statement of a mistake, and to its true outcome, until the engine takes one: nothing is raised.</summary>
     internal const string ClosedByMistakeNotTakenCode = "ip_engine.closed_by_mistake_not_taken";
 
+    // TakesClosedByMistake must not become true before it is decided whether the true outcome "abandoned" settles the renewal check's finding abandoned_without_record.
     /// <inheritdoc />
     public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false);
 
@@ -121,8 +128,17 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
         return answers;
     }
 
-    /// <summary>Until the engine is asked: <see cref="IpLapseDateAnswer.NoEngine"/>.</summary>
-    public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => Task.FromResult(IpLapseDateAnswer.NoEngine);
+    /// <inheritdoc />
+    public async Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) =>
+        MapLapseDate(await _lapseDate.LastPayableDateAsync(rightId, renewalId, period, FactCaller.ForBackgroundRun(), ct).ConfigureAwait(false));
+
+    /// <summary>The engine's answer about a last payable day as IP's, one to one: the same six values, or the same code.</summary>
+    internal static IpLapseDateAnswer MapLapseDate(EngineLapseDateAnswer answer) => answer switch
+    {
+        EngineLapseDateAnswer.Known k => new IpLapseDateAnswer.Known(k.Date, k.RollStated, k.ReleaseId, k.RuleKey, k.RuleVersion, k.ContentHash),
+        EngineLapseDateAnswer.NotKnown n => new IpLapseDateAnswer.NotKnown(n.Code),
+        _ => throw new InvalidOperationException("The engine's answer about a last payable day is one this build does not know."),
+    };
 
     /// <summary>The engine's answer about a mark as IP's. A state this build does not know is <see cref="IpActionDeletedAnswer.CannotTell"/>.</summary>
     internal static IpActionDeletedAnswer MapDeleted(ActionDeletedState state) => state switch
