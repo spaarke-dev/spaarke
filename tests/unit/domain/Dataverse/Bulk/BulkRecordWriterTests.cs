@@ -2180,8 +2180,15 @@ public class BulkRecordWriterTests
         {
             lock (_sync)
             {
-                _rows[sourceId] = [new Stored { Id = Guid.NewGuid(), Batch = BatchId }, new Stored { Id = Guid.NewGuid(), Batch = BatchId }];
+                _rows[sourceId] = [Landed(), Landed()];
             }
+
+            Stored Landed() => new()
+            {
+                Id = Guid.NewGuid(),
+                Batch = BatchId,
+                Values = { [LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue) },
+            };
         }
 
         /// <summary>Someone else edits the stored row: its value and its row version change.</summary>

@@ -18,7 +18,8 @@ public static class DeferredColumnRule
     /// <summary>
     /// Whether a later pass may not fill <paramref name="column"/> of <paramref name="table"/>: what the writer, the owner and the creator rules
     /// set on every table, and what files the row (<see cref="FilingColumnsOf"/>). On an IP table every column is refused but the one
-    /// <see cref="IpSecondPassColumns"/> names. A name that is not a plain lower-case logical name is refused too.
+    /// <see cref="IpSecondPassColumns"/> names, and a column that files the row is refused even when it is that one. A name that is not a
+    /// plain lower-case logical name is refused too.
     /// </summary>
     public static bool Refuses(string table, string column)
     {

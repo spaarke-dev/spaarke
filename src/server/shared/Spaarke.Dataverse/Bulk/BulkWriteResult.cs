@@ -226,6 +226,10 @@ public static class BulkWriteCodes
     /// before any I/O.</summary>
     public const string ColumnNotDeferred = "onboarding.column_not_deferred";
 
+    /// <summary>A row of a later pass gives a column something other than a lookup by record id: a value of another kind, a lookup by alternate
+    /// key, or a lookup with an empty id. The whole request is refused before any I/O.</summary>
+    public const string DeferredValueNotALookup = "onboarding.deferred_value_not_a_lookup";
+
     /// <summary>A column is to be filled by a later pass that only the first pass may write (<see cref="DeferredColumnRule"/>). The mapping does
     /// not load, and the writer refuses the whole request before any I/O.</summary>
     public const string DeferredColumnRefused = "onboarding.deferred_column_refused";
@@ -238,8 +242,8 @@ public static class BulkWriteCodes
     /// approved one. The whole request is refused before any send.</summary>
     public const string TriggerPolicyUnread = "onboarding.trigger_policy_unread";
 
-    /// <summary>A first pass over a table whose rows take the Don't Monitor stamp gives no trigger policy and does not state that none applies;
-    /// the whole request is refused before any I/O.</summary>
+    /// <summary>A first pass over a table whose rows take the Don't Monitor stamp, or one that names deferred columns, gives no trigger policy and
+    /// does not state that none applies; the whole request is refused before any I/O.</summary>
     public const string TriggerPolicyUnstated = "onboarding.trigger_policy_unstated";
 
     /// <summary>The request gives a trigger policy and states that none applies; the whole request is refused before any I/O.</summary>

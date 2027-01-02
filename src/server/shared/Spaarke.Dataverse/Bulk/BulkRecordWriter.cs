@@ -61,15 +61,15 @@ namespace Spaarke.Dataverse.Bulk;
 /// <item>Record a chunk in the ledger only when every row of it has a lasting outcome (see <see cref="IsConfirmed"/>): a refusal that
 /// is not lasting (<see cref="BulkWriteRowResult.IsLasting"/>), a row fault that is not known to lie in the row's own data
 /// (<see cref="DataverseServiceClientImpl.RowDataErrorCodes"/>) or an unknown outcome leaves the chunk unrecorded.
-/// The next run reads it again instead of replaying a failure: the rows this run wrote are found by their landing key and updated, never
-/// created twice, and the others are judged again.</item>
+/// The next run reads it again instead of replaying a failure: the rows this run wrote are found by their landing key, never created
+/// twice, and skipped when their content is unchanged (updated when it is not); the others are judged again.</item>
 /// </list>
 /// <para><b>Unknown outcomes are read, never assumed (K4, review F2).</b> A create whose outcome is unknown (a lost reply, or a
 /// duplicate-key fault: an earlier attempt may have created the row) is resolved by a keyed read: a stored row carrying this
 /// batch's <c>sprk_importbatch</c> and the row's source key is reported Created; another batch's is rejected; an absent one is
 /// created once more.</para>
-/// <para><b>A later pass (task 037)</b> fills columns of records the first pass created, and nothing else. Its rows are never created: a row
-/// whose record is not there, is not of this batch and source, or cannot be told to be, is refused. A column is sent only where the record
+/// <para><b>A later pass (task 037)</b> fills lookups, each given by record id, of records the first pass created, and nothing else. Its rows are never
+/// created: a row whose record is not there, is not of this batch and source, or cannot be told to be, is refused. A column is sent only where the record
 /// holds nothing, on the row version that was read (<see cref="LaterOutcome"/>), and no landing column, owner or stamp goes with it. After a
 /// version conflict the record is read once more: a value that is there by then is done, or refused when it is another one. Every rule of the
 /// registry judges the row as on any update.</para>
@@ -270,8 +270,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// Pure: why the request's pass, trigger policy and columns do not fit together, or null. A first pass over a table whose rows take the
-    /// Don't Monitor stamp says which policy applies or that none does; a later pass says neither. Every deferred column is one a later pass may
-    /// fill (<see cref="DeferredColumnRule"/>), and the rows of a later pass name no other column.
+    /// Don't Monitor stamp, and a first pass that names deferred columns, says which policy applies or that none does; a later pass says
+    /// neither. Every deferred column is one a later pass may fill (<see cref="DeferredColumnRule"/>), and the rows of a later pass name no
+    /// other column and give each as a lookup by record id, or not at all.
     /// </summary>
     private static (string Code, string Why)? PassRefusal(BulkWriteRequest request)
     {
@@ -287,7 +288,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return (BulkWriteCodes.TriggerPolicyContradicted, "The request gives a trigger policy and states that none applies.");
         }
 
-        if (request.Pass == BulkWritePass.First && !hasPolicy && !request.NoTriggerPolicyApplies && LandingColumns.MonitoringStampTables.Contains(table))
+        if (request.Pass == BulkWritePass.First && !hasPolicy && !request.NoTriggerPolicyApplies
+            && (request.DeferredColumns.Count > 0 || LandingColumns.MonitoringStampTables.Contains(table)))
         {
             return (BulkWriteCodes.TriggerPolicyUnstated, $"The first pass over '{table}' gives the batch's trigger policy or states that none applies.");
         }
@@ -310,10 +312,19 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             {
                 return (BulkWriteCodes.ColumnNotDeferred, $"The column '{ShownColumnName.Of(other)}' is not one of the deferred columns of '{table}'.");
             }
+
+            if (request.Rows.SelectMany(row => row.Attributes).Where(given => RowSupply.IsSupplied(given.Value) && !IsLookupById(given.Value))
+                    .Select(given => given.Key).Order(StringComparer.Ordinal).FirstOrDefault() is { } wrong)
+            {
+                return (BulkWriteCodes.DeferredValueNotALookup, $"The column '{table}.{ShownColumnName.Of(wrong)}' takes a lookup given by its record id.");
+            }
         }
 
         return null;
     }
+
+    /// <summary>A lookup that names its record by id alone, which is the only value a later pass takes.</summary>
+    private static bool IsLookupById(object? value) => value is EntityReference { KeyAttributes.Count: 0 } lookup && lookup.Id != Guid.Empty;
 
     /// <summary>The refusal of the whole request, once it is in the log.</summary>
     private BulkWriteRefusedException Refused(BulkWriteRequest request, string code, string why)
@@ -1003,11 +1014,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             {
                 return Rejected(row, BulkWriteCodes.StoredColumnUnread, column) with { Id = existing.Id };
             }
-            else if (value is EntityReference { Id: var id } && id == Guid.Empty)
-            {
-                return Rejected(row, BulkWriteCodes.OperationUndecided, column) with { Id = existing.Id }; // named by a key, so it cannot be compared
-            }
-            else if (!string.Equals(Canonical(stored.Value), Canonical(value), StringComparison.Ordinal))
+            else if (!IsSameRecord(stored.Value, value))
             {
                 return Rejected(row, BulkWriteCodes.StoredValueDiffers, column) with { Id = existing.Id };
             }
@@ -1016,6 +1023,11 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         row.Stored = new StoredRow(existing.Id, rowVersion, existing);
         return row.Attributes.Count == 0 ? WrittenAlready(row, existing.Id) : null;
     }
+
+    /// <summary>Whether two lookups name the same record: the same table, in any letter case, and the same id.</summary>
+    private static bool IsSameRecord(object? stored, object? supplied) =>
+        stored is EntityReference held && supplied is EntityReference given && held.Id == given.Id
+        && string.Equals(held.LogicalName, given.LogicalName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The outcome of a row whose record already holds what it would write.</summary>
     private static BulkWriteRowResult WrittenAlready(PreparedRow row, Guid id) =>

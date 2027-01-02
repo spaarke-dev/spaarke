@@ -30,12 +30,14 @@ public class BulkRecordWriterPassTests
     private const string Flag = "sprk_dontmonitor";
     private const string Kind = "sprk_kind";
     private const string Firm = "sprk_billingfirm";
+    private const string Firm2 = "sprk_assignedlawfirm1";
     private const string Note = "sprk_note";
     private const string Source = "legacy-test";
 
     private static readonly Guid Batch = Guid.Parse("0b000000-0000-0000-0000-000000000014"); // the batch of FakeDataverse
     private static readonly Guid FirmId = Guid.Parse("0f000000-0000-0000-0000-000000000037");
-    private static readonly string[] BothColumns = [Firm, Note];
+    private static readonly Guid Firm2Id = Guid.Parse("0f000000-0000-0000-0000-000000000038");
+    private static readonly string[] BothColumns = [Firm, Firm2];
 
     // ── What a later pass sends ──────────────────────────────────────────────────────────────────────────────────
 
@@ -47,13 +49,13 @@ public class BulkRecordWriterPassTests
         var etag = fake.StoredValue("A", LandingColumns.SourceEtag);
         fake.Calls.Clear();
 
-        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef()), (Note, "n"))));
+        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef()), (Firm2, Firm2Ref()))));
 
         result.Rows.Single().Should().BeEquivalentTo(new BulkWriteRowResult(0, "A", BulkWriteRowStatus.Updated, Id: fake.IdOf("A")));
         var sent = fake.Calls.Should().ContainSingle().Which.Requests.Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>().Subject;
         sent.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
         sent.Target.RowVersion.Should().Be("1");
-        sent.Target.Attributes.Keys.Should().BeEquivalentTo([Firm, Note], "no landing column, owner, creator or stamp goes with them");
+        sent.Target.Attributes.Keys.Should().BeEquivalentTo([Firm, Firm2], "no landing column, owner, creator or stamp goes with them");
         fake.StoredValue("A", LandingColumns.SourceEtag).Should().Be(etag).And.NotBeNull();
     }
 
@@ -63,16 +65,16 @@ public class BulkRecordWriterPassTests
     {
         var fake = Dataverse();
         fake.Existing("HALF", new Dictionary<string, object?> { [Firm] = FirmRef() });
-        fake.Existing("FULL", new Dictionary<string, object?> { [Firm] = FirmRef(), [Note] = "n" });
+        fake.Existing("FULL", new Dictionary<string, object?> { [Firm] = FirmRef(), [Firm2] = Firm2Ref() });
         var ledger = new InMemoryBulkWriteLedger();
 
         var result = await WriteAsync(
-            fake, Later(Matter, Fill("HALF", (Firm, FirmRef()), (Note, "n")), Fill("FULL", (Firm, FirmRef()), (Note, "n"))), ledger: ledger);
+            fake, Later(Matter, Fill("HALF", (Firm, FirmRef()), (Firm2, Firm2Ref())), Fill("FULL", (Firm, FirmRef()), (Firm2, Firm2Ref()))), ledger: ledger);
 
         result.Rows.Select(r => (r.Status, r.Code)).Should().Equal(
             (BulkWriteRowStatus.Updated, null), (BulkWriteRowStatus.Skipped, BulkWriteCodes.NothingToWrite));
         result.Rows[1].Id.Should().Be(fake.IdOf("FULL"));
-        fake.Calls.Single().Targets.Single().Attributes.Keys.Should().Equal(Note);
+        fake.Calls.Single().Targets.Single().Attributes.Keys.Should().Equal(Firm2);
         (await ledger.ReadAsync(Batch, Matter, BulkWritePass.Later, 0)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
     }
 
@@ -85,7 +87,7 @@ public class BulkRecordWriterPassTests
         fake.Existing("A", new Dictionary<string, object?> { [Firm] = held });
         var ledger = new InMemoryBulkWriteLedger();
 
-        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef()), (Note, "n"))), ledger: ledger);
+        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef()), (Firm2, Firm2Ref()))), ledger: ledger);
 
         result.Rows.Single().Should().BeEquivalentTo(new BulkWriteRowResult(
             0, "A", BulkWriteRowStatus.Rejected, Id: fake.IdOf("A"), Code: "onboarding.stored_value_differs", Column: Firm));
@@ -114,15 +116,77 @@ public class BulkRecordWriterPassTests
             fake.AfterKeyedRead = () =>
             {
                 if (reads++ == 0)
-                    fake.EditByUser("A", cause == "somebody changed another column" ? "sprk_other" : Note, cause == "somebody filled it with our value" ? "n" : "theirs");
+                    fake.EditByUser(
+                        "A", cause == "somebody changed another column" ? "sprk_other" : Firm2, cause == "somebody filled it with our value" ? Firm2Ref() : FirmRef());
             };
 
-        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Note, "n"))));
+        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm2, Firm2Ref()))));
 
         result.Rows.Single().Code.Should().Be(code);
         result.Rows.Single().Status.Should().Be(code == BulkWriteCodes.NothingToWrite ? BulkWriteRowStatus.Skipped : BulkWriteRowStatus.Rejected);
         fake.Calls.Should().ContainSingle("the row is read again and never sent again");
         fake.KeyedReads.Should().HaveCount(2);
+    }
+
+    /// <summary>A later pass takes lookups by record id. Anything else refuses the whole call, the rows that are in order with it.</summary>
+    [Theory]
+    [InlineData("money")]
+    [InlineData("text")]
+    [InlineData("number")]
+    [InlineData("date")]
+    [InlineData("option")]
+    [InlineData("alternate key")]
+    [InlineData("id and alternate key")]
+    [InlineData("empty id")]
+    public async Task ALaterPass_WithAValueThatIsNotALookupById_RefusesTheCallBeforeAnyRead(string form)
+    {
+        var fake = Dataverse();
+        fake.Existing("A");
+        fake.Existing("B");
+        object value = form switch
+        {
+            "money" => new Money(1),
+            "text" => "n",
+            "number" => 1,
+            "date" => new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
+            "option" => new OptionSetValue(1),
+            "alternate key" => new EntityReference(Organization, "sprk_sourceid", "F-1"),
+            "id and alternate key" => new EntityReference(Organization, Firm2Id) { KeyAttributes = { ["sprk_sourceid"] = "F-1" } },
+            _ => new EntityReference(Organization, Guid.Empty),
+        };
+
+        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef())), Fill("B", (Firm2, value))));
+
+        await RefusesUnreadAsync(write, fake, "onboarding.deferred_value_not_a_lookup");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public async Task ALaterPass_TakesAnEmptyValueAsNotSupplied(string? value)
+    {
+        var fake = Dataverse();
+        fake.Existing("A");
+
+        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef()), (Firm2, value))));
+
+        result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Updated);
+        fake.Calls.Single().Targets.Single().Attributes.Keys.Should().Equal(Firm);
+    }
+
+    /// <summary>The stored lookup is the same record when its table, in any letter case, and its id are the same.</summary>
+    [Theory]
+    [InlineData("SPRK_ORGANIZATION", "onboarding.nothing_to_write")]
+    [InlineData("contact", "onboarding.stored_value_differs")]
+    public async Task ALaterPass_ComparesALookupByTableAndId(string storedTable, string code)
+    {
+        var fake = Dataverse();
+        fake.Existing("A", new Dictionary<string, object?> { [Firm] = new EntityReference(storedTable, FirmId) });
+
+        var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm, FirmRef()))));
+
+        result.Rows.Single().Code.Should().Be(code);
+        fake.Calls.Should().BeEmpty();
     }
 
     // ── Which record a later pass may fill ───────────────────────────────────────────────────────────────────────
@@ -136,7 +200,10 @@ public class BulkRecordWriterPassTests
         { "masked " + LandingColumns.ImportBatch, BulkWriteCodes.StoredColumnUnread, LandingColumns.ImportBatch },
         { "masked " + LandingColumns.SourceId, BulkWriteCodes.StoredColumnUnread, LandingColumns.SourceId },
         { "masked " + LandingColumns.SourceSystem, BulkWriteCodes.StoredColumnUnread, LandingColumns.SourceSystem },
-        { "masked " + Note, BulkWriteCodes.StoredColumnUnread, Note },
+        { "masked " + LandingColumns.Source, BulkWriteCodes.StoredColumnUnread, LandingColumns.Source },
+        { "masked " + Firm2, BulkWriteCodes.StoredColumnUnread, Firm2 },
+        { "another origin", BulkWriteCodes.StoredOriginDiffers, LandingColumns.Source },
+        { "two records", BulkWriteCodes.OperationUndecided, LandingColumns.SourceId },
     };
 
     [Theory]
@@ -146,6 +213,10 @@ public class BulkRecordWriterPassTests
         var fake = Dataverse();
         if (cause is "another batch" or "no batch")
             fake.Existing("A", cause == "no batch" ? null : Guid.NewGuid());
+        else if (cause == "another origin")
+            fake.Existing("A", new Dictionary<string, object?> { [LandingColumns.Source] = new OptionSetValue(0) });
+        else if (cause == "two records")
+            fake.DuplicateStored("A");
         else if (cause != "no record")
             fake.Existing("A");
         if (cause == "another source")
@@ -156,12 +227,12 @@ public class BulkRecordWriterPassTests
             fake.Masked.Add(masked);
             foreach (var landing in new[] { LandingColumns.ImportBatch, LandingColumns.SourceSystem, LandingColumns.SourceId })
                 fake.Columns[landing] = new ColumnMetadata(landing, "String", true, false, 100);
-            fake.Columns[masked] = new ColumnMetadata(masked, "String", true, IsSecured: true, 100);
+            fake.Columns[masked] = fake.Columns[masked] with { IsSecured = true };
         }
 
         foreach (var mode in Enum.GetValues<BulkWriteMode>())
         {
-            var result = await WriteAsync(fake, Later(Matter, Fill("A", (Note, "n"))) with { Mode = mode });
+            var result = await WriteAsync(fake, Later(Matter, Fill("A", (Firm2, Firm2Ref()))) with { Mode = mode });
 
             result.Rows.Single().Should().Match<BulkWriteRowResult>(
                 r => r.Status == BulkWriteRowStatus.Rejected && r.Code == code && r.Column == column && !r.IsLasting, $"{cause}, {mode}");
@@ -177,6 +248,7 @@ public class BulkRecordWriterPassTests
             BulkWriteCodes.RowMissing, BulkWriteCodes.RowOwnedByOtherBatch, BulkWriteCodes.RowOfOtherSource, BulkWriteCodes.StoredColumnUnread,
             BulkWriteCodes.StoredValueDiffers, BulkWriteCodes.ConcurrentEdit, BulkWriteCodes.OperationUndecided, BulkWriteCodes.NothingToWrite,
             BulkWriteCodes.ColumnNotDeferred, BulkWriteCodes.DeferredColumnRefused, BulkWriteCodes.DeferredPolicyColumnRefused,
+            BulkWriteCodes.DeferredValueNotALookup, BulkWriteCodes.StoredOriginDiffers,
             BulkWriteCodes.TriggerPolicyUnread, BulkWriteCodes.TriggerPolicyUnstated, BulkWriteCodes.TriggerPolicyContradicted,
             BulkWriteCodes.TriggerPolicyOnLaterPass, BulkWriteCodes.MatchUpdateRefused,
         }.Should().OnlyHaveUniqueItems();
@@ -216,7 +288,7 @@ public class BulkRecordWriterPassTests
         BulkWriteRequest[] load =
         [
             First(Matter, New("A")), First(Matter, New("B")) with { Level = 1 },
-            Later(Matter, Fill("A", (Note, "n"))), Later(Matter, Fill("B", (Note, "n"))) with { Level = 1 },
+            Later(Matter, Fill("A", (Firm2, Firm2Ref()))), Later(Matter, Fill("B", (Firm2, Firm2Ref()))) with { Level = 1 },
         ];
         foreach (var call in load)
             (await WriteAsync(fake, call, ledger: ledger)).Rows.Single().Code.Should().BeNull();
@@ -254,11 +326,11 @@ public class BulkRecordWriterPassTests
     {
         var (fake, ledger) = (Dataverse(), new InMemoryBulkWriteLedger());
         await WriteAsync(fake, First(Matter, New("A"), New("B")), ledger: ledger);
-        await WriteAsync(fake, Later(Matter, Fill("A", (Note, "n")), Fill("B", (Note, "n"))), ledger: ledger);
+        await WriteAsync(fake, Later(Matter, Fill("A", (Firm2, Firm2Ref())), Fill("B", (Firm2, Firm2Ref()))), ledger: ledger);
         fake.Calls.Clear();
 
         var first = await WriteAsync(fake, First(Matter, New("B")) with { Level = 1 }, ledger: ledger);
-        var later = await WriteAsync(fake, Later(Matter, Fill("B", (Note, "n"))) with { Level = 1 }, ledger: ledger);
+        var later = await WriteAsync(fake, Later(Matter, Fill("B", (Firm2, Firm2Ref()))) with { Level = 1 }, ledger: ledger);
 
         fake.Calls.Should().BeEmpty("no request of either pass is sent");
         new[] { first, later }.Should().OnlyContain(r => r.Rows.Single().Code == BulkWriteCodes.NothingToWrite && r.Rows.Single().Id == fake.IdOf("B"));
@@ -297,7 +369,7 @@ public class BulkRecordWriterPassTests
         var fake = Dataverse();
         fake.Existing("A");
 
-        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Note, "n")), Fill("B", ("sprk_name", value))));
+        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Firm2, Firm2Ref())), Fill("B", ("sprk_name", value))));
 
         await RefusesUnreadAsync(write, fake, "onboarding.column_not_deferred");
     }
@@ -314,7 +386,7 @@ public class BulkRecordWriterPassTests
         };
         foreach (var column in new[]
         {
-            LandingColumns.SourceId, LandingColumns.SourceEtag, LandingColumns.ImportBatch, LandingColumns.Source, "ownerid", "owningteam", "sprk_createdbycontact", RecordCreatorPersonColumn.LogicalName, Flag,
+            LandingColumns.SourceId, LandingColumns.SourceEtag, LandingColumns.ImportBatch, LandingColumns.Source, "ownerid", "owningteam", "sprk_securitybu", "sprk_createdbycontact", RecordCreatorPersonColumn.LogicalName, Flag,
             "Sprk_Note", " sprk_note", "sprk_note@odata.bind", "",
         })
             data.Add(Matter, column);
@@ -329,7 +401,7 @@ public class BulkRecordWriterPassTests
         var fake = Dataverse(table);
         foreach (var request in new[] { First(table, New("A")), Later(table, Fill("A")) })
             await RefusesUnreadAsync(
-                () => WriteAsync(fake, request with { DeferredColumns = [Note, column] }), fake, "onboarding.deferred_column_refused");
+                () => WriteAsync(fake, request with { DeferredColumns = [Firm, column] }), fake, "onboarding.deferred_column_refused");
     }
 
     /// <summary>The columns the shipped descriptors leave to the second pass and that do not file their row, and two ordinary ones.</summary>
@@ -395,11 +467,11 @@ public class BulkRecordWriterPassTests
         fake.Existing("A");
         Approve(fake, Policy(Matter, rules));
 
-        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Kind, "CLOSED"))) with { DeferredColumns = [Kind] });
+        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Kind, FirmRef()))) with { DeferredColumns = [Kind] });
 
         (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.DeferredPolicyColumnRefused);
         fake.Calls.Should().BeEmpty();
-        (await WriteAsync(fake, Later(Matter, Fill("A", (Note, "n"))))).UpdatedCount.Should().Be(1);
+        (await WriteAsync(fake, Later(Matter, Fill("A", (Firm2, Firm2Ref()))))).UpdatedCount.Should().Be(1);
     }
 
     /// <summary>A policy that cannot be told is not "no policy".</summary>
@@ -426,7 +498,7 @@ public class BulkRecordWriterPassTests
             default: fake.BatchColumns.Remove("sprk_triggerpolicy"); break;
         }
 
-        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Note, "n"))));
+        var write = () => WriteAsync(fake, Later(Matter, Fill("A", (Firm2, Firm2Ref()))));
 
         (await write.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be("onboarding.trigger_policy_unread");
         fake.Calls.Should().BeEmpty();
@@ -460,7 +532,7 @@ public class BulkRecordWriterPassTests
     {
         var fake = Dataverse(table);
         fake.Existing("A");
-        var request = (isLater ? Later(table, Fill("A", (Note, "n"))) : First(table, New("B"))) with
+        var request = (isLater ? Later(table, Fill("A", (Firm2, Firm2Ref()))) : First(table, New("B"))) with
         {
             TriggerPolicy = hasPolicy ? Policy(Matter) : null,
             NoTriggerPolicyApplies = saysNone,
@@ -474,6 +546,21 @@ public class BulkRecordWriterPassTests
         }
 
         await RefusesUnreadAsync(write, fake, code);
+    }
+
+    /// <summary>A first pass that leaves columns to a later one says which policy applies on any table, also one whose rows take no stamp: the
+    /// later pass asks what the batch's policy tests.</summary>
+    [Theory]
+    [InlineData(Organization)]
+    [InlineData("sprk_document")]
+    public async Task AFirstPassThatNamesDeferredColumns_SaysWhichPolicyApplies_OnEveryTable(string table)
+    {
+        var fake = Dataverse(table);
+        var request = First(table, New("A")) with { DeferredColumns = [Firm], NoTriggerPolicyApplies = false };
+
+        await RefusesUnreadAsync(() => WriteAsync(fake, request), fake, "onboarding.trigger_policy_unstated");
+
+        (await WriteAsync(fake, request with { NoTriggerPolicyApplies = true })).CreatedCount.Should().Be(1);
     }
 
     [Fact]
@@ -527,7 +614,7 @@ public class BulkRecordWriterPassTests
         fake.Existing("A");
 
         var result = await WriteAsync(
-            fake, Later(Matter, Fill("A", (Note, "n"))), new Admitting(null) { Derived = new Dictionary<string, object?> { ["sprk_other"] = "derived" } });
+            fake, Later(Matter, Fill("A", (Firm2, Firm2Ref()))), new Admitting(null) { Derived = new Dictionary<string, object?> { ["sprk_other"] = "derived" } });
 
         result.Rows.Single().Should().Match<BulkWriteRowResult>(r => r.Code == BulkWriteCodes.DerivationConflict && r.Column == "sprk_other");
         fake.Calls.Should().BeEmpty();
@@ -556,7 +643,7 @@ public class BulkRecordWriterPassTests
             var results = new[]
             {
                 await WriteAsync(fake, First(Message, first) with { Mode = mode }),
-                await WriteAsync(fake, Later(Message, [.. stored.Select(id => Fill(id, (Note, "n")))]) with { Mode = mode }),
+                await WriteAsync(fake, Later(Message, [.. stored.Select(id => Fill(id, (Firm2, Firm2Ref())))]) with { Mode = mode }),
             };
 
             results.SelectMany(r => r.Rows).Where(r => stored.Contains(r.SourceId)).Should().HaveCount(6).And.OnlyContain(r => r.Status == BulkWriteRowStatus.Rejected);
@@ -564,7 +651,7 @@ public class BulkRecordWriterPassTests
 
         fake.Calls.Should().OnlyContain(c => c.Message == "CreateMultiple");
         fake.WriteCounts.Keys.Should().NotContain(stored);
-        stored.Should().OnlyContain(id => fake.StoredValue(id, Note) == null);
+        stored.Should().OnlyContain(id => fake.StoredValue(id, Note) == null && fake.StoredValue(id, Firm2) == null);
     }
 
     // ── What is logged ───────────────────────────────────────────────────────────────────────────────────────────
@@ -574,24 +661,27 @@ public class BulkRecordWriterPassTests
     {
         const string secret = "Value-Of-The-File";
         var fake = Dataverse();
-        fake.Existing("A", new Dictionary<string, object?> { [Note] = "Value-Of-The-File-Stored" });
+        fake.Existing("A", new Dictionary<string, object?> { [Firm] = new EntityReference(Organization, Guid.NewGuid()) { Name = secret + "-Stored" } });
         fake.Existing("B");
         fake.ConflictAfterApply.Add("B");
         var logger = new CapturingLogger();
         var said = new List<string>();
+        var named = new EntityReference(Organization, FirmId) { Name = secret };
 
-        said.AddRange((await WriteAsync(fake, Later(Matter, Fill("A", (Note, secret)), Fill("B", (Note, secret)), Fill("C", (Note, secret))), logger: logger))
+        said.AddRange((await WriteAsync(fake, Later(Matter, Fill("A", (Firm, named)), Fill("B", (Firm, named)), Fill("C", (Firm, named))), logger: logger))
             .Rows.Select(r => $"{r.Code} {r.Column} {r.Reason}"));
         foreach (var request in new[]
         {
-            Later(Matter, Fill("A", (Note, secret))) with { DeferredColumns = [Note, "ownerid"] },
+            Later(Matter, Fill("A", (Firm, named))) with { DeferredColumns = [Firm, "ownerid"] },
             Later(Matter, Fill("A", ("sprk_name", secret))),
+            Later(Matter, Fill("A", (Firm, secret))),
             First(Matter, New("D", (Note, secret))) with { NoTriggerPolicyApplies = false },
         })
             said.Add((await ((Func<Task>)(() => WriteAsync(fake, request, logger: logger))).Should().ThrowAsync<BulkWriteRefusedException>()).Which.ToString());
 
         said.Concat(logger.Text).Should().NotContain(line => line.Contains(secret, StringComparison.OrdinalIgnoreCase));
         logger.Text.Should().Contain(line => line.Contains(BulkWriteCodes.ColumnNotDeferred, StringComparison.Ordinal));
+        said.Should().Contain(line => line.Contains($"'{Matter}.{Firm}' takes a lookup", StringComparison.Ordinal));
     }
 
     // ── Builders ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -610,6 +700,7 @@ public class BulkRecordWriterPassTests
         fake.Columns[Flag] = new ColumnMetadata(Flag, "Boolean", true, false, null);
         fake.Columns[Note] = new ColumnMetadata(Note, "String", true, false, 100);
         fake.Columns[Firm] = new ColumnMetadata(Firm, "Lookup", true, false, null, Targets: [Organization]);
+        fake.Columns[Firm2] = new ColumnMetadata(Firm2, "Lookup", true, false, null, Targets: [Organization]);
         return fake;
     }
 
@@ -626,6 +717,8 @@ public class BulkRecordWriterPassTests
             .Replace("TABLE", table, StringComparison.Ordinal).Replace("RULES", rules, StringComparison.Ordinal));
 
     private static EntityReference FirmRef() => new(Organization, FirmId);
+
+    private static EntityReference Firm2Ref() => new(Organization, Firm2Id);
 
     private static BulkWriteRow New(string id, params (string Column, object? Value)[] values) =>
         Fill(id, [("sprk_name", "Name " + id), .. values]) with { Owner = new EntityReference("team", Guid.Parse("07000000-0000-0000-0000-000000000001")) };

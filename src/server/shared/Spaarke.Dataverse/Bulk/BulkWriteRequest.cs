@@ -14,7 +14,8 @@ namespace Spaarke.Dataverse.Bulk;
 /// </remarks>
 public enum BulkWriteMode
 {
-    /// <summary>The rows are expected to be new (a first load). A row this batch already wrote (a resumed run) is updated.</summary>
+    /// <summary>The rows are expected to be new (a first load). A row this batch already wrote (a resumed run) is skipped when its content is
+    /// unchanged (<see cref="BulkWriteCodes.NothingToWrite"/>) and updated when it is not.</summary>
     Create,
 
     /// <summary>The rows may exist already (a re-run or delta of the same batch).</summary>
@@ -79,8 +80,10 @@ public sealed record BulkWriteRequest
 
     /// <summary>
     /// The pass. On <see cref="BulkWritePass.Later"/> every row names <see cref="DeferredColumns"/> only (another column refuses the call,
-    /// <see cref="BulkWriteCodes.ColumnNotDeferred"/>), its record is there, of this batch and this source, and each column is sent only where
-    /// the record holds nothing: an equal value is done, another value refuses the row (<see cref="BulkWriteCodes.StoredValueDiffers"/>).
+    /// <see cref="BulkWriteCodes.ColumnNotDeferred"/>) and gives each as a lookup by record id or not at all (another value refuses the call,
+    /// <see cref="BulkWriteCodes.DeferredValueNotALookup"/>). Its record is there, of this batch and this source, and each column is sent only
+    /// where the record holds nothing: the same record there is done, another value refuses the row
+    /// (<see cref="BulkWriteCodes.StoredValueDiffers"/>).
     /// </summary>
     public required BulkWritePass Pass { get; init; }
 
@@ -90,7 +93,8 @@ public sealed record BulkWriteRequest
 
     /// <summary>
     /// The columns the first pass leaves to a later one. A later pass names every column of its rows here. A first pass may name them, so that
-    /// a column no later pass can fill is refused before the rows are there. Each is judged by <see cref="DeferredColumnRule"/>
+    /// a column no later pass can fill is refused before the rows are there; it then says which trigger policy applies or that none does
+    /// (<see cref="BulkWriteCodes.TriggerPolicyUnstated"/>), on every table. Each is judged by <see cref="DeferredColumnRule"/>
     /// (<see cref="BulkWriteCodes.DeferredColumnRefused"/>) and by the batch's trigger policy, which may not test one
     /// (<see cref="BulkWriteCodes.DeferredPolicyColumnRefused"/>).
     /// </summary>
@@ -122,8 +126,10 @@ public sealed record BulkWriteRequest
     /// The batch's approved trigger policy (spaarke-data-onboarding-r1 task 044), or null: then no row is stamped. With it, a row that
     /// the policy stamps (<see cref="ImportTriggerPolicy.DecideDontMonitorStamp"/>) is created with the Don't Monitor flag. Such a row is
     /// only ever created: when its record is already there, nothing of the row is sent. So only a first pass takes the policy. On a table whose
-    /// rows take the stamp (<see cref="LandingColumns.MonitoringStampTables"/>) it gives either the policy or
-    /// <see cref="NoTriggerPolicyApplies"/>, never neither. That it is the approved policy is the caller's check; its hash is part of every chunk's hash and is stated in <see cref="BulkWriteResult.TriggerPolicyHash"/>.
+    /// rows take the stamp (<see cref="LandingColumns.MonitoringStampTables"/>), and on any table when it names
+    /// <see cref="DeferredColumns"/>, a first pass gives either the policy or <see cref="NoTriggerPolicyApplies"/>, never neither. That it is
+    /// the approved policy is the caller's check; its hash is part of every chunk's hash and is stated in
+    /// <see cref="BulkWriteResult.TriggerPolicyHash"/>.
     /// </summary>
     public ImportTriggerPolicy? TriggerPolicy { get; init; }
 
