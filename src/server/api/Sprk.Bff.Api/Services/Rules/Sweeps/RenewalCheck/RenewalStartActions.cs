@@ -83,12 +83,12 @@ internal sealed class RenewalStartActions
             var planned = right.Slots.FirstOrDefault(s => s.Plan.Expected.Slot == record.Key.Slot);
             var kept = stored.Slot(record.Key);
             var slot = SlotOf(right, record, planned) with { LastStart = kept?.LastStart };
-            decided.Add((slot, RenewalStartRules.WithoutReads(slot) ?? await WithReadsAsync(slot, planned!.Plan.Expected, a => kept?.AttemptsFor(record.StartInputsOf(a)) ?? 0).ConfigureAwait(false)));
+            decided.Add((slot, RenewalStartRules.WithoutReads(slot) ?? await WithReadsAsync(slot, (record.Abandoned ?? planned!.Plan).Expected, a => kept?.CountFor(record.StartInputsOf(a))).ConfigureAwait(false)));
         }
 
         return RenewalStartRules.OfRight(decided, runs?.Known, now);
 
-        async Task<RenewalStartDecision> WithReadsAsync(RenewalStartSlot slot, ExpectedRenewalResult expected, Func<Guid, int> resentOf)
+        async Task<RenewalStartDecision> WithReadsAsync(RenewalStartSlot slot, ExpectedRenewalResult expected, Func<Guid, RenewalKeptCount?> resentOf)
         {
             RenewalStartDecision? decision = null;
             try
@@ -143,13 +143,17 @@ internal sealed class RenewalStartActions
     private static RenewalStartSlot SlotOf(RenewalCheckRight right, RenewalCheckRecord record, RenewalCheckSlot? planned) => new()
     {
         Slot = record.Key.Slot,
-        Period = record.Period,
-        DueDate = record.Period is null ? null : record.DueDate,
+        Period = record.AskedPeriod,
+        DueDate = record.AskedPeriod is null ? null : record.AskedDueDate ?? record.Abandoned?.Expected.DueDate,
         IsPlanned = (planned?.Plan.Expected ?? right.OfTheWhole)?.Status is not ExpectedRenewalStatus.CouldNotPlan && !right.HistoryUnreadable,
-        Fingerprint = planned?.Plan.Fingerprint,
+        Fingerprint = (record.Abandoned ?? planned?.Plan)?.Fingerprint,
         Results = record.Outcome.Results,
         NotChecked = record.NotChecked,
-        PlannedAgain = record.Period is { } period && planned?.NewestAttempts.ContainsKey(period) == true,
+        IsAbandoned = record.Abandoned is not null,
+        IsWithoutRecord = record.IsWithoutRecord,
+        ForAPerson = record.ForAPerson,
+        IsTakenOver = record.IsTakenOver,
+        PlannedAgain = record.AskedPeriod is { } period && planned?.NewestAttempts.ContainsKey(period) == true,
         HeldPeriods = [.. right.HeldItems.Where(h => h.Slot == record.Key.Slot).Select(h => h.Period)],
         FamilyIsUnknown = right.FamilyIsUnknown,
     };

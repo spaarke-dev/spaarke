@@ -365,7 +365,7 @@ Alerts in the code today:
 | `rules:run-failed` | Warning | A run of the rules job `rules.evaluate` ended without success and is not tried again: after its last delivery, or at once when a retry cannot help. One row per reason code; "Reason Code" shows it | A person closes it |
 | `rules:run-stopped-other` | Warning | The same, for every reason code that is not on the list in `SystemAlertReason`. One row for all of them; the code is in the application log only | A person closes it |
 | `rules:renewal-check-not-finished` | Critical | The job `system-alert-sweep` finds that the daily renewal check is late. Asked only while `Rules:IpRenewals:Enabled` is `true`. Late: `Rules:RenewalCheck:Mode` is not `Raise`, or the check's record of its last run cannot be used, or no check ended in the last 26 hours and either the first try since then is older than that, or there was no try within an hour. That hour begins at the first run of the job `rules-renewal-check` after the BFF started, or at `Rules:RenewalCheck:DailyStartUtc` of that day when that run comes before it | The same job finds that a check ended in the last 26 hours, or that the renewals are off. A new try does not close it: the row stays as it is while the first try is 26 hours old or younger, or while that hour runs. When the record cannot be read, the row stays as it is and the run of the job fails |
-| `rules:renewal-check-look` | Warning | A complete renewal check in mode `Raise` found something for an administrator. No number; the log line with the correlation id has what was found. For close records: [the steps](#close-records-that-the-renewal-check-cant-use). For finding tasks without an owner: [the steps](#finding-tasks-that-the-renewal-check-cant-make) | A person closes it. The next check opens it again while there is something |
+| `rules:renewal-check-look` | Warning | A complete renewal check in mode `Raise` found something for an administrator. No number; the log line with the correlation id has what was found. For close records: [the steps](#close-records-that-the-renewal-check-cant-use). For finding tasks without an owner: [the steps](#finding-tasks-that-the-renewal-check-cant-make). For rights that it can't check: [the steps](#rights-that-the-renewal-check-cant-check) | A person closes it. The next check opens it again while there is something |
 | `rules:renewal-findings-unassigned` | Warning | A complete renewal check in mode `Raise` ends with open tasks "Check the renewals of this IP right" that are assigned to nobody. "Affected" is their number | A complete check finds none, could check every right, and could bring the task of each right up to date. Also when the renewals are off or the mode is not `Raise` |
 
 The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
@@ -421,6 +421,32 @@ The renewal check makes the task "Check the renewals of this IP right" only when
 | `record_owner_secure_parent_not_isolated` | The right, or a record it is filed under, is marked as a Secure Record but isn't owned in the Secure Record business unit |
 | `record_owner_secure_team_unresolved` | The owner team of the Secure Record business unit is missing, or there is more than one |
 | `record_owner_secure_bu_ambiguous` | More than one business unit has the name of the Secure Record business unit |
+
+#### Rights that the renewal check can't check
+
+A right counts when the check could not check it for 3 days: from the first daily check that could not, until one that checked it completely. It counts at once when the check can't read or write what it remembers of the right (the rows of `sprk_renewalcheck`). However many rights there are, it is one alert. A right whose family isn't known has a finding of its own and doesn't count here; the days without the family aren't counted for another cause either. When the log line says "an unknown number are in no row", the Reason Code of the run-state row of `sprk_renewalcheck` holds something other than `renewal_check.memory_unavailable:{number}`: the check keeps that text and counts it as a case until the text is gone.
+
+The log has one line for the check, with the correlation id of the alert and event 50584 (`RightsNotChecked`): `could not check {number} rights, ... The first of them: {right id} ({code}), ...`, at most 50 rights. In the mode `ReportOnly` there is the same line and no alert. Rights that the line counts as "in no row" are named, at most 50 of them, in an earlier line with the same id and event.
+
+What a check leaves out one period at a time is no case of the alert. It is in the log in every mode with event 50585 (`LeftOut`): `left out {number} periods ({reason}={number}, ...): {right id} ({reason}, period {n}), ...`, one line or more for each run of the job, all with the id of the check. The reasons: `renewal_check.task_not_placed` (a Task can't be placed at a right; a person has the finding of that Task), `later_period` and `left_behind` (a kept decision that nobody can change any more, because a later period stands or a reinstatement left the period behind).
+
+**What to do.**
+
+1. Look at how many rights there are and at their codes. Many rights with one code have one central cause: look for that first, not at single rights.
+2. Search the log for the right id at the times of the last checks. The line with event 50572 (`NotRead`) or 50574 (`NotRecorded`) has the type of the error.
+3. Correct what the code says:
+
+   | Code | What to correct |
+   |---|---|
+   | `renewal_check.rows_unavailable`, `.tasks_unavailable`, `.attempts_unavailable`, `.runs_unavailable`, `.actions_unavailable`, `.completions_unavailable` | The renewal rows, the Tasks, the Actions or the runs of the right can't be read: the application's permissions in Dataverse, or its availability |
+   | `renewal_check.run_incomplete` | A run of the right isn't stored whole: look at its row in `sprk_processingjob` |
+   | `renewal_check.facts_unavailable`, `.facts_not_found`, `.facts_not_live` | The facts of the right can't be read, or aren't read from IP in this environment |
+   | `renewal_check.links_pending`, `.facts_and_rows_differ` | The links or the renewal rows of the right are still being written, for days: see why that isn't done |
+   | `renewal_check.seal_unavailable` | The recorded start of sealing can't be read |
+   | `renewal_check.not_recorded`, and every right "in no row" | The application can't read or write its rows in `sprk_renewalcheck`: its permissions on that table, or its availability |
+
+4. For a right with a date soon, look at the right itself until it is checked again.
+5. Close the alert. The next complete check opens it again while there is such a right. One complete check of a right sets its days back to zero.
 
 #### Close records that the renewal check can't use
 

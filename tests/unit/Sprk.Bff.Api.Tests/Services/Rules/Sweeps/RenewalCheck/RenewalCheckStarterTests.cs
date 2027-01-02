@@ -110,7 +110,7 @@ public sealed class RenewalCheckStarterTests
     }
 
     /// <summary>Between the walk over the rights and the first start: the read of what is to be started.</summary>
-    private static void BeforeTheStarts(RenewalCheckJobWorld world, Action happens)
+    internal static void BeforeTheStarts(RenewalCheckJobWorld world, Action happens)
     {
         var done = false;
         world.Table.Seen = query =>

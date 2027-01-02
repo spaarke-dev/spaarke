@@ -180,7 +180,7 @@ internal sealed class RenewalCheckReaderWorld
         new RenewalInputsReader(Dataverse, new ServiceCollection().AddSingleton<IFactResolver>(new StubFactResolver(Resolve)).BuildServiceProvider(),
             PlannerClock, RenewalGuards.Switch(RenewalsAreOn), NullLogger<RenewalInputsReader>.Instance),
         new RunRecorder(Dataverse, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
-        Attempts, Mistakes.Statements(), (id, _) => Task.FromResult(ReleaseRead(id)), Log.For<RenewalCheckReader>());
+        Attempts, Mistakes.Statements(), Mistakes.Reinstatements(), (id, _) => Task.FromResult(ReleaseRead(id)), Log.For<RenewalCheckReader>());
 
     /// <summary>The reads for the decision what to start (task 405o).</summary>
     internal RenewalStartActions StartActions() =>
@@ -357,7 +357,7 @@ internal sealed class RenewalCheckReaderWorld
     internal Guid AddRun(
         int period = 1, Guid? action = null, Guid? right = null, string pass = "evaluate", RulesRunStatus status = RulesRunStatus.Completed, string? error = null, bool planned = true,
         RunExecution? execution = null, string evaluatedAt = "2026-12-01T09:00:00Z", DateTime? modifiedOn = null, Guid? by = null, bool truncated = false, bool keepsPlan = true, bool renewals = true,
-        RenewalInputs? inputs = null,
+        RenewalInputs? inputs = null, string? standing = null, RunDiagnostic? diagnostic = null,
         params (string Member, string State, string? Code, Guid? EventId)[] intents)
     {
         var source = action ?? Action;
@@ -372,10 +372,11 @@ internal sealed class RenewalCheckReaderWorld
             Status = status,
             EvaluatedAt = evaluatedAt,
             ErrorCode = error,
+            Diagnostics = diagnostic is null ? null : [diagnostic],
         };
         if (planned)
         {
-            var plan = PlanOf(source, period);
+            var plan = PlanOf(source, period, standing, hasRecord: intents.Any(i => i.Member == RenewalMembers.DoNotPay));
             if (!renewals)
                 plan = plan with { Intents = [] };
             using var document = JsonDocument.Parse(PlanJson.Canonical(plan));
@@ -472,7 +473,7 @@ internal sealed class RenewalCheckReaderWorld
         return Put(row);
     }
 
-    private static OutcomePlan PlanOf(Guid action, int period)
+    private static OutcomePlan PlanOf(Guid action, int period, string? standing, bool hasRecord)
     {
         var rule = RenewalWorld.RuleOf(FeeRule, 1);
         var due = new LocalDate(2027, 2, 16);
@@ -491,9 +492,9 @@ internal sealed class RenewalCheckReaderWorld
                 new RaiseRenewalIntent
                 {
                     IntentId = IntentId.Compute(action.ToString("D"), rule, IntentKind.RaiseRenewal, key), MemberKey = key, Gate = ContentGate.Auto, Trace = trace, PeriodNumber = period,
-                    PeriodKind = ParametersCyclePeriodKind.Annuity, BasisDate = due, BasisDateKind = "GRANT", DueDate = due, NextRenewalDate = due,
+                    PeriodKind = ParametersCyclePeriodKind.Annuity, BasisDate = due, BasisDateKind = "GRANT", DueDate = due, NextRenewalDate = due, StandingDecision = standing,
                 },
-                .. new[] { "instruction", "due", "grace" }.Select(m => RenewalWorld.TaskOf(action, trace, key + "/" + m, "PAT.RENEWAL.DEADLINE", due)),
+                .. new[] { "instruction", "due", "grace" }.Concat(hasRecord ? [RenewalMembers.DoNotPay] : []).Select(m => RenewalWorld.TaskOf(action, trace, key + "/" + m, "PAT.RENEWAL.DEADLINE", due)),
             ],
             Diagnostics = [],
         };
@@ -549,9 +550,12 @@ internal sealed class RenewalCheckReaderWorld
 
     // ── Dataverse ──
 
+    /// <summary>The table of IP's Decision Records, which are those of <see cref="Mistakes"/>.</summary>
+    internal const string DecisionRecords = "sprk_decisionrecord";
+
     private EntityCollection Answer(QueryExpression query)
     {
-        var rows = Table(query.EntityName).Values.Where(r => Matches(r, query.Criteria)).OrderBy(r => r.Id).ToList();
+        var rows = (query.EntityName == DecisionRecords ? Mistakes.Records : (IEnumerable<Entity>)Table(query.EntityName).Values).Where(r => Matches(r, query.Criteria)).OrderBy(r => r.Id).ToList();
         if (query.PageInfo is { Count: > 0 } page)
         {
             var size = Math.Min(page.Count, RowsPerPage);

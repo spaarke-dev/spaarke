@@ -22,6 +22,8 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 /// remembered of them is said until it is settled and is then gone; the slots that are not expected, have no row and have a held item, asked the same way, so that the item is said
 /// on the first check; and the right as a whole, with no slot, when none is expected, when a Task is in none of these slots, or
 /// when there is a row for it. Each Task is compared once.</para>
+/// <para><b>The standing decision.</b> What today's instruction decides of a period is compared with what the period's row holds and, once the runs are read, with the last plan that was
+/// applied. Asked are the expected period and, where a slot expects nothing, the newest one that stands abandoned under an instruction (<see cref="RenewalCheckRight.OfAbandoned"/>).</para>
 /// <para><b>The runs</b> are read once, for a right with any result but agreement or "nothing due", for one with a Task that is not verified and for one with an Action whose run
 /// failed; the comparison is then asked again with them, and only its second answer is recorded.</para>
 /// <para><b>Beside the comparison</b> stand the right's ended periods, the office zones of its open ones and its failed runs (<see cref="RenewalOwnCodes"/>), each said only where the
@@ -123,7 +125,7 @@ internal sealed class RenewalCheckService
                 if (tick.FindingTasks is { } tasks)
                 {
                     // After the record: a fault of this step is counted there, and changes neither the record nor the answer about the right.
-                    var notChecked = records.Any(IsNotCompared);
+                    var notChecked = records.Any(r => r.IsNotCompared);
                     page.Count(await tasks.KeepAsync(
                         new RenewalFindingWork(
                             right.RightId,
@@ -186,10 +188,10 @@ internal sealed class RenewalCheckService
     /// <summary>Compares what was read of one right and, when the tick asks for it, decides what each slot would start: a read of that which faults is the code of a decision. Writes nothing.</summary>
     private async Task<Compared> CompareAsync(RenewalCheckRight right, RenewalCheckRows stored, RenewalCheckTick tick, CancellationToken ct)
     {
-        var check = new RightCheck(right, stored, tick.Release, tick.PassStartedOn, _clock.GetUtcNow());
+        var check = new RightCheck(right, stored, tick.Release, tick.PassStartedOn, _clock.GetUtcNow(), decides: tick.StartActions is not null);
         var records = check.Compare(runs: null);
         RenewalCheckRuns? runs = null;
-        if (right.HasUnverifiedTask || right is { IsJudged: true, Closed: false, ActionsWithFailedRun.Count: > 0 } || records.Any(Differs))
+        if (right.HasUnverifiedTask || right is { IsJudged: true, Closed: false, ActionsWithFailedRun.Count: > 0 } || records.Any(Differs) || check.AsksTheRuns(records))
         {
             runs = await _reader.ReadRunsAsync(right, tick.Release, tick.Seal, ct).ConfigureAwait(false);
             if (runs.Code is { } code)
@@ -206,35 +208,57 @@ internal sealed class RenewalCheckService
         {
             var decisions = await starts.DecideAsync(right, records, runs, completions, stored, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
             records = [.. records.Select(r => r with { Start = decisions[r.Key.Slot ?? string.Empty] })];
+            records = [records[0] with { Own = [.. WithReasons(records[0].Own, records)] }, .. records.Skip(1)];
             records = [.. records.Select(r => r with { Own = [.. r.Own, .. OfTheStart(r, records, right.HeldItems)] })];
+            records = [records[0] with { Own = [.. records[0].Own, .. check.DecisionsNotTold(records)] }, .. records.Skip(1)];
         }
 
         return new Compared(null, check, records, runs);
     }
 
     /// <summary>
-    /// What a person is to know of the decision about one slot (<see cref="RenewalOwnCodes.StartNeedsPerson"/>), said of the period it is about: the expected one, or the one of an item that is
-    /// not needed. Not what a finding says already: a code of the comparison, or one a run ended with.
+    /// What a person is to know of the decision about one slot (<see cref="RenewalOwnCodes.StartNeedsPerson"/>), said of the period it is about (<see cref="RenewalCheckRecord.AskedPeriod"/>), or the
+    /// one of an item that is not needed. Not what a finding says already: a code of the comparison, one a run ended with, or that the period has no record, unless this is said instead of it
+    /// (<see cref="IsInsteadOfNoRecord"/>).
     /// </summary>
     internal static IEnumerable<RenewalOwnFinding> OfTheStart(RenewalCheckRecord record, IReadOnlyList<RenewalCheckRecord> ofTheRight, IReadOnlyList<RenewalHeldItem> items)
     {
         var start = record.Start!;
-        bool IsNotApplied(RenewalCheckResult result) => result.Code == RenewalCheckCodes.RunNotApplied && result.Period == record.Period;
-        if (start.IsShown ? !record.Outcome.Results.Any(IsNotApplied) : start is { NeedsPerson: true, Code: { } code and not RenewalItemCodes.NotNeeded } && !IsSaid(code))
-            yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = record.Period, Reason = start.Code };
+        var asked = record.AskedPeriod;
+        bool IsNotApplied(RenewalCheckResult result) => result.Code == RenewalCheckCodes.RunNotApplied && result.Period == asked;
+        if ((!record.IsWithoutRecord || IsInsteadOfNoRecord(start))
+            && (start.IsShown ? !record.Outcome.Results.Any(IsNotApplied) : start is { NeedsPerson: true, Code: { } code and not RenewalItemCodes.NotNeeded } && !IsSaid(code)))
+            yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = asked, Reason = start.Code };
 
         if (start.Code == RenewalItemCodes.NotNeeded || start.Beside == RenewalItemCodes.NotNeeded)
         {
-            foreach (var period in items.Where(i => i.Slot == record.Key.Slot && i.Period != record.Period).Select(i => i.Period).Distinct().Order())
+            foreach (var period in items.Where(i => i.Slot == record.Key.Slot && i.Period != asked).Select(i => i.Period).Distinct().Order())
                 yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = period, Reason = RenewalItemCodes.NotNeeded };
         }
 
         bool IsSaid(string code) =>
             record.Outcome.Results.Any(r => r.Code == code || (r.Reason == code && IsNotApplied(r)))
-            || ofTheRight.SelectMany(r => r.Own).Any(f => f.Period == record.Period
+            || ofTheRight.SelectMany(r => r.Own).Any(f => f.Period == asked
                 ? f.Code == code || (f.Code == RenewalOwnCodes.RenewalRunFailed && f.Reason == code)
                 : f is { Code: RenewalOwnCodes.RenewalRunFailed, Period: null } && f.Reason == code);
     }
+
+    /// <summary>
+    /// The findings with why an abandoned period has no record, as the decision about the period says it. Of a period whose attempts are used, or of which it can't be told what keeps the record from being made,
+    /// <see cref="OfTheStart"/> says that in its place: a period has one finding.
+    /// </summary>
+    private static IEnumerable<RenewalOwnFinding> WithReasons(IReadOnlyList<RenewalOwnFinding> found, IReadOnlyList<RenewalCheckRecord> records)
+    {
+        foreach (var finding in found)
+        {
+            var start = finding.Code == RenewalOwnCodes.AbandonedWithoutRecord ? records.FirstOrDefault(r => r.IsWithoutRecord && r.AskedPeriod == finding.Period)?.Start : null;
+            if (start is null || !IsInsteadOfNoRecord(start))
+                yield return start is { Kind: RenewalStartKind.Show } ? finding with { Reason = start.Code } : finding;
+        }
+    }
+
+    private static bool IsInsteadOfNoRecord(RenewalStartDecision start) =>
+        start is { Kind: RenewalStartKind.Show, Code: RenewalStartCodes.AttemptsUsed or RenewalStartCodes.OpenWorkNotTold };
 
     /// <summary>
     /// Reads everything of one right again, the check's own rows first, and decides again what each of its slots would start (task 405o), by the same code as the walk. Nothing is recorded.
@@ -299,13 +323,6 @@ internal sealed class RenewalCheckService
         ];
     }
 
-    /// <summary>
-    /// A part of the right was not compared: a period that was not checked, a history that cannot be relied on, or a plan that could not be made. That nothing was found there
-    /// does not say that nothing is left.
-    /// </summary>
-    private static bool IsNotCompared(RenewalCheckRecord record) =>
-        record.NotChecked is not null || record.Outcome.Results.Any(r => r.Code is RenewalCheckCodes.HistoryUnreadable or RenewalCheckCodes.CouldNotPlan);
-
     /// <summary>A result that the runs may change, or a finding of the check itself. With a history that cannot be relied on nothing is compared, so no run changes that.</summary>
     private static bool Differs(RenewalCheckRecord record) =>
         record.Own.Count > 0 || record.Outcome.Results.Any(r => r.Next != RenewalCheckNext.None && r.Code != RenewalCheckCodes.HistoryUnreadable);
@@ -339,9 +356,20 @@ internal sealed class RenewalCheckService
     // ── One right ──
 
     /// <summary>The comparisons of one right: what is asked for each slot, and what is recorded of the answers.</summary>
-    private sealed class RightCheck(RenewalCheckRight right, RenewalCheckRows stored, CompiledRuleIndex release, DateTimeOffset passStartedOn, DateTimeOffset now)
+    private sealed class RightCheck(RenewalCheckRight right, RenewalCheckRows stored, CompiledRuleIndex release, DateTimeOffset passStartedOn, DateTimeOffset now, bool decides)
     {
         private readonly IReadOnlyList<ExpectedRenewalResult> _today = [.. right.Slots.Select(s => s.Plan.Expected)];
+
+        /// <summary>The periods that stand abandoned under an instruction and of which it can't be told whether they have open work.</summary>
+        private readonly HashSet<int> _workNotTold = [];
+
+        private readonly HashSet<RenewalLeftOut> _leftOut = [];
+
+        /// <summary>The periods with a Task that no slot or no trusted run places.</summary>
+        private IReadOnlySet<int> _notPlaced = new HashSet<int>();
+
+        /// <summary>The periods with something that nobody could settle any more, and that is neither a finding nor a line of the Task.</summary>
+        internal IReadOnlyList<RenewalLeftOut> LeftOut => [.. _leftOut.OrderBy(l => l.Period).ThenBy(l => l.Why)];
 
         /// <summary>The Tasks that were compared, each placed at this right.</summary>
         internal IReadOnlyList<RenewalCheckTask> Tasks { get; private set; } = [];
@@ -361,10 +389,23 @@ internal sealed class RenewalCheckService
             var notPlaced = all.Where(t => t.Row.AppCreated && (t.Row.Slot == RenewalCheckTask.NoSlot || Unplaced.Any(u => u.TaskId == t.Row.Id && u.RightId is null)))
                 .Select(t => t.Row.Period).ToHashSet();
 
+            _notPlaced = notPlaced;
+            _workNotTold.Clear();
+            _leftOut.Clear();
+            RenewalOwnFinding[] withoutRecord = [.. AbandonedWithoutRecord(notPlaced)];
             var records = Asked().Select(a => RecordOf(a.Slot, a.Tasks, runs, notPlaced)).ToList();
-            records[0] = records[0] with { Own = [.. records[0].Own, .. AbandonedWithoutRecord(notPlaced)] };
+            records[0] = records[0] with { Own = [.. records[0].Own, .. withoutRecord] };
             return records;
         }
+
+        /// <summary>
+        /// The runs may say more of a slot whose row agrees: something was started for it or is waited for, or its inputs are not known to be the ones it was decided about last, so that the last plan that was applied
+        /// may hold another decision than today's. A tick that decides nothing stores no inputs, so it does not ask for a slot that has none.
+        /// </summary>
+        internal bool AsksTheRuns(IReadOnlyList<RenewalCheckRecord> records) => right is { IsJudged: true, Closed: false } && records.Any(r =>
+            stored.Slot(r.Key)?.Start is not null || (r.Period is { } period && InstructionOf(RowAt(period)?.Decision) is not null && IsAsked(InputsOf(r))));
+
+        private bool IsAsked(RenewalStoredInputs inputs) => inputs != RenewalStoredInputs.Equal && (decides || inputs != RenewalStoredInputs.NoneStored);
 
         /// <summary>A Task that is not verified is this right's only when a trusted run of the right names it; the Tasks the runs added are named by one.</summary>
         private (IReadOnlyList<RenewalCheckTask> Tasks, IReadOnlyList<RenewalUnplacedTask> Unplaced) Placed(IReadOnlyList<RenewalCheckTask> all, RenewalCheckRuns runs)
@@ -431,8 +472,13 @@ internal sealed class RenewalCheckService
             if (memory.ExpectedPeriod is { } before && expected.Status == ExpectedRenewalStatus.NothingDue && _today.Any(e => e.Status == ExpectedRenewalStatus.Planned && e.Period == before))
                 memory = memory with { ExpectedPeriod = null };
 
-            var outcome = RenewalComparison.Compare(right.InputFor(slot, memory, runs, tasks), now);
-            var held = outcome.Results.Where(r => r.Period is { } period && notPlaced.Contains(period) && SaysAbsent(r)).ToList();
+            var abandoned = expected.Status == ExpectedRenewalStatus.NothingDue && !right.Closed ? right.OfAbandoned.FirstOrDefault(p => p.Expected.Slot == expected.Slot) : null;
+            var asked = (abandoned ?? slot.Plan).Expected;
+            var (differs, forAPerson) = StandingOf(asked, runs);
+            var outcome = RenewalComparison.Compare(right.InputFor(slot, memory, runs, tasks) with { StandingDiffersAt = differs ? asked.Period : null }, now);
+
+            // That an abandonment differs from today's instruction says nothing of a Task, so one that is not placed does not withhold it.
+            var held = outcome.Results.Where(r => r.Period is { } period && notPlaced.Contains(period) && SaysAbsent(r) && !(abandoned is not null && r.Code == RenewalCheckCodes.StandingDiffers)).ToList();
             var planned = !right.Closed && expected.Status == ExpectedRenewalStatus.Planned;
             return new RenewalCheckRecord(key, outcome with { Results = [.. outcome.Results.Except(held)] })
             {
@@ -440,14 +486,57 @@ internal sealed class RenewalCheckService
                 Period = planned ? expected.Period : null,
                 DueDate = planned ? expected.DueDate : outcome.Remember.ExpectedPeriod is not null ? kept?.DueDate : null,
                 DueDates = right.Rows.Where(r => r is { Trusted: true, DueDate: not null }).ToDictionary(r => r.Period, r => r.DueDate!.Value),
-                Fingerprint = planned && slot.Plan.Fingerprint is { } inputs ? new RenewalStoredFingerprint(inputs, RenewalInputsFingerprint.PlannerNumber) : null,
+                Fingerprint = decides && planned && slot.Plan.Fingerprint is { } inputs ? new RenewalStoredFingerprint(inputs, RenewalInputsFingerprint.PlannerNumber) : null,
                 LastTaskId = LastSeen(expected, tasks) ?? kept?.LastTaskId,
                 RowSlots = tasks.Where(t => t.Row.Slot != RenewalCheckTask.NoSlot).ToDictionary(t => t.Row.Id, t => t.Row.Slot),
                 NotChecked = held.Count > 0 ? RenewalServiceReasons.TaskNotPlaced : null,
                 OfTheRight = OfTheRight(),
+                Abandoned = abandoned,
+                ForAPerson = forAPerson,
                 Own = [.. Own(expected, tasks, planned, outcome)],
             };
         }
+
+        /// <summary>
+        /// Whether today's instruction decides otherwise of the asked period than its row holds, or than the last plan that was applied to it, and why a person decides then. Nothing is asked of
+        /// a period that a person decided, and a kept decision is not compared while the right's family, which an instruction may come from, is not known.
+        /// </summary>
+        private (bool Differs, string? ForAPerson) StandingOf(ExpectedRenewalResult asked, RenewalCheckRuns? runs)
+        {
+            if (right.Closed || !right.IsJudged || asked is not { Slot: { } slot, Period: { } period, InstructionDecides: { } today } || RowAt(period) is not { Decision: { } decision } row)
+                return (false, null);
+            if (decision == IpRenewalRowDecision.NotTold)
+                return (false, RenewalStartCodes.StandingNotTold);
+            if (InstructionOf(decision) is not { } holds)
+                return (false, null);
+            if (row.IsKept)
+                return (false, holds == today || right.FamilyIsUnknown ? null : row.Kept == IpRenewalKept.PaymentStepMissing ? RenewalStartCodes.StandingNotTold : RenewalStartCodes.StandingKept);
+            return (holds != today || (runs?.DecisionOf(slot, period) is { } applied && applied != today), null);
+        }
+
+        private IpRenewalPeriodRow? RowAt(int period) => right.OwnRows.FirstOrDefault(r => r.Period == period);
+
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader never gives. A new member does not build (CS8509) until it is named here.
+        /// <summary>What the instruction decides when a row holds <paramref name="decision"/>, as <see cref="ExpectedRenewalResult.InstructionDecides"/> says it; null for one that is no instruction's.</summary>
+        private static string? InstructionOf(IpRenewalRowDecision? decision) => decision is not { } held ? null : held switch
+        {
+            IpRenewalRowDecision.None => RenewalStandingDecision.None,
+            IpRenewalRowDecision.Pay => RenewalStandingDecision.PayAuto,
+            IpRenewalRowDecision.Abandon => RenewalStandingDecision.DoNotRenew,
+            IpRenewalRowDecision.ByPerson or IpRenewalRowDecision.NotTold => null,
+        };
+#pragma warning restore CS8524
+
+        /// <summary>
+        /// The periods with a decision of which it can't be told whose it is and that no slot's decision is about, as what a person is to know (<see cref="RenewalStartCodes.StandingNotTold"/>).
+        /// Not one that a later period stands after. With them the payments that IP keeps before a period that ended without a completion, as one that was not paid: the series ended there, so today's plan says no decision for them.
+        /// </summary>
+        internal IEnumerable<RenewalOwnFinding> DecisionsNotTold(IReadOnlyList<RenewalCheckRecord> records) => right.Closed || !right.IsJudged ? [] : right.OwnRows
+            .Where(r => ((r.Decision == IpRenewalRowDecision.NotTold && !right.StandsAfter(r.Period)) || IsKeptBeforeTheEnd(r)) && !right.IsInAnEndedBlock(r.Period) && records.All(of => of.AskedPeriod != r.Period))
+            .Select(r => new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = r.Period, Reason = RenewalStartCodes.StandingNotTold, RowIds = [r.Id], OfTheRight = true });
+
+        private bool IsKeptBeforeTheEnd(IpRenewalPeriodRow row) => row is { IsKept: true, Decision: IpRenewalRowDecision.Pay }
+            && right.OwnRows.Any(r => r.Period > row.Period && RenewalCheckRight.EndOf(r) == RenewalPeriodEnd.WithoutCompletion);
 
         /// <summary>The result says that something is not there, or would start the period.</summary>
         private static bool SaysAbsent(RenewalCheckResult result) =>
@@ -486,29 +575,55 @@ internal sealed class RenewalCheckService
 
         /// <summary>
         /// The periods IP has as abandoned and of which the engine has no open Task and no closed record, which is a do-not-pay Task or one that was closed with an answer. Not a
-        /// period the right's reinstatements leave behind, one with a Task that is not placed, or one of a right whose renewals the engine does not manage. Said of closed
-        /// rights too: a right is often closed once its renewal is abandoned. <see cref="With"/> leaves out a period the engine never raised.
+        /// period the right's reinstatements leave behind, which is counted only (<see cref="LeftOut"/>), one with a Task that is not placed, or one of a right whose renewals the engine does not manage. Said of closed
+        /// rights too: a right is often closed once its renewal is abandoned. <see cref="With"/> leaves out a period the engine never raised and one that a person abandoned with a Decision Record. Of a period that an instruction abandoned an item
+        /// that waits for a person is open work too, and one whose open work can't be told is kept apart (<see cref="_workNotTold"/>).
         /// </summary>
         private IEnumerable<RenewalOwnFinding> AbandonedWithoutRecord(HashSet<int> notPlaced)
         {
             if (!right.IsJudged)
                 yield break;
-            foreach (var row in right.Rows.Where(r => r is { Trusted: true, Outcome: { } outcome } && IsAbandoned(outcome) && !notPlaced.Contains(r.Period)
-                && !IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = r.Id, PeriodNumber = r.Period, PeriodsCovered = r.PeriodsCovered }, right.SkippedThroughPeriod)).OrderBy(r => r.Period))
+            foreach (var left in right.PeriodRows.Where(r => r.Trusted && r.RuleKey is not null && IsLeftBehind(r.Id, r.Period, r.PeriodsCovered)))
             {
-                if (!Tasks.Any(t => t.Row.AppCreated && t.Row.Period == row.Period
-                    && (t.Row.State == RenewalTaskState.Open || t.Row.Member == RenewalMembers.DoNotPay || t.Row.Outcome is not (null or ContentCompletionOutcome.Missed))))
+                if (left is { Decision: IpRenewalRowDecision.Pay, IsKept: true } || (left.Outcome is { } ended && IsAbandoned(ended) && !notPlaced.Contains(left.Period) && IsWithoutRecord(left.Period)))
+                    _leftOut.Add(new RenewalLeftOut(left.Period, IpRenewalKept.LeftBehind));
+            }
+
+            foreach (var row in right.Rows.Where(r => r is { Trusted: true, Outcome: { } outcome } && IsAbandoned(outcome) && !IsLeftBehind(r.Id, r.Period, r.PeriodsCovered)).OrderBy(r => r.Period))
+            {
+                var byInstruction = row.Outcome is { } held && RenewalCheckRight.EndOf(held) == RenewalPeriodEnd.AbandonedByInstruction;
+                if (byInstruction && IsNotTold(row.Period))
+                    _workNotTold.Add(row.Period);
+                if (notPlaced.Contains(row.Period) || (byInstruction && (_workNotTold.Contains(row.Period) || right.HeldItems.Any(h => h.Period == row.Period))))
+                    continue;
+                if (IsWithoutRecord(row.Period))
                 {
                     yield return new RenewalOwnFinding(RenewalOwnCodes.AbandonedWithoutRecord) { Period = row.Period, RowIds = [row.Id], OfTheRight = true };
                 }
             }
+
+            bool IsWithoutRecord(int period) => !Tasks.Any(t => t.Row.AppCreated && t.Row.Period == period
+                && (t.Row.State == RenewalTaskState.Open || t.Row.Member == RenewalMembers.DoNotPay || t.Row.Outcome is not (null or ContentCompletionOutcome.Missed)));
+
+            // No verified Task answers for the period, and one of it is not placed, was changed, has a status that is not known, or is open without a seal.
+            bool IsNotTold(int period)
+            {
+                var own = Tasks.Where(t => t.Row.AppCreated && t.Row.Period == period).ToList();
+                return !own.Exists(t => t.Row.Counts && !t.StatusIsUnknown
+                        && (t.Row.State == RenewalTaskState.Open || t.Row.Member == RenewalMembers.DoNotPay || t.Row.Outcome is not (null or ContentCompletionOutcome.Missed)))
+                    && (notPlaced.Contains(period) || own.Exists(t => t.StatusIsUnknown || t.Row.Seal == RenewalTaskSeal.Mismatch || (!t.Row.Counts && t.Row.State == RenewalTaskState.Open)));
+            }
         }
+
+        /// <summary>The right's reinstatement, as it was read and verified, leaves the period behind.</summary>
+        private bool IsLeftBehind(Guid id, int period, int? covered) =>
+            IpRenewalHistory.IsSkipped(new IpRenewalDecisionRow { Id = id, PeriodNumber = period, PeriodsCovered = covered }, right.SkippedThroughPeriod);
 
         // ── Ended periods, office zones and failed runs ──
 
         /// <summary>What the records and the zones would say of periods that only a read settles (<see cref="RenewalCheckReader.ReadCompletionsAsync"/>).</summary>
         internal RenewalPeriodQuestions Questions(IReadOnlyList<RenewalCheckRecord> records) => new(
-            [.. records.SelectMany(r => r.Own).Where(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord).Select(f => f.Period).OfType<int>()],
+            [.. records.SelectMany(r => r.Own).Where(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord).Select(f => f.Period).OfType<int>().Concat(_workNotTold)],
             [.. WithoutAZone().Where(r => RunningRuleOf(r) is null)]);
 
         /// <summary>
@@ -518,14 +633,48 @@ internal sealed class RenewalCheckService
         internal IReadOnlyList<RenewalCheckRecord> With(IReadOnlyList<RenewalCheckRecord> records, RenewalCheckCompletions completions, RenewalCheckRuns? runs)
         {
             if (!right.IsJudged)
-                return records;
+                return [.. records.Select(r => r with { Abandoned = null })];
             var compared = records.SelectMany(r => r.Outcome.Results).ToList();
             RenewalOwnFinding[] added = [.. OfEndedPeriods(completions, compared), .. OfOfficeZones(completions), .. OfFailedRuns(runs, compared), .. OfTheFamily()];
 
-            // A period the engine never raised is no finding, whatever its outcome.
-            var own = records[0].Own.Where(f => f.Code != RenewalOwnCodes.AbandonedWithoutRecord || f.Period is not { } period || !completions.NeverRaised.Contains(period));
-            return [records[0] with { Own = [.. own, .. added.Select(f => f with { OfTheRight = true })] }, .. records.Skip(1)];
+            // A period the engine never raised is no finding, whatever its outcome, nor one that a person abandoned with a Decision Record.
+            var own = records[0].Own.Where(f => f.Code != RenewalOwnCodes.AbandonedWithoutRecord || f.Period is not { } period
+                || !(completions.NeverRaised.Contains(period) || completions.WithPersonsRecord.Contains(period))).ToList();
+
+            // Nobody can settle a period that a later one took over: no finding and no start. One that a reinstatement left behind is asked nowhere.
+            var takenOver = right.OwnRows.Where(r => r.Kept == IpRenewalKept.LaterPeriod && IsTakenOver(r.Period, records)).Select(r => r.Period).ToHashSet();
+            foreach (var period in own.Where(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord).Select(f => f.Period)
+                         .Concat(records.Where(r => r.ForAPerson == RenewalStartCodes.StandingKept).Select(r => r.AskedPeriod)).OfType<int>().Where(takenOver.Contains))
+                _leftOut.Add(new RenewalLeftOut(period, IpRenewalKept.LaterPeriod));
+            own.RemoveAll(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord && f.Period is { } period && takenOver.Contains(period));
+            RenewalCheckRecord first = records[0] with { Own = [.. own, .. added.Select(f => f with { OfTheRight = true })] };
+            var withoutRecord = first.Own.Where(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord).Select(f => f.Period).ToHashSet();
+            return [.. records.Skip(1).Prepend(first).Select(AboutTheAbandoned)];
+
+            // The decision is about the abandoned period when something is to be started or said of it, else about the expected one.
+            RenewalCheckRecord AboutTheAbandoned(RenewalCheckRecord record)
+            {
+                if (record.Abandoned?.Expected.Period is not { } period)
+                    return record.Period is { } expected && takenOver.Contains(expected) && record.ForAPerson == RenewalStartCodes.StandingKept ? record with { ForAPerson = null, IsTakenOver = true } : record;
+                var kept = takenOver.Contains(period) && record.ForAPerson == RenewalStartCodes.StandingKept ? null : record.ForAPerson;
+
+                // Nothing is started for a period whose decision is final or that IP keeps: what it lacks is said, and a person decides.
+                var isWithoutRecord = withoutRecord.Contains(period) && (kept is not null || RowAt(period) is { Decision: not null, IsKept: false });
+                var differs = record.Outcome.Results.Any(r => r.Code == RenewalCheckCodes.StandingDiffers);
+                var forAPerson = kept ?? (!differs && _workNotTold.Contains(period) && !completions.NeverRaised.Contains(period) ? RenewalStartCodes.OpenWorkNotTold : null);
+                return isWithoutRecord || forAPerson is not null || differs
+                    ? record with { IsWithoutRecord = isWithoutRecord, ForAPerson = forAPerson }
+                    : record with { Abandoned = null };
+            }
         }
+
+        /// <summary>
+        /// What came after <paramref name="period"/> is known: this pass compared everything of the right, with each Task of the period and of those after it placed, and a later period has a row
+        /// that the pass judges itself as an ended one (<see cref="RenewalCheckRight.EndedPeriods"/>). One that is open, or was cancelled, lapsed or not paid, says nothing, nor does a paid or not payable one of a
+        /// closed right: no pass judges what such a period lacks.
+        /// </summary>
+        private bool IsTakenOver(int period, IReadOnlyList<RenewalCheckRecord> records) => !records.Any(r => r.IsNotCompared) && _notPlaced.All(p => p < period)
+            && right.EndedPeriods.Any(r => r.Period != period && IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered) > period);
 
         /// <summary>That the right's family is not known, while the rules expect a period of the right. It has the due date of the first record, which is the earliest one.</summary>
         private IEnumerable<RenewalOwnFinding> OfTheFamily()
@@ -693,6 +842,7 @@ internal sealed class RenewalCheckService
                 Slots = [.. records.Select(r => new RenewalSlotResult(r.Key.Slot, r.State.Code, r.State.Reason, r.Period, check.InputsOf(r), IsToStart(r)))],
                 Findings = write.Findings,
                 Replaced = write.Replaced,
+                LeftOut = check.LeftOut,
             };
         }
 

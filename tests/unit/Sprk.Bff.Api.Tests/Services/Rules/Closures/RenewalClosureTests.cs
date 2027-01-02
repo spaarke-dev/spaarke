@@ -744,24 +744,27 @@ public sealed partial class RenewalClosureTests
 
     // ── An open record never holds an open Task (uac-r2 item 2) ──
 
-    [Theory(DisplayName = "405b item 2: an open record of a close that was not written is replaced by the next close, whoever, whenever and as whatever it closes: one record, Completed with the close that was written; both ids are logged")]
-    [InlineData("Completed")]
-    [InlineData("NotApplicable")]
-    public async Task OpenRecord_IsReplacedByTheNextClose(string outcome)
+    [Theory(DisplayName = "405b item 2: an open record of a close that was not written is replaced by the next close, whoever, whenever and as whatever it closes: one record, Completed with the close that was written; the log says the Task and whether it is the same person, and names nobody")]
+    [InlineData("Completed", false)]
+    [InlineData("NotApplicable", false)]
+    [InlineData("NotApplicable", true)]
+    public async Task OpenRecord_IsReplacedByTheNextClose(string outcome, bool isTheSame)
     {
         var log = new CapturingLogger<ClosureService>();
         _r.Rig.ServiceLogger = log;
         _r.Rig.ChangeBeforeWrite = DueTask;
         await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15));
 
-        (await _r.CloseAsync(DueTask, outcome, new DateOnly(2027, 1, 18), OtherPerson)).Refusal.Should().BeNull();
+        var by = isTheSame ? ClosureTestRig.Person : OtherPerson;
+        (await _r.CloseAsync(DueTask, outcome, new DateOnly(2027, 1, 18), by)).Refusal.Should().BeNull();
 
         _r.Rig.ConfirmRuns.Keys.Should().Equal(RecordId(DueTask));
         _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);
-        _r.Record(DueTask)!.Closure.Should().Be(new RunClosure(DueTask, Due, outcome, "2027-01-18", OtherPerson));
+        _r.Record(DueTask)!.Closure.Should().Be(new RunClosure(DueTask, Due, outcome, "2027-01-18", by));
         _r.PaidOnAtIp.Should().Be(outcome == "Completed" ? new DateTime(2027, 1, 18) : null);
         log.Entries.Select(e => e.Message).Should().ContainSingle(m => m.Contains("replaced", StringComparison.Ordinal))
-            .Which.Should().Contain(ClosureTestRig.Person.ToString("D")).And.Contain(OtherPerson.ToString("D"));
+            .Which.Should().Contain(DueTask.ToString("D")).And.EndWith($"the same person: {(isTheSame ? "yes" : "no")}.")
+            .And.NotContain(ClosureTestRig.Person.ToString("D")).And.NotContain(OtherPerson.ToString("D"));
     }
 
     [Fact(DisplayName = "405b item 2 must-not-fire: the same person's same close again replaces nothing and logs no replacement")]

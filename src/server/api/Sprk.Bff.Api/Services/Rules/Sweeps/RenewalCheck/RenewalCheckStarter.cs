@@ -221,7 +221,7 @@ internal sealed class RenewalCheckStarter
                 Counts = Counts with { NotReadable = Counts.NotReadable + 1 };
 
             var starts = await KeepAsync(rightId, again, tick).ConfigureAwait(false)
-                ? again.Records.Where(r => r.Start!.Starts).Select(r => new RenewalDueStart(r.Key, new RenewalStoredStart(r.Start!.Kind, null, r.Start.RunOf(rightId)), null, r.DueDate))
+                ? again.Records.Where(r => r.Start!.Starts).Select(r => new RenewalDueStart(r.Key, new RenewalStoredStart(r.Start!.Kind, null, r.Start.RunOf(rightId)), null, r.AskedDueDate))
                 : [];
             return (starts, again.Records.Any(r => r.Start!.IsOfCloseRecords));
         }

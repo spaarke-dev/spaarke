@@ -46,7 +46,7 @@ public sealed class RenewalCheckServiceTests
 
     // ── What is recorded ──
 
-    [Fact(DisplayName = "405l: a period that agrees is recorded with its period, date, fingerprint and Task, and a second pass over the same writes nothing and answers the same")]
+    [Fact(DisplayName = "405l: a period that agrees is recorded with its period, date and Task, and without its fingerprint while nothing is decided; a second pass over the same writes nothing and answers the same")]
     public async Task APeriodThatAgrees_IsRecordedOnce()
     {
         var world = await World.CreateAsync();
@@ -62,14 +62,14 @@ public sealed class RenewalCheckServiceTests
         world.Stored.RunReads.Should().BeEmpty("nothing differs");
         var row = (await world.RowsAsync()).Slot(World.Key(world.Slot))!;
         (row.State, row.ExpectedPeriod, row.DueDate, row.LastTaskId).Should().Be((Codes.Equal, 1, World.DueDate, tasks.Due.Id));
-        row.Fingerprint!.PlannerNumber.Should().Be(RenewalInputsFingerprint.PlannerNumber);
+        row.Fingerprint.Should().BeNull();
 
         var (before, writes) = (world.Table.Snapshot(), world.Table.Writes);
         var second = await world.PassAsync(Day);
 
         (world.Table.Snapshot(), world.Table.Writes).Should().Be((before, writes));
         second.Counts.Should().Be(first.Counts);
-        Fee(world, second.Rights.Single()).Should().Be(Fee(world, right) with { Inputs = RenewalStoredInputs.Equal });
+        Fee(world, second.Rights.Single()).Should().Be(Fee(world, right));
     }
 
     [Fact(DisplayName = "405l: a second pass over a period with a finding writes the finding's second sight and no more; the third writes nothing")]
@@ -342,6 +342,7 @@ public sealed class RenewalCheckServiceTests
         foreach (var number in new[] { RenewalInputsFingerprint.PlannerNumber - 1, RenewalInputsFingerprint.PlannerNumber + 1 })
         {
             var world = await World.CreateAsync();
+            world.Decides = true;
             await world.AddPeriodAsync(change: (_, r) => r[EventStateColumns.DueDate] = new DateTime(2027, 3, 1));
             await world.PassAsync();
             var id = Column.IdOf(RenewalCheckRowKind.Slot, RenewalCheckStore.KeyValues(World.Key(world.Slot)));
@@ -350,22 +351,27 @@ public sealed class RenewalCheckServiceTests
             var right = await world.RightAsync(Day);
 
             Fee(world, right).Inputs.Should().Be(RenewalStoredInputs.NotComparable);
-            Said(right).Should().Equal(Of(Codes.OtherDueDate, 1));
+            Said(right).Should().Contain(Of(Codes.OtherDueDate, 1));
             (await world.RowsAsync()).Slot(World.Key(world.Slot))!.Fingerprint!.PlannerNumber.Should().Be(RenewalInputsFingerprint.PlannerNumber);
             Fee(world, await world.RightAsync(Day * 2)).Inputs.Should().Be(RenewalStoredInputs.Equal);
         }
     }
 
-    [Fact(DisplayName = "405l: inputs that changed are told from stored ones, and the new fingerprint is stored")]
+    [Fact(DisplayName = "405o: inputs that changed are told from the ones that were decided about last: they stay changed while nothing is decided, and a pass that decides stores the new fingerprint")]
     public async Task ChangedInputs_AreTold()
     {
         var world = await World.CreateAsync();
+        world.Decides = true;
         await world.AddPeriodAsync();
         await world.PassAsync();
         world.Stored.Facts[Rights.RightA]["asset.entitySize"] = FactValue.OfText("SMALL");
 
+        world.Decides = false;
         Fee(world, await world.RightAsync(Day)).Inputs.Should().Be(RenewalStoredInputs.Changed);
-        Fee(world, await world.RightAsync(Day * 2)).Inputs.Should().Be(RenewalStoredInputs.Equal);
+        Fee(world, await world.RightAsync(Day * 2)).Inputs.Should().Be(RenewalStoredInputs.Changed);
+        world.Decides = true;
+        Fee(world, await world.RightAsync(Day * 3)).Inputs.Should().Be(RenewalStoredInputs.Changed);
+        Fee(world, await world.RightAsync(Day * 4)).Inputs.Should().Be(RenewalStoredInputs.Equal);
     }
 
     // ── A date a person set, once it is accepted ──
@@ -1017,7 +1023,7 @@ public sealed class RenewalCheckServiceTests
         first.Rights[0].Findings.Should().BeEmpty();
         first.Counts.Should().Be(new RenewalPassCounts { Planned = 1, ToStart = 1, CouldNotCheck = 1 });
         (await world.FindingsAsync()).Should().Equal((Codes.OtherDueDate, (int?)1));
-        (await world.RowsAsync()).Slot(World.Key(world.Slot))!.Should().Match<RenewalSlotRow>(r => r.ExpectedPeriod == 1 && r.Fingerprint != null);
+        (await world.RowsAsync()).Slot(World.Key(world.Slot))!.Should().Match<RenewalSlotRow>(r => r.ExpectedPeriod == 1 && r.DueDate == World.DueDate);
 
         var second = await world.RightAsync(Day + TimeSpan.FromMinutes(10));
         Said(second).Should().Equal(Of(Own.CouldNotCheck, null, RenewalReadCodes.FactsUnavailable));

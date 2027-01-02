@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using NodaTime;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -103,6 +104,9 @@ public sealed partial class DoNotRenewExecutionTests
 
         public RenewalCheckJobWorld Check { get; }
 
+        /// <summary>IP's rows of the right, as its facts are read.</summary>
+        public IpFacts Facts => _facts;
+
         /// <summary>The Action that records the grant.</summary>
         public Guid Action { get; }
 
@@ -163,8 +167,8 @@ public sealed partial class DoNotRenewExecutionTests
             }
         }
 
-        /// <summary>Every delivery of <paramref name="job"/> until it is done, or the last one failed with <paramref name="refusedWith"/>.</summary>
-        public async Task SendAsync(JobContract job, string? refusedWith)
+        /// <summary>Every delivery of <paramref name="job"/> until it is done, or the last one failed with <paramref name="refusedWith"/>. <paramref name="ended"/> null: done, with a diagnostic or without.</summary>
+        public async Task SendAsync(JobContract job, string? refusedWith, RulesRunStatus? ended = RulesRunStatus.Completed)
         {
             var status = JobStatus.Failed;
             for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount && status != JobStatus.Completed; delivery++)
@@ -175,10 +179,35 @@ public sealed partial class DoNotRenewExecutionTests
             }
 
             (status, _path.State.Status, _path.State.ErrorCode).Should().Be(refusedWith is null
-                ? (JobStatus.Completed, RulesRunStatus.Completed, null)
+                ? (JobStatus.Completed, ended ?? _path.State.Status, null)
                 : (JobStatus.Failed, RulesRunStatus.Failed, refusedWith));
             Copy();
         }
+
+        /// <summary>The one job the check submitted since the last one, until it is done.</summary>
+        public async Task SendTheOneAsync(RulesRunStatus? ended = RulesRunStatus.Completed)
+        {
+            var job = Check.Submitted.Should().ContainSingle().Subject;
+            Check.Submitted.Clear();
+            await SendAsync(job, refusedWith: null, ended);
+        }
+
+        /// <summary>How many runs there are.</summary>
+        public int RunCount => _path.Rig.Rows.Runs.Count();
+
+        /// <summary>A message that was done is delivered once more.</summary>
+        public async Task SendAgainAsync(JobContract job)
+        {
+            (await _path.DeliverAsync(1, job)).Outcome.Status.Should().Be(JobStatus.Completed);
+            Copy();
+        }
+
+        /// <summary>The reasons of the findings that an abandoned period has no record.</summary>
+        public async Task<IReadOnlyList<string?>> WithoutRecordAsync() =>
+            [.. (await Check.World.RowsAsync(Right)).Findings(RenewalCheckServiceWorld.Key(null, Right)).Where(f => f.Code == RenewalOwnCodes.AbandonedWithoutRecord).Select(f => f.Reason)];
+
+        /// <summary>The findings about a start, as period and reason.</summary>
+        public Task<IReadOnlyList<(int?, string?)>> StartFindingsAsync() => RenewalStartFindingTests.FoundAsync(Check, Right);
 
         /// <summary>The pass of the day, tick by tick, and one tick more.</summary>
         public async Task CheckAsync(int day)
@@ -213,6 +242,8 @@ public sealed partial class DoNotRenewExecutionTests
             var copy = CopyOf(source, Checked.App);
             if (modifiedOn is { } on)
                 copy["modifiedon"] = on;
+            if (copy.GetAttributeValue<object>(EventStateColumns.DueDate) is string day) // Dataverse gives a date back, whatever form it was sent in
+                copy[EventStateColumns.DueDate] = DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             if (!copy.Contains("createdon"))
                 copy["createdon"] = Check.Stored.Table(copy.LogicalName).GetValueOrDefault(copy.Id)?.GetAttributeValue<DateTime?>("createdon") ?? Check.Clock.GetUtcNow().UtcDateTime;
             Check.Stored.Table(copy.LogicalName)[copy.Id] = copy;

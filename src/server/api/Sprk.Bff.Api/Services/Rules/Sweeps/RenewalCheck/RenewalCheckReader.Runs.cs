@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
@@ -67,7 +68,7 @@ internal sealed partial class RenewalCheckReader
             return new RenewalCheckRuns
             {
                 Runs = evidence,
-                Known = known,
+                Known = await WithReasonsAsync(right, known, seal, ct).ConfigureAwait(false),
                 OfActions = ofActions,
                 ActionRows = actionRows,
                 Tasks = await TasksByIdAsync(right, named, seal, slots, ct).ConfigureAwait(false),
@@ -199,7 +200,8 @@ internal sealed partial class RenewalCheckReader
         var periods = new Dictionary<(string Slot, int Period), RenewalRunPeriod>();
         foreach (var key in recorded.Select(p => (p.Slot, p.Period)).Concat(parts.Select(p => (Slot: p.Slot!, p.Period))).Distinct())
         {
-            string? notApplied = null, notRaised = null, refused = null;
+            string? notApplied = null, notRaised = null, refused = null, standing = null;
+            RenewalNoRecord? noRecord = null;
             var created = new HashSet<string>(StringComparer.Ordinal);
             // The period's row first: when it was refused, nothing else of the period was tried.
             foreach (var part in parts.Where(p => p.Slot == key.Slot && p.Period == key.Period).OrderBy(p => p.Intent is RaiseRenewalIntent ? 0 : 1))
@@ -217,6 +219,11 @@ internal sealed partial class RenewalCheckReader
                     }
                     else if (part.Intent is RaiseRenewalIntent && outcome is { State: nameof(IntentState.NotChosen), Code: not ExecutorCodes.NotInThisPass })
                         notRaised ??= outcome.Code;
+                    else if (member == RenewalMembers.DoNotPay && outcome.State == nameof(IntentState.NotChosen))
+                        noRecord = NoRecordOf(state, parts.Where(p => p.Slot == key.Slot && p.Period == key.Period).Select(p => p.Intent), part.Intent, key.Period, outcome);
+
+                    if (IsThere(outcome) && part.Intent is RaiseRenewalIntent { StandingDecision: not null } raise)
+                        standing = InstructionWalk.DecisionOf(raise);
                     if (IsThere(outcome) && outcome.EventId is { } task && part.Intent is CreateTaskIntent)
                         named[task] = new RenewalPlannedTask(key.Slot, key.Period, member, part.Intent.Rule.RuleKey);
                 }
@@ -226,6 +233,8 @@ internal sealed partial class RenewalCheckReader
             {
                 NotRaised = inProgress ? null : notRaised,
                 Refused = inProgress ? null : refusal ?? refused,
+                StandingDecision = standing,
+                NoRecord = noRecord,
             };
         }
 
@@ -237,6 +246,89 @@ internal sealed partial class RenewalCheckReader
 
         string? SlotOf(string ruleKey, int period) =>
             recorded.FirstOrDefault(p => p.Period == period && string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal))?.Slot ?? slots.GetValueOrDefault(ruleKey);
+    }
+
+    /// <summary>The codes that say of a row that it is open work of a period, or keeps the place of its do-not-pay record.</summary>
+    private static readonly IReadOnlySet<string> OfOpenWork = new HashSet<string>(StringComparer.Ordinal)
+    {
+        ExecutorCodes.PeriodOpenSideKept, ExecutorCodes.HeldItemKeepsKey, ExecutorCodes.PeriodTaskUnproven, ExecutorCodes.PeriodTaskOtherType,
+        ExecutorCodes.HeldItemActionMoved, ExecutorCodes.PeriodTaskActionMoved, ExecutorCodes.ActionWithoutRight,
+    };
+
+    /// <summary>Why the run made no do-not-pay record of <paramref name="period"/>, with the rows it named and the keys of its plan's own open side.</summary>
+    private static RenewalNoRecord NoRecordOf(RulesRunState state, IEnumerable<PlanIntent> ofThePeriod, PlanIntent record, int period, IntentOutcome outcome)
+    {
+        var code = outcome.Code is ExecutorCodes.PeriodOpenSideKept or ExecutorCodes.PeriodTaskUnproven or ExecutorCodes.PeriodTaskOtherType ? outcome.Code : null;
+        var shown = (state.Diagnostics ?? []).Where(d => d.Kind == RunDiagnostics.RenewalPeriodReviewKind && d.Code is { } of && OfOpenWork.Contains(of) && RenewalTaskMember.AnyPeriodOf(d.MemberKey) == period)
+            .SelectMany(d => (d.RowIds ?? []).Select(id => (RowId: id, Code: d.Code!))).ToList();
+        return new RenewalNoRecord(code)
+        {
+            Rows = code is null ? [] : [.. shown.Concat(outcome.LookalikeEventId is { } first && shown.TrueForAll(s => s.RowId != first) ? [(first, code)] : [])],
+            OwnKeys = ofThePeriod.Where(i => PlanExecutor.SideOf(i) == PlanAlternative.OpenTasks && string.Equals(i.Rule.RuleKey, record.Rule.RuleKey, StringComparison.Ordinal))
+                .Select(i => i.IntentId).ToHashSet(StringComparer.Ordinal),
+        };
+    }
+
+    /// <summary>
+    /// The runs with what is so today of the reason they made no do-not-pay record for: asked for the periods that stand abandoned under an instruction (<see cref="RenewalCheckRight.OfAbandoned"/>), of which
+    /// a check pass is started or not. The rows are judged as <see cref="RenewalPeriodTaskGuard"/> judges them in a check pass.
+    /// </summary>
+    private async Task<IReadOnlyList<RenewalKnownRun>> WithReasonsAsync(RenewalCheckRight right, IReadOnlyList<RenewalKnownRun> known, RenewalTaskSealCheck seal, CancellationToken ct)
+    {
+        var asked = right.OfAbandoned.Where(p => p.Expected is { Slot: not null, Period: not null }).Select(p => (p.Expected.Slot!, p.Expected.Period!.Value)).ToHashSet();
+        if (asked.Count == 0)
+            return known;
+        var ids = known.SelectMany(r => r.Evidence!.Periods).Where(p => asked.Contains(p.Key)).SelectMany(p => p.Value.NoRecord?.Rows ?? []).Select(r => r.RowId).ToHashSet();
+        var rows = new Dictionary<Guid, Entity>();
+        foreach (var some in ids.Order().Chunk(MaxRights))
+        {
+            var filter = new FilterExpression(LogicalOperator.And);
+            filter.AddCondition(EventIdColumn, ConditionOperator.In, [.. some.Cast<object>()]);
+            foreach (var row in await ReadEventsAsync(filter, ct).ConfigureAwait(false))
+                rows[row.Id] = row;
+        }
+
+        return
+        [
+            .. known.Select(run => run with
+            {
+                Evidence = run.Evidence! with
+                {
+                    Periods = run.Evidence.Periods.ToDictionary(p => p.Key, p => asked.Contains(p.Key) && p.Value.NoRecord is { } why ? p.Value with { NoRecord = OfToday(why) } : p.Value),
+                },
+            }),
+        ];
+
+        RenewalNoRecord OfToday(RenewalNoRecord why)
+        {
+            var answers = why.Rows.Where(r => rows.ContainsKey(r.RowId)).Select(r => StandsToday(rows[r.RowId], r.Code, why.OwnKeys, right.RightId, seal)).ToList();
+            return why with
+            {
+                Stands = answers.Select(a => a.Code).FirstOrDefault(c => c is not null) ?? (why.OwnKeys.Overlaps(right.KeysOfClosedItems) ? ExecutorCodes.HeldItemKeepsKey : null),
+                IsNotTold = answers.Exists(a => a.IsNotTold),
+            };
+        }
+    }
+
+    /// <summary>
+    /// Whether a row that a run named as the period's open work keeps the record from being made today: the code when it does, neither when it does not. It can't be told of a row whose status this build does not
+    /// know, and of a closed one that was verified then and is not now.
+    /// </summary>
+    private static (string? Code, bool IsNotTold) StandsToday(Entity row, string code, IReadOnlySet<string> ownKeys, Guid rightId, RenewalTaskSealCheck seal)
+    {
+        var answer = seal.Ask(row);
+        var hasOwnKey = row.GetAttributeValue<string>(EngineEventColumns.IntentKey) is { } key && ownKeys.Contains(key);
+        if (!answer.AppCreated || (answer.Verified is not null && NamedRight(row) != rightId))
+            return (null, false);
+        if (hasOwnKey && answer.Verified is null)
+            return (ExecutorCodes.PeriodTaskUnproven, false);
+        if (hasOwnKey && string.IsNullOrWhiteSpace(answer.Verified!.TypeCode))
+            return (ExecutorCodes.HeldItemKeepsKey, false);
+        if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value is not { } status || !EventStatusCode.IsDefined(status))
+            return (null, true);
+        if (EventStatusCode.IsOpenWork(status))
+            return (answer.Verified is null ? ExecutorCodes.PeriodTaskUnproven : code, false);
+        return (null, answer.Verified is null && code != ExecutorCodes.PeriodTaskUnproven);
     }
 
     /// <summary>The dates of the periods <paramref name="plan"/> raises, one for each term a period covers. The runs come in the order they were evaluated, so the newest one stands.</summary>
@@ -270,8 +362,13 @@ internal sealed partial class RenewalCheckReader
         {
             State = state,
             Evidence = of,
+            Review = RenewalCheckPassKey.TryParse(state.PassKey) is { } key ? ReviewOf(state, CycleMemberKeys.Of(key.Period)) : null,
         };
     }
+
+    /// <summary>The code of the first item that leaves <paramref name="period"/> as a whole for a person to look at. An item about a row is shown by itself.</summary>
+    private static string? ReviewOf(RulesRunState state, string period) => state.Diagnostics?.FirstOrDefault(d =>
+        d is { Kind: RunDiagnostics.RenewalPeriodReviewKind, Severity: RunDiagnosticSeverity.Review, Code: not null, RowIds: null or { Count: 0 } } && d.MemberKey == period)?.Code;
 
     /// <summary>The Tasks of <paramref name="named"/> that are not among the right's own, read by their id. One that is gone is not in the answer.</summary>
     private async Task<IReadOnlyList<RenewalCheckTask>> TasksByIdAsync(

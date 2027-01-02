@@ -1,5 +1,6 @@
 using NodaTime;
 using Spaarke.Rules.Bundles;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings;
 
@@ -78,6 +79,12 @@ internal static class RenewalServiceReasons
 
     /// <summary>A Task that may be of the expected period is not placed: no trusted run gives its right, or its slot is not known. The period is not called absent.</summary>
     internal const string TaskNotPlaced = "renewal_check.task_not_placed";
+
+    /// <summary>
+    /// The reasons for which one period is left out and the rest of the right is checked. A person is told of such a period by the finding of its Task. Any other reason, also one that is not known
+    /// here, is said of the whole right, which then counts as not checked.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> OfOnePeriod = new HashSet<string>(StringComparer.Ordinal) { TaskNotPlaced };
 
     /// <summary>Why nothing is due for a slot the check remembers: the rules expect nothing of it for this right any more.</summary>
     internal const string SlotNotExpected = "renewal_check.slot_not_expected";
@@ -173,7 +180,18 @@ internal sealed record RenewalRightResult(Guid RightId)
 
     /// <summary>The rows of the check that were replaced.</summary>
     public IReadOnlyList<Guid> Replaced { get; init; } = [];
+
+    /// <summary>The periods of which something is counted and not shown, because nobody could settle it.</summary>
+    public IReadOnlyList<RenewalLeftOut> LeftOut { get; init; } = [];
 }
+
+/// <summary>
+/// A period whose kept decision differs from today's instruction, or that was abandoned and has no record, and that is neither a finding nor a line of the Task: a later period took it over, or a reinstatement
+/// of the right left it behind, and nobody can change its decision any more. Of a period that was left behind with a payment under way no instruction is asked, so it is one whatever today's decides.
+/// </summary>
+/// <param name="Period">The period.</param>
+/// <param name="Why"><see cref="IpRenewalKept.LaterPeriod"/> or <see cref="IpRenewalKept.LeftBehind"/>.</param>
+internal readonly record struct RenewalLeftOut(int Period, IpRenewalKept Why);
 
 /// <summary>How one slot of a right stands.</summary>
 /// <param name="Slot">The slot; null for the right as a whole.</param>

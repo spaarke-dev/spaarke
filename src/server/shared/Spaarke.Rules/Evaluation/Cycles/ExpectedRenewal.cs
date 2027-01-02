@@ -153,6 +153,12 @@ public sealed class ExpectedRenewalResult
     public string? StandingDecision { get; init; }
 
     /// <summary>
+    /// What that instruction decides of the period, one of <see cref="RenewalStandingDecision"/>: <see cref="RenewalStandingDecision.None"/> when it leaves the period to a person
+    /// (<see cref="InstructionWalk.DecisionOf"/>); set when planned.
+    /// </summary>
+    public string? InstructionDecides { get; init; }
+
+    /// <summary>
     /// What the plan reports for review beside the planned period (<see cref="PlanDiagnosticKind.ContentDefect"/>: an instruction code the engine
     /// does not know); and, with a planned period or with none, each period that has no record and is not planned
     /// (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>, task 405al). Empty otherwise. Never read this as "could not plan".
@@ -564,6 +570,7 @@ public static class ExpectedRenewal
         GraceEnd = raise.GraceEnd,
         InstructionDeadline = raise.InstructionDeadline,
         StandingDecision = raise.StandingDecision,
+        InstructionDecides = InstructionWalk.DecisionOf(raise),
         Review = ReviewOf(plan, raise.Rule.RuleKey, raise.MemberKey),
         PassedOver = OfRule(plan.PassedOver, raise.Rule.RuleKey),
         Series = OfRule(plan.Series, raise.Rule.RuleKey),

@@ -171,6 +171,12 @@ internal static class RenewalCheckCodes
     /// </summary>
     internal const string PeriodPassedOver = "period_passed_over";
 
+    /// <summary>
+    /// The period's row, or the last plan that was applied to it, holds another decision than the standing instruction makes of the period today, and a check pass brings the period up to
+    /// date (task 405o). Its period is the expected one, or the newest one that stands abandoned under an instruction. Not said of a decision that IP keeps, nor of a person's.
+    /// </summary>
+    internal const string StandingDiffers = "standing_differs";
+
     /// <summary>What the caller does with each code. Every code is here.</summary>
     internal static IReadOnlyDictionary<string, RenewalCheckNext> NextOf { get; } = new Dictionary<string, RenewalCheckNext>(StringComparer.Ordinal)
     {
@@ -201,6 +207,7 @@ internal static class RenewalCheckCodes
         [RightNotPlanned] = RenewalCheckNext.Show,
         [TwoOpenPeriods] = RenewalCheckNext.Show,
         [PeriodPassedOver] = RenewalCheckNext.Show,
+        [StandingDiffers] = RenewalCheckNext.Start,
     };
 }
 
@@ -414,6 +421,9 @@ internal sealed record RenewalComparisonInput
 
     /// <summary>What the last pass remembered.</summary>
     public required RenewalMemory Remembered { get; init; }
+
+    /// <summary>The period of which the caller found that today's standing instruction decides otherwise than what is stored (<see cref="RenewalCheckCodes.StandingDiffers"/>); null when none.</summary>
+    public int? StandingDiffersAt { get; init; }
 }
 
 /// <summary>One result: a code of <see cref="RenewalCheckCodes"/> and what it is about.</summary>
@@ -569,9 +579,11 @@ internal static class RenewalComparison
         {
             case ExpectedRenewalStatus.Planned:
                 slot.Expected();
+                slot.StandingDiffers();
                 return slot.Outcome(slot.Agrees(expected.Period!.Value), remember);
 
             case ExpectedRenewalStatus.NothingDue:
+                slot.StandingDiffers();
                 // With no slot this is the only result of the right. With one, a rule of another slot may apply.
                 var noRule = expected.Slot is null && ExpectedRenewal.NoRuleApplies([expected]);
                 return slot.Outcome(new RenewalCheckResult(noRule ? RenewalCheckCodes.NoRenewalRule : RenewalCheckCodes.NothingDue) { Reason = expected.Code }, remember);
@@ -935,6 +947,18 @@ internal static class RenewalComparison
                 rows.Select(r => (r.Id, r.Period, r.PeriodsCovered, r.Outcome)),
                 new[] { input.LastRecordedPeriod, input.ParentLastPaidPeriod, notPayable }.Max(),
                 input.SkippedThroughPeriod);
+        }
+
+        /// <summary>
+        /// Another decision than today's instruction makes: the state of the slot, so it is left to what else says how the slot stands. Not said of a period with a Task that has no seal,
+        /// whose code is then the only one.
+        /// </summary>
+        internal void StandingDiffers()
+        {
+            if (input.StandingDiffersAt is { } period && !OnlySeal(period) && !_results.Exists(RenewalCheckRecord.IsState))
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.StandingDiffers) { Period = period });
+            }
         }
 
         internal void Expected()

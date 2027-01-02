@@ -299,7 +299,7 @@ public class RenewalStartActionsTests
             RenewalInputsFingerprint.TextFormat, RenewalInputsFingerprint.PlannerNumber, Rights.PaidAction, "2027-01-15", Rights.RightA, null,
             [new RenewalPeriodInput(fee.Expected.RuleKey!, world.Slot, 3, fee.Fingerprint!)]));
 
-        (await DecisionAsync(world)).Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = completions[1], PassKey = "evaluate" });
+        (await DecisionAsync(world)).Should().Be(new RenewalStartDecision(Kind.Resend) { ActionId = completions[1], PassKey = "evaluate", Resent = 1 });
     }
 
     [Theory(DisplayName = "405o: when the latest ended period has no completion Action that can be used, a person is shown and no other Action of the right takes its place")]
@@ -1016,12 +1016,13 @@ public class RenewalStartActionsTests
         var world = await World.CreateAsync();
         world.Decides = true;
         var grant = AddGrant(world, Granted);
-        world.AddRunOf(await world.AddPeriodAsync(without: RenewalMembers.Due), action: grant);
+        var run = world.AddRunOf(await world.AddPeriodAsync(without: RenewalMembers.Due), action: grant);
 
         (await DecisionAsync(world)).Should().Be(new RenewalStartDecision(Kind.CheckPass)
         {
             ActionId = grant,
             PassKey = RenewalCheckPassKey.Of(RenewalInputsFingerprint.PlannerNumber, 1, await FingerprintAsync(world), 1)!.ToString(),
+            Mark = RenewalStartDecision.MarkOf(run),
         });
 
         world.Stored.AddRun(action: grant, intents: [("row", "Applied", null, null), ("due", "Applied", null, Guid.NewGuid())]);

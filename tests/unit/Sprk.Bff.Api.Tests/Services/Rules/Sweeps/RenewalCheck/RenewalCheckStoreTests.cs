@@ -619,14 +619,64 @@ public sealed class RenewalCheckStoreTests
     }
 
     [Fact]
+    public async Task SinceWhenARightCouldNotBeChecked_IsSetBackByACompleteCheckOnly()
+    {
+        var whole = Key with { Slot = null };
+        await _world.Store.RecordNotCheckedAsync(Right, "renewal_check.facts_unavailable", Day1, await ReadAsync(), _world.NotChanged, default);
+        await _world.Store.RecordNotCheckedAsync(Right, "renewal_check.links_pending", Day2, await ReadAsync(), _world.NotChanged, default);
+        Assert.Equal(Day1, (await ReadAsync()).Slot(whole)!.NotCheckedSince);
+
+        await RecordAsync(Record(Day2, Memory(7), Result(RenewalCheckCodes.NeedsConfirming, 7)) with { Key = whole, NotChecked = RenewalServiceReasons.TaskNotPlaced });
+        Assert.Equal(Day1, (await ReadAsync()).Slot(whole)!.NotCheckedSince);
+
+        await RecordAsync(Record(Day2, Memory(7), Result(RenewalCheckCodes.NeedsConfirming, 7)) with { Key = whole });
+        Assert.Null((await ReadAsync()).Slot(whole)!.NotCheckedSince);
+        await _world.Store.RecordNotCheckedAsync(Right, "renewal_check.facts_unavailable", Day3, await ReadAsync(), _world.NotChanged, default);
+        Assert.Equal(Day3, (await ReadAsync()).Slot(whole)!.NotCheckedSince);
+    }
+
+    [Fact]
+    public async Task ThatOnePeriodWasNotChecked_ForAReasonThatIsNotListed_IsSaidOfTheRight()
+    {
+        const string other = "renewal_check.a_new_reason";
+        var whole = Key with { Slot = null };
+        RenewalCheckRecord Of(DateTimeOffset pass, string? reason) => Record(pass, Memory(7), Result(RenewalCheckCodes.NeedsConfirming, 7)) with { NotChecked = reason };
+
+        await RecordAsync(Of(Day1, RenewalServiceReasons.TaskNotPlaced));
+        Assert.Empty(await _world.Store.ReadNotCheckedAsync(Day1, _world.NotChanged, default));
+
+        await RecordAsync(Of(Day2, other));
+        Assert.Equal([new RenewalNotChecked(Right, null) { Reason = other, Since = Day2 }], await _world.Store.ReadNotCheckedAsync(Day2, _world.NotChanged, default));
+        Assert.Equal((RenewalOwnCodes.CouldNotCheck, Day2), ((await ReadAsync()).Slot(whole)!.State, (await ReadAsync()).Slot(whole)!.NotCheckedSince));
+        Assert.DoesNotContain((await ReadAsync()).Findings(whole), f => f.Code == RenewalOwnCodes.CouldNotCheck);
+
+        await RecordAsync(Of(Day3, other));
+        Assert.Equal([new RenewalNotChecked(Right, Day3) { Reason = other, Since = Day2 }], await _world.Store.ReadNotCheckedAsync(Day3, _world.NotChanged, default));
+        Assert.Contains((await ReadAsync()).Findings(whole), f => f.Code == RenewalOwnCodes.CouldNotCheck && f.Reason == other);
+    }
+
+    [Fact]
+    public async Task ARightsRowWithAFirstDay_IsNoFinding()
+    {
+        await _world.Store.RecordNotCheckedAsync(Right, "renewal_check.facts_unavailable", Day1, await ReadAsync(), _world.NotChanged, default);
+
+        var read = await ReadAsync();
+
+        Assert.Equal(Day1, read.Slot(Key with { Slot = null })!.NotCheckedSince);
+        Assert.Empty(read.Findings(Key with { Slot = null }));
+        Assert.Null(Assert.Single(await _world.Store.ReadNotCheckedAsync(Day1, _world.NotChanged, default)).FindingSince);
+        Assert.Empty((await _world.Store.ReadTasksNotSeenAsync(Day2, _world.NotChanged, default)).ById);
+    }
+
+    [Fact]
     public async Task TheRightsToAskAgain_AreThoseOfThePass_AndNoneOnceTheRightWasCompared()
     {
         await _world.Store.RecordNotCheckedAsync(Right, "renewal_check.facts_unavailable", Day1, await ReadAsync(), _world.NotChanged, default);
         await _world.Store.RecordNotCheckedAsync(OtherRight, "renewal_check.facts_unavailable", Day1, await ReadAsync(), _world.NotChanged, default);
         await _world.Store.RecordNotCheckedAsync(OtherRight, "renewal_check.facts_unavailable", Day2, await ReadAsync(), _world.NotChanged, default);
 
-        Assert.Equal([new RenewalNotChecked(Right, null)], await _world.Store.ReadNotCheckedAsync(Day1, _world.NotChanged, default));
-        Assert.Equal([new RenewalNotChecked(OtherRight, Day2)], await _world.Store.ReadNotCheckedAsync(Day2, _world.NotChanged, default));
+        Assert.Equal([new RenewalNotChecked(Right, null) { Reason = "renewal_check.facts_unavailable", Since = Day1 }], await _world.Store.ReadNotCheckedAsync(Day1, _world.NotChanged, default));
+        Assert.Equal([new RenewalNotChecked(OtherRight, Day2) { Reason = "renewal_check.facts_unavailable", Since = Day1 }], await _world.Store.ReadNotCheckedAsync(Day2, _world.NotChanged, default));
 
         // The same state for another reason: the right was read, and one of its Tasks could not be placed.
         await RecordAsync(Record(Day1, Memory(7), Result(RenewalCheckCodes.NeedsConfirming, 7)) with { Key = Key with { Slot = null }, NotChecked = RenewalServiceReasons.TaskNotPlaced });
