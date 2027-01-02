@@ -48,10 +48,16 @@ const SAYS: Record<string, string> = {
   SETTLEMENT_NOT_TRUSTED: "A renewal of this right that was closed by mistake has a true outcome, and its records can't be used.",
   ANSWERS_DIFFER: 'The true outcomes recorded for one renewal of this right are not the same.',
   FILING_TYPE_ACTION: 'The filing type of this right was changed, and the Action of the earlier type is still there.',
+  PRIORITY_STATEMENT: 'This right says that no priority is claimed, and it has a link that claims priority.',
+  NOT_PAID_NOT_CLOSED: 'A renewal of this right is recorded as not paid, and the right is not closed.',
 };
 
 /** The codes that change what a kind says. */
 const SAYS_BY_CODE: Record<string, string> = {
+  'ip_date_copy.setting_off':
+    'The filing date of this right was changed. When the follow-up last came to this right, the setting that gives the date to other ' +
+    'rights (Ip:PctFilingDateCorrection:Enabled) was off. Once it is on, the follow-up goes on by itself within about a day. ' +
+    'This is no fault, and nothing has to be corrected on this right.',
   NO_DATE: 'This right has no filing date, and the PCT application or European patent it comes from has one.',
   'ip_filing_type.action_deleted_earlier': 'The filing type of this right was changed, and the Action of the new type was deleted earlier, so none was added.',
 };
@@ -66,6 +72,8 @@ const PARTS: Record<string, string> = {
   SETTLEMENT_NOT_TRUSTED: 'true outcomes of such renewals',
   ANSWERS_DIFFER: 'true outcomes that are not the same',
   FILING_TYPE_ACTION: 'Actions of an earlier filing type',
+  PRIORITY_STATEMENT: 'statements about priority',
+  NOT_PAID_NOT_CLOSED: 'renewals that are not paid, of rights that are not closed',
 };
 
 export const saysOf = (entry: UnfinishedEntry): string => (entry.code && SAYS_BY_CODE[entry.code]) || SAYS[entry.kind] || 'Something is not finished.';

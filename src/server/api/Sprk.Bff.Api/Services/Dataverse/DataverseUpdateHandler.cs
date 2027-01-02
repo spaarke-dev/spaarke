@@ -29,6 +29,9 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// <summary>The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/> (rules-engine task 405b).</summary>
     private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
 
+    /// <summary>The rules release in force, for the same check (#4428).</summary>
+    private readonly Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? _releases;
+
     /// <param name="children">#2091: the ONE step after a re-file (<see cref="Sprk.Bff.Api.Services.Access.SecureChildReconciler.AfterRefileAsync"/>).
     /// REQUIRED: without it a re-file into a Secure record would silently leave the row business-unit readable. Scoped, like
     /// this handler (ExternalAccessModule registers it unconditionally). It also lets a re-filed communication's thread follow
@@ -55,6 +58,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// such a write is the write alone, as on every other plain writer.</param>
     /// <param name="renewals">rules-engine task 405b: the renewals switch, for the renewal Task check
     /// (<see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</param>
+    /// <param name="releases">#4428: the rules release in force, for the same check. Registered by the host; absent, an engine Task that needs it is not completed.</param>
     public DataverseUpdateHandler(
         IFieldMappingDataverseService fieldMappingService,
         IGenericEntityService genericEntityService,
@@ -69,9 +73,11 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null,
         Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null,
         Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? emailDocumentGate = null,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases = null)
     {
         _renewals = renewals;
+        _releases = releases;
         _emailDocumentGate = emailDocumentGate;
         _mirror = mirror;
         _directOwner = directOwner;
@@ -156,6 +162,13 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         if (RecordTableRules.RefuseWriterOnlyTableUpdate(entityLogicalName) is { } writerOnly)
         {
             throw new RecordOwnerUnresolvedException(entityLogicalName, writerOnly.RefusalCode!, writerOnly.Reason!);
+        }
+
+        // The message columns of a communication are written only by the services that own message rows: a mapping that names one
+        // is refused whole, before any row is read or written.
+        if (RecordTableRules.RefuseMessageColumns(entityLogicalName, fields.Keys) is { } messageColumn)
+        {
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(entityLogicalName, messageColumn);
         }
 
         // spaarkeai-word-add-in-r1 task 156c (notes D4): a playbook output mapping never moves an email document. A link change on
@@ -260,10 +273,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 : Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(entityLogicalName, lockRefusal);
         }
 
-        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
-        // write a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action when it is
+        // completed, is completed on the closure route only. On a person's write a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
         if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
-                _genericEntityService, _renewals, entityLogicalName, recordId, fields,
+                _genericEntityService, _renewals, _releases, entityLogicalName, recordId, fields,
                 Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
                     _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
                 _logger, ct).ConfigureAwait(false) is { } renewalRefusal)

@@ -93,6 +93,16 @@
       "sprk_st27state": 659490001
     },
     {
+      "sprk_ipclosedreason_refid": "9b738fec-36f3-f111-a5ed-7ced8dda31f8",
+      "sprk_code": "LAPSED_ANSWER",
+      "sprk_contentversion": "1.0.0",
+      "sprk_continuedinlaterfilings": false,
+      "sprk_name": "Lapsed (answer to the office missed)",
+      "sprk_nonroutine": false,
+      "sprk_sourcenote": "Spaarke seed 2027-01 (draft, no counsel gate, NFR-08): IP fact contract 1.15.0. The right lapsed because an answer to the office was missed; it says nothing about the fee of a period (LAPSED). Restoration may be possible, so Not active [Counsel].",
+      "sprk_st27state": 659490001
+    },
+    {
       "sprk_ipclosedreason_refid": "9d738fec-36f3-f111-a5ed-7ced8dda31f8",
       "sprk_code": "NATIONAL_PHASE_FILED",
       "sprk_contentversion": "1.0.0",

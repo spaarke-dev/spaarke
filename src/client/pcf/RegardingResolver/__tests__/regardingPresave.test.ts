@@ -1,626 +1,448 @@
 /**
- * `sprk_todo_regarding_presave.js` (v1.4.0) — CREATE-mode staging bridge tests.
+ * `sprk_todo_regarding_presave.js` (v1.5.1) — completing a NEW form from the RegardingResolver control's pick.
  *
- * This web resource is the ONLY thing that gets the FR-26 core-ancestor stamp
- * onto a brand-new child record's INSERT. If it silently skips a stamp the row
- * saves looking perfectly correct while being invisible to everyone whose access
- * comes from that ancestor — so the failure mode is a silent under-grant, and
- * the file has a documented history of subtle staging bugs (SRFR-032/040/050).
- * Hence a test, even though it is a form script.
- *
- * The suite drives the real script (required through `module.exports`, which the
- * IIFE exposes for exactly this) against a fake `formContext` that records every
- * `setValue` in call order — because for FR-26 the ORDER is load-bearing, not
- * just the final values.
+ * The control puts a pick on the form at once; the script makes sure the whole choice rides the INSERT, the FR-26
+ * core-ancestor stamps included: a missing stamp is a silent under-grant. The suite drives the real script, in a window
+ * of its own, against a form that STORES what is set, so whole forms are compared before and after.
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
-const presave = require('../../../webresources/js/sprk_todo_regarding_presave.js');
+import * as fs from 'fs';
+import * as path from 'path';
 
-const PENDING_GLOBAL = '__sprk_regarding_pending__';
+const SOURCE = fs.readFileSync(
+  path.resolve(__dirname, '../../../webresources/js/sprk_todo_regarding_presave.js'),
+  'utf8'
+);
+const PENDING = '__sprk_regarding_pending__';
 
 const MATTER = '33333333-3333-3333-3333-333333333333';
 const PROJECT = '44444444-4444-4444-4444-444444444444';
 const COMM = 'c0000001-0000-0000-0000-000000000001';
 
-interface SetCall {
-  seq: number;
-  field: string;
-  value: unknown;
+/** Runs the real script with `scriptWindow` as its `window`. */
+function loadIn(scriptWindow: any) {
+  const mod: { exports: any } = { exports: {} };
+  new Function('window', 'module', SOURCE)(scriptWindow, mod);
+  return mod.exports;
 }
 
-/**
- * A form whose attribute set is EXPLICIT. Anything not listed is "not on the
- * form" and `getAttribute` returns null — which is the real Dataverse behaviour
- * and the trap `sprk_regardingrecordurl` fell into for two releases (SRFR-043).
- */
-/**
- * How a fake attribute answers `setSubmitMode` (v1.4.0, task 168):
- * - 'spy'    — records the call (the real Dataverse attribute API);
- * - 'absent' — the attribute has no `setSubmitMode` function at all;
- * - 'throws' — `setSubmitMode` records the call, then throws.
- */
-type SubmitModeBehaviour = 'spy' | 'absent' | 'throws';
-
-interface FakeAttribute {
-  setValue: (v: unknown) => void;
-  setSubmitMode?: (mode: string) => void;
+/** A page window with `depth` nested frames. Dataverse: the control runs in the page, the form script one frame in. */
+function nestedFrames(depth: number) {
+  const page: any = {};
+  page.parent = page;
+  let inner = page;
+  for (let i = 0; i < depth; i++) inner = { parent: inner };
+  return { page, inner };
 }
 
-function makeFormContext(fieldsOnForm: string[], formType = 1, submitMode: SubmitModeBehaviour = 'spy') {
-  const calls: SetCall[] = [];
-  // setSubmitMode calls share `seq` with setValue, so "after its setValue" is observable.
-  const submits: SetCall[] = [];
-  let seq = 0;
-  const attrs = new Map<string, FakeAttribute>();
-  for (const f of fieldsOnForm) {
-    const attr: FakeAttribute = {
-      setValue: (v: unknown) => {
-        calls.push({ seq: seq++, field: f, value: v });
-      },
-    };
-    if (submitMode !== 'absent') {
-      attr.setSubmitMode = (mode: string) => {
-        submits.push({ seq: seq++, field: f, value: mode });
-        if (submitMode === 'throws') {
-          throw new Error('setSubmitMode unavailable');
-        }
-      };
-    }
-    attrs.set(f, attr);
-  }
+/** A form with exactly the columns of `store`; any other column is not on the form (`getAttribute` gives null). */
+function makeForm(store: Record<string, unknown>, { table = 'sprk_todo', formType = 1 } = {}) {
+  const writes: string[] = [];
+  const setSubmitMode = jest.fn();
+  const handlers: { save: any[]; postSave: any[] } = { save: [], postSave: [] };
   const formContext = {
     ui: { getFormType: () => formType },
-    data: { entity: { addOnSave: jest.fn() } },
-    getAttribute: (name: string) => attrs.get(name) ?? null,
+    data: {
+      entity: {
+        getEntityName: () => table,
+        addOnSave: (h: unknown) => handlers.save.push(h),
+        addOnPostSave: (h: unknown) => handlers.postSave.push(h),
+      },
+    },
+    getAttribute: (name: string) =>
+      name in store
+        ? {
+            getValue: () => store[name],
+            setValue: (v: unknown) => {
+              writes.push(name);
+              store[name] = v;
+            },
+            setSubmitMode,
+          }
+        : null,
   };
-  return { formContext, calls, submits };
+  return { formContext, store, writes, setSubmitMode, handlers };
 }
 
-function execCtx(formContext: unknown) {
-  return { getFormContext: () => formContext };
+const lookup = (id: string, name: string, entityType: string) => [{ id, name, entityType }];
+const matterStamp = {
+  entityType: 'sprk_matter',
+  entitySet: 'sprk_matters',
+  lookupAttribute: 'sprk_regardingmatter',
+  recordId: MATTER,
+};
+
+/** An email filed under a matter: the chosen lookup and the stamp are two columns. */
+const emailPick = () => ({
+  hostEntity: 'sprk_todo',
+  entityType: 'sprk_communication',
+  lookupAttribute: 'sprk_regardingcommunication',
+  recordId: COMM,
+  recordName: 'Re: discovery',
+  recordUrl: 'https://x/email',
+  recordNumber: 'COM-1' as string | null,
+  ancestorStamps: [matterStamp] as unknown[],
+  clearLookups: ['sprk_regardingproject', 'sprk_regardingworkassignment'],
+});
+/** What the control leaves on the form for it. */
+const emailOnForm = (): Record<string, unknown> => ({
+  sprk_regardingrecordid: COMM,
+  sprk_regardingrecordname: 'Re: discovery',
+  sprk_regardingrecordurl: 'https://x/email',
+  sprk_regardingrecordnumber: 'COM-1',
+  sprk_regardingcommunication: lookup(COMM, 'Re: discovery', 'sprk_communication'),
+  sprk_regardingmatter: lookup(MATTER, '', 'sprk_matter'),
+  sprk_regardingproject: null,
+  sprk_regardingworkassignment: null,
+});
+
+/** A matter picked directly: the chosen lookup IS the stamp. */
+const matterPick = () => ({
+  hostEntity: 'sprk_todo',
+  entityType: 'sprk_matter',
+  lookupAttribute: 'sprk_regardingmatter',
+  recordId: MATTER,
+  recordName: 'Smith v. Jones',
+  recordUrl: 'https://x/matter',
+  recordNumber: 'MAT-1' as string | null,
+  ancestorStamps: [matterStamp] as unknown[],
+  clearLookups: ['sprk_regardingcommunication', 'sprk_regardingproject', 'sprk_regardingworkassignment'],
+});
+const matterOnForm = (): Record<string, unknown> => ({
+  sprk_regardingrecordid: MATTER,
+  sprk_regardingrecordname: 'Smith v. Jones',
+  sprk_regardingrecordurl: 'https://x/matter',
+  sprk_regardingrecordnumber: 'MAT-1',
+  sprk_regardingcommunication: null,
+  sprk_regardingmatter: lookup(MATTER, 'Smith v. Jones', 'sprk_matter'),
+  sprk_regardingproject: null,
+  sprk_regardingworkassignment: null,
+});
+const blankForm = () => Object.fromEntries(Object.keys(matterOnForm()).map(k => [k, null])) as Record<string, unknown>;
+
+const errorSpy = () => console.error as jest.Mock;
+const warnSpy = () => console.warn as jest.Mock;
+
+beforeEach(() => {
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+afterEach(() => jest.restoreAllMocks());
+
+/** Saves `form` with `payload` on the page window and the script one frame in. */
+function save(form: ReturnType<typeof makeForm>, payload: unknown, success: boolean | null = null) {
+  const { page, inner } = nestedFrames(1);
+  page[PENDING] = payload;
+  const script = loadIn(inner);
+  script.onSave({ getFormContext: () => form.formContext });
+  if (success !== null)
+    script.onPostSave({
+      getFormContext: () => form.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => success }),
+    });
+  return { page, script };
 }
 
-/** All lookup attributes a fully-composed `sprk_todo` CREATE form would expose. */
-const FULL_FORM = [
-  'sprk_regardingrecordid',
-  'sprk_regardingrecordname',
-  'sprk_regardingrecordurl',
-  'sprk_regardingrecordnumber',
-  'sprk_regardingcommunication',
-  'sprk_regardingmatter',
-  'sprk_regardingproject',
-  'sprk_regardingworkassignment',
-];
-
-function lastValueFor(calls: SetCall[], field: string): unknown {
-  const hits = calls.filter(c => c.field === field);
-  return hits.length > 0 ? hits[hits.length - 1].value : undefined;
-}
-
-describe('sprk_todo_regarding_presave (FR-26 CREATE-mode staging)', () => {
-  let errorSpy: jest.SpyInstance;
-  let warnSpy: jest.SpyInstance;
-
-  beforeEach(() => {
-    delete (window as any)[PENDING_GLOBAL];
-    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+describe('the form is completed, and nothing more', () => {
+  test.each([
+    ['a matter', matterPick, matterOnForm],
+    ['an email under a matter', emailPick, emailOnForm],
+  ])('a complete form is left exactly as it is: %s', (_what, pick, onForm) => {
+    const form = makeForm(onForm());
+    save(form, pick());
+    expect(form.writes).toEqual([]);
+    expect(form.store).toEqual(onForm());
   });
 
-  afterEach(() => {
-    jest.restoreAllMocks();
-    delete (window as any)[PENDING_GLOBAL];
+  test.each([
+    ['a matter', matterPick, matterOnForm],
+    ['an email under a matter', emailPick, emailOnForm],
+  ])('whatever is missing is added: %s', (_what, pick, onForm) => {
+    const form = makeForm({ ...blankForm(), sprk_regardingrecordid: pick().recordId });
+    save(form, pick());
+    expect(form.store).toEqual(onForm());
   });
 
-  test('version is 1.4.0 (the ancestor-staging contract + submit mode for locked controls)', () => {
-    expect(presave.VERSION).toBe('1.4.0');
+  test.each([
+    ['changed to another one', lookup(PROJECT, 'Other', 'sprk_matter')],
+    ['emptied', null],
+  ])('the chosen lookup was %s after the pick: the row is all of the pick', (_what, value) => {
+    const form = makeForm({ ...matterOnForm(), sprk_regardingmatter: value });
+    save(form, matterPick());
+    expect(form.store).toEqual(matterOnForm());
   });
 
-  // -------------------------------------------------------------------------
-  // SET
-  // -------------------------------------------------------------------------
-
-  test('stages the core-ancestor stamp onto the form so it rides the INSERT', () => {
-    const { formContext, calls } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      hostEntity: 'sprk_todo',
-      entityType: 'sprk_communication',
-      lookupAttribute: 'sprk_regardingcommunication',
-      recordId: COMM,
-      recordName: 'Re: discovery',
-      recordUrl: 'https://x/main.aspx?etn=sprk_communication&id=' + COMM,
-      recordNumber: null,
-      clearLookups: [],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-
-    // The relationship lookup AND the access edge both staged.
-    expect(lastValueFor(calls, 'sprk_regardingcommunication')).toEqual([
-      expect.objectContaining({ id: COMM, entityType: 'sprk_communication' }),
-    ]);
-    expect(lastValueFor(calls, 'sprk_regardingmatter')).toEqual([
-      expect.objectContaining({ id: MATTER, entityType: 'sprk_matter' }),
-    ]);
-    expect(errorSpy).not.toHaveBeenCalled();
+  test('another lookup was filled after the pick: the row is all of the pick', () => {
+    const form = makeForm({ ...emailOnForm(), sprk_regardingproject: lookup(PROJECT, 'B', 'sprk_project') });
+    save(form, emailPick());
+    expect(form.store).toEqual(emailOnForm());
   });
 
-  test('a stamp whose column is not on the form is an ERROR naming the column, and does not block the save', () => {
-    // `sprk_regardingmatter` deliberately absent — the exact silent-under-grant
-    // shape this handler must never swallow.
-    const { formContext, calls } = makeFormContext([
-      'sprk_regardingrecordid',
-      'sprk_regardingrecordname',
-      'sprk_regardingcommunication',
-    ]);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_communication',
-      lookupAttribute: 'sprk_regardingcommunication',
-      recordId: COMM,
-      recordName: 'C1',
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    expect(() => presave.onSave(execCtx(formContext))).not.toThrow();
-
-    expect(errorSpy).toHaveBeenCalled();
-    const message = String(errorSpy.mock.calls[0][0]);
-    expect(message).toContain('sprk_regardingmatter');
-    expect(message).toMatch(/FR-26/);
-    // The rest of the staging still happened — we degrade, we do not abort.
-    expect(lastValueFor(calls, 'sprk_regardingcommunication')).toBeDefined();
+  test('a contact on a new message is completed in its person lookup (#5206)', () => {
+    const form = makeForm(
+      { ...emailOnForm(), sprk_regardingmatter: null, sprk_regardingperson: null },
+      { table: 'sprk_communication' }
+    );
+    save(form, {
+      ...emailPick(),
+      hostEntity: 'sprk_communication',
+      entityType: 'contact',
+      lookupAttribute: 'sprk_regardingperson',
+      ancestorStamps: [],
+    });
+    expect(form.store.sprk_regardingperson).toEqual(lookup(COMM, 'Re: discovery', 'contact'));
   });
 
-  // -------------------------------------------------------------------------
-  // REPARENT before the first save
-  // -------------------------------------------------------------------------
-
-  test('stages the clear of a previously-picked lookup (reparent before first save)', () => {
-    const { formContext, calls } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_communication',
-      lookupAttribute: 'sprk_regardingcommunication',
-      recordId: COMM,
-      recordName: 'C2',
-      // The first pick had put a Project stamp on the form; the second pick's
-      // ancestor is a Matter, so the Project stamp must be nulled or the INSERT
-      // carries both.
-      clearLookups: ['sprk_regardingproject', 'sprk_regardingworkassignment'],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-
-    expect(lastValueFor(calls, 'sprk_regardingproject')).toBeNull();
-    expect(lastValueFor(calls, 'sprk_regardingworkassignment')).toBeNull();
-    expect(lastValueFor(calls, 'sprk_regardingmatter')).toEqual([expect.objectContaining({ id: MATTER })]);
+  test('a stamp in another column that was changed is set back', () => {
+    const form = makeForm({ ...emailOnForm(), sprk_regardingmatter: lookup(PROJECT, 'B', 'sprk_matter') });
+    save(form, emailPick());
+    expect(form.store).toEqual(emailOnForm());
   });
 
-  test('clears are applied BEFORE sets — a stamp can never be nulled by a clear', () => {
-    // Defensive-ordering pin. The shared builder never emits the same column in
-    // both lists, but if the order here were reversed, the ordinary case where
-    // the chosen target IS a core entity (pick a Matter directly) would null the
-    // very access edge it just wrote. Forcing the overlap makes the ordering
-    // itself observable from a single attribute's final value.
-    const { formContext, calls } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_matter',
-      lookupAttribute: 'sprk_regardingmatter',
-      recordId: MATTER,
-      recordName: 'Smith v. Jones',
-      clearLookups: ['sprk_regardingmatter', 'sprk_regardingproject'],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-
-    const matterCalls = calls.filter(c => c.field === 'sprk_regardingmatter');
-    expect(matterCalls.length).toBeGreaterThanOrEqual(2);
-    expect(matterCalls[0].value).toBeNull(); // clear ran first…
-    // …and the stamp is what survives.
-    expect(lastValueFor(calls, 'sprk_regardingmatter')).toEqual([expect.objectContaining({ id: MATTER })]);
+  test('a less complete payload for the same record takes nothing away', () => {
+    const form = makeForm(matterOnForm());
+    save(form, { ...matterPick(), recordName: 'MAT-1', recordNumber: null, ancestorStamps: [], clearLookups: [] });
+    expect(form.store).toEqual(matterOnForm());
   });
 
-  test('a clear for a column not on the form is a warn, not an error', () => {
-    const { formContext } = makeFormContext(['sprk_regardingrecordid', 'sprk_regardingmatter']);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_matter',
-      lookupAttribute: 'sprk_regardingmatter',
-      recordId: MATTER,
-      recordName: 'X',
-      clearLookups: ['sprk_regardingservicerequest'],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-
-    // Nothing was staged there to clear, so it is diagnostic only — the inverse
-    // of a missing stamp column.
-    expect(errorSpy).not.toHaveBeenCalled();
-    expect(warnSpy.mock.calls.some(c => String(c[0]).includes('sprk_regardingservicerequest'))).toBe(true);
+  test('a column that is also the chosen lookup or a stamp is never cleared', () => {
+    const form = makeForm(emailOnForm());
+    save(form, { ...emailPick(), clearLookups: ['sprk_regardingcommunication', 'sprk_regardingmatter'] });
+    expect(form.writes).toEqual([]);
   });
 
-  // -------------------------------------------------------------------------
-  // Gates + hygiene
-  // -------------------------------------------------------------------------
-
-  test('UPDATE mode stages nothing (the PCF already wrote via updateRecord)', () => {
-    const { formContext, calls } = makeFormContext(FULL_FORM, 2);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_matter',
-      lookupAttribute: 'sprk_regardingmatter',
-      recordId: MATTER,
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-    expect(calls).toHaveLength(0);
+  test('no column is forced into the save', () => {
+    const form = makeForm({ ...blankForm(), sprk_regardingrecordid: COMM });
+    save(form, emailPick());
+    expect(form.writes.length).toBeGreaterThan(0);
+    expect(form.setSubmitMode).not.toHaveBeenCalled();
   });
 
-  test('read-only / disabled forms stage nothing AND drop the stale pending payload', () => {
-    for (const formType of [3, 4]) {
-      const { formContext, calls } = makeFormContext(FULL_FORM, formType);
-      (window as any)[PENDING_GLOBAL] = {
-        entityType: 'sprk_matter',
-        lookupAttribute: 'sprk_regardingmatter',
-        recordId: MATTER,
-        ancestorStamps: [
-          {
-            entityType: 'sprk_matter',
-            entitySet: 'sprk_matters',
-            lookupAttribute: 'sprk_regardingmatter',
-            recordId: MATTER,
-          },
-        ],
-      };
-      presave.onSave(execCtx(formContext));
-      expect(calls).toHaveLength(0);
-      expect((window as any)[PENDING_GLOBAL]).toBeUndefined();
+  test.each([
+    ['a stamp', emailPick, emailOnForm],
+    ['a core record chosen directly', matterPick, matterOnForm],
+  ])(
+    'FR-26: %s whose column is not on the form is an error naming it; the rest is completed',
+    (_what, pick, onForm) => {
+      const store = { ...onForm(), sprk_regardingrecordname: null };
+      delete (store as any).sprk_regardingmatter;
+      const form = makeForm(store);
+      save(form, pick());
+      expect(errorSpy()).toHaveBeenCalledTimes(1);
+      expect(String(errorSpy().mock.calls[0][0])).toMatch(/FR-26.*sprk_regardingmatter/);
+      expect(form.store.sprk_regardingrecordname).toBe(pick().recordName);
     }
+  );
+
+  test('a clear for a column that is not on the form is a warning, not an error', () => {
+    const form = makeForm(matterOnForm());
+    save(form, { ...matterPick(), clearLookups: ['sprk_regardingservicerequest'] });
+    expect(errorSpy()).not.toHaveBeenCalled();
+    expect(warnSpy().mock.calls.some(c => String(c[0]).includes('sprk_regardingservicerequest'))).toBe(true);
   });
 
-  test('the pending payload is dropped after staging so a re-save cannot re-apply it', () => {
-    const { formContext } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_matter',
-      lookupAttribute: 'sprk_regardingmatter',
-      recordId: MATTER,
-      recordName: 'X',
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-    expect((window as any)[PENDING_GLOBAL]).toBeUndefined();
-  });
-
-  test('backward compatible with a v1.2.0-shaped payload (no ancestorStamps / clearLookups)', () => {
-    const { formContext, calls } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      hostEntity: 'sprk_todo',
-      entityType: 'sprk_matter',
-      lookupAttribute: 'sprk_regardingmatter',
-      recordId: MATTER,
-      recordName: 'Smith v. Jones',
-      recordUrl: 'https://x/main.aspx?etn=sprk_matter&id=' + MATTER,
-      recordNumber: 'MAT-1',
-    };
-
-    expect(() => presave.onSave(execCtx(formContext))).not.toThrow();
-    expect(lastValueFor(calls, 'sprk_regardingrecordname')).toBe('Smith v. Jones');
-    expect(lastValueFor(calls, 'sprk_regardingmatter')).toEqual([expect.objectContaining({ id: MATTER })]);
-    expect(errorSpy).not.toHaveBeenCalled();
-  });
-
-  test('an incomplete payload is refused before anything is staged', () => {
-    const { formContext, calls } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = { recordName: 'no entityType or recordId' };
-
-    presave.onSave(execCtx(formContext));
-    expect(calls).toHaveLength(0);
-  });
-
-  test('malformed stamp entries are skipped rather than staged as garbage', () => {
-    const { formContext, calls } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      entityType: 'sprk_matter',
-      lookupAttribute: 'sprk_regardingmatter',
-      recordId: MATTER,
-      recordName: 'X',
-      ancestorStamps: [
-        null,
-        { entityType: 'sprk_project' }, // no lookupAttribute / recordId
-        { lookupAttribute: 'sprk_regardingproject', recordId: PROJECT, entityType: 'sprk_project' },
-      ],
-    };
-
-    expect(() => presave.onSave(execCtx(formContext))).not.toThrow();
-    expect(lastValueFor(calls, 'sprk_regardingproject')).toEqual([expect.objectContaining({ id: PROJECT })]);
-  });
-
-  test('onLoad registers the OnSave handler exactly once', () => {
-    const { formContext } = makeFormContext(FULL_FORM);
-    presave.onLoad(execCtx(formContext));
-    expect(formContext.data.entity.addOnSave).toHaveBeenCalledTimes(1);
-    expect(formContext.data.entity.addOnSave).toHaveBeenCalledWith(presave.onSave);
+  test('a payload without stamps and clears, or with malformed ones, still completes the form', () => {
+    const { ancestorStamps: _s, clearLookups: _c, ...bare } = matterPick();
+    for (const payload of [
+      bare,
+      { ...matterPick(), ancestorStamps: [null, { entityType: 'sprk_project' }], clearLookups: [null, 7] },
+    ]) {
+      const form = makeForm({ ...blankForm(), sprk_regardingrecordid: MATTER });
+      save(form, payload);
+      expect(form.store).toEqual(matterOnForm());
+      expect(errorSpy()).not.toHaveBeenCalled();
+    }
   });
 });
 
-// ---------------------------------------------------------------------------
-// v1.4.0 (unified-access-control-r2 task 168, owner round 8 item 3)
-//
-// The four sprk_regarding{core} controls are READ-ONLY on the to-do, event,
-// communication and analysis forms. A value this script stages onto a disabled
-// control must still ride the INSERT, so every lookup it stages or clears gets
-// setSubmitMode("always") AFTER its setValue. Without it a disabled control could
-// drop a staged stamp from the INSERT — a silent under-grant.
-// ---------------------------------------------------------------------------
+describe('only the choice made on the form being saved (#5193, #5200)', () => {
+  const inProject = { sprk_regardingproject: lookup(PROJECT, 'B', 'sprk_project') };
 
-describe('sprk_todo_regarding_presave v1.4.0 — submit mode for locked controls', () => {
-  let errorSpy: jest.SpyInstance;
-  let logSpy: jest.SpyInstance;
+  test.each([
+    ['a blank new form', {}, {}],
+    ['a new form under another record', inProject, {}],
+    ['a new form under another record, with its record id', { ...inProject, sprk_regardingrecordid: PROJECT }, {}],
+    [
+      'a form with another record id, whose lookup was changed to this record',
+      { sprk_regardingrecordid: PROJECT, sprk_regardingmatter: lookup(MATTER, '', 'sprk_matter') },
+      {},
+    ],
+    ['a payload of a form of another table', { sprk_regardingrecordid: MATTER }, { hostEntity: 'sprk_event' }],
+    ['a payload without a table', { sprk_regardingrecordid: MATTER }, { hostEntity: undefined }],
+    ['a payload without a record', { sprk_regardingrecordid: MATTER }, { recordId: undefined }],
+    ['a payload without a type', { sprk_regardingrecordid: MATTER }, { entityType: undefined }],
+  ])('%s takes nothing; the payload stays where it is', (_what, holds, over) => {
+    const before = { ...blankForm(), ...holds };
+    const form = makeForm({ ...before });
+    const payload = { ...matterPick(), ...over };
 
-  beforeEach(() => {
-    delete (window as any)[PENDING_GLOBAL];
-    errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    logSpy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { page } = save(form, payload, true);
+
+    expect(form.writes).toEqual([]);
+    expect(form.store).toEqual(before);
+    expect(page[PENDING]).toBe(payload);
+    expect(warnSpy().mock.calls.some(c => String(c[0]).includes('nothing staged'))).toBe(true);
   });
 
-  afterEach(() => {
-    jest.restoreAllMocks();
-    delete (window as any)[PENDING_GLOBAL];
+  test('a form with neither the record id nor the lookup takes nothing', () => {
+    const form = makeForm({ sprk_regardingrecordname: null });
+    save(form, matterPick());
+    expect(form.writes).toEqual([]);
   });
 
-  /** A communication pick whose matter stamp is derived, after an earlier project pick is cleared. */
-  function pendingCommunicationUnderMatter(): Record<string, unknown> {
-    return {
-      hostEntity: 'sprk_todo',
-      entityType: 'sprk_communication',
-      lookupAttribute: 'sprk_regardingcommunication',
-      recordId: COMM,
-      recordName: 'Re: discovery',
-      recordUrl: 'https://x/main.aspx?etn=sprk_communication&id=' + COMM,
-      recordNumber: 'COM-1',
-      clearLookups: ['sprk_regardingproject'],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-      ],
-    };
-  }
-
-  function callsFor(list: SetCall[], field: string): SetCall[] {
-    return list.filter(c => c.field === field);
-  }
-
-  test('the chosen lookup gets setSubmitMode("always") after its setValue', () => {
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = pendingCommunicationUnderMatter();
-
-    presave.onSave(execCtx(formContext));
-
-    const sets = callsFor(calls, 'sprk_regardingcommunication');
-    const subs = callsFor(submits, 'sprk_regardingcommunication');
-    expect(sets).toHaveLength(1);
-    expect(subs).toHaveLength(1);
-    expect(subs[0].value).toBe('always');
-    expect(subs[0].seq).toBe(sets[0].seq + 1);
+  test('the lookup decides while the record id is empty (braces and capitals aside)', () => {
+    const id = `{${COMM.toUpperCase()}}`;
+    const form = makeForm({
+      ...blankForm(),
+      sprk_regardingcommunication: lookup(id, 'Re: discovery', 'sprk_communication'),
+    });
+    save(form, emailPick());
+    expect(form.store.sprk_regardingrecordid).toBe(COMM);
+    expect(form.store.sprk_regardingmatter).toEqual(lookup(MATTER, '', 'sprk_matter'));
   });
 
-  test('each ancestor stamp gets setSubmitMode("always") after its setValue', () => {
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      ...pendingCommunicationUnderMatter(),
-      clearLookups: [],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_matter',
-          entitySet: 'sprk_matters',
-          lookupAttribute: 'sprk_regardingmatter',
-          recordId: MATTER,
-        },
-        {
-          entityType: 'sprk_project',
-          entitySet: 'sprk_projects',
-          lookupAttribute: 'sprk_regardingproject',
-          recordId: PROJECT,
-        },
-      ],
+  test('two open forms with different picks: each is saved with its own', () => {
+    const { page, inner } = nestedFrames(1);
+    const first = makeForm(emailOnForm());
+    const second = makeForm(matterOnForm());
+    page[PENDING] = matterPick(); // the later pick replaced the first one on the shared window
+    const script = loadIn(inner);
+    const saved = (form: typeof first) => {
+      script.onSave({ getFormContext: () => form.formContext });
+      script.onPostSave({
+        getFormContext: () => form.formContext,
+        getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+      });
     };
 
-    presave.onSave(execCtx(formContext));
+    saved(first);
+    expect(first.store).toEqual(emailOnForm());
+    expect(page[PENDING]).toBeDefined(); // still the second form's
 
-    for (const field of ['sprk_regardingmatter', 'sprk_regardingproject']) {
-      const sets = callsFor(calls, field);
-      const subs = callsFor(submits, field);
-      expect(sets).toHaveLength(1);
-      expect(subs).toHaveLength(1);
-      expect(subs[0].value).toBe('always');
-      expect(subs[0].seq).toBe(sets[0].seq + 1);
-    }
+    saved(second);
+    expect(second.store).toEqual(matterOnForm());
+    expect(PENDING in page).toBe(false);
   });
 
-  test('each cleared lookup gets setSubmitMode("always") after its null setValue', () => {
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      ...pendingCommunicationUnderMatter(),
-      clearLookups: ['sprk_regardingproject', 'sprk_regardingworkassignment'],
-    };
-
-    presave.onSave(execCtx(formContext));
-
-    for (const field of ['sprk_regardingproject', 'sprk_regardingworkassignment']) {
-      const sets = callsFor(calls, field);
-      const subs = callsFor(submits, field);
-      expect(sets).toHaveLength(1);
-      expect(sets[0].value).toBeNull();
-      expect(subs).toHaveLength(1);
-      expect(subs[0].value).toBe('always');
-      expect(subs[0].seq).toBe(sets[0].seq + 1);
-    }
+  test('a quick create over an open form of another table, same record: each keeps its own', () => {
+    const outer = makeForm(matterOnForm(), { table: 'sprk_event' });
+    save(outer, { ...matterPick(), recordName: 'MAT-1', recordNumber: null }, true);
+    expect(outer.writes).toEqual([]);
   });
 
-  test('a lookup staged with an id that cleans to empty gets setSubmitMode("always") after its null setValue', () => {
-    // setLookupIfPresent's empty-id branch ("{}" strips to "") stages a NULL, exactly as a clear does. A
-    // disabled control must not drop that null from the INSERT either (task 168 r1, verifier item 3).
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = {
-      ...pendingCommunicationUnderMatter(),
-      clearLookups: [],
-      ancestorStamps: [
-        {
-          entityType: 'sprk_project',
-          entitySet: 'sprk_projects',
-          lookupAttribute: 'sprk_regardingproject',
-          recordId: '{}',
+  test.each([2, 3, 4])('form type %i (saved, read-only, disabled) is not touched, nor the payload', formType => {
+    const form = makeForm({ ...blankForm(), sprk_regardingrecordid: MATTER }, { formType });
+    const payload = matterPick();
+    const { page } = save(form, payload, true);
+    expect(form.writes).toEqual([]);
+    expect(page[PENDING]).toBe(payload);
+  });
+});
+
+describe('the payload is removed after a successful save (#5200)', () => {
+  test('saved: removed. Not saved: it stays, and the next try completes the form again', () => {
+    const form = makeForm(matterOnForm());
+    const { page, script } = save(form, matterPick(), false);
+    expect(page[PENDING]).toBeDefined();
+
+    form.store.sprk_regardingrecordname = null;
+    script.onSave({ getFormContext: () => form.formContext });
+    expect(form.store).toEqual(matterOnForm());
+    script.onPostSave({
+      getFormContext: () => form.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+    });
+    expect(PENDING in page).toBe(false);
+  });
+
+  test('a payload that came after the save started is not removed', () => {
+    const form = makeForm(matterOnForm());
+    const { page, script } = save(form, matterPick());
+    const newer = emailPick();
+    page[PENDING] = newer;
+    script.onPostSave({
+      getFormContext: () => form.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+    });
+    expect(page[PENDING]).toBe(newer);
+  });
+
+  test.each([2, 1])('a save that was stopped, then a save of another form (type %i): the payload stays', formType => {
+    const { page, script } = save(makeForm(matterOnForm()), matterPick()); // stopped: no PostSave
+    const other = makeForm(emailOnForm(), { formType });
+    const args = { getFormContext: () => other.formContext, getEventArgs: () => ({ getIsSaveSuccess: () => true }) };
+    script.onSave(args);
+    script.onPostSave(args);
+    expect(page[PENDING]).toBeDefined();
+  });
+
+  test("another form's PostSave between a form's save and its end removes nothing", () => {
+    const { page, script } = save(makeForm(matterOnForm()), matterPick());
+    const other = makeForm(emailOnForm());
+    script.onPostSave({
+      getFormContext: () => other.formContext,
+      getEventArgs: () => ({ getIsSaveSuccess: () => true }),
+    });
+    expect(page[PENDING]).toBeDefined();
+  });
+
+  test('onLoad registers both handlers once, and works where the form has no PostSave event', () => {
+    const script = loadIn(nestedFrames(1).inner);
+    const form = makeForm(matterOnForm());
+    script.onLoad({ getFormContext: () => form.formContext });
+    expect(form.handlers).toEqual({ save: [script.onSave], postSave: [script.onPostSave] });
+
+    const old = makeForm(matterOnForm());
+    delete (old.formContext.data.entity as any).addOnPostSave;
+    script.onLoad({ getFormContext: () => old.formContext });
+    expect(old.handlers.save).toHaveLength(1);
+    expect(errorSpy()).not.toHaveBeenCalled();
+  });
+});
+
+describe('the payload is found in the window the control runs in (#5200)', () => {
+  const incomplete = () => makeForm({ ...blankForm(), sprk_regardingrecordid: MATTER });
+
+  test.each([0, 1, 2])('%i frame(s) up', depth => {
+    const { page, inner } = nestedFrames(depth);
+    page[PENDING] = matterPick();
+    const form = incomplete();
+    loadIn(inner).onSave({ getFormContext: () => form.formContext });
+    expect(form.store).toEqual(matterOnForm());
+  });
+
+  test("another form's payload in a nearer window does not hide this form's", () => {
+    const { page, inner } = nestedFrames(1);
+    inner[PENDING] = emailPick();
+    page[PENDING] = matterPick();
+    const form = incomplete();
+    loadIn(inner).onSave({ getFormContext: () => form.formContext });
+    expect(form.store).toEqual(matterOnForm());
+    expect(inner[PENDING]).toBeDefined();
+  });
+
+  test('no payload anywhere: nothing changes', () => {
+    const form = incomplete();
+    loadIn(nestedFrames(2).inner).onSave({ getFormContext: () => form.formContext });
+    expect(form.writes).toEqual([]);
+    expect(warnSpy()).not.toHaveBeenCalled();
+  });
+
+  test('a window of another origin ends the search; the save goes on', () => {
+    const foreign = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('Blocked a frame from accessing a cross-origin frame.');
         },
-      ],
-    };
-
-    presave.onSave(execCtx(formContext));
-
-    const sets = callsFor(calls, 'sprk_regardingproject');
-    const subs = callsFor(submits, 'sprk_regardingproject');
-    expect(sets).toHaveLength(1);
-    expect(sets[0].value).toBeNull();
-    expect(subs).toHaveLength(1);
-    expect(subs[0].value).toBe('always');
-    expect(subs[0].seq).toBe(sets[0].seq + 1);
-
-    // The same branch through the helper directly, and its return value.
-    const { formContext: single, calls: singleCalls, submits: singleSubs } = makeFormContext(['sprk_regardingmatter']);
-    expect(presave._internals.setLookupIfPresent(single, 'sprk_regardingmatter', '{}', '', 'sprk_matter')).toBe(true);
-    expect(singleCalls).toEqual([{ seq: 0, field: 'sprk_regardingmatter', value: null }]);
-    expect(singleSubs).toEqual([{ seq: 1, field: 'sprk_regardingmatter', value: 'always' }]);
-  });
-
-  test('NEGATIVE: no setSubmitMode for an attribute that is not on the form', () => {
-    const onForm = FULL_FORM.filter(f => f !== 'sprk_regardingmatter' && f !== 'sprk_regardingproject');
-    const { formContext, submits } = makeFormContext(onForm);
-    (window as any)[PENDING_GLOBAL] = pendingCommunicationUnderMatter();
-
-    presave.onSave(execCtx(formContext));
-
-    expect(callsFor(submits, 'sprk_regardingmatter')).toHaveLength(0);
-    expect(callsFor(submits, 'sprk_regardingproject')).toHaveLength(0);
-    // The missing stamp column is still the FR-26 error (behaviour unchanged).
-    expect(errorSpy.mock.calls.some(c => String(c[0]).includes('sprk_regardingmatter'))).toBe(true);
-  });
-
-  test('NEGATIVE: UPDATE, read-only and disabled forms stage nothing and never call setSubmitMode', () => {
-    for (const formType of [2, 3, 4]) {
-      const { formContext, calls, submits } = makeFormContext(FULL_FORM, formType);
-      (window as any)[PENDING_GLOBAL] = pendingCommunicationUnderMatter();
-      presave.onSave(execCtx(formContext));
-      expect(calls).toHaveLength(0);
-      expect(submits).toHaveLength(0);
-    }
-  });
-
-  test('NEGATIVE: the text fields are staged but get no setSubmitMode call', () => {
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM);
-    (window as any)[PENDING_GLOBAL] = pendingCommunicationUnderMatter();
-
-    presave.onSave(execCtx(formContext));
-
-    for (const field of [
-      'sprk_regardingrecordid',
-      'sprk_regardingrecordname',
-      'sprk_regardingrecordurl',
-      'sprk_regardingrecordnumber',
-    ]) {
-      expect(callsFor(calls, field)).toHaveLength(1);
-      expect(callsFor(submits, field)).toHaveLength(0);
-    }
-  });
-
-  test('an attribute without a setSubmitMode function is still staged and returns true', () => {
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM, 1, 'absent');
-    (window as any)[PENDING_GLOBAL] = pendingCommunicationUnderMatter();
-
-    presave.onSave(execCtx(formContext));
-
-    expect(submits).toHaveLength(0);
-    expect(lastValueFor(calls, 'sprk_regardingmatter')).toEqual([expect.objectContaining({ id: MATTER })]);
-    expect(lastValueFor(calls, 'sprk_regardingcommunication')).toEqual([expect.objectContaining({ id: COMM })]);
-    expect(errorSpy).not.toHaveBeenCalled();
-
-    const { formContext: single } = makeFormContext(['sprk_regardingmatter'], 1, 'absent');
-    expect(presave._internals.setLookupIfPresent(single, 'sprk_regardingmatter', MATTER, '', 'sprk_matter')).toBe(true);
-    expect(presave._internals.clearLookupIfPresent(single, 'sprk_regardingmatter')).toBe(true);
-  });
-
-  test('a throwing setSubmitMode leaves the value staged: the stamp counts as staged and no "not on this form" error is logged', () => {
-    const { formContext, calls, submits } = makeFormContext(FULL_FORM, 1, 'throws');
-    (window as any)[PENDING_GLOBAL] = pendingCommunicationUnderMatter();
-
-    expect(() => presave.onSave(execCtx(formContext))).not.toThrow();
-
-    expect(callsFor(submits, 'sprk_regardingmatter')).toHaveLength(1);
-    expect(lastValueFor(calls, 'sprk_regardingmatter')).toEqual([expect.objectContaining({ id: MATTER })]);
-    expect(errorSpy).not.toHaveBeenCalled();
-    const summary = logSpy.mock.calls.find(c => String(c[0]).includes('Staged resolver fields for INSERT'));
-    expect(summary?.[1]).toEqual(expect.objectContaining({ ancestorStampsStaged: '1/1', lookupsCleared: '1/1' }));
-
-    const { formContext: single } = makeFormContext(['sprk_regardingmatter'], 1, 'throws');
-    expect(presave._internals.setLookupIfPresent(single, 'sprk_regardingmatter', MATTER, '', 'sprk_matter')).toBe(true);
-    expect(presave._internals.clearLookupIfPresent(single, 'sprk_regardingmatter')).toBe(true);
+      }
+    );
+    const form = incomplete();
+    loadIn({ parent: foreign }).onSave({ getFormContext: () => form.formContext });
+    expect(form.writes).toEqual([]);
+    expect(errorSpy()).not.toHaveBeenCalled();
   });
 });

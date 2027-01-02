@@ -93,12 +93,12 @@ internal enum EventCapabilityStatus
     InvalidTransition,
 
     /// <summary>
-    /// Complete only (rules-engine tasks 405b, #4428, and 405d): an engine renewal due or grace Task or a notice on a right, which only the closure route completes
+    /// Complete only (rules-engine tasks 405b, #4428, and 405d): an engine renewal due or grace Task, a notice on a right or an engine Task whose type records an Action when it is completed, which only the closure route completes
     /// (<see cref="EventCapabilityResult{T}.Message"/>). Nothing written.
     /// </summary>
     UseClosureRoute,
 
-    /// <summary>Complete only: whether the event is such a renewal Task could not be read. Nothing written; try again.</summary>
+    /// <summary>Complete only: whether the event is such a Task could not be read. Nothing written; try again.</summary>
     ClosureRouteCheckUnavailable,
 
     /// <summary>Create only: <see cref="RecordCreationService"/> refused (<see cref="EventCapabilityResult{T}.Refusal"/>); nothing written.</summary>
@@ -135,6 +135,9 @@ internal sealed record EventCapabilityResult<T>(EventCapabilityStatus Status, T?
 
     /// <summary><see cref="EventCapabilityStatus.UseClosureRoute"/>: the refusal's own code (rules-engine task 405d: a notice on a right has another than a renewal Task).</summary>
     public string? ClosureRouteCode { get; init; }
+
+    /// <summary><see cref="EventCapabilityStatus.UseClosureRoute"/>: the title REST gives the refusal (#4428: one code has one title for a renewal Task and another for any other Task).</summary>
+    public string? ClosureRouteTitle { get; init; }
 
     /// <summary>
     /// The stable reason code REST carries for the same outcome (<c>reasonCode</c> / <c>errorCode</c>), so a tool reports the same

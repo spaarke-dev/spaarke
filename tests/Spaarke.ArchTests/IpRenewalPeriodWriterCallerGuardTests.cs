@@ -23,10 +23,8 @@ namespace Spaarke.ArchTests;
 /// empty, and a caller is added only under uac-r2 review.</item>
 /// </list>
 /// <para><b>Who is listed.</b> Rules task 405a added its executor method for <c>RaiseRenewalIntent</c>, <c>RaiseRenewalHandler.RaiseAsync</c> (named
-/// <c>ApplyAsync</c> until task 405n, which gave it the guard's proof to take), to both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService.CommitAsync</c>
-/// (the in-request commit through <c>IPlanExecutor</c>) is NEVER listed (uac-r2 condition e): it reaches the handler only through the executor,
-/// is acceptable only while RightSource is unset (<c>RightSourceWiringGuardTests</c>), and if RightSource is ever wired, W3 and 405 go back to
-/// uac-r2 first.</para>
+/// <c>ApplyAsync</c> until task 405n, which gave it the guard's proof to take), to both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService</c>
+/// (the in-request path, which runs no plan) is NEVER listed (uac-r2 condition e).</para>
 /// <para><b>Receivers.</b> The writer implements no interface, is sealed, and nothing derives from it; the payload is a sealed class (no record copy
 /// constructor) with exactly one constructor, private. Both pinned below, so a call cannot hide behind an interface or a subclass.</para>
 /// <para><b>No way round the two pins</b> (uac-r2 pass 1 F3). <c>newobj IpRenewalPeriod::.ctor</c> appears only inside <c>FromIntent</c>, so a
@@ -78,13 +76,13 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
-    /// review); <c>InteractiveRulesService.CommitAsync</c> never.
+    /// review); <c>InteractiveRulesService</c> never.
     /// </summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedWriterCallers = new HashSet<MemberSig> { RaiseRenewalRaise };
 
     /// <summary>
     /// The methods allowed to call <c>IpRenewalPeriod.FromIntent</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
-    /// review); <c>InteractiveRulesService.CommitAsync</c> never.
+    /// review); <c>InteractiveRulesService</c> never.
     /// </summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedFactoryCallers = new HashSet<MemberSig> { RaiseRenewalRaise };
 
@@ -114,7 +112,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         var writePeriod = Sig(writer, "WritePeriodAsync", period, RowState, ct); // task 064a: WriteAsync = the period, then the standing hand-off
         var underLease = Sig(writer, "WriteUnderLeaseAsync", period, "System.Guid", RowState, "System.String", ct);
         var create = Sig(writer, "CreateAsync", period, "System.Guid", "System.Nullable`1<System.Guid>", "System.String", ct);
-        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String", "System.String", "System.Boolean"); // task 064a: conditional on the version read; the office zone, alone or with the rest
+        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String", "System.String", "System.Boolean", "System.String"); // task 064a: conditional on the version read; the office zone, alone or with the rest; the name when it follows
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
             ["WritePeriodAsync"] = new HashSet<MemberSig> { writeAsync },
@@ -184,11 +182,14 @@ public class IpRenewalPeriodWriterCallerGuardTests
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> RenewalTableFiles = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["Services/Ip/Renewals/IpRenewalHistorySource.cs"] = "THE read of the history",
+        ["Spaarke.Rules.Data/IpRenewalHistorySource.cs"] = "THE read of the history",
+        ["Spaarke.Rules.Data/IpFactReadList.cs"] = "the names of the tables and columns a run must be able to read; it reads no row",
+        ["Services/Ip/Renewals/IpRenewalReadRights.cs"] = "a person's rights on the rows; it reads only which rows a right has",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "W3: the state of one row, and whether an id is taken",
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its one row, by the judge's per-row check",
         ["Services/Ip/Renewals/IpRenewalRules.cs"] = "column classification",
         ["Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = "whether W5's columns are secured and readable; it reads no row (IpRenewalW5ColumnGuardTests)",
+        ["Services/Ip/IpUnfinishedList.cs"] = "the administrators' list: which rights that are not closed have a period that was not paid; it judges no history",
         ["Services/RecordCreation/RecordTableRules.Ip.cs"] = "table registry",
         ["Services/RecordCreation/RecordCreationService.Repair.cs"] = "table registry",
         ["Services/Dataverse/RecordCreatorPerson.cs"] = "table registry",
@@ -216,7 +217,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         code.Select(c => (Path: c.Key.Replace('\\', '/'), c.Value)).SelectMany(c => new[]
         {
             NamesRenewalTable.IsMatch(c.Value) && !RenewalTableFiles.Keys.Any(f => c.Path.EndsWith("/" + f, StringComparison.Ordinal)) ? $"{c.Path} names the renewal table" : null,
-            MakesAnAnswer.IsMatch(c.Value) && !c.Path.EndsWith("/Services/Ip/Renewals/IpRenewalHistory.cs", StringComparison.Ordinal) ? $"{c.Path} makes a judged history" : null,
+            MakesAnAnswer.IsMatch(c.Value) && !c.Path.EndsWith("/Spaarke.Rules.Data/IpRenewalHistory.cs", StringComparison.Ordinal) ? $"{c.Path} makes a judged history" : null,
         }).OfType<string>().ToList();
 
     [Fact(DisplayName = "IP renewal history: only the listed files name the renewal table, and only the judge makes an answer about a history")]
@@ -238,8 +239,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
     [Fact(DisplayName = "IP renewal history guard controls: a new file naming the table (each form) or making an answer fires; the listed files, the judge, a comment and another table do not")]
     public void TheRenewalHistory_GuardControls()
     {
-        static List<string> Of(string path, string code) =>
-            HistoryProblems(new Dictionary<string, string>(StringComparer.Ordinal) { ["src/server/api/Sprk.Bff.Api/Services/" + path] = SourceScan.CodeText([code]) });
+        static List<string> At(string path, string code) =>
+            HistoryProblems(new Dictionary<string, string>(StringComparer.Ordinal) { [path] = SourceScan.CodeText([code]) });
+        static List<string> Of(string path, string code) => At("src/server/api/Sprk.Bff.Api/Services/" + path, code);
 
         foreach (var named in new[]
                  {
@@ -251,8 +253,14 @@ public class IpRenewalPeriodWriterCallerGuardTests
         Assert.Single(Of("Ip/IpFactSource.cs", "var h = new IpRenewalJudgedHistory<IpFactRenewal>.Readable([], []);"));
         Assert.Single(Of("Ip/Renewals/IpRenewalPeriodWriter.cs", "var h = new IpRenewalJudgedHistory<IpRenewalRow>.Unreadable(rows, []);"));
 
-        Assert.Empty(Of("Ip/Renewals/IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalPeriodWriter.Table);"));
-        Assert.Empty(Of("Ip/Renewals/IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
+        // In the library too: a second file that names the table or makes an answer; and the two files at their place in the BFF, where they no longer are.
+        Assert.Single(At(RulesDataLibrary.Folder + "NewReader.cs", "var q = new QueryExpression(IpRenewalRowIdCheck.Table);"));
+        Assert.Single(At(RulesDataLibrary.Folder + "NewReader.cs", "var h = new IpRenewalJudgedHistory<T>.Readable([], [], null);"));
+        Assert.Single(Of("Ip/Renewals/IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalRowIdCheck.Table);"));
+        Assert.Single(Of("Ip/Renewals/IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
+
+        Assert.Empty(At(RulesDataLibrary.Folder + "IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalPeriodWriter.Table);"));
+        Assert.Empty(At(RulesDataLibrary.Folder + "IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
         Assert.Empty(Of("Ip/NewReader.cs", "// new QueryExpression(\"sprk_iprenewal\")"));
         Assert.Empty(Of("Ip/NewReader.cs", "var f = \"<entity name='sprk_iprenewalfee'>\";"));
         Assert.Empty(Of("Ip/NewReader.cs", "var q = new QueryExpression(\"sprk_iprenewalfee\"); if (h is IpRenewalJudgedHistory<IpFactRenewal>.Readable r) { }"));
@@ -384,7 +392,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         problems.AddRange(DeclarationProblems(module, WriteAsync, "pinned target"));
 
         Assert.True(problems.Count == 0, "uac-r2 condition 1/a: the W3 writer is app-only and takes no principal; a caller is added only under uac-r2 "
-                                         + "review (rules task 405a's RaiseRenewalHandler.RaiseAsync; never InteractiveRulesService.CommitAsync):\n  "
+                                         + "review (rules task 405a's RaiseRenewalHandler.RaiseAsync; never InteractiveRulesService):\n  "
                                          + string.Join("\n  ", problems));
         Assert.Equal([RaiseRenewalRaise.ToString()], AllowedWriterCallers.Select(c => c.ToString()));
     }
@@ -686,7 +694,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
     {
         _ = expected.RowId;
         _ = await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("x"), ct).ConfigureAwait(false);
-        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1", null, false) }, .. RightUpdate(period)], ct)
+        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1", null, false, null) }, .. RightUpdate(period)], ct)
             .ConfigureAwait(false);
         return await CreateAsync(period, id, null, leaseToken, ct).ConfigureAwait(false) ? 1 : 0;
     }
@@ -703,7 +711,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
         return family is null;
     }
 
-    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version, string? zone, bool zoneOnly)
+    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version, string? zone, bool zoneOnly, string? name)
     {
         var row = new Microsoft.Xrm.Sdk.Entity("x", id) { RowVersion = version };
         SetEngineColumns(row, period);

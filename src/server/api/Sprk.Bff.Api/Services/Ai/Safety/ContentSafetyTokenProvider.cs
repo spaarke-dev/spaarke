@@ -18,19 +18,17 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// (2) <i>Extension</i> — this REUSES <see cref="ManagedIdentityCredentialFactory.Create"/>
 /// for the credential cascade (UAMI clientId pinning, AzureCliCredential local dev); only the
 /// cache layer is new.
-/// (3) <i>Cost-of-doing-nothing</i> — without a cache, every Prompt Shield scan would call
-/// <c>DefaultAzureCredential.GetTokenAsync</c> inside the 100ms hard deadline
-/// (<see cref="PromptShieldService"/>), turning EVERY scan into a fail-open timeout: the
-/// safety perimeter would be permanently open in MI mode.
+/// (3) <i>Cost-of-doing-nothing</i> — the token is fetched inside the time limit of a Prompt Shield scan, so a fetch per
+/// scan would leave less of that limit for the answer.
 /// </para>
 /// <para>
 /// Refresh semantics: the cached token is reused until 5 minutes before expiry. Acquisition
 /// runs on a background task NOT linked to the caller's cancellation token, so a Prompt Shield
-/// scan that times out (100ms) while the very first token is being fetched fails open ONCE
+/// scan that reaches its time limit while the very first token is being fetched fails open ONCE
 /// while the acquisition completes in the background — subsequent scans hit the cache.
 /// </para>
 /// <para>Lifetime: singleton (registered in <see cref="Infrastructure.DI.AiSafetyModule"/>) —
-/// the cache must outlive the ~2-minute HttpClientFactory handler rotation.</para>
+/// the cache is shared by every client and outlives their handlers.</para>
 /// </remarks>
 public sealed class ContentSafetyTokenProvider
 {
@@ -65,7 +63,7 @@ public sealed class ContentSafetyTokenProvider
     /// <summary>
     /// Returns a valid bearer token, from cache when fresh. On cache miss, awaits a shared
     /// background acquisition with the caller's cancellation token — cancelling the wait
-    /// (e.g. the Prompt Shield 100ms deadline) does NOT cancel the acquisition itself.
+    /// (e.g. the time limit of a Prompt Shield scan) does NOT cancel the acquisition itself.
     /// </summary>
     /// <exception cref="Azure.Identity.CredentialUnavailableException">
     /// No credential source is available (surfaces to the caller's fail-open path).
@@ -98,7 +96,7 @@ public sealed class ContentSafetyTokenProvider
     private async Task<string> AcquireAsync()
     {
         // CancellationToken.None: acquisition is shared across callers and must survive
-        // an individual caller's (100ms) deadline so the next scan finds a warm cache.
+        // an individual caller's time limit so the next scan finds a warm cache.
         var token = await _credential
             .GetTokenAsync(new TokenRequestContext(Scopes), CancellationToken.None)
             .ConfigureAwait(false);

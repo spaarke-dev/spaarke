@@ -68,6 +68,13 @@ public static class IpRefusalCodes
     /// <summary>A right would be filed under itself or under a right that is filed below it. 400.</summary>
     public const string ParentNotPossible = "ip_parent_not_possible";
 
+    /// <summary>A right would leave the family that names it as its first filing right. That family gets another first filing right, or none, first. Nothing
+    /// was written. 409.</summary>
+    public const string FirstFilingOfFamily = "ip_first_filing_of_family";
+
+    /// <summary>The right chosen as a family's first filing right belongs to another family. Said only of a right the person can read. Nothing was written. 400.</summary>
+    public const string FirstFilingOtherFamily = "ip_first_filing_other_family";
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = "ip_second_parent";
 
@@ -261,6 +268,17 @@ public static class IpRefusalCodes
 
     /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
     public const string RenewalTrueOutcomeRecorded = "ip_renewal_true_outcome_recorded";
+
+    // Changing the decision on a renewal period.
+
+    /// <summary>A payment of the period is under way, so the decision cannot become Hold or Abandon. Nothing was written. 409.</summary>
+    public const string RenewalPaymentUnderWay = "ip_renewal_payment_under_way";
+
+    /// <summary>The period already has this decision, made by a person. Nothing was written. 409.</summary>
+    public const string RenewalDecisionSame = "ip_renewal_decision_same";
+
+    /// <summary>The right has a later renewal period, so the decision on this one is not changed. Nothing was written. 409.</summary>
+    public const string RenewalDecisionLaterPeriod = "ip_renewal_decision_later_period";
 
     /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create names no right, or no period from 1 to
     /// <see cref="IpRenewalRowId.MaxPeriod"/>.</summary>

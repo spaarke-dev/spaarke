@@ -1098,6 +1098,15 @@ public static class ChildRecordEndpoints
                 $"The {Noun(entity)} was not saved: {writerOnlyColumn.Reason}.");
         }
 
+        // And a message column of a communication, written only by the services that own message rows: on the body's shape alone,
+        // before any read or write. Nothing is written.
+        if (RecordTableRules.RefuseMessageColumns(
+                entity, body.ValueKind == JsonValueKind.Object ? body.EnumerateObject().Select(p => p.Name) : []) is { } messageColumn)
+        {
+            return Problem(StatusCodes.Status403Forbidden, RecordTableRules.MessageServicesOnlyReasonCode,
+                $"The {Noun(entity)} was not saved: {messageColumn.Reason}.");
+        }
+
         var meta = await user.GetAsync(
             $"EntityDefinitions(LogicalName='{entity}')?$select=EntitySetName,PrimaryIdAttribute", ct).ConfigureAwait(false);
         if (!meta.IsSuccess)
@@ -1194,6 +1203,7 @@ public static class ChildRecordEndpoints
                 lockedFields, logger, httpContext.TraceIdentifier,
                 serverMarks: serverMarks,
                 renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                releases: httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce>(),
                 ownerLookups: ownerLookups, parallelFamilyProbes: parallelFamilyProbes, deferredWalks: deferredWalks)
                 .ConfigureAwait(false);
 

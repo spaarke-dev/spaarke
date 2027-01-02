@@ -240,7 +240,7 @@ internal sealed class EngineOpenBlockReader
             var listed = asAtRun
                 .Where(m => open.Contains((m.Row.BlockId, m.Row.RuleKey, m.Row.RuleVersion)) && m.Row.CreatingActionId != evaluatedActionId)
                 .ToList();
-            var baseDates = await BaseDatesAsync(listed, rights, app, excluded, ct).ConfigureAwait(false);
+            var baseDates = await BaseDatesAsync(listed.Select(m => m.Row.CreatingActionId!.Value), rights, app, excluded, ct).ConfigureAwait(false);
             var ownRemedies = listed
                 .Where(OwnRemedy)
                 .Select(m => (m.Row.BlockId, m.Row.RuleKey, m.Row.RuleVersion, m.Row.MemberKey))
@@ -424,12 +424,13 @@ internal sealed class EngineOpenBlockReader
     /// creating Action that claims to be an engine row gives its base date only when K3 trusts it and its <c>sprk_engineright</c> is asked; a
     /// person's Action only when its <c>sprk_regardingipright</c> is asked (uac-r2 pass 1, ruling A). Otherwise the date stays unknown and is
     /// counted (<see cref="EngineOpenBlockCodes.BaseDateUntrusted"/>); an Action not found by id is counted too
-    /// (<see cref="EngineOpenBlockCodes.CreatingActionMissing"/>).
+    /// (<see cref="EngineOpenBlockCodes.CreatingActionMissing"/>) and has no entry in the answer. <see cref="EngineLeftOutTaskReader"/> asks it for the
+    /// Actions of its choices, whose ids come from trusted choice rows of the asked rights.
     /// </summary>
-    private async Task<Dictionary<Guid, LocalDate?>> BaseDatesAsync(
-        List<Member> members, Guid[] rights, Guid app, SortedDictionary<string, int> excluded, CancellationToken ct)
+    internal async Task<Dictionary<Guid, LocalDate?>> BaseDatesAsync(
+        IEnumerable<Guid> actionIds, Guid[] rights, Guid app, SortedDictionary<string, int> excluded, CancellationToken ct)
     {
-        var creating = members.Select(m => m.Row.CreatingActionId!.Value).Distinct().OrderBy(id => id).ToList();
+        var creating = actionIds.Distinct().OrderBy(id => id).ToList();
         var dates = new Dictionary<Guid, LocalDate?>();
         foreach (var chunk in creating.Chunk(IdsPerRead))
         {

@@ -39,6 +39,26 @@
     Name of the deployment slot to use when UseSlotDeploy is enabled.
     Default: staging
 
+.PARAMETER StopFirst
+    Direct deploy without any overlap of the old and the new version: stop the app, deploy while it is stopped, compare the
+    files on the server with the local build, and only then start it. The app is down for the whole step.
+    Refused together with -UseSlotDeploy, and refused while another slot of the app is not stopped (that slot would keep
+    another version running beside the new one) or while the platform's container logs cannot be read. Those logs prove that
+    the old process has ended: "Stopped" is only the state Azure was told to reach.
+    When anything fails after the stop, the app STAYS STOPPED and the script says so; run the same command again after
+    fixing the cause. There is no automatic recovery in this mode.
+    With -Environment production it asks for confirmation first, like every direct production deploy.
+
+.PARAMETER StopWaitSeconds
+    With -StopFirst: seconds to wait after the app reads Stopped, before the platform's logs are asked whether the old
+    process has ended. They are asked again for up to 3 minutes more.
+    Default: 30
+
+.PARAMETER BeforeStop
+    With -StopFirst: path of a .ps1 that runs right before the stop command, after every other check. It may wait (for a
+    moment without users or jobs) and it decides: exit 0 stops the app; any other exit code, or an error, ends the deploy
+    with nothing stopped or deployed.
+
 .PARAMETER HealthCheckPath
     Path for health check verification (appended to App Service URL).
     Default: /healthz
@@ -82,6 +102,10 @@
         -AppServiceName "sprk-<customerId>-prod-api" `
         -UseSlotDeploy -SkipBuild
     # Production: deploy existing build to staging slot with zero-downtime swap
+
+.EXAMPLE
+    .\Deploy-BffApi.ps1 -StopFirst -SkipBuild
+    # Dev: stop, deploy the existing build, check the files, start. For a build that must not run beside the previous one.
 #>
 
 param(
@@ -97,6 +121,13 @@ param(
     [switch]$UseSlotDeploy,
 
     [string]$SlotName = "staging",
+
+    [switch]$StopFirst,
+
+    [ValidateRange(0, 600)]
+    [int]$StopWaitSeconds = 30,
+
+    [string]$BeforeStop,
 
     [string]$HealthCheckPath = "/healthz",
 
@@ -123,6 +154,19 @@ if ($Environment -ne 'dev' -and -not ($PSBoundParameters.ContainsKey('ResourceGr
     exit 2
 }
 
+if ($StopFirst -and $UseSlotDeploy) {
+    Write-Host "ERROR: -StopFirst and -UseSlotDeploy exclude each other: a slot deploy starts the new version beside the old one." -ForegroundColor Red
+    exit 2
+}
+
+if ($BeforeStop -and -not ($StopFirst -and $BeforeStop -like '*.ps1' -and (Test-Path -LiteralPath $BeforeStop -PathType Leaf))) {
+    Write-Host "ERROR: -BeforeStop needs -StopFirst and the path of an existing .ps1 file." -ForegroundColor Red
+    exit 2
+}
+
+# A bare file name would be looked up as a command (PATH, never the current folder).
+if ($BeforeStop) { $BeforeStop = (Resolve-Path -LiteralPath $BeforeStop).ProviderPath }
+
 # --- Configuration ---
 $RepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
 $ApiProject = "$RepoRoot\src\server\api\Sprk.Bff.Api"
@@ -142,7 +186,7 @@ if ($UseSlotDeploy) {
 }
 
 # --- Display Configuration ---
-$totalSteps = if ($UseSlotDeploy) { 7 } else { 4 }
+$totalSteps = if ($UseSlotDeploy) { 7 } elseif ($StopFirst) { 5 } else { 4 }
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Cyan
@@ -151,7 +195,7 @@ Write-Host "================================================================" -F
 Write-Host "  Environment:     $Environment"
 Write-Host "  Resource Group:  $ResourceGroupName"
 Write-Host "  App Service:     $AppServiceName"
-Write-Host "  Deploy Mode:     $(if ($UseSlotDeploy) { "Staging Slot ($SlotName) -> Swap" } else { "Direct Deploy" })"
+Write-Host "  Deploy Mode:     $(if ($UseSlotDeploy) { "Staging Slot ($SlotName) -> Swap" } elseif ($StopFirst) { "Direct Deploy, stop first (DOWNTIME)" } else { "Direct Deploy" })"
 Write-Host "  Health Check:    $HealthCheckPath"
 if ($UseSlotDeploy) {
     Write-Host "  Rollback:        $(if ($RollbackOnFailure) { 'Enabled (auto swap-back on failure)' } else { 'Disabled' })"
@@ -162,7 +206,11 @@ Write-Host ""
 # Warn if deploying to production without slot deploy
 if ($Environment -eq "production" -and -not $UseSlotDeploy) {
     Write-Host "  WARNING: Production deployment without staging slot!" -ForegroundColor Red
-    Write-Host "  This will cause downtime. Use -UseSlotDeploy for zero-downtime." -ForegroundColor Red
+    if ($StopFirst) {
+        Write-Host "  -StopFirst: the app will be DOWN for the whole step." -ForegroundColor Red
+    } else {
+        Write-Host "  This will cause downtime. Use -UseSlotDeploy for zero-downtime." -ForegroundColor Red
+    }
     Write-Host ""
     $confirm = Read-Host "  Continue without slot deploy? (y/N)"
     if ($confirm -ne "y") {
@@ -193,7 +241,9 @@ function Test-HealthCheck {
                 Write-Host "  $Label health check passed!" -ForegroundColor Green
             }
         }
-        catch {
+        catch { }   # no answer yet: counted below like any answer that is not Healthy
+        # Counted here and not in the catch: a 200 that says "Degraded" throws nothing, and used to loop without end.
+        if (-not $healthy) {
             $retryCount++
             if ($retryCount -lt $MaxRetries) {
                 Write-Host "  Waiting for $Label to respond... (attempt $retryCount/$MaxRetries)" -ForegroundColor Gray
@@ -205,10 +255,123 @@ function Test-HealthCheck {
     return $healthy
 }
 
+function Get-WebAppState {
+    # The app's state ("Running", "Stopped"), or $null when it could not be read. Never guesses.
+    $ErrorActionPreference = "Continue"
+    $state = az webapp show --resource-group $ResourceGroupName --name $AppServiceName --query state -o tsv 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $state) { return $null }
+    return "$state".Trim()
+}
+
+function Get-InstanceCount {
+    # Instances the app runs on; 0 when it is stopped. Throws when that cannot be read.
+    $ErrorActionPreference = "Continue"
+    $state = Get-WebAppState
+    if ($state -eq 'Stopped') { return 0 }
+    if (-not $state) { throw "the state of '$AppServiceName' cannot be read" }
+    $json = az webapp list-instances --resource-group $ResourceGroupName --name $AppServiceName -o json 2>$null | Out-String
+    if ($LASTEXITCODE -ne 0 -or -not $json.Trim()) { throw "the instances of '$AppServiceName' cannot be read" }
+    $count = @($json | ConvertFrom-Json | ForEach-Object { $_ }).Count
+    if ($count -lt 1) { throw "'$AppServiceName' reads '$state' but shows no instance" }
+    return $count
+}
+
+function Get-FileMismatch {
+    # The files of $Hashes (name -> SHA-256) whose copy on the server differs or cannot be read. Empty = every file matches.
+    param([hashtable]$Hashes)
+
+    $token = az account get-access-token --resource https://management.azure.com --query accessToken -o tsv
+    if ($LASTEXITCODE -ne 0 -or -not $token) { throw "No access token for the file check" }
+    $bad = @()
+    foreach ($f in $Hashes.Keys) {
+        $tmp = New-TemporaryFile
+        try {
+            Invoke-WebRequest -Uri "https://$AppServiceName.scm.azurewebsites.net/api/vfs/site/wwwroot/$f" `
+                -Headers @{ Authorization = "Bearer $token" } -OutFile $tmp -UseBasicParsing | Out-Null
+            if ((Get-FileHash -Algorithm SHA256 -Path $tmp).Hash -ne $Hashes[$f]) { $bad += $f }
+        } catch {
+            $bad += "$f (fetch failed: $($_.Exception.Message.Split([Environment]::NewLine)[0]))"
+        } finally {
+            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+    return $bad
+}
+
+function Get-ContainerLogState {
+    # What the platform's own logs (/home/LogFiles/<date>_<machine>_docker.log) say about the app's containers.
+    # Starts and stops are paired per container and not judged by the last line: a restart ends the OLD container after the
+    # new one has started, so the log of a RUNNING app ends with "stopped" too.
+    # Throws when the logs cannot be read. These logs also hold the start command, so no line of them is ever returned or shown.
+    $token = az account get-access-token --resource https://management.azure.com --query accessToken -o tsv
+    if ($LASTEXITCODE -ne 0 -or -not $token) { throw "no access token for the container logs" }
+    $base = "https://$AppServiceName.scm.azurewebsites.net/api/vfs/LogFiles"
+    $tmp = New-TemporaryFile
+    $machines = @{}
+    try {
+        $names = @()
+        try {
+            Invoke-WebRequest -Uri "$base/" -Headers @{ Authorization = "Bearer $token" } -OutFile $tmp -UseBasicParsing | Out-Null
+            # The app's own containers only: not *_default_docker.log (the app's output) and not *_scm_docker.log (the file service).
+            $names = @(Get-Content $tmp -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { "$($_.name)" } |
+                Where-Object { $_ -match '^\d{4}_\d{2}_\d{2}_[^_]+_docker\.log$' } | Sort-Object)
+            foreach ($name in $names) {
+                $machine = $name.Split('_')[3]
+                if (-not $machines.ContainsKey($machine)) { $machines[$machine] = @{ Open = @{}; LastStop = ''; Ended = $false } }
+                $m = $machines[$machine]
+                Invoke-WebRequest -Uri "$base/$name" -Headers @{ Authorization = "Bearer $token" } -OutFile $tmp -UseBasicParsing | Out-Null
+                foreach ($line in (Get-Content $tmp)) {
+                    if ($line -match '^\S+ Starting container: (\S+?)\.?\s*$') { $m.Open[$Matches[1]] = $true }
+                    elseif ($line -match '^(\S+) Stopping container: (\S+?)\.?\s*$') { $m.Open.Remove($Matches[2]); $m.LastStop = $Matches[1]; $m.Ended = $false }
+                    elseif ($line -match '^\S+ Site: \S+ stopped\.\s*$') { $m.Ended = $true }
+                }
+            }
+        } catch {
+            throw "the container logs cannot be read ($($_.Exception.Message.Split([Environment]::NewLine)[0]))"
+        }
+    } finally {
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    }
+    return $machines
+}
+
+function Get-RunningContainerDoubt {
+    # Why the logs do NOT prove that every container of the app has ended, or $null when they do.
+    # $Before is the log state read before the stop and $Instances the number of instances then (0 = the app was stopped already).
+    param([hashtable]$Before, [int]$Instances)
+
+    try { $now = Get-ContainerLogState } catch { return $_.Exception.Message }
+    foreach ($machine in $now.Keys) {
+        if ($now[$machine].Open.Count -gt 0) { return "$($now[$machine].Open.Count) container(s) on $machine started and not ended" }
+        if ($now[$machine].LastStop -and -not $now[$machine].Ended) { return "the container on $machine is still ending" }
+    }
+    $ended = @($now.Keys | Where-Object { $now[$_].Ended })
+    if ($ended.Count -eq 0) { return "no log says that the app's container has ended" }
+    # A long-running app's start may have left the logs, so "nothing open" alone proves nothing: each instance must show a new end.
+    $new = @($ended | Where-Object { -not $Before.ContainsKey($_) -or $Before[$_].LastStop -ne $now[$_].LastStop })
+    if ($new.Count -lt $Instances) { return "$($new.Count) of $Instances instance(s) show the end of a container since the stop" }
+    return $null
+}
+
+function Wait-ContainersEnded {
+    param([hashtable]$Before, [int]$Instances)
+
+    for ($try = 1; $try -le 19; $try++) {
+        $doubt = Get-RunningContainerDoubt -Before $Before -Instances $Instances
+        if (-not $doubt) {
+            Write-Host "  The platform's logs say that every container of the app has ended" -ForegroundColor Green
+            return
+        }
+        Write-Host "  Not proven yet that the app has ended: $doubt" -ForegroundColor Gray
+        if ($try -lt 19) { Start-Sleep -Seconds 10 }
+    }
+    throw "the platform's logs do not prove that the app has ended: $doubt"
+}
+
 # The MCP App widgets the BFF embeds: ONE list, used by the build loop and by both embed checks below, so a new widget cannot be built
 # but left unchecked (#3550). Each name is a src\client\widgets\spaarke-<name> project and a Sprk.Bff.Api.Widgets.<name>.html logical name
 # in Sprk.Bff.Api.csproj; publish-bff-artifact.yml checks the same set.
-$McpWidgetNames = @("decisions", "briefing", "search-results", "playbook-run", "email-compose", "record-card", "record-create")
+$McpWidgetNames = @("decisions", "briefing", "search-results", "playbook-run", "email-compose", "record-card", "record-create", "submit-request")
 
 function Test-WidgetEmbedded {
     # $Name is one of $McpWidgetNames, e.g. "decisions" or "search-results" (the manifest name is Sprk.Bff.Api.Widgets.<name>.html).
@@ -242,6 +405,7 @@ if (-not $SkipBuild) {
     # Task 040 added the email compose widget (ui://spaarke/email-compose.html), built and embedded the same way.
     # spaarkeai-mcp-bff-api-r3 task 013 added the record card widget (ui://spaarke/record-card.html), built and embedded the same way.
     # spaarkeai-mcp-bff-api-r3 task 029 added the create widget (ui://spaarke/record-create.html), built and embedded the same way.
+    # spaarke-intake-pipeline-r1 task 044 added the submit card widget (ui://spaarke/submit-request.html), built and embedded the same way.
     foreach ($WidgetName in $McpWidgetNames) {
         $WidgetDir = "$RepoRoot\src\client\widgets\spaarke-$WidgetName"
         Push-Location $WidgetDir
@@ -341,6 +505,53 @@ if ($zipSize -gt 100) {
     Write-Host "  This may indicate stale publish artifacts. Consider a clean build." -ForegroundColor Yellow
 }
 
+# Hashed locally and compared on the server by both direct deploys below.
+$criticalFiles = @(
+    'Sprk.Bff.Api.dll',
+    'Sprk.Bff.Api.exe',
+    'Sprk.Bff.Api.deps.json',
+    'Spaarke.Core.dll',
+    'Spaarke.Dataverse.dll',
+    'web.config'
+)
+
+# --- Pre-deploy: what -StopFirst refuses, before anything is changed ---
+if ($StopFirst) {
+    $localHashes = @{}
+    foreach ($f in $criticalFiles) {
+        $localPath = Join-Path $PublishPath $f
+        if (Test-Path $localPath) { $localHashes[$f] = (Get-FileHash -Algorithm SHA256 -Path $localPath).Hash }
+    }
+    if (-not $localHashes.ContainsKey('Sprk.Bff.Api.dll')) {
+        throw "'$PublishPath' holds no Sprk.Bff.Api.dll. Nothing was stopped or changed."
+    }
+
+    $ErrorActionPreference = "Continue"
+    $slotsJson = az webapp deployment slot list --resource-group $ResourceGroupName --name $AppServiceName -o json 2>$null | Out-String
+    $slotsExitCode = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($slotsExitCode -ne 0 -or -not $slotsJson.Trim()) {
+        throw "Could not read the slots of '$AppServiceName', so another running version cannot be ruled out. Nothing was stopped or changed."
+    }
+    $liveSlots = @($slotsJson | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { $_.state -ne 'Stopped' } | ForEach-Object { $_.name })
+    if ($liveSlots.Count -gt 0) {
+        throw "Slot(s) not stopped on '$AppServiceName': $($liveSlots -join ', '). They would run another version beside the new one. Stop them first (az webapp stop -g $ResourceGroupName -n $AppServiceName --slot <slot>). Nothing was stopped or changed."
+    }
+
+    try {
+        $logs = Get-ContainerLogState
+        $running = Get-InstanceCount
+    } catch {
+        throw "$($_.Exception.Message), so the end of the old version could not be proven. Nothing was stopped or changed."
+    }
+    # A container that the logs show as started and never ended, on a machine that is gone, would fail the check after the stop.
+    $open = ($logs.Values | ForEach-Object { $_.Open.Count } | Measure-Object -Sum).Sum
+    if ($open -gt $running) {
+        throw "The platform's logs show $open running container(s) for $running instance(s) of '$AppServiceName'. Wait until a restart has finished, or find out why. Nothing was stopped or changed."
+    }
+    Write-Host "  Can be stopped first: package complete, no other slot runs, container logs readable ($running instance(s))" -ForegroundColor Green
+}
+
 # --- Pre-deploy: the SPE admin Spaarke-operator marker (unified-access-control-r2 task 165, owner round 49 item 1) ---
 # SpeAdmin__PlatformOperatorEnvironment=true lets the BFF's SPE admin routes that span the whole SharePoint Embedded
 # tenant or a whole container type (security alerts / secure score; container-type permissions / consumers / register)
@@ -418,6 +629,7 @@ foreach ($markerSlot in $markerSlots) {
 
 # --- Step 3: Deploy ---
 $stepNum++
+
 
 if ($UseSlotDeploy) {
     # Deploy to staging slot
@@ -563,6 +775,99 @@ if ($UseSlotDeploy) {
             exit 1
         }
     }
+} elseif ($StopFirst) {
+    # Stop-first deploy: the old and the new version never run at the same time. Everything that can be refused is refused
+    # BEFORE the stop; after the stop every failure leaves the app stopped, because a half-written folder must never start.
+    Write-Host "[$stepNum/$totalSteps] Stop-first deploy to App Service..." -ForegroundColor Yellow
+
+    try {
+        $before = Get-ContainerLogState
+        $instances = Get-InstanceCount
+    } catch {
+        throw "$($_.Exception.Message). Nothing was stopped."
+    }
+
+    if ($BeforeStop) {
+        Write-Host "  Running $BeforeStop, which decides about the stop..." -ForegroundColor Gray
+        $global:LASTEXITCODE = 0
+        try { & $BeforeStop | Out-Host } catch { throw "-BeforeStop failed: $($_.Exception.Message). Nothing was stopped or deployed." }
+        if ($LASTEXITCODE -ne 0) { throw "-BeforeStop said no (exit $LASTEXITCODE). Nothing was stopped or deployed." }
+    }
+
+    $downSince = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        Write-Host "  Stopping $AppServiceName..." -ForegroundColor Gray
+        az webapp stop --resource-group $ResourceGroupName --name $AppServiceName | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "az webapp stop failed (exit $LASTEXITCODE)" }
+        $state = Get-WebAppState
+        if ($state -ne 'Stopped') { throw "the app reads '$state' after the stop, not 'Stopped'" }
+        Write-Host "  Stopped. Waiting $StopWaitSeconds s, then asking the platform's logs whether the old process has ended..." -ForegroundColor Gray
+        Start-Sleep -Seconds $StopWaitSeconds
+        Wait-ContainersEnded -Before $before -Instances $instances
+
+        # --track-status false: with tracking on (the default for Linux) the command waits for a start that cannot come while
+        # the app is stopped (same reason as Invoke-ProductionZipDeploy in scripts/provisioning/Deploy-ControlPlane.ps1).
+        # --restart false: the command restarts the app after a deploy by default, which would start files nobody has checked.
+        $ErrorActionPreference = "Continue"
+        $deployOutput = az webapp deploy `
+            --resource-group $ResourceGroupName `
+            --name $AppServiceName `
+            --src-path $ZipPath `
+            --type zip `
+            --track-status false `
+            --restart false `
+            --async false 2>&1 | Out-String
+        $deployExitCode = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($deployExitCode -ne 0) {
+            Write-Host $deployOutput -ForegroundColor Gray
+            throw "az webapp deploy failed (exit $deployExitCode)"
+        }
+        Write-Host "  Deployed after $([int]$downSince.Elapsed.TotalSeconds) s" -ForegroundColor Green
+
+        # The app must still be stopped, or the new version may have started on files that nobody has checked.
+        $state = Get-WebAppState
+        if ($state -ne 'Stopped') { throw "the app reads '$state' after the deploy, not 'Stopped'" }
+        Wait-ContainersEnded -Before $before -Instances $instances
+
+        $stepNum++
+        Write-Host "[$stepNum/$totalSteps] Verifying the files on the server while the app is stopped..." -ForegroundColor Yellow
+        $mismatches = @(Get-FileMismatch -Hashes $localHashes)
+        if ($mismatches.Count -gt 0) { throw "file(s) on the server differ from the local build: $($mismatches -join '; ')" }
+        Write-Host "  All $($localHashes.Count) critical files match local build (SHA-256 verified)" -ForegroundColor Green
+    } catch {
+        $ErrorActionPreference = "Stop"
+        $state = Get-WebAppState
+        Write-Host ""
+        Write-Host "  STOP-FIRST DEPLOY FAILED: $($_.Exception.Message)" -ForegroundColor Red
+        if ($state -eq 'Stopped') {
+            Write-Host "  '$AppServiceName' is STOPPED and was left that way on purpose: its files may be incomplete." -ForegroundColor Red
+        } else {
+            Write-Host "  '$AppServiceName' reads '$(if ($state) { $state } else { 'unknown' })', NOT stopped. Look at it now: which version runs is not certain." -ForegroundColor Red
+        }
+        Write-Host "  Fix the cause and run the same command again. Do not start the app by hand before the files are verified." -ForegroundColor Yellow
+        exit 1
+    }
+
+    Write-Host "  Starting $AppServiceName..." -ForegroundColor Gray
+    az webapp start --resource-group $ResourceGroupName --name $AppServiceName | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  START FAILED (exit $LASTEXITCODE). The files are verified; start it with:" -ForegroundColor Red
+        Write-Host "    az webapp start --resource-group $ResourceGroupName --name $AppServiceName" -ForegroundColor Yellow
+        exit 1
+    }
+
+    $stepNum++
+    Write-Host "[$stepNum/$totalSteps] Verifying health endpoint..." -ForegroundColor Yellow
+    $healthy = Test-HealthCheck -Url $ProductionHealthCheckUrl -MaxRetries $MaxHealthCheckRetries `
+        -IntervalSeconds $HealthCheckIntervalSeconds -Label $Environment
+    if (-not $healthy) {
+        Write-Host "  Health check failed after $MaxHealthCheckRetries attempts: $ProductionHealthCheckUrl" -ForegroundColor Red
+        Write-Host "  The new version is started and its files are verified; nothing was rolled back." -ForegroundColor Yellow
+        Write-Host "    az webapp log tail --resource-group $ResourceGroupName --name $AppServiceName" -ForegroundColor Gray
+        exit 1
+    }
+    Write-Host "  Down for $([int]$downSince.Elapsed.TotalSeconds) s, from the stop command to the first healthy answer" -ForegroundColor Green
 } else {
     # Direct deploy (dev workflow). The "running process holds DLL file
     # handles" failure mode where `az webapp deploy` reports success but the
@@ -575,14 +880,6 @@ if ($UseSlotDeploy) {
     Write-Host "  This may take 30-60 seconds..."
 
     # Capture pre-deploy hashes of critical files for post-deploy verification.
-    $criticalFiles = @(
-        'Sprk.Bff.Api.dll',
-        'Sprk.Bff.Api.exe',
-        'Sprk.Bff.Api.deps.json',
-        'Spaarke.Core.dll',
-        'Spaarke.Dataverse.dll',
-        'web.config'
-    )
     $localHashes = @{}
     foreach ($f in $criticalFiles) {
         $localPath = Join-Path $PublishPath $f

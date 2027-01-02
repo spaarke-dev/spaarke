@@ -47,11 +47,18 @@ public sealed class RenewalInputsFingerprintTests
 
     // ── the value ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat")]
-    public void FixedInputs_FixedValue() =>
-        Assert.Equal(
-            (2, "a9d73da319b988cb15e4a96c678dd26e", "eb89935d989f032dc1f7df9ee2d9cc3a"),
-            (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot, planner: BeforeSources)), Value(Compute(Right1, ReissueSlot, planner: 8))));
+    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat and the planner number")]
+    public void FixedInputs_FixedValue()
+    {
+        // Planner 9 gives a right with no priority claim on record the text of planner 8: the claim has a line only when it is known (task 405am, S6).
+        var expected = (2, "a9d73da319b988cb15e4a96c678dd26e", "eb89935d989f032dc1f7df9ee2d9cc3a", "eb89935d989f032dc1f7df9ee2d9cc3a");
+
+        var actual = (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot, planner: BeforeSources)), Value(Compute(Right1, ReissueSlot, planner: 8)), Value(Compute(Right1, ReissueSlot, planner: 9)));
+
+        Assert.True(expected == actual,
+            $"The text of the fingerprint changed: {actual}, was {expected}. Raise TextFormat and PlannerNumber with it, so a value stored before is not compared with a new one, " +
+            "and add the new planner number's value here beside the ones that are pinned.");
+    }
 
     [Fact(DisplayName = "The same facts on two days give one fingerprint, whatever is planned on each day")]
     public void TwoDays_Equal()
@@ -94,13 +101,14 @@ public sealed class RenewalInputsFingerprintTests
         Assert.Equal(first, Value(Compute(changed.With(fact, Right1[fact]), ReissueSlot)));
     }
 
-    [Fact(DisplayName = "The facts of the ruling all count: dates, stage, lifecycle, filing type, entity size, instruction and its from-period at every level, scope and the parent's facts")]
+    [Fact(DisplayName = "The facts of the ruling all count: dates, stage, lifecycle, filing type, entity size, instruction and its from-period at every level, scope, the parent's facts and whether priority is claimed")]
     public void TheRulingsInputs_AllCount() => Assert.Equal(
         [
             "asset.dates.earliestPriority", "asset.dates.filing", "asset.dates.grant", "asset.dates.nationalPhaseEntry", "asset.dates.registration", "asset.entitySize", "asset.filingType.code",
             "asset.filingType.routeCode", "asset.ipType", "asset.office.st3Code",
             "asset.parent.dates.filing", "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod",
             "asset.parentChain.firstApplication.filingDate", "asset.parentChain.firstApplication.filingTypeCode",
+            "asset.priorityClaim.code",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.source",
             "asset.renewalInstruction.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.fromPeriod",
@@ -344,7 +352,7 @@ public sealed class RenewalInputsFingerprintTests
 
         // Null for a right without a parent that came through no PCT: the values pinned above stay.
         Assert.Equal(SincePlanner5, RenewalInputsFingerprint.Facts.Where(f => f.Value.CountsFrom == 5).Select(f => f.Key));
-        Assert.DoesNotContain(RenewalInputsFingerprint.Facts.Values, decision => decision.CountsFrom is not null and not 5 and not RenewalInputsFingerprint.InstructionSourcePlanner);
+        Assert.DoesNotContain(RenewalInputsFingerprint.Facts.Values, decision => decision.CountsFrom is not null and not 5 and not RenewalInputsFingerprint.InstructionSourcePlanner and not 9);
     }
 
     [Fact(DisplayName = "405al: the date that decides the first term and the date the end is counted from are inputs like every other fact of the rule: one that does not count is named, and another grant date is another value")]
@@ -428,6 +436,33 @@ public sealed class RenewalInputsFingerprintTests
                 Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Value(Compute(Right1.Without(fact), ReissueSlot, planner: planner)));
             }
         }
+    }
+
+    // ── whether priority is claimed (task 405am, S6) ─────────────────────────────────────────────────────────────────
+
+    private const string PriorityClaim = "asset.priorityClaim.code";
+
+    [Fact(DisplayName = "405am: whether priority is claimed counts from planner 9: claimed, none and not known are three values, and a document that leaves it out is named; the values of planners 1 to 8 are the ones they gave, whatever it is and also when it is missing")]
+    public void ThePriorityClaim_CountsFromPlanner9()
+    {
+        Assert.Equal(9, RenewalInputsFingerprint.PlannerNumber);
+        Assert.Equal([PriorityClaim], RenewalInputsFingerprint.Facts.Where(f => f.Value.CountsFrom == 9).Select(f => f.Key));
+
+        static RenewalFingerprint Of(int planner, Dictionary<string, FactValue> facts) => Compute(facts, ReissueSlot, planner: planner);
+        Dictionary<string, FactValue>[] all = [Right1.With(PriorityClaim, "CLAIMED"), Right1.With(PriorityClaim, "NONE"), Right1.With(PriorityClaim, FactValue.Null)];
+        Assert.Equal(3, all.Select(facts => Value(Of(9, facts))).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(PriorityClaim, Of(9, Right1.Without(PriorityClaim)).NotReadable);
+
+        // The pinned values of the planners before it, for a right and for a reinstated one.
+        for (var planner = 1; planner <= 8; planner++)
+        {
+            foreach (var facts in all.Append(Right1.Without(PriorityClaim)))
+            {
+                Assert.Equal(planner < 8 ? "a9d73da319b988cb15e4a96c678dd26e" : "eb89935d989f032dc1f7df9ee2d9cc3a", Value(Of(planner, facts)));
+            }
+        }
+
+        Assert.Equal("a0a0fa21e6f84645cf21ade293da052c", Value(Of(BeforeSources, Reinstated1.With(PriorityClaim, "NONE"))));
     }
 
     // ── a reinstated right (task 405d) ───────────────────────────────────────────────────────────────────────────────

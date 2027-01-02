@@ -229,6 +229,33 @@ public class CreateDocumentRequest
     /// </remarks>
     [JsonIgnore]
     public bool? IsEmailArchive { get; set; }
+
+    /// <summary>
+    /// What an email attachment's document says about its file and its email, written IN the create (#4857). Written in a follow-up
+    /// update, a failed update left the document without file name, size and type, and nothing completed it. Null writes nothing.
+    /// 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
+    /// </summary>
+    [JsonIgnore]
+    public EmailAttachmentDetails? AttachmentDetails { get; set; }
+}
+
+/// <summary>The file and parent-email columns of an email attachment's document (<see cref="CreateDocumentRequest.AttachmentDetails"/>, #4857).</summary>
+public sealed record EmailAttachmentDetails
+{
+    public required string FileName { get; init; }
+    public required long FileSize { get; init; }
+    public string? MimeType { get; init; }
+
+    /// <summary>The file's extension, without the dot.</summary>
+    public string? FileType { get; init; }
+    public required int DocumentType { get; init; }
+    public required int RelationshipType { get; init; }
+    public string? ParentFileName { get; init; }
+    public string? ParentGraphItemId { get; init; }
+    public string? ConversationIndex { get; init; }
+
+    /// <summary>The parent email's internet message id (<c>sprk_emailparentid</c>).</summary>
+    public string? ParentMessageId { get; init; }
 }
 
 /// <summary>
@@ -1289,7 +1316,7 @@ public class DocumentEntity
     public DateTime? SearchIndexCompletedOn { get; set; }
 
     /// <summary>
-    /// The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row
+    /// The landing batch lookup (sprk_importbatch): the onboarding batch that created the row; null for a native row
     /// (data onboarding task 016, FR-19; read by <c>GetDocumentAsync</c> for <c>MigrationGuard</c>).
     /// </summary>
     public Guid? ImportBatchId { get; set; }
@@ -1412,7 +1439,11 @@ public sealed record TablePrivilege(Guid Id, string Name, string Right);
 /// <param name="Depth">How far it reaches.</param>
 /// <param name="IsFiltered">True when it reaches the records of a filter only, so its depth does not say what it reaches.</param>
 /// <param name="Unit">For a user, the business unit from which the depth counts; empty when Dataverse names none.</param>
-public sealed record HeldPrivilege(Guid Id, Microsoft.Crm.Sdk.Messages.PrivilegeDepth Depth, bool IsFiltered, Guid Unit);
+public sealed record HeldPrivilege(Guid Id, Microsoft.Crm.Sdk.Messages.PrivilegeDepth Depth, bool IsFiltered, Guid Unit)
+{
+    /// <summary>Whether it reaches every row of its table: the whole organisation, without a filter. A depth the platform does not name does not.</summary>
+    public bool ReachesEveryRow => !IsFiltered && Depth == Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Global;
+}
 
 /// <summary>
 /// A one-to-many relationship of a table along which an Assign (an <c>ownerid</c> write) cascades to the child rows
@@ -1619,7 +1650,7 @@ public class EventEntity
     /// <summary>Source: User (0), System (1), Workflow (2), External (3), Migration (4, data onboarding task 012)</summary>
     public int? Source { get; set; }
 
-    /// <summary>The landing batch lookup (sprk_importbatch): the onboarding batch that last wrote the row; null for a native row.</summary>
+    /// <summary>The landing batch lookup (sprk_importbatch): the onboarding batch that created the row; null for a native row.</summary>
     public Guid? ImportBatchId { get; set; }
 
     /// <summary>Remind at (sprk_remindat)</summary>

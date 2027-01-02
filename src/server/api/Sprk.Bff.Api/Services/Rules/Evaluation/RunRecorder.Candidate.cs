@@ -53,8 +53,30 @@ public sealed record RunCandidate
     /// <summary>How often the Action was as confirmed again after a difference: a new difference is then told anew.</summary>
     public int ActionRestored { get; init; }
 
+    /// <summary>
+    /// Why the Tasks a person left out with the confirmation were created all the same, or others than those were left out (a <see cref="TaskChoiceNotUsed"/>; task 408b-2); null when
+    /// that did not happen.
+    /// </summary>
+    public string? ChoiceNotUsed { get; init; }
+
     /// <summary>When the Action was last compared with the candidate, ISO 8601 UTC. Not set by a look that could not tell.</summary>
     public string? ActionCheckedAt { get; init; }
+}
+
+/// <summary>Why what a person left out with a confirmation or a close was not used as it was: the stable words of <see cref="RunCandidate.ChoiceNotUsed"/> and <see cref="RunCloseChoice.Ended"/>.</summary>
+internal static class TaskChoiceNotUsed
+{
+    /// <summary>What was stored is not as this application wrote it, or not of this confirmation: every Task is created.</summary>
+    internal const string NotTrusted = "not_trusted";
+
+    /// <summary>The Action has a choice of an earlier confirmation, which stands.</summary>
+    internal const string OtherChoice = "other_choice";
+
+    /// <summary>The Action of the close is recorded and somebody changed it before its evaluation was submitted, so nothing more is done with it here.</summary>
+    internal const string AlreadyRecorded = "already_recorded";
+
+    /// <summary>The close was ended before because the Task was open or had another close, and has it again: every Task is created.</summary>
+    internal const string ClosedAgain = "closed_again";
 }
 
 /// <summary>A trusted register entry as it was read: what it holds, and the row version its next write is conditional on.</summary>
@@ -124,18 +146,12 @@ public partial class RunRecorder
     /// <exception cref="RulesRunOwnerRefusedException">The Secure Record owner team is not exactly one; nothing was written.</exception>
     /// <exception cref="RulesRunRefusedException">Another row is at the entry's id; it is left as it is.</exception>
     internal virtual async Task OpenCandidateAsync(
-        Guid candidateId, Guid rightId, ProcessingJobType jobType, IConfiguration configuration, CancellationToken ct)
+        Guid candidateId, Guid rightId, IConfiguration configuration, CancellationToken ct)
     {
         if (candidateId == Guid.Empty || rightId == Guid.Empty)
             throw new ArgumentException("An entry names its candidate and its right.");
 
         var runId = CandidateRunIdFor(candidateId);
-        var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(_entities, configuration, ct).ConfigureAwait(false);
-        if (refusal is not null)
-            throw new RulesRunOwnerRefusedException(runId, OwnerTeamAmbiguousCode);
-        if (teamId is not { } ownerTeamId || ownerTeamId == Guid.Empty)
-            throw new RulesRunOwnerRefusedException(runId, OwnerTeamNotFoundCode);
-
         var seed = new RulesRunState
         {
             RunId = runId,
@@ -144,22 +160,47 @@ public partial class RunRecorder
             EvaluatedAt = RulesRunState.FormatInstant(NodaTime.Instant.FromDateTimeOffset(_time.GetUtcNow())),
             Candidate = new RunCandidate { CandidateId = candidateId },
         };
-        var row = new Entity(RunEntity, runId)
+        try
+        {
+            await OpenSecureTeamRowAsync(seed, $"{CandidateNamePrefix}{candidateId:N}", candidateId.ToString("N"), ProcessingJobType.RulesEvaluation, configuration, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
+        {
+            if (!await IsOpenEntryOfAsync(runId, candidateId, rightId, ProcessingJobType.RulesEvaluation, ct).ConfigureAwait(false))
+                throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates a row of this recorder that the Secure Record owner team owns, alone and before what it is about: the one method that does, for the register and for the tries of a close (task 405as).
+    /// A seed with an end (<see cref="RulesRunStatus.Completed"/>) is stored as an ended row, any other one as an open row. A row that is already at the id is the caller's to judge.
+    /// </summary>
+    /// <exception cref="RulesRunOwnerRefusedException">The Secure Record owner team is not exactly one; nothing was written.</exception>
+    private async Task OpenSecureTeamRowAsync(
+        RulesRunState seed, string name, string correlationId, ProcessingJobType jobType, IConfiguration configuration, CancellationToken ct)
+    {
+        var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(_entities, configuration, ct).ConfigureAwait(false);
+        if (refusal is not null)
+            throw new RulesRunOwnerRefusedException(seed.RunId, OwnerTeamAmbiguousCode);
+        if (teamId is not { } ownerTeamId || ownerTeamId == Guid.Empty)
+            throw new RulesRunOwnerRefusedException(seed.RunId, OwnerTeamNotFoundCode);
+
+        var ended = seed.Status == RulesRunStatus.Completed;
+        var row = new Entity(RunEntity, seed.RunId)
         {
             [JobTypeColumn] = new OptionSetValue((int)jobType),
             ["ownerid"] = new EntityReference("team", ownerTeamId),
         };
-        FillNewRow(row, seed, $"{CandidateNamePrefix}{candidateId:N}", candidateId.ToString("N"));
-        try
+        FillNewRow(row, seed, name, correlationId);
+        if (ended)
         {
-            // a row of the application's own store, created before the candidate it is about
-            await _entities.CreateAsync(row, ct).ConfigureAwait(false);
+            seed.Status = RulesRunStatus.Completed;
+            foreach (var (column, value) in FinishFields(seed).Where(f => f.Value is not DBNull))
+                row[column] = value;
         }
-        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
-        {
-            if (!await IsOpenEntryOfAsync(runId, candidateId, rightId, jobType, ct).ConfigureAwait(false))
-                throw;
-        }
+
+        // a row of the application's own store, created before what it is about: the candidate, or the first try of a close
+        await _entities.CreateAsync(row, ct).ConfigureAwait(false);
     }
 
     /// <summary>Whether the row at <paramref name="runId"/> is this candidate's open entry; false when there is no row, refused when it is another one.</summary>
@@ -356,7 +397,7 @@ public partial class RunRecorder
         }
     }
 
-    /// <summary>What an entry holds when its candidate is finished: nothing is left to look after but an event nobody was told about, and its Action.</summary>
+    /// <summary>What an entry holds when its candidate is finished: nothing is left to look after but an event nobody was told about, a choice that was not used, and its Action.</summary>
     internal static RunCandidate Finished(RunCandidate candidate) => candidate with { Stored = true, Deleted = false, RefusedReason = null, Reviewer = null, RefusedReviewer = null };
 
     private Dictionary<string, object> CandidateFields(CandidateEntry read, RunCandidate next, bool open)
@@ -373,6 +414,7 @@ public partial class RunRecorder
             : next.RefusedReviewer is not null ? CandidateCaseKind.ReviewerCannotRead
             : next.ActionMismatch is not null ? CandidateCaseKind.ActionNotAsConfirmed
             : next.EventNotTold ? CandidateCaseKind.EventNotTold
+            : next.ChoiceNotUsed is not null ? CandidateCaseKind.ChoiceNotUsed
             : null;
         return open
             ? new Dictionary<string, object> { [ResultColumn] = state.Serialize(), [ErrorCodeColumn] = state.ErrorCode is { } kind ? kind : DBNull.Value }

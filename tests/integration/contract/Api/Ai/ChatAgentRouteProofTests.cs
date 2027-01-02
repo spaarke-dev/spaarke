@@ -43,6 +43,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
@@ -132,6 +133,8 @@ public sealed class RecordingStubAgentFactory : SprkChatAgentFactory
         WorkspaceActiveItemHandle? activeItem = null,
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
+        ChatTurnScanInput? turnScanInput = null,
+        SafetyPerimeterSignal? outerSafetyPerimeter = null,
         CancellationToken cancellationToken = default)
     {
         CreatedFor.Add(documentId);

@@ -93,6 +93,12 @@ public static class OntologyWriterEvents
     /// evaluated, closed or raised for it; the run is failed. Structured properties: <c>policyCode</c>, <c>versionId</c>, <c>inForceTo</c>.</summary>
     public static readonly EventId PolicyVersionNotInForce = new(50309, nameof(PolicyVersionNotInForce));
 
+    /// <summary>Data-onboarding task 041: a run of Signal evaluation was refused, because the reads its guard terms judge by are not proven
+    /// (<see cref="SignalEvaluationRefusedException"/>). Logged at Error by <see cref="SignalEvaluator"/>, once per refused run on every
+    /// path, and metered as <see cref="Telemetry.OntologyWriterFailureReason.EvaluationRefused"/>. Structured properties: <c>Code</c>,
+    /// <c>Reason</c> ONLY.</summary>
+    public static readonly EventId EvaluationRefused = new(50373, nameof(EvaluationRefused));
+
     /// <summary>ebilling-r1 task 072 (W review, ontology-r1 re-check): the billing evaluator found a policy version whose stored
     /// consequence its type may not carry and evaluated it as Flag instead (<c>consequence_not_allowed</c>). Logged at Warning. Its own
     /// id, not <see cref="PolicyVersionInvalid"/>: that one is an Error for a refused version, and an alert on it must not also count

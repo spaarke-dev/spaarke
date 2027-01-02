@@ -12,8 +12,9 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (IL scan of <c>Sprk.Bff.Api</c>), with must-fire controls (a fixture method loading a code, directly and in a
 /// lambda) and must-not-fire controls (the record-id prefix <c>ip-renewal-dr-</c>, and the real allowed methods). The catalog's own clash
 /// check refuses a renewal code that is also another set's at load.
-/// <para>The four codes of closing a renewal period by hand are a set of their own, held to the same rule: the catalog and the helper's three mapping
-/// methods for them (<c>PersonCloseActionCodeOf</c>, <c>MistakeActionCode</c>, <c>TrueOutcomeActionCode</c>), with the same controls.</para>
+/// <para>The five codes of what a person records about a renewal period by hand are a set of their own, held to the same rule: the catalog and the helper's
+/// four mapping methods for them (<c>PersonCloseActionCodeOf</c>, <c>MistakeActionCode</c>, <c>TrueOutcomeActionCode</c>, <c>DecisionChangeActionCode</c>), with
+/// the same controls.</para>
 /// </summary>
 public class IpRenewalActionCodeGuardTests
 {
@@ -38,6 +39,7 @@ public class IpRenewalActionCodeGuardTests
         $"{Key}::PersonCloseActionCodeOf",
         $"{Key}::MistakeActionCode",
         $"{Key}::TrueOutcomeActionCode",
+        $"{Key}::DecisionChangeActionCode",
     };
 
     /// <summary>"File Type::Method" of every load of a renewal code outside the catalog and the three mapping methods.</summary>
@@ -72,10 +74,10 @@ public class IpRenewalActionCodeGuardTests
         Assert.Contains(loads, l => l.Method == $"{Key}::WithdrawalActionCode" && l.Value == DecisionActionCatalog.IpRenewalStandingWithdrawnCode);
     }
 
-    [Fact(DisplayName = "Close a period by hand: only the catalog and the key helper's three mapping methods load one of its codes; controls fire and pass")]
+    [Fact(DisplayName = "Close a period by hand: only the catalog and the key helper's four mapping methods load one of its codes; controls fire and pass")]
     public void OnlyTheCatalogAndTheKeyHelperLoadAPeriodCloseCode()
     {
-        Assert.Equal(new[] { "ip-renewal-close-not-payable", "ip-renewal-close-paid-other", "ip-renewal-closed-by-mistake", "ip-renewal-true-outcome" },
+        Assert.Equal(new[] { "ip-renewal-close-not-payable", "ip-renewal-close-paid-other", "ip-renewal-closed-by-mistake", "ip-renewal-decision-changed", "ip-renewal-true-outcome" },
             PeriodCloseCodes.Order(StringComparer.Ordinal));
         Assert.Empty(PeriodCloseCodes.Intersect(Codes));
 
@@ -83,13 +85,26 @@ public class IpRenewalActionCodeGuardTests
 
         Assert.Empty(Problems(loads, PeriodCloseCodes, AllowedPeriodCloseMethods));
         Assert.Contains(loads, l => l.Method == $"{Key}::PersonCloseActionCodeOf" && l.Value == DecisionActionCatalog.IpRenewalClosePaidOtherCode);
+        Assert.Contains(loads, l => l.Method == $"{Key}::DecisionChangeActionCode" && l.Value == DecisionActionCatalog.IpRenewalDecisionChangedCode);
 
         var fixtures = IlCallScan.FileLoads(typeof(IpRenewalActionCodeGuardTests).Assembly.Location)
             .Where(l => l.Method.StartsWith(typeof(IpPeriodCloseActionCodeFixtures).FullName!, StringComparison.Ordinal));
         var problems = Problems(fixtures, PeriodCloseCodes, AllowedPeriodCloseMethods);
         Assert.Contains(problems, p => p.Contains("ForgesAStatement", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("+<>c::", StringComparison.Ordinal) && p.Contains("ip-renewal-true-outcome", StringComparison.Ordinal));
-        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.Contains("ForgesAChangedDecision", StringComparison.Ordinal));
+        Assert.Equal(3, problems.Count);
+    }
+
+    [Fact(DisplayName = "The library Spaarke.Rules.Data loads none of the renewal decision codes and none of the period-close codes; the scan does see the code it loads")]
+    public void TheLibraryLoadsNoRenewalCode()
+    {
+        var loads = IlCallScan.FileLoads(RulesDataLibrary.Assembly.Location);
+
+        Assert.Empty(Problems(loads));
+        Assert.Empty(Problems(loads, PeriodCloseCodes, AllowedPeriodCloseMethods));
+        // Must fire: a code the library does load, taken for one of the renewal codes.
+        Assert.NotEmpty(Problems(loads, new HashSet<string>(StringComparer.Ordinal) { DecisionRecordRow.IpReinstateCode }, AllowedMethods));
     }
 
     [Fact(DisplayName = "Task 064a controls: a code loaded elsewhere fires, directly and in a lambda; the record-id prefix does not")]
@@ -122,6 +137,8 @@ internal static class IpRenewalActionCodeFixtures
 internal static class IpPeriodCloseActionCodeFixtures
 {
     internal static string ForgesAStatement() => DecisionActionCatalog.IpRenewalClosedByMistakeCode;
+
+    internal static string ForgesAChangedDecision() => DecisionActionCatalog.IpRenewalDecisionChangedCode;
 
     internal static Func<string> ForgesATrueOutcomeInALambda() => () => "ip-renewal-true-outcome";
 

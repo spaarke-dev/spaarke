@@ -135,8 +135,10 @@ internal static class IpAdminService
 
     /// <summary>
     /// Changes the firm columns of filing type <paramref name="id"/>: shape, then the row read as the caller (a row the caller cannot read
-    /// and a missing row are one 404), then ONE version-conditional update by the application. Never creates a row. A version that moved is 409
-    /// <see cref="IpErrorCodes.ChangeConflict"/>; a write that got any other answer, or none, is 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>.
+    /// and a missing row are one 404), then ONE version-conditional update by the application. Never creates a row. After a version conflict the stored
+    /// row decides (<see cref="IpProcessingJobStore.HeldAfterConflictAsync"/>): when it holds every column written, the change is saved (204); when it
+    /// does not, 409 <see cref="IpErrorCodes.ChangeConflict"/>. A row that could not be read then, and a write that got any other answer, or none, is
+    /// 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>.
     /// </summary>
     /// <param name="administrator">The caller, as the administrator filter decided it on this request. Not optional: there is no such write without one.</param>
     internal static async Task<IResult> ChangeFilingTypeAsync(
@@ -182,21 +184,33 @@ internal static class IpAdminService
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
-            logger.LogWarning("[IP-ADMIN] filing type {Id}: refused at the write: {Code} (actor={Actor}, traceId={TraceId})",
-                id, IpErrorCodes.ChangeConflict, administrator, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                "The filing type changed while this change was being made, so nothing was changed. Reload it and try again.", traceId);
+            var held = await IpProcessingJobStore.HeldAfterConflictAsync(
+                ex, entities, IpNumbering.FilingTypeTable, id, fields, TimeProvider.System, logger, "[IP-ADMIN]", traceId).ConfigureAwait(false);
+            if (held is null)
+                return NotConfirmed(ex);
+            if (held is false)
+            {
+                logger.LogWarning("[IP-ADMIN] filing type {Id}: refused at the write: {Code} (actor={Actor}, traceId={TraceId})",
+                    id, IpErrorCodes.ChangeConflict, administrator, traceId);
+                return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                    "The filing type changed while this change was being made, so nothing was changed. Reload it and try again.", traceId);
+            }
         }
         catch (Exception ex)
         {
-            logger.LogError("[IP-ADMIN] filing type {Id}: the write of {Columns} was not confirmed ({ExceptionType}) (actor={Actor}, traceId={TraceId})",
-                id, columns, ex.GetType().Name, administrator, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
-                "The change could not be confirmed. Reload the filing type to see whether it was saved before trying again.", traceId);
+            return NotConfirmed(ex);
         }
 
         logger.LogInformation("[IP-ADMIN] filing type {Id}: changed {Columns} (actor={Actor}, traceId={TraceId})", id, columns, administrator, traceId);
         return Results.NoContent();
+
+        IResult NotConfirmed(Exception failure)
+        {
+            logger.LogError("[IP-ADMIN] filing type {Id}: the write of {Columns} was not confirmed ({ExceptionType}) (actor={Actor}, traceId={TraceId})",
+                id, columns, failure.GetType().Name, administrator, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
+                "The change could not be confirmed. Reload the filing type to see whether it was saved before trying again.", traceId);
+        }
     }
 
     // ── Numbering pattern ────────────────────────────────────────────────────────────────────────────────────────────

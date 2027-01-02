@@ -66,6 +66,19 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     expect(webApiUpdate).not.toHaveBeenCalled();
   });
 
+  it('#5206: when the fields of the message cannot be read, a clear and an unlink say so and write nothing', async () => {
+    _resetNavPropCacheForTests();
+    const refile = jest.fn().mockResolvedValue({});
+    const unread = jest.fn().mockResolvedValue({ ok: false, status: 503 }) as unknown as typeof fetch;
+    for (const write of [clearPrimaryRegarding, unlinkRegarding]) {
+      const res = await write(ctx(refile), 'sprk_matter', unread);
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('could not be read');
+    }
+    expect(refile).not.toHaveBeenCalled();
+    expect(statusChange).not.toHaveBeenCalled();
+  });
+
   it('task 158 part 3c: an Undo restores the prior status it is given (Suggested), not null', async () => {
     const res = await clearPrimaryRegarding(
       ctx(jest.fn().mockResolvedValue({})),

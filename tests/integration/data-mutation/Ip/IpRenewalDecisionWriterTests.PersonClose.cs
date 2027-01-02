@@ -27,10 +27,16 @@ public sealed partial class IpRenewalDecisionWriterTests
     private IpPeriodCloseFacts CloseFacts(string outcome = OtherChannel, Guid? by = null, string reason = Why)
     {
         var row = IpRenewalDecisionWriter.RowOf(Row);
+        var (actor, decidedBy) = IpRenewalDecisionRules.DecidedBefore(row);
         return new IpPeriodCloseFacts(
             Renewal, Right, null, 4, row.CreatedOn!.Value, IpRenewalDecisionKey.OutcomeText(row.Outcome), IpRenewalDecisionKey.PriorText(row.Decision),
             row.DecidedOn, row.DueDate!.Value, row.GraceEnd ?? row.DueDate.Value, outcome, by ?? Ann, IpPeriodCloseRecords.HashOf(reason))
-        { DecidedOnToWrite = IpRenewalDecisionKey.NextDecidedOn(_time.GetUtcNow().UtcDateTime, row.DecidedOn) };
+        {
+            DecidedOnToWrite = IpRenewalDecisionKey.NextDecidedOn(_time.GetUtcNow().UtcDateTime, row.DecidedOn),
+            PriorPaymentStep = IpRenewalDecisionRules.PaymentStepOf(row),
+            PriorActor = actor,
+            PriorDecidedBy = decidedBy,
+        };
     }
 
     /// <summary>Stores the record of <paramref name="facts"/> as the record writer would.</summary>
@@ -41,7 +47,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     private Task<IpRenewalWriteResult> SendClose(IpPeriodCloseFacts facts, string? seen = null) => Writer().RecordPersonCloseAsync(
-        IpRenewalDecisionInput.ForPersonClose(Renewal, facts.Outcome, facts.RecordId, seen ?? Row.RowVersion), CancellationToken.None);
+        IpRenewalDecisionInput.ForPersonClose(Renewal, facts.Outcome, facts.RecordId, seen ?? Row.RowVersion), MayWrite, CancellationToken.None);
 
     private Task<IpRenewalWriteResult> ClosePeriod(string outcome = OtherChannel, Guid? by = null)
     {
@@ -181,10 +187,17 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("the decided-on")]
     [InlineData("the due date")]
     [InlineData("the last payable date")]
+    [InlineData("a payment under way")]
+    [InlineData("no payment under way")]
+    [InlineData("another step of the payment")]
     [InlineData("a decided-on that is not later")]
+    [InlineData("who decided")]
+    [InlineData("the person who decided")]
     public async Task ARecordMadeFromAnotherStateOfTheRow_IsARetry(string differs)
     {
         await Decide(IpRenewalDecisionKey.Pay);
+        if (differs is "no payment under way" or "another step of the payment")
+            Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineReminderSent);
         var facts = CloseFacts();
         facts = differs switch
         {
@@ -193,6 +206,10 @@ public sealed partial class IpRenewalDecisionWriterTests
             "the decided-on" => facts with { PriorDecidedOn = facts.PriorDecidedOn!.Value.AddSeconds(-1) },
             "the due date" => facts with { DueDate = facts.DueDate.AddDays(1) },
             "the last payable date" => facts with { LastPayableDate = facts.LastPayableDate.AddDays(1) },
+            "a payment under way" or "another step of the payment" => facts with { PriorPaymentStep = "PAID_AWAITING_RECEIPT" },
+            "no payment under way" => facts with { PriorPaymentStep = null },
+            "who decided" => facts with { PriorActor = IpRenewalDecisionKey.ActorInstruction, PriorDecidedBy = null },
+            "the person who decided" => facts with { PriorDecidedBy = Ben.ToString("D") },
             _ => facts with { PriorDecidedOn = null, DecidedOnToWrite = facts.PriorDecidedOn },
         };
         Recorded(facts);
@@ -206,6 +223,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("another right's")]
     [InlineData("another outcome's")]
     [InlineData("a statement's")]
+    [InlineData("a changed decision's")]
     [InlineData("it names another person")]
     [InlineData("a person changed it")]
     [InlineData("another identity wrote it")]
@@ -218,6 +236,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             "another right's" => facts with { RenewalId = IpRenewalRowId.RowIdOf(OtherRight, null, 4), RightId = OtherRight },
             "another outcome's" => facts with { Outcome = NotPayable },
             "a statement's" => IpPeriodCloseSamples.Mistake(Right),
+            "a changed decision's" => IpPeriodCloseSamples.Change(right: Right, toWrite: facts.DecidedOnToWrite),
             _ => facts,
         };
         if (what != "there is none")
@@ -232,7 +251,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         }
 
         await IsRefused(
-            () => Writer().RecordPersonCloseAsync(IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, stored.RecordId, Row.RowVersion), CancellationToken.None),
+            () => Writer().RecordPersonCloseAsync(IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, stored.RecordId, Row.RowVersion), MayWrite, CancellationToken.None),
             IpRenewalDecisionRules.DecisionRecordInvalidCode);
     }
 
@@ -401,8 +420,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         var close = IpRenewalDecisionInput.ForPersonClose(Renewal, OtherChannel, Guid.NewGuid(), "1");
         var correction = IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, Guid.NewGuid(), Guid.NewGuid(), Why, "1");
 
-        await IsRefused(() => Writer().RecordPersonCloseAsync(correction, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
-        await IsRefused(() => Writer().RecordCorrectedOutcomeAsync(close, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
+        await IsRefused(() => Writer().RecordPersonCloseAsync(correction, MayWrite, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
+        await IsRefused(() => Writer().RecordCorrectedOutcomeAsync(close, MayWrite, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);
         foreach (var input in new[] { close, correction })
         {
             await IsRefused(() => Writer().RecordOutcomeAsync(input, CancellationToken.None), IpRenewalDecisionRules.PayloadInvalidCode);

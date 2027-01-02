@@ -26,6 +26,9 @@ public enum StagingReportName
 
     /// <summary>What the last validation did, for people. Nothing is decided by it, and the job never reads it.</summary>
     ValidationLatest = 7,
+
+    /// <summary>Which file, set or columns made the last extract refuse its source, for people. No stage reads it and nothing is decided by it.</summary>
+    ExtractRefusal = 8,
 }
 
 /// <summary>
@@ -167,15 +170,23 @@ public static class StagingPaths
 
     /// <summary>
     /// Refuses to replace a report that must stay as it was written. Only what describes the last run is written again by a later one: the
-    /// extract summary, the profile, the mapping summary and the note on the last validation. A decision may rest on any other.
+    /// extract summary, the profile, the mapping summary, the note on the last validation and the one on a refused extract. A decision may
+    /// rest on any other.
     /// </summary>
     public static void ValidateReplaceable(StagingReportName name)
     {
-        if (name is not (StagingReportName.ExtractSummary or StagingReportName.Profile or StagingReportName.MappingSummary or StagingReportName.ValidationLatest))
+        if (name is not (StagingReportName.ExtractSummary or StagingReportName.Profile or StagingReportName.MappingSummary
+            or StagingReportName.ValidationLatest or StagingReportName.ExtractRefusal))
         {
             throw new ArgumentException("This report is written once and never replaced.", nameof(name));
         }
     }
+
+    /// <summary>The path of a report that may be removed: the note on a refused extract, and no other.</summary>
+    /// <exception cref="ArgumentException">Any other report.</exception>
+    public static string RemovableReport(Guid batchId, StagingReportName name) => name == StagingReportName.ExtractRefusal
+        ? Report(batchId, name)
+        : throw new ArgumentException("This report is never removed.", nameof(name));
 
     /// <summary><c>{batchId}/reports/{name}.json</c>.</summary>
     public static string Report(Guid batchId, StagingReportName name)
@@ -227,6 +238,21 @@ public static class StagingPaths
         ValidateBatch(batchId);
         ValidateTable(table);
         return $"{batchId:D}/ledger/{table}/";
+    }
+
+    /// <summary>The chunk id in <paramref name="name"/>, a whole name listed under <paramref name="ledgerPrefix"/> (<see cref="LedgerPrefix"/>), or
+    /// null when it is the name of no ledger entry.</summary>
+    public static string? LedgerChunkIdOf(string ledgerPrefix, string name)
+    {
+        ArgumentNullException.ThrowIfNull(ledgerPrefix);
+        ArgumentNullException.ThrowIfNull(name);
+        return name.Length > ledgerPrefix.Length + LedgerSuffix.Length
+            && name.StartsWith(ledgerPrefix, StringComparison.Ordinal)
+            && name.EndsWith(LedgerSuffix, StringComparison.Ordinal)
+            && name[ledgerPrefix.Length..^LedgerSuffix.Length] is var id
+            && IsValidChunkId(id)
+                ? id
+                : null;
     }
 
     /// <summary>True when <paramref name="table"/> is a valid table logical name (used to ignore any stray blob when listing).</summary>
@@ -294,6 +320,7 @@ public static class StagingPaths
         StagingReportName.Reconciliation => "reconciliation",
         StagingReportName.Profile => "profile",
         StagingReportName.ValidationLatest => "validation-latest",
+        StagingReportName.ExtractRefusal => "extract-refusal",
         _ => throw new ArgumentException("The report name is not a defined value.", nameof(name)),
     };
 }

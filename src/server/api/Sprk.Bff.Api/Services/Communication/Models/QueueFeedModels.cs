@@ -15,7 +15,7 @@ public static class QueueFeedItemKinds
     public const string PendingProposal = "pending-proposal";
 
     /// <summary>An OPEN pending Job C create-task proposal (task 040's <c>sprk_emailreviewlog</c>
-    /// <c>Proposed</c> row, keyed by the <c>__create_task__:</c> sentinel <c>sprk_targetfield</c>, with no later
+    /// <c>Proposed</c> row, keyed by the <c>__create_task__:</c> or <c>__attach_action__:</c> sentinel <c>sprk_targetfield</c>, with no later
     /// terminal row). The task the reconcile tab (task 056 / FR-E5) will create on Approve — POSTed to the create-task
     /// apply endpoint (task 034). The <see cref="QueueFeedItem"/> Task* group carries the extracted
     /// name/description/due-date; base-date/final-due-date/assigned-to/status/completed-date are null in the feed and
@@ -98,7 +98,7 @@ public static class QueueFeedItemKinds
 /// <param name="TaskBaseDate">Create-task FR-E5 field. NOT extracted by Job C — null in the feed; the human supplies
 /// it at apply time (task 056). Exposed here so the reconcile tab binds the full FR-E5 field set on one shape.</param>
 /// <param name="TaskDueDate">Populated for <see cref="QueueFeedItemKinds.CreateTask"/> — the extracted deadline
-/// (Job C candidate <c>dueDate</c>); null when the task has none (one found in a sent message, #4448) and
+/// (Job C candidate <c>dueDate</c>); null when the task has none and
 /// for other kinds.</param>
 /// <param name="TaskFinalDueDate">Create-task FR-E5 field. NOT extracted — null in the feed; human-supplied at apply.</param>
 /// <param name="TaskAssignedTo">Create-task FR-E5 field (the task Owner / <c>ownerid</c> systemuser). NOT extracted —

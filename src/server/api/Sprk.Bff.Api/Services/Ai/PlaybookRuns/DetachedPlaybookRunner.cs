@@ -304,6 +304,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                 {
                     PlaybookId = playbookId,
                     DocumentIds = documentIds,         // the exact instance authorized above
+                    LoadDocument = true,               // #5051: the run loads the text; reading it here could outlast AcceptBudget
                     Parameters = parameters,           // the exact instance authorized above
                     Arguments = validatedArguments,    // task 061: the same arguments, as validated (the run record's v1 input context)
                     UserContext = userContext,         // the caller's focus text (task 038): in memory with the request only; never logged here
@@ -1044,21 +1045,23 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     /// <summary>
     /// Task 032c: a coded Binding run from its durable record, as the store's read decision lets the caller read it at
     /// <paramref name="scope"/> (FR-15, task 031: the starter, the on-behalf-of person (task 062), an administrator, or, for the status only, a reader of the record a run no
-    /// person started worked on), or <c>null</c>. #3178: a run still
-    /// Running past <see cref="PlaybookRunLimits.StaleRunningAfter"/> with no update (a restart interrupted it) reads timed out, by the same rule
-    /// as the playbook runs' shared read (<see cref="StoredRunStaleness"/>).
+    /// person started worked on), or <c>null</c>. #3178: a run its record
+    /// leaves Running past the limit of its trigger source is reported by <see cref="PlaybookRunRecordStore.AsReportedAsync(StoredCodedRun, DateTimeOffset, CancellationToken)"/>,
+    /// the same rule as the playbook runs' shared read.
     /// </summary>
     private async Task<StoredCodedRun?> ReadStoredCodedRunAsync(
         HttpContext http, Guid runId, PlaybookRunReadScope scope, CancellationToken cancellationToken)
     {
-        var coded = http.RequestServices?.GetService<PlaybookRunRecordStore>() is { } store
-            ? await store.GetOwnedCodedRunAsync(runId, http.User, scope, cancellationToken).ConfigureAwait(false)
-            : null;
-        // FR-14 (task 030): the staleness limit follows the run's trigger source (a caller's Binding run: Person, 60 minutes).
-        return coded?.AsTimedOutIfStale(_time.GetUtcNow(), StoredRunStaleness.LimitFor(coded.TriggerSource)) ?? coded;
+        if (http.RequestServices?.GetService<PlaybookRunRecordStore>() is not { } store
+            || await store.GetOwnedCodedRunAsync(runId, http.User, scope, cancellationToken).ConfigureAwait(false) is not { } coded)
+        {
+            return null;
+        }
+
+        return await store.AsReportedAsync(coded, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Task 032c: a stored coded Binding run as a view: one step (its coded Action), no playbook.</summary>
+    /// <summary>Task 032c: a stored coded run (a Binding run, an intake run) as a view: one step, no playbook.</summary>
     private static PlaybookRunView ViewOf(StoredCodedRun coded) =>
         new(
             coded.RunId,

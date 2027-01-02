@@ -285,10 +285,12 @@ export function describeTooManyRequests(responseBody: string): string {
 
 /**
  * The error message for a failed streaming request: {@link describeTooManyRequests} for a 429, otherwise
- * `"{what} failed ({status}): {body}"` — for callers that pass their own `mapHttpError`.
+ * `"{what} failed ({status}): {reason}"` with {@link errorBodyReason} — for callers that pass their own `mapHttpError`.
  */
 export function requestFailedMessage(what: string, status: number, responseBody: string): string {
-  return status === 429 ? describeTooManyRequests(responseBody) : `${what} failed (${status}): ${responseBody}`;
+  return status === 429
+    ? describeTooManyRequests(responseBody)
+    : `${what} failed (${status}): ${errorBodyReason(responseBody)}`;
 }
 
 /**
@@ -518,7 +520,7 @@ type PendingActionEvent = {
 
 interface SseEventHandlers {
   onTypingStart: () => void;
-  onToken: (token: string) => void;
+  onToken: (token: string, plainWords: boolean) => void;
   onTypingEnd: () => void;
   onSuggestions: (suggestions: ISprkChatFollowup[]) => void;
   onCitations: (citations: ICitation[]) => void;
@@ -559,7 +561,7 @@ function processEvent(event: IChatSseEvent, handlers: SseEventHandlers): void {
     handlers.onTypingStart();
   } else if (event.type === 'token' && event.content) {
     // First token arrives — hide typing indicator, show content
-    handlers.onToken(event.content);
+    handlers.onToken(event.content, event.data?.plainWords === true);
   } else if (event.type === 'typing_end') {
     handlers.onTypingEnd();
   } else if (event.type === 'suggestions') {
@@ -721,6 +723,7 @@ export function useSseStream(): IUseSseStreamResult {
   const [isTyping, setIsTyping] = useState<boolean>(false);
   const [suggestions, setSuggestions] = useState<ISprkChatFollowup[]>([]);
   const [citations, setCitations] = useState<ICitation[]>([]);
+  const [plainLength, setPlainLength] = useState<number>(0);
   // Phase 2F: stores planId from plan_preview SSE event so SprkChat can call /plan/approve
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
   // Phase 2F: full plan_preview data (planTitle, steps) used to set message metadata
@@ -837,6 +840,7 @@ export function useSseStream(): IUseSseStreamResult {
       setIsTyping(false);
       setSuggestions([]);
       setCitations([]);
+      setPlainLength(0);
       setPendingPlanId(null);
       setPendingPlanData(null);
       setPendingActionEvent(null);
@@ -860,9 +864,11 @@ export function useSseStream(): IUseSseStreamResult {
           // SprkChat implementation.
           const handlers: SseEventHandlers = {
             onTypingStart: () => setIsTyping(true),
-            onToken: (tokenContent: string) => {
+            onToken: (tokenContent: string, plainWords: boolean) => {
               setIsTyping(false);
               accumulated += tokenContent;
+              // Plain words come first in an answer, so what is there so far is their length.
+              if (plainWords) setPlainLength(accumulated.length);
               setContent(accumulated);
             },
             onTypingEnd: () => setIsTyping(false),
@@ -995,6 +1001,7 @@ export function useSseStream(): IUseSseStreamResult {
     isTyping,
     suggestions,
     citations,
+    plainLength,
     pendingPlanId,
     pendingPlanData,
     pendingActionEvent,

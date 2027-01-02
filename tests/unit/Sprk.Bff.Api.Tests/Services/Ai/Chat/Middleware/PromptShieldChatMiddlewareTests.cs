@@ -6,7 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -14,8 +16,11 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
@@ -95,16 +100,79 @@ public class PromptShieldChatMiddlewareTests
         _ = await DrainAsync(middleware.SendMessageAsync("summarize this matter", [], CancellationToken.None));
         signal.Degraded.Should().BeTrue("a fail-open scan degrades the perimeter for THIS turn");
 
-        // Consumer: a REAL Tier-2b gate reading the SAME signal via its overlay-2 probe must suspend the
+        // Consumer: a REAL Tier-2b gate reading the SAME signal (overlay 2) must suspend the
         // write it would otherwise auto-execute (proves the producer feeds the consumer end-to-end).
         var handler = new SpyHandler { CreatedRecord = new ToolCreatedRecord("sprk_task", Guid.NewGuid()) };
-        var gate = BuildTier2bGate(handler, safetyPerimeterDegradedProbe: () => signal.Degraded);
+        var gate = BuildTier2bGate(handler, signal);
 
         var result = await gate.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_task" }, CancellationToken.None);
 
         result.Should().BeOfType<string>().Which.Should().Contain("ACTION SUSPENDED",
             "overlay 2: the degraded perimeter the shield produced degrades a gated WRITE to confirm-required");
         handler.ExecuteChatCalled.Should().BeFalse("the write suspends rather than auto-executing under a degraded perimeter");
+    }
+
+    [Theory]
+    [InlineData(1_900, false)] // answered before the time limit of a check that is one call
+    [InlineData(null, true)] // not answered at the limit
+    public async Task SendMessageAsync_ACheckWithoutAnAnswerAtItsLimit_TheTurnRuns_AndTheSignalIsDegraded(int? answerAfterMs, bool degraded)
+    {
+        var time = new FakeTimeProvider();
+        var service = new SlowContentSafety(time, answerAfterMs is { } ms ? TimeSpan.FromMilliseconds(ms) : Timeout.InfiniteTimeSpan);
+        var clients = new Mock<IHttpClientFactory>();
+        clients.Setup(c => c.CreateClient(PromptShieldService.HttpClientName))
+            .Returns(() => new HttpClient(service, disposeHandler: false) { BaseAddress = new Uri("https://cs.example/") });
+        var services = new ServiceCollection();
+        services.AddScoped<IPromptShieldService>(_ => new PromptShieldService(
+            clients.Object, new PromptShieldTelemetry(), new AiTelemetry(), NullLogger<PromptShieldService>.Instance, timeProvider: time));
+        var signal = new SafetyPerimeterSignal();
+        var inner = new FakeInnerAgent(["ok"]);
+        var middleware = new PromptShieldChatMiddleware(inner, services.BuildServiceProvider(), signal, SessionId, NullLogger.Instance);
+
+        var turn = DrainAsync(middleware.SendMessageAsync("summarize this matter", [], CancellationToken.None));
+        await service.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        inner.SendMessageCallCount.Should().Be(0);
+        time.Advance(TimeSpan.FromMilliseconds(answerAfterMs ?? PromptShieldService.DefaultTimeoutMs));
+        var updates = await turn.WaitAsync(TimeSpan.FromSeconds(30));
+
+        inner.Received.Should().Be("summarize this matter");
+        string.Concat(updates.Select(u => u.Text)).Should().Be("ok");
+        signal.Degraded.Should().Be(degraded);
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_WithoutAShieldService_HasNoAnswer_AndTheTurnGoesOn()
+    {
+        var signal = new SafetyPerimeterSignal();
+        var middleware = new PromptShieldChatMiddleware(
+            new FakeInnerAgent(["ok"]), new ServiceCollection().BuildServiceProvider(), signal, SessionId, NullLogger.Instance);
+
+        var updates = await DrainAsync(middleware.SendMessageAsync("summarize this matter", [], CancellationToken.None));
+
+        signal.Degraded.Should().BeTrue("the check is switched on and nothing checked the message");
+        string.Concat(updates.Select(u => u.Text)).Should().Be("ok");
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]   // the turn that it runs in has no answer: its own passed check changes nothing
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task ANestedTurn_HasNoAnswer_WhenItsOwnCheckOrTheOuterOneHasNone_AndOnlyTheOuterTurnTellsThePerson(
+        bool outerWithoutAnswer, bool ownWithoutAnswer, bool withoutAnswer)
+    {
+        var outer = new SafetyPerimeterSignal();
+        outer.Set(outerWithoutAnswer);
+        var nested = new SafetyPerimeterSignal(outer);
+        var middleware = BuildMiddleware(
+            new FakeInnerAgent(["ok"], nested.MarkNotStarted), nested,
+            ownWithoutAnswer ? PromptShieldResult.FailOpen(1.0) : PromptShieldResult.Safe(1.0));
+
+        var updates = await DrainAsync(middleware.SendMessageAsync("list my tasks", [], CancellationToken.None));
+
+        nested.Degraded.Should().Be(withoutAnswer);
+        outer.Degraded.Should().Be(outerWithoutAnswer, "a nested turn does not change the answer of the outer one");
+        outer.NotStarted.Should().BeTrue();
+        string.Concat(updates.Select(u => u.Text)).Should().Be("ok");
     }
 
     // =====================================================================================
@@ -194,6 +262,203 @@ public class PromptShieldChatMiddlewareTests
     // Harness
     // =====================================================================================
 
+    // =====================================================================================
+    // (f) the parts of a composed message: typed text as the prompt, everything else as documents
+    // =====================================================================================
+    [Theory]
+    [InlineData("composed", "typed", 1)]
+    [InlineData("another message", "another message", 0)] // not the message that the parts belong to: scanned whole
+    public async Task SendMessageAsync_ScansThePartsOfItsOwnMessage_AndAnyOtherMessageWhole(
+        string message, string expectedPrompt, int expectedDocuments)
+    {
+        PromptShieldRequest? scanned = null;
+        var shield = new Mock<IPromptShieldService>();
+        shield.Setup(s => s.ScanAsync(It.IsAny<PromptShieldRequest>(), It.IsAny<CancellationToken>()))
+              .Callback<PromptShieldRequest, CancellationToken>((r, _) => scanned = r)
+              .ReturnsAsync(PromptShieldResult.Safe(1.0));
+        var root = new ServiceCollection().AddScoped(_ => shield.Object).BuildServiceProvider();
+        var middleware = new PromptShieldChatMiddleware(
+            new FakeInnerAgent(["ok"]), root, new SafetyPerimeterSignal(), SessionId, NullLogger.Instance,
+            new ChatTurnScanInput("composed", "typed", ["a.txt\nfile text"]));
+
+        await DrainAsync(middleware.SendMessageAsync(message, [], CancellationToken.None));
+
+        scanned!.UserMessage.Should().Be(expectedPrompt);
+        (scanned.Documents?.Count ?? 0).Should().Be(expectedDocuments);
+    }
+
+    // =====================================================================================
+    // (g) attached text that could not be scanned in full is left out, the user is told, the question goes on
+    // =====================================================================================
+    private const string EndOfTheLongText = "END-OF-THE-LONG-TEXT";
+
+    private static readonly string LongText = new string('x', 700_000) + EndOfTheLongText;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the file is attached to an answer that a suspended tool waits for
+    public async Task SendMessageAsync_LeavesOutTheLongFile_TellsTheUser_AndAnswers(bool isElicitationAnswer)
+    {
+        var run = await RunAsync("what is it?", [File("long.txt", LongText)], isElicitationAnswer ? Suspended : null);
+
+        run.Inner.Received.Should().Contain("what is it?").And.Contain("long.txt").And.NotContain("xxx").And.NotContain(EndOfTheLongText);
+        run.Text.Should().Be(SessionFileTextCheck.NotInFullNote("long.txt") + "\n\nanswer");
+        run.Updates.Should().NotContain(u => PromptShieldChatMiddleware.IsUnansweredTurn(u));
+        run.Signal.Degraded.Should().BeFalse("all of the text that is used was scanned");
+        run.Inner.Received!.Contains("args of the tool").Should().Be(isElicitationAnswer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SendMessageAsync_KeepsTheShortFile_WhereverTheLongOneStands(bool longFirst)
+    {
+        ChatMessageAttachment[] files = [File("long.txt", LongText), File("short.txt", "text of the short file")];
+
+        var run = await RunAsync("compare", longFirst ? files : files.Reverse().ToArray());
+
+        run.Inner.Received.Should().Contain("text of the short file").And.NotContain("xxx").And.NotContain(EndOfTheLongText);
+        run.Text.Should().StartWith(SessionFileTextCheck.NotInFullNote("long.txt")).And.NotContain("short.txt");
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_SaysThatTheTextsAreTooLongTogether_WhenEachFitsAlone()
+    {
+        var run = await RunAsync("compare", [File("a.txt", new string('a', 400_000)), File("b.txt", new string('b', 390_000))]);
+
+        run.Text.Should().Be(PromptShieldChatMiddleware.LeftOutTogetherNote("a.txt") + "\n\nanswer");
+        run.Inner.Received.Should().Contain("bbb").And.NotContain("aaa");
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_DoesNotCallAShortFileTooLong_WhenItsTextIsNotAccepted()
+    {
+        var run = await RunAsync("typed", [File("a.txt", "short NOT-ACCEPTED")]);
+
+        run.Text.Should().Be(SessionFileTextCheck.NotInFullNote("a.txt") + "\n\nanswer");
+        run.Inner.Received.Should().NotContain("NOT-ACCEPTED");
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_DoesNotCallAShortMessageTooLong_WhenItIsNotAccepted()
+    {
+        var run = await RunAsync("typed NOT-ACCEPTED", [File("a.txt", "short")]);
+
+        run.Text.Should().Be(PromptShieldChatMiddleware.MessageNotCheckedMessage);
+        run.Inner.Received.Should().BeNull();
+    }
+
+    public static TheoryData<PromptShieldResult> NoAnswer => new() { PromptShieldResult.FailOpen(1), PromptShieldResult.FailOpenAuthRefused(1) };
+
+    [Theory]
+    [MemberData(nameof(NoAnswer))]
+    public async Task SendMessageAsync_LeavesNothingOut_WhenTheScanGotNoAnswer(PromptShieldResult answer)
+    {
+        var run = await RunAsync("typed", [File("a.txt", "short")], rest: answer);
+
+        run.Scanned.Should().ContainSingle();
+        run.Inner.Received.Should().Be(ChatEndpoints.ComposeMessageWithAttachments("typed", [File("a.txt", "short")]));
+        run.Text.Should().Be("answer");
+        run.Signal.Degraded.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_SendsExactlyTheMessageWhosePartsWereScannedLast()
+    {
+        var run = await RunAsync("typed", [File("a.txt", LongText), File("b.txt", "kept")]);
+
+        var last = run.Scanned[^1];
+        last.UserMessage.Should().Be("typed");
+        last.Documents.Should().Equal("b.txt\nkept", "a.txt");
+        run.Inner.Received.Should().Be(ChatEndpoints.ComposeMessageWithAttachments("typed", [File("b.txt", "kept")], ["a.txt"]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendMessageAsync_DoesNotAnswer_WhenTheTypedMessageIsNotScannedInFull(bool withFile)
+    {
+        var run = await RunAsync(LongText, withFile ? [File("a.txt", "short")] : []);
+
+        run.Inner.SendMessageCallCount.Should().Be(0);
+        run.Text.Should().Be(PromptShieldChatMiddleware.MessageTooLongMessage);
+        run.Updates.Should().ContainSingle(u => PromptShieldChatMiddleware.IsUnansweredTurn(u));
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_DoesNotAnswer_WhenTheSuspendedToolsArgumentsAreNotScannedInFull()
+    {
+        var run = await RunAsync("yes", [File("a.txt", "short")], Suspended with { ArgsJson = LongText });
+
+        run.Inner.SendMessageCallCount.Should().Be(0);
+        run.Text.Should().Be(PromptShieldChatMiddleware.MessageTooLongMessage);
+    }
+
+    [Theory]
+    [InlineData("typed", "ATTACK", "b.txt")]
+    [InlineData("typed ATTACK", "text", "b.txt")]
+    [InlineData("typed", "text", "ATTACK.txt")]
+    public async Task SendMessageAsync_StopsTheWholeMessage_ForAHitInAnyPart(string typed, string longFileStart, string otherName)
+    {
+        var run = await RunAsync(typed, [File("long.txt", longFileStart + LongText), File(otherName, "text")]);
+
+        run.Inner.SendMessageCallCount.Should().Be(0);
+        run.Text.Should().Be(PromptShieldChatMiddleware.InjectionBlockedMessage);
+    }
+
+    [Fact]
+    public async Task SendMessageAsync_KeepsWritesConfirmed_WhenTheRestGotNoAnswer()
+    {
+        var run = await RunAsync("typed", [File("long.txt", LongText)], rest: PromptShieldResult.FailOpen(1));
+
+        run.Inner.Received.Should().NotContain(EndOfTheLongText);
+        run.Signal.Degraded.Should().BeTrue();
+    }
+
+    private static readonly PendingInvocation Suspended = new()
+    {
+        GateId = "gate",
+        SessionId = SessionId,
+        TenantId = TenantId,
+        ToolId = "tool",
+        ArgsJson = "args of the tool",
+        MissingFields = ["field"],
+    };
+
+    private static ChatMessageAttachment File(string name, string text) => new(name, "text/plain", text);
+
+    private sealed record Run(
+        FakeInnerAgent Inner, List<ChatResponseUpdate> Updates, SafetyPerimeterSignal Signal, List<PromptShieldRequest> Scanned)
+    {
+        public string Text => string.Concat(Updates.Select(u => u.Text));
+    }
+
+    /// <summary>One turn as the endpoint composes it, over a shield with the limit of the real one that finds the word ATTACK and does not accept the word NOT-ACCEPTED.</summary>
+    private static async Task<Run> RunAsync(
+        string typed, IReadOnlyList<ChatMessageAttachment> files, PendingInvocation? answered = null, PromptShieldResult? rest = null)
+    {
+        var run = new Run(new FakeInnerAgent(["answer"]), [], new SafetyPerimeterSignal(), []);
+        var shield = new Mock<IPromptShieldService>();
+        shield.Setup(s => s.ScanAsync(It.IsAny<PromptShieldRequest>(), It.IsAny<CancellationToken>()))
+              .ReturnsAsync((PromptShieldRequest request, CancellationToken _) =>
+              {
+                  run.Scanned.Add(request);
+                  var calls = PromptShieldCallPlan.Build(request);
+                  return calls.Take(PromptShieldService.MaxCalls).Any(c => (c.Prompt + string.Concat(c.Documents.Select(d => d.Text))).Contains("ATTACK"))
+                          ? Blocked
+                      : calls.Count > PromptShieldService.MaxCalls || calls.Any(c => (c.Prompt + string.Concat(c.Documents.Select(d => d.Text))).Contains("NOT-ACCEPTED"))
+                          ? PromptShieldResult.FailOpenInputNotAccepted(1)
+                      : rest ?? PromptShieldResult.Safe(1);
+              });
+        var turn = ChatEndpoints.BuildTurnScanInput(typed, files, answered);
+        var middleware = new PromptShieldChatMiddleware(
+            run.Inner, new ServiceCollection().AddScoped(_ => shield.Object).BuildServiceProvider(), run.Signal, SessionId,
+            NullLogger.Instance, turn);
+
+        run.Updates.AddRange(await DrainAsync(middleware.SendMessageAsync(turn.ComposedMessage, [], CancellationToken.None)));
+        return run;
+    }
+
     private static PromptShieldChatMiddleware BuildMiddleware(
         FakeInnerAgent inner,
         SafetyPerimeterSignal signal,
@@ -222,11 +487,11 @@ public class PromptShieldChatMiddlewareTests
 
     /// <summary>
     /// A real Tier-2b write gate over the real ConfirmationPolicyEngine (NOT mocked), mirroring the F-8
-    /// gate idioms in <c>ConfirmationPolicyGateLiveDecisionTests</c>. Only the overlay-2 probe varies.
+    /// gate idioms in <c>ConfirmationPolicyGateLiveDecisionTests</c>. Only the overlay-2 signal varies.
     /// </summary>
     private static SideEffectGateAIFunction BuildTier2bGate(
         SpyHandler handler,
-        Func<bool> safetyPerimeterDegradedProbe)
+        SafetyPerimeterSignal safetyPerimeter)
     {
         const string tier2bReversibleCreate =
             """{"riskProfile":{"tier":"2b","reversible":true,"recordOfTruthImpact":true}}""";
@@ -258,6 +523,7 @@ public class PromptShieldChatMiddlewareTests
         services.AddScoped<PendingPlanManager>();
         services.AddSingleton<IOptions<DataverseOptions>>(
             Options.Create(new DataverseOptions { EnvironmentUrl = EnvUrl }));
+        services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         var rootServices = services.BuildServiceProvider();
 
         var tool = new AnalysisTool
@@ -287,7 +553,7 @@ public class PromptShieldChatMiddlewareTests
             NullLogger.Instance,
             sseWriter: (_, _) => Task.CompletedTask,
             dispatchUncertaintyProbe: null,
-            safetyPerimeterDegradedProbe: safetyPerimeterDegradedProbe);
+            safetyPerimeter: safetyPerimeter);
     }
 
     // -------------------------------------------------------------------------
@@ -298,10 +564,15 @@ public class PromptShieldChatMiddlewareTests
     {
         private readonly IReadOnlyList<string> _chunks;
         private readonly CitationContext _citations = new();
+        private readonly Action? _duringTurn;
 
         public int SendMessageCallCount { get; private set; }
 
-        public FakeInnerAgent(IEnumerable<string> chunks) => _chunks = chunks.ToList();
+        public string? Received { get; private set; }
+
+        /// <param name="duringTurn">What happens before the first chunk, as when a tool runs.</param>
+        public FakeInnerAgent(IEnumerable<string> chunks, Action? duringTurn = null) =>
+            (_chunks, _duringTurn) = (chunks.ToList(), duringTurn);
 
         public ChatContext Context => TestContext;
         public CitationContext? Citations => _citations;
@@ -312,6 +583,8 @@ public class PromptShieldChatMiddlewareTests
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             SendMessageCallCount++;
+            Received = message;
+            _duringTurn?.Invoke();
             foreach (var chunk in _chunks)
             {
                 await Task.Yield();
@@ -319,6 +592,23 @@ public class PromptShieldChatMiddlewareTests
                 update.Contents.Add(new TextContent(chunk));
                 yield return update;
             }
+        }
+    }
+
+    /// <summary>A service that finds no attack and answers after the given time.</summary>
+    private sealed class SlowContentSafety(TimeProvider time, TimeSpan answerAfter) : HttpMessageHandler
+    {
+        public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var answer = Task.Delay(answerAfter, time, cancellationToken);
+            Waiting.TrySetResult();
+            await answer;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"userPromptAnalysis":{"attackDetected":false},"documentsAnalysis":[]}"""),
+            };
         }
     }
 

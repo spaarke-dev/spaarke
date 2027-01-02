@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Spaarke.Dataverse.Bulk;
 
 /// <summary>
@@ -99,7 +101,8 @@ public static class LandingColumns
     /// <summary>When the source row was extracted (date-time, UTC).</summary>
     public const string SourceAsOf = "sprk_sourceasof";
 
-    /// <summary>Lookup to the import batch that last wrote the row.</summary>
+    /// <summary>Lookup to the import batch that created the row; stamped on a create only. An update compares the stored value and never
+    /// writes it.</summary>
     public const string ImportBatch = "sprk_importbatch";
 
     /// <summary>The table <see cref="ImportBatch"/> points at.</summary>
@@ -118,4 +121,12 @@ public static class LandingColumns
     {
         SourceSystem, SourceId, SourceEtag, SourceAsOf, ImportBatch, Source,
     };
+
+    /// <summary>
+    /// The tables whose rows a load may create with the Don't Monitor stamp (spaarke-data-onboarding-r1 task 044;
+    /// <see cref="DontMonitorStamp"/>). Equal to <c>$MonitoringStampTables</c> of
+    /// <c>scripts/dataverse/Setup-OnboardingLandingSchema.ps1</c>; enforced by <c>DontMonitorFlagColumnGuardTests</c>.
+    /// </summary>
+    public static IReadOnlySet<string> MonitoringStampTables { get; } =
+        new[] { "sprk_matter", "sprk_project", "sprk_communication", "sprk_event" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 }

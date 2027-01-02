@@ -50,7 +50,7 @@ internal sealed class StageFixture : IDisposable
     {
         var batch = new Entity(OnboardingTables.Batches, BatchId)
         {
-            ["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Draft),
+            ["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Staged),
             ["sprk_statuschangedon"] = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
             ["sprk_stagedby"] = new EntityReference("systemuser", Person),
             ["sprk_customerid"] = Customer,
@@ -220,6 +220,9 @@ internal sealed class HookedStagingStore : IStagingStore
     /// <summary>Runs once, after a report was written.</summary>
     public Func<Task>? AfterReport { get; set; }
 
+    /// <summary>A report whose write fails.</summary>
+    public StagingReportName? Unwritable { get; set; }
+
     /// <summary>A report that a read does not find.</summary>
     public StagingReportName? Missing { get; set; }
 
@@ -248,9 +251,30 @@ internal sealed class HookedStagingStore : IStagingStore
     public async Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default)
     {
         Writes.Add($"report {name}");
+        if (name == Unwritable)
+        {
+            throw new InvalidOperationException("The store refuses 'CASES.csv'.");
+        }
+
         await Inner.PutReportAsync(batchId, name, content, overwrite, ct);
         (var hook, AfterReport) = (AfterReport, null);
         await (hook?.Invoke() ?? Task.CompletedTask);
+    }
+
+    /// <summary>Removals are listed when there was something to remove, so that the order of an ordinary extract stays readable.</summary>
+    public async Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default)
+    {
+        if (await Inner.GetReportAsync(batchId, name, ct) is not null)
+        {
+            Writes.Add($"remove report {name}");
+        }
+
+        if (Unwritable == name)
+        {
+            throw new InvalidOperationException("The report cannot be removed.");
+        }
+
+        await Inner.RemoveReportAsync(batchId, name, ct);
     }
 
     public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default)

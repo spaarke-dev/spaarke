@@ -305,7 +305,8 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         h.User.Gets.Should().NotBeEmpty().And.OnlyContain(path => path.StartsWith("sprk_events?", StringComparison.Ordinal));
         h.SettingsRows.Mock.Verify(e => e.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()), Times.Never);
         h.SettingsRows.Mock.Verify(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()), Times.Never);
-        h.Rig.Rows.Mock.Invocations.Should().BeEmpty("the run tables are never touched");
+        h.Rig.Rows.Mock.Invocations.Select(i => i.Method.Name).Distinct().Should().BeEquivalentTo(["GetCurrentIdentityIdAsync", "RetrieveMultipleAsync"],
+            "of the run tables only the Tasks a person left out are read (task 408b-2), and nothing is written");
         h.Rig.Store.RuleSets.Mock.Invocations.Count(i => i.Method.Name != "RetrieveMultipleAsync").Should().Be(storeWrites, "the rules store is only read");
     }
 

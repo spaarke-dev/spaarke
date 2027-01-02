@@ -79,6 +79,60 @@ internal readonly record struct IpFactsChangedOutcome
     }
 }
 
+/// <summary>
+/// The engine's answer about the last day a renewal period could be paid: <see cref="Known"/> or <see cref="NotKnown"/>, and no other. Only a
+/// <see cref="Known"/> holds a date; every <see cref="NotKnown"/>, whatever its code, is no date. A class: nothing prints its values.
+/// </summary>
+internal abstract class IpLapseDateAnswer
+{
+    private IpLapseDateAnswer()
+    {
+    }
+
+    /// <summary>The day, and the rule and release it was worked out with. Throws without a date, a release, a rule key, a version of at least 1 or a content hash.</summary>
+    /// <param name="date">The last day the period could be paid.</param>
+    /// <param name="rollStated">Whether the rule itself says what a closed day does to the date.</param>
+    /// <param name="releaseId">The release in force the date was worked out under.</param>
+    /// <param name="ruleKey">The rule that plans the period.</param>
+    /// <param name="ruleVersion">That rule's version.</param>
+    /// <param name="contentHash">That version's content hash.</param>
+    internal sealed class Known(DateOnly date, bool rollStated, string releaseId, string ruleKey, int ruleVersion, string contentHash) : IpLapseDateAnswer
+    {
+        internal DateOnly Date { get; } = date != default ? date : throw new ArgumentException("A last payable day is required.", nameof(date));
+
+        internal bool RollStated { get; } = rollStated;
+
+        internal string ReleaseId { get; } = Required(releaseId, nameof(releaseId));
+
+        internal string RuleKey { get; } = Required(ruleKey, nameof(ruleKey));
+
+        internal int RuleVersion { get; } = ruleVersion >= 1 ? ruleVersion : throw new ArgumentOutOfRangeException(nameof(ruleVersion), "A rule version is at least 1.");
+
+        internal string ContentHash { get; } = Required(contentHash, nameof(contentHash));
+
+        private static string Required(string value, string name) =>
+            string.IsNullOrWhiteSpace(value) ? throw new ArgumentException("A value is required.", name) : value;
+    }
+
+    /// <summary>There is no date to give. The code says why, as the engine gave it; a code that the caller does not know is no date either.</summary>
+    internal sealed class NotKnown : IpLapseDateAnswer
+    {
+        /// <summary>The code while no engine answers: IP's own, none of the engine's.</summary>
+        internal const string NoEngineCode = "ip_renewal.lapse_date_no_engine";
+
+        internal NotKnown(string code)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(code);
+            Code = code;
+        }
+
+        internal string Code { get; }
+    }
+
+    /// <summary>The answer while no engine gives one.</summary>
+    internal static IpLapseDateAnswer NoEngine { get; } = new NotKnown(NotKnown.NoEngineCode);
+}
+
 /// <summary>Whether a person deleted one Action. <see cref="CannotTell"/> is the default on purpose: an answer nobody gave is never "not deleted".</summary>
 internal enum IpActionDeletedAnswer
 {
@@ -152,12 +206,13 @@ internal interface IIpRulesEngineGateway
 
     /// <summary>
     /// Says that a fact of right <paramref name="rightId"/> changed (<see cref="IpFactsChangeKind"/>): its filing date, its national-phase entry date, its parent,
-    /// its filing type, or the base date of its creating Action while both dates stay; or that the right descends from one whose filing date, parent or filing
-    /// type changed.
+    /// its filing type, its family, or the base date of its creating Action while both dates stay; or that the right descends from one whose filing date, parent or
+    /// filing type changed.
     /// <paramref name="changeId"/> is the change request (<see cref="IpProcessingJobStore"/>), the same for every right of one change and on every repeat.
     /// <paramref name="passStartedOn"/> is when the pass started that tells of the right: UTC, a whole second, the same value on every repeat in that pass.
-    /// <paramref name="actingUserId"/> is the person who made the change, for the engine's record only. An implementation reads the right itself. Neither
-    /// implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>.
+    /// <paramref name="actingUserId"/> is the person who made the change, for information only: an implementation reads the right and judges it as the application, and
+    /// records nothing of what follows as that person's decision. Neither implementation takes a change yet. The one caller is <see cref="IpFactsChangedJob"/>, while
+    /// the setting of the filing date's copy or that of the engine's renewals is on.
     /// </summary>
     /// <remarks>
     /// The same right, change and pass start is the same request. A later pass has another start, and an implementation reads the right's facts again for it.
@@ -166,7 +221,7 @@ internal interface IIpRulesEngineGateway
     Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct);
 
     /// <summary>
-    /// Rules-engine task 405an: whether a person deleted these Actions, by the mark the engine writes with such a deletion. The one read of this seam: it raises and writes nothing.
+    /// Rules-engine task 405an: whether a person deleted these Actions, by the mark the engine writes with such a deletion. A read: it raises and writes nothing.
     /// </summary>
     /// <remarks>
     /// <para>Every id asked is in the answer, a repeated one once. An empty id is <see cref="IpActionDeletedAnswer.CannotTell"/>, and so is every id that could not be read. Never throws
@@ -176,4 +231,11 @@ internal interface IIpRulesEngineGateway
     /// <see cref="IpActionDeletedAnswer.CannotTell"/>.</para>
     /// </remarks>
     Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct);
+
+    /// <summary>
+    /// The last day period <paramref name="period"/> of right <paramref name="rightId"/> could be paid, for its row <paramref name="renewalId"/>. A read: it raises and
+    /// writes nothing. An implementation reads as the application and checks no access. A fault throws: it is never an answer. <see cref="RulesEngineIpGateway"/> asks
+    /// the engine; <see cref="NoEngineGateway"/> has no date to give. Nothing in the product asks (<c>IpLapseGuardTests</c>).
+    /// </summary>
+    Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct);
 }

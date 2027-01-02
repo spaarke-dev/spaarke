@@ -61,7 +61,7 @@ public class IpStageChangeAppWriteGuardTests
         StageChange + "/CheckedWrite",
         Sig(StageChange + "/CheckedWrite", "CheckLookupsAsync", StageChange + "/CallerOnRight",
             "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Logger, "System.String", Ct),
-        Sig(StageChange, "WriteStageAsync", StageChange + "/CheckedWrite", Entities, Logger, "System.String", Ct),
+        Sig(StageChange, "WriteStageAsync", StageChange + "/CheckedWrite", Entities, "System.TimeProvider", Logger, "System.String", Ct),
         CloseNonRoutine);
 
     /// <summary>Task 064 slice R1a: the reinstatement's own use of the two checks, each once. A step not named here has <c>ApplyAsync</c> as its one caller.</summary>
@@ -388,9 +388,12 @@ public class IpStageChangeAppWriteGuardTests
             "Reads the levels above the right; writes the renewal row and the standing instruction."),
         ["Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter"] = ("sprk_familyid",
             "Reads the family; writes the renewal row and the right's next renewal date."),
+        ["Sprk.Bff.Api.Services.Signals.DecisionRecordWriter"] = ("sprk_familyid",
+            "Reads whether a right names its family, for a Don't Monitor decision (RequireFiledAsync). The right's update that it sends with a close or a reinstatement "
+            + "is refused when it has a column outside NonRoutineCloseColumns, and the family is not one of them."),
         ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver"] = ("sprk_parentrightid",
             "A list of lookups that do not decide a row's owner. It writes the owner; when a family move's owner assignment fails it puts back the family that move "
-            + "replaced, and a right's family move reaches it only from IpKeyFieldChange.MoveFamilyAsync, after the comparison."),
+            + "replaced, and a right's family move reaches it only from IpKeyFieldChange.MoveParentAsync, after the comparison."),
     };
 
     [Fact(DisplayName = "IP right changes: no other type that writes a right names a key field or a base date, outside the reviewed list")]
@@ -417,7 +420,7 @@ public class IpStageChangeAppWriteGuardTests
     /// <summary>The two changes as shipped. A write anywhere else in the type is refused, so a second route in it must go through <c>ApplyAsync</c>.</summary>
     internal static readonly IReadOnlyList<Change> Changes =
     [
-        new(KeyFieldChange, ["ApplyAsync", "MoveFamilyAsync", "MoveParentAsync"]),
+        new(KeyFieldChange, ["ApplyAsync", "MoveParentAsync"]),
         new(BaseDateChange, ["ApplyAsync", "RightUpdate"]),
     ];
 

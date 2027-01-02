@@ -114,17 +114,23 @@ internal sealed class DecisionCommitCallProfile : RouteCallProfile
             return base.GetCallerRightsForRecordsAsync(callerBearerToken, targets, ct);
         }
 
-        public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
-            string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
+        public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
             EnterProbe();
-            return base.GetCallerRightsForRecordsOrUnknownAsync(callerBearerToken, targets, ct);
+            return base.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, entitySet, recordId, ct);
         }
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
         {
             EnterProbe();
             return base.GetCallerSystemUserIdAsync(callerBearerToken, ct);
+        }
+
+        public override Task<CallerIdentityAnswer> GetCallerIdentityAsync(string? callerBearerToken, CancellationToken ct = default)
+        {
+            EnterProbe();
+            return base.GetCallerIdentityAsync(callerBearerToken, ct);
         }
 
         public override Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default)

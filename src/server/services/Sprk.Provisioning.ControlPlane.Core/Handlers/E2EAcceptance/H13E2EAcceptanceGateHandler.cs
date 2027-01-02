@@ -652,7 +652,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             worklistOutcome = new GridConfigurationRowOutcome.Inconclusive($"The worklist row check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
-        // (7e) Customer owner teams (#2429): the two memberless Owner teams H7c set up in the customer's top unit are in the
+        // (7e) Customer owner teams (#2429): the memberless Owner teams H7c set up in the customer's top unit are in the
         //      declared state (scripts/Set-CustomerOwnerTeams.ps1 -Verify, through H7c's procedure), and so are the Direct message
         //      unit, team and role and, on both slots, the two BFF settings that name them (H9). Read-only.
         //      Failed -> QuarantineRequired; no verdict -> Resumable.

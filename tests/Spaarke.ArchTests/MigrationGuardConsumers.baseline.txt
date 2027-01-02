@@ -23,6 +23,8 @@ PlaybookSchedulerJob | pending-coordination (PR #1507, PR #4196) | Notification 
 # Signals readers: guarded by task 041's compiler term, not by this task (Services/Signals/** is not edited here).
 SignalEvaluationTriggerHandler | guarded-by-compiler-term (task 041) | Signal evaluation over record changes; task 041 adds the migration term
 SignalReevaluationJob | guarded-by-compiler-term (task 041) | Scheduled signal re-evaluation; task 041 adds the migration term
+OnboardingBaselinePassJobHandler | not-a-consumer | Baseline pass of a batch a person releases; it is about that batch's rows before they count and writes only closed Signals; the Signal rules that read the rows carry the term of task 041
+OnboardingBaselineCatchUp | not-a-consumer | Starts SignalReevaluationJob, which has its own verdict above; reads no landing row
 AssignTaskEmailJobHandler | not-a-consumer | Sends the assign-task email for a user action on a sprk_todo (not a landing table)
 GateDecisionRecordJobHandler | not-a-consumer | Writes a Decision Record for a user's gate decision; no landing row is read as a trigger
 RecordProcedureDecisionJobHandler | not-a-consumer | Writes a procedure decision for a user action; no landing row is read as a trigger
@@ -55,13 +57,16 @@ IntakeEngineCompletionJobHandler | not-a-consumer | Intake engine completion for
 IntakeEngineCompletionProcessor | not-a-consumer | Service Bus processor for intake completions
 IntakeEngineTimeoutJobHandler | not-a-consumer | Intake engine timeouts for a user's intake run
 IntakeRunJobHandler | not-a-consumer | Runs a user's intake
+DurableRunJobHandler | not-a-consumer | Runs a workflow a person started over documents that person chose; reads no landing rows on its own
 ContractEngineTimeoutJobHandler | not-a-consumer | Ends a user's contract review run whose engine dispatch timed out; writes run records only
 RecordPrefillJobHandler | not-a-consumer | Pre-fills a user's Copilot draft from the files they attached; reads and writes the draft only, no Dataverse row
 ContractReviewJobHandler | not-a-consumer | Finishes a contract review a signed-in user started on one document; writes run records only
 AssignedAccessCreateGrantJobHandler | not-a-consumer | Creates a grant a user requested
 MissSweepJob | not-a-consumer | Closes only Tasks the rules engine wrote: the query needs the engine stamps (contract row 1 refuses them on a load) and the BFF's own app as creator
 ReminderSweepJob | not-a-consumer | Queues reminders only for Tasks the rules engine wrote: the query needs the engine stamps (contract row 1 refuses them on a load) and the BFF's own app as creator
+RenewalCheckJob | not-a-consumer | Compares IP rights, which are not a landing table (a load of the IP tables is refused), with their renewal rows and Tasks; writes sprk_renewalcheck, its own table, and one Task of its own for a right (task 405m). It starts no evaluation and changes no landing row. Decide again when task 405o starts evaluations
 CandidateResumeJob | not-a-consumer | Reads docket candidates only, rows this application created with its own seal and payload, and finishes the confirmation a person stored in one; it acts on no landing row. Ships off
+TaskCloseFinishJob | not-a-consumer | Finishes a close a person made of a Task this application created and sealed, by a record of the application itself or by the Task; it acts on no landing row. Ships off
 OdpPollerJob | not-a-consumer | Reads IP rights, which are not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f)
 IpFactsChangedJob | not-a-consumer | Starts only from change request rows this application wrote for a person's change of an IP right (IP rights are not a landing table), and acts on no landing row; ships off
 TsdrPollerJob | not-a-consumer | Reads IP rights, which are not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f)

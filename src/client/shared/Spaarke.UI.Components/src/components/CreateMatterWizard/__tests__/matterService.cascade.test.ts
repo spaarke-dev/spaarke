@@ -33,12 +33,6 @@ function makeForm(overrides?: Partial<ICreateMatterFormState>): ICreateMatterFor
     practiceAreaId: '',
     practiceAreaName: '',
     matterName: 'Test Matter',
-    assignedAttorneyId: '',
-    assignedAttorneyName: '',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     summary: '',
     ...overrides,
   };

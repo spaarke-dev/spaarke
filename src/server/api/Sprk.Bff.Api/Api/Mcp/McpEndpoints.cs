@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
@@ -25,7 +26,8 @@ namespace Sprk.Bff.Api.Api.Mcp;
 /// transport by the SDK's authorization filters, <see cref="McpToolAuthorization"/>); then <see cref="McpOriginCheckFilter"/>
 /// (ISS-007: Host/Origin validation per the MCP transport rules; <c>Mcp:OriginCheck:Mode</c> LogOnly or Enforce; after auth, so an
 /// unauthenticated caller still gets 401); the <c>mcp</c> rate-limit policy per caller (ADR-016); a request-body limit of <see cref="MaxRequestBodyBytes"/> (ADR-001;
-/// sized for a 30 MiB file set base64-encoded in one call); response buffering off (the transport may answer with an SSE stream; SDK 2.3.1 also does this
+/// sized for a 30 MiB file set base64-encoded in one call); at most <see cref="McpLargeBodyGate.MaxConcurrent"/> bodies over
+/// <see cref="McpLargeBodyGate.LargeBodyBytes"/> at one time in this process (<see cref="McpLargeBodyFilter"/>, #4242); response buffering off (the transport may answer with an SSE stream; SDK 2.3.1 also does this
 /// itself, and the route does not rely on that); then <see cref="McpEnabledFilter"/> (ADR-032 kill switch, after authorization: a
 /// switched-off server still answers an anonymous caller 401).</para>
 /// <para>An over-limit body is Kestrel's <c>BadHttpRequestException</c>; the MCP SDK does not catch it, so it reaches the global exception handler
@@ -73,6 +75,7 @@ public static class McpEndpoints
         WarnIfWidgetMissing(startupLogger, mcpEnabled, EmailComposeWidgetResource.IsEmbedded, "email-compose", EmailComposeWidgetResource.Uri, "spaarke-email-compose");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCardWidgetResource.IsEmbedded, "record-card", RecordCardWidgetResource.Uri, "spaarke-record-card");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCreateWidgetResource.IsEmbedded, "record-create", RecordCreateWidgetResource.Uri, "spaarke-record-create");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, SubmitRequestWidgetResource.IsEmbedded, "submit-request", SubmitRequestWidgetResource.Uri, "spaarke-submit-request");
 
         // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
         McpOriginCheckFilter.WarnIfMisconfigured(startupLogger, app.Configuration, mcpEnabled);
@@ -84,6 +87,7 @@ public static class McpEndpoints
             .RequireMcpConnectorToken()
             .RequireMcpOriginCheck()
             .RequireRateLimiting("mcp")
+            .LimitLargeMcpBodies()
             .WithMetadata(new RequestSizeLimitAttribute(MaxRequestBodyBytes))
             .WithMetadata(new McpAreaMetadata(LegalOperationsArea))
             .AddEndpointFilter(DisableResponseBufferingAsync)

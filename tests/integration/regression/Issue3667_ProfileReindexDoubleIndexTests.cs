@@ -88,14 +88,14 @@ public sealed class Issue3667_ProfileReindexDoubleIndexTests
             .Returns(Task.CompletedTask);
 
         _idempotency.Setup(x => x.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        _idempotency.Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+        _idempotency.Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _idempotency.Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _idempotency.Setup(x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _idempotency.Setup(x => x.ClearEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        _idempotency.Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _idempotency.Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         // The profile service writes its fields (the party names) and returns success, as AppOnlyAnalysisService does.
         _analysis.Setup(a => a.AnalyzeDocumentAsync(DocumentId, It.IsAny<string?>(), It.IsAny<CancellationToken>()))

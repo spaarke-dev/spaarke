@@ -20,14 +20,13 @@ namespace Sprk.Bff.Api.Tests.Seam.Communication;
 /// intelligence-r1 task 041, FR-13) for the attachment-grounded action-extraction step
 /// (<c>email-attachment-action</c>) wired into <see cref="CommunicationEnrichmentService"/>. Drives the REAL
 /// <see cref="CommunicationEnrichmentService.EnrichAsync"/> orchestration and doubles only the module
-/// boundaries: <see cref="IGenericEntityService"/> (association read + <c>sprk_emailreviewlog</c> writes),
-/// <see cref="ICommunicationCreateTaskAi"/> (the REUSED extraction facade), and <see cref="IActionSeam"/>
-/// (the shipped create-task write core). The extraction facade is invoked by BOTH the 040 (email-create-task)
+/// boundaries: <see cref="IGenericEntityService"/> (association read + <c>sprk_emailreviewlog</c> writes) and
+/// <see cref="ICommunicationCreateTaskAi"/> (the REUSED extraction facade). The extraction facade is invoked by BOTH the 040 (email-create-task)
 /// step and this 041 (email-attachment-action) step, so the facade double returns candidates ONLY for the
 /// attachment step — discriminated by that step's distinguishing request shape (empty <c>Subject</c> +
 /// <c>BodyText</c>, attachment text supplied). Proves the FR-13 trust-critical properties:
 /// (a) an action present ONLY in an attachment is extracted, machine-verified to the attachment + page, and
-///     created on the associated record via the SHIPPED <see cref="IActionSeam.CreateTaskAsync"/> path;
+///     stored PENDING on the associated record, also without a due date (owner 2027-01-01);
 /// (b) the deterministic cost gate: an attachment with NO action-trigger signal is never sent for LLM
 ///     extraction (NFR-08);
 /// (c) NEGATIVE — a candidate whose cited span is not verbatim-present in the attachment is dropped (NFR-06);
@@ -41,7 +40,6 @@ public sealed class EmailAttachmentActionSeamTests
     private const string ReviewLogEntity = "sprk_emailreviewlog";
 
     private const int ReviewActionProposed = 100000001;
-    private const int ReviewActionApplied = 100000005;
 
     private static readonly Guid MatterId = Guid.NewGuid();
 
@@ -104,8 +102,7 @@ public sealed class EmailAttachmentActionSeamTests
 
     private static CommunicationEnrichmentService CreateService(
         IGenericEntityService entityService,
-        ICommunicationCreateTaskAi createTaskAi,
-        IActionSeam actionSeam)
+        ICommunicationCreateTaskAi createTaskAi)
     {
         var enqueuer = new Mock<IPostUploadIndexingEnqueuer>(MockBehavior.Loose);
         var producer = new Mock<ICommunicationAssessedProducer>(MockBehavior.Loose);
@@ -119,7 +116,6 @@ public sealed class EmailAttachmentActionSeamTests
             entityService,
             config,
             producer.Object,
-            actionSeam,
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
@@ -139,31 +135,16 @@ public sealed class EmailAttachmentActionSeamTests
         return mock;
     }
 
-    private static Mock<IActionSeam> ActionSeamSucceeding(Guid taskId)
-    {
-        var mock = new Mock<IActionSeam>(MockBehavior.Loose);
-        mock.Setup(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CreateTaskResult(true, taskId, null));
-        return mock;
-    }
-
-    // ── (a) action present ONLY in an attachment → created, machine-verified to attachment + page ──
+    // ── (a) action present ONLY in an attachment → waits for a person, machine-verified to attachment + page ──
 
     [Fact]
-    public async Task EnrichAsync_ActionOnlyInAttachment_CreatesTaskCitedToAttachmentAndVerifiedPage()
+    public async Task EnrichAsync_ActionOnlyInAttachment_StoresPendingCitedToAttachmentAndVerifiedPage()
     {
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var createdTaskId = Guid.NewGuid();
-        var actionSeam = ActionSeamSucceeding(createdTaskId);
 
-        CreateTaskRequest? capturedRequest = null;
-        actionSeam.Setup(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()))
-            .Callback<CreateTaskRequest, CancellationToken>((r, _) => capturedRequest = r)
-            .ReturnsAsync(new CreateTaskResult(true, createdTaskId, null));
-
-        // The action is stated ONLY in the attachment (page 2) — not in the subject/body — with NO deadline,
-        // so it is created immediately. quotedText is a verbatim span of attachment page 2.
+        // The action is stated ONLY in the attachment (page 2) — not in the subject/body — with NO deadline.
+        // quotedText is a verbatim span of attachment page 2.
         var candidate = new TaskCandidate(
             Subject: "Countersign and return the Master Services Agreement",
             Description: "The enclosed agreement requires counter-signature to complete execution.",
@@ -174,30 +155,21 @@ public sealed class EmailAttachmentActionSeamTests
 
         var facade = AttachmentFacadeReturning(candidate);
         var communicationId = Guid.NewGuid();
-        var sut = CreateService(entityService.Object, facade.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, facade.Object);
 
         await sut.EnrichAsync(communicationId, CommunicationDirection.Incoming, MessageWith(TwoPageAgreement()), archivedDocumentId: null, CancellationToken.None);
 
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once,
-            "a non-deadline attachment action is created immediately via the SHIPPED create-task write core (reuse, no fork)");
-
-        capturedRequest.Should().NotBeNull();
-        capturedRequest!.RegardingObjectId.Should().Be(MatterId, "the task attaches to the record the email is associated to (task 020)");
-        capturedRequest.RegardingObjectType.Should().Be(MatterEntity);
-        capturedRequest.Description.Should().Contain("attachment agreement.pdf p.2",
-            "FR-13: the created task carries the MACHINE-VERIFIED attachment + code-derived page locator");
-        capturedRequest.Description.Should().Contain("Please countersign the enclosed agreement and return it",
-            "the provenance carries the verbatim cited span");
-
-        // Two audit rows: Proposed (uniform trail) + Applied (resolution), both under the attachment-action actor.
-        capturedCreates.Should().HaveCount(2);
-        capturedCreates.Should().OnlyContain(e => e.LogicalName == ReviewLogEntity);
-        ((OptionSetValue)capturedCreates[0]["sprk_action"]).Value.Should().Be(ReviewActionProposed);
-        ((OptionSetValue)capturedCreates[1]["sprk_action"]).Value.Should().Be(ReviewActionApplied);
-        capturedCreates[0]["sprk_actor"].Should().Be("email-attachment-action",
+        // Owner 2027-01-01: it waits for a person; no task and no Applied row.
+        var row = capturedCreates.Should().ContainSingle().Subject;
+        row.LogicalName.Should().Be(ReviewLogEntity);
+        ((OptionSetValue)row["sprk_action"]).Value.Should().Be(ReviewActionProposed);
+        row["sprk_actor"].Should().Be("email-attachment-action",
             "FR-13 rows are distinguishable from Job C rows in the audit trail");
+        EmailTaskProposal.IsTask((string)row["sprk_targetfield"]).Should().BeTrue("the queue feed and the apply step must recognise it");
 
-        var proposed = JsonDocument.Parse((string)capturedCreates[0]["sprk_aisuggestion"]).RootElement;
+        var proposed = JsonDocument.Parse((string)row["sprk_aisuggestion"]).RootElement;
+        proposed.GetProperty("requireConfirm").GetBoolean().Should().BeTrue();
+        proposed.GetProperty("fromEmailAlone").GetBoolean().Should().BeFalse();
         proposed.GetProperty("kind").GetString().Should().Be("attachment-action");
         var citation = proposed.GetProperty("citation");
         citation.GetProperty("source").GetString().Should().Be("attachment");
@@ -213,13 +185,12 @@ public sealed class EmailAttachmentActionSeamTests
     {
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         var facade = AttachmentFacadeReturning(); // would return no candidates even if called
         var inert = new AttachmentExtractedText("org-chart.pdf", null, InertAttachmentText,
             new[] { new ExtractedPage(1, InertAttachmentText) });
 
-        var sut = CreateService(entityService.Object, facade.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, facade.Object);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming, MessageWith(inert), archivedDocumentId: null, CancellationToken.None);
 
@@ -228,7 +199,6 @@ public sealed class EmailAttachmentActionSeamTests
             p => p.ExtractAsync(It.Is<CommunicationCreateTaskRequest>(r => r.Subject == string.Empty && r.BodyText == string.Empty), It.IsAny<CancellationToken>()),
             Times.Never,
             "NFR-08 cost gate: an attachment carrying no action-trigger signal is skipped — no LLM extraction pass");
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── (c) NEGATIVE: a candidate whose cited span is not in the attachment is dropped (NFR-06) ──
@@ -238,7 +208,6 @@ public sealed class EmailAttachmentActionSeamTests
     {
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         // The model returns a candidate whose quotedText is NOT a verbatim span of the attachment (fabricated /
         // hallucinated). The machine-verified locator gate MUST drop it — nothing created or stored.
@@ -251,12 +220,11 @@ public sealed class EmailAttachmentActionSeamTests
             Confidence: 0.9);
 
         var facade = AttachmentFacadeReturning(candidate);
-        var sut = CreateService(entityService.Object, facade.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, facade.Object);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming, MessageWith(TwoPageAgreement()), archivedDocumentId: null, CancellationToken.None);
 
         capturedCreates.Should().BeEmpty("NFR-06: a candidate whose cited span is not verbatim-present in the attachment is DROPPED");
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── (d) a deadline-bearing attachment candidate does NOT auto-finalize (NFR-06/ADR-015) ──
@@ -266,7 +234,6 @@ public sealed class EmailAttachmentActionSeamTests
     {
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         var deadlineAttachment = new AttachmentExtractedText(
             "notice.pdf", null,
@@ -282,12 +249,10 @@ public sealed class EmailAttachmentActionSeamTests
             Confidence: 0.92);
 
         var facade = AttachmentFacadeReturning(candidate);
-        var sut = CreateService(entityService.Object, facade.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, facade.Object);
 
         await sut.EnrichAsync(Guid.NewGuid(), CommunicationDirection.Incoming, MessageWith(deadlineAttachment), archivedDocumentId: null, CancellationToken.None);
 
-        actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never,
-            "NFR-06/ADR-015: a deadline-bearing attachment candidate MUST NOT auto-finalize");
         capturedCreates.Should().ContainSingle("only the PENDING Proposed row is written — no terminal Applied row");
         var row = capturedCreates[0];
         ((OptionSetValue)row["sprk_action"]).Value.Should().Be(ReviewActionProposed);
@@ -304,7 +269,6 @@ public sealed class EmailAttachmentActionSeamTests
     {
         var capturedCreates = new List<Entity>();
         var entityService = CreateEntityService(capturedCreates);
-        var actionSeam = ActionSeamSucceeding(Guid.NewGuid());
 
         var facade = new Mock<ICommunicationCreateTaskAi>(MockBehavior.Loose);
         facade.Setup(p => p.ExtractAsync(It.IsAny<CommunicationCreateTaskRequest>(), It.IsAny<CancellationToken>()))
@@ -312,7 +276,7 @@ public sealed class EmailAttachmentActionSeamTests
         facade.Setup(p => p.ExtractAsync(It.Is<CommunicationCreateTaskRequest>(r => r.Subject == string.Empty && r.BodyText == string.Empty), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("attachment extraction boom"));
 
-        var sut = CreateService(entityService.Object, facade.Object, actionSeam.Object);
+        var sut = CreateService(entityService.Object, facade.Object);
 
         Func<Task> act = () => sut.EnrichAsync(
             Guid.NewGuid(), CommunicationDirection.Incoming, MessageWith(TwoPageAgreement()), archivedDocumentId: null, CancellationToken.None);

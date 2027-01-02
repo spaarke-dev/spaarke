@@ -41,6 +41,9 @@ internal sealed class HeldEmailSweepBed
     public CapturingLoggerProvider Logs { get; } = new();
     public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 3, 4, 5, 30, 0, TimeSpan.Zero));
 
+    /// <summary>The daily renewal check as the sweep asks it. The renewals are off unless a test switches them on.</summary>
+    public RenewalCheckSource RenewalCheck { get; } = new();
+
     public ServiceBusReceivedMessage Hold(string mailboxMessageId, string reason = "Poisoned", string? secret = null,
         IReadOnlyDictionary<string, object>? extra = null, DateTimeOffset? enqueued = null) => Bus.AddDeadLetter(
         EmailQueue,
@@ -63,10 +66,25 @@ internal sealed class HeldEmailSweepBed
 
     public async Task<JobRunResult> RunAsync(string communicationQueue = EmailQueue)
     {
-        using var services = new ServiceCollection().AddScoped(_ => Queues(communicationQueue)).BuildServiceProvider();
+        using var services = new ServiceCollection().AddScoped(_ => Queues(communicationQueue)).AddScoped(_ => RenewalCheck.Question(Time)).BuildServiceProvider();
+        var job = new SystemAlertSweepJob(
+            services.GetRequiredService<IServiceScopeFactory>(), Alerts(), AlertsOn(), Time, Logs.CreateLogger<SystemAlertSweepJob>());
+
+        return await job.ExecuteAsync(
+            new JobRunContext(Guid.NewGuid(), Guid.NewGuid().ToString(), JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
+    }
+
+    private static IOptionsMonitor<SystemAlertOptions> AlertsOn()
+    {
         var on = new SystemAlertOptions { Enabled = true };
-        var options = Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == on);
-        var alerts = new SystemAlertService(
+        return Mock.Of<IOptionsMonitor<SystemAlertOptions>>(monitor => monitor.CurrentValue == on);
+    }
+
+    public SystemAlertService Alerts()
+    {
+        var options = AlertsOn();
+        return new SystemAlertService(
             Rows.Object,
             options,
             new SystemAlertRecipients(
@@ -77,11 +95,5 @@ internal sealed class HeldEmailSweepBed
             Options.Create(new DataverseOptions { EnvironmentUrl = EnvironmentUrl }),
             Time,
             Logs.CreateLogger<SystemAlertService>());
-        var job = new SystemAlertSweepJob(
-            services.GetRequiredService<IServiceScopeFactory>(), alerts, options, Time, Logs.CreateLogger<SystemAlertSweepJob>());
-
-        return await job.ExecuteAsync(
-            new JobRunContext(Guid.NewGuid(), Guid.NewGuid().ToString(), JobRunTrigger.Scheduled, new Dictionary<string, object>()),
-            CancellationToken.None);
     }
 }

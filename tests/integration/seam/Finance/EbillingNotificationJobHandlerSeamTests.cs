@@ -862,6 +862,7 @@ public sealed class EbillingNotificationJobHandlerSeamTests
     [InlineData("INVALID_SENDER", true)]
     [InlineData("NO_DEFAULT_SENDER", true)]
     [InlineData("DAILY_SEND_LIMIT_REACHED", true)]
+    [InlineData("MAILBOX_SEND_DISABLED", true)]
     [InlineData("CORE_ANCESTOR_DERIVATION_FAILED", true)]
     [InlineData("CHANNEL_SEND_FAILED", false)]
     [InlineData("SOME_FUTURE_CODE", false)]
@@ -1053,9 +1054,9 @@ public sealed class EbillingNotificationJobHandlerSeamTests
             return Task.FromResult(true);
         }
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) => Task.FromResult(true);
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) => Task.FromResult(true);
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     /// <summary>

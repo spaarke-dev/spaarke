@@ -39,7 +39,7 @@ public sealed class CandidateAccessAuthTests
         var services = new ServiceCollection();
         services.AddSingleton<IFactResolver>(new IpFactResolver(ip, NullLogger<IpFactResolver>.Instance));
         var access = new FactResolverCandidateAccess(services.BuildServiceProvider(), new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero)));
-        return new CandidateDispositions(_store, access, _recorder, TimeProvider.System, NullLogger<CandidateDispositions>.Instance);
+        return new CandidateDispositions(_store, access, _recorder, ClosedDoor.New(), TimeProvider.System, NullLogger<CandidateDispositions>.Instance);
     }
 
     private static FakeIpFactSource Ip()
@@ -168,7 +168,7 @@ public sealed class CandidateAccessAuthTests
 
         var answers = await access.CanCallerReadManyAsync([inFamily, alone, inHiddenFamily, hidden, alone], http.User, CancellationToken.None);
 
-        answers.Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = true, [alone] = true, [inHiddenFamily] = false, [hidden] = false });
+        answers.Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = true, [alone] = null, [inHiddenFamily] = false, [hidden] = false });
         reads.Paths.Should().HaveCount(2);
         reads.Paths[0].Should().StartWith("sprk_iprights?$select=sprk_iprightid,_sprk_familyid_value&$filter=Microsoft.Dynamics.CRM.In(PropertyName='sprk_iprightid'").And.Contain($"'{hidden:D}'");
         reads.Paths[1].Should().StartWith("sprk_ipfamilies?$select=sprk_ipfamilyid&$filter=").And.Contain($"'{Family:D}'").And.Contain($"'{HiddenFamily:D}'");
@@ -224,17 +224,46 @@ public sealed class CandidateAccessAuthTests
     [Fact]
     public async Task ManyRights_AFamilyReadWithoutAnAnswer_LeavesOnlyItsRightsOpen()
     {
-        var (inFamily, alone) = (Guid.NewGuid(), Guid.NewGuid());
+        var (inFamily, hidden) = (Guid.NewGuid(), Guid.NewGuid());
         var reads = new CallerReads
         {
             Answer = set => set == "sprk_iprights"
-                ? CallerReads.Rows($"[{{\"sprk_iprightid\":\"{inFamily}\",\"_sprk_familyid_value\":\"{Family}\"}},{{\"sprk_iprightid\":\"{alone}\",\"_sprk_familyid_value\":null}}]")
+                ? CallerReads.Rows($"[{{\"sprk_iprightid\":\"{inFamily}\",\"_sprk_familyid_value\":\"{Family}\"}}]")
                 : DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.RateLimited, "busy"),
         };
         var (access, http) = AccessOf(reads);
 
-        (await access.CanCallerReadManyAsync([inFamily, alone], http.User, CancellationToken.None))
-            .Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = null, [alone] = true });
+        (await access.CanCallerReadManyAsync([inFamily, hidden], http.User, CancellationToken.None))
+            .Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [inFamily] = null, [hidden] = false });
+    }
+
+    [Theory]
+    [InlineData("rows", true)]
+    [InlineData("no Read on the table", false)]
+    [InlineData("a failure", null)]
+    [InlineData("a first page", null)]
+    [InlineData("another person's request", null)]
+    public async Task ManyTasks_AreReadTogetherAsTheCaller_AndWithoutAWholeAnswerNotAnswered(string how, bool? expected)
+    {
+        var (task, hidden) = (Guid.NewGuid(), Guid.NewGuid());
+        var row = $"[{{\"sprk_eventid\":\"{task}\"}}]";
+        var reads = new CallerReads
+        {
+            Answer = _ => how switch
+            {
+                "no Read on the table" => DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "no"),
+                "a failure" => DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.RateLimited, "busy"),
+                "a first page" => CallerReads.Rows(row, ",\"@odata.nextLink\":\"next\""),
+                _ => CallerReads.Rows(row),
+            },
+        };
+        var (access, http) = AccessOf(reads);
+
+        var answers = await access.CanCallerReadTasksAsync([task, hidden, task], how == "another person's request" ? Cand.User("user-b") : http.User, CancellationToken.None);
+
+        answers.Should().BeEquivalentTo(new Dictionary<Guid, bool?> { [task] = expected, [hidden] = expected is null ? null : false });
+        if (how == "rows")
+            reads.Paths.Should().ContainSingle().Which.Should().StartWith("sprk_events?$select=sprk_eventid&$filter=").And.Contain($"'{hidden:D}'");
     }
 
     [Fact]

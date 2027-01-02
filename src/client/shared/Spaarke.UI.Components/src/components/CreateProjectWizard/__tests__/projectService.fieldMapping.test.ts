@@ -43,12 +43,6 @@ function makeForm(overrides?: Partial<ICreateProjectFormState>): ICreateProjectF
     practiceAreaId: '',
     practiceAreaName: '',
     projectName: 'Test Project',
-    assignedAttorneyId: '',
-    assignedAttorneyName: '',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     description: '',
     isSecure: false,
     ...overrides,
@@ -159,10 +153,7 @@ describe('ProjectService — creates through the server write path (task 022, FR
         projectName: '  Alpha Project  ',
         description: ' A review ',
         projectTypeId: 'pt-guid-1',
-        practiceAreaId: 'pa-guid-1',
-        assignedAttorneyId: 'att-guid-1',
-        assignedParalegalId: 'para-guid-1',
-        assignedOutsideCounselId: '{OC-GUID-1}',
+        practiceAreaId: '{PA-GUID-1}',
       }),
       // The host resolved the BU defaults (index name, index id, container) -- none of them may reach the body.
       BU_DEFAULTS
@@ -178,14 +169,11 @@ describe('ProjectService — creates through the server write path (task 022, FR
         'sprk_projectdescription',
         'sprk_ProjectType_Ref@odata.bind',
         'sprk_PracticeArea@odata.bind',
-        'sprk_AssignedAttorney@odata.bind',
-        'sprk_AssignedParalegal@odata.bind',
-        'sprk_AssignedOutsideCounsel@odata.bind',
       ].sort()
     );
     expect(request.body['sprk_projectname']).toBe('Alpha Project');
     expect(request.body['sprk_projectdescription']).toBe('A review');
-    expect(request.body['sprk_AssignedOutsideCounsel@odata.bind']).toBe('/sprk_organizations(oc-guid-1)');
+    expect(request.body['sprk_PracticeArea@odata.bind']).toBe('/sprk_practicearea_refs(pa-guid-1)');
   });
 
   it.each([true, false])(
@@ -321,9 +309,7 @@ describe('ProjectService — creates through the server write path (task 022, FR
   it('makes no client access sync after the create (the server grants the Assigned * access)', async () => {
     for (const isSecure of [false, true]) {
       const fetchMock = makeFetch();
-      await new ProjectService(makeDataService(), fetchMock, BFF_BASE).createProject(
-        makeForm({ isSecure, assignedAttorneyId: 'att-guid-1' })
-      );
+      await new ProjectService(makeDataService(), fetchMock, BFF_BASE).createProject(makeForm({ isSecure }));
       expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith(ASSIGNED_ACCESS_SYNC_PATH))).toEqual([]);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     }

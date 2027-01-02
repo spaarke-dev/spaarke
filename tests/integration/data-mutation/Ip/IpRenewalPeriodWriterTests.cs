@@ -36,6 +36,9 @@ public sealed partial class IpRenewalPeriodWriterTests
     private readonly Dictionary<Guid, Entity> _rights = [];
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
+
+    /// <summary>The person holds Write on the row at each write.</summary>
+    private static Task<bool> MayWrite(CancellationToken ct) => Task.FromResult(true);
     private readonly RecordOwnershipResolverDouble _resolver = new();
     private readonly IpRenewalDecisionWriterTests.LosableLease _lease = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalPeriodWriter> _log = new();
@@ -98,7 +101,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
     private IpRenewalDecisionWriter Decisions() => new(
         _entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,
-        TimeProvider.System, Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _decisionLog);
+        Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, TimeProvider.System, Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _decisionLog);
 
     private static Guid IdOf(int period) => IpRenewalRowId.RowIdOf(Right, null, period);
 

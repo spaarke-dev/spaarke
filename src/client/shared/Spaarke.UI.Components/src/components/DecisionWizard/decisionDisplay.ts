@@ -175,6 +175,7 @@ export function failureHeading(failure: DecisionCommitFailure): string {
 
 const SIGNAL_NOT_OPEN = 'ontology.decision.signal_not_open';
 const REVIEW_UNFINISHED = 'ontology.decision.review_unfinished';
+const ACCESS_NOT_CHECKED = 'ontology.decision.access_not_checked';
 
 /**
  * Task 191 fix round 1 (F2): what a step says while the review is pinned by `pinning`, the failure that pinned it. It names the way
@@ -213,6 +214,9 @@ export function failureMessage(failure: DecisionCommitFailure): string {
     // Task 175 (D-207): a billing item reached the commit route; it is decided only in Invoice Review.
     case INVOICE_REVIEW_REASON:
       return 'Invoice items are decided in Invoice Review. Nothing was recorded.';
+    // #5004: Dataverse did not answer a check of the person's access. An earlier attempt may have written something, so it says nothing of that.
+    case ACCESS_NOT_CHECKED:
+      return 'Your access could not be checked right now. Try again in a moment.';
     case SIGNAL_NOT_OPEN:
       return 'This item was closed in the meantime, so the decision was not recorded on it. Anything listed as already carried out stands.';
     case REVIEW_UNFINISHED:

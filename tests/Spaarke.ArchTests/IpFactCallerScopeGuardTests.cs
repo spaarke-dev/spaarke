@@ -20,8 +20,8 @@ namespace Spaarke.ArchTests;
 /// <item>the user batch (<c>IpFactSource.ReadManyAsync</c>) has NO caller in <c>src</c> yet, and the user caller (<c>FactCaller.ForUser</c>) has
 /// exactly four, each listed in <see cref="Pins"/> with its reason: the rules timeline (<c>TimelineService</c>, both call sites: display only,
 /// feeds no write), the intake gate's <c>FactResolverCandidateAccess.CanCallerReadAsync</c> (a fail-closed boolean, narrow-only) and
-/// <c>InteractiveRulesService.EvaluateAsync</c> (preview only while <c>RightSource</c> is unset, <c>RightSourceWiringGuardTests</c>; commit must
-/// re-evaluate with background facts before <c>RightSource</c> is wired, uac-r2 precondition 2026-12-13). The docket build and the impact
+/// <c>InteractiveRulesService.EvaluateAsCallerAsync</c> (the preview of an Action, and the draft of the plan of one a person is about to record: shown, or compared
+/// with what the person left out; it writes nothing and runs no plan). The docket build and the impact
 /// preview add themselves here, with uac-r2's sign-off and the reason in a comment, and never as the source of a write;</item>
 /// <item>no method of <c>Sprk.Bff.Api.Services.Rules</c> (the engine) references the concrete <c>IpFactSource</c>: the engine goes through its port.</item>
 /// </list>
@@ -61,10 +61,10 @@ public class IpFactCallerScopeGuardTests
     internal static readonly MemberSig CanCallerReadAsync =
         Sig("Sprk.Bff.Api.Services.Rules.Intake.Gate.FactResolverCandidateAccess", "CanCallerReadAsync", Guid, User, Ct);
 
-    /// <summary>The interactive evaluation: preview only while RightSource is unset (RightSourceWiringGuardTests); commit must re-evaluate
-    /// with background facts before RightSource is wired (uac-r2 precondition, 2026-12-13).</summary>
+    /// <summary>The interactive evaluation: the preview, and the draft a person's choice is compared with. Writes nothing and runs no plan.</summary>
     internal static readonly MemberSig InteractiveEvaluateAsync =
-        Sig("Sprk.Bff.Api.Services.Rules.Interactive.InteractiveRulesService", "EvaluateAsync", Guid, NullableGuid, NullableGuid, "System.String", User, Ct);
+        Sig("Sprk.Bff.Api.Services.Rules.Interactive.InteractiveRulesService", "EvaluateAsCallerAsync",
+            "Spaarke.Rules.Evaluation.EvaluationAction", Guid, Guid, NullableGuid, "NodaTime.LocalDate", Instant, User, "System.Boolean", Ct);
 
     /// <summary>Each caller-scoped member and the methods allowed to reference it. Empty means nobody yet (add with uac-r2's sign-off).</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Allowed)> Pins =
@@ -76,9 +76,7 @@ public class IpFactCallerScopeGuardTests
             TimelineGetFamilyAsync, // display only; feeds no write
             TimelineResolveAsync, // display only; feeds no write
             CanCallerReadAsync, // reduces to a fail-closed boolean; narrow-only
-            // preview only while RightSource is unset (RightSourceWiringGuardTests); commit must re-evaluate with background facts before
-            // RightSource is wired (2026-12-13 precondition)
-            InteractiveEvaluateAsync,
+            InteractiveEvaluateAsync, // the preview and the draft; writes nothing, runs no plan
         }),
     ];
 

@@ -8,20 +8,20 @@ namespace Sprk.Bff.Api.Services.Rules.Catalog;
 public enum EventTypeCatalogKind
 {
     /// <summary>An Action type: an event that rules trigger on.</summary>
-    Action = 100000000,
+    Action = RulesEventColumns.ActionKind,
 
     /// <summary>A Task type: what a rule's members create.</summary>
-    Task = 100000001,
+    Task = RulesEventColumns.TaskKind,
 }
 
 /// <summary>The <c>sprk_eventtype_ref</c> columns the catalog sync reads and writes, and the limits Dataverse puts on them.</summary>
 internal static class EventTypeColumns
 {
     public const string Table = "sprk_eventtype_ref";
-    public const string Id = "sprk_eventtype_refid";
+    public const string Id = RulesEventColumns.TypeIdColumn;
     public const string Name = "sprk_name";
     public const string Code = "sprk_eventtypecode";
-    public const string Kind = "sprk_catalogkind";
+    public const string Kind = RulesEventColumns.TypeKind;
     public const string Class = "sprk_catalogclass";
     public const string Outcomes = "sprk_completionoutcomes";
     public const string CatalogLabel = "sprk_cataloglabel";

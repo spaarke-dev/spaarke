@@ -3,6 +3,7 @@ using System.Text.Json;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Context;
 
@@ -70,7 +71,7 @@ public static class HostIdentityProducer
     {
         var recordPhrase = string.IsNullOrWhiteSpace(entityName)
             ? $"the {entityType} record with id {entityId}"
-            : $"the {entityType} record '{entityName}' (id: {entityId})";
+            : $"the {entityType} record '{ModelFileName.Of(entityName)}' (id: {entityId})";
         var pageSentence = humanReadablePageType is null
             ? string.Empty
             : $" The user is viewing the {humanReadablePageType}.";

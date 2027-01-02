@@ -74,6 +74,7 @@ public class ExternalAccessReconciliationTests
     {
         _idempotency = new ControllableIdempotency(new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            new InProcessProcessingLockStore(),
             NullLogger<IdempotencyService>.Instance));
     }
 
@@ -694,6 +695,24 @@ public class ExternalAccessReconciliationTests
 
         _dataverse.Writes.Should().BeEmpty();
         Rule("R1")["AlreadyApplied"].Should().Be(1);
+    }
+
+    [Fact]
+    public async Task S3_WhenTheClaimsStoreGivesNoAnswer_TheChunkCountsAsFailed_AndTheRunStopsThereAsAnError()
+    {
+        // #4300: 250 rows, chunks of 100 + 100 + 50; the second chunk's claim gets no answer.
+        for (var i = 0; i < 250; i++) SeedGrant(expires: null);
+        _idempotency.UnavailableFrom = 2;
+
+        var result = await RunAsync(writes: true);
+
+        result.Success.Should().BeFalse();
+        Heartbeat()["Status"].Should().Be(ExternalAccessReconciliationJob.StatusError);
+        Rule("R1")["Changed"].Should().Be(100, "the first chunk had its claim");
+        Rule("R1")["Failed"].Should().Be(100, "the chunk without an answer failed");
+        Rule("R1")["ClaimHeld"].Should().Be(0, "no answer is not \"another run holds it\"");
+        _dataverse.Writes.Should().ContainSingle();
+        _idempotency.Claims.Should().Be(2, "the run stops after the first fault: the third chunk is not tried");
     }
 
     // ── S4: one chunk is one all-or-nothing transaction ─────────────────────────────────────────────
@@ -1620,10 +1639,15 @@ public class ExternalAccessReconciliationTests
         public Task AssociateAsync(string e, Guid id, string r, IEnumerable<EntityReference> t, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
-    /// <summary>The real idempotency service, with one switch: refuse to hand out a claim.</summary>
+    /// <summary>The real idempotency service, with two switches: refuse to hand out a claim, or let the claims' store fault from one claim on.</summary>
     private sealed class ControllableIdempotency(IIdempotencyService inner) : IIdempotencyService
     {
         public bool RefuseLocks;
+
+        /// <summary>Claims from this one on (1 = the first) throw <see cref="ProcessingLockUnavailableException"/>.</summary>
+        public int? UnavailableFrom;
+
+        public int Claims;
 
         public Task<bool> IsEventProcessedAsync(string id, CancellationToken ct = default)
             => inner.IsEventProcessedAsync(id, ct);
@@ -1631,11 +1655,13 @@ public class ExternalAccessReconciliationTests
         public Task MarkEventAsProcessedAsync(string id, TimeSpan? expiration = null, CancellationToken ct = default)
             => inner.MarkEventAsProcessedAsync(id, expiration, ct);
 
-        public Task<bool> TryAcquireProcessingLockAsync(string id, TimeSpan? duration = null, CancellationToken ct = default)
-            => RefuseLocks ? Task.FromResult(false) : inner.TryAcquireProcessingLockAsync(id, duration, ct);
+        public Task<bool> TryAcquireProcessingLockAsync(string id, string ownerId, TimeSpan? duration = null, CancellationToken ct = default)
+            => ++Claims >= UnavailableFrom
+                ? Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"))
+                : RefuseLocks ? Task.FromResult(false) : inner.TryAcquireProcessingLockAsync(id, ownerId, duration, ct);
 
-        public Task ReleaseProcessingLockAsync(string id, CancellationToken ct = default)
-            => inner.ReleaseProcessingLockAsync(id, ct);
+        public Task ReleaseProcessingLockAsync(string id, string ownerId, CancellationToken ct = default)
+            => inner.ReleaseProcessingLockAsync(id, ownerId, ct);
     }
 
     private sealed record LogEntry(string Message, IReadOnlyDictionary<string, object?> State);

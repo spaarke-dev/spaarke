@@ -74,7 +74,8 @@ internal static partial class RecordTableRules
 
     /// <summary>
     /// Task 017 (#1608, owner decision 2b, 2026-10-22): the columns a caller's payload may never name on a secure ROOT — its
-    /// own SPE container, the secure business unit it is isolated in, and its Access Permission. Was the child-records
+    /// own SPE container, the secure business unit it is isolated in, its Access Permission, and (data-onboarding task 041) its Don't
+    /// Monitor flag. Was the child-records
     /// route's own list for a work assignment (ontology task 046, D-113 / task 175); now the ONE set, refused at step 2 of
     /// every create path, on a matter, a project and a work assignment alike.
     /// <para>Data-onboarding task 015 step 3b: the members live in <see cref="RecordColumnSets.RootServerOwnedColumns"/>;
@@ -82,6 +83,14 @@ internal static partial class RecordTableRules
     /// <see cref="InheritedAccessPermission.Column"/>.</para>
     /// </summary>
     private static readonly IReadOnlySet<string> RootServerOwnedColumns = RecordColumnSets.RootServerOwnedColumns;
+
+    /// <summary>
+    /// Data-onboarding task 041: the Don't Monitor flag (<see cref="RecordColumnSets.MonitoringFlagColumn"/>), alone. Each of its ten tables
+    /// has it twice: in <see cref="RecordTableRule.TableServerOwnedColumns"/> (refused in every create's payload and never a mapping target;
+    /// the three roots through <see cref="RootServerOwnedColumns"/>) and in <see cref="RecordTableRule.WriterOnlyColumns"/> (refused in every
+    /// generic update, whoever it writes as). Declared before <see cref="All"/>.
+    /// </summary>
+    private static readonly IReadOnlySet<string> MonitoringFlagOnly = RecordColumnSets.MonitoringFlagOnly;
 
     /// <summary>
     /// ebilling-r1 FR-05 (ISS-010, #1973; #1911, merged): the invoice-family core-record rule — an invoice-family row names
@@ -218,6 +227,7 @@ internal static partial class RecordTableRules
             // alone. The Office core's ApplyBusinessUnitDefaultsAsync that used to fill them is deleted (018c).
             // Task 017 (#1608, decision 2b): refused in a caller's payload on every path, as on a work assignment.
             TableServerOwnedColumns = RootServerOwnedColumns,
+            WriterOnlyColumns = MonitoringFlagOnly,
             SearchIndexed = true,
             // Task 018a (F4-1): Office RecordCreationService.ApplyReferenceAsync — the matter type and practice area are
             // dropped with a warning when they cannot be used, never refused.
@@ -247,6 +257,7 @@ internal static partial class RecordTableRules
             ],
             // Task 017 (#1608, decision 2b): refused in a caller's payload on every path, as on a work assignment.
             TableServerOwnedColumns = RootServerOwnedColumns,
+            WriterOnlyColumns = MonitoringFlagOnly,
             SearchIndexed = true,
             // Task 018a (F4-1): Office RecordCreationService.ApplyReferenceAsync — the project type (live column name
             // sprk_projecttype_ref, the lookup carries the table's name).
@@ -263,6 +274,7 @@ internal static partial class RecordTableRules
             // Task 017 (#1608, decision 2b): refused at step 2 of RecordCreationService on every path, the same set as a
             // matter and a project (RootServerOwnedColumns).
             TableServerOwnedColumns = RootServerOwnedColumns,
+            WriterOnlyColumns = MonitoringFlagOnly,
             ForPerson = new ForPersonLookup("sprk_assignedtointernal", "contact"),
             ServerDefaults =
             [
@@ -288,6 +300,8 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_todo",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
+            WriterOnlyColumns = MonitoringFlagOnly,
             ForPerson = new ForPersonLookup(AssignedToDefaults.AssignedToAttribute, "contact"),
             ServerDefaults =
             [
@@ -301,6 +315,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_event",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             // FR-38 (owner, 2026-10-31, before task 039): server-owned search index.
             SearchIndexed = true,
             // #2515 (owner, 2026-11-02): EVT-{SEQNUM:6}, set on the attribute in SpaarkeMaster Entities/sprk_Event/Entity.xml, as the
@@ -316,8 +331,9 @@ internal static partial class RecordTableRules
             // generic writer is refused a payload naming one, whoever it writes as. A person may still edit every other column of an
             // engine-created Task; its stamps stay as the engine wrote them.
             // Data-onboarding task 015 step 4a: the shared set (RecordColumnSets.EventWriterOnlyColumns), pinned equal to
-            // EngineEventColumns.WriterOnly, so the bulk path's row-1 check reads the same columns.
-            WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,
+            // EngineEventColumns.WriterOnly, so the bulk path's row-1 check reads the same columns. Task 041: and the Don't Monitor flag,
+            // which is not the engine's: the engine route's exemption (RecordCreationService.WriterOnlyColumnsAsked) does not cover it.
+            WriterOnlyColumns = Columns([.. RecordColumnSets.EventWriterOnlyColumns, RecordColumnSets.MonitoringFlagColumn]),
             // Task 305: the origin (sprk_source; Engine = 5 is the engine route's) is set at create and fixed after it on every BFF update
             // path, so no update makes a person's Task an engine one or the reverse.
             FixedAfterCreateColumns = Columns(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source),
@@ -338,6 +354,7 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_invoice",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
             // FR-38 (owner, 2026-10-31, before task 039): server-owned search index (ebilling-r1 reviews this flag).
             SearchIndexed = true,
             // Task 014 (ebilling-r1's review of 013, item 3): a fill-only mapping that filled a second core lookup would fail
@@ -359,7 +376,8 @@ internal static partial class RecordTableRules
                 Sprk.Bff.Api.Services.Finance.ApExportService.BatchLookup]),
             // ebilling-r1 task 165d (EB-D-207, uac-r2 U1-U2, approved 2026-11-07): the AP export claim (the invoice's batch lookup) is set and cleared
             // only by ApExportService, which selects an invoice for a batch only while the lookup is empty. No generic writer sets or clears it.
-            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.ApExportService.BatchLookup),
+            // Data-onboarding task 041: and the Don't Monitor flag.
+            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.ApExportService.BatchLookup, RecordColumnSets.MonitoringFlagColumn),
             PreWriteRules = [InvoiceFamilyRule],
         },
         new RecordTableRule { Table = "sprk_reportcard", Kind = RecordTableKind.Child },
@@ -385,6 +403,8 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_budget",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
+            WriterOnlyColumns = MonitoringFlagOnly,
             // Task 167 (D-193): BUD-{SEQNUM:6}, set on the attribute in SpaarkeMaster Entities/sprk_Budget/Entity.xml. The platform fills
             // it; no code sets it, and a field-mapping rule may not either.
             MappingProtectedColumns = Columns("sprk_budgetnumber"),
@@ -542,12 +562,13 @@ internal static partial class RecordTableRules
             MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
             // Data-onboarding task 015 step 4a: the shared name (RecordColumnSets.CommunicationAccessRecordColumn), pinned equal to
             // AccessInheritance.Column, so the bulk path's row-1 check reads the same column.
-            TableServerOwnedColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
+            TableServerOwnedColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn, RecordColumnSets.MonitoringFlagColumn),
             // And refused in every UPDATE payload, the writers that write AS the person included (the child-records update and
             // re-file cores, the chat update tool, the persister): the column is field-secured, so without this a caller's
             // PATCH naming it failed in Dataverse instead of with the BFF's refusal. sprk_accesspermission is NOT here: a
             // person sets it by hand, and that is the narrowing the record keeps (as on a document).
-            WriterOnlyColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
+            // Data-onboarding task 041: and the Don't Monitor flag.
+            WriterOnlyColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn, RecordColumnSets.MonitoringFlagColumn),
             ForPerson = new ForPersonLookup("sprk_sentby", "systemuser"),
             ServerDefaults = [ChatCallerIsTheForPerson("sprk_sentby")],
             OwnershipException = new NamedRule(
@@ -563,12 +584,19 @@ internal static partial class RecordTableRules
 
         // Task 017 (item 9): the budget inquiry's service request (BudgetInquiryExecutor, spec FR-36 of the ontology's task
         // 070), filed under sprk_regardingmatter with the typed ADR-024 pair and the outside firm (sprk_regardingorganization).
-        // It declares nothing beyond the defaults, which is what the owned create (OwnedChildWrite.CreateAsync, deleted in 017)
+        // Data-onboarding task 041: the Don't Monitor flag is refused in a create's payload and in every generic update.
+        // It declares nothing else beyond the defaults, which is what the owned create (OwnedChildWrite.CreateAsync, deleted in 017)
         // applied to it: the common server-owned columns and the creator person refused in the caller's row, the resolver's owner
         // (its regarding matter's business-unit team), no create under a secure owner (it is no reparentable child), and the
         // regarding matter it carries as its own I-1 stamp. Registered so the service accepts it when 017c re-points the
         // inquiry (an unregistered table is record_creation.table_unsupported).
-        new RecordTableRule { Table = "sprk_servicerequest", Kind = RecordTableKind.Child },
+        new RecordTableRule
+        {
+            Table = "sprk_servicerequest",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
+            WriterOnlyColumns = MonitoringFlagOnly,
+        },
 
         // ── The chat create's offered platform tables (task 017, owner decision 2026-10-30, option b) ───────────────────
         // dataverse.create_record offers a task, a person (contact) and a company (account), and creates each today through
@@ -621,6 +649,8 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_budgetrevision",
             Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = MonitoringFlagOnly,
+            WriterOnlyColumns = MonitoringFlagOnly,
             MappingExclusion = OntologyContentIsNotMapped,
             CreatedOnlyByItsWriter = true,
         },
@@ -684,6 +714,17 @@ internal static partial class RecordTableRules
         new RecordTableRule
         {
             Table = "sprk_docketreminder",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
+        // ── The rows of the daily renewal check: written only by its typed writer (spaarke-rules-engine-r1 task 405l) ──
+        // A sprk_renewalcheck row holds what the check remembers of a right and slot, its findings and the state of its pass
+        // (docs/data-model/sprk_renewalcheck.md). Every generic create, update and delete is refused for every identity, as for
+        // sprk_docketreminder; Services/Rules/Sweeps/RenewalCheck/RenewalCheckStore writes it. The table is organization-owned: it has no owner.
+        new RecordTableRule
+        {
+            Table = "sprk_renewalcheck",
             Kind = RecordTableKind.Child,
             CreatedOnlyByItsWriter = true,
         },
@@ -880,6 +921,60 @@ internal static partial class RecordTableRules
             : RecordOwnerResolution.Refused(ChangedOnlyByItsWriterColumnReasonCode,
                 $"{named} of a {rule.Table} is changed only by Spaarke itself and can't be changed by this write");
     }
+
+    /// <summary>
+    /// The reason code when a general record write names a message column (<see cref="RefuseMessageColumns"/>) or would create a
+    /// message (<see cref="RefuseMessageCreate"/>). Nothing is written.
+    /// </summary>
+    internal const string MessageServicesOnlyReasonCode = "record_write.message_services_only";
+
+    /// <summary>
+    /// The ONE check of <see cref="RecordColumnSets.MessageColumns"/>: a general record write that names a message column of
+    /// <see cref="RecordColumnSets.MessageTable"/> is refused whole, or <c>null</c> when it names none. Every general writer asks it
+    /// before anything is read or written: the record updates of the chat and MCP tools (<c>RecordUpdateService</c>), the
+    /// Update Record node and the action seam (<c>UpdateRecordActionCore</c>), a playbook's output mapping
+    /// (<c>DataverseUpdateHandler</c>), the work-product persister, the child-record update and the re-file, the field-mapping push
+    /// and Repair's mapping. Create-time mapping asks it per rule and leaves the column alone. Pure: it reads nothing, so it answers
+    /// the same for any record, whatever its state, and for any identity. The table is matched trimmed and in any case; a key in any
+    /// form a writer sends (any case, <c>col@odata.bind</c>, <c>_col_value</c>) is matched by its column.
+    /// </summary>
+    /// <remarks>
+    /// Not asked by <see cref="RecordCreationService"/> for the request it is given, nor by rule selection: the draft writers create
+    /// their message through that service, and a rule for this table stays valid because a send applies a rule from an analysis to an
+    /// empty subject or body (<c>SendTimeFieldMapping</c>). <b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c>.
+    /// </remarks>
+    /// <param name="table">The table the write names.</param>
+    /// <param name="keys">The payload's keys, in any form a writer sends.</param>
+    internal static RecordOwnerResolution? RefuseMessageColumns(string? table, IEnumerable<string> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        if (!IsMessageTable(table))
+            return null;
+
+        var named = keys.Select(k => Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k).Trim())
+            .FirstOrDefault(RecordColumnSets.MessageColumns.Contains);
+        return named is null
+            ? null
+            : RecordOwnerResolution.Refused(MessageServicesOnlyReasonCode,
+                $"{named} of a {RecordColumnSets.MessageTable} is written only by Spaarke's message services and can't be changed by " +
+                "this write; to draft an email, use email.draft");
+    }
+
+    /// <summary>
+    /// The create-side counterpart of <see cref="RefuseMessageColumns"/>: a general create of
+    /// <see cref="RecordColumnSets.MessageTable"/> is refused altogether, whatever it names, or <c>null</c> for any other table. Asked
+    /// by the general create tool (<c>DataverseCreateRecordHandler</c>), before the confirmation and at the write. Table only, matched
+    /// trimmed and in any case.
+    /// </summary>
+    /// <param name="table">The table the create names.</param>
+    internal static RecordOwnerResolution? RefuseMessageCreate(string? table) =>
+        IsMessageTable(table)
+            ? RecordOwnerResolution.Refused(MessageServicesOnlyReasonCode,
+                $"a {RecordColumnSets.MessageTable} is created only by Spaarke's message services; to draft an email, use email.draft")
+            : null;
+
+    private static bool IsMessageTable(string? table) =>
+        string.Equals(table?.Trim(), RecordColumnSets.MessageTable, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The reason code when a generic BFF delete path is asked to remove a row of a table only its writer changes
     /// (<see cref="RefuseWriterOnlyTableDelete"/>). Nothing is removed.</summary>
@@ -1561,7 +1656,8 @@ internal sealed record RecordTableRule
     /// (<see cref="RecordTableRules.RefuseWriterOnlyColumns"/>, asked from <c>InheritedAccessPermission.RefuseAppOnlyWrite</c> for every
     /// <c>WriteIdentity</c>), with the <c>changed_only_by_its_writer</c> marker. The column-level sibling of
     /// <see cref="CreatedOnlyByItsWriter"/>, which is table-level. Today <c>sprk_invoice</c> → { the AP export claim,
-    /// <c>ApExportService.BatchLookup</c> }. The typed writer reaches Dataverse through its own seam and never asks the refusal
+    /// <c>ApExportService.BatchLookup</c> }, an event's engine stamps, and (data-onboarding task 041) the Don't Monitor flag of its ten
+    /// tables, among others. The typed writer reaches Dataverse through its own seam and never asks the refusal
     /// (<c>BillingExportClaimWriterOnlyGuardTests</c>). Empty when the table has none.
     /// </summary>
     /// <remarks>

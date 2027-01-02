@@ -164,3 +164,21 @@ Handler run time: the `completed successfully in <n>ms` trace joined to the same
 ## 10. Source references
 
 `MatterPreFillService.cs` (sequential file loop at :289, 45 s cap at :229); `WorkspaceMatterEndpoints.cs` (route, rate limit `ai-stream` 10 requests per minute per user); `ServiceBusJobProcessor.cs` (the "Processing job" and "completed successfully" log lines used in Q5); `docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md` (App Insights resource name).
+
+## 11. Record pre-fill on DEV, 2026-12-24 to 2026-12-30 (task 039)
+
+Job time (`ElapsedMs` in the job's own log line), 15 runs, all `Done` with 4 fields. The form asks every 2 s, so the user sees the result up to about 2.4 s later.
+
+| Runs | n | Slowest | p95 (nearest rank) | Against 15 s |
+|---|---|---|---|---|
+| One file, 37-39 KB (three of them 20 pages) | 9 | 12.4 s | 12.4 s | met |
+| 5 files, 30.9 MB, one at a time | 2 | 20.7 s | - | missed by 5.7 s |
+| All 11 runs above | 11 | 20.7 s | 20.7 s | missed by 5.7 s |
+| 5 files, 30.9 MB, four at once | 4 | 39.3 s | - | missed by 24.3 s |
+
+With 9 and 11 runs the p95 is simply the slowest run. All are inside the form's 55 s wait.
+
+```
+traces | where message startswith 'RecordPrefill job' and message has 'finished'
+| project timestamp, customDimensions.Stage, customDimensions.FileCount, customDimensions.TotalBytes, customDimensions.FieldCount, customDimensions.ElapsedMs
+```

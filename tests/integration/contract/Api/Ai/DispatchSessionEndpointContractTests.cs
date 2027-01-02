@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestSupport;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ai;
@@ -518,6 +519,23 @@ public class DispatchSessionEndpointContractTests : IClassFixture<DispatchSessio
             .Should().Contain(SessionOwnershipFilterExtensions.NotFoundOrNotOwnedErrorCode);
     }
 
+    [Fact]
+    public async Task Post_ForAFileTheAssistantDoesNotUse_SaysSo_AndRunsNothing()
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, fileId: "file-001");
+        _fx.TextSourceMock
+            .Setup(t => t.FetchAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<ChatSessionFile>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SessionFileText { DisplayName = "file-001.pdf", LeftOutNote = "The assistant leaves this file out." });
+
+        var response = await _fx.CreateAuthenticatedClient().PostAsJsonAsync(
+            $"/api/ai/chat/sessions/{TestSessionId}/dispatch", new { bindingId = TestBindingId.ToString() });
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("The assistant leaves this file out.");
+        _fx.Router.LastExecutorOutput.Should().BeNull();
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // AUTH — 401 unauthenticated + 401 missing tid
     // ─────────────────────────────────────────────────────────────────────────
@@ -667,6 +685,7 @@ public sealed class DispatchSessionEndpointTestFixture : IAsyncLifetime, IDispos
         // (Fixes E-30 ctor-drift that shipped this class red on master; see compose-r2 merge note.)
         builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.ICodedWorkflowRegistry,
                                    Sprk.Bff.Api.Services.Ai.CodedWorkflowRegistry>();
+        builder.Services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         builder.Services.AddScoped<SessionDispatchOrchestrator>();
 
         builder.WebHost.UseTestServer();

@@ -1,6 +1,6 @@
 # sprk_processingjob — Processing Job (run record)
 
-> **Last updated**: 2026-11-26
+> **Last updated**: 2026-12-30
 > **Projects**: SDAP Office integration (the Office save job); spaarke-intake-pipeline-r1 task 011 (intake pipeline runs, FR-06)
 > **Schema scripts**: the Office columns were created in the maker portal and are in the solution XML (`src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ProcessingJob/Entity.xml`). The intake-run extension is [`scripts/Add-ProcessingJobIntakeRunColumns.ps1`](../../scripts/Add-ProcessingJobIntakeRunColumns.ps1) (idempotent, `-WhatIf`).
 > **Ownership**: user-owned. Primary name `sprk_name`.
@@ -47,7 +47,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | `sprk_correlationid` | Text | Optional | 36 | Distributed-trace id, carried end to end (NFR-06). |
 | `sprk_initiatedby` | Lookup → `systemuser` | Optional | — | Who asked. Office ownership checks resolve it to an Entra object id. |
 | `sprk_document` | Lookup → `sprk_document` | Optional | — | The Office save's target document. Not used by intake runs (see `sprk_outputdocument`). |
-| `sprk_payload` | Multiline text | Optional | 50 000 | Request **metadata** for diagnostics. Never content (see [No content](#no-content-adr-015)). |
+| `sprk_payload` | Multiline text | Optional | 50 000 | Request **metadata** for diagnostics. On an onboarding extract that voided an approval: `voidedApproval` with `decisionRecordId`, `reportHash`, `triggerPolicyHash` and `mappingVersion`. Never content (see [No content](#no-content-adr-015)). |
 | `sprk_result` | Multiline text | Optional | 50 000 | The run's outcome as JSON; the schema belongs to the writer. Office: the save's `JobStatusResponse` view. |
 
 ### Columns added for intake runs (task 011)
@@ -66,11 +66,23 @@ Created by [`Add-ProcessingJobIntakeRunColumns.ps1`](../../scripts/Add-Processin
 
 ### Column added for onboarding stage runs (data-onboarding task 011)
 
-Created by [`Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1). Written **only by the BFF and the onboarding job**.
+Created by [`Setup-OnboardingBatchSchema.ps1 -Apply`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1). Written **only by the BFF and the onboarding job**.
 
 | Column | Type | Required | Length / values | Purpose |
 |---|---|---|---|---|
 | `sprk_importbatch` | Lookup → `sprk_importbatch` | Optional | Delete = RemoveLink | The onboarding batch this stage run belongs to (job type 8). One batch, many stage runs; stage names go in `sprk_currentstage` / `sprk_stages` as for intake runs. Web API bind name `sprk_ImportBatch@odata.bind`. See [`sprk_importbatch.md`](sprk_importbatch.md). |
+
+### Column added for the reasons of Tasks left out (rules engine task 408b-2)
+
+Created by [`Deploy-RulesTaskChoiceReasonColumn.ps1`](../../scripts/rules/Deploy-RulesTaskChoiceReasonColumn.ps1), which only the release coordinator runs. Written **only by the BFF as the application**. Not applied in any environment yet.
+
+| Column | Type | Required | Length / values | Purpose |
+|---|---|---|---|---|
+| `sprk_taskchoicereasons` | Multiline text, **field-secured**, not audited | Optional | 50 000 | The reasons a person gave for leaving out Tasks when recording an Action (job type 9): JSON with the rule key, the member key, the right and the reason of each such Task. Written in the same create as the choice and never changed. `sprk_result` of the same row says only whether a reason was given. |
+
+- **Security.** Only the profile `Spaarke Rules Engine Field Writers` holds a permission on it (Read, Create, Update), and its only members are the BFF application users. A person gets a reason only from the BFF, which asks first whether that person can read the Action and the right (`LeftOutTaskVisibility`).
+- **Order.** The switch for leaving out Tasks is a constant of the build. In **every** environment the script is applied and its `-Verify` ends with exit code 0 before a server with the switch on is deployed there. Without the column, or when it is not field-secured, the server accepts no list of Tasks to leave out.
+- **Clean-up.** The text is in no other row, so it goes when the row is deleted. It reaches `src/dataverse/solutions/SpaarkeMaster` with the next release export after the script ran.
 
 ## Job types
 
@@ -88,13 +100,13 @@ Created by [`Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-Onb
 | **7** | **Intake run** | Intake pipeline (spaarke-intake-pipeline-r1) |
 | **8** | **Onboarding stage** | Data onboarding (spaarke-data-onboarding-r1; one run of one stage of one import batch) |
 | **9** | **Rules evaluation** | Rules engine (spaarke-rules-engine-r1; one evaluation of one Action) |
-| **10** | **IP facts changed** | IP module (spaarke-ip-module-r1; one change of a right's dates, parent or filing type). See [IP change requests](#ip-change-requests-job-type-10) |
+| **10** | **IP facts changed** | IP module (spaarke-ip-module-r1; one change of a right's dates, parent, family or filing type). See [IP change requests](#ip-change-requests-job-type-10) |
 
 C# mirror: `Sprk.Bff.Api.Models.ProcessingJobType` (`IntakeRun = 7`; `OnboardingStage = 8` is added by data-onboarding task 036, not by the schema script). Office writes `(int)Models.Office.JobType` (0 to 4), which does not match the labels above; that mismatch pre-dates this project and is why the Office read takes the job type from the stored view (see the remark on `OfficeJobStatusService.MapDataverseJobTypeToJobType`). It never writes 7.
 
 ## IP change requests (job type 10)
 
-One row per change of a right's filing date, national-phase entry date, parent or filing type, or of the base date of its creating Action alone, on every filing type; one request makes one row. Created with the change or before it: a change whose row can't be stored is refused. A new right makes none. Written and read only by `IpProcessingJobStore` (`src/server/api/Sprk.Bff.Api/Services/Ip/`); followed by the scheduled job `ip-facts-changed` (`IpFactsChangedJob`, every 5 minutes, registered disabled, and off while `Ip:PctFilingDateCorrection:Enabled` is off). The option is added by [`Set-IpFactsChangedJobType.ps1`](../../scripts/Set-IpFactsChangedJobType.ps1), before the first BFF build that writes such rows runs in the environment.
+One row per change of a right's filing date, national-phase entry date, parent, family or filing type, or of the base date of its creating Action alone, on every filing type; one request makes one row. Created with the change or before it: a change whose row can't be stored is refused. A new right makes none. Written and read only by `IpProcessingJobStore` (`src/server/api/Sprk.Bff.Api/Services/Ip/`); followed by the scheduled job `ip-facts-changed` (`IpFactsChangedJob`, every 5 minutes, registered disabled; a run works while `Ip:PctFilingDateCorrection:Enabled` or `Rules:IpRenewals:Enabled` is on, and copies dates only under the first). The option is added by [`Set-IpFactsChangedJobType.ps1`](../../scripts/Set-IpFactsChangedJobType.ps1), before the first BFF build that writes such rows runs in the environment.
 
 | Column | Value |
 |---|---|
@@ -102,11 +114,11 @@ One row per change of a right's filing date, national-phase entry date, parent o
 | `sprk_name` | "IP facts changed" and the change id |
 | `ownerid` | The Secure Record owner team. No team or several: the change is refused |
 | `sprk_status` | Pending until the follow-up of the change is complete. Then Completed, or Failed when the engine refused at least one right (`refused`). No other status is used |
-| `sprk_payload` | JSON: `rightId`, `kinds` (each once: `DATE`, `PARENT`, `FILING_TYPE`, `ENTRY_DATE`, and `ACTION_DATE` when only the creating Action's base date moved), `personId` (the systemuser of the request), `replacedDate` (the filing date before the change, `DATE` only; left out when the right held none; removed on closing), `place` (`startedOn`: when the pass began; `after`: the last right it came to; `notAllCopied`: true when a right is left without the date, a right that others take it from got it too short a time before, or a younger correction of the same right was or may have been open; `notAllAnswered`: true when the pass went past a right the engine did not answer for; removed on closing), `refused` (right id and code of each right the engine refused in the last pass, at most 100), `moreRefused` (true when there are more), `notCopied` (right id and code, `ip_date_copy.…`, of each right that could not get the date in the last copy that was kept, at most 100; removed on closing; rows stored before it existed do not have it), `lastPassOn` (when the last complete pass that could not close the row began, where the next one waits: 24 hours after it in a row older than 24 hours, one hour after it when the engine did not answer for every right). Ids, codes, that one date and those times; nothing else |
+| `sprk_payload` | JSON: `rightId`, `kinds` (each once: `DATE`, `PARENT`, `FILING_TYPE`, `ENTRY_DATE`, `FAMILY`, and `ACTION_DATE` when only the creating Action's base date moved), `personId` (the systemuser of the request), `replacedDate` (the filing date before the change, `DATE` only; left out when the right held none; removed on closing), `place` (`startedOn`: when the pass began; `after`: the last right it came to; `notAllCopied`: true when a right is left without the date, a right that others take it from got it too short a time before, a younger correction of the same right was or may have been open, or the setting of the copy was off and a right waits for the date; `notAllAnswered`: true when the pass went past a right the engine did not answer for; removed on closing), `refused` (right id and code of each right the engine refused in the last pass, at most 100), `moreRefused` (true when there are more), `notCopied` (right id and code, `ip_date_copy.…`, of each right that could not get the date in the last copy that was kept, at most 100; `ip_date_copy.setting_off` only when nothing but the setting holds the copy back; removed on closing; rows stored before it existed do not have it), `lastPassOn` (when the last complete pass that could not close the row began, where the next one waits: 24 hours after it in a row older than 24 hours or in one that only the setting of the copy holds back, one hour after it when the engine did not answer for every right). Ids, codes, that one date and those times; nothing else |
 
 - **The follow-up** goes through the open rows, oldest first. A pass copies the date a PCT application or a European patent has now to the rights below it that take it and hold the replaced date or none (`DATE` only): the phase rights of a PCT application, the validations and the unitary patent of a European patent, and, where a phase right is itself a European patent that holds the new date, its validations and unitary patent too. A validation and its creating Action's base date are written together or not at all. The pass then tells the rules engine about the changed right and, with `DATE`, `PARENT` or `FILING_TYPE`, every right that descends from it, with the row's id as the change id. The place is kept on the row's version.
 - **Closing.** Only a complete pass that started at least 30 minutes after the row was created, left no right without the date on any level and found every European patent on the way unchanged for 13 minutes, closes the row. That holds for a change that did not happen, too. A `DATE` row also stays open while a younger open `DATE` row of the same right is there, and is closed by a pass that starts after that one is closed. A row that is still open 24 hours after its creation starts a new pass once in 24 hours; it stays open, and on the administrators' list, until a pass closes it.
-- **While `Ip:PctFilingDateCorrection:Enabled` is off** the rows wait, for as long as it takes: no job, retention or cleanup step ends, changes or deletes one. For a PCT application or a European patent, only a first filing date is saved then (a `DATE` row without `replacedDate`); replacing or clearing a stored one is refused and has no row. The date that is copied later is the one the right holds at that time.
+- **While `Ip:PctFilingDateCorrection:Enabled` is off** no date is copied and no Action is moved. A `DATE` row with a right below that waits for the date stays open, for as long as it takes; with `Rules:IpRenewals:Enabled` on the rules engine is told all the same, and rows that owe no copy close as usual. With both settings off no row is followed. After the setting goes on, a row that only it held back is copied and closed by its next daily pass. No other job, retention or cleanup step ends, changes or deletes one. For a PCT application or a European patent, only a first filing date is saved then (a `DATE` row without `replacedDate`); replacing or clearing a stored one is refused and has no row. The date that is copied later is the one the right holds at that time.
 - A row is used only when the application created it and last modified it. Any other row is left as it is and reported by code.
 - `sprk_initiatedby`, `sprk_createdbyperson`, `sprk_idempotencykey` and the lookups stay empty. Every route and job that reads another job type leaves these rows out or answers "not found".
 
@@ -119,6 +131,8 @@ One row per change of a right's filing date, national-phase entry date, parent o
 ## No content (ADR-015)
 
 `sprk_payload`, `sprk_result`, `sprk_harnesskey`, `sprk_engineexecutionid`, `sprk_stagingblobprefix`, `sprk_errormessage` and `sprk_name` carry **ids, keys, prefixes, stage names and metadata only**: never document text, file names taken from a document, redline or clause content, or playbook/prompt text. Document bytes travel by blob staging; queue messages carry ids (NFR-03).
+
+One column is an exception and is field-secured for that reason: `sprk_taskchoicereasons` holds text a person typed.
 
 ## Related
 

@@ -20,7 +20,8 @@
 
     Safety: refuses any environment but spaarkedev1; refuses when ANY active Firm row exists (a second one would refuse every profile,
     PROFILE_INVALID); refuses when the BFF application user is not found. With -NewVersion: refuses unless exactly ONE active Firm row with
-    an active version exists, when an authority member (gate floor, tools, model tiers, default tier) would change, when a position is locked
+    an active version exists, when an authority member (gate floor, tools, model tiers, default tier) would change (the default tier may change
+    when -DefaultModelTier is passed explicitly, a firm decision), when a position is locked
     (the builder writes no locks, so the new version would drop it), and when the new body equals the active one. The stored version is
     checked before it is made active. Roll back by pointing sprk_activeversion at the version before; the script prints its id.
 
@@ -29,6 +30,7 @@
     pwsh scripts/specialist-legal-agents/Seed-FirmProfile.ps1 -Apply     # write, after the owner's go
     pwsh scripts/specialist-legal-agents/Seed-FirmProfile.ps1 -NewVersion          # plan the next version: what would change
     pwsh scripts/specialist-legal-agents/Seed-FirmProfile.ps1 -NewVersion -Apply   # write it, after the owner's go
+    pwsh scripts/specialist-legal-agents/Seed-FirmProfile.ps1 -NewVersion -DefaultModelTier Reasoning   # plan a change of the default tier
 #>
 [CmdletBinding()]
 param(
@@ -37,7 +39,7 @@ param(
     [ValidateSet('Tier0', 'Tier1', 'Tier2a', 'Tier2b', 'Tier2c', 'Tier3', 'Tier4')][string]$GateFloor = 'Tier0',
     [string[]]$AllowedTools = @('spaarke_review_agreement', 'spaarke_summarize_redline', 'spaarke_get_agreement_review'),
     [ValidateSet('Fast', 'Standard', 'Reasoning')][string[]]$AllowedModelTiers = @('Fast', 'Standard', 'Reasoning'),
-    [ValidateSet('Fast', 'Standard', 'Reasoning')][string]$DefaultModelTier = 'Standard',
+    [ValidateSet('Fast', 'Standard', 'Reasoning')][string]$DefaultModelTier = 'Reasoning',   # owner decision 2026-12-30
     # The BFF API app registration's application (client) id; its application user owns the firm rows.
     [string]$BffApplicationId = '1e40baad-e065-4aea-a8d4-4b7ab273458c',
     [switch]$NewVersion,
@@ -107,7 +109,9 @@ if ($NewVersion) {
             $old = $previous.sprk_layerjson | ConvertFrom-Json; $new = $layerJson | ConvertFrom-Json
             foreach ($m in 'layer', 'gateFloor', 'allowedTools', 'allowedModelTiers', 'defaultModelTier') {
                 $was = @($old.$m | Sort-Object) -join ','; $is = @($new.$m | Sort-Object) -join ','
-                if ($was -cne $is) { $stop += "the authority member $m would change from '$was' to '$is'; this script changes positions only" }
+                if ($was -ceq $is) { continue }
+                if ($m -eq 'defaultModelTier' -and $PSBoundParameters.ContainsKey('DefaultModelTier')) { Write-Host "  Default:    model tier $was -> $is (stated with -DefaultModelTier)" -ForegroundColor Yellow }
+                else { $stop += "the authority member $m would change from '$was' to '$is'; only the default model tier can change, and only when -DefaultModelTier is passed" }
             }
             $oldText = @{}; foreach ($p in $old.positions) { $oldText["$($p.topicId)|$($p.onBehalfOf)"] = $p.text }
             $newText = @{}; foreach ($p in $new.positions) { $newText["$($p.topicId)|$($p.onBehalfOf)"] = $p.text }

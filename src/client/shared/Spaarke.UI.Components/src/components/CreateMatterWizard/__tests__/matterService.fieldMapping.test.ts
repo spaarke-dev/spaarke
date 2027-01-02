@@ -39,12 +39,6 @@ function makeForm(overrides?: Partial<ICreateMatterFormState>): ICreateMatterFor
     practiceAreaId: '',
     practiceAreaName: '',
     matterName: 'Test Matter',
-    assignedAttorneyId: '',
-    assignedAttorneyName: '',
-    assignedParalegalId: '',
-    assignedParalegalName: '',
-    assignedOutsideCounselId: '',
-    assignedOutsideCounselName: '',
     summary: '',
     ...overrides,
   };
@@ -116,10 +110,7 @@ describe('MatterService — creates through the server write path (task 021, FR-
         matterName: '  Smith v. Jones  ',
         summary: ' A dispute ',
         matterTypeId: 'mt-guid-1',
-        practiceAreaId: 'pa-guid-1',
-        assignedAttorneyId: 'att-guid-1',
-        assignedParalegalId: 'para-guid-1',
-        assignedOutsideCounselId: '{OC-GUID-1}',
+        practiceAreaId: '{PA-GUID-1}',
       }),
       [],
       {}
@@ -130,19 +121,11 @@ describe('MatterService — creates through the server write path (task 021, FR-
 
     const [request] = createRequests(fetchMock);
     expect(Object.keys(request.body).sort()).toEqual(
-      [
-        'sprk_mattername',
-        'sprk_matterdescription',
-        'sprk_mattertype@odata.bind',
-        'sprk_practicearea@odata.bind',
-        'sprk_assignedattorney1@odata.bind',
-        'sprk_assignedparalegal1@odata.bind',
-        'sprk_assignedlawfirm1@odata.bind',
-      ].sort()
+      ['sprk_mattername', 'sprk_matterdescription', 'sprk_mattertype@odata.bind', 'sprk_practicearea@odata.bind'].sort()
     );
     expect(request.body['sprk_mattername']).toBe('Smith v. Jones');
     expect(request.body['sprk_matterdescription']).toBe('A dispute');
-    expect(request.body['sprk_assignedlawfirm1@odata.bind']).toBe('/sprk_organizations(oc-guid-1)');
+    expect(request.body['sprk_practicearea@odata.bind']).toBe('/sprk_practicearea_refs(pa-guid-1)');
   });
 
   it('never sends a matter number, however the Matter Type is chosen (the platform autonumber issues it, I-11)', async () => {

@@ -1,10 +1,15 @@
 using System.Security.Claims;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Integration.Contract.Signals;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizationHost;
@@ -85,6 +90,112 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
         _host.EmailSender.Sent.Should().ContainSingle();
         _host.SubmittedJobs.Should().ContainSingle(j => j.JobType == CommunicationPostSendJobHandler.JobTypeName,
             "the body records the queued shape (task 021, #d021)");
+    }
+
+    // ── the after-create step of the communication (#4948): it never changes the send ─────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Send_TheAfterCreateStepsReadsFail_StillAnswersTodaysBody_SentOnce_WithTheCreatedId(bool theRowItself)
+    {
+        _host.Probe.Grant(MatterSet, Matter, AccessRights.Read | AccessRights.AppendTo);
+        var failed = 0;
+        OnTheStepsReads(isTheRow =>
+        {
+            if (isTheRow != theRowItself) return Task.CompletedTask;
+            failed++;
+            throw new InvalidOperationException("Dataverse did not answer");
+        });
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(association: ("sprk_matter", Matter))));
+
+        failed.Should().BePositive();
+        await AssertSentOnceWithItsIdAsync(response);
+    }
+
+    /// <summary>
+    /// The limit is one for the whole step: each read here takes three quarters of it, so it ends during the second. The reads move the clock
+    /// themselves, so the runner's speed decides nothing (#5096).
+    /// </summary>
+    [Fact]
+    public async Task Send_TheAfterCreateStepRunsPastItsTimeLimit_StillAnswersTodaysBody_SentOnce_WithTheCreatedId()
+    {
+        _host.Probe.Grant(MatterSet, Matter, AccessRights.Read | AccessRights.AppendTo);
+        var perRead = CoreAncestorAfterWriteRestamp.AfterCreateTimeLimit * 0.75;
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new LimitClock();
+        _host.AfterCreateStepTime = clock;
+        var reads = 0;
+        int? readsWhenTheSendWentOn = null;
+        OnTheStepsReads(async _ =>
+        {
+            var read = Interlocked.Increment(ref reads);
+            await Task.WhenAny(clock.LimitRuns, answered.Task);
+            clock.Advance(perRead);
+            if (read > 1) await answered.Task; // the limit is over; held until the send has answered
+        });
+        _host.Entities.Setup(e => e.UpdateAsync(
+                "sprk_communication", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback(() => readsWhenTheSendWentOn ??= Volatile.Read(ref reads))
+            .Returns(Task.CompletedTask);
+
+        try
+        {
+            var response = await _host.SendAsync(Request(HttpMethod.Post, SendRoute, SendBody(association: ("sprk_matter", Matter))))
+                .WaitAsync(TimeSpan.FromSeconds(60)); // reached only when the send never goes on
+
+            readsWhenTheSendWentOn.Should().Be(2, "the second read runs at the time limit, and the send waits for no other");
+            await AssertSentOnceWithItsIdAsync(response);
+        }
+        finally
+        {
+            answered.SetResult(); // the reads still held end at once
+        }
+    }
+
+    /// <summary>A clock only the test moves, which tells when the step's time limit has started to run.</summary>
+    private sealed class LimitClock : FakeTimeProvider
+    {
+        private readonly TaskCompletionSource _limitRuns = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task LimitRuns => _limitRuns.Task;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            _limitRuns.TrySetResult();
+            return timer;
+        }
+    }
+
+    /// <summary>Runs <paramref name="onRead"/> in every read the after-create step makes: of the created row (true) and of the rows filed under it.</summary>
+    private void OnTheStepsReads(Func<bool, Task> onRead)
+    {
+        _host.Entities.Setup(e => e.RetrieveAsync(
+                "sprk_communication", It.IsAny<Guid>(), It.Is<string[]>(c => c.Contains("versionnumber")), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, Guid id, string[] _, CancellationToken _) =>
+            {
+                await onRead(true);
+                return _host.CreatedRows[("sprk_communication", id)];
+            });
+        _host.Entities.Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_regardingcommunication")), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await onRead(false);
+                return new EntityCollection();
+            });
+    }
+
+    private async Task AssertSentOnceWithItsIdAsync(HttpResponseMessage response)
+    {
+        var created = _host.CreatedRows.Keys.Should().ContainSingle(k => k.Table == "sprk_communication").Subject.Id;
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("communicationId").GetGuid().Should().Be(created);
+        await AssertFrozenAsync(response, 200, "application/json; charset=utf-8", SentBody, generatedGuids: true);
+        _host.EmailSender.Sent.Should().ContainSingle();
+        _host.SubmittedJobs.Should().ContainSingle(j => j.JobType == CommunicationPostSendJobHandler.JobTypeName);
     }
 
     // ── a 400 the service raises ─────────────────────────────────────────────────────────────────────────────

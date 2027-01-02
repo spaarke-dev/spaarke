@@ -115,6 +115,15 @@ public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid Tas
 /// </param>
 public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, string CompletedOn, Guid ClosedBy, string? RenewalRowProblem = null);
 
+/// <summary>Task 405o: the slot a check pass is for, with the keys of its rules in the release the pass was planned under. The period is in <see cref="RulesRunState.PassKey"/>.</summary>
+/// <remarks>
+/// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="RenewalPeriodInput"/> names the slot of a rule that planned a period. (2) Extension: a plan that holds nothing for the
+/// period has none of those. (3) Cost of doing nothing: such a pass, taken up again, would show nothing of its period.
+/// </remarks>
+/// <param name="Slot">The slot whose fingerprint the pass key names.</param>
+/// <param name="RuleKeys">The keys of every rule of the slot.</param>
+public sealed record RunCheckPass(string Slot, IReadOnlyList<string> RuleKeys);
+
 /// <summary>
 /// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the
 /// plan's canonical JSON and its <c>sha256:</c> hash are on the run record). Ids, codes, dates, fact names and the plan: never rule
@@ -217,6 +226,12 @@ public sealed class RulesRunState
     /// </summary>
     public RenewalInputs? RenewalInputs { get; set; }
 
+    /// <summary>
+    /// Task 405o: what a check pass is for, set once it is found current and before anything is planned, so every later store of the run holds it. A pass that is taken up again applies this
+    /// and nothing else. Null on every other run. It stays when the plan is dropped for size.
+    /// </summary>
+    public RunCheckPass? CheckPass { get; set; }
+
     /// <summary>What the executor did with the plan.</summary>
     public RunExecution? Execution { get; set; }
 
@@ -241,6 +256,24 @@ public sealed class RulesRunState
     /// </summary>
     public RunCandidate? Candidate { get; set; }
 
+    /// <summary>
+    /// Task 408b-2: the Tasks a person left out when recording the Action. Present only on a choice row, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.RecordTaskChoiceAsync"/>); an evaluation run never holds one.
+    /// </summary>
+    public RunTaskChoice? TaskChoice { get; set; }
+
+    /// <summary>
+    /// Task 408b-2: a close of a Task at which a person left out Tasks of the Action it records. Present only on a close record, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.OpenCloseChoiceAsync"/>); an evaluation run never holds one.
+    /// </summary>
+    public RunCloseChoice? CloseChoice { get; set; }
+
+    /// <summary>
+    /// Task 405as: how finishing the present close of one Task stands. Present only on a row <see cref="RunRecorder"/> opens for it (<see cref="RunRecorder.OpenCloseFinishAsync"/>); an evaluation
+    /// run never holds one.
+    /// </summary>
+    public RunCloseFinish? CloseFinish { get; set; }
+
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }
 
@@ -263,6 +296,7 @@ public sealed class RulesRunState
         Diagnostics = null;
         DiagnosticsTruncated = false;
         RenewalInputs = null;
+        CheckPass = null;
         Execution = null;
         RefusedRows = null;
         ErrorCode = null;

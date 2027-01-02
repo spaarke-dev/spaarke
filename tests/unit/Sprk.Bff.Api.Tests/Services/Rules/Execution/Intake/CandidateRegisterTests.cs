@@ -29,7 +29,7 @@ public sealed partial class CandidateRegisterTests
     private Task<bool> CheckAsync()
     {
         var recorder = new CandidateActionRecorder(
-            (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(),
+            (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(), _world.Register,
             (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, _world.Clock, NullLogger<CandidateActionRecorder>.Instance);
         return new CandidateRegisterCheck(_world.Store(), _world.Register, recorder, _access, _world.Notifier(_access), _world.Mock.Object, _world.Clock, _log).RunAsync(default);
     }
@@ -42,7 +42,7 @@ public sealed partial class CandidateRegisterTests
         return seeded;
     }
 
-    private Task OpenAsync(Guid id) => _world.Register.OpenCandidateAsync(id, Cand.Right, ProcessingJobType.RulesEvaluation, CandidateWorld.Configuration, default);
+    private Task OpenAsync(Guid id) => _world.Register.OpenCandidateAsync(id, Cand.Right, CandidateWorld.Configuration, default);
 
     private static DocketCandidate Dismissed(DocketCandidate candidate) =>
         candidate with { State = CandidateState.Dismissed, DispositionedBy = Cand.Person, DispositionedAt = new DateTimeOffset(2026, 12, 11, 9, 0, 0, TimeSpan.Zero) };
@@ -116,7 +116,7 @@ public sealed partial class CandidateRegisterTests
     public async Task ARowAtTheId_IsJudged(string how, string? refused)
     {
         var id = Guid.NewGuid();
-        await _world.Register.OpenCandidateAsync(id, how == "another right" ? Cand.OtherRight : Cand.Right, ProcessingJobType.RulesEvaluation, CandidateWorld.Configuration, default);
+        await _world.Register.OpenCandidateAsync(id, how == "another right" ? Cand.OtherRight : Cand.Right, CandidateWorld.Configuration, default);
         var row = _world.EntryRowOf(id);
         if (how == "changed by a person")
             row["modifiedby"] = new EntityReference("systemuser", Cand.Person);

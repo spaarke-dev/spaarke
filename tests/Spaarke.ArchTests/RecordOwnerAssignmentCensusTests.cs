@@ -252,6 +252,11 @@ public partial class RecordOwnerAssignmentCensusTests
             + "IpCreatingActionWriterGuardTests). The Action is the right's child (RecordOwnershipContext.ForChild over sprk_regardingipright, "
             + "secure-if-any), so a Secure family's Action is the Secure owners'; any answer that is not Owned throws RecordOwnerUnresolvedException "
             + "and nothing is written. No requester is named, so no creator person is stamped."),
+        new CensusEntry("RenewalFindingTasks.cs", "sprk_event", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 405m: the fixed-body, app-only create of the one Task that lists what to check about a right's renewals (no "
+            + "principal; its one caller is the daily renewal check, RenewalFindingTaskGuardTests). The Task is the right's child "
+            + "(RecordOwnershipContext.ForChild over sprk_regardingipright), so it is owned as the engine's other Tasks of the right are; any answer "
+            + "that is not Owned makes nothing. No requester is named, so no creator person is stamped."),
         new CensusEntry("IpRenewalPeriodWriter.cs", "sprk_iprenewal", 1, Disposition.Routed,
             "spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions 2026-12-17): THE app-only writer of the rules engine's "
             + "renewal period row (createdonbehalfby null; no principal; its callers pinned empty until rules task 405, "
@@ -261,9 +266,9 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),
-        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 7, Disposition.Routed,
+        new CensusEntry("CommunicationEnrichmentService.cs", "sprk_emailreviewlog", 5, Disposition.Routed,
             "AI review-log rows carry the message's suggestions — content of the communication (ContentOf); a refusal "
-            + "throws inside the best-effort enrichment step. The seventh is the \"Submit as request\" suggestion "
+            + "throws inside the best-effort enrichment step. The fifth is the \"Submit as request\" suggestion "
             + "(spaarke-intake-pipeline-r1 task 041): the same CreateReviewLogAsync, so the same owner and refusal."),
         new CensusEntry("CommunicationProposalApplyService.cs", "sprk_emailreviewlog", 3, Disposition.Routed,
             "Apply / dismiss / undo audit rows — owner resolved BEFORE the target write; a refusal is a 409."),
@@ -281,10 +286,11 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("TaskActionCore.cs", "sprk_event", 1, Disposition.Routed,
             "AI create-task: ForChild over the stamped parents; the caller-supplied owner no longer owns a filed task "
             + "(B2: the assignee belongs in Assigned To, task 152)."),
-        new CensusEntry("IntakeRunStore.cs", "sprk_processingjob", 1, Disposition.Routed,
-            "spaarke-intake-pipeline-r1 task 013: TryCreateRunAsync (task 021 review; was CreateRunAsync), the intake run of a service request (a pass of the orchestrator). "
-            + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
-            + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("DurableRunRowStore.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-ai-platform-consolidation-r1 task 063e: TryCreateRunAsync, the one create of a durable run (job type 7), moved from IntakeRunStore. "
+            + "ForChild over the parents the row names; a run that names none is refused and nothing is written. "
+            + "Its caller today is IntakeRunStore (spaarke-intake-pipeline-r1 tasks 013 and 021): the run of a service request, owned from that request "
+            + "(secure-if-any); a refusal throws IntakeRunOwnerRefusedException. Unlike the Office job row it names a core record, so it is routed, not waived."),
         new CensusEntry("OnboardingStageRunCreator.cs", "sprk_processingjob", 1, Disposition.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): CreateRunAsync, the stage run of an onboarding batch (job type 8, "
             + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
@@ -323,10 +329,22 @@ public partial class RecordOwnerAssignmentCensusTests
             + "parent, filing type or filing date, a late move of a creating Action). Without exactly one team nothing is written.",
             WaiverKind.Permanent),
         new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
-            "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
-            + "a row of the application's own store, created before the candidate it is about. It holds ids, codes and states only and names no person. "
+            "spaarke-rules-engine-r1 tasks 500b and 405as: OpenSecureTeamRowAsync, for the register entry of a docket candidate and for the tries of finishing "
+            + "a close (job type RulesEvaluation, deterministic ids): a row of the application's own store, created before what it is about. An entry holds ids, "
+            + "codes and states only and names no person. The tries hold ids, a code, the number of tries and one value of the close, and name no person. "
             + "Its shape: RunRowLines.",
             WaiverKind.Permanent),
+        new CensusEntry("DurableRunStore.cs", "sprk_processingjob", 1, Disposition.Waived,
+            "spaarke-ai-platform-consolidation-r1 task 063h: OpenDocumentRunRowAsync, a workflow's run over documents (job type 7, harness key wf:{key}, fixed id): "
+            + "a row of the application's own store, created before the run it records. It is always owned by the Secure Record owner team; its documents and its "
+            + "starter are in its state column only. The ownership resolver is asked over every document first, and a refusal writes nothing. Its shape: RunRowLines.",
+            WaiverKind.Permanent),
+        new CensusEntry("RunRecorder.TaskChoice.cs", "sprk_processingjob", 1, Disposition.Seam,
+            "spaarke-rules-engine-r1 task 408b-2: CreateTaskChoiceRowAsync, the Tasks a person left out when recording an Action (job type RulesEvaluation, "
+            + "deterministic id): owned by the team its caller resolved for the Action itself; throws without one, and the write answers owner undecided."),
+        new CensusEntry("RunRecorder.CloseChoice.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 408b-2: OpenCloseChoiceAsync, the record of a close with the Tasks a person left out at it (job type RulesEvaluation, "
+            + "deterministic id): owned through RecordOwnershipContext.ContentOf over the source Action, as the completion Action of that close is; without a team nothing is written."),
         new CensusEntry("RunRecorder.Deletion.cs", "sprk_processingjob", 1, Disposition.Waived,
             "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): DeletionMarkRequest, the mark that a person deleted an Action or the Action of a "
             + "renewal period (job type RulesEvaluation, fixed id), created in the delete's own transaction and so not through RecordCreationService. It "
@@ -550,10 +568,11 @@ public partial class RecordOwnerAssignmentCensusTests
             "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
         new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
             "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
-        new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
+        new UnscannedWriter("IpKeyFieldChange.ParentMove.cs", "version-conditional write of an IP right's or family's key fields",
             "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
             + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
-            + "caller's PATCH runs inside it, and refuses without writing. The other key fields (office, filing type, numbers, IP "
+            + "application's transaction runs inside it, and refuses without writing. The transaction also writes the first filing right of the family "
+            + "the right leaves back as read, a cross-reference that files nothing. The other key fields (office, filing type, numbers, IP "
             + "type) are lookups to reference rows and scalars: no ownership parent, so they file nothing."),
         // (RecordMatchEndpoints.cs — the associate-record re-file — left with its routes: task 164, owner round 10 item 1.)
         new UnscannedWriter("DataverseUpdateHandler.cs", "generic update re-file (EntityReference values)",
@@ -681,6 +700,8 @@ public partial class RecordOwnerAssignmentCensusTests
         // BulkRecordWriterSendGuardTests (every send only after the registry ran on the chunk) are what pin it.
         new OwnerSeam("BulkRecordWriter.cs", "BuildCreateTarget", RefusesAndBindsTheOwner),
         new OwnerSeam("BulkRecordWriter.cs", "RequireOwner", RefusesAnUnboundOwner),
+        // spaarke-rules-engine-r1 task 408b-2: the row of the Tasks a person left out when recording an Action.
+        new OwnerSeam("RunRecorder.TaskChoice.cs", "CreateTaskChoiceRowAsync", Refusal),
     };
 
     /// <summary>The refusal every seam throws: "... refusing to create ... app-owned ..." (a stray throw elsewhere in
@@ -863,9 +884,9 @@ public partial class RecordOwnerAssignmentCensusTests
             + "invite is refused (sdap.access.registration_owner_unconfigured) when it does not resolve, and the builder throws on an "
             + "empty team. A contact the invite reuses is never re-owned."),
 
-        new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
-            "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
-            + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("DurableRunRowStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-ai-platform-consolidation-r1 task 063e: a durable run is owned from the parents its row names (ForChild, "
+            + "secure-if-any). The write moved from IntakeRunStore (spaarke-intake-pipeline-r1 tasks 013 and 021), whose run names its service request."),
         new OwnerWriteEntry("OnboardingStageRunCreator.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): a stage run is owned from its import batch (ForChild over its "
             + "sprk_importbatch lookup, 036a's approver-team rule); the caller passes no owner and a refusal writes no row."),
@@ -878,8 +899,14 @@ public partial class RecordOwnerAssignmentCensusTests
             "spaarke-ip-module-r1: the second change request of a parent change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
         new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
-        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
-            "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenSecureTeamRowAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-rules-engine-r1 tasks 500b and 405as: the register entry of a docket candidate and the tries of finishing a close; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("DurableRunStore.cs", "OpenDocumentRunRowAsync", 1, OwnerWriteKind.SecureTeamRunRow,
+            "spaarke-ai-platform-consolidation-r1 task 063h: a workflow's run over documents; the Secure Record owner team, asked in the method; none or several creates nothing."),
+        new OwnerWriteEntry("RunRecorder.TaskChoice.cs", "CreateTaskChoiceRowAsync", 1, OwnerWriteKind.Seam,
+            "spaarke-rules-engine-r1 task 408b-2: the owner the Action itself gets, resolved by the caller; throws without a team."),
+        new OwnerWriteEntry("RunRecorder.CloseChoice.cs", "OpenCloseChoiceAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-rules-engine-r1 task 408b-2: the record of a close with a list is owned over the source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
         new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 task 405an (uac-r2 2026-12-26): the mark \"deleted by a person\", in the delete's own transaction; its caller asks for the "
             + "Secure Record owner team and prepares nothing without it."),
@@ -3415,6 +3442,9 @@ public partial class RecordOwnerAssignmentCensusTests
                                + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
                                + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
                                + "so the PATCH files the row under nothing and decides no owner; the owner lookups name who holds the right.",
+        ["IpKeyFieldChange.cs"] = "spaarke-ip-module-r1: the caller's own version-conditional PATCH of a right's or family's other key fields (office, numbers, IP type and "
+                                  + "the like: scalars and lookups to reference rows; a family's first filing right is a citation, OwnershipParents.IsCitation). It names neither the family, its stamp nor the parent right: those are the application's "
+                                  + "write inside the ONE reparent (IpKeyFieldChange.ParentMove.cs, an UnscannedWriter). So it files nothing and decides no owner.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "
@@ -4978,7 +5008,9 @@ public partial class RecordOwnerAssignmentCensusTests
     private static readonly IReadOnlyDictionary<string, string> PersonLessWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
-        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain",
+        ["RunRecorder.CloseChoice.cs"] = "record of a close with a list (task 408b-2): the engine's own row; the person who closed is in its document and in the Task's provenance",
+        ["RunRecorder.Candidate.cs"] = "register entry of a docket candidate (task 500b): written by the candidate store for the engine; no person started the chain. The tries of finishing a close (task 405as): written by a job; ids, a code, the number of tries and one value of the close, no person. Who closed is in the Task's provenance",
+        ["DurableRunStore.cs"] = "a workflow's run over documents (task 063h): the engine's own row. Who started it is in the run's state, which the runner reads, and not in a column of the row",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",

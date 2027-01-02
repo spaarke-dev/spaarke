@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
@@ -12,6 +13,7 @@ namespace Sprk.Bff.Api.Api.Rules;
 // The ReviewQueue area of the docketing rules engine (spaarke-rules-engine-r1 task 501; FR-28, FR-29, design 7.3):
 //   GET  /api/rules/review-queue                       the waiting yellow and red candidates of rights the caller can read, one page.
 //   GET  /api/rules/review-queue/{id}                  one candidate's card: sources, evidence spans, facts, plan preview.
+//   POST /api/rules/review-queue/{id}/preview          what a confirm or a correct would bring: the Tasks of the Action's plan; writes nothing.
 //   POST /api/rules/review-queue/{id}/confirm          records the candidate's Action once; its evaluation creates the Tasks.
 //   POST /api/rules/review-queue/{id}/correct          stores the correction beside the original, then confirms the corrected Action.
 //   POST /api/rules/review-queue/{id}/reassign         moves a waiting candidate to another reviewer who can read the right.
@@ -22,7 +24,7 @@ namespace Sprk.Bff.Api.Api.Rules;
 //   1. every route but the export and the attention list: internal callers only (task 422's filter, RequireInternalCallerAsync), which publishes the reviewer.
 //   2. {id} routes: the caller must read the candidate's right (RequireReadableCandidate): a missing and an unreadable candidate are the one 404.
 //   3. the four dispositions: the caller must also write the right (RequireWritableCandidate): Read without Write is a 403.
-//      confirm and correct (RequireConfirmableCandidate) also need the ordinary event create's check on the right and every fact value readable.
+//      confirm, correct and the preview of either (RequireConfirmableCandidate) also need the ordinary event create's check on the right and every fact value readable.
 //   Fact values on the card follow their source (CandidateFactVisibility).
 //   list: each candidate is checked in ReviewQueueService.ListAsync. export and attention list: the "SystemAdmin" policy and the docketing administrator marker.
 //      attention list: each case's right is also checked, in ReviewQueueService.AttentionAsync.
@@ -31,6 +33,10 @@ public static partial class RulesEndpoints
 {
     private const string VersionRule =
         " Body: version, as the card gave it (400 without it); 409 rules.candidate.conflict when the candidate has changed since, and nothing is changed: read the card again. A repeat of a decision that is already stored is answered as such whatever version it names.";
+
+    /// <summary>What both confirming routes say about <c>leaveOut</c> (task 408b-2).</summary>
+    private static readonly string LeaveOutRule =
+        $" leaveOut, optional: the Tasks of the Action's plan that are not created, each with taskId, dueDate (as shown) and reason, at most {TaskChoiceDoor.MaxTasks}. The person who sends it is who decided. It is checked before anything is stored: 422 {GateCodes.ChoiceNotAvailable} where Tasks cannot be left out, 400 {GateCodes.ChoiceInvalid} or {GateCodes.ChoiceDuplicate}, 409 {GateCodes.ChoiceNotAsPlanned} when a Task is not in the plan as it is now, 422 {GateCodes.ChoiceReasonNeeded}, 409 {GateCodes.ChoiceTooLate} when the Action is recorded already, 422 {GateCodes.ChoiceOwnerNotDecided}, 503 {GateCodes.ChoiceUnavailable}. A repeat of a decision that is stored changes nothing of it: 200 alreadyDone.";
 
     static partial void RegisterReviewQueueRoutes(RouteGroupBuilder group)
     {
@@ -62,7 +68,7 @@ public static partial class RulesEndpoints
             .RequireDocketingAdministrator()
             .WithName("ListRulesReviewAttention")
             .WithSummary("Docket candidates a docketing administrator has to look at")
-            .WithDescription("Rules administrators only. The cases of rights the caller can read, by candidate: candidateId (null for officeAnswerWaiting only), kind, reason (a code, when there is one) and rightId. kind: deleted (the candidate's row was deleted before it was decided; check the right), confirmationStopped (a confirmation could not be finished; the card says why and what can be decided), rowRefused (the row was changed and cannot be used, and no candidate of its right can be added; put it back or delete it), reviewerCannotRead (reassign it), eventNotTold (an office event joined a candidate that was already decided; check the right), officeAnswerWaiting (an answer of an office about the right could not be saved for more than 7 days; check the office's record). A case goes when its cause is gone; deleted and eventNotTold stay. notAllShown says that there is something the caller cannot open, never how much or of which right. pageSize 1-100 candidates (default 25) and continuation. 503 rules.candidate.unavailable when the cases cannot be read.")
+            .WithDescription("Rules administrators only. The cases of rights the caller can read, by candidate: candidateId (null for officeAnswerWaiting only), kind, reason (a code, when there is one) and rightId. kind: deleted (the candidate's row was deleted before it was decided; check the right), confirmationStopped (a confirmation could not be finished; the card says why and what can be decided), rowRefused (the row was changed and cannot be used, and no candidate of its right can be added; put it back or delete it), reviewerCannotRead (reassign it), eventNotTold (an office event joined a candidate that was already decided; check the right), choiceNotUsed (a confirmation was finished with other Tasks than the person decided; check the Tasks of its Action), officeAnswerWaiting (an answer of an office about the right could not be saved for more than 7 days; check the office's record). A case goes when its cause is gone; deleted, eventNotTold and choiceNotUsed stay. notAllShown says that there is something the caller cannot open, never how much or of which right. pageSize 1-100 candidates (default 25) and continuation. 503 rules.candidate.unavailable when the cases cannot be read.")
             .Produces<AttentionPage>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -81,13 +87,29 @@ public static partial class RulesEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
+        group.MapPost("/review-queue/{id:guid}/preview", PreviewCandidate)
+            .AddEndpointFilter(RequireInternalCallerAsync)
+            .RequireConfirmableCandidate()
+            .WithName("PreviewRulesCandidate")
+            .WithSummary("What confirming a docket candidate would bring")
+            .WithDescription("Internal users only; the caller needs what confirm needs. Writes nothing. Body: version, as the card gave it; actionTypeCode and/or officeDate, optional: the values a correct would send, of which the preview is then made. tasks: the Tasks of the Action's plan, made now from what the caller can read, with taskId and dueDate as leaveOut takes them, name, taskClass, canBeLeftOut, reasonRequired and alternative (the side of a renewal period, of which one at most is created). canLeaveOut false: Tasks cannot be left out here, and leaveOut is refused. stays: everything else the plan does, by kind and key; none of it can be left out. laterTasks, by block (taskIds): the Tasks a later event may bring. With a set of Tasks left out, one never comes when the set has a Task of its onMissOrOutcomeOf or onCompletionDateOf, or every Task of the block; when the set has only others of the block, it comes only while another Task of the block is open. unavailableFacts: the names of the facts that are not known or that the caller cannot read; what depends on them may be missing. The evaluation after the confirm decides which Tasks are created."
+                + $" 409 {GateCodes.Dismissed} or {GateCodes.AlreadyConfirmed} when there is nothing left to decide, 503 {GateCodes.ChoiceUnavailable} when the plan cannot be made now; the other refusals are those of confirm and correct, and 409 {GateCodes.Conflict} when the candidate has changed since that version: read the card again.")
+            .Produces<TaskChoicePreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         group.MapPost("/review-queue/{id:guid}/confirm", ConfirmCandidate)
             .AddEndpointFilter(RequireInternalCallerAsync)
             .RequireConfirmableCandidate()
             .WithName("ConfirmRulesCandidate")
             .WithSummary("Confirm a docket candidate")
             .WithDescription($"Internal users only; the caller needs Write on the candidate's right, what creating an event under it needs, and every fact value readable (403 rules.review.source_withheld). Records the candidate's Action once and queues its evaluation, which creates the Tasks: the answer carries the Action's id. A repeat is a 200 alreadyDone with the same id. 409 rules.candidate.action_exists, with actionEventIds, when Actions of the same type and date that the caller can read are already on the right: nothing is recorded. To record a further one, repeat the call with exactly those ids (any order), as knownActionEventIds. The right is read again on every call: 409 with the current actionEventIds when they are not the ones named, also when ids are named and none is found (actionEventIds is then empty). 503 rules.candidate.unavailable when they cannot all be read, or are more than {FactResolverCandidateAccess.MaxActions}."
-                + VersionRule)
+                + LeaveOutRule + VersionRule)
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/correct", CorrectCandidate)
@@ -96,7 +118,7 @@ public static partial class RulesEndpoints
             .WithName("CorrectRulesCandidate")
             .WithSummary("Correct a docket candidate and confirm it")
             .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date. When another correction was stored before, that one stands and the values of this call are not applied: 409 rules.candidate.earlier_correction once it is recorded, 503 rules.candidate.finishing until then."
-                + VersionRule)
+                + LeaveOutRule + VersionRule)
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/reassign", ReassignCandidate)
@@ -232,6 +254,22 @@ public static partial class RulesEndpoints
         return Results.Ok(ReviewCardBuilder.Card(candidate, queue.Today, visible, await queue.ReviewerAsync(candidate, ct)));
     }
 
+    internal static async Task<IResult> PreviewCandidate(Guid id, [FromBody] CandidatePreviewRequest? body, HttpContext http, CancellationToken ct)
+    {
+        if (Closer(http) is not { } reviewer)
+            return ReviewerUnknown(http);
+        if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
+            return ProblemDetailsHelper.UniformRecordNotFound(http);
+        if (!ReviewVersion.TryRead(body?.Version, checkedCandidate, out var version))
+            return VersionMissing(http);
+
+        var (refusal, preview) = await Dispositions(http).PreviewAsync(id, version, body!, http.User, reviewer, ct);
+        return preview is not null ? Results.Ok(preview)
+            : refusal!.Outcome == DispositionOutcome.Unavailable
+                ? ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.ChoiceUnavailable, "The plan of the Action cannot be shown now. Nothing was changed. Try again.", http)
+                : DispositionAnswer(refusal, http);
+    }
+
     internal static async Task<IResult> ConfirmCandidate(Guid id, [FromBody] CandidateConfirmRequest? body, HttpContext http, CancellationToken ct)
     {
         if (Closer(http) is not { } reviewer)
@@ -242,7 +280,7 @@ public static partial class RulesEndpoints
             return VersionMissing(http);
 
         return DispositionAnswer(
-            await Dispositions(http).ConfirmAsync(id, version, http.User, reviewer, http.TraceIdentifier, ct, body?.KnownActionEventIds), http);
+            await Dispositions(http).ConfirmAsync(id, version, http.User, reviewer, http.TraceIdentifier, ct, body?.KnownActionEventIds, body?.LeaveOut), http);
     }
 
     internal static async Task<IResult> CorrectCandidate(Guid id, [FromBody] CandidateCorrectionRequest? body, HttpContext http, CancellationToken ct)
@@ -324,6 +362,8 @@ public static partial class RulesEndpoints
             case DispositionOutcome.Refused when result.Code == GateCodes.RightClosed:
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.RightClosed,
                     "The right is closed. Nothing was recorded. If the Action should be recorded, the right must be reopened first." + notApplied, http);
+            case DispositionOutcome.Refused or DispositionOutcome.Unavailable when ChoiceProblem(result.Code) is { } problem:
+                return ReviewProblem(problem.Status, result.Code!, problem.Detail + " Nothing was stored." + notApplied, http);
             case DispositionOutcome.Refused when result.Code == GateCodes.AssigneeInvalid:
                 // One text for every cause: it does not say why.
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.AssigneeInvalid,
@@ -359,6 +399,21 @@ public static partial class RulesEndpoints
                     "The review queue is not available, and it is not known whether this was applied. Read the candidate again before you do anything else.", http);
         }
     }
+
+    /// <summary>What the answer says when the Tasks to leave out were not taken (task 408b-2); null for any other code.</summary>
+    private static (int Status, string Detail)? ChoiceProblem(string? code) => code switch
+    {
+        GateCodes.ChoiceNotAvailable => (StatusCodes.Status422UnprocessableEntity, "Tasks cannot be left out here yet. Send the request without leaveOut."),
+        GateCodes.ChoiceInvalid => (StatusCodes.Status400BadRequest,
+            $"leaveOut takes at most {TaskChoiceDoor.MaxTasks} Tasks, each with its taskId and its dueDate (yyyy-MM-dd), and a reason of at most {TaskChoiceDoor.MaxReasonLength} characters."),
+        GateCodes.ChoiceNotAsPlanned => (StatusCodes.Status409Conflict, "The Tasks in leaveOut are not in the plan as it is now. Look at the plan again."),
+        GateCodes.ChoiceReasonNeeded => (StatusCodes.Status422UnprocessableEntity, "A Task in leaveOut can only be left out with a reason."),
+        GateCodes.ChoiceDuplicate => (StatusCodes.Status400BadRequest, "leaveOut names a Task twice."),
+        GateCodes.ChoiceTooLate => (StatusCodes.Status409Conflict, "The candidate's Action is recorded already, so no Task can be left out any more. Send the request without leaveOut."),
+        GateCodes.ChoiceOwnerNotDecided => (StatusCodes.Status422UnprocessableEntity, "It is not decided who will own the Action, so what is left out could not be kept."),
+        GateCodes.ChoiceUnavailable => (StatusCodes.Status503ServiceUnavailable, "The plan that leaveOut is checked against cannot be made now. Try again."),
+        _ => null,
+    };
 
     private static IResult ReviewProblem(int status, string code, string detail, HttpContext http) => Results.Problem(
         statusCode: status, detail: detail,

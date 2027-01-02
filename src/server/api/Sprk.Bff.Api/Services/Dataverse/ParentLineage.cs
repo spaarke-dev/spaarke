@@ -540,7 +540,7 @@ internal static class InheritedAccessPermission
     /// <remarks>Component Justification (CLAUDE.md §11): <see cref="MostRestrictive"/> returns null for an unknown value and
     /// <c>FilingPermission.Rank</c> ranks a carried value; neither answers "is this own-row value Restricted for a reader",
     /// which six readers across Api, Infrastructure and Services ask, so one predicate keeps their answer identical.</remarks>
-    internal static bool RanksAsRestricted(int? value) => value is { } v && v != Standard && v != Limited;
+    internal static bool RanksAsRestricted(int? value) => Spaarke.Dataverse.Invariants.AccessPermissionLevels.RanksAsRestricted(value);
 
     /// <summary>The tables whose value is inherited (round 81). Work assignments and projects are tasks 174/175.</summary>
     internal static readonly IReadOnlySet<string> Tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -1394,6 +1394,8 @@ internal static class InheritedAccessPermission
     /// the app-only access-column refusal set. Their writers are typed: <see cref="Sprk.Bff.Api.Services.Finance.RuleSetService"/>,
     /// <c>ProcedureService</c> and <c>ProcedureAssignmentService</c>, which write through <see cref="IGenericEntityService"/> and do
     /// not ask this refusal. A rule set's record lookups file it (<c>SecureChildLineage</c>); its other columns are ordinary data.</item>
+    /// <item>Data-onboarding task 042. <c>sprk_importbatch</c>: the columns that name a person of the batch
+    /// (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.PersonColumns"/>). Their writers are typed: the onboarding routes.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>
@@ -1506,6 +1508,10 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn,
                 "sprk_firm",
             },
+            // Data-onboarding task 042: the persons of an import batch. Their writers are the onboarding routes, through ImportBatchStore and
+            // OnboardingBatchCreateService.
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.EntityName] = new HashSet<string>(
+                Spaarke.Dataverse.Onboarding.ImportBatchStore.PersonColumns, StringComparer.OrdinalIgnoreCase),
         };
 
     /// <summary>

@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Finance;
 
 namespace Sprk.Bff.Api.Services.Ai.Workflows;
@@ -188,6 +189,16 @@ public class MatterSummaryWorkflow : ICodedWorkflow
 
     /// <inheritdoc />
     public string WorkflowClassRef => nameof(MatterSummaryWorkflow);
+
+    /// <inheritdoc />
+    public bool PutsArgumentsInPrompt => false;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// True: it reads the matter as the caller, calls the model and returns the summary. What saves the summary is the disposition of its
+    /// Binding (<see cref="BindingDisposition.WorkProduct"/>), which <see cref="DispositionRoutability"/> lists as writing.
+    /// </remarks>
+    public bool OnlyReads => true;
 
     /// <inheritdoc />
     /// <returns>The normalized <c>sum-chat-v1</c> output as a <see cref="JsonElement"/>.</returns>
@@ -526,7 +537,7 @@ public class MatterSummaryWorkflow : ICodedWorkflow
 
     internal static DocumentFact BuildDocumentFact(JsonElement row) => new()
     {
-        Name = Clip(Str(row, "sprk_documentname"), MaxNameChars),
+        Name = Clip(ModelFileName.IfNamed(Str(row, "sprk_documentname")), MaxNameChars),
         Tldr = Clip(Str(row, "sprk_filetldr"), MaxDocumentTldrChars),
         Summary = Clip(Str(row, "sprk_filesummary"), MaxDocumentSummaryChars),
         CreatedOn = DateOnlyOf(row, "createdon"),

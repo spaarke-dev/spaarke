@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -334,10 +335,8 @@ public class SprkChatAgentFactory
     /// spaarkeai-assistant-enhancements-r2 FR-A3 (Active-tab awareness / focus-stamp): the
     /// <c>WorkspaceTab.Id</c> of the tab the user has explicitly focused, sourced from the client
     /// focus-stamp (<c>ChatSendMessageRequest.ActiveContext.TabId</c>). Forwarded to
-    /// <see cref="BuildWorkspaceStateBlock"/> so the "(active)" label prefers the explicit focus-stamp
-    /// over the legacy <c>UpdatedAt</c>-most-recent heuristic. The active tab then contributes its
-    /// COMPACT content shape while background tabs stay metadata-only (FR-A4, ADR-015 Path A). Default
-    /// <c>null</c> = no focus-stamp → the <c>UpdatedAt</c> fallback governs unchanged (backward compatible).
+    /// <see cref="BuildWorkspaceStateBlock"/>, which labels that tab "(active)". Default
+    /// <c>null</c> = no focus-stamp: no tab is labeled.
     /// </param>
     /// <param name="liveTabs">
     /// spaarkeai-assistant-enhancements-r3 task 011 (FR-03 re-point): the LIVE open workspace tabs,
@@ -356,6 +355,13 @@ public class SprkChatAgentFactory
     /// the chat request. Forwarded verbatim into the single active-item slot of
     /// <see cref="BuildWorkspaceStateBlock"/>. ADR-015: id-not-content — the handle NEVER carries item
     /// content; all content is tool-fetched by id. Null = no active item published → empty slot.
+    /// </param>
+    /// <param name="turnScanInput">
+    /// The parts of this turn's composed message, for the prompt check. Null = the message is scanned whole, as the prompt.
+    /// </param>
+    /// <param name="outerSafetyPerimeter">
+    /// For a nested turn: the answer of the message check of the turn that it runs in, which the nested turn takes over when there is
+    /// none (<see cref="SafetyPerimeterSignal"/>). Null for a turn of its own.
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
@@ -395,6 +401,8 @@ public class SprkChatAgentFactory
         // context's AdvisoryToolAllowList stays null = inert projection; no prompt override).
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
+        ChatTurnScanInput? turnScanInput = null,
+        SafetyPerimeterSignal? outerSafetyPerimeter = null,
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
@@ -795,12 +803,11 @@ public class SprkChatAgentFactory
         // Its PRODUCER — PromptShieldChatMiddleware — is wired onto the live pipeline (below, outermost)
         // ONLY when AiSafety:PromptShield:ChatPipelineEnabled=true (default false = byte-identical to
         // pre-F-8). When enabled we create ONE per-turn signal holder shared between the gate wrap-sites
-        // (readers, via the overlay-2 probe) and the shield middleware (the writer). When disabled the
-        // holder stays null and the gate probe stays null exactly as before this task — no scan, no
-        // block, unfed overlay.
+        // (readers) and the shield middleware (the writer). When disabled the holder is null — no scan, no
+        // block, unfed overlay. The holder of a nested turn lies over the one of the turn that it runs in.
         var promptShieldChatEnabled =
             PromptShieldChatMiddleware.IsChatPipelineEnabled(_serviceProvider.GetService<IConfiguration>());
-        var safetyPerimeterSignal = promptShieldChatEnabled ? new SafetyPerimeterSignal() : null;
+        var safetyPerimeterSignal = promptShieldChatEnabled ? new SafetyPerimeterSignal(outerSafetyPerimeter) : null;
 
         for (var i = 0; i < tools.Count; i++)
         {
@@ -809,15 +816,19 @@ public class SprkChatAgentFactory
                 && PendingPlanManager.RequiresConfirmation(declaredClass))
             {
                 // dispatchUncertaintyProbe stays null (no live routing-confidence producer reaches this
-                // gate; ambiguity is covered by layer 1 — the agent asking). safetyPerimeterDegradedProbe
-                // now reads THIS turn's PromptShield fail-open verdict from the shared signal when the
-                // shield is enabled; otherwise it stays null (unfed overlay, byte-identical to pre-F-8).
-                // The value flows from the probe — never hardcoded (the anti-shim gate tests fail if it were).
+                // gate; ambiguity is covered by layer 1 — the agent asking). The gate reads THIS turn's
+                // PromptShield fail-open verdict from the shared signal when a tool is called; the signal is
+                // null when the shield is off.
                 tools[i] = new SideEffectGateAIFunction(
                     adapter, declaredClass, _serviceProvider, tenantId, sessionId, _logger, sseWriter,
-                    safetyPerimeterDegradedProbe: safetyPerimeterSignal is null
-                        ? null
-                        : () => safetyPerimeterSignal.Degraded);
+                    safetyPerimeter: safetyPerimeterSignal);
+            }
+            else if (safetyPerimeterSignal is not null
+                && tools[i] is ToolHandlerToAIFunctionAdapter ungated
+                && !ChatToolHandlerReads.OnlyReads(ungated.Tool))
+            {
+                // Its row asks for no confirmation, and its handler does more than read.
+                tools[i] = new UnansweredCheckAIFunction(ungated, safetyPerimeterSignal, sessionId, _logger);
             }
         }
 
@@ -879,8 +890,9 @@ public class SprkChatAgentFactory
                     // (elicitation_modal event); null on non-chat surfaces (degrades to
                     // loop elicitation inside the tool). modelTierOverride (task 011) rides
                     // along the same way — captured once per turn, forwarded verbatim.
+                    // safetyPerimeterSignal is the holder that the gate above reads; null when the shield is off.
                     tools.Add(new BindingCapabilityTool(
-                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride));
+                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride, safetyPerimeterSignal));
                 }
 
                 _logger.LogInformation(
@@ -1099,7 +1111,7 @@ public class SprkChatAgentFactory
         // === Middleware pipeline (AIPL-057, AIPU-072; F-8 shield outermost) ===
         // Wrap order: ContentSafety (innermost) -> CostControl -> Telemetry -> Routing -> PromptShield
         // (outermost, F-8, only when enabled). The outermost middleware executes first on each call.
-        agent = WrapWithMiddleware(agent, tenantId, sessionId, safetyPerimeterSignal);
+        agent = WrapWithMiddleware(agent, tenantId, sessionId, safetyPerimeterSignal, turnScanInput);
 
         return agent;
     }
@@ -1129,8 +1141,10 @@ public class SprkChatAgentFactory
     /// (<see cref="PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey"/>). When null the shield is
     /// NOT added — the pipeline is byte-identical to pre-F-8.
     /// </param>
+    /// <param name="turnScanInput">The parts of this turn's composed message, for the shield.</param>
     private ISprkChatAgent WrapWithMiddleware(
-        ISprkChatAgent agent, string tenantId, string sessionId, SafetyPerimeterSignal? safetyPerimeterSignal)
+        ISprkChatAgent agent, string tenantId, string sessionId, SafetyPerimeterSignal? safetyPerimeterSignal,
+        ChatTurnScanInput? turnScanInput)
     {
         // 1. Content safety (innermost — filters before other middleware processes tokens)
         agent = new AgentContentSafetyMiddleware(
@@ -1181,7 +1195,8 @@ public class SprkChatAgentFactory
                 _serviceProvider,
                 safetyPerimeterSignal,
                 sessionId,
-                _logger);
+                _logger,
+                turnScanInput);
         }
 
         return agent;
@@ -1229,8 +1244,9 @@ public class SprkChatAgentFactory
     /// deleted; capability tools carry the file-id vocabulary via their input schemas):
     /// <code>
     /// Session Files: This chat session has {N} uploaded file(s) available for tool calls:
-    /// {comma-separated fileNames}. When a capability needs these files (e.g. summarize),
-    /// pass their file IDs in the tool call's fileIds argument: {comma-separated fileIds}.
+    /// {name} [fileId {id}], ... When a tool needs a file, pass its fileId in the tool's fileId or fileIds argument, never its name.
+    /// Their text is not in this prompt: unless it is in the conversation, read a file with a tool
+    /// before you say what it contains.
     /// </code>
     /// </para>
     /// <para>
@@ -1277,9 +1293,15 @@ public class SprkChatAgentFactory
             ? null
             : usable.FirstOrDefault(f => string.Equals(f.FileId, activeSessionFileId, StringComparison.Ordinal));
 
-        var fileNames = string.Join(", ", usable.Select(f =>
-            ReferenceEquals(f, activeFile) ? $"{f.FileName} (active)" : f.FileName));
-        var fileIds = string.Join(", ", usable.Select(f => f.FileId));
+        // Each name stands with its own id (#470): from two separate lists the model passed the name as the id.
+        var fileList = string.Join(", ", usable.Select(f =>
+            $"{ModelFileName.Of(f.FileName)}{(ReferenceEquals(f, activeFile) ? " (active)" : string.Empty)}"
+            + $"{(SessionFileTextCheck.UseOf(f) switch
+            {
+                SessionFileUse.Refused => " (you cannot use its content; the user can open it)",
+                SessionFileUse.NotInFull => " (its text could not be checked in full, so you cannot use it; tell the user, who can open it or add a smaller part of it)",
+                _ => string.Empty,
+            })} [fileId {f.FileId}]"));
         var pluralSuffix = usable.Count == 1 ? string.Empty : "s";
 
         // Two leading newlines isolate the suffix as its own paragraph so the LLM does
@@ -1287,8 +1309,9 @@ public class SprkChatAgentFactory
         // Task 044: tool-agnostic wording — the deleted generic playbook dispatcher is no
         // longer named; capability tools accept the session file IDs via their declared
         // fileIds argument.
-        var suffix = $"\n\nSession Files: This chat session has {usable.Count} uploaded file{pluralSuffix} available for tool calls: {fileNames}. " +
-               $"When a capability needs these files (e.g. summarize), pass their file IDs in the tool call's fileIds argument: {fileIds}.";
+        var suffix = $"\n\nSession Files: This chat session has {usable.Count} uploaded file{pluralSuffix} available for tool calls: {fileList}. " +
+               "When a tool needs a file, pass its fileId in the tool's fileId or fileIds argument, never its name. Their text is not in this prompt: unless it is in the conversation, " +
+               "read a file with a tool before you say what it contains.";
 
         // spaarkeai-compose-r2: when an active document is set, tell the LLM it is the default
         // target for "this/the document" (omitting fileIds), and that targeting other or ALL
@@ -1298,7 +1321,7 @@ public class SprkChatAgentFactory
         {
             suffix +=
                 $" When the user says \"this document\"/\"the document\" or omits a file, the ACTIVE file " +
-                $"({activeFile.FileName}, fileId {activeFile.FileId}) is the default target; to summarize other " +
+                $"({ModelFileName.Of(activeFile.FileName)}, fileId {activeFile.FileId}) is the default target; to summarize other " +
                 $"files or ALL files, pass their fileIds explicitly.";
         }
 
@@ -1541,12 +1564,9 @@ public class SprkChatAgentFactory
     /// </para>
     /// <para>
     /// <b>Active tab convention</b> (spaarkeai-assistant-enhancements-r2 FR-A3/A4): when a
-    /// client focus-stamp is supplied (<paramref name="activeContextTabId"/> matching a visible
-    /// tab's <c>Id</c>), THAT tab is labeled "(active)" — preferred over the legacy
-    /// <c>UpdatedAt</c>-most-recent heuristic. When no focus-stamp is present (or it matches no
-    /// visible tab), the <c>UpdatedAt</c>-max tab is labeled active (backward-compatible fallback,
-    /// preserved from task 053). The active tab contributes its COMPACT content shape; background
-    /// tabs contribute metadata-only fields (FR-A4, ADR-015 Path A exception).
+    /// client focus-stamp names a listed tab (<paramref name="activeContextTabId"/> matching its
+    /// <c>Id</c>), that tab is listed first and labeled "(active)". Otherwise no tab is labeled.
+    /// The other tabs are listed by <c>UpdatedAt</c>, most recent first.
     /// </para>
     /// </remarks>
     internal const int WorkspaceStateBlockMaxChars = 500;
@@ -1594,26 +1614,20 @@ public class SprkChatAgentFactory
 
         if (visible.Count == 0 && activeItem is null) return string.Empty;
 
-        // Default ordering: most-recent UpdatedAt first (preserved from task 053 v1).
+        // Most recent UpdatedAt first.
         var ordered = visible.OrderByDescending(p => p.Tab.UpdatedAt).ToList();
 
-        // spaarkeai-assistant-enhancements-r2 FR-A3: prefer the explicit client focus-stamp over
-        // the UpdatedAt-most-recent heuristic. When the stamp's tabId matches a visible tab, hoist
-        // it to the front so it becomes "Tab 1 (active)". When there is no stamp — or the stamp
-        // matches no visible tab (stale/closed tab) — the UpdatedAt-max tab stays active (backward-
-        // compatible fallback). Deterministic labeling only; no intent classification (ADR-039).
-        // After this hoist, the active tab is ALWAYS at index 0.
-        if (!string.IsNullOrWhiteSpace(activeContextTabId))
+        // The active tab is the listed one that the client focus-stamp names; it goes first. A missing, blank or
+        // unmatched stamp leaves no tab active. Deterministic labeling only; no intent classification (ADR-039).
+        var stampIndex = string.IsNullOrWhiteSpace(activeContextTabId)
+            ? -1
+            : ordered.FindIndex(p => string.Equals(p.Tab.Id, activeContextTabId, StringComparison.Ordinal));
+        var hasActiveTab = stampIndex >= 0;
+        if (stampIndex > 0)
         {
-            var stampIndex = ordered.FindIndex(p =>
-                string.Equals(p.Tab.Id, activeContextTabId, StringComparison.Ordinal));
-            if (stampIndex > 0)
-            {
-                var active = ordered[stampIndex];
-                ordered.RemoveAt(stampIndex);
-                ordered.Insert(0, active);
-            }
-            // stampIndex == 0 → already active; stampIndex < 0 → no match → UpdatedAt fallback.
+            var active = ordered[stampIndex];
+            ordered.RemoveAt(stampIndex);
+            ordered.Insert(0, active);
         }
 
         var sb = new System.Text.StringBuilder();
@@ -1621,13 +1635,17 @@ public class SprkChatAgentFactory
         if (ordered.Count > 0)
         {
             sb.Append("\n\n## Workspace State\n");
-            sb.Append("The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            sb.Append(hasActiveTab
+                ? "The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n"
+                : "The tabs the user has marked visible to the assistant. Each tab is IDENTITY ONLY — type + label (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            if (!hasActiveTab && activeItem is null)
+                sb.Append("None of them is marked as the active one: when the user means one of these tabs without naming it, ask which one.\n");
 
             var truncatedAt = -1;
             for (var i = 0; i < ordered.Count; i++)
             {
                 var (tab, state) = ordered[i];
-                var isActive = i == 0;
+                var isActive = hasActiveTab && i == 0;
                 var activeMarker = isActive ? " (active)" : "";
 
                 // R3 task 011 (FR-03): the per-tab emission is TRIMMED to EXACTLY
@@ -1640,7 +1658,7 @@ public class SprkChatAgentFactory
                 // by id downstream (ADR-015 Path A, honest). This is the id-not-content
                 // boundary the project rests on — the trim is proven by a governance test.
                 var label = ResolveTabLabel(tab, state);
-                var block = $"- Tab {i + 1}{activeMarker}: widgetType={tab.WidgetType} label=\"{label}\"\n";
+                var block = $"- Tab {i + 1}{activeMarker}: widgetType={ModelFileName.Of(tab.WidgetType)} label=\"{label}\"\n";
 
                 if (sb.Length + block.Length > WorkspaceStateBlockMaxCharsRich)
                 {
@@ -1670,9 +1688,12 @@ public class SprkChatAgentFactory
             }
             sb.Append("\n### Active Item\n");
             sb.Append("The item the user is currently acting on. Identity handle only — fetch its content by id via the appropriate tool (ADR-015: no content is carried here).\n");
-            sb.Append($"- id: {activeItem.Id}\n");
-            sb.Append($"- type: {activeItem.Type}\n");
-            sb.Append($"- label: \"{activeItem.Label}\"\n");
+            sb.Append($"- id: {ActiveItemIdOf(activeItem.Id)}\n");
+            if (ActiveItemTypes.TryGetValue(activeItem.Type, out var activeItemType))
+            {
+                sb.Append($"- type: {activeItemType}\n");
+            }
+            sb.Append($"- label: \"{ModelFileName.Of(activeItem.Label)}\"\n");
         }
 
         return sb.ToString();
@@ -1695,7 +1716,7 @@ public class SprkChatAgentFactory
     private static string ResolveTabLabel(WorkspaceTab tab, WorkspaceTabVisibleState? state)
     {
         if (!string.IsNullOrWhiteSpace(tab.DisplayName))
-            return tab.DisplayName!.Trim();
+            return ModelFileName.Of(tab.DisplayName);
 
         var derived = state switch
         {
@@ -1705,8 +1726,15 @@ public class SprkChatAgentFactory
             _ => null,
         };
 
-        return !string.IsNullOrWhiteSpace(derived) ? derived! : tab.WidgetType;
+        return ModelFileName.Of(!string.IsNullOrWhiteSpace(derived) ? derived : tab.WidgetType);
     }
+
+    /// <summary>The kinds of active item that the pages send.</summary>
+    private static readonly HashSet<string> ActiveItemTypes = new(StringComparer.OrdinalIgnoreCase) { "compose", "document", "email" };
+
+    /// <summary>A GUID in the form it came in (with or without hyphens); any other id as one short line.</summary>
+    private static string ActiveItemIdOf(string id) =>
+        Guid.TryParse(id, out var guid) ? guid.ToString(id.Trim().Length == 32 ? "N" : "D") : ModelFileName.Of(id);
 
     /// <summary>
     /// R6 Task 074 (Pillar 9 / FR-57) — server-side derivation of the agent-visible state
@@ -2026,7 +2054,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.DocumentViewer d:
-                sb.Append($"  filename: {d.Filename}\n");
+                sb.Append($"  filename: {ModelFileName.Of(d.Filename)}\n");
                 sb.Append($"  mimeType: {d.MimeType}\n");
                 sb.Append($"  sizeBytes: {d.SizeBytes}\n");
                 sb.Append($"  hasSelection: {(d.HasSelection ? "true" : "false")}\n");
@@ -2036,7 +2064,7 @@ public class SprkChatAgentFactory
                 break;
 
             case WorkspaceTabVisibleState.Dashboard db:
-                sb.Append($"  dashboardName: {db.DashboardName}\n");
+                sb.Append($"  dashboardName: {ModelFileName.IfNamed(db.DashboardName)}\n");
                 if (!string.IsNullOrWhiteSpace(db.LastViewedSection))
                     sb.Append($"  lastViewedSection: {db.LastViewedSection}\n");
                 break;
@@ -2053,8 +2081,8 @@ public class SprkChatAgentFactory
             case WorkspaceTabVisibleState.Email em:
                 // subject/from/date/threadId are identity/metadata fields — always emitted
                 // (background tabs included), mirroring DocumentViewer's filename/mimeType.
-                sb.Append($"  subject: {em.Subject}\n");
-                sb.Append($"  from: {em.From}\n");
+                sb.Append($"  subject: {ModelFileName.IfNamed(em.Subject)}\n");
+                sb.Append($"  from: {ModelFileName.IfNamed(em.From)}\n");
                 sb.Append($"  date: {em.Date}\n");
                 if (!string.IsNullOrWhiteSpace(em.ThreadId))
                     sb.Append($"  threadId: {em.ThreadId}\n");

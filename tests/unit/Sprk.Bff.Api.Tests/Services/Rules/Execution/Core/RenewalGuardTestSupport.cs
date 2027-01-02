@@ -87,8 +87,15 @@ internal static class RenewalGuards
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Parse("0405a000-0000-4000-8000-0000000000aa"));
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => new EntityCollection());
+        NoRuns(entities);
         return entities.Object;
     }
+
+    /// <summary>No run row is there, as Dataverse says it: nobody left out a Task (task 408b-2).</summary>
+    public static void NoRuns(Mock<IGenericEntityService> entities) =>
+        entities.Setup(e => e.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" })));
 
     /// <summary>IP's reader of the reinstatements <paramref name="records"/> gives at each read; a fault it throws is a query that failed.</summary>
     public static IpReinstatementReader Reinstatements(Func<IReadOnlyList<Entity>> records)
@@ -105,7 +112,7 @@ internal static class RenewalGuards
         Spaarke.Rules.Evaluation.FactSnapshot facts, Guid rightId, IReadOnlyList<Entity> records)
     {
         var reader = Reinstatements(() => records);
-        IReadOnlyList<KeyValuePair<string, FactValue>> said = reader.ReadAsync([rightId], reader.NewIdentities(), CancellationToken.None).GetAwaiter().GetResult()[rightId] switch
+        IReadOnlyList<KeyValuePair<string, FactValue>> said = reader.ReadAsync([rightId], reader.NewIdentities(), IpReinstatementReader.EveryRecord, CancellationToken.None).GetAwaiter().GetResult()[rightId] switch
         {
             IpLastingReinstatement.Found found =>
             [
@@ -126,7 +133,7 @@ internal static class RenewalGuards
         var lease = new ProcessLocalScheduledJobLease();
         return new IpRenewalPeriodWriter(entities, new RecordOwnershipResolverDouble(), lease,
             new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => throw new InvalidOperationException("reads only"),
-                (_, _) => throw new InvalidOperationException("reads only"), TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
+                (_, _) => throw new InvalidOperationException("reads only"), Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
             Shared.Ip.IpReinstatementSamples.NoneReader(), new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
             NullLogger<IpRenewalPeriodWriter>.Instance);
     }
@@ -142,9 +149,9 @@ internal static class RenewalGuards
     public static PlanExecutor Executor(
         OutcomeHandlerRegistry handlers, IEngineEventCreator creator, GateSettings? settings = null, ILogger<PlanExecutor>? logger = null,
         IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IGenericEntityService? tasks = null,
-        IpReinstatementReader? reinstatements = null) =>
+        IpReinstatementReader? reinstatements = null, RunRecorder? runs = null) =>
         new(handlers, creator, settings ?? GateSettings.None, Guard(entities, inputs, lease, reinstatements), new RenewalPeriodTaskGuard(tasks ?? NoRows(), NullLogger<RenewalPeriodTaskGuard>.Instance),
-            Events(tasks ?? NoRows()), new RunRecorder(tasks ?? NoRows(), new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
+            Events(tasks ?? NoRows()), runs ?? new RunRecorder(tasks ?? NoRows(), new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
             logger ?? NullLogger<PlanExecutor>.Instance);
 
     /// <summary>The engine's Event writer over <paramref name="entities"/>.</summary>

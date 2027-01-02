@@ -275,6 +275,9 @@ internal static class SecureChildLineage
                 // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1). Appended last, so no existing primary order changes;
                 // a secure family makes the record secure like any other parent. Not on the Signal row (uac-r2, 2026-12-09).
                 .Concat(IpRegarding)
+                // spaarke-data-onboarding-r1 task 046: a Don't Monitor decision about a budget or a budget revision. Last, so no existing
+                // primary order changes. Not on the Signal row.
+                .Concat(Regarding("sprk_budget", "sprk_budgetrevision"))
                 .ToArray()),
         // A document's record links come from the ONE declaration of that vocabulary (DocumentLinkFields — a second copy
         // drifts silently; DocumentLinkVocabularyGuardTests), minus the links that are relationships rather than filing
@@ -333,8 +336,8 @@ internal static class SecureChildLineage
         // a family, so a row under one is never theirs. sprk_matterid on a right (and on the family) is left out: it CITES a
         // matter (FR-28, set by hand) and files nothing (OwnershipParents.IsCitation). sprk_ipinventor is a person
         // reused across families, filed under none, so it is not a child.
-        T(IpRight, "sprk_iprights", ExternalMarker.Never,
-            ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_parentrightid", IpRight)),
+        // The right's lookups are the shared definition, which the chain of a right is read by too (rules-engine-r1 task 414c).
+        T(IpRight, "sprk_iprights", ExternalMarker.Never, [.. Spaarke.Dataverse.Ip.Reading.IpRightParents.FilingLookups]),
         T("sprk_iprightlink", "sprk_iprightlinks", ExternalMarker.Never,
             ("sprk_fromrightid", IpRight), ("sprk_regardingipfamily", IpFamily), ("sprk_torightid", IpRight)),
         T("sprk_ipinventorlink", "sprk_ipinventorlinks", ExternalMarker.Never,

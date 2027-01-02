@@ -43,10 +43,28 @@ public static class RecordColumnSets
 
     /// <summary>
     /// The columns a caller may never name on a secure root (matter, project, work assignment): its SPE container, the secure
-    /// business unit it is isolated in, and its Access Permission (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
+    /// business unit it is isolated in, its Access Permission, and its Don't Monitor flag (<see cref="MonitoringFlagColumn"/>)
+    /// (<c>RecordTableRules</c> <c>TableServerOwnedColumns</c>).
     /// </summary>
     public static readonly FrozenSet<string> RootServerOwnedColumns = Of(
-        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+        "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", MonitoringFlagColumn);
+
+    /// <summary>
+    /// A record's Don't Monitor flag (data-onboarding task 041), on ten tables: matter, project, communication, event, to-do, work
+    /// assignment, invoice, service request, budget and budget revision. It is refused in a create's payload and as a field-mapping
+    /// target (<c>RecordTableRule.TableServerOwnedColumns</c>), and in every generic update, as the application or as the person
+    /// (<c>RecordTableRule.WriterOnlyColumns</c>). A refusal list only: a column on it need not exist in the environment, so
+    /// nothing may read or select a column because it is on one of these lists. Signal evaluation reads it by its own list
+    /// (<c>SignalGuardTerms</c>), after proving that it can.
+    /// <c>scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -IncludeDontMonitorFlag</c> creates and field-secures it.
+    /// </summary>
+    public const string MonitoringFlagColumn = "sprk_dontmonitor";
+
+    /// <summary>
+    /// The Don't Monitor flag (<see cref="MonitoringFlagColumn"/>) as a set: the list entry of a table that has no other column on that
+    /// list. Declared before <see cref="R1TableColumnPolicies"/>, which reads it: static initialisers run in textual order.
+    /// </summary>
+    public static readonly FrozenSet<string> MonitoringFlagOnly = Of(MonitoringFlagColumn);
 
     /// <summary>
     /// A document's access record (<c>AccessInheritance.Column</c>): the BFF writes it, never a caller or a mapping rule
@@ -264,11 +282,11 @@ public static class RecordColumnSets
         new Dictionary<string, TableColumnPolicy>(StringComparer.OrdinalIgnoreCase)
         {
             ["contact"] = TableColumnPolicy.None,
-            ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, FrozenSet<string>.Empty),
-            ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, FrozenSet<string>.Empty),
-            ["sprk_event"] = new(FrozenSet<string>.Empty, EventNumberColumn, EventWriterOnlyColumns),
+            ["sprk_matter"] = new(RootServerOwnedColumns, MatterNumberColumn, MonitoringFlagOnly),
+            ["sprk_project"] = new(RootServerOwnedColumns, ProjectNumberColumn, MonitoringFlagOnly),
+            ["sprk_event"] = new(MonitoringFlagOnly, EventNumberColumn, Of([.. EventWriterOnlyColumns, MonitoringFlagColumn])),
             ["sprk_communication"] = new(
-                Of(CommunicationAccessRecordColumn), null, Of(CommunicationAccessRecordColumn)),
+                Of(CommunicationAccessRecordColumn, MonitoringFlagColumn), null, Of(CommunicationAccessRecordColumn, MonitoringFlagColumn)),
             ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
@@ -281,6 +299,44 @@ public static class RecordColumnSets
     /// equal (the conversion of the BFF entry to this set is follow-up #4408's).
     /// </summary>
     public static readonly FrozenSet<string> CommunicationAccessColumns = Of("sprk_isinternalonly");
+
+    // ── the message columns of a communication ─────────────────────────────────────────────────────────────────
+
+    /// <summary>The table that holds a message (<see cref="MessageColumns"/>).</summary>
+    public const string MessageTable = "sprk_communication";
+
+    /// <summary>
+    /// The message columns of <see cref="MessageTable"/>: who sent the message to whom, its content, its times, its identifiers,
+    /// its attachments and its state. Only the services that own message rows write them (the send, the capture and the draft);
+    /// every general record writer refuses a write that names one (<c>RecordTableRules.RefuseMessageColumns</c>, in any key form
+    /// and on every row), and create-time field mapping leaves them alone.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Left out, with the reason:</b> <c>sprk_name</c> is a label of the record, and <c>sprk_privilegeclassification</c>
+    /// is an assessment about the message; neither is the message. <c>sprk_sentby</c>, <c>sprk_directrecipient</c> and
+    /// <c>sprk_communicationthread</c> are in <see cref="BffOwnedCommunicationColumns"/>, which every general writer refuses
+    /// too.</para>
+    /// <para><b>The onboarding load of history</b> writes these columns from a file, through its own writer
+    /// (<c>BulkRecordWriter</c>). Its field mapping from the filing parent fills none of them
+    /// (<see cref="FieldMappingFromFilingParentJudgment"/>).</para>
+    /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="BffOwnedCommunicationColumns"/> and the
+    /// communication rule's <c>WriterOnlyColumns</c>. Extension: a script field-secures exactly the first, and the create path
+    /// that the draft writers use and the rule selection both read the second, so neither can hold these columns. Cost of doing
+    /// nothing: the general writers and the create-time mapping would each need a list of their own.</para>
+    /// <para><b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c> (the columns of
+    /// <c>docs/data-model/sprk_communication.md</c>, and the writers that ask).</para>
+    /// </remarks>
+    public static readonly FrozenSet<string> MessageColumns = Of(
+        "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc",
+        "sprk_subject", "sprk_body", "sprk_bodyformat",
+        "sprk_sentat", "sprk_receiveddate", "overriddencreatedon",
+        "sprk_direction", "sprk_communicationtype",
+        "sprk_graphmessageid", "sprk_internetmessageid", "sprk_inreplyto", "sprk_acsmessageid", "sprk_acsthreadid", "sprk_correlationid",
+        "sprk_hasattachments", "sprk_attachmentcount",
+        "sprk_deliveredmailboxes", "sprk_savedbyusers",
+        "sprk_errormessage", "sprk_retrycount",
+        "sprk_isprivate", "sprk_isinternalonly",
+        "statuscode", "statecode");
 
     /// <summary>
     /// The R1 tables that are secure roots (the BFF's <c>InheritedAccessPermission.SecureRootColumns</c> keys, which are the

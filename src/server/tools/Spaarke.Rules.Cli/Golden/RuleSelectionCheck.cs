@@ -16,7 +16,7 @@ internal static class RuleSelectionCheck
         {
             Action = context.Action,
             Facts = context.Facts,
-            Rules = lookup.For(context.Action.TypeCode, context.OpenBlocks),
+            Rules = lookup.For(context.Action.TypeCode, context.OpenBlocks, context.LeftOut),
             Calendars = context.Calendars,
             Parameters = context.Parameters,
             Catalog = context.Catalog,
@@ -24,6 +24,7 @@ internal static class RuleSelectionCheck
             AsOf = context.AsOf,
             CalendarKnownAt = context.CalendarKnownAt,
             OpenBlocks = context.OpenBlocks,
+            LeftOut = context.LeftOut,
         });
 
         return PlanJson.Canonical(plan).AsSpan().SequenceEqual(PlanJson.Canonical(selected))

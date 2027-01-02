@@ -487,6 +487,26 @@ public class FrontDoorReturnTests
     }
 
     [Fact]
+    public async Task CopilotReturnAsync_ApprovedRun_ReturnsAsTheConsoleDoes_OnItsOwnChannel_WithOneBellAndNoEmail()
+    {
+        var entities = Entities();
+        var door = new CopilotTestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
+
+        var outcome = await door.ReturnAsync(Context(), default);
+        var again = await door.ReturnAsync(Context(), default);
+
+        door.Channel.Should().Be(IntakeChannels.Copilot);
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+        again.Should().Be(IntakeDoorReturnOutcome.Returned);
+        StoredLevel(External).Should().Be(Standard);
+        StoredLevel(Clean).Should().Be(Standard);
+        StoredLevel(Redline).Should().Be(Restricted);
+        _bells.Should().ContainSingle("one bell per run").Which.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Submitter);
+        _posts.Should().BeEmpty();
+        _events.Should().Equal("transaction", $"marker:{ConsoleReturn.BellMarker}={ConsoleReturn.BellKey(RunId)}", "bell");
+    }
+
+    [Fact]
     public async Task ConsoleReturnAsync_TheBell_CarriesNoDocumentOrRequestText()
     {
         // ADR-015: a fixed title and sentence plus the request number; no document names, clause text or request title.
@@ -884,6 +904,49 @@ public class FrontDoorReturnTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnAsync_NothingToReturn_TheConsoleSendsOneBell_AndReleasesNothing(bool numbered)
+    {
+        if (!numbered)
+            _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_servicerequestnumber", null);
+        var door = ConsoleDoor();
+
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        var bell = _bells.Should().ContainSingle().Subject;
+        bell.GetAttributeValue<string>("title").Should().Be("Your report was sent to docketing", "nobody reviewed it yet");
+        bell.GetAttributeValue<string>("body").Should().Be(
+            "Your report was received and sent to docketing for review. Nothing is docketed until a person confirms it."
+            + (numbered ? $" Request {RequestNumber}." : string.Empty));
+        _transactions.Should().BeEmpty();
+        foreach (var output in new[] { External, Clean, Redline })
+            StoredLevel(output).Should().Be(Restricted);
+    }
+
+    [Fact]
+    public async Task CopilotReturnAsync_NothingToReturn_SendsOneBell_OverARepeat_AndReleasesNothing()
+    {
+        var entities = Entities();
+        var door = new CopilotTestDoor(this, new CoreAncestorResolver(entities, SecureChildShareWorld.ColumnProbe(), _logs.CreateLogger<CoreAncestorResolver>()), entities);
+
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await door.ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _bells.Should().ContainSingle().Which.GetAttributeValue<string>("title").Should().Be("Your report was sent to docketing");
+        _transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_NothingToReturn_TheFrontDoorPostsNoMessage_BecauseNobodyApprovedTheRun()
+    {
+        (await Door().ReturnAsync(Context() with { NothingToReturn = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _events.Should().BeEmpty("no release, no marker and no message");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ReturnAsync_WithoutDocuments_WithAnOutputAlreadyOpen_Holds_AndTellsNothing(bool console)
@@ -1165,6 +1228,16 @@ public class FrontDoorReturnTests
     {
         public Dictionary<Guid, string?> Versions => test._files.Versions;
 
+        internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
+            Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
+    }
+
+    /// <summary>Task 044: the Copilot door, with the same seams as <see cref="ConsoleTestDoor"/>.</summary>
+    private sealed class CopilotTestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
+        : CopilotReturn(StoreOver(entities), test._files.Object, release, null!, entities,
+            new Sprk.Bff.Api.Services.NotificationService(entities, test._logs.CreateLogger<Sprk.Bff.Api.Services.NotificationService>()),
+            test._logs.CreateLogger<ConsoleReturn>())
+    {
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
             Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
     }

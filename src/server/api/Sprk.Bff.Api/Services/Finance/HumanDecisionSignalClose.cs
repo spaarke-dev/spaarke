@@ -21,13 +21,22 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// </remarks>
 internal static class HumanDecisionSignalClose
 {
+    /// <summary>#5004: the caller's rights could not be asked and nothing of the decision is saved.</summary>
+    internal const string CheckUnavailableText =
+        "Your permission to do this could not be checked right now. Nothing was changed. Try again.";
+
+    /// <summary>#5004: <see cref="CheckUnavailableText"/> when an earlier attempt may have saved a part, so "nothing was changed" is not claimed.</summary>
+    internal const string CheckUnavailableEarlierAttemptText =
+        "Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again.";
+
     /// <summary>The close the services call: <see cref="SignalWriter.CloseActedByDecisionAsync"/> (tests pass a fake).</summary>
     internal delegate Task<SignalAutomatedCloseOutcome> CloseActed(
         Guid signalId, Guid decisionRecordId, DateTime setReadAtUtc, string policyCode, Guid? decidedByUserId, CancellationToken ct);
 
     /// <summary>
     /// FR-51 for a human billing decision that closes Signals: AppendTo on <paramref name="core"/> and Write on every subject, asked as the
-    /// caller (<paramref name="callerBearerToken"/>) through the caller-rights probe. Every "could not answer" is a no.
+    /// caller (<paramref name="callerBearerToken"/>) through the caller-rights probe. A question Dataverse did not
+    /// answer is <see cref="DecisionCallerRefusal.Unavailable"/>, never a missing right (#5004); the calling service answers it 503.
     /// <para><b>A line subject is asked on its parent invoice</b> (ontology-r1 2026-10-20: line subject → Write on the parent invoice, D-90).
     /// Core User and Basic User hold only Read on <c>sprk_billingevent</c> (the application writes lines, D-90), so Write on a line would
     /// refuse every ordinary reviewer; the routes already require Write on the invoice (D-77). Every <c>sprk_billingevent</c> subject is

@@ -217,6 +217,10 @@ export interface AnalysisChunk {
    * disposition is not `surface_launch`.
    */
   consumerType?: string;
+  /** On the terminal `complete` chunk of a run over session files: the names of the files whose text was used. */
+  sourceFiles?: string[];
+  /** Beside `sourceFiles`: what to tell the person of newer files that the assistant does not use. */
+  fileNotes?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -377,6 +381,10 @@ export interface DispatchConsumerResult {
    * Undefined unless `disposition === 'surface_launch'`.
    */
   readonly consumerType?: string;
+  /** The names of the session files the result was made from; undefined for a run without session files. */
+  readonly sourceFiles?: ReadonlyArray<string>;
+  /** What to tell the person of newer session files that the assistant does not use; undefined when there is nothing. */
+  readonly fileNotes?: ReadonlyArray<string>;
 }
 
 /**
@@ -410,6 +418,22 @@ export class DispatchFailedError extends Error {
     super(message);
     this.name = 'DispatchFailedError';
   }
+}
+
+/** The code of a dispatch or a confirmation that can be sent again shortly (`SessionDispatchOrchestrator.cs`). */
+export const DISPATCH_TRY_AGAIN_CODE = 'dispatch.text-not-checked';
+
+/** What the person reads when the server did not run a capability on the texts of the request (`SessionDispatchOrchestrator.cs`). */
+const TEXT_FAILURE_BY_CODE: ReadonlyMap<string, string> = new Map([
+  ['dispatch.text-refused', 'This text cannot be used.'],
+  ['dispatch.text-not-checked-in-full', 'This text is too long to be checked in full. Use a shorter part of it.'],
+  [DISPATCH_TRY_AGAIN_CODE, 'This text could not be checked right now. Try again shortly.'],
+]);
+
+/** The sentence for a dispatch that was not run because of the texts it was given; `undefined` for every other error. */
+export function dispatchTextFailure(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' ? TEXT_FAILURE_BY_CODE.get(code) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -533,6 +557,8 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
     // (ADR-039 — the client re-derives nothing).
     let terminalDisposition: string | undefined;
     let terminalConsumerType: string | undefined;
+    let terminalSourceFiles: string[] | undefined;
+    let terminalFileNotes: string[] | undefined;
     // task 039 / D-F5: the terminal chunk's section reveal is staggered (see
     // progressiveSectionReveal.ts), so it outlives the synchronous consumeChunk call.
     // Tracked here so the dispatch doesn't resolve until pacing + streaming_complete
@@ -591,6 +617,12 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
           }
           if (typeof chunk.consumerType === 'string' && chunk.consumerType.length > 0) {
             terminalConsumerType = chunk.consumerType;
+          }
+          if (Array.isArray(chunk.sourceFiles)) {
+            terminalSourceFiles = chunk.sourceFiles;
+          }
+          if (Array.isArray(chunk.fileNotes)) {
+            terminalFileNotes = chunk.fileNotes;
           }
           sawComplete = true;
 
@@ -731,6 +763,8 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
         chips: capturedChips,
         disposition: terminalDisposition,
         consumerType: terminalConsumerType,
+        sourceFiles: terminalSourceFiles,
+        fileNotes: terminalFileNotes,
       };
     }
 
@@ -741,6 +775,8 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
       chips: capturedChips,
       disposition: terminalDisposition,
       consumerType: terminalConsumerType,
+      sourceFiles: terminalSourceFiles,
+      fileNotes: terminalFileNotes,
     };
   };
 }

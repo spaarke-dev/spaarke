@@ -89,6 +89,8 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | PlaybookSchedulerJob | Services.Ai | pending-coordination (PR #1507, PR #4196) | open PRs; its notification playbooks are being retired by ontology 131 |
 | SignalEvaluationTriggerHandler | Services.Signals | guarded-by-compiler-term (task 041) | Signals not edited here |
 | SignalReevaluationJob | Services.Signals | guarded-by-compiler-term (task 041) | Signals not edited here (SignalEvaluator is their shared reader) |
+| OnboardingBaselinePassJobHandler | Services.Onboarding | not-a-consumer | task 045: the baseline pass is about a batch's rows before they count, and writes only closed Signals; the Signal rules that read the rows carry task 041's term |
+| OnboardingBaselineCatchUp | Services.Onboarding | not-a-consumer | task 045: starts SignalReevaluationJob, which has its own verdict; reads no landing row |
 | AssignTaskEmailJobHandler, GateDecisionRecordJobHandler, RecordProcedureDecisionJobHandler, TodoAssigneeOwnerReconciliationJob | Services.Signals | not-a-consumer | user actions or sprk_todo (not landing) |
 | SpeContainerMembershipSyncJob | Services.Access | not-a-consumer | users and teams only |
 | DeletedDocumentIndexSweepJob, MatterTypeIndexSyncJob, StaleIndexNameReindexJob | Services.Ai.Jobs | not-a-consumer | act only on existing chunks or product index stamps |
@@ -103,6 +105,7 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | ExternalAccessReconciliationJob, FlaggedUserPlacementJob, GrantExpiryReminderJob, NoAccessShareReconciliationJob, SecureRecordIsolationCensusJob | Services.ExternalAccess | not-a-consumer | grants, users, census |
 | StoredFileReconcileJob, RecordRuleSetRetireJob | Services.Finance | not-a-consumer | not landing tables |
 | IntakeEngineCompletionJobHandler, IntakeEngineCompletionProcessor, IntakeEngineTimeoutJobHandler, IntakeRunJobHandler | Services.Intake | not-a-consumer | a user's intake run |
+| DurableRunJobHandler | Services.Ai.DurableWorkflows.Runner | not-a-consumer | a workflow run a person started over documents that person chose |
 | RecordPrefillJobHandler | Services.Records.Jobs | not-a-consumer | pre-fills a user's Copilot draft from the files they attached (PR #4566); reads and writes the draft only, no Dataverse row |
 | ContractEngineTimeoutJobHandler, ContractReviewJobHandler | Services.Ai.ContractEngine | not-a-consumer | a contract review a signed-in user started on one document (`StartAsCallerAsync`, `StartRedlineAsCallerAsync`); writes run records only |
 | AssignedAccessCreateGrantJobHandler, BillingRuleDraftJobHandler, IncomingCommunicationJobHandler | Services.Jobs.Handlers | not-a-consumer | user requests, new mail |
@@ -110,6 +113,7 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | InsightsIngestJobHandler | Services.Jobs.Insights | not-a-consumer | no landing table |
 | IpWizardRunCompletionJobHandler | Services.Ip | not-a-consumer | reads and links only the rights of its own wizard run (family and run key); a load of the IP tables is refused. Judge it again before the IP tables open to loads (slice 4f) |
 | CandidateResumeJob | Services.Rules.Execution.Intake | not-a-consumer | reads docket candidates only, rows this application created with its own seal and payload, and finishes the confirmation a person stored in one; acts on no landing row; ships off |
+| RenewalCheckJob | Services.Rules.Sweeps.RenewalCheck | not-a-consumer | compares rights with their renewal rows and Tasks and writes only sprk_renewalcheck, its own table; it starts no evaluation, changes no landing row and tells nobody. Decide again when tasks 405m and 405o give it something to raise; ships off |
 | OdpPollerJob | Services.Rules.Connectors.Odp | not-a-consumer | reads IP rights, not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f) |
 | TsdrPollerJob | Services.Rules.Connectors.Tsdr | not-a-consumer | reads IP rights, not a landing table (a load of the IP tables is refused), and acts on no landing row; ships off. Judge it again before the IP tables open to loads (slice 4f) |
 | ServiceBusJobProcessor | Services.Jobs | not-a-consumer | dispatcher; each handler carries its own verdict |

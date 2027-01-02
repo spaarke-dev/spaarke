@@ -2053,7 +2053,7 @@
               <displayname description="Outcome" languagecode="1033" />
             </displaynames>
             <Descriptions>
-              <Description description="The terminal outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled or on hold. A period is recorded when it has a terminal outcome." languagecode="1033" />
+              <Description description="The outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled, on hold or not paid. A period is recorded when it is paid, paid by another channel, abandoned or not paid." languagecode="1033" />
             </Descriptions>
             <options>
               <option value="100000000" ExternalValue="" IsHidden="0">
@@ -2086,13 +2086,18 @@
                   <label description="On hold" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000006" ExternalValue="" IsHidden="0">
+                <labels>
+                  <label description="Not paid" languagecode="1033" />
+                </labels>
+              </option>
             </options>
           </optionset>
           <displaynames>
             <displayname description="Outcome" languagecode="1033" />
           </displaynames>
           <Descriptions>
-            <Description description="The terminal outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled or on hold. A period is recorded when it has a terminal outcome." languagecode="1033" />
+            <Description description="The outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled, on hold or not paid. A period is recorded when it is paid, paid by another channel, abandoned or not paid." languagecode="1033" />
           </Descriptions>
         </attribute>
         <attribute PhysicalName="sprk_PaidOn">

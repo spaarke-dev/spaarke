@@ -122,7 +122,7 @@ export interface IInvoice {
   sprk_invoiceid: string;
   sprk_name: string;
   sprk_invoicenumber?: string;
-  sprk_invoicedate?: string;  // ISO date
+  sprk_invoicedate?: string;  // calendar day: "yyyy-MM-dd" once the column is Date Only, a midnight UTC timestamp before (#3859)
   sprk_vendororg?: string;
   sprk_description?: string;
   statuscode?: number;  // Standard Dataverse statuscode

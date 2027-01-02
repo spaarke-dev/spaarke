@@ -189,6 +189,34 @@ public class WorkProductRecordPersisterTests
             Times.Never);
     }
 
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_project")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_todo")]
+    [InlineData("sprk_workassignment")]
+    [InlineData("sprk_invoice")]
+    [InlineData("sprk_servicerequest")]
+    [InlineData("sprk_budget")]
+    [InlineData("sprk_budgetrevision")]
+    public async Task PersistAsync_RegistryRowTargetingTheMonitoringFlag_IsRefusedBeforeAnyWrite(string table)
+    {
+        // MUST FIRE (data-onboarding task 041): the Don't Monitor flag is writer-only on each of its ten tables.
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", (table, "sprk_dontmonitor"));
+
+        var act = () => CreateSut().PersistAsync(
+            BuildEntry(), BuildBinding(), new ChatHostContext(table, HostRecordId.ToString("D")));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain("Fix the registry row").And.Contain("changed only by Spaarke itself")
+            .And.Contain("record_update.changed_only_by_its_writer.column");
+        _dataverse.Verify(
+            d => d.PatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
     [Fact]
     public async Task PersistAsync_RegistryRowTargetingAnOrdinaryInvoiceColumn_IsStillWritten()
     {
@@ -201,6 +229,41 @@ public class WorkProductRecordPersisterTests
         await CreateSut().PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("invoice", HostRecordId.ToString("D")));
 
         patches.Should().ContainSingle().Which.Path.Should().Be($"sprk_invoices({HostRecordId:D})");
+    }
+
+    // ─── the message columns of a communication ───────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("sprk_body")]
+    [InlineData("sprk_subject")]
+    [InlineData("sprk_errormessage")]
+    public async Task PersistAsync_RegistryRowTargetingAMessageColumn_IsRefusedBeforeAnyWrite(string targetField)
+    {
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_communication", targetField));
+
+        var act = () => CreateSut().PersistAsync(
+            BuildEntry(), BuildBinding(), new ChatHostContext("sprk_communication", HostRecordId.ToString("D")));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain("Fix the registry row").And.Contain("record_write.message_services_only");
+        _dataverse.Verify(
+            d => d.PatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task PersistAsync_RegistryRowTargetingATriageColumnOfACommunication_IsStillWritten()
+    {
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_communication", "sprk_triagesummary"));
+        SetupEntitySet("sprk_communication", "sprk_communications");
+        var patches = CapturePatches();
+
+        await CreateSut().PersistAsync(
+            BuildEntry(), BuildBinding(), new ChatHostContext("sprk_communication", HostRecordId.ToString("D")));
+
+        patches.Should().ContainSingle().Which.Path.Should().Be($"sprk_communications({HostRecordId:D})");
     }
 
     // ─── rules-engine task 408b (uac-r2 ruling 4): an event's right, family and type are refused on shape alone ───────────

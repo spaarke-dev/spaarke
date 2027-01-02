@@ -66,6 +66,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\server\api\Sprk.Bff.Api\Sprk.Bff.Api.csproj" />
     <ProjectReference Include="..\..\..\src\server\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
+    <ProjectReference Include="..\..\..\src\server\shared\Spaarke.Rules.Data\Spaarke.Rules.Data.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- spaarkeai-mcp-bff-api-r1 task 025: the test-only console host (tests/integration/Mcp.Conformance.Host) reuses this assembly's internal
@@ -135,6 +136,18 @@
 
   <!-- appnotification option-set snapshot compared with AppNotificationOptions by AppNotificationOptionsTests. -->
   <ItemGroup>
+    <Content Include="..\Sprk.Onboarding.Job.Tests\Stages\Validate\Fixtures\validation-report-with-records.json" Link="Services\Onboarding\Fixtures\validation-report-with-records.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Sprk.Onboarding.Job.Tests\Stages\Validate\Fixtures\validation-report-with-people.json" Link="Services\Onboarding\Fixtures\validation-report-with-people.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Sprk.Onboarding.Job.Tests\Stages\Validate\Fixtures\validation-report-users-undecided.json" Link="Services\Onboarding\Fixtures\validation-report-users-undecided.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Sprk.Onboarding.Job.Tests\Stages\Validate\Fixtures\validation-report-code-lists-invalid.json" Link="Services\Onboarding\Fixtures\validation-report-code-lists-invalid.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Services\Fixtures\appnotification-options.snapshot.json" Link="Services\Fixtures\appnotification-options.snapshot.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

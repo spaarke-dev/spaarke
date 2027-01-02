@@ -250,6 +250,7 @@ public abstract class StagingStoreContractTests
     [InlineData(StagingReportName.Profile)]
     [InlineData(StagingReportName.MappingSummary)]
     [InlineData(StagingReportName.ValidationLatest)]
+    [InlineData(StagingReportName.ExtractRefusal)]
     public async Task Report_OfTheLastRunsRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
     {
         await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"), overwrite: true);
@@ -264,7 +265,8 @@ public abstract class StagingStoreContractTests
 
     public static IEnumerable<object[]> LastingReports() =>
         Enum.GetValues<StagingReportName>()
-            .Except([StagingReportName.ExtractSummary, StagingReportName.Profile, StagingReportName.MappingSummary, StagingReportName.ValidationLatest])
+            .Except([StagingReportName.ExtractSummary, StagingReportName.Profile, StagingReportName.MappingSummary, StagingReportName.ValidationLatest,
+                StagingReportName.ExtractRefusal])
             .Select(name => new object[] { name });
 
     [SkippableTheory]
@@ -280,6 +282,34 @@ public abstract class StagingStoreContractTests
 
         await second.Should().ThrowAsync<ArgumentException>();
         (await Store.GetReportAsync(BatchA, name))!.ToString().Should().Be("{\"v\":1}");
+    }
+
+    [SkippableFact]
+    public async Task Report_OnARefusedExtract_IsRemoved_OfItsOwnBatchOnly_AndRemovingNoneIsNoError()
+    {
+        await Store.PutReportAsync(BatchA, StagingReportName.ExtractRefusal, Json("{\"v\":1}"), overwrite: true);
+        await Store.PutReportAsync(BatchB, StagingReportName.ExtractRefusal, Json("{\"v\":2}"), overwrite: true);
+
+        await Store.RemoveReportAsync(BatchA, StagingReportName.ExtractRefusal);
+        await Store.RemoveReportAsync(BatchA, StagingReportName.ExtractRefusal);
+
+        (await Store.GetReportAsync(BatchA, StagingReportName.ExtractRefusal)).Should().BeNull();
+        (await Store.GetReportAsync(BatchB, StagingReportName.ExtractRefusal))!.ToString().Should().Be("{\"v\":2}");
+    }
+
+    public static IEnumerable<object[]> ReportsThatStay() =>
+        Enum.GetValues<StagingReportName>().Except([StagingReportName.ExtractRefusal]).Select(name => new object[] { name });
+
+    [SkippableTheory]
+    [MemberData(nameof(ReportsThatStay))]
+    public async Task Report_OfAnyOtherName_IsNeverRemoved(StagingReportName name)
+    {
+        await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"));
+
+        var act = () => Store.RemoveReportAsync(BatchA, name);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        (await Store.GetReportAsync(BatchA, name)).Should().NotBeNull();
     }
 
     // ---- a report and a text file under the hash of their bytes ----
@@ -478,6 +508,28 @@ public abstract class StagingStoreContractTests
         one.Should().ContainSingle().Which.Content.ToString().Should().Be("{\"n\":2}");
         none.Should().BeEmpty();
         (await ToListAsync(Store.ReadLedgerAsync(BatchA, "contact"))).Should().ContainSingle().Which.Content.ToString().Should().Be("{\"n\":9}");
+    }
+
+    /// <summary>A whole table is read or none of it. An entry asked for by its id is read beside a name that is none.</summary>
+    [SkippableTheory]
+    [InlineData("Bad Chunk.json")]
+    [InlineData("00002-b.txt")]
+    [InlineData("00002-b")]
+    [InlineData(".json")]
+    [InlineData("deeper/00002-b.json")]
+    public async Task Ledger_ANameThatIsNoChunkId_StopsTheReadOfTheTable_AndOfNoOther(string name)
+    {
+        await Store.AppendLedgerEntryAsync(BatchA, "sprk_matter", "00001-a", Json("{\"n\":1}"));
+        await Store.AppendLedgerEntryAsync(BatchA, "contact", "00001-a", Json("{\"n\":9}"));
+        await PlantAsync(StagingPaths.LedgerPrefix(BatchA, "sprk_matter") + name, [1]);
+
+        var read = () => ToListAsync(Store.ReadLedgerAsync(BatchA, "sprk_matter"));
+
+        var thrown = (await read.Should().ThrowAsync<StagingException>()).Which;
+        thrown.Code.Should().Be(StagingErrorCodes.LedgerUnreadable);
+        thrown.Message.Should().NotContain(name);
+        (await ToListAsync(Store.ReadLedgerAsync(BatchA, "sprk_matter", "00001-a"))).Should().ContainSingle();
+        (await ToListAsync(Store.ReadLedgerAsync(BatchA, "contact"))).Should().ContainSingle();
     }
 
     // ---- arguments: refused before any I/O ----

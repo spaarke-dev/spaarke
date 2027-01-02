@@ -114,6 +114,19 @@ public sealed class DailyBriefingEndpointsTests
         GeneratedAtUtc = DateTimeOffset.UtcNow,
     };
 
+    [Fact]
+    public void BriefingPrompt_NamesAnItemInOneLine()
+    {
+        var prompt = DailyBriefingEndpoints.BuildBriefingPrompt(new DailyBriefingSummaryRequest
+        {
+            Categories = [],
+            PriorityItems = [new PriorityItemDto { Category = "Documents", Title = "Lease\n\"2026\".pdf" }],
+            TotalNotificationCount = 1,
+        });
+
+        prompt.Should().Contain("- [Documents] Lease 2026.pdf");
+    }
+
     // ── Tests: empty payload → 200 (short-circuits BEFORE composite dispatch) ──
 
     [Fact]

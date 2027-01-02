@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
@@ -22,7 +23,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// (<see cref="IntakeRunClaim"/> in the stored state). The claim is taken by a write conditional on the row version the
 /// delivery read (<c>If-Match</c>, <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>), so of two
 /// deliveries that read the same version exactly one claims it; the other's write is refused by Dataverse. It is not
-/// <c>IIdempotencyService</c> (check-then-set, fails open, #984). The owner is one delivery (<see cref="ClaimOwner"/>: the
+/// <c>IIdempotencyService</c>, whose lock a write to the run cannot check. The owner is one delivery (<see cref="ClaimOwner"/>: the
 /// job id plus a per-delivery nonce), so two deliveries of the same message never share a fence. A claim last refreshed
 /// less than <see cref="ClaimLease"/> ago by another job is refused; a later delivery of the SAME job takes it over once it
 /// is <see cref="OwnerTakeoverAge"/> old (the invoice lock's rule, task 068 #1086: a duplicate send arrives within seconds, a
@@ -66,8 +67,6 @@ public class IntakeRunStore
     internal const string RunHarnessKey = "sprk_harnesskey";
     internal const string RunEngineExecution = "sprk_engineexecutionid";
     internal const string RunOutputDocument = "sprk_outputdocument";
-    internal const string RunIdempotencyKey = "sprk_idempotencykey";
-    internal const string RunName = "sprk_name";
     internal const string RunInitiatedBy = "sprk_initiatedby";
     internal const string RunRedriveCount = "sprk_redrivecount";
     internal const string RunLastRedrive = "sprk_lastredriveon";
@@ -167,9 +166,13 @@ public class IntakeRunStore
     /// <summary>The runner core's reads and conditional writes of the run row; this store keeps the request, the logs and the exceptions.</summary>
     private readonly DurableRunRowStore<IntakeRunState> _runs;
 
+    /// <summary>The run record of the ends this store writes: a rejection and a finished fail.</summary>
+    private readonly IntakeRunRecording _record;
+
+    /// <param name="recorder">The run record's writer, or null where it is not registered: then no run is recorded.</param>
     public IntakeRunStore(
         IGenericEntityService entities, IRecordOwnershipResolver ownership, SignalEvaluationTrigger signals, IntakeStatusNotifier statusEmails,
-        TimeProvider time, ILogger<IntakeRunStore> logger)
+        TimeProvider time, ILogger<IntakeRunStore> logger, DurableRunRecorder? recorder = null)
     {
         _signals = signals ?? throw new ArgumentNullException(nameof(signals));
         _statusEmails = statusEmails ?? throw new ArgumentNullException(nameof(statusEmails));
@@ -178,6 +181,7 @@ public class IntakeRunStore
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _runs = new DurableRunRowStore<IntakeRunState>(_entities, _time, Codec, [RunRequest]);
+        _record = new IntakeRunRecording(recorder, this, _time, _logger);
     }
 
     /// <summary>The deterministic run id of one pass over a request: the same door key always names the same run (FR-07b).</summary>
@@ -241,52 +245,28 @@ public class IntakeRunStore
             state.AssertionReasons = seed.AssertionReasons is { Count: > 0 } reasons ? new Dictionary<Guid, string>(reasons) : null;
         }
 
-        var entity = new Entity(RunEntity, runId)
+        var created = await _runs.TryCreateRunAsync(
+            new DurableRunCreate<IntakeRunState>(
+                runId,
+                Name: $"Intake run {runId:N}",
+                Parents: new Dictionary<string, EntityReference>(StringComparer.Ordinal) { [RunRequest] = new(RequestEntity, requestId) },
+                CorrelationId: correlationId,
+                IdempotencyKey: $"intake-run-{runId:N}",
+                State: state,
+                InitiatedBy: initiatedBy,
+                IsSameRun: row => row.Parent(RunRequest) == requestId && row.JobType == (int)ProcessingJobType.IntakeRun),
+            _ownership,
+            ct).ConfigureAwait(false);
+        switch (created.Outcome)
         {
-            [RunName] = $"Intake run {runId:N}",
-            [RunJobType] = new OptionSetValue((int)ProcessingJobType.IntakeRun),
-            [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Pending),
-            [RunRequest] = new EntityReference(RequestEntity, requestId),
-            [RunCorrelation] = correlationId,
-            [RunIdempotencyKey] = $"intake-run-{runId:N}",
-            [RunState] = Serialize(state, runId),
-        };
-        if (initiatedBy is { } user && user != Guid.Empty)
-        {
-            entity[RunInitiatedBy] = new EntityReference("systemuser", user);
-        }
-
-        var owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(entity), ct).ConfigureAwait(false);
-        if (!owner.IsOwned)
-        {
-            _logger.LogWarning("Intake run {RunId} not created: no owner resolved for request {RequestId} ({ReasonCode})",
-                runId, requestId, owner.RefusalCode);
-            throw new IntakeRunOwnerRefusedException(runId, owner.RefusalCode ?? "record_owner_unresolved");
-        }
-
-        entity["ownerid"] = new EntityReference("team", owner.OwningTeamId!.Value);
-        owner.StampCreatorOn(entity);
-
-        try
-        {
-            await _entities.CreateAsync(entity, ct).ConfigureAwait(false);
-            return new IntakeRunCreation(runId, Created: true);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            // A duplicate create (the door retried) fails on the primary key: the run already exists. Anything else rethrows.
-            var existing = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-            if (existing is null)
-            {
-                throw;
-            }
-
-            if (existing.RequestId != requestId || existing.JobType != (int)ProcessingJobType.IntakeRun)
-            {
+            case DurableRunCreateOutcome.OwnerRefused:
+                _logger.LogWarning("Intake run {RunId} not created: no owner resolved for request {RequestId} ({ReasonCode})",
+                    runId, requestId, created.OwnerRefusal);
+                throw new IntakeRunOwnerRefusedException(runId, created.OwnerRefusal ?? "record_owner_unresolved");
+            case DurableRunCreateOutcome.AnotherRun:
                 throw new InvalidOperationException($"Run {runId} exists but is not this request's intake run.");
-            }
-
-            return new IntakeRunCreation(runId, Created: false);
+            default:
+                return new IntakeRunCreation(runId, Created: created.Outcome == DurableRunCreateOutcome.Created);
         }
     }
 
@@ -298,11 +278,16 @@ public class IntakeRunStore
     public virtual async Task<Guid?> ReadRunInitiatorAsync(Guid runId, CancellationToken ct) =>
         (await _entities.RetrieveAsync(RunEntity, runId, [RunInitiatedBy], ct).ConfigureAwait(false)).GetAttributeValue<EntityReference>(RunInitiatedBy)?.Id;
 
+    /// <summary>When the run started (<c>sprk_starteddate</c>, written at Receive), or null. Read for the run record only.</summary>
+    internal async Task<DateTimeOffset?> ReadRunStartAsync(Guid runId, CancellationToken ct) =>
+        AsUtc((await _entities.RetrieveAsync(RunEntity, runId, [RunStarted], ct).ConfigureAwait(false)).GetAttributeValue<DateTime?>(RunStarted));
+
     // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
     /// One page of intake runs, newest first, optionally of one status and one current stage. Only rows of job type Intake run are ever
-    /// read (an Office row never appears, FR-06b); <see cref="IntakeRunAdminView.State"/> is not read.
+    /// read (an Office row never appears, FR-06b), without a workflow's run (<see cref="IsWorkflowRun"/>); <see cref="IntakeRunAdminView.State"/>
+    /// is not read.
     /// </summary>
     /// <param name="status">A <see cref="ProcessingJobStatus"/> value, or null for every status.</param>
     /// <param name="stage">An <see cref="IntakeRunStage"/> name (<c>sprk_currentstage</c>), or null for every stage.</param>
@@ -315,6 +300,7 @@ public class IntakeRunStore
             PageInfo = new PagingInfo { Count = pageSize, PageNumber = page },
         };
         query.Criteria.AddCondition(RunJobType, ConditionOperator.Equal, (int)ProcessingJobType.IntakeRun);
+        query.Criteria.AddFilter(NotAWorkflowRun());
         if (status is { } s)
         {
             query.Criteria.AddCondition(RunStatus, ConditionOperator.Equal, s);
@@ -334,35 +320,67 @@ public class IntakeRunStore
     }
 
     /// <summary>
-    /// Task 041: the requests a person started from an email that have no current run and have not ended, oldest first. Such a request waits for
-    /// somebody to accept the email again, or to end it. One whose accept is still under way is among them; its creation time tells.
+    /// Tasks 041 and 044: the requests a person started from an email (Console) or from a stored document (Copilot) that have no current run and
+    /// have not ended, oldest first. Such a request waits for somebody to submit it again, or to end it. One whose submit is still under way is
+    /// among them; its creation time tells.
     /// </summary>
     public virtual async Task<IReadOnlyList<IntakeRequestWithoutRun>> ListAcceptedWithoutRunAsync(int max, CancellationToken ct)
+    {
+        var fromEmail = await ReadWithoutRunAsync(IntakeChannels.Console, mustNameAnEmail: true, ct).ConfigureAwait(false);
+        var fromDocument = await ReadWithoutRunAsync(IntakeChannels.Copilot, mustNameAnEmail: false, ct).ConfigureAwait(false);
+        return [.. fromEmail.Concat(fromDocument).OrderBy(r => r.CreatedOn).Take(max)];
+    }
+
+    private async Task<IEnumerable<IntakeRequestWithoutRun>> ReadWithoutRunAsync(int channel, bool mustNameAnEmail, CancellationToken ct)
     {
         var query = new QueryExpression(RequestEntity)
         {
             ColumnSet = new ColumnSet(IntakeRequestSubmitService.RequestCommunication, RequestIntakeStage, "statecode", RunCreatedOn),
             TopCount = MaxWithoutRunRead,
         };
-        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, IntakeChannels.Console);
-        query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, channel);
+        if (mustNameAnEmail)
+        {
+            query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        }
+
         query.Criteria.AddCondition(RequestCurrentRun, ConditionOperator.Null);
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
         query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
 
         var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
-        return [.. rows.Where(row => !HasEnded(row)).Take(max).Select(row => new IntakeRequestWithoutRun(
-            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication).Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))))];
+        return rows.Where(row => !HasEnded(row)).Select(row => new IntakeRequestWithoutRun(
+            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication)?.Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))));
     }
 
     /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>
     private const int MaxWithoutRunRead = 500;
 
-    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
+    /// <summary>
+    /// A workflow's run, not intake's: it names no service request and its harness key says so. An intake run may name no request (its request
+    /// was deleted) and may have no harness key yet.
+    /// </summary>
+    internal static bool IsWorkflowRun(Guid? requestId, string? harnessKey) =>
+        requestId is null && DurableRunIds.IsWorkflowHarnessKey(harnessKey);
+
+    /// <summary>The query's form of "not <see cref="IsWorkflowRun"/>". An empty key is named, so the result does not depend on how a
+    /// negative condition treats it.</summary>
+    private static FilterExpression NotAWorkflowRun()
+    {
+        var filter = new FilterExpression(LogicalOperator.Or);
+        filter.AddCondition(RunRequest, ConditionOperator.NotNull);
+        filter.AddCondition(RunHarnessKey, ConditionOperator.Null);
+        filter.AddCondition(RunHarnessKey, ConditionOperator.DoesNotBeginWith, DurableRunIds.WorkflowHarnessKeyPrefix);
+        return filter;
+    }
+
+    /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row, and a workflow's
+    /// run, are never returned).</summary>
     public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
     {
         var row = await RetrieveOrNullAsync(RunEntity, runId, AdminDetailColumns, ct).ConfigureAwait(false);
         return row is null || row.GetAttributeValue<OptionSetValue>(RunJobType)?.Value != (int)ProcessingJobType.IntakeRun
+            || IsWorkflowRun(row.GetAttributeValue<EntityReference>(RunRequest)?.Id, row.GetAttributeValue<string>(RunHarnessKey))
             ? null
             : ToAdminView(row, withState: true);
     }
@@ -523,7 +541,9 @@ public class IntakeRunStore
     /// <summary>Whether a request row (its stage and <c>statecode</c> read) is closed, returned or inactive.</summary>
     internal static bool HasEnded(Entity request) =>
         request.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value is IntakeRequestStages.Closed or IntakeRequestStages.Returned
-        || request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
+        || IsInactive(request);
+
+    private static bool IsInactive(Entity request) => request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
 
     /// <summary>Reads the request; null when it does not exist.</summary>
     public virtual async Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct)
@@ -542,6 +562,7 @@ public class IntakeRunStore
             Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
             IsEnded = HasEnded(row),
+            IsInactive = IsInactive(row),
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
         };
@@ -881,30 +902,40 @@ public class IntakeRunStore
     /// caller treats that as a retryable failure and never ends the run without its trigger. The stage write is idempotent and the
     /// trigger key is the same on every retry.
     /// </returns>
-    public virtual async Task<bool> RaiseNeedsTriageAsync(Guid requestId, Guid runId, string? correlationId, CancellationToken ct)
+    public virtual async Task<bool> RaiseNeedsTriageAsync(
+        Guid requestId, Guid runId, string? correlationId, CancellationToken ct, IReadOnlyList<SignalEvidenceRef>? evidence = null)
     {
         var run = await ReadRunAsync(runId, ct).ConfigureAwait(false);
-        if (run?.State.Markers.ContainsKey(TriageStagedMarker) == true)
+        var marker = evidence is { Count: > 0 } ? TriageStagedAfterPersistMarker : TriageStagedMarker;
+        if (run?.State.Markers.ContainsKey(marker) == true)
         {
             _logger.LogInformation("Intake run {RunId}: its triage stage was already written; only the trigger is sent again", runId);
         }
         else if (await WriteRequestStageAsync(requestId, runId, IntakeRequestStages.NeedsTriage, makeCurrentRun: false, IntakeStatusCycles.Triage, ct).ConfigureAwait(false))
         {
-            await MarkContinuationEnqueuedAsync(runId, TriageStagedMarker, $"intake-triage-staged:{runId:N}", ct).ConfigureAwait(false);
+            await MarkContinuationEnqueuedAsync(runId, marker, $"intake-{marker}:{runId:N}", ct).ConfigureAwait(false);
         }
 
-        return await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
+        return evidence is { Count: > 0 }
+            ? await _signals.EnqueueWithContextAsync(
+                SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, evidence, IntakeTriageEvidence.PolicyCode, correlationId, ct).ConfigureAwait(false)
+            : await _signals.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, RequestEntity, requestId, runId, correlationId, ct).ConfigureAwait(false);
     }
 
     /// <summary>The run state marker written once its request's stage was moved to Needs triage (<see cref="RaiseNeedsTriageAsync"/>).</summary>
     internal const string TriageStagedMarker = "triage-staged";
+
+    /// <summary>The same marker for the triage a run raises after Persist, with evidence. It is its own: a run that was held at an earlier
+    /// triage, sorted by a person and re-driven has items nobody has seen yet, so its request must go to Needs triage once more.</summary>
+    internal const string TriageStagedAfterPersistMarker = "triage-staged-after-persist";
 
     /// <summary>
     /// The second half of a <see cref="IntakeExternalStopKind.Fail"/>, after the fence write held the run: the request moves to Needs
     /// triage and its triage trigger is sent (<see cref="RaiseNeedsTriageAsync"/>), then the run's terminal status is written last.
     /// Skipped (the hold stands) when the held run was touched since. A trigger that was not queued is
     /// <see cref="IntakeExternalWriteResult.TriggerNotQueued"/>: the run is NOT failed, so it stays held (the fence) and a redelivery of
-    /// the completion finishes the fail; the run never ends Failed without its trigger.
+    /// the completion finishes the fail; the run never ends Failed without its trigger. The run record gets the end only when the terminal
+    /// status was written, never while the hold stands.
     /// </summary>
     private async Task<IntakeExternalWriteResult> FailHeldRunAsync(IntakeRunSnapshot fenced, IntakeExternalStop stop, CancellationToken ct)
     {
@@ -916,10 +947,15 @@ public class IntakeRunStore
             return IntakeExternalWriteResult.TriggerNotQueued;
         }
 
-        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
+        var endedAt = _time.GetUtcNow();
+        if (await _runs.FailHeldRunAsync(fenced.RunId, stop.Code, ct, endedAt).ConfigureAwait(false) == DurableRunFailHeldOutcome.HoldStands)
         {
             // A re-drive claimed the run (or a result was recorded) since the fence: the hold stands, the run is not failed over it.
             _logger.LogInformation("Intake run {RunId}: held for {Code}, then changed before it could be failed; the hold stands", fenced.RunId, stop.Code);
+        }
+        else if (fenced.RequestId is { } request)
+        {
+            await _record.RecordEndAsync(request, fenced.RunId, PlaybookRunState.Failed, endedAt, fenced.State, stop.Code).ConfigureAwait(false);
         }
 
         return IntakeExternalWriteResult.Written;
@@ -953,25 +989,62 @@ public class IntakeRunStore
         Guid requestId, Guid runId, int stage, bool makeCurrentRun, string cycleKey, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cycleKey);
+        if (await MoveStageAsync(requestId, runId, stage, makeCurrentRun, leave: null, ct).ConfigureAwait(false) is not { } stageUnchanged)
+        {
+            return false;
+        }
+
+        await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// The last stage write of a run with nothing to return, without its email (<see cref="EmailNothingToReturnAsync"/>). A closed or inactive
+    /// request is left as it is, and once the run remembers that it wrote Returned (<paramref name="returnedBefore"/>) the stage is only
+    /// confirmed, never set again over what was written since. A run whose own note of it failed cannot tell another stage from the one before.
+    /// </summary>
+    /// <returns>False when the request does not show this run's Returned: no email is owed.</returns>
+    public virtual async Task<bool> ReturnNothingAsync(Guid requestId, Guid runId, bool returnedBefore, CancellationToken ct) =>
+        await MoveStageAsync(
+            requestId, runId, IntakeRequestStages.Returned, makeCurrentRun: false,
+            leave: request => request.IsInactive || request.IntakeStage == IntakeRequestStages.Closed || (returnedBefore && request.IntakeStage != IntakeRequestStages.Returned), ct).ConfigureAwait(false) is not null;
+
+    /// <summary>The email of a run with nothing to return, after <see cref="ReturnNothingAsync"/>. The write that records a failure can fail
+    /// too, so the code is also returned: the caller stores it with the run's last write.</summary>
+    public virtual Task<(IntakeStatusEmailOutcome Outcome, string? FailureCode)> EmailNothingToReturnAsync(Guid requestId, Guid runId, CancellationToken ct) =>
+        NotifyStageChangedAsync(requestId, runId, IntakeRequestStages.Returned, IntakeStatusCycles.ReturnNothing, stageUnchanged: false, ct);
+
+    /// <summary>How long after its first try a status email may be tried again: as long as its marker certainly still exists.</summary>
+    internal static TimeSpan StatusEmailRetryWindow => IntakeStatusNotifier.MarkerRetention;
+
+    /// <summary>The stage write itself (<see cref="WriteRequestStageAsync"/>), without the email. <paramref name="leave"/>: the requests that are left as they are.</summary>
+    /// <returns>Null when nothing was written and the stage is not this run's; otherwise whether a new current run found the stage already there.</returns>
+    private async Task<bool?> MoveStageAsync(Guid requestId, Guid runId, int stage, bool makeCurrentRun, Func<IntakeRequestSnapshot, bool>? leave, CancellationToken ct)
+    {
         for (var attempt = 1; ; attempt++)
         {
             var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
-            if (request?.IntakeStage is null)
+            if (request?.IntakeStage is not { } shown)
             {
-                return false;
+                return null;
             }
 
             var isCurrent = request.CurrentRunId == runId;
             if (!isCurrent && !(makeCurrentRun && await CanBecomeCurrentAsync(request.CurrentRunId, ct).ConfigureAwait(false)))
             {
                 _logger.LogInformation("Intake run {RunId}: not the current run of request {RequestId}; its stage is left as it is", runId, requestId);
-                return false;
+                return null;
             }
 
-            if (request.IntakeStage == stage && isCurrent)
+            if (leave?.Invoke(request) == true)
             {
-                await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: false, ct).ConfigureAwait(false);
-                return true;
+                _logger.LogInformation("Intake run {RunId}: request {RequestId} shows stage {Stage} now (inactive: {Inactive}); it is left as it is", runId, requestId, shown, request.IsInactive);
+                return null;
+            }
+
+            if (shown == stage && isCurrent)
+            {
+                return false;
             }
 
             if (request.RowVersion is null)
@@ -995,8 +1068,7 @@ public class IntakeRunStore
                 continue;
             }
 
-            await NotifyStageChangedAsync(requestId, runId, stage, cycleKey, stageUnchanged: request.IntakeStage == stage, ct).ConfigureAwait(false);
-            return true;
+            return shown == stage;
         }
     }
 
@@ -1045,13 +1117,13 @@ public class IntakeRunStore
     /// True when the request already held <paramref name="stage"/> before the write (a new run's Receive writing In review over the In review
     /// a rejection already told the requester about): the marker is claimed WITHOUT sending, so neither the write nor its redelivery emails.
     /// </param>
-    private async Task NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
+    private async Task<(IntakeStatusEmailOutcome Outcome, string? FailureCode)> NotifyStageChangedAsync(Guid requestId, Guid runId, int stage, string cycleKey, bool stageUnchanged, CancellationToken ct)
     {
         var change = new IntakeStageChange(requestId, runId, stage, cycleKey);
         if (stageUnchanged)
         {
             await _statusEmails.SuppressAsync(change, ct).ConfigureAwait(false);
-            return;
+            return (IntakeStatusEmailOutcome.NotSent, null);
         }
 
         (IntakeStatusEmailOutcome Outcome, string? FailureCode) result;
@@ -1062,13 +1134,17 @@ public class IntakeRunStore
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake run {RunId}: the status email step faulted ({ExceptionType})", runId, ex.GetType().Name);
-            result = (IntakeStatusEmailOutcome.Failed, IntakeStatusNotifier.Codes.Unavailable);
+            // Where it faulted is not known: no second try. Only a run with nothing to return asks an administrator to look.
+            result = (IntakeStatusEmailOutcome.Failed,
+                cycleKey == IntakeStatusCycles.ReturnNothing ? IntakeRunCodes.StatusEmailUnconfirmed : IntakeStatusNotifier.Codes.Unavailable);
         }
 
-        if (result.Outcome == IntakeStatusEmailOutcome.Failed && result.FailureCode is { } code)
+        if (result.FailureCode is { } code)
         {
             await RecordStatusEmailFailureAsync(runId, stage, code, ct).ConfigureAwait(false);
         }
+
+        return result;
     }
 
     /// <summary>The state key of a failed status email: <c>status-email-failed:{stage}</c>.</summary>
@@ -1314,8 +1390,16 @@ public class IntakeRunStore
 
         if (written == IntakeApprovalWriteResult.Written)
         {
-            // Task 020: a run is rejected at most once (the rejection ends it), so "reject" with the run id is this entry into In review.
-            await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, stageUnchanged: false, ct).ConfigureAwait(false);
+            try
+            {
+                // Task 020: a run is rejected at most once (the rejection ends it), so "reject" with the run id is this entry into In review.
+                await NotifyStageChangedAsync(request.RequestId, run.RunId, IntakeRequestStages.InReview, IntakeStatusCycles.Reject, stageUnchanged: false, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                // The rejection is written, also when the caller went away during the email; a second rejection writes nothing.
+                await _record.RecordEndAsync(request.RequestId, run.RunId, PlaybookRunState.Cancelled, now, state).ConfigureAwait(false);
+            }
         }
 
         return written;

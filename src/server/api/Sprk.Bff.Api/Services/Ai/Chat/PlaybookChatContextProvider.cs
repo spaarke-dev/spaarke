@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -37,19 +38,6 @@ public class PlaybookChatContextProvider : IChatContextProvider
     /// whole block — recreating exactly the host-context blindness H7 fixes.
     /// </summary>
     internal const int MaxEnrichmentTokens = 150;
-
-    /// <summary>
-    /// Maps raw page type values to human-readable labels for the enrichment block.
-    /// Unknown or unmapped page types result in enrichment being skipped.
-    /// </summary>
-    private static readonly Dictionary<string, string> PageTypeLabels = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["entityrecord"] = "main form view",
-        ["entitylist"] = "list view",
-        ["dashboard"] = "dashboard view",
-        ["webresource"] = "workspace view",
-        ["custom"] = "custom page view"
-    };
 
     /// <summary>
     /// R7 Wave 12 task 152 (audit 120 Gap C) — default <see cref="ChatHostContext.PageType"/>
@@ -484,7 +472,7 @@ public class PlaybookChatContextProvider : IChatContextProvider
                 "\n\n",
                 scopes.Knowledge
                     .Where(k => k.Type == KnowledgeType.Inline && !string.IsNullOrWhiteSpace(k.Content))
-                    .Select(k => $"### {k.Name}\n{k.Content}"));
+                    .Select(k => $"### {ModelFileName.Of(k.Name)}\n{k.Content}"));
 
             // Compose skill prompt fragments
             var skillInstructions = string.Join(
@@ -669,20 +657,11 @@ public class PlaybookChatContextProvider : IChatContextProvider
         }
 
         // R7 Wave 12 task 152 (audit 120 Gap C): apply DefaultPageType when client omitted the field.
-        // "unknown" is the client's explicit not-known signal and is NOT defaulted. Since H7 the page
-        // sentence is OPTIONAL — missing/unknown/unmapped page types drop only the sentence.
+        // ChatHostContext.UnknownPageType has no label and is NOT defaulted: it drops only the page sentence.
         var pageType = string.IsNullOrWhiteSpace(hostContext.PageType)
             ? DefaultPageType
             : hostContext.PageType;
-        string? humanReadablePageType = null;
-        if (!string.IsNullOrWhiteSpace(pageType) &&
-            !string.Equals(pageType, "unknown", StringComparison.OrdinalIgnoreCase) &&
-            !PageTypeLabels.TryGetValue(pageType, out humanReadablePageType))
-        {
-            _logger.LogDebug(
-                "Unmapped page type '{PageType}'; omitting the page sentence from entity enrichment",
-                pageType);
-        }
+        ChatHostContext.PageTypeLabels.TryGetValue(pageType, out var humanReadablePageType);
 
         return (hostContext.EntityType, hostContext.EntityId, entityName, humanReadablePageType);
     }
@@ -1218,7 +1197,7 @@ public class PlaybookChatContextProvider : IChatContextProvider
         if (!string.IsNullOrWhiteSpace(playbookName))
         {
             return $"""
-                You are an AI assistant configured for the '{playbookName}' workflow, helping users understand and analyze documents.
+                You are an AI assistant configured for the '{ModelFileName.Of(playbookName)}' workflow, helping users understand and analyze documents.
 
                 ## Instructions
                 - Provide helpful, accurate responses grounded in the document content

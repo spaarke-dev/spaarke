@@ -53,7 +53,7 @@ public sealed partial class IpRenewalHistoryReadersTests
     {
         var read = await Source(scenario).ReadAsync(right ?? Right, Now, FactCaller.ForBackgroundRun());
         read.Status.Should().Be(IpFactReadStatus.Found);
-        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.13.0", "the engine's reader reads it");
+        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.15.0", "the engine's reader reads it");
         return read.Document!.Value;
     }
 
@@ -72,7 +72,7 @@ public sealed partial class IpRenewalHistoryReadersTests
 
     private static IpRenewalDecisionWriter Decisions(IpFactsScenario scenario, IScheduledJobLease lease) =>
         new(scenario.World.Entities.Object, lease, new NoEngineRenewalTaskConfirmation(),
-            _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), TimeProvider.System,
+            _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), IpPeriodCloseSamples.NoDecisionChange, TimeProvider.System,
             IpReinstatementSamples.Reader(scenario.World.Entities.Object), IpPeriodCloseSamples.MistakeReader(scenario.World.Entities.Object), NullLogger<IpRenewalDecisionWriter>.Instance);
 
     /// <summary>W5's answer for one row, through its outcome entry. Past the row it is <see cref="IpRenewalDecisionRules.TaskUnconfirmedCode"/>:

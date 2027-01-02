@@ -117,6 +117,34 @@ namespace Spaarke.ArchTests.RunnerCoreFixtures.JobTableCensus
         internal object Build() => new DurableRunRowStore<string>();
     }
 
+    /// <summary>Creates a durable run through the core's store.</summary>
+    internal sealed class PlantedRunCreator(
+        Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore<Sprk.Bff.Api.Services.Intake.IntakeRunState> runs)
+    {
+        internal async Task CreateAsync() => await runs.TryCreateRunAsync(null!, null!, CancellationToken.None);
+    }
+
+    /// <summary>Creates a run over documents through the core's store.</summary>
+    internal sealed class PlantedDocumentRunCreator(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore runs)
+    {
+        internal async Task CreateAsync() => await runs.TryCreateDocumentRunAsync(null!, null!, null!, CancellationToken.None);
+    }
+
+    /// <summary>The same, in a lambda.</summary>
+    internal sealed class PlantedRunCreatorInALambda(
+        Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore<Sprk.Bff.Api.Services.Intake.IntakeRunState> runs)
+    {
+        internal Func<Task> Create() => () => runs.TryCreateRunAsync(null!, null!, CancellationToken.None);
+    }
+
+    /// <summary>Control: reads a run through the core's store, and names the create without calling it.</summary>
+    internal sealed class RunReader(
+        Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore<Sprk.Bff.Api.Services.Intake.IntakeRunState> runs)
+    {
+        internal async Task<string> ReadAsync(Guid id) =>
+            await runs.ReadRunAsync(id, CancellationToken.None) is null ? nameof(runs.TryCreateRunAsync) : "found";
+    }
+
     /// <summary>A plain create of a job row: a table writer, not a claim writer.</summary>
     internal sealed class PlantedJobRowCreator(IGenericEntityService entities)
     {

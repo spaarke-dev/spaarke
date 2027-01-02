@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Models.Insights;
 using Sprk.Bff.Api.Services.Ai.Insights.Ingest;
 using Sprk.Bff.Api.Services.Ai.Insights.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using ExecutorSideEffects = Sprk.Bff.Api.Services.Ai.Nodes.ExecutorSideEffects;
 
 namespace Sprk.Bff.Api.Services.Ai.Insights;
@@ -57,6 +58,9 @@ namespace Sprk.Bff.Api.Services.Ai.Insights;
 /// </remarks>
 public sealed class InsightsOrchestrator : IInsightsAi
 {
+    /// <summary>The decline reason of a question whose playbook run failed.</summary>
+    internal const string RunFailedReason = "run-failed";
+
     /// <summary>
     /// Canonical name of the universal-ingest@v1 playbook. Per-environment Guid resolution
     /// goes through the <c>insights-ask</c> Binding rows (FR-P3-01 hard cutover; ADR-039
@@ -405,7 +409,7 @@ public sealed class InsightsOrchestrator : IInsightsAi
             var hit = hits[i];
             contextBuilder
                 .Append('[').Append(i + 1).Append("] ")
-                .Append(hit.DocumentName)
+                .Append(ModelFileName.Of(hit.DocumentName))
                 .Append(" — ")
                 .Append(hit.Snippet)
                 .AppendLine();
@@ -525,10 +529,31 @@ public sealed class InsightsOrchestrator : IInsightsAi
             return InsightsAgentResult.Declined(runResult.Decline, cacheHit: false, elapsedMs);
         }
 
-        // Path 3 (defensive): engine produced neither artifact nor decline. This should not
+        // Path 3: the run failed before it had an answer. The person gets the run's own sentence. The message is not logged
+        // here: a node's text can carry content, and the engine has logged the failure.
+        if (runResult.FailureMessage is { } failureMessage)
+        {
+            _logger.LogWarning(
+                "InsightsOrchestrator AnswerQuestionAsync: the run of playbook {PlaybookId} failed (elapsedMs={ElapsedMs})",
+                request.Question, elapsedMs);
+
+            return InsightsAgentResult.Declined(
+                new DeclineResponse
+                {
+                    Reason = RunFailedReason,
+                    Explanation = $"The question could not be answered because the playbook run failed. {failureMessage}",
+                    MinimumEvidenceNeeded = new Dictionary<string, object>(),
+                    SuggestedActions = Array.Empty<string>(),
+                    ConfidenceInDecline = 0.0 // Sentinel: not a real decline verdict
+                },
+                cacheHit: false,
+                elapsedMs);
+        }
+
+        // Path 4 (defensive): engine produced neither artifact nor decline. This should not
         // happen with a well-formed playbook (EvidenceSufficiencyNode's branch routing
         // guarantees exactly one terminal node fires). If it does — malformed playbook,
-        // engine error masked, branch routing bug — log Warning and emit a scaffold decline
+        // branch routing bug — log Warning and emit a scaffold decline
         // so the facade contract's "exactly one of artifact/decline" invariant holds for
         // Zone B callers. The scaffold's ConfidenceInDecline = 0.0 signals "this is not a
         // real decline verdict" to observability tooling.
@@ -540,7 +565,7 @@ public sealed class InsightsOrchestrator : IInsightsAi
             new DeclineResponse
             {
                 Reason = "no-artifact-produced",
-                Explanation = "The playbook completed without emitting an InsightArtifact or DeclineResponse. This indicates a malformed playbook (missing terminal node), an engine error masked by node validation, or a branch-routing bug. Operations: inspect the playbook's terminal nodes (ReturnInsightArtifactNode + DeclineToFindNode) and EvidenceSufficiencyNode branch wiring.",
+                Explanation = "The playbook completed without emitting an InsightArtifact or DeclineResponse. This indicates a malformed playbook (missing terminal node) or a branch-routing bug. Operations: inspect the playbook's terminal nodes (ReturnInsightArtifactNode + DeclineToFindNode) and EvidenceSufficiencyNode branch wiring.",
                 MinimumEvidenceNeeded = new Dictionary<string, object>(),
                 SuggestedActions = Array.Empty<string>(),
                 ConfidenceInDecline = 0.0 // Sentinel: not a real decline verdict
@@ -1108,7 +1133,7 @@ public sealed class InsightsOrchestrator : IInsightsAi
             var hit = hits[i];
             contextBuilder
                 .Append('[').Append(i + 1).Append("] ")
-                .Append(hit.DocumentName)
+                .Append(ModelFileName.Of(hit.DocumentName))
                 .Append(" — ")
                 .Append(hit.Snippet)
                 .AppendLine();

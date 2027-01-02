@@ -75,7 +75,7 @@ public static class JobProcessingModule
         // row as the state machine (design §4 written reason: every stage uses BFF domain code; low volume; the one long wait,
         // approval, is a persisted status). Unconditional: IAgreementAi resolves to its Null peer when the AI gate is off
         // (the run is then held), and ITextExtractor has its Null peer too. Kill switches: IntakePipelineOptions, read per run.
-        // Door returns plug in as IIntakeDoorReturn (Front Door 021b, Console 022 and email 043 below; Copilot 044 to come).
+        // Door returns plug in as IIntakeDoorReturn (Front Door 021b, Console 022, email 043 and Copilot 044 below).
         // Task 021c-5: bound with a validator (MaxSubjectsPerRun 1..3: above 3 the engine dispatch id cannot name the subject) checked at
         // start; a later invalid reload fails the reads of the options, which the review-path routes answer with their own 503.
         services.AddOptions<IntakePipelineOptions>()
@@ -91,6 +91,17 @@ public static class JobProcessingModule
         // cache through ITenantCache. Unconditional like its callers: IAgreementAi resolves to its Null peer when the AI gate is off.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeSubjectClassifier>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler>();
+
+        // spaarke-ai-platform-consolidation-r1 task 063h (FR-25): the workflow runner, on the same runner core. ADR-052 placement: queue → ADR-004
+        // IJobHandler in the BFF. Unconditional, like its own dependencies (NotificationRecipientAccess and IGenericEntityService are); the run
+        // records (PlaybookRunRecordStore, DurableRunRecorder) exist only with the analysis services and are optional. Every workflow is off until
+        // DurableRunner:Workflows:{key}:Enabled is true (ADR-032); no IDurableWorkflow is registered yet.
+        services.AddOptions<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunnerOptions>()
+            .Bind(configuration.GetSection(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunnerOptions.SectionName));
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableWorkflowRegistry>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunAccessCheck>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunJobHandler>();
         // Task 017: the approval's claim / approve / reject transitions and their one authorization chain (the claim route and the
         // approve-intake / reject-intake executors). Scoped: it uses the caller's request and the scoped ContactUserRepresentation.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeApprovalService>();
@@ -123,6 +134,16 @@ public static class JobProcessingModule
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.ConsoleReturn>();
         // Task 043 (FR-20): the email door's Return: the same release, then one reply from the shared mailbox with the approved outputs.
         services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.EmailReturn>();
+        // Task 044 (FR-21): a stored document submitted from Copilot, the filing question it asks (a factory for the column probe and the plain
+        // ILogger), and the Copilot door's Return, the Console's on its own channel. Unconditional; ships off: IntakePipeline:Doors:Copilot (ADR-032).
+        services.AddScoped(sp => new Sprk.Bff.Api.Services.Intake.IntakeFilingQuestion(
+            sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Communication.Engine.CommunicationContainerResolver>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>().ProbeColumnsAsync,
+            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Intake.IntakeFilingQuestion>>()));
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IntakeDocumentSubmit>();
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.IIntakeDoorReturn, Sprk.Bff.Api.Services.Intake.CopilotReturn>();
 
         // Intake engine plumbing (task 014, FR-07/FR-09; ADR-004 A2 claim check, ADR-052 placement: queue → ADR-004 consumer,
         // schedule → a scheduled message handled by an IJobHandler). All unconditional and inert without an engine: the staging

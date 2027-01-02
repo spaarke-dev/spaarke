@@ -96,6 +96,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_renewalcheck")]
     [InlineData("sprk_notificationoutbox")] // see #4168
     public async Task CreateRecord_ATableOnlyItsWriterCreates_IsRefused_WithNoCreateCall(string table)
     {
@@ -142,6 +143,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_renewalcheck")]
     [InlineData("sprk_notificationoutbox")] // see #4168
     [InlineData("SPRK_Signal")]
     public void ValidateChat_ATableOnlyItsWriterCreates_IsRefusedBeforeTheConfirmation(string table)

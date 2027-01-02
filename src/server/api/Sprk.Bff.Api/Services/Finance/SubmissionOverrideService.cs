@@ -39,14 +39,16 @@ public static class BlockedSubmissionStates
 /// </summary>
 public static class BlockedSubmissionErrors
 {
-    /// <summary>403: the caller does not hold the eBilling Override privilege, the probe could not tell, or the caller could not be identified.</summary>
+    /// <summary>403: the caller does not hold the eBilling Override privilege, or sent no token. A check Dataverse did not answer is
+    /// <see cref="CheckUnavailable"/> (#4351).</summary>
     public const string NotPermitted = "ebilling.override.not_permitted";
 
     /// <summary>403: the decision closes Signals and the caller lacks AppendTo on the invoice's core record or Write on a Signal's subject
     /// (FR-51, the commit route's rule, asked as the caller). Nothing was changed.</summary>
     public const string NotAuthorized = "ebilling.blocked.not_authorized";
 
-    /// <summary>403 (Return only): the caller could not be identified as a Dataverse user, so the Decision Record could not name its decider.</summary>
+    /// <summary>403 (Return only): the request carries no caller token, so the Decision Record could not name its decider. A caller whose
+    /// identity Dataverse did not answer is <see cref="CheckUnavailable"/> (#4351).</summary>
     public const string DeciderUnverified = "ebilling.blocked.decider_unverified";
 
     /// <summary>400: a reason is required (shared with the invoice-level reject and return, task 104).</summary>
@@ -125,8 +127,8 @@ public static class BlockedSubmissionErrors
     };
 
     /// <summary>403 (ISS-034, EB-D-244): the operator finish of a stranded decision is refused because the caller does not hold the
-    /// billing-admin marker, or (for a stranded Override) the eBilling Override privilege, or could not be identified, or a probe faulted
-    /// (fail closed). Nothing is read about the submission before the marker is asked.</summary>
+    /// billing-admin marker, or (for a stranded Override) the eBilling Override privilege, or sent no token. A check Dataverse did not answer
+    /// is <see cref="CheckUnavailable"/> (#4351). Nothing is read about the submission before the marker is asked.</summary>
     public const string OperatorNotPermitted = "ebilling.blocked.operator_not_permitted";
 
     /// <summary>409 (ISS-034, EB-D-244): the operator finish found no stranded decision on a held submission (neither the Override's nor the
@@ -155,11 +157,17 @@ public static class BlockedSubmissionErrors
     /// <summary>409: the Decision Record writer refused the decision for a reason a retry does not change (its subject or owner).</summary>
     public const string RecordRefused = "ebilling.blocked.record_refused";
 
-    /// <summary>503: the Decision Record could not be written right now; nothing was changed. Retry.</summary>
+    /// <summary>503: the invoice's lock could not be asked for, or the Decision Record could not be written, right now; nothing was changed. Retry.</summary>
     public const string RecordUnavailable = "ebilling.blocked.record_unavailable";
 
-    /// <summary>503: a read or the lock could not be done right now. Retry.</summary>
+    /// <summary>503: a read could not be done right now. Retry.</summary>
     public const string Unavailable = "ebilling.blocked.unavailable";
+
+    /// <summary>503 (#4351): Dataverse did not answer who the caller is, whether they hold the privilege, or their rights to close the invoice's
+    /// Signals (#5004), so this request was refused before it wrote anything. Retry. Never <see cref="Unavailable"/>, which can follow a decision that
+    /// stood: the Invoice Review page reads that code as "saved in part" and locks the form. On this code the page sets no lock and keeps one it
+    /// already has, so it is also the answer when an earlier attempt saved a part; only the detail differs.</summary>
+    public const string CheckUnavailable = "ebilling.blocked.check_unavailable";
 
     /// <summary>409 (task 095d-0, EB-D-185; Override only): the invoice has no firm, is held for one, or its post-Set-firm re-run is pending, so no
     /// Override (an ordinary release or a Procedure-hold release) is made. Return is not gated. Nothing was changed.</summary>
@@ -843,11 +851,11 @@ public sealed class SubmissionOverrideService
     /// </summary>
     /// <remarks>
     /// <para><b>Order.</b> (1) The caller, then the billing-admin marker (every check of <see cref="AdminMarkerChecks"/>), as the caller and before anything
-    /// about the submission is read: 403 <see cref="BlockedSubmissionErrors.OperatorNotPermitted"/>. (2) The reason and note (400). (3) The
+    /// about the submission is read: 403 <see cref="BlockedSubmissionErrors.OperatorNotPermitted"/>, or 503 <see cref="BlockedSubmissionErrors.CheckUnavailable"/> when Dataverse gave no answer (#4351). (2) The reason and note (400). (3) The
     /// submission is read (404, 503). (4) The stranded verb: a finished decision is that verb (its repeat answers AlreadyDecided, with the
     /// existing repair and re-close, and no operator record); on a held submission exactly one of the two writer-created records must exist
     /// (neither: 409 <see cref="BlockedSubmissionErrors.NothingStranded"/>; both: 409 <see cref="BlockedSubmissionErrors.BothDecisionsRecorded"/>;
-    /// a lookup fault: 503). (5) For an Override, the eBilling Override privilege (403 <see cref="BlockedSubmissionErrors.OperatorNotPermitted"/>).
+    /// a lookup fault: 503). (5) For an Override, the eBilling Override privilege (403 <see cref="BlockedSubmissionErrors.OperatorNotPermitted"/>, or 503 as in 1).
     /// (6) The invoice lock and everything a decision does under it; the FR-51 rights are asked as the operator (403), and the stored decider
     /// must be someone else (the decider is told to repeat their own decision: 409 <see cref="BlockedSubmissionErrors.OwnDecisionPending"/>).
     /// (7) The stamp must fit the findings column (409 findings_too_large), before any write. (8) The operator's own record, one per submission,
@@ -862,31 +870,44 @@ public sealed class SubmissionOverrideService
         Verb? requestedVerb, Guid submissionId, string? reason, string? rawNote, string? token, CancellationToken ct, bool operatorFinish = false)
     {
         // ── 1. Who is asking, and may they. Before anything is read, so a refusal says nothing about the submission. ──
+        //    Every fault refuses, but never as a missing right (#4351): the caller is told to try again, not that they lost it. ──
         var decider = await ResolveCallerAsync(token, ct).ConfigureAwait(false);
+        if (decider is null && !string.IsNullOrWhiteSpace(token))
+        {
+            // The route's filter has just asked Dataverse as this caller, so no identity here is a fault, not a person Dataverse does not know.
+            _logger.LogWarning("A decision on submission {SubmissionId} refused: the caller's identity was not answered", submissionId);
+            return CheckUnavailable(submissionId);
+        }
+
+        if (decider is null && requestedVerb == Verb.Return)
+        {
+            _logger.LogWarning("Return of submission {SubmissionId} refused: the request carries no caller token", submissionId);
+            return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.DeciderUnverified,
+                "The caller could not be identified, so the decision cannot be attributed.");
+        }
+
         if (operatorFinish)
         {
             // ISS-034 (EB-D-244): the billing-admin marker, asked as the caller BEFORE the submission is read. The stranded verb's own authority
             // (the Override privilege) is asked once the verb is known (step 3b), still before the lock and any write.
-            if (decider is null || !await HoldsAdminMarkerAsync(token, ct).ConfigureAwait(false))
+            var marker = await AdminMarkerAnswerAsync(token, ct).ConfigureAwait(false);
+            if (decider is null || marker != CallerPrivilegeAnswer.Held)
             {
-                _logger.LogWarning("Operator finish of submission {SubmissionId} refused: the caller does not hold the billing-admin marker or could not be verified", submissionId);
-                return OperatorNotPermitted(submissionId);
+                _logger.LogWarning("Operator finish of submission {SubmissionId} refused: the billing-admin marker answered {Answer}", submissionId, marker);
+                return marker == CallerPrivilegeAnswer.Faulted ? CheckUnavailable(submissionId) : OperatorNotPermitted(submissionId);
             }
         }
         else if (requestedVerb == Verb.Override)
         {
-            if (decider is null || !await EbillingOverridePrivilege.HoldsAsync(_probe, token, _logger, ct).ConfigureAwait(false))
+            var held = await OverrideAnswerAsync(token, ct).ConfigureAwait(false);
+            if (decider is null || held != CallerPrivilegeAnswer.Held)
             {
-                _logger.LogWarning("Override of submission {SubmissionId} refused: the caller does not hold the privilege or could not be verified", submissionId);
-                return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.NotPermitted,
-                    "Overriding a blocked submission needs the eBilling Override privilege.");
+                _logger.LogWarning("Override of submission {SubmissionId} refused: the eBilling Override privilege answered {Answer}", submissionId, held);
+                return held == CallerPrivilegeAnswer.Faulted
+                    ? CheckUnavailable(submissionId)
+                    : BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.NotPermitted,
+                        "Overriding a blocked submission needs the eBilling Override privilege.");
             }
-        }
-        else if (decider is null)
-        {
-            _logger.LogWarning("Return of submission {SubmissionId} refused: the caller could not be verified", submissionId);
-            return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.DeciderUnverified,
-                "The caller could not be identified, so the decision cannot be attributed.");
         }
 
         // ── 2. The reason. ──
@@ -944,10 +965,11 @@ public sealed class SubmissionOverrideService
             }
 
             verb = stranded;
-            if (verb == Verb.Override && !await EbillingOverridePrivilege.HoldsAsync(_probe, token, _logger, ct).ConfigureAwait(false))
+            var held = verb == Verb.Override ? await OverrideAnswerAsync(token, ct).ConfigureAwait(false) : CallerPrivilegeAnswer.Held;
+            if (held != CallerPrivilegeAnswer.Held)
             {
-                _logger.LogWarning("Operator finish of submission {SubmissionId} refused: the caller does not hold the eBilling Override privilege", submissionId);
-                return OperatorNotPermitted(submissionId);
+                _logger.LogWarning("Operator finish of submission {SubmissionId} refused: the eBilling Override privilege answered {Answer}", submissionId, held);
+                return held == CallerPrivilegeAnswer.Faulted ? CheckUnavailable(submissionId) : OperatorNotPermitted(submissionId);
             }
         }
 
@@ -996,8 +1018,11 @@ public sealed class SubmissionOverrideService
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
+            // Not Unavailable (#4300): the page reads that code as "saved in part", and here nothing was written. The stored
+            // decision is not read yet, so the text speaks of this attempt only: an earlier one may have saved a part (#5004).
             _logger.LogWarning(ex, "The decision lock for invoice {InvoiceId} could not be taken", invoiceId);
-            return Unavailable(submissionId, invoiceId);
+            return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.RecordUnavailable,
+                "The decision could not be recorded right now. This attempt changed nothing. Try again.", invoiceId);
         }
 
         if (!acquired)
@@ -1167,7 +1192,10 @@ public sealed class SubmissionOverrideService
         // ── FR-51, before any write and before any other read (114 position; 114b F1): closing Signals (app identity, no impersonation) needs the
         //    caller's rights, asked as the caller, on the set BEFORE the hold filter. An unauthorised caller gets 403 before the review-detail probe
         //    or the app-only holds read, so a fault in those cannot answer 503 first. ──
-        if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice!, authSet, authSubjects, token, ct).ConfigureAwait(false) is { } denied)
+        //    #5004: this attempt has written nothing, but a set stored for this decision (in its record or in the findings) or an invoice already
+        //    Returned to Firm is an earlier attempt's write.
+        var earlierSaved = !storeSet || invoiceStatus == InvoiceLifecycleStatus.ReturnedToFirm;
+        if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice!, authSet, authSubjects, token, earlierSaved, ct).ConfigureAwait(false) is { } denied)
         {
             return denied;
         }
@@ -1628,47 +1656,36 @@ public sealed class SubmissionOverrideService
         BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.OperatorNotPermitted,
             "Finishing another person's recorded decision needs billing administration rights, and for an override the eBilling Override privilege.");
 
-    /// <summary>Whether the CALLER holds the Dataverse table privilege <paramref name="privilege"/>, asked as the caller. False for a missing token,
-    /// a "no", and any fault (fail closed); only the caller's own cancellation propagates.</summary>
-    private async Task<bool> HoldsAsync(string privilege, string? token, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return false;
-        }
+    /// <summary>The CALLER's answer for the eBilling Override privilege (<see cref="EbillingOverridePrivilege.AnswerAsync"/>).</summary>
+    private Task<CallerPrivilegeAnswer> OverrideAnswerAsync(string? token, CancellationToken ct) =>
+        EbillingOverridePrivilege.AnswerAsync(_probe, token, EbillingOverridePrivilege.PrivilegeName, _logger, ct);
 
-        try
-        {
-            return await _probe.CallerHoldsPrivilegeAsync(token, privilege, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (!IsCallerCancellation(ex, ct))
-        {
-            _logger.LogWarning("A privilege check for the operator finish faulted ({ExceptionType}); answering not held (fail closed).", ex.GetType().Name);
-            return false;
-        }
-    }
+    /// <summary>Whether the CALLER holds the billing-admin marker, for a read that only shows it: false for a "no" and every fault.</summary>
+    private async Task<bool> HoldsAdminMarkerAsync(string? token, CancellationToken ct) =>
+        await AdminMarkerAnswerAsync(token, ct).ConfigureAwait(false) == CallerPrivilegeAnswer.Held;
 
-    /// <summary>Whether the CALLER holds the billing-admin marker: EVERY check of <see cref="AdminMarkerChecks"/>, each asked as the caller,
-    /// all of which must hold. A declaration with no check, or with a check that is not a table privilege (which this service cannot ask), is
-    /// answered not held (fail closed), as is any "no" or fault.</summary>
-    private async Task<bool> HoldsAdminMarkerAsync(string? token, CancellationToken ct)
+    /// <summary>The CALLER's answer for the billing-admin marker: EVERY check of <see cref="AdminMarkerChecks"/>, each asked as the caller, all of
+    /// which must hold; the first other answer is the answer. A declaration with no check, or with a check that is not a table privilege (which
+    /// this service cannot ask), is answered not held (fail closed): repeating the request cannot help.</summary>
+    private async Task<CallerPrivilegeAnswer> AdminMarkerAnswerAsync(string? token, CancellationToken ct)
     {
         var checks = AdminMarkerChecks();
         if (checks.Count == 0 || checks.Any(c => c.Path != FinanceCheckPath.Privilege))
         {
             _logger.LogError("The billing-admin marker declares no check, or a check that is not a table privilege; the operator finish is refused (fail closed)");
-            return false;
+            return CallerPrivilegeAnswer.NotHeld;
         }
 
         foreach (var check in checks)
         {
-            if (!await HoldsAsync(check.Operation, token, ct).ConfigureAwait(false))
+            var answer = await EbillingOverridePrivilege.AnswerAsync(_probe, token, check.Operation, _logger, ct).ConfigureAwait(false);
+            if (answer != CallerPrivilegeAnswer.Held)
             {
-                return false;
+                return answer;
             }
         }
 
-        return true;
+        return CallerPrivilegeAnswer.Held;
     }
 
     /// <summary>
@@ -2524,11 +2541,13 @@ public sealed class SubmissionOverrideService
     /// FR-51 when the set is not empty: AppendTo on the invoice's core record and Write on every Signal's subject, asked as the caller; a
     /// line's Write is asked on its parent invoice (ontology-r1 2026-10-20, D-90; <see cref="HumanDecisionSignalClose.AuthorizeAsync"/>).
     /// <paramref name="subjects"/> are row-derived and proven to be the invoice or its lines (<see cref="StoredSignalSetCheck"/>, or the open
-    /// read by the invoice's lines). Null when allowed or there is nothing to close.
+    /// read by the invoice's lines). Null when allowed or there is nothing to close. A check that got no answer is never a missing right (#5004):
+    /// 503 <see cref="BlockedSubmissionErrors.CheckUnavailable"/>; when <paramref name="earlierSaved"/> (an earlier attempt of this decision saved
+    /// a part) its detail does not say nothing was changed.
     /// </summary>
     private async Task<BlockedDecisionResult?> AuthorizeCloseAsync(
         Guid submissionId, Guid invoiceId, Entity invoice, InvoiceSubmissionAfterSteps.ResolvedSignalSet set,
-        IReadOnlyList<(string Entity, Guid Id)> subjects, string? token, CancellationToken ct)
+        IReadOnlyList<(string Entity, Guid Id)> subjects, string? token, bool earlierSaved, CancellationToken ct)
     {
         if (set.Signals.Count == 0)
         {
@@ -2548,7 +2567,9 @@ public sealed class SubmissionOverrideService
             case DecisionCallerRefusal.None:
                 return null;
             case DecisionCallerRefusal.Unavailable:
-                return Unavailable(submissionId, invoiceId);
+                return earlierSaved
+                    ? CheckUnavailable(submissionId, invoiceId)
+                    : CheckUnavailable(submissionId, detail: HumanDecisionSignalClose.CheckUnavailableText);
             default:
                 _logger.LogWarning("Submission {SubmissionId}: the caller may not close the invoice's Signals ({Refusal}); nothing was changed", submissionId, refusal);
                 return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.NotAuthorized,
@@ -2563,9 +2584,10 @@ public sealed class SubmissionOverrideService
     /// subjects are read from the Signal rows and must be the invoice or its lines, then the caller's rights are asked, as for the decision;
     /// refused or untrusted, and nothing is written. Returns how many closes did NOT finish, and the caller answers 503 unavailable for a
     /// count above zero (F2), AlreadyDecided otherwise. Counted: a close that failed, and a TRANSIENT fault while reading the writer-created
-    /// record, the stored Signals, the invoice or the entity sets (1: the Signals are still Open, so the repeat is not "done"). Not counted
+    /// record, the stored Signals, the invoice or the entity sets, or a rights question Dataverse did not answer (#5004) (1: the Signals are
+    /// still Open, so the repeat is not "done"). Not counted
     /// (PERMANENT, a known limit: only warn, AlreadyDecided): no writer-created record, a record naming no decider, untrusted subjects, a
-    /// writer that refuses to read the set, an invoice that is gone, and a caller without the rights.
+    /// writer that refuses to read the set, an invoice that is gone, and a caller Dataverse answered does not hold the rights.
     /// </summary>
     private async Task<int> RecloseAsync(Verb verb, Entity row, string? token, CancellationToken ct)
     {
@@ -2618,12 +2640,12 @@ public sealed class SubmissionOverrideService
                 return 0;
             }
 
-            if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice, set, check.Subjects, token, ct).ConfigureAwait(false) is { } denied)
+            if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice, set, check.Subjects, token, earlierSaved: true, ct).ConfigureAwait(false) is { } denied)
             {
                 _logger.LogWarning("Submission {SubmissionId}: the repeat did not re-close the stored Signals (their subjects, the caller's rights or the invoice could not be shown)", submissionId);
 
-                // A refusal is permanent (no rights, no core record): AlreadyDecided as before. A 503 is the entity-set lookup failing, which
-                // is a read fault: the Signals are still Open, so the repeat is not answered as done (F2).
+                // A refusal is permanent (no rights, no core record): AlreadyDecided as before. A 503 is an entity-set lookup that failed or a
+                // rights question that was not answered (#5004): the Signals are still Open, so the repeat is not answered as done (F2).
                 return denied.StatusCode == StatusCodes.Status503ServiceUnavailable ? 1 : 0;
             }
         }
@@ -2710,6 +2732,12 @@ public sealed class SubmissionOverrideService
     private static BlockedDecisionResult Unavailable(Guid submissionId, Guid? invoiceId = null) =>
         BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.Unavailable,
             "The decision could not be completed right now. Try again.", invoiceId);
+
+    /// <summary>The default detail holds whether or not an earlier attempt saved a part, which the caller questions cannot know (they are asked
+    /// before the stored decision is read). Pass <see cref="HumanDecisionSignalClose.CheckUnavailableText"/> only where nothing is saved.</summary>
+    private static BlockedDecisionResult CheckUnavailable(
+        Guid submissionId, Guid? invoiceId = null, string detail = HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText) =>
+        BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.CheckUnavailable, detail, invoiceId);
 
     private static long? RowVersionOf(Entity row) =>
         row.GetAttributeValue<long?>(RowVersionColumn)

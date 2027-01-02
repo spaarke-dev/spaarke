@@ -66,6 +66,9 @@ internal sealed class RecordUpdateService
     /// <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</summary>
     private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
 
+    /// <summary>The rules release in force, for the same check (#4428). Registered by the host; absent, an engine Task that needs it is not completed.</summary>
+    private readonly Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? _releases;
+
     /// <summary>The DI constructor (scoped, as the caller's <see cref="IDataverseUserClient"/> it holds).</summary>
     public RecordUpdateService(
         IDataverseUserClient dataverse,
@@ -77,8 +80,9 @@ internal sealed class RecordUpdateService
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         IHttpContextAccessor? requests = null,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
-        : this(dataverse, restamp, (ILogger)logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests, renewals)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases = null)
+        : this(dataverse, restamp, (ILogger)logger, ownership, rootFiling, scopes, appOnlyEntities, directOwner, requests, renewals, releases)
     {
     }
 
@@ -96,7 +100,8 @@ internal sealed class RecordUpdateService
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner,
         IHttpContextAccessor? requests,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals,
+        Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce? releases)
     {
         // ADR-028: the caller's own client, never an app-only fallback.
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
@@ -109,6 +114,7 @@ internal sealed class RecordUpdateService
         _directOwner = directOwner;
         _requests = requests;
         _renewals = renewals;
+        _releases = releases;
     }
 
     // ── checks asked before the confirm dialog ───────────────────────────────
@@ -117,7 +123,8 @@ internal sealed class RecordUpdateService
     /// The update's column checks, on the item's shape alone (no I/O): the core record pair and the BFF-owned columns fixed after
     /// create (<see cref="RecordTableRules.RefuseFixedAfterCreateColumns"/>), the tables changed only by their writers
     /// (<see cref="RecordTableRules.RefuseWriterOnlyTableUpdate"/>) and the columns only a table's typed writer sets
-    /// (<see cref="RecordTableRules.RefuseWriterOnlyColumns"/>; only the column check: this update is written AS the person).
+    /// (<see cref="RecordTableRules.RefuseWriterOnlyColumns"/>; only the column check: this update is written AS the person), and
+    /// the message columns of a communication (<see cref="RecordTableRules.RefuseMessageColumns"/>).
     /// <see cref="ApplyAsync"/> asks them again, in the same words. Null when none refuses.
     /// </summary>
     internal static RecordUpdateRefusal? CheckColumns(string tablename, JsonElement item)
@@ -136,6 +143,10 @@ internal sealed class RecordUpdateService
         // COLUMN refusal is asked, never the full RefuseAppOnlyWrite (the document, owner and creator refusals are not a person's edit's).
         if (RecordTableRules.RefuseWriterOnlyColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } writerOnlyColumn)
             return new RecordUpdateRefusal(writerOnlyColumn.RefusalCode!, WriterOnlyColumnMessage(writerOnlyColumn));
+
+        // The message columns of a communication are written only by the services that own message rows.
+        if (RecordTableRules.RefuseMessageColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } messageColumn)
+            return new RecordUpdateRefusal(messageColumn.RefusalCode!, MessageColumnMessage(messageColumn));
 
         return null;
     }
@@ -217,6 +228,12 @@ internal sealed class RecordUpdateService
         if (RecordTableRules.RefuseWriterOnlyColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } writerOnlyColumn)
         {
             return RecordUpdateOutcome.Refused(WriterOnlyColumnMessage(writerOnlyColumn), writerOnlyColumn.RefusalCode!);
+        }
+
+        // And a message column of a communication, as CheckColumns asks it. Nothing is written.
+        if (RecordTableRules.RefuseMessageColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } messageColumn)
+        {
+            return RecordUpdateOutcome.Refused(MessageColumnMessage(messageColumn), messageColumn.RefusalCode!);
         }
 
         // Entity-set resolution under the USER's token (read-handler pattern): a table invisible to the user 404s here, BEFORE any
@@ -867,7 +884,7 @@ internal sealed class RecordUpdateService
         var callerOid = Guid.TryParse(callerUserId, out var oid) && oid != Guid.Empty ? oid : (Guid?)null;
         var outcome = await OwnedChildWrite.RefileAsync(
             _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities,
-            _directOwner, lockedFields, _logger, serverMarks: serverMarks, renewals: _renewals)
+            _directOwner, lockedFields, _logger, serverMarks: serverMarks, renewals: _renewals, releases: _releases)
             .ConfigureAwait(false);
 
         // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find gets the tool error a normal update of
@@ -1143,6 +1160,10 @@ internal sealed class RecordUpdateService
 
     /// <summary>The words of <see cref="RecordTableRules.RefuseWriterOnlyColumns"/>: the same in both legs, with the code.</summary>
     private static string WriterOnlyColumnMessage(RecordOwnerResolution refused) =>
+        $"The update was NOT written: {refused.Reason} ({refused.RefusalCode}).";
+
+    /// <summary>The words of <see cref="RecordTableRules.RefuseMessageColumns"/>: the same in both legs, with the code.</summary>
+    private static string MessageColumnMessage(RecordOwnerResolution refused) =>
         $"The update was NOT written: {refused.Reason} ({refused.RefusalCode}).";
 
     private static string ChatMessageFor(string tablename) =>

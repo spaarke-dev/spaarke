@@ -71,6 +71,7 @@ import { Toaster, useToastController, useId, Toast, ToastTitle, ToastBody } from
 // ActionConfirmationDialog overlay is retired; HITL action confirmations now
 // render via the shared ConfirmModal preset (Fluent Dialog envelope).
 import { ConfirmModal } from '../SprkModal/presets/ConfirmModal';
+import { DISPATCH_TRY_AGAIN_CODE } from '../../services/dispatchConsumer';
 import { actionOutcomeDataToCard } from './OutcomeCard';
 import {
   openCodePageDialog,
@@ -646,6 +647,7 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
     error: streamError,
     suggestions,
     citations: streamCitations,
+    plainLength: streamPlainLength,
     pendingPlanId,
     pendingPlanData,
     pendingActionEvent,
@@ -1014,6 +1016,8 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
   const handleActionConfirm = React.useCallback(
     async (action: IPendingAction) => {
       setIsConfirmingAction(true);
+      // True while the action keeps waiting, so that Confirm can be clicked again.
+      let staysPending = false;
       try {
         const result = await dispatchConfirmedAction(action, apiBaseUrl, authenticatedFetch);
 
@@ -1064,6 +1068,7 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
           // G-P2 finding-6 lesson as the success branch: the outcome must live where
           // the conversation lives. The server persists the matching transcript
           // message for the next turn's model; this local message covers the live view.
+          staysPending = result.errorCode === DISPATCH_TRY_AGAIN_CODE;
           addMessage({
             role: 'Assistant',
             content: `❌ ${result.message} Nothing was created or modified by this confirmation.`,
@@ -1072,7 +1077,7 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
         }
       } finally {
         setIsConfirmingAction(false);
-        setPendingAction(null);
+        if (!staysPending) setPendingAction(null);
       }
     },
     [apiBaseUrl, authenticatedFetch, addMessage]
@@ -1208,6 +1213,13 @@ export const SprkChat: React.FC<ISprkChatProps> = ({
       updateLastMessageMetadata({ citations: streamCitations });
     }
   }, [streamCitations, updateLastMessageMetadata]);
+
+  // The reply's plain-words lead is kept on its message too, for the finished rendering.
+  React.useEffect(() => {
+    if (streamPlainLength > 0 && isStreamingRef.current) {
+      updateLastMessageMetadata({ plainLength: streamPlainLength });
+    }
+  }, [streamPlainLength, updateLastMessageMetadata]);
 
   // Handle stream completion. Keep this effect AFTER the two effects above (#1906).
   // The ref is cleared when the stream ends by ANY path (done, error, abort, or the

@@ -189,7 +189,7 @@ public sealed partial class DoNotRenewExecutionTests
 
     [Theory(DisplayName = "Row 135: an Action entered by hand on a right whose latest recorded period is abandoned or not paid plans nothing")]
     [InlineData(IpFactCodes.OutcomeAbandoned, RulesRunStatus.Completed, "Abandoned")]
-    [InlineData(IpFactCodes.OutcomeNotPaid, RulesRunStatus.CompletedWithDiagnostics, "MissingFact")] // IP's fact reader does not give a history that holds Not paid
+    [InlineData(IpFactCodes.OutcomeNotPaid, RulesRunStatus.Completed, "Abandoned")]
     public async Task AnActionOnARightWhoseLatestRecordedPeriodWasNotPaid_PlansNothing(long second, RulesRunStatus status, string kind)
     {
         await StoredBeforeAsync(1, IpFactCodes.OutcomePaid);
@@ -443,7 +443,7 @@ public sealed partial class DoNotRenewExecutionTests
             // What the delete's read asks beyond reads by id.
             events.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit" || q.EntityName == "team"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) => new EntityCollection([new Entity(q.EntityName, SecureTeam)]));
-            events.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity), It.IsAny<CancellationToken>()))
+            events.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == RunRecorder.RunEntity && !RunRowsFake.IsTaskChoiceRead(q)), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
                     new EntityCollection(events.Rows.Values.Where(r => r.LogicalName == RunRecorder.RunEntity && DeletionDocket.Matches(r, q.Criteria)).ToList()));
             events.Mock.Setup(e => e.RetrieveMultipleAsync(
@@ -606,7 +606,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         private CompletionActionEnqueuer Actions() => new(_close.Dataverse.Object, _world, _close.Jobs.Object,
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), TrustedRightTestSupport.Over(_close.Dataverse.Object),
-            NullLogger<CompletionActionEnqueuer>.Instance)
+            _close.Runs(), NullLogger<CompletionActionEnqueuer>.Instance)
         {
             ReleaseSource = (_, _) => Task.FromResult(new ReleaseContentRead(ReleaseContentState.Found, _content)),
         };

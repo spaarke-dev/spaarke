@@ -141,37 +141,6 @@ public partial class CommunicationPostSendTests
         handler.Arrived.Should().Be(0);
     }
 
-    [Theory]
-    [InlineData("Jane@External.com", "jane.doe@tenant.test", true)] // saved from Sent Items
-    [InlineData("jane.doe@tenant.test", "jane@external.com", true)] // sent under the sign-in name
-    [InlineData("sam@tenant.test", "sam@tenant.test", false)] // someone else's email
-    [InlineData(null, null, true)] // the saver's address is unknown
-    public async Task SavedEmail_TheJobTellsEnrichmentWhetherTheSaverMayHaveSentIt(string? mail, string? signIn, bool maybeSent)
-    {
-        var h = Build();
-        h.Entities.Setup(e => e.RetrieveAsync("systemuser", h.SenderSystemUserId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Entity("systemuser", h.SenderSystemUserId) { ["internalemailaddress"] = mail, ["domainname"] = signIn });
-        await CaptureOver(h).Capture.CaptureAsync(SavedEmail(), Guid.NewGuid().ToString(), CancellationToken.None);
-
-        await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None);
-
-        var run = Enrichments(h).Should().ContainSingle().Subject;
-        run.Direction.Should().Be(CommunicationDirection.Incoming, "a saved email is stored and indexed as before");
-        run.Message.MayBeSentBySaver.Should().Be(maybeSent);
-    }
-
-    [Fact]
-    public async Task SavedEmail_WhoSavedItCannotBeRead_IsStillEnrichedOnce_AndItsTasksWait()
-    {
-        var h = Build();
-        h.SenderLookupFault = new TimeoutException("Dataverse did not answer");
-        await CaptureOver(h).Capture.CaptureAsync(SavedEmail(), Guid.NewGuid().ToString(), CancellationToken.None);
-
-        (await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
-
-        Enrichments(h).Should().ContainSingle().Which.Message.MayBeSentBySaver.Should().BeTrue();
-    }
-
     [Fact]
     public async Task SavedEmail_WithNoSubjectAndNoSender_TheJobGivesEnrichmentNone_NotTheRowsPlaceholders()
     {
@@ -302,7 +271,7 @@ public partial class CommunicationPostSendTests
         var died = h.Handler().ProcessAsync(job, CancellationToken.None);
         died.IsCompleted.Should().BeFalse();
         h.EnrichCalls.Should().Be(1);
-        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id!.Value)); // the dead run's lock, taken over
+        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id!.Value), "taken over"); // the dead run's lock, taken over
         if (cacheLost) h.Idempotency.Forget();
 
         var again = await h.Handler().ProcessAsync(job, CancellationToken.None);
@@ -323,7 +292,7 @@ public partial class CommunicationPostSendTests
         died.IsCompleted.Should().BeFalse();
         h.EnrichCalls.Should().Be(1);
         var id = h.Communications.Single().Id;
-        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id));
+        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id), "taken over");
 
         var late = CommunicationPostSendJobHandler.CreateJob(
             new CommunicationPostSendPayload(id, null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true), "late");

@@ -90,7 +90,7 @@ public sealed class EventStateWriteOwnerGuardTests
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderStore.cs"] =
                     (5, "sprk_docketreminder's own due date (the date a reminder was for, a key column; task 412) and its own statecode and statuscode (a snooze that ends undelivered is made inactive; a row a person sets again is made active, #4473), not sprk_event: the file names sprk_event only as the row's Task."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] =
-                    (2, "sprk_signal's due date (the subject's date it last saw), not sprk_event."),
+                    (3, "sprk_signal's due date (the subject's date it last saw, or that it closed Baselined on), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =
                     (5, "sprk_todo's create and settle (status, statecode, due date), not sprk_event."),
                 ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] =
@@ -130,8 +130,10 @@ public sealed class EventStateWriteOwnerGuardTests
                     (8, Create + " (task 500b: a docket candidate's key, id, channel, band, state, payload and finished marker (No), and the seal, through RecordCreationService's intake route)."),
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] =
                     (4, "Task 500b: the one update of a docket candidate's row: its payload, state and band, and the finished marker (Yes) with a finished payload, on the row version that was read. The row has no rule stamp, so EngineEventWriter does not write it."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/Findings/RenewalFindingTasks.cs"] =
+                    (1, Create + " (task 405m: the mark by which the renewal check knows its own Task, in the closure group; the Task is no engine row and has no other stamp; the mark is written once)."),
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/FieldProvenance.cs"] =
-                    (1, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h)."),
+                    (2, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h), and so is the id of a close in the outcome's entry (task 408b-2)."),
             }),
     ];
 

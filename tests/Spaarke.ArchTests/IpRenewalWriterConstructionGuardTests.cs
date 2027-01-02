@@ -9,7 +9,7 @@ namespace Spaarke.ArchTests;
 /// spaarke-ip-module-r1 task 064a (uac-r2 review 1, K): W3 (<c>IpRenewalPeriodWriter</c>) and W5 (<c>IpRenewalDecisionWriter</c>) are
 /// constructed ONLY by their DI factories in <c>IpModule.AddIpModule</c> (lambdas count as that method). uac-r2's probe built a second W5
 /// with a forged record-writer identity, so a record created by anyone would pass W5's record check; every other ArchTest let it through.
-/// IL scan of <c>Sprk.Bff.Api</c>: any <c>newobj</c> (or other reference) of either constructor from another method fails.
+/// IL scan of <c>Sprk.Bff.Api</c> and <c>Spaarke.Rules.Data</c>: any <c>newobj</c> (or other reference) of either constructor from another method fails.
 /// Enforced by: this guard, with must-fire controls (a second construction site, direct and in a lambda, for each writer) and must-not-fire
 /// controls (the allowed site, a method that only names the types, the real assembly). Not covered: reflection, <c>ActivatorUtilities</c>
 /// and a type-based DI registration (<c>AddScoped&lt;T&gt;()</c>), which construct without a <c>newobj</c> (code review; the factory
@@ -21,7 +21,7 @@ public class IpRenewalWriterConstructionGuardTests
     internal const string W5 = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter";
 
     /// <summary>Task 064 slice R1b: the reader of a right's reinstatement takes the record writer's identity too, so it is constructed in one place as well.</summary>
-    internal const string ReinstatementReader = "Sprk.Bff.Api.Services.Ip.IpReinstatementReader";
+    internal const string ReinstatementReader = "Spaarke.Rules.Data.IpReinstatementReader";
 
     internal static readonly MemberSig AddIpModule =
         Sig("Sprk.Bff.Api.Infrastructure.DI.IpModule", "AddIpModule", "Microsoft.Extensions.DependencyInjection.IServiceCollection");
@@ -45,6 +45,8 @@ public class IpRenewalWriterConstructionGuardTests
 
     private static ModuleDefinition Controls() => ModuleDefinition.ReadModule(typeof(IpRenewalWriterConstructionFixtures).Assembly.Location);
 
+    private static ModuleDefinition Library() => ModuleDefinition.ReadModule(RulesDataLibrary.Assembly.Location);
+
     private const string Fixtures = "Spaarke.ArchTests.IpRenewalWriterConstructionFixtures";
 
     [Theory(DisplayName = "IP renewal W3/W5 (uac-r2 review 1, K): each writer is constructed only by its DI factory in IpModule.AddIpModule")]
@@ -55,10 +57,22 @@ public class IpRenewalWriterConstructionGuardTests
     {
         using var module = Bff();
 
-        var problems = ConstructionProblems(References(module), writer, AddIpModule, requireAllowed: true);
+        using var library = Library();
+
+        var problems = ConstructionProblems(References(module), writer, AddIpModule, requireAllowed: true)
+            .Concat(ConstructionProblems(References(library), writer, AddIpModule, requireAllowed: false)).ToList();
 
         Assert.True(problems.Count == 0, "uac-r2 review 1: a second construction site could hand a writer a forged identity or another W5:\n  "
                                          + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP renewal W3/W5 construction guard control (must fire): the scan sees a construction inside the library Spaarke.Rules.Data")]
+    public void AConstructionInsideTheLibrary_IsSeen()
+    {
+        using var library = Library();
+
+        // A type the library does construct (a row of the judge's answer) stands in for a writer.
+        Assert.NotEmpty(ConstructionProblems(References(library), "Spaarke.Rules.Data.IpRenewalUnreadableRow", AddIpModule, requireAllowed: false));
     }
 
     [Fact(DisplayName = "IP renewal W3/W5: each writer has exactly one constructor")]
@@ -108,26 +122,30 @@ internal static class IpRenewalWriterConstructionFixtures
     private static readonly Guid Forged = Guid.Parse("064a0000-0000-4000-8000-00000000f00d");
 
     internal static IpRenewalDecisionWriter ForgedW5(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
-        new(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged), (_, _) => Task.CompletedTask, TimeProvider.System,
+        new(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged), (_, _) => Task.CompletedTask, NoChange, TimeProvider.System,
             ForgedReinstatementReader(entities), ForgedMistakeReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
 
     internal static Func<IpRenewalDecisionWriter> ForgedW5Lambda(Spaarke.Dataverse.IGenericEntityService entities, Spaarke.Scheduling.IScheduledJobLease lease) =>
         () => new IpRenewalDecisionWriter(entities, lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(Forged),
-            (_, _) => Task.CompletedTask, TimeProvider.System, ForgedReinstatementReader(entities), ForgedMistakeReader(entities),
+            (_, _) => Task.CompletedTask, NoChange, TimeProvider.System, ForgedReinstatementReader(entities), ForgedMistakeReader(entities),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalDecisionWriter>.Instance);
+
+    private static Task<Sprk.Bff.Api.Services.Signals.DecisionRecordWriteResult> NoChange(
+        IpDecisionChangeFacts facts, string? reason, Spaarke.Rules.Data.ApplicationRecordIdentities identities, CancellationToken ct) =>
+        Task.FromException<Sprk.Bff.Api.Services.Signals.DecisionRecordWriteResult>(new InvalidOperationException());
 
     internal static IpRenewalPeriodWriter SecondW3(
         Spaarke.Dataverse.IGenericEntityService entities, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Spaarke.Scheduling.IScheduledJobLease lease, IpRenewalDecisionWriter decisions,
-        Sprk.Bff.Api.Services.Ip.IpReinstatementReader reinstatements, Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper restamper) =>
+        Spaarke.Rules.Data.IpReinstatementReader reinstatements, Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper restamper) =>
         new(entities, ownership, lease, decisions, reinstatements, restamper, Microsoft.Extensions.Logging.Abstractions.NullLogger<IpRenewalPeriodWriter>.Instance);
 
-    internal static Sprk.Bff.Api.Services.Ip.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
+    internal static Spaarke.Rules.Data.IpReinstatementReader ForgedReinstatementReader(Spaarke.Dataverse.IGenericEntityService entities) =>
         new(entities, _ => Task.FromResult(Forged), new HashSet<Guid>(),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpReinstatementReader>.Instance);
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Spaarke.Rules.Data.IpReinstatementReader>.Instance);
 
     private static Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader ForgedMistakeReader(Spaarke.Dataverse.IGenericEntityService entities) =>
         new(entities, ForgedReinstatementReader(entities), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>.Instance);
 
-    internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader);
+    internal static string NameOnly() => typeof(IpRenewalPeriodWriter).FullName + nameof(IpRenewalDecisionWriter) + nameof(Spaarke.Rules.Data.IpReinstatementReader);
 }

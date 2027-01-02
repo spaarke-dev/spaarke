@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.Onboarding;
+
 namespace Sprk.Onboarding.Job.Stages;
 
 /// <summary>
@@ -10,7 +12,7 @@ public sealed class StageRefusedException(string code) : Exception("The stage wa
     public string Code { get; } = code;
 }
 
-/// <summary>The stable reasons of the extract, profile, map and validate stages. Safe to log. The batch's and the run's own codes stand on
+/// <summary>The stable reasons of the extract, profile, map, validate and load stages. Safe to log. The batch's and the run's own codes stand on
 /// <c>ImportBatchStore</c>, <c>ImportBatchStateMachine</c> and <c>ImportBatchStageRuns</c>.</summary>
 public static class StageCodes
 {
@@ -74,7 +76,7 @@ public static class StageCodes
     public const string BatchTooLarge = "ONBOARDING_BATCH_TOO_LARGE";
 
     /// <summary>The validation report is written, and it blocks: it says why.</summary>
-    public const string ValidationBlocked = "ONBOARDING_VALIDATION_BLOCKED";
+    public const string ValidationBlocked = ImportBatchStageRuns.ValidationBlockedCode;
 
     /// <summary>In the report: the batch has no trigger policy request.</summary>
     public const string TriggerPolicyMissing = "ONBOARDING_TRIGGER_POLICY_MISSING";
@@ -232,4 +234,7 @@ public static class StageCodes
 
     /// <summary>The validation report is larger than the limit; it was not stored.</summary>
     public const string ReportTooLarge = "ONBOARDING_REPORT_TOO_LARGE";
+
+    /// <summary>The job's build does not say which commit it is, so which release of the checks would judge the rows is not known.</summary>
+    public const string ChecksVersionUnknown = "ONBOARDING_CHECKS_VERSION_UNKNOWN";
 }

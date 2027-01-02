@@ -153,6 +153,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("paid")]
     [InlineData("abandoned")]
     [InlineData("cancelled")]
+    [InlineData("not paid")]
     [InlineData("lapsed")]
     public async Task APeriodThatNoPersonClosed_TakesNoStatement(string state)
     {
@@ -162,6 +163,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
             case "abandoned": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned); break;
             case "cancelled": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeCancelled); break;
+            case "not paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "lapsed": Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed); break;
         }
 
@@ -446,6 +448,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                 { "no statement", new { outcome = OtherChannel, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "a statement that is no id", new { statementId = "x", outcome = OtherChannel, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "cancelled", new { statementId, outcome = "CANCELLED", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
+                { "not paid", new { statementId, outcome = "NOT_PAID", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "paid without a date", new { statementId, outcome = Paid, reference, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "paid without a reference", new { statementId, outcome = Paid, paidOn, reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
                 { "a blank reference", new { statementId, outcome = Paid, paidOn, reference = " ", reason, rowVersion }, IpErrorCodes.RenewalCorrectionInvalid },
@@ -673,10 +676,10 @@ public sealed partial class IpRenewalDecisionWriterTests
         var seen = Row.RowVersion;
         await SendTrueOutcome(statement, truth, seen);
         var (raises, reads) = (_engine.Raises.Count, 0);
-        // Only the reader of statements asks for all the rows of a right here. It is asked by the route, by W5, and before the raise.
+        // Only the reader of statements reads all the rows of a right here. It is asked by the route, by W5, and before the raise.
         _beforeRead = q =>
         {
-            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && ++reads == 3)
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && !RenewalRowRights.IsWhichRows(q) && ++reads == 3)
                 throw new TimeoutException("scripted");
         };
 
@@ -1123,11 +1126,11 @@ public sealed partial class IpRenewalDecisionWriterTests
         var writer = OverTheStoredRecords().Writer;
 
         var viaOrdinary = await writer.RecordCorrectedOutcomeAsync(
-            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, administrators.RecordId, Why, Row.RowVersion), default);
+            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, administrators.RecordId, Why, Row.RowVersion), MayWrite, default);
         var viaAdministrators = await writer.RecordOutcomeOfUntrustedStatementAsync(
-            IpRenewalDecisionInput.ForUntrustedStatement(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), default);
+            IpRenewalDecisionInput.ForUntrustedStatement(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), MayWrite, default);
         var ofTheOrdinaryKind = await writer.RecordCorrectedOutcomeAsync(
-            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), default);
+            IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement, ordinary.RecordId, Why, Row.RowVersion), MayWrite, default);
 
         viaOrdinary.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
         viaAdministrators.Code.Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);

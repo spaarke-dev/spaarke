@@ -99,7 +99,7 @@ public class EmailToEmlConverter : IEmailToEmlConverter
         try
         {
             // Parse the .eml file using MimeKit
-            var message = MimeMessage.Load(emlStream);
+            var message = MimeMessage.Load(EmailParsing.MimeOptions, emlStream);
 
             _logger.LogInformation(
                 "[ExtractDebug] Loaded MimeMessage. Body type: {BodyType}",
@@ -186,6 +186,14 @@ public class EmailToEmlConverter : IEmailToEmlConverter
                         SkipReason = skipReason
                     });
                 }
+            }
+
+            var unreadParts = EmailParsing.CountUnreadParts(message);
+            if (unreadParts > 0)
+            {
+                _logger.LogWarning(
+                    "{UnreadParts} parts of the .eml are nested too deeply and were not read; attachments inside them are not listed",
+                    unreadParts);
             }
 
             _logger.LogInformation(

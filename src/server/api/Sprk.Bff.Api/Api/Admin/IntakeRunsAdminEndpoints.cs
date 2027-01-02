@@ -45,8 +45,9 @@ public sealed record IntakeAttentionDto(string? Code, string? Message);
 
 /// <summary>
 /// The 200 body of the run list. <see cref="RequestsWithoutRun"/>, whatever the filters and the page are: the requests a person started from an
-/// email whose submit stopped before its run (task 041), oldest first, at most 50; null when they could not be read. Accept the email's
-/// suggestion again, or deactivate the request: the suggestion can then be dismissed. Files that were already copied stay on the request.
+/// email (task 041) or, with no email id, from a stored document in Copilot (task 044) whose submit stopped before its run, oldest first, at
+/// most 50; null when they could not be read. Accept the email's suggestion again (from Copilot: press Submit on the same card again; when
+/// the card can no longer be used, open a new one), or deactivate the request: the suggestion can then be dismissed. Files that were already copied stay on the request.
 /// </summary>
 public sealed record IntakeRunListDto(
     IReadOnlyList<IntakeRunSummaryDto> Runs, int Page, int Top, bool HasMore, IReadOnlyList<IntakeRequestWithoutRun>? RequestsWithoutRun = null);
@@ -376,7 +377,8 @@ public static class IntakeRunsAdminEndpoints
             state?.Claim?.At,
             state?.ApprovedOn,
             state?.RejectedOn,
-            state?.Route is { } route ? new IntakeRouteDto(route.RequestType, route.DocumentType, route.HarnessKey, route.TriageCode) : null,
+            state?.Route is { } route ? new IntakeRouteDto(route.RequestType, route.DocumentType, route.HarnessKey,
+                route.TriageCode ?? (state.Outputs?.UnplacedCounts is { Count: > 0 } ? IntakeRunCodes.TriageUnplacedItems : null)) : null,
             state?.ContentDocumentIds ?? [],
             state?.Outputs?.OutputDocumentId,
             state?.Steps.Keys.Order(StringComparer.Ordinal).ToList() ?? [],

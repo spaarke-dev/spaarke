@@ -71,6 +71,31 @@ public partial class IpKeyFieldChangeTests
             ["sprk_st27state"] = 659490000,
             ["sprk_st27stage"] = 659490000,
         };
+        // The family the right is in and the one it can move to; the first names no first filing right.
+        foreach (var family in new[] { Family, OtherFamily })
+            _caller.Rows[FamilyRow(family)] = new Dictionary<string, object?> { ["sprk_iptype"] = Patent, ["versionnumber"] = 9L };
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfamily", Family, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                columns.Should().Equal("sprk_firstfilingrightid", "versionnumber");
+                _firstFilingReads++;
+                var row = new Entity(table, id) { [columns[0]] = _firstFiling };
+                if (_familyVersion is { } version)
+                    row[columns[1]] = version;
+                return _familyReadFault is { } fault ? Task.FromException<Entity>(fault) : Task.FromResult(_familyIsRead ? row : null!);
+            });
+        // The first filing right of the family a right was moved to: looked at after a move whose owner was not settled.
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfamily", It.Is<Guid>(id => id == OtherFamily || id == SecureFamily || id == OrdinaryFamily), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken token) =>
+            {
+                columns.Should().Equal("sprk_firstfilingrightid");
+                token.IsCancellationRequested.Should().BeFalse("the look does not end with the request");
+                _newFamilyReads++;
+                _onNewFamilyRead?.Invoke();
+                return _newFamilyFault is { } fault
+                    ? Task.FromException<Entity>(fault)
+                    : Task.FromResult(new Entity(table, id) { [columns[0]] = _newFamilysFirstFiling });
+            });
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 051: an office or IP type change lists the right's class rows and design items (none here).
         _caller.Rows["sprk_iptrademarkclasses"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
@@ -114,7 +139,7 @@ public partial class IpKeyFieldChangeTests
     private async Task TransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken token)
     {
         _caller.OnPatch?.Invoke();
-        if (_caller.OnSend is { } send && await send(token) is { IsSuccess: false } answer)
+        if ((_caller.OnSend is { } send ? await send(token) : _caller.PatchAnswer) is { IsSuccess: false } answer)
         {
             throw answer.StatusCode switch
             {
@@ -133,6 +158,7 @@ public partial class IpKeyFieldChangeTests
             update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
             var stored = update.Target.Id == RightId
                 ? Convert.ToString(_caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)
+                : update.Target.Id == Family ? _familyVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 : _actionVersions.GetValueOrDefault(update.Target.Id, update.Target.RowVersion);
             if (update.Target.RowVersion != stored)
                 throw new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
@@ -140,6 +166,8 @@ public partial class IpKeyFieldChangeTests
 
         _jobs.Commit(requests);
         _transactions.Add(requests);
+        if (requests.OfType<UpdateRequest>().Any(u => u.Target.Id == Family))
+            _familyVersion++;
         if (requests.OfType<UpdateRequest>().Any(u => u.Target.Id == RightId))
             _committed?.Invoke(requests);
         foreach (var moved in requests.OfType<UpdateRequest>().Select(r => r.Target).Where(t => t.LogicalName == "sprk_event"))
@@ -147,7 +175,13 @@ public partial class IpKeyFieldChangeTests
             foreach (var action in _actionRows.Where(a => a.Id == moved.Id))
                 action["sprk_basedate"] = moved["sprk_basedate"];
         }
+
+        if (_afterCommit?.Invoke() is { } fault)
+            throw fault;
     }
+
+    /// <summary>Runs once the transaction is stored; what it gives is thrown to the sender.</summary>
+    private Func<Exception?>? _afterCommit;
 
     /// <summary>The right as the one committed transaction writes it, by the application, on the version read, with the person who asked for it.</summary>
     private Entity WrittenByTheApplication()
@@ -193,13 +227,14 @@ public partial class IpKeyFieldChangeTests
     internal static Entity StoredAsApplication(ScriptedCaller caller, string table, Guid id, string[] columns)
     {
         string[] status = ["sprk_stageid", "sprk_lifecycle", "sprk_closedreasonid", "versionnumber"], dates = ["sprk_filingdate", "sprk_nationalphaseentrydate"],
-            place = ["sprk_filingtypeid", "sprk_parentrightid"];
+            place = ["sprk_filingtypeid", "sprk_parentrightid"], compared = [.. place, "sprk_familyid"];
         new string[][]
         {
-            [.. status, .. place, .. dates], status, ["sprk_filingdate", "versionnumber"], ["sprk_nationalphaseentrydate", "versionnumber"],
+            [.. status, .. compared, .. dates], status, ["sprk_filingdate", "versionnumber"], ["sprk_nationalphaseentrydate", "versionnumber"],
+            ["sprk_filingdate"], ["sprk_nationalphaseentrydate"], dates,
             [.. place, "sprk_filingdate", "versionnumber"], [.. place, "sprk_familyid", "sprk_filingdate", "versionnumber"], ["sprk_filingtypeid"],
         }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
-            "the comparison with the stored dates, the status after a write without an answer, the date a right holds, what a right below takes its date by, a right whose owner was not settled, and whether a parent has a filing type: nothing else");
+            "the comparison with the stored dates, the status after a write without an answer, the dates a refused write named, the date a right holds, what a right below takes its date by, a right whose owner was not settled, and whether a parent has a filing type: nothing else");
         var stored = caller.Rows[$"sprk_iprights({id:D})"];
         object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
         var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };
@@ -307,16 +342,39 @@ public partial class IpKeyFieldChangeTests
         // a right's reference number is the number it was created with whatever its filing type or family becomes.
         _caller.Rows[$"sprk_ipfilingtype_refs({NumberTestFilingType:D})"] = FilingTypeRow("TEST-PAT-CON", requiredFacts: null);
 
-        (await Change(new { sprk_filingtypeid = NumberTestFilingType.ToString("D") })).Should().BeOfType<NoContent>();
-        var written = WrittenByTheApplication();
+        foreach (var body in new object[] { new { sprk_filingtypeid = NumberTestFilingType.ToString("D") }, new { sprk_familyid = OtherFamily.ToString("D") } })
+        {
+            ForgetWrites();
+            (await Change(body)).Should().BeOfType<NoContent>();
 
-        written["sprk_filingtypeid"].Should().Be(new EntityReference("sprk_ipfilingtype_ref", NumberTestFilingType));
-        written.Attributes.Keys.Should().NotContain(["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"], "a number is the creation's, never a change's");
+            WrittenByTheApplication().Attributes.Keys.Should().NotContain(["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"], "a number is the creation's, never a change's")
+                .And.Contain(body.GetType().GetProperties().Single().Name);
+        }
     }
 
     private static readonly Guid NumberTestFilingType = Guid.Parse("a0240000-0000-4000-8000-0000000000d8");
 
     // ── Task 030: a family move moves the right's access ────────────────────────────────────────────────────────────
+
+    private static string FamilyRow(Guid id) => $"sprk_ipfamilies({id:D})";
+
+    /// <summary>What the application reads of the family the right is in: its first filing right.</summary>
+    private EntityReference? _firstFiling;
+
+    /// <summary>The first filing right of the other family, the fault of its read, and how often it was read.</summary>
+    private EntityReference? _newFamilysFirstFiling;
+
+    private Exception? _newFamilyFault;
+
+    private int _newFamilyReads;
+
+    private Action? _onNewFamilyRead;
+
+    /// <summary>The version of that family as stored; <c>null</c>: a read that shows none.</summary>
+    private long? _familyVersion = 81;
+    private bool _familyIsRead = true;
+    private Exception? _familyReadFault;
+    private int _firstFilingReads;
 
     private static readonly Guid OtherFamily = Guid.Parse("a0210000-0000-4000-8000-0000000000d9");
     private static readonly Guid Caller = Guid.Parse("a0300000-0000-4000-8000-0000000000ca");
@@ -421,12 +479,9 @@ public partial class IpKeyFieldChangeTests
 
         (await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move)).Should().BeOfType<NoContent>();
 
-        var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
-        version.Should().Be(Version, "the move is conditional on the version read, as every key-field change");
-        using var written = JsonDocument.Parse(json);
-        written.RootElement.GetProperty("sprk_FamilyId@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({OtherFamily:D})");
-        written.RootElement.GetProperty("sprk_RegardingIPFamily@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({OtherFamily:D})",
-            "the family stamp moves in the same write as the family (ADR-034; FR-09)");
+        var written = WrittenByTheApplication();
+        written["sprk_familyid"].Should().Be(new EntityReference("sprk_ipfamily", OtherFamily));
+        written["sprk_regardingipfamily"].Should().Be(new EntityReference("sprk_ipfamily", OtherFamily), "the family stamp moves in the same write as the family (ADR-034; FR-09)");
 
         var reparent = reparents.Should().ContainSingle("the owner follows the new family through the ONE reparent").Subject;
         reparent.EntityLogicalName.Should().Be("sprk_ipright");
@@ -447,10 +502,8 @@ public partial class IpKeyFieldChangeTests
 
         var result = await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
 
-        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
-        problem.StatusCode.Should().NotBe(StatusCodes.Status500InternalServerError).And.BeGreaterThanOrEqualTo(400);
-        problem.ProblemDetails.Extensions["reasonCode"].Should().Be("secure_owner_team_unavailable", "the resolver's own reason");
-        _caller.Patches.Should().BeEmpty("the owner decision refused before the write");
+        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+        NothingSaved();
         EventRestamps().Should().BeEmpty("nothing moved, so nothing under the right is re-stamped");
         AfterRefileIds().Should().NotContain(RightId, "nothing was re-filed");
     }
@@ -465,34 +518,28 @@ public partial class IpKeyFieldChangeTests
 
         var result = await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
 
-        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
-        problem.StatusCode.Should().Be(StatusCodes.Status409Conflict);
-        problem.ProblemDetails.Extensions["reasonCode"].Should().Be(RecordOwnerUnsettledException.ReasonCode);
-        _caller.Patches.Should().ContainSingle();
+        Unsettled(result);
+        _transactions.Should().ContainSingle();
         EventRestamps().Should().Equal([OtherFamily]);
     }
 
     [Fact]
-    public async Task ApplyAsync_AFaultAfterTheMovesWrite_Propagates_AndStillRestampsTheRowsUnderIt()
+    public async Task ApplyAsync_AFaultAfterTheMovesWrite_Is409_AndStillRestampsTheRowsUnderIt()
     {
         var (move, _) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam), after: new TimeoutException("Test: the owner read timed out."));
 
-        var act = () => ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
-
-        await act.Should().ThrowAsync<TimeoutException>();
+        Unsettled(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move));
         EventRestamps().Should().Equal([OtherFamily]);
     }
+
     [Fact]
-    public async Task ApplyAsync_AMoveToAFamilyTheCallerCannotAppendTo_IsTheUniformNotFound_BeforeTheOwnerDecision()
+    public async Task ApplyAsync_AMoveToAFamilyTheCallerCannotAppendTo_IsDenied_BeforeTheOwnerDecision()
     {
-        // Pass 2 (F1): a hidden family and a missing one answer alike, and the app-only owner decision never reads it.
         var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
         _caller.NoAppendTo.Add(OtherFamily);
 
-        Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move), StatusCodes.Status404NotFound,
-            IpErrorCodes.RecordNotFound);
+        Denied(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move));
         reparents.Should().BeEmpty();
-        _caller.Patches.Should().BeEmpty();
         EventRestamps().Should().BeEmpty();
     }
 
@@ -501,7 +548,7 @@ public partial class IpKeyFieldChangeTests
     {
         Problem(await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, null), StatusCodes.Status500InternalServerError,
             IpErrorCodes.CheckFailed);
-        _caller.Patches.Should().BeEmpty("a moved right must never keep its old family's owner and stamps");
+        NothingSaved();
     }
 
     [Fact]
@@ -510,7 +557,8 @@ public partial class IpKeyFieldChangeTests
         (await ChangeWith(new { sprk_familyid = Family.ToString("D") }, null)).Should().BeOfType<NoContent>();
 
         using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
-        written.RootElement.TryGetProperty("sprk_RegardingIPFamily@odata.bind", out _).Should().BeFalse();
+        written.RootElement.EnumerateObject().Should().NotContain(p => p.Name.Contains("family", StringComparison.OrdinalIgnoreCase), "the person's own write names neither the family nor its stamp");
+        _transactions.Should().BeEmpty();
     }
 
     [Fact]
@@ -794,6 +842,57 @@ public partial class IpKeyFieldChangeTests
         (await Change(new { sprk_entitysize = (long?)null })).Should().BeOfType<NoContent>();
         using var cleared = JsonDocument.Parse(_caller.Patches.Single().Json);
         cleared.RootElement.GetProperty("sprk_entitysize").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    // ── The priority claim: a key field no rule reads, read only when the change names it ────────────────────────────
+
+    [Theory]
+    [InlineData(100000000)]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task ApplyAsync_ThePriorityClaim_IsReadAndWritten_AsItsChoiceNumber_AndAClearIsANull(int? option)
+    {
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_priorityclaim"] = option == 100000000 ? 100000001 : 100000000;
+
+        (await Change(new { sprk_priorityclaim = option })).Should().BeOfType<NoContent>();
+
+        _caller.Reads.Should().Contain(r => r.StartsWith($"sprk_iprights({RightId:D})?$select=", StringComparison.Ordinal)
+                                            && r.Contains("sprk_priorityclaim", StringComparison.Ordinal));
+        using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
+        written.RootElement.EnumerateObject().Select(p => p.Name).Should().Contain("sprk_priorityclaim");
+        var value = written.RootElement.GetProperty("sprk_priorityclaim");
+        (value.ValueKind == JsonValueKind.Null ? (int?)null : value.GetInt32()).Should().Be(option);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AChangeThatDoesNotNameThePriorityClaim_NeverAsksForTheColumn()
+    {
+        (await Change(new { sprk_entitysize = 100000001 })).Should().BeOfType<NoContent>();
+
+        _caller.Reads.Should().NotContain(r => r.Contains("sprk_priorityclaim", StringComparison.Ordinal),
+            "an environment without the column still answers every other change");
+    }
+
+    /// <summary>The options are Dataverse's to hold, as for every choice of the right: its 400 is the route's 400.</summary>
+    [Fact]
+    public async Task ApplyAsync_APriorityClaimDataverseDoesNotKnow_Is400()
+    {
+        _caller.PatchStatus = StatusCodes.Status400BadRequest;
+
+        var result = await Change(new { sprk_priorityclaim = 100000007 });
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
+        problem.ProblemDetails.Detail.Should().Be("Dataverse refused the change as written, so nothing was changed.");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_APriorityClaimThatIsNotANumber_Is400_AndNothingIsReadOrWritten()
+    {
+        Problem(await Change(new { sprk_priorityclaim = "Priority claimed" }), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
+
+        _caller.Reads.Should().BeEmpty();
+        _caller.Patches.Should().BeEmpty();
     }
 
     [Fact]
@@ -1201,7 +1300,7 @@ public partial class IpKeyFieldChangeTests
                         PrimaryIdAttribute = table + "id",
                         Privileges = new[] { new { PrivilegeType = "AppendTo", Name = "prvAppendTo" + table } },
                     })
-                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table] })));
+                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table], OwnershipType = "UserOwned", Privileges = Array.Empty<object>() })));
             }
 
             if (relativePath.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal))
@@ -1239,6 +1338,9 @@ public partial class IpKeyFieldChangeTests
                 return Task.FromResult(DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "Does not exist."));
             if (Masked.Count + MaskedOn.Count > 0 && row.StartsWith("sprk_iprights(", StringComparison.Ordinal))
                 values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) || MaskedOn.Contains((row, v.Key)) ? null : v.Value);
+            // As Dataverse: one row always names its own id, whatever columns are asked.
+            if (EntitySets.FirstOrDefault(s => row.StartsWith(s.Value + "(", StringComparison.Ordinal)).Key is { } named && !values.ContainsKey(named + "id"))
+                values = new Dictionary<string, object?>(values) { [named + "id"] = row[(row.IndexOf('(') + 1)..^1] };
             return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(values)));
         }
 

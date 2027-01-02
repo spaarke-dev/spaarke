@@ -118,7 +118,7 @@ public sealed class DoLanePolicySeamTests : IClassFixture<SignalWriterSeamTests.
         if (!_dv.IsLive) return;
 
         var hits = await EvaluateAsync("POL-TASK-DUESOON");
-        // The collector's Upcoming channel reads NextXDays(sprk_duedate, N) with N the caller's Due-soon setting (default 5); the policy's window is the
+        // The collector's Upcoming channel reads today through today + N with N the caller's Due-soon setting (default 5); the policy's window is the
         // POML's three days, stated explicitly: today through today + 3 (the knob is the 'now+3d' in the body).
         var reference = await ReferenceIdsAsync("sprk_event", "sprk_eventid", $@"
             <condition attribute='sprk_eventtype_ref' operator='eq' value='{TaskEventType}' />
@@ -463,7 +463,8 @@ public sealed class DoLanePolicySeamTests : IClassFixture<SignalWriterSeamTests.
             body,
             version.GetAttributeValue<string>("sprk_messagetemplate"));
 
-        var evaluation = await BuildEvaluator().EvaluateAsync(spec, subjectId: null);
+        // The operator, not the evaluating identity, runs this comparison, so there is no proof of that identity's rights to ask for.
+        var evaluation = await BuildEvaluator().EvaluateAsync(spec, subjectId: null, Sprk.Bff.Api.Tests.Domain.Signals.SignalTestRun.NoBatches);
         evaluation.PolicyValid.Should().BeTrue($"{code}: the live version row passes the evaluation-time gate");
         return evaluation.Hits;
     }
@@ -498,7 +499,7 @@ public sealed class DoLanePolicySeamTests : IClassFixture<SignalWriterSeamTests.
             Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(
             Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services));
         var writer = new SignalWriter(
-            writerClient, sysadmin, coreAncestors, recordTypes, ownership, scopes, TimeProvider.System, NullLogger<SignalWriter>.Instance);
+            writerClient, sysadmin, coreAncestors, recordTypes, ownership, scopes, TimeProvider.System, NullLogger<SignalWriter>.Instance, new Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp(new Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper(sysadmin, coreAncestors, NullLogger<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestamper>.Instance)));
 
         var schema = new RuleBodySchemaValidator();
         var validator = new PolicyVersionValidator(schema, new PredicateCompiler(schema, TimeProvider.System), NullLogger<PolicyVersionValidator>.Instance);

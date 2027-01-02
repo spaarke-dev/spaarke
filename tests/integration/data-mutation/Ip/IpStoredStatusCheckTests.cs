@@ -79,6 +79,8 @@ public partial class IpStoredStatusCheckTests
 
         _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(Token, It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => [_rights]);
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(Token, "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _rights);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_application, _caller, RightId);
         // No creating Action and no child right: the application's list reads answer nothing.
         _application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -98,7 +100,7 @@ public partial class IpStoredStatusCheckTests
         _ = new IpJobRows(_application, Me);
     }
 
-    private const string TypeValue = "_sprk_filingtypeid_value", ParentValue = "_sprk_parentrightid_value";
+    private const string TypeValue = "_sprk_filingtypeid_value", ParentValue = "_sprk_parentrightid_value", FamilyValue = "_sprk_familyid_value";
 
     private static readonly Guid Parent = Guid.Parse("0d400000-0000-4000-8000-0000000000da");
 
@@ -139,7 +141,7 @@ public partial class IpStoredStatusCheckTests
         var said = string.Join("\n", _log.Messages.Append(JsonSerializer.Serialize(problem.ProblemDetails)));
         foreach (var value in new[]
                  {
-                     ClosedStage.ToString("D"), Filed.ToString("D"), NotFiled.ToString("D"), Closed.ToString(), Pending.ToString(), FilingType.ToString("D"), Parent.ToString("D"),
+                     ClosedStage.ToString("D"), Filed.ToString("D"), NotFiled.ToString("D"), Closed.ToString(), Pending.ToString(), FilingType.ToString("D"), Parent.ToString("D"), (string)Stored[FamilyValue]!,
                  })
             said.Should().NotContain(value, "neither the answer nor the log carries a stored value");
         return problem.ProblemDetails.Detail!;
@@ -148,7 +150,7 @@ public partial class IpStoredStatusCheckTests
     public static TheoryData<string> Routes => new() { StageRoute, KeyFieldRoute, BaseDateRoute };
 
     // =====================================================================================
-    // A difference in any of the five
+    // A difference in any of the six
     // =====================================================================================
 
     public static TheoryData<string, string[], string> RoutesAndHiddenColumns
@@ -162,6 +164,7 @@ public partial class IpStoredStatusCheckTests
                 data.Add(route, [StageValue, LifecycleValue], "sprk_stageid,sprk_lifecycle");
                 data.Add(route, [TypeValue], "sprk_filingtypeid");
                 data.Add(route, [ParentValue], "sprk_parentrightid");
+                data.Add(route, [FamilyValue], "sprk_familyid");
                 data.Add(route, [TypeValue, ParentValue], "sprk_filingtypeid,sprk_parentrightid");
                 data.Add(route, [StageValue, LifecycleValue, ReasonValue], "sprk_stageid,sprk_closedreasonid,sprk_lifecycle");
             }

@@ -76,7 +76,7 @@ Navigate to the **Communication Accounts** entity in the model-driven app and cr
 
 | Field | Logical Name | Notes |
 |-------|-------------|-------|
-| Send Enabled | `sprk_sendenabled` | Set to **Yes** to allow outbound sending. |
+| Send Enabled | `sprk_sendenabled` | Set to **Yes** to allow outbound sending. **No** (the default of a new account) means the application sends nothing from this mailbox, status emails included, also when the account is inactive (unless the same address has an active account set to Yes); a change takes up to 5 minutes. A person's own send from their own mailbox does not depend on it. |
 | Is Default Sender | `sprk_isdefaultsender` | Set to **Yes** if this is the fallback sender. Only ONE account should be the default. |
 
 **Receive Configuration**:
@@ -285,7 +285,7 @@ filed as usual first; the request comes last and never stops the filing.
   completely (an email filed before this version counts as such);
 - it, a stored email it answers, or a record that one of them is filed under or may belong to (its thread too) has a regarding record type but no
   regarding record (`RegardingWithoutRecord`). The alert names that record, once per sender and record per day: complete or clear its regarding,
-  then create the email's request by hand. When one of the other records is restricted, the email counts as the first case;
+  then create the email's request by hand. A run already held for that reason finishes when it is re-driven after the repair. When one of the other records is restricted, the email counts as the first case;
 - it has more than 20 files, or an attachment that is not a file (an attached email, a link to a file);
 - it is a reply whose sender was not From, To or Cc of the email it answers;
 - it is a reply on a request that is closed, returned or inactive. An email never reopens a request.
@@ -302,6 +302,11 @@ AppTraces
 ```
 
 The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
+
+**A run held at Record** (`intake.retries_exhausted` with `intake.status_email_unavailable`): its report was placed and the request shows Returned;
+only the requester's email is missing. Re-drive the run to send it. When the request was closed, deactivated, changed or given a newer run since, the re-drive
+completes the run without an email. A completed run with nothing to return that lists any `intake.status_email_…` code for the stage Returned: the
+email may not have gone out and is not sent again. Look in the mailbox's Sent Items and, when it is not there, write to the requester yourself.
 
 If the administrators get **"Inbound email filed without its intake request"**, the email is filed but its request could not be completed.
 Fix the cause (usually the mailbox's business unit or its container) and send the message again (`POST /api/admin/communications/held/{sequenceNumber}/send-again`, see
@@ -878,7 +883,7 @@ The **Communication Account** form includes the following sections:
 |-------|-----|
 | Missing `Mail.Send` application permission | Grant permission + admin consent |
 | Mailbox not in Exchange security group | Add to "SDAP Mailbox Access" group; wait 30 minutes |
-| `sprk_sendenabled` not set to Yes | Update the account record |
+| `sprk_sendenabled` is No (`MAILBOX_SEND_DISABLED`) | Set it to Yes on the account record; it takes up to 5 minutes |
 | Approved sender configuration not found | Ensure account record is active and `sprk_sendenabled = Yes` |
 | BFF Redis cache stale (5-min TTL) | Wait for cache expiry or restart API |
 

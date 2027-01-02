@@ -8,7 +8,7 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 405b: a renewal due or grace Task is completed by the engine's own close only, because that close makes IP
-/// record the period as paid. Every method of the BFF that can set an event's status through <c>UpdateEventStatusAsync</c> or
+/// record the period as paid. #4428: so is an engine Task whose type records an Action when it is completed, because only that close records the Action. Every method of the BFF that can set an event's status through <c>UpdateEventStatusAsync</c> or
 /// <c>EventStateColumns</c>, or write columns to an existing row through <c>UpdateRecordFieldsAsync</c> or
 /// <c>UpdateExistingRecordFieldsAsync</c>, asks <c>RenewalTaskCloseGuard</c> before that call, or is listed below with its reason.
 /// </summary>
@@ -54,6 +54,9 @@ public class RenewalTaskCloseGuardCensusTests
             null),
         ("CommunicationCreateTaskApplyService.StatusMappings", "Sets the status of the Task this service has just created, never of an engine Task.", null),
         ("EngineEventCreator.AddClosed", "Create only: the columns of a new row the engine creates closed, a do-not-pay record (task 405c).", null),
+        ("RenewalFindingTasks.NoTaskAsync", "Create only: the open status of the renewal check's own new Task (task 405m).", null),
+        ("RenewalFindingTasks.WithTaskAsync", "Completes the renewal check's own Task only, known by its computed id, its mark, its creator and its right "
+            + "(task 405m); it is no renewal Task and no notice, and has no rule stamp and no source Action.", null),
         ("RecordCreationService.CreateAsync", "Create only: the row is new, and a renewal Task is raised by the engine.", null),
         ("InvoiceFamilyCoreRecordGuard.UpdateExistingAsync", NotAnEvent + "an invoice, its lines or its documents.", null),
         ("InvoiceFamilyLockedWrite.PatchAsCallerAsync", NotAnEvent + "an invoice or a record of its family.", null),
@@ -224,7 +227,7 @@ internal static class RenewalCloseControlAskedTooLate
     {
         await events.UpdateEventStatusAsync(id, EventStatusCode.Completed);
         _ = await RenewalTaskCloseGuard.RefuseCompletionAsync(
-            entities, null, id, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+            entities, null, null, id, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
     }
 }
 
@@ -247,7 +250,7 @@ internal static class RenewalCloseControlAsked
     internal static async Task Complete(IEventDataverseService events, IGenericEntityService entities, Guid id)
     {
         if (await RenewalTaskCloseGuard.RefuseCompletionAsync(
-                entities, null, id, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None) is null)
+                entities, null, null, id, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None) is null)
             await events.UpdateEventStatusAsync(id, EventStatusCode.Completed);
     }
 }

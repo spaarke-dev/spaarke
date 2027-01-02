@@ -159,7 +159,7 @@ public class EntityTypeNormalizerTests
             EntityId: "guid-1",
             EntityName: "Smith v. Jones",
             WorkspaceType: "spaarke-ai",
-            PageType: "AssistantPane");
+            PageType: "entityrecord");
 
         var updated = original with { EntityName = "Smith v. Jones (Active)" };
 
@@ -167,7 +167,7 @@ public class EntityTypeNormalizerTests
         updated.EntityId.Should().Be("guid-1");
         updated.EntityName.Should().Be("Smith v. Jones (Active)");
         updated.WorkspaceType.Should().Be("spaarke-ai");
-        updated.PageType.Should().Be("AssistantPane");
+        updated.PageType.Should().Be("entityrecord");
     }
 
     // =========================================================================

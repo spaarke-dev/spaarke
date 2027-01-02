@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Integration.DataMutation.Ip.IpLogLines;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -855,6 +856,67 @@ public sealed partial class IpFactsChangedJobTests
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
+    // ── A version conflict at a write of the row ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task AClosingWriteThatLanded_AndReportsAVersionConflict_CountsAsClosed()
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        _rows.AfterUpdate = fields => ((OptionSetValue)fields["sprk_status"]).Value == (int)ProcessingJobStatus.Completed
+            ? new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch")
+            : null;
+
+        var result = await Run();
+
+        (Count(result, "closed"), Count(result, "faulted")).Should().Be((1, 0));
+        TheHeartbeat().Should().Contain("closed=1");
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        _log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task AWriteOfAnOpenRowThatLanded_AndReportsAVersionConflict_LetsThePassGoOnWithTheNewVersion()
+    {
+        foreach (var n in Enumerable.Range(1, 60))
+            Right(N(n), Pct, DirectType, Old);
+        Changed();
+        var writes = 0;
+        _rows.AfterUpdate = _ => writes++ == 0 ? new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch") : null;
+
+        (await Run()).Success.Should().BeTrue();
+
+        Told().Should().Equal([Pct, .. Enumerable.Range(1, 60).Select(N)]);
+        _rows.Updates.Should().HaveCount(3, "after 25 and 50 rights, and at the end of the pass");
+        Content().Place.Should().BeNull("the pass is complete");
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        _log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task AVersionConflict_OnARowThatHoldsSomethingElse_LeavesItForTheNextRun()
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Changed();
+        _time.Advance(IpFactsChangedJob.LateAfter);
+        var other = new IpFactsChange(Pct, [IpFactsChangeKind.Parent], OtherPerson).ToContent();
+        _engine.FactsAnswer = _ =>
+        {
+            _rows.Stored[ChangeId]["sprk_payload"] = other;
+            _rows.Stored[ChangeId]["versionnumber"] = 9L;
+            return IpFactsChangedOutcome.Accepted;
+        };
+
+        var result = await Run();
+
+        (Count(result, "closed"), Count(result, "faulted")).Should().Be((0, 0));
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        _rows.Stored[ChangeId]["sprk_payload"].Should().Be(other);
+        _log.Entries.Where(e => e.Level >= LogLevel.Warning).Should().ContainSingle().Which.Message.Should().Be(
+            $"[IP-FACTS-CHANGED] change {ChangeId} does not hold what this run wrote and is left for the next run");
+    }
+
     // ── A row that can't finish ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A phase right below the application whose date can't be written: every pass leaves it over.</summary>
@@ -1188,6 +1250,67 @@ public sealed partial class IpFactsChangedJobTests
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
+    /// <summary>Another family is told for the moved right alone, and copies no date: also where the right is a PCT application whose phase rights have another date.</summary>
+    [Fact]
+    public async Task AnotherFamily_IsToldForTheMovedRightOnly_CopiesNothing_AndIsClosedByTheLatePass()
+    {
+        Right(Pct, null, PctType, New);
+        Right(N(1), Pct, NationalType, Old);
+        Changed(kinds: IpFactsChangeKind.Family);
+
+        await Run();
+        Told().Should().Equal(Pct);
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        await RunLate();
+        Told().Should().Equal(Pct, Pct);
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        _writes.Should().BeEmpty();
+        DateOf(N(1)).Should().Be(Old);
+    }
+
+    [Fact]
+    public async Task AnotherFamily_TheEngineHasNoAnswerFor_StaysOpen_UntilItIsTold()
+    {
+        Changed(kinds: IpFactsChangeKind.Family);
+        NoAnswerFor(Pct);
+
+        await RunLate();
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+
+        _engine.FactsAnswer = _ => IpFactsChangedOutcome.Accepted;
+        _time.Advance(TimeSpan.FromHours(1));
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>An older kind and the new one, in one row and in two: each does its own part.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnotherFamily_BesideACorrectedDate_LeavesTheDatesCopyAndItsWalkAsTheyAre(bool inOneRow)
+    {
+        Right(Pct, null, PctType, New);
+        Right(N(1), Pct, NationalType, Old);
+        if (inOneRow)
+            Changed(kinds: [IpFactsChangeKind.Family, IpFactsChangeKind.FilingDate]);
+        else
+        {
+            Changed();
+            Changed(SecondChangeId, kinds: IpFactsChangeKind.Family);
+        }
+
+        await RunLate();
+
+        DateOf(N(1)).Should().Be(New);
+        Told().Should().Equal(Pct, N(1));
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        if (inOneRow)
+            return;
+        Told(SecondChangeId).Should().Equal(Pct);
+        StatusOf(SecondChangeId).Should().Be(ProcessingJobStatus.Completed);
+    }
+
     [Fact]
     public async Task ALargeTree_IsWalkedOverSeveralRuns()
     {
@@ -1238,7 +1361,7 @@ public sealed partial class IpFactsChangedJobTests
 
         Told().Should().Equal(Pct, N(1), N(2));
         Content().Refused.Should().Equal(new IpRefusedRight(Pct, "ip_facts_changed.refused"), new IpRefusedRight(N(1), "ip_engine.no_rule"));
-        _log.Messages.Should().NotContain(m => m.Contains("no code", StringComparison.Ordinal) || m.Contains("2026-", StringComparison.Ordinal), "ids and codes only");
+        _log.Messages.Should().NotContain(m => m.Contains("no code", StringComparison.Ordinal) || NamesYear(m, "2026-"), "ids and codes only");
 
         await RunLate();
         StatusOf().Should().Be(ProcessingJobStatus.Failed, "a closed row with a refused right stays findable");

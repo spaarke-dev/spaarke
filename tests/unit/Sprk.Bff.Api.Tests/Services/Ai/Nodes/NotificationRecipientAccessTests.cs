@@ -616,7 +616,7 @@ public sealed class NotificationRecipientAccessTests
             new RecordOwnershipResolverDouble(),
             IdentityNormalizationFixtures.NoLinkedContact(),
             Mock.Of<ICommunicationDataverseService>(),
-            NullLogger<ActionSeam>.Instance);
+            NullLogger<ActionSeam>.Instance, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         public async Task<(NotificationActionResult Result, List<Entity> Created)> CreateAsync(NotificationActionInput input)
         {

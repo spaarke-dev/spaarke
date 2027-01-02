@@ -276,6 +276,8 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
   // document" twice before the first classify round-trip returns) from running the classifier twice
   // for the SAME file concurrently. This in-flight set closes that gap.
   const inFlightRef = React.useRef<Set<string>>(new Set());
+  // Raised by every session reset. A review step that was waiting when it changed belongs to the previous session and stops.
+  const generationRef = React.useRef(0);
 
   // Raw classify dispatcher — deliberately SEPARATE from useConsumerChips' internal dispatcher: the
   // classify Action's structured JSON result must never be rendered as a chat message or re-arm the
@@ -358,7 +360,9 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
       // documentSessionWaiter.ts) so the review's compose-disposition SessionOutput lands where
       // ComposeWorkspace reads compose-outputs. Degrades to the bound chat session (undefined
       // override) if it never establishes — never blocks, never drops the review.
+      const generation = generationRef.current;
       const documentSessionId = await awaitDocumentSessionId(fileId);
+      if (generationRef.current !== generation) return;
       // task 070 — `reviewDepth` rides the SAME dispatch-args slots the server already reads
       // `subDomain` off of (SessionDispatchOrchestrator.TryReadReviewDepth); the client never
       // names a model/deployment (ADR-039), only this closed two-value product intent.
@@ -383,8 +387,11 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
       mountFileInCompose(fileId, fileName, AGREEMENT_ANALYSIS_WORK_TYPE);
       // task 031 (DEF-09 routing): resolved ONCE for the file (not per-candidate) — every sequential
       // pack in "both" targets the SAME document session.
+      const generation = generationRef.current;
       const documentSessionId = await awaitDocumentSessionId(fileId);
+      if (generationRef.current !== generation) return;
       for (const candidate of candidates) {
+        if (generationRef.current !== generation) return;
         const displayName = displayNameFor(candidate.subDomainKey, registry);
         if (!reviewBindingId) {
           inject(
@@ -401,6 +408,7 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
           sessionIdOverride: documentSessionId ?? undefined,
         });
       }
+      if (generationRef.current !== generation) return;
       resolvedRef.current.set(fileId, { subDomainKey: "both", displayName: "both" });
     },
     [mountFileInCompose, reviewBindingId, dispatchReviewBinding, inject, awaitDocumentSessionId]
@@ -418,7 +426,9 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
   const dispatchDirectReview = React.useCallback(
     async (fileId: string, reviewDepth: ReviewDepth): Promise<void> => {
       if (!reviewBindingId) return;
+      const generation = generationRef.current;
       const documentSessionId = await awaitDocumentSessionId(fileId);
+      if (generationRef.current !== generation) return;
       await dispatchReviewBinding(reviewBindingId, {
         slots: { fileIds: [fileId], reviewDepth },
         sessionIdOverride: documentSessionId ?? undefined,
@@ -454,10 +464,13 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
       // is threaded here (the existing tab keeps its title — WorkspacePane merges a missing seed
       // filename against the tab's current one, never blanking it).
       mountFileInCompose(fileId, undefined, AGREEMENT_ANALYSIS_WORK_TYPE);
+      const generation = generationRef.current;
       const documentSessionId = await awaitDocumentSessionId(fileId);
+      if (generationRef.current !== generation) return;
       let resultLabel: string | undefined;
       if (subDomainKey) {
         const registry = await loadRegistry();
+        if (generationRef.current !== generation) return;
         resultLabel = displayNameFor(subDomainKey, registry);
       }
       await dispatchReviewBinding(reviewBindingId, {
@@ -504,9 +517,11 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
       if (inFlightRef.current.has(fileId)) return;
       inFlightRef.current.add(fileId);
 
+      const generation = generationRef.current;
       setClassifying(true);
       try {
         const [registry, classifyResult] = await Promise.all([loadRegistry(), runClassify(fileId)]);
+        if (generationRef.current !== generation) return;
         if (!classifyResult) {
           inject(
             makeLocalAssistantMessage(
@@ -565,8 +580,10 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
             return;
         }
       } finally {
-        setClassifying(false);
-        inFlightRef.current.delete(fileId);
+        if (generationRef.current === generation) {
+          setClassifying(false);
+          inFlightRef.current.delete(fileId);
+        }
       }
     },
     [loadRegistry, runClassify, dispatchReview, enqueueAssistantMessage, acceptChips, inject]
@@ -752,6 +769,8 @@ export function useAgreementReviewGate(deps: AgreementReviewGateDeps): Agreement
   );
 
   const resetForSession = React.useCallback((): void => {
+    generationRef.current += 1;
+    setClassifying(false);
     resolvedRef.current = new Map();
     pendingRef.current = null;
     pendingDepthRef.current = null;

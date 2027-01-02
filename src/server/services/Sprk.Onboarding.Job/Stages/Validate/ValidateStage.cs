@@ -49,6 +49,7 @@ public sealed class ValidateStage(
     AcceptedRows accepted,
     ValidationReportWriter reports,
     IStagingStore staging,
+    IGenericEntityService dataverse,
     IOptions<ValidationOptions> options,
     ILogger<ValidateStage> logger) : IOnboardingStage
 {
@@ -62,7 +63,8 @@ public sealed class ValidateStage(
         var (lastExtract, lastMap, stopped) = await LastRunsAsync(batchId, ct).ConfigureAwait(false);
         var context = await ReadContextAsync(batch, lastExtract, lastMap, stopped, ct).ConfigureAwait(false);
 
-        var policy = policies.Decide(batch.Extra[ImportBatchStore.TriggerPolicyRequestColumn] as string);
+        var policy = await policies.DecideAsync(
+            batch.Extra[ImportBatchStore.TriggerPolicyRequestColumn] as string, context.Definition, ct).ConfigureAwait(false);
         var owner = await owners.AskAsync(batchId, batch.FallbackTeamId, context.Definition.Entities.Select(entity => entity.Table), ct).ConfigureAwait(false);
 
         context = context with { ConferringColumns = owner.ConferringColumns, FirstOwnerAnswers = owner.Response };
@@ -124,6 +126,7 @@ public sealed class ValidateStage(
             batchId, runId, context.MapRunId, hash, blocked, string.Join(",", findings.Blocking.Order(StringComparer.Ordinal)), findings.NotBuilt.Count, findings.NotRun.Count);
         if (blocked)
         {
+            await NoteBlockedReportAsync(runId, batchId, hash, ct).ConfigureAwait(false);
             throw new StageRefusedException(StageCodes.ValidationBlocked);
         }
 
@@ -323,6 +326,23 @@ public sealed class ValidateStage(
         }
     }
 
+    /// <summary>Notes on the run which report blocks, for a person to see. Without the note there is none to see; the run ends the same.</summary>
+    private async Task NoteBlockedReportAsync(Guid runId, Guid batchId, string hash, CancellationToken ct)
+    {
+        try
+        {
+            if (!(await runs.NoteBlockedReportAsync(runId, batchId, hash, ct).ConfigureAwait(false)).Succeeded)
+            {
+                logger.LogWarning("The report that blocks was not noted. BatchId={BatchId} RunId={RunId}", batchId, runId);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("The report that blocks was not noted. BatchId={BatchId} RunId={RunId} ExceptionType={ExceptionType}",
+                batchId, runId, ex.GetType().Name);
+        }
+    }
+
     private static JsonArray ErrorsOf(MappingStop stop) => new([.. stop.CodeLists.Select(error =>
         (JsonNode)new JsonObject { ["list"] = error.List, ["target"] = error.Target, ["reason"] = error.Reason })]);
 
@@ -333,6 +353,31 @@ public sealed class ValidateStage(
         {
             findings.Blocking.Add(name);
         }
+    }
+
+    /// <summary>The texts of the reference rows that the accepted rows name, where the policy tests such a lookup of the table. The rows are
+    /// streamed once more for it, so that the reference rows are read in pages.</summary>
+    private async Task<ReferenceTexts> TextsOfAsync(
+        ValidationContext context, string table, StagedDecisionList list, ImportTriggerPolicy? policy, CancellationToken ct)
+    {
+        var texts = new ReferenceTexts();
+        if (policy is null || policy.CodeColumns.All(entry => entry.Table != table))
+        {
+            return texts;
+        }
+
+        var named = new HashSet<(TriggerPolicyCodeColumn Source, Guid Id)>();
+        await foreach (var row in accepted.ReadAsync(context.BatchId, context.Mapping, list, ct).ConfigureAwait(false))
+        {
+            named.UnionWith(PolicyStep.ReferencesOf(policy, table, row));
+        }
+
+        foreach (var source in named.GroupBy(reference => reference.Source, reference => reference.Id))
+        {
+            await texts.ReadAsync(dataverse, source.Key, source, ct).ConfigureAwait(false);
+        }
+
+        return texts;
     }
 
     /// <summary>Writes the table's decision list, and hashes and counts the rows it leaves, in one pass.</summary>
@@ -349,18 +394,31 @@ public sealed class ValidateStage(
         var list = await decisions.WriteAsync(context.BatchId, table.Table, DecisionsOf(), ct).ConfigureAwait(false);
         long updates = 0;
         var monitoring = new long[Enum.GetValues<RowMonitoring>().Length];
+        var columns = policy is null
+            ? new Dictionary<string, ColumnMetadata>()
+            : await dataverse.GetColumnMetadataAsync(table.Table, ct).ConfigureAwait(false);
+        var texts = await TextsOfAsync(context, table.Table, list, policy, ct).ConfigureAwait(false);
         var content = await accepted.HashAsync(context.BatchId, context.Mapping, list, row =>
         {
             updates += row.RecordId is null ? 0 : 1;
             if (policy is not null)
             {
-                monitoring[(int)PolicyStep.MonitoringOf(policy, table.Table, row)]++;
+                monitoring[(int)PolicyStep.MonitoringOf(policy, table.Table, row, columns, texts)]++;
             }
         }, ct).ConfigureAwait(false);
 
+        // The schema check rejects a row whose date the load cannot write, so a date is undecided only when a column changed since. A lookup is
+        // when the row it names has no text.
+        var undecided = monitoring[(int)RowMonitoring.Undecided];
+        if (undecided > 0)
+        {
+            findings.Blocking.Add(RequiredChecks.TriggerPolicy);
+            AddOf(findings.Sections[RequiredChecks.TriggerPolicy], "undecided", table.Table, undecided);
+        }
+
         if (recordsKnown)
         {
-            AddDecided(findings.Sections[RequiredChecks.Dedupe], table.Table, new JsonObject
+            AddOf(findings.Sections[RequiredChecks.Dedupe], "decided", table.Table, new JsonObject
             {
                 ["dropped"] = dropped,
                 ["skipped"] = ties[(int)RecordTie.Skip],
@@ -389,7 +447,7 @@ public sealed class ValidateStage(
             Accepted = content,
         };
 
-        long? CountOf(RowMonitoring kind) => policy is null ? null : monitoring[(int)kind];
+        long? CountOf(RowMonitoring kind) => policy is null || undecided > 0 ? null : monitoring[(int)kind];
 
         // A rejected row has the line that rejects it and no other.
         IEnumerable<RowDecision> DecisionsOf()
@@ -426,15 +484,15 @@ public sealed class ValidateStage(
         }
     }
 
-    /// <summary>Adds to the section what the decision list of <paramref name="table"/> holds.</summary>
-    private static void AddDecided(JsonObject section, string table, JsonObject counts)
+    /// <summary>Adds to the member <paramref name="name"/> of the section what holds for <paramref name="table"/>.</summary>
+    private static void AddOf(JsonObject section, string name, string table, JsonNode counts)
     {
-        if (section["decided"] is not JsonObject decided)
+        if (section[name] is not JsonObject tables)
         {
-            section["decided"] = decided = [];
+            section[name] = tables = [];
         }
 
-        decided[table] = counts;
+        tables[table] = counts;
     }
 
     /// <summary>The tables of which one rejected row holds the batch back: those an entity of the mapping marks so.</summary>

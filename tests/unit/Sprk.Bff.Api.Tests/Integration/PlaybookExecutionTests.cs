@@ -49,8 +49,6 @@ public class PlaybookExecutionTests
         var mockTemplateEngine = new Mock<ITemplateEngine>();
         var mockHttpClientFactory = new Mock<Spaarke.Dataverse.IGenericEntityService>(); // R2.3: was Mock<IHttpClientFactory> before IGenericEntityService refactor — variable name retained for diff hygiene
         var mockToolHandlerRegistry = new Mock<IToolHandlerRegistry>();
-        var mockGraphClientFactory = new Mock<IGraphClientFactory>();
-        var mockHttpContextAccessor = new Mock<IHttpContextAccessor>();
 
         var mockServiceProvider = new Mock<IServiceProvider>();
         mockServiceProvider
@@ -72,12 +70,7 @@ public class PlaybookExecutionTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-                Mock.Of<ILogger<CreateTaskNodeExecutor>>()),
-            new SendEmailNodeExecutor(
-                mockTemplateEngine.Object,
-                mockGraphClientFactory.Object,
-                mockHttpContextAccessor.Object,
-                Mock.Of<ILogger<SendEmailNodeExecutor>>()),
+                Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp),
             new UpdateRecordNodeExecutor(
                 mockTemplateEngine.Object,
                 mockDataverseService.Object,
@@ -93,11 +86,10 @@ public class PlaybookExecutionTests
         // Act & Assert
         registry.HasExecutor(ExecutorType.AiAnalysis).Should().BeTrue("AiAnalysis executor should be registered");
         registry.HasExecutor(ExecutorType.CreateTask).Should().BeTrue("CreateTask executor should be registered");
-        registry.HasExecutor(ExecutorType.SendEmail).Should().BeTrue("SendEmail executor should be registered");
         registry.HasExecutor(ExecutorType.UpdateRecord).Should().BeTrue("UpdateRecord executor should be registered");
         registry.HasExecutor(ExecutorType.DeliverOutput).Should().BeTrue("DeliverOutput executor should be registered");
 
-        registry.ExecutorCount.Should().BeGreaterOrEqualTo(5, "All Phase 3 executors should be registered");
+        registry.ExecutorCount.Should().BeGreaterOrEqualTo(4, "All Phase 3 executors should be registered");
     }
 
     [Fact]
@@ -114,7 +106,7 @@ public class PlaybookExecutionTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            Mock.Of<ILogger<CreateTaskNodeExecutor>>());
+            Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var executors = new List<INodeExecutor> { createTaskExecutor };
         var registry = new NodeExecutorRegistry(executors, Mock.Of<ILogger<NodeExecutorRegistry>>());
@@ -134,8 +126,6 @@ public class PlaybookExecutionTests
         var mockTemplateEngine = new Mock<ITemplateEngine>();
         var mockHttpClientFactory = new Mock<Spaarke.Dataverse.IGenericEntityService>(); // R2.3: was Mock<IHttpClientFactory> before IGenericEntityService refactor — variable name retained for diff hygiene
         var mockToolHandlerRegistry = new Mock<IToolHandlerRegistry>();
-        var mockGraphClientFactory = new Mock<IGraphClientFactory>();
-        var mockHttpContextAccessor = new Mock<IHttpContextAccessor>();
 
         var mockServiceProvider2 = new Mock<IServiceProvider>();
         mockServiceProvider2
@@ -157,12 +147,7 @@ public class PlaybookExecutionTests
                 new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
                 Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
                 Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-                Mock.Of<ILogger<CreateTaskNodeExecutor>>()),
-            new SendEmailNodeExecutor(
-                mockTemplateEngine.Object,
-                mockGraphClientFactory.Object,
-                mockHttpContextAccessor.Object,
-                Mock.Of<ILogger<SendEmailNodeExecutor>>()),
+                Mock.Of<ILogger<CreateTaskNodeExecutor>>(), new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp),
             new UpdateRecordNodeExecutor(
                 mockTemplateEngine.Object,
                 mockDataverseService2.Object,
@@ -181,7 +166,6 @@ public class PlaybookExecutionTests
         // Assert
         supportedTypes.Should().Contain(ExecutorType.AiAnalysis);
         supportedTypes.Should().Contain(ExecutorType.CreateTask);
-        supportedTypes.Should().Contain(ExecutorType.SendEmail);
         supportedTypes.Should().Contain(ExecutorType.UpdateRecord);
         supportedTypes.Should().Contain(ExecutorType.DeliverOutput);
     }
@@ -464,7 +448,7 @@ public class PlaybookExecutionTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            loggerMock.Object);
+            loggerMock.Object, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user writes nothing, so this
         // create is a system run (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
@@ -495,7 +479,7 @@ public class PlaybookExecutionTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.IdentityNormalizationFixtures.NoLinkedContact(),
             Moq.Mock.Of<Spaarke.Dataverse.ICommunicationDataverseService>(),
-            loggerMock.Object);
+            loggerMock.Object, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
 
         var context = CreateNodeContext(ExecutorType.CreateTask, @"{""description"":""No subject""}");
 
@@ -505,62 +489,6 @@ public class PlaybookExecutionTests
         // Assert
         validation.IsValid.Should().BeFalse("Validation should fail without subject");
         validation.Errors.Should().Contain(e => e.Contains("subject", StringComparison.OrdinalIgnoreCase));
-    }
-
-    #endregion
-
-    #region SendEmailNodeExecutor Integration Tests
-
-    [Fact]
-    public void SendEmailNodeExecutor_WithValidConfig_PassesValidation()
-    {
-        // Arrange
-        var templateEngineMock = new Mock<ITemplateEngine>();
-        var graphClientFactoryMock = new Mock<IGraphClientFactory>();
-        var httpContextAccessorMock = new Mock<IHttpContextAccessor>();
-        var loggerMock = new Mock<ILogger<SendEmailNodeExecutor>>();
-
-        var executor = new SendEmailNodeExecutor(
-            templateEngineMock.Object,
-            graphClientFactoryMock.Object,
-            httpContextAccessorMock.Object,
-            loggerMock.Object);
-
-        var context = CreateNodeContext(ExecutorType.SendEmail, @"{
-            ""to"":[""user@example.com""],
-            ""subject"":""Test Email"",
-            ""body"":""Email body content""
-        }");
-
-        // Act
-        var validation = executor.Validate(context);
-
-        // Assert
-        validation.IsValid.Should().BeTrue("Email config should be valid");
-    }
-
-    [Fact]
-    public void SendEmailNodeExecutor_WithMissingRecipient_FailsValidation()
-    {
-        // Arrange
-        var templateEngineMock = new Mock<ITemplateEngine>();
-        var graphClientFactoryMock = new Mock<IGraphClientFactory>();
-        var httpContextAccessorMock = new Mock<IHttpContextAccessor>();
-        var loggerMock = new Mock<ILogger<SendEmailNodeExecutor>>();
-
-        var executor = new SendEmailNodeExecutor(
-            templateEngineMock.Object,
-            graphClientFactoryMock.Object,
-            httpContextAccessorMock.Object,
-            loggerMock.Object);
-
-        var context = CreateNodeContext(ExecutorType.SendEmail, @"{""subject"":""No recipient"",""body"":""test""}");
-
-        // Act
-        var validation = executor.Validate(context);
-
-        // Assert
-        validation.IsValid.Should().BeFalse("Validation should fail without recipient");
     }
 
     #endregion

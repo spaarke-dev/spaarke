@@ -147,7 +147,7 @@ internal sealed class CandidateEventCreator
     }
 
     /// <summary>Whether the refusal says that the row has no owner: none could be decided, or the decision faulted.</summary>
-    private static bool NoOwner(RecordCreationRefusal refusal) =>
+    internal static bool NoOwner(RecordCreationRefusal refusal) =>
         refusal.Kind == RecordCreationRefusalKind.OwnerUnresolved || refusal.Code == RecordCreationRefusal.OwnerUnavailableCode;
 
     /// <summary>Logs a refused create and answers it. An owner that could not be decided has one code here (<see cref="OwnerNotDecidedCode"/>).</summary>
@@ -163,7 +163,7 @@ internal sealed class CandidateEventCreator
     {
         try
         {
-            await _register.OpenCandidateAsync(stored.Id, stored.RightId, ProcessingJobType.RulesEvaluation, _configuration, ct).ConfigureAwait(false);
+            await _register.OpenCandidateAsync(stored.Id, stored.RightId, _configuration, ct).ConfigureAwait(false);
             return true;
         }
         catch (RulesRunRefusedException ex)

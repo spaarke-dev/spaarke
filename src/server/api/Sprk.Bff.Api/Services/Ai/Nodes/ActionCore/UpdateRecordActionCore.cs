@@ -246,6 +246,13 @@ internal sealed class UpdateRecordActionCore
             throw new RecordOwnerUnresolvedException(input.EntityLogicalName, writerOnly.RefusalCode!, writerOnly.Reason!);
         }
 
+        // The message columns of a communication are written only by the services that own message rows: refused whole for every
+        // payload source and identity, a proposal confirmed and written as its person included, before any row is read or written.
+        if (RecordTableRules.RefuseMessageColumns(input.EntityLogicalName, updatePayload.Keys) is { } messageColumn)
+        {
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(input.EntityLogicalName, messageColumn);
+        }
+
         // spaarkeai-word-add-in-r1 task 156c (invariant E-1; access reviewer ruling "(a)"): a change to a document's link columns is
         // asked THE email-document write gate before anything else is read or written. Only a write that changes no link
         // (Unchanged) and a document that keeps its own re-file (OwnRefile) go on; every other decision, a gate fault and a host
@@ -452,8 +459,8 @@ internal sealed class UpdateRecordActionCore
             }
         }
 
-        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
-        // run a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task, and an engine Task whose type records an Action when it is
+        // completed, is completed on the closure route only. On a person's run a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
         if (Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.SetsCompleted(input.EntityLogicalName, updatePayload))
         {
             using var renewalScope = _scopeFactory.CreateScope();
@@ -461,6 +468,7 @@ internal sealed class UpdateRecordActionCore
             if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
                     renewalEntities,
                     renewalScope.ServiceProvider.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                    renewalScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce>(),
                     input.EntityLogicalName, input.RecordId, updatePayload,
                     Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
                         renewalScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>(),

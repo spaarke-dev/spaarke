@@ -58,9 +58,11 @@ public partial class RecordOwnerAssignmentCensusTests
 
     private static readonly IReadOnlyList<RunRowLine> RunRowLines = new[]
     {
-        new RunRowLine("RunRecorder.Candidate.cs", "OpenCandidateAsync", RunRowRoute.AloneBeforeTheChange,
-            [ProcessingJobType.RulesEvaluation], [new RunRowCaller("CandidateEventCreator.cs", "OpenEntryAsync")],
-            "a row of the application's own store, created before the candidate it is about"),
+        // spaarke-rules-engine-r1 tasks 500b and 405as: the store's one method, for its two callers. Who may ask those two: RunRowsAreOpenedFromTheirOnePlace.
+        new RunRowLine("RunRecorder.Candidate.cs", "OpenSecureTeamRowAsync", RunRowRoute.AloneBeforeTheChange,
+            [ProcessingJobType.RulesEvaluation],
+            [new RunRowCaller("RunRecorder.Candidate.cs", "OpenCandidateAsync"), new RunRowCaller("RunRecorder.CloseFinish.cs", "OpenCloseFinishAsync")],
+            "a row of the application's own store, created before what it is about"),
         // spaarke-rules-engine-r1 task 405an: the mark that a person deleted an Action, or the Action of a renewal period.
         new RunRowLine("RunRecorder.Deletion.cs", "DeletionMarkRequest", RunRowRoute.InTheTransactionOfTheChange,
             [ProcessingJobType.RulesEvaluation], [new RunRowCaller("ActionDeletion.cs", "PrepareAsync")], "in the delete's own transaction"),
@@ -70,6 +72,10 @@ public partial class RecordOwnerAssignmentCensusTests
         new RunRowLine("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
             [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
             "in the transaction of the change it is about"),
+        // spaarke-ai-platform-consolidation-r1 task 063h: a workflow's run over documents, which has no parent record of its own.
+        new RunRowLine("DurableRunStore.cs", "OpenDocumentRunRowAsync", RunRowRoute.AloneBeforeTheChange, [ProcessingJobType.IntakeRun],
+            [new RunRowCaller("DurableRunStore.cs", "TryCreateDocumentRunAsync")],
+            "a row of the application's own store, created before the run it records"),
     };
 
     private const string RunRowTable = "sprk_processingjob";
@@ -106,6 +112,51 @@ public partial class RecordOwnerAssignmentCensusTests
             problems.Count == 0,
             "A processing-job row owned by the Secure Record owner team is not in the required shape (what is required, and how a line is added: the "
             + "remarks of RecordOwnerAssignmentCensusTests.SecureTeamRunRow.cs):\n" + string.Join("\n", problems));
+    }
+
+    /// <summary>The store's two methods that ask <c>OpenSecureTeamRowAsync</c> for a row, and the one place each is called from.</summary>
+    private static readonly IReadOnlyList<(string Member, RunRowCaller Declared, RunRowCaller Caller)> RunRowOpeners =
+    [
+        ("OpenCandidateAsync", new("RunRecorder.Candidate.cs", "OpenCandidateAsync"), new("CandidateEventCreator.cs", "OpenEntryAsync")),
+        ("OpenCloseFinishAsync", new("RunRecorder.CloseFinish.cs", "OpenCloseFinishAsync"), new("TaskRowCloseSource.cs", "StoreAsync")),
+    ];
+
+    private static IEnumerable<string> RunRowOpenerProblems(IReadOnlyDictionary<string, string> files)
+    {
+        foreach (var (member, declared, caller) in RunRowOpeners)
+        {
+            var mentions = files.SelectMany(file =>
+            {
+                var members = MemberDeclaration.Matches(file.Value).ToList();
+                return Regex.Matches(file.Value, @"(?<!\w)" + Regex.Escape(member) + @"(?!\w)")
+                    .Select(mention => (By: new RunRowCaller(file.Key, MemberNameAt(file.Value, members, mention.Index)),
+                        IsCall: Regex.IsMatch(file.Value[(mention.Index + mention.Length)..], @"\A\s*\(")));
+            }).ToList();
+            if (mentions.Count(m => m.By == declared) != 1 || mentions.Count(m => m.By == caller) != 1 || mentions.Count != 2 || mentions.Any(m => !m.IsCall))
+                yield return $"{member}: declared in {declared.FileName} and called once, by {caller.FileName}.{caller.Member}; found in "
+                    + string.Join(", ", mentions.Select(m => $"{m.By.FileName}.{m.By.Member}{(m.IsCall ? "" : " (not a call)")}"));
+        }
+    }
+
+    [Fact(DisplayName = "Tasks 500b and 405as: a row the store opens for the Secure Record owner team is asked for from its one place; another place, a second call and handing the method on are reported (must fire)")]
+    public void RunRowsAreOpenedFromTheirOnePlace()
+    {
+        var files = ServerFiles();
+        Assert.Empty(RunRowOpenerProblems(files));
+
+        foreach (var (member, _, caller) in RunRowOpeners)
+        {
+            var stranger = new Dictionary<string, string>(files, StringComparer.Ordinal)
+            {
+                ["Stranger.cs"] = "internal sealed class Stranger\n{\n    internal Task Go(Guid id)\n    {\n        return _runs." + member + "(id);\n    }\n}",
+            };
+            Assert.Contains("Stranger.cs.Go", Assert.Single(RunRowOpenerProblems(stranger)), StringComparison.Ordinal);
+            stranger["Stranger.cs"] = stranger["Stranger.cs"].Replace(member + "(id)", member);
+            Assert.Contains("(not a call)", Assert.Single(RunRowOpenerProblems(stranger)), StringComparison.Ordinal);
+
+            var gone = new Dictionary<string, string>(files, StringComparer.Ordinal) { [caller.FileName] = files[caller.FileName].Replace(member, "SomethingElse") };
+            Assert.StartsWith(member, Assert.Single(RunRowOpenerProblems(gone)), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>The three entries of a line belong together.</summary>

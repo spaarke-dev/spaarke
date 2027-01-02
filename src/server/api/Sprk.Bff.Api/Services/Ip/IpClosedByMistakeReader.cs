@@ -382,13 +382,18 @@ internal sealed class IpClosedByMistakeReader
         }
     }
 
+    /// <summary>The skip limit of each of <paramref name="rights"/> (<see cref="IpLastingReinstatement.SkippedThroughPeriod"/>), and nothing of a record.</summary>
+    /// <exception cref="InvalidOperationException">A right's reinstatement could not be read.</exception>
+    internal Task<IReadOnlyDictionary<Guid, int?>> SkippedThroughAsync(IReadOnlyList<Guid> rights, CancellationToken ct) =>
+        SkipLimitsAsync(rights, _reinstatements.NewIdentities(), ct);
+
     /// <summary>The skip limit of each right (<see cref="IpLastingReinstatement.SkippedThroughPeriod"/>).</summary>
     private async Task<IReadOnlyDictionary<Guid, int?>> SkipLimitsAsync(IReadOnlyList<Guid> rights, ApplicationRecordIdentities identities, CancellationToken ct)
     {
         var limits = new Dictionary<Guid, int?>();
         if (rights.Count == 0)
             return limits;
-        foreach (var (right, reinstatement) in await _reinstatements.ReadAsync(rights, identities, ct).ConfigureAwait(false))
+        foreach (var (right, reinstatement) in await _reinstatements.ReadAsync(rights, identities, IpReinstatementReader.EveryRecord, ct).ConfigureAwait(false))
         {
             IpReinstatementReader.LogNotUsed(_logger, right, reinstatement);
             limits[right] = reinstatement is IpLastingReinstatement.Unavailable

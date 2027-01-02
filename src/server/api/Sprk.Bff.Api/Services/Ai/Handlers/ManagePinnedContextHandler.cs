@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Models.Memory;
 using Sprk.Bff.Api.Services.Ai.Memory;
+using Sprk.Bff.Api.Services.Ai.Safety;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -174,15 +175,18 @@ public sealed class ManagePinnedContextHandler : IToolHandler
     internal const int MaxContentLength = 1000;
 
     private readonly IPinnedContextRepository _pinnedContextRepository;
+    private readonly SavedTextCheck _textCheck;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ManagePinnedContextHandler> _logger;
 
     public ManagePinnedContextHandler(
         IPinnedContextRepository pinnedContextRepository,
+        SavedTextCheck textCheck,
         TimeProvider timeProvider,
         ILogger<ManagePinnedContextHandler> logger)
     {
         _pinnedContextRepository = pinnedContextRepository ?? throw new ArgumentNullException(nameof(pinnedContextRepository));
+        _textCheck = textCheck ?? throw new ArgumentNullException(nameof(textCheck));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -480,6 +484,16 @@ public sealed class ManagePinnedContextHandler : IToolHandler
             UpdatedAt = startedAt,
             CreatedBy = context.UserId!
         };
+
+        var use = await _textCheck.CheckAsync(pin.Title, pin.Content, cancellationToken).ConfigureAwait(false);
+        if (use != SentTextUse.Allowed)
+        {
+            return ToolResult.Error(
+                HandlerId, tool.Id, tool.Name,
+                SavedTextCheck.DetailOf(use),
+                use == SentTextUse.NoAnswer ? ToolErrorCodes.DependencyUnavailable : ToolErrorCodes.InvalidContent,
+                new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = _timeProvider.GetUtcNow() });
+        }
 
         await _pinnedContextRepository.CreateAsync(pin, cancellationToken).ConfigureAwait(false);
 

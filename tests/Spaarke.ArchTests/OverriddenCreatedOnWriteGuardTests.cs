@@ -15,8 +15,9 @@ namespace Spaarke.ArchTests;
 /// removed change. No BFF path sets it, and none may.</para>
 /// <para><b>Enforced by:</b> this source scan of every <c>.cs</c> file under <c>src/server</c> (CI and the Stop hook). It is wider than the
 /// two tables: ANY mention of the column name (any casing, so an early-bound <c>OverriddenCreatedOn</c> too), comments ignored, fails,
-/// except the known mentions in the baseline below. One is the create-path REFUSAL list
+/// except the known mentions in the baseline below. Two are refusal sets, the first the create-path REFUSAL list
 /// (<c>RecordColumnSets.CommonServerOwnedColumns</c>, which <c>RecordTableRules.CommonServerOwnedColumns</c> is: a caller payload that names the column is refused, never honoured; data-onboarding task 015 step 3b moved the list to <c>Spaarke.Dataverse</c>).
+/// The same file's <c>MessageColumns</c> is the second refusal set (the general record writers refuse the column on a communication).
 /// The others only READ the column (spaarke-rules-engine-r1 task 405h: a row whose creation date was overridden is not judged by that date); each of them is
 /// the name's own constant, a read of the value or a column to select, and any other use fails. The baseline is a
 /// ratchet: a new file, or one more mention in a baseline file, fails; a baseline entry that no longer has its mention fails too, so
@@ -34,20 +35,23 @@ public sealed class OverriddenCreatedOnWriteGuardTests
 
     /// <summary>
     /// The files that only read the column (task 405h). <c>EngineRowSeal.MissingSealKind</c>: an engine row with no seal is named as older than the start of
-    /// sealing only by its real creation date. <c>EngineSealStart</c>: the same for the row that holds that start.
+    /// sealing only by its real creation date. <c>EngineSealStart</c>: the same for the row that holds that start. <c>RenewalTaskSealCheck</c> (task 405l): selects it for
+    /// <c>MissingSealKind</c>.
     /// </summary>
     private static readonly string[] ReadingFiles =
     [
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineRowSeal.cs",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineSealStart.cs",
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalTaskSealCheck.cs",
     ];
 
     /// <summary>Known mentions, by repo-relative path (forward slashes): file → number of mentions. Each is a refusal or a read, not a write.</summary>
     private static readonly Dictionary<string, int> Baseline = new(StringComparer.Ordinal)
     {
-        [RefusalListFile] = 1,
+        [RefusalListFile] = 2, // the two refusal sets (TheBaselineMentions_AreTheRefusalSets)
         [ReadingFiles[0]] = 3, // the constant (its name and its value) and one read
         [ReadingFiles[1]] = 2, // one column to select and one read
+        [ReadingFiles[2]] = 1, // one column to select
     };
 
     private static readonly string[] WriterFiles =
@@ -123,15 +127,17 @@ public sealed class OverriddenCreatedOnWriteGuardTests
         }
     }
 
-    [Fact(DisplayName = "Task 082b (D-203 (8c)): the baseline's refusal mention really is the refusal list, not a write")]
-    public void TheBaselineMention_IsTheRefusalList()
+    [Fact(DisplayName = "Task 082b (D-203 (8c)): the baseline's refusal mentions really are the refusal sets, not writes")]
+    public void TheBaselineMentions_AreTheRefusalSets()
     {
         var file = Path.Combine(SourceScan.RepoRoot, RefusalListFile.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(file), $"{file} was not found; the guard would be vacuous.");
 
-        var statement = SourceScan.Statements(SourceScan.ReadLines(file)).Single(s => ColumnName.IsMatch(s.Statement));
+        var statements = SourceScan.Statements(SourceScan.ReadLines(file)).Where(s => ColumnName.IsMatch(s.Statement)).ToList();
 
-        Assert.Contains("CommonServerOwnedColumns", statement.Statement, StringComparison.Ordinal);
+        Assert.Collection(statements,
+            s => Assert.Contains("FrozenSet<string> CommonServerOwnedColumns = Of(", s.Statement, StringComparison.Ordinal),
+            s => Assert.Contains("FrozenSet<string> MessageColumns = Of(", s.Statement, StringComparison.Ordinal));
     }
 
     [Theory(DisplayName = "Task 082b (D-203 (8c)): the guard fires on a planted write of overriddencreatedon in a policy-version or assignment writer (must-fire control)")]

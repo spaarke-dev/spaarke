@@ -824,6 +824,27 @@ public sealed class ComposeServiceCreateOnSaveTests
         capture.CallCount.Should().Be(1, "capture was attempted (and threw) — proving the Save absorbed the failure");
     }
 
+    // ── The capture belongs to the person's own finished save: no document stored, nothing captured ──
+    [Fact]
+    public async Task SaveAsync_WhenTheDocumentIsNotStored_CapturesNothing()
+    {
+        ArrangeContainerCreate();
+        _spe.Setup(s => s.UploadSmallAsync(
+                ResolvedDriveId, It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<Sprk.Bff.Api.Models.ConflictBehavior>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new UnauthorizedAccessException());
+        ArrangeNoExistingRecordThenCreate(Guid.NewGuid());
+        var sessionId = Guid.NewGuid().ToString();
+        ArrangeBoundSession(SessionWithTerms(sessionId, AiTerm("Confidential Information", "information marked confidential")));
+        var capture = new RecordingMemoryCapture();
+
+        var save = () => CreateSutWithMemoryCapture(capture).SaveAsync(
+            new SaveComposeDocumentRequest { DocumentSpeId = null, Content = DocxBytes(), SessionId = sessionId, TenantId = Tenant },
+            TestHttpContexts.Authenticated(), CancellationToken.None);
+
+        await save.Should().ThrowAsync<UnauthorizedAccessException>();
+        capture.CallCount.Should().Be(0);
+    }
+
     // ── FR-30 distillation: only terms with BOTH a term AND a definition become Record-scope insights,
     //    with correct origin mapping + provenance stamping ──────────────────────────────────────────
     [Fact]

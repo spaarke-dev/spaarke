@@ -130,5 +130,6 @@
     "lastPaidPeriod": null,
     "lastPaidOn": null,
     "openPeriodNumber": 1
-  }
+  },
+  "priorityClaim": { "code": null }
 }

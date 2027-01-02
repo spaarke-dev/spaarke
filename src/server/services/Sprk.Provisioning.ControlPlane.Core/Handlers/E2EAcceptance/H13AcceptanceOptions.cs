@@ -71,18 +71,18 @@ public sealed class H13AcceptanceOptions
     /// models (spec.md §15 #14; task 229). Model 1 and Model 2 deploy the same <c>customer.bicep</c> (D19), each into
     /// the customer's own subscription (T228), so the subscription-scope Cost Management query H13 runs measures
     /// exactly one stamp.
-    /// Re-derived 2026-10-06 from the Azure Retail Prices API (westus2, 730 h/month, list prices): App Service plan S1
-    /// Linux $58.40 + AI Search Standard S1 (1 replica × 1 partition) $245.28 + Azure Managed Redis Balanced_B0 with
-    /// high availability (2 × $0.016/h) $23.36 + Service Bus Standard base $10.00 = $337.04 fixed. The alert
-    /// e-mails of a Model 1 stamp (modules/customer-alerts.bicep, 2026-12-29) add about $25, so about $362. Cosmos DB
+    /// Re-derived 2027-01-02 from the Azure Retail Prices API (westus2, 730 h/month, list prices): App Service plan P1v3
+    /// Linux $113.15 + AI Search Standard S1 (1 replica × 1 partition) $245.28 + Azure Managed Redis Balanced_B0 with
+    /// high availability (2 × $0.016/h) $23.36 + Service Bus Standard base $10.00 = $391.79 fixed. The alert
+    /// e-mails of a Model 1 stamp (modules/customer-alerts.bicep, 2026-12-29) add about $25, so about $417. Cosmos DB
     /// (serverless), Storage, Key Vault, Log Analytics / Application Insights, Azure OpenAI, Document Intelligence and
-    /// Content Safety are consumption-billed and near zero while the stamp is empty; $400 leaves room for them.
+    /// Content Safety are consumption-billed and near zero while the stamp is empty; $455 leaves room for them.
     /// Re-derive when customer.bicep's SKUs change. Note the drift check is two-sided (|drift| &gt; threshold): an empty
-    /// stamp's fixed cost is about 10 % (Model 2: 16 %) below the envelope, and Cost Management lags by up to a day, so a stamp checked
+    /// stamp's fixed cost is about 8 % (Model 2: 14 %) below the envelope, and Cost Management lags by up to a day, so a stamp checked
     /// on its first day can read far below — an advisory, not a fault (CostDriftFailsRun defaults to false). (Replaces Model1MarginalEnvelopeUsd — a "marginal share of a
     /// shared platform" that no longer exists — and Model2EmptyEnvelopeUsd.)
     /// </summary>
-    public decimal DedicatedStampEnvelopeUsd { get; set; } = 400m;
+    public decimal DedicatedStampEnvelopeUsd { get; set; } = 455m;
 
     /// <summary>
     /// Cost drift fraction above which H13 emits an advisory warning per
@@ -121,7 +121,7 @@ public sealed class H13AcceptanceOptions
         {
             // Task 229: a non-positive envelope makes the drift fraction 0, so H13's cost check would always pass.
             throw new InvalidOperationException(
-                $"E2EAcceptance:DedicatedStampEnvelopeUsd must be a positive number of USD (got {DedicatedStampEnvelopeUsd}; default 400).");
+                $"E2EAcceptance:DedicatedStampEnvelopeUsd must be a positive number of USD (got {DedicatedStampEnvelopeUsd}; default 455).");
         }
         if (KeylessProofRetryWindow < TimeSpan.Zero)
         {

@@ -329,6 +329,27 @@ describe('pre-fill progress', () => {
   });
 });
 
+it('goes on polling after a draft read that never answers, and fills the form from the next one (#4961)', async () => {
+  const done = stage('done', { title: 'AI matter name' });
+  const host = scriptedHost({
+    drafts: [
+      draftWith({ files: TWO_FILES, preFill: stage('queued') }),
+      'gate', // the host never answers this read
+      draftWith({ files: TWO_FILES, preFill: done }),
+    ],
+  });
+  render(
+    <McpHostContext.Provider value={host.connection}>
+      <App pollOptions={{ ...POLL, readTimeoutMs: 50 }} />
+    </McpHostContext.Provider>
+  );
+
+  await waitFor(() => expect(currentStepLabel()).toBe(STEP_LABELS[2]));
+  fireEvent.click(nextButton());
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Matter Name' })).toHaveValue('AI matter name'));
+  expect(host.count('spaarke_get_record_draft')).toBe(3);
+});
+
 /** A matter draft whose hints make the form valid (name, and type and practice area resolved), so Finish is enabled. */
 const validMatterDraft = () =>
   draftWith({
@@ -348,7 +369,7 @@ it('ends the poll at the wall-clock bound when a draft read never answers', asyn
   const host = scriptedHost({ drafts: [draftWith({ files: TWO_FILES, preFill: stage('queued') }), 'gate'] });
   render(
     <McpHostContext.Provider value={host.connection}>
-      <App pollOptions={{ intervalMs: 5, maxAttempts: 20, maxWaitMs: 200 }} />
+      <App pollOptions={{ intervalMs: 5, maxAttempts: 20, maxWaitMs: 200, graceMs: 50 }} />
     </McpHostContext.Provider>
   );
   expect(await screen.findByText(END_MESSAGES.timed_out)).toBeInTheDocument();

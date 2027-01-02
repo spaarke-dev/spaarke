@@ -118,8 +118,8 @@ internal sealed partial class IpRenewalByHand
     // What the form shows
     // =====================================================================================
 
-    /// <summary>What the form shows about period <paramref name="renewalId"/>: how it is closed, a mistake that is stated, and what can be recorded now. Writes
-    /// nothing.</summary>
+    /// <summary>What the form shows about period <paramref name="renewalId"/>: how it is closed, a mistake that is stated, and what can be recorded now. It opens with
+    /// Read on the renewal rows, as the statement does; without Write on this row no true outcome can be recorded, and each says so. Writes nothing.</summary>
     internal Task<IResult> PreviewMistakeAsync(Guid renewalId, string? callerToken, string traceId, CancellationToken ct) => AnswerAsync(renewalId, traceId, async () =>
     {
         var (caller, notHeld) = await CallerOfAsync(renewalId, callerToken, writes: false, ct).ConfigureAwait(false);
@@ -127,6 +127,8 @@ internal sealed partial class IpRenewalByHand
             return (null, notHeld);
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.TrueOutcome, null, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: false, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(renewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { RowVersion: { } version } row })
@@ -136,6 +138,7 @@ internal sealed partial class IpRenewalByHand
 
         var expected = ExpectedStatementOf(caller, look)?.RecordId;
         var stated = statements.InForce.FirstOrDefault(s => s.StatementId == expected) ?? statements.InForce.FirstOrDefault(s => s.RenewalId == renewalId);
+        var mayRecord = await RenewalRightsOf(caller.Person).MayWriteAsync(renewalId, ct).ConfigureAwait(false);
         var answers = new List<CorrectionOption>();
         foreach (var outcome in IpRenewalDecisionKey.TrueOutcomes)
             answers.Add(new CorrectionOption(outcome, ShownOf(await WhyNotNowAsync(outcome).ConfigureAwait(false))));
@@ -153,6 +156,8 @@ internal sealed partial class IpRenewalByHand
         {
             if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.TrueOutcome, outcome, ct).ConfigureAwait(false))
                 return NotAvailable();
+            if (!mayRecord)
+                return MayNotRecord;
             if (stated is null)
                 return MistakeNotStated;
             return NoDueDate(row) ?? (stated.Trusted ? null : MistakeNotTrusted) ?? RightClosed(look) ?? await AbandonProblemAsync(outcome, look, caller, ct).ConfigureAwait(false);
@@ -180,6 +185,8 @@ internal sealed partial class IpRenewalByHand
             return (null, notHeld);
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.StateMistake, null, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: false, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(renewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { CreatedOn: not null } row })
@@ -271,6 +278,8 @@ internal sealed partial class IpRenewalByHand
     {
         if (!await _availability.IsAvailableAsync(IpRenewalCloseRoute.TrueOutcome, request.Outcome, ct).ConfigureAwait(false))
             return (null, NotAvailable());
+        if (await RenewalsRefusalAsync(caller, changesRow: true, ct).ConfigureAwait(false) is { } notReadable)
+            return (null, notReadable);
 
         var look = await _decisions.LookAsync(caller.RenewalId, caller.RightId, ct).ConfigureAwait(false);
         if (look is not { Problem: null, Row: { CreatedOn: not null } row })
@@ -321,13 +330,14 @@ internal sealed partial class IpRenewalByHand
     private async Task<(IResult? Result, Refusal? Refusal)> TrueOutcomeRecordedAsync(
         Caller caller, TrueOutcomeRequest request, IpTrueOutcomeFacts facts, IpRenewalLook look, bool repeat)
     {
+        Task<bool> MayWrite(CancellationToken token) => RenewalRightsOf(caller.Person).MayWriteAsync(facts.RenewalId, token);
         var written = facts.StatementNotTrustedCode is null
             ? await _decisions.RecordCorrectedOutcomeAsync(
                 IpRenewalDecisionInput.ForCorrection(facts.RenewalId, facts.TrueOutcome, facts.StatementId, facts.RecordId, request.Reason, request.RowVersion),
-                CancellationToken.None).ConfigureAwait(false)
+                MayWrite, CancellationToken.None).ConfigureAwait(false)
             : await _decisions.RecordOutcomeOfUntrustedStatementAsync(
                 IpRenewalDecisionInput.ForUntrustedStatement(facts.RenewalId, facts.TrueOutcome, facts.StatementId, facts.RecordId, request.Reason, request.RowVersion),
-                CancellationToken.None).ConfigureAwait(false);
+                MayWrite, CancellationToken.None).ConfigureAwait(false);
         if (written.Outcome is not (IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.AlreadyWritten))
         {
             return (null, repeat && SaysNothingOfARepeat(written.Code) ? NotConfirmed
@@ -403,7 +413,7 @@ internal sealed partial class IpRenewalByHand
     private async Task<Refusal> AfterARefusalAsync(string code, IpTrueOutcomeFacts facts, IpRenewalDecisionRow before, Caller caller)
     {
         var refusal = code == IpRenewalDecisionRules.RecordOfEarlierRowCode ? StatementOfEarlierRow : RefusalOf(code, facts);
-        if (code == IpRenewalDecisionRules.UnavailableCode)
+        if (code is IpRenewalDecisionRules.UnavailableCode or IpRenewalDecisionRules.WriteNotHeldCode)
             return refusal;
         try
         {
@@ -452,6 +462,10 @@ internal sealed partial class IpRenewalByHand
     // =====================================================================================
 
     private static Refusal NotUsable(IpPeriodRecordTrust? trust) => trust is IpPeriodRecordTrust.NotTrusted ? MistakeNotTrusted : MistakeUnreadable;
+
+    /// <summary>Of a true outcome in the preview: the code is the one that recording it answers.</summary>
+    private static Refusal MayNotRecord { get; } = new(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
+        "You may not record the true outcome of this period. Ask an administrator.");
 
     private static Refusal MistakeNotTrusted { get; } = new(StatusCodes.Status500InternalServerError, IpErrorCodes.RenewalMistakeNotTrusted,
         "The Decision Record of this mistake cannot be used, so the period was not changed and counts as not settled. Ask an IP administrator to look at it.");

@@ -108,6 +108,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>FR-26 core-ancestor derivation for the outbound communication write path (task 052).</summary>
     private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver _coreAncestors;
 
+    /// <summary>#4948: the shared step after a <c>sprk_communication</c> create. Optional so existing unit constructions keep compiling;
+    /// production DI always supplies it (<c>CommunicationAfterCreateStepRegistrationTests</c>).</summary>
+    private readonly Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? _restamp;
+
     /// <summary>
     /// unified-access-control-r2 task 146 (C10 part 2): who owns a communication this service records and the
     /// documents / attachment rows it creates under one. A FILED communication is owned by its parents' team (the
@@ -142,8 +146,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? contactIdentities = null,
         Access.DirectMessageOwnerStep? directMessageOwnerStep = null,
         Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
-        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? directMessageOwnerTeam = null)
+        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? directMessageOwnerTeam = null,
+        Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp? restamp = null)
     {
+        _restamp = restamp;
         _directMessageOwnerTeam = directMessageOwnerTeam;
         _recordShares = recordShares;
         _contactIdentities = contactIdentities;
@@ -373,7 +379,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
 
         // ISS-010 part E (Q3): one .eml archive of a communication at a time (the CommunicationPostSend job and this on-demand route).
-        // A held lock is a 409 archive_in_progress (the job retries it); the lock fails open (#984), and the re-check before the
+        // A held lock is a 409 archive_in_progress (the job retries it); without an answer from the lock's store the archive goes on, and the re-check before the
         // create below is the backstop. Once held, ask again: another archive may have finished between the check above and the lock.
         await using var archiveLock = await AcquireArchiveLockAsync(_scopeFactory, _logger, communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
@@ -1953,6 +1959,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             "Dataverse communication record created | Id: {RecordId}, Type: {Type}, CorrelationId: {CorrelationId}",
             recordId, communication.GetAttributeValue<OptionSetValue>("sprk_communicationtype")?.Value, correlationId);
 
+        // #4948: the shared after-create step, before the thread step.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", recordId, communication.Attributes.Keys.ToArray(), _logger, "Communication", correlationId);
+        }
+
         return recordId;
     }
 
@@ -2789,6 +2802,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             "External thread post created | Id: {CommunicationId}, Regarding: {EntityType}:{RegardingId}, AuthorKind: {Kind}, CorrelationId: {CorrelationId}",
             communicationId, regardingEntityType, regardingId, fromContact ? "contact" : "systemuser", correlationId);
 
+        // #4948: the shared after-create step, before the thread step.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(
+                "sprk_communication", communicationId, communication.Attributes.Keys.ToArray(), _logger, "Communication", correlationId);
+        }
+
         // The record's default thread, best-effort (NFR-02) for a send. D8 (task 065 fix round 6): a partner's post joins only
         // an EXPLICITLY Open default thread, else a new Open one is found-or-created, so it is never filed into a Private
         // default thread the author cannot read back.
@@ -2874,6 +2894,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 communicationId, correlationId);
         }
     }
+
+    /// <summary>The refusal of an email from a shared mailbox whose communication account is not enabled for sending (#5147): raised before
+    /// anything is sent or written.</summary>
+    internal const string MailboxSendDisabledCode = "MAILBOX_SEND_DISABLED";
 
     /// <summary>
     /// Sends a communication via Microsoft Graph sendMail API.
@@ -3049,11 +3073,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Step 2b: Check daily send limit
+        // Step 2b: Check that the mailbox may send (#5147) and its daily send limit. When its account cannot be read, the send goes ahead (known limit).
         CommunicationAccount? senderAccount = null;
+        var setNotToSend = false;
         try
         {
-            senderAccount = await _accountService.GetSendAccountByEmailAsync(senderResult.Email!, cancellationToken);
+            // Strict: accounts that cannot be read must not count as "no account on Yes".
+            senderAccount = (await _accountService.QuerySendEnabledAccountsStrictAsync(cancellationToken))
+                .FirstOrDefault(a => string.Equals(a.EmailAddress, senderResult.Email, StringComparison.OrdinalIgnoreCase));
+            setNotToSend = senderAccount is null && await _accountService.IsSetNotToSendAsync(senderResult.Email!, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -3061,6 +3089,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ex,
                 "Failed to retrieve sender account for daily limit check (proceeding without limit check) | CorrelationId: {CorrelationId}",
                 correlationId);
+        }
+
+        if (setNotToSend)
+        {
+            _logger.LogWarning("The mailbox is not enabled for sending; nothing was sent | CorrelationId: {CorrelationId}", correlationId);
+
+            throw new SdapProblemException(
+                code: MailboxSendDisabledCode,
+                title: "Mailbox Not Enabled for Sending",
+                detail: "This mailbox is not enabled for sending. An administrator can enable it on its communication account.",
+                statusCode: 400,
+                extensions: new Dictionary<string, object>
+                {
+                    ["correlationId"] = correlationId
+                });
         }
 
         if (senderAccount is { DailySendLimit: > 0 } && senderAccount.SendsToday >= senderAccount.DailySendLimit)
@@ -4134,7 +4177,28 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>#4934: the sender's Read as a new thread's name asks it; <c>null</c> when no signed-in person sends.</summary>
     private Func<string, Guid, CancellationToken, Task<bool>>? SenderMayRead(HttpContext? sentBy) =>
-        sentBy is null ? null : (table, recordId, ct) => SenderMayReadAsync(sentBy, table, recordId, ct);
+        sentBy is null ? null : (table, recordId, ct) => SenderMayNameThreadAfterAsync(sentBy, table, recordId, ct);
+
+    /// <summary>
+    /// <see cref="SenderMayReadAsync"/> for a new thread's name. #4953: it can run after the email went out, so it waits at most
+    /// <see cref="PostSendEnqueueTimeout"/>, and no answer in time is no: the thread gets the neutral name. Only the caller's own cancellation is thrown.
+    /// </summary>
+    private async Task<bool> SenderMayNameThreadAfterAsync(HttpContext sentBy, string table, Guid recordId, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(PostSendEnqueueTimeout);
+        try
+        {
+            return await SenderMayReadAsync(sentBy, table, recordId, limit.Token).WaitAsync(PostSendEnqueueTimeout, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "The sender's rights on the related {Entity} were not answered in time ({ExceptionType}); a new thread gets the neutral name.",
+                table, ex.GetType().Name);
+            return false;
+        }
+    }
 
     /// <summary>
     /// #4934: what the post-send job may name a new thread after (<see cref="CommunicationPostSendPayload.ThreadNameRecordId"/>), asked
@@ -4148,7 +4212,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         return !request.ResolveThreadInline && request.ThreadId is null && row is not null
             && ThreadResolver.RecordToNameOf(row) is { } record
-            && await SenderMayReadAsync(sentBy, record.Table, record.RecordId, ct)
+            && await SenderMayNameThreadAfterAsync(sentBy, record.Table, record.RecordId, ct)
                 ? record.RecordId
                 : Guid.Empty;
     }
@@ -4843,7 +4907,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
-        // archive of this communication created its Document meanwhile (the lock fails open, #984). No second row is created, and the
+        // archive of this communication created its Document meanwhile (it may have gone on without the lock). No second row is created, and the
         // detected race is an Error. Between two on-demand archives (route and job) the PUT went to the same path, so the existing
         // Document still names the file. Known limit (field-mapping-r1 review of #3260): the send's own inline archive names its file
         // from the send time, not sprk_sentat, and takes no comm-archive lock, so if it races an on-demand archive the on-demand .eml is
@@ -5704,7 +5768,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// ISS-010 part E (#3184): claims the <c>CommunicationPostSend</c> processing lock for an inline fallback (the job could not be queued
     /// in time, but a late submit may still land). Returns the owner when this request may run the tail, or null when the job already
     /// holds it (the job does the work) or has already completed it (its done marker is set; task 021 review fix). Without the cache, or
-    /// on a cache fault, it answers the owner: the lock fails open (#984), and the job's durable guards remain.
+    /// when the lock's store gives no answer (<see cref="Sprk.Bff.Api.Services.Jobs.ProcessingLockUnavailableException"/>, caught here), it
+    /// answers the owner: this request goes on without the lock, and the job's durable guards remain.
     /// </summary>
     private async Task<string?> ClaimInlinePostSendAsync(Guid communicationId, string correlationId)
     {
@@ -5797,8 +5862,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// ISS-010 part E (Q3): takes the communication's archive lock (<see cref="IIdempotencyService"/>, reached through a scope). A held lock throws a 409 <see cref="ArchiveInProgressCode"/>. Without the cache,
-    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop. Static, so the mailbox
-    /// capture's .eml archive takes the same lock (#2625).
+    /// or when the lock's store gives no answer (caught here), there is no lock and the archive goes on: the re-check before the create is
+    /// the backstop. Static, so the mailbox capture's .eml archive takes the same lock (#2625).
     /// </summary>
     internal static async Task<ArchiveLock> AcquireArchiveLockAsync(
         IServiceScopeFactory? scopes, ILogger logger, Guid communicationId, string? owner, CancellationToken ct)

@@ -17,6 +17,9 @@ internal enum IpRenewalCloseRoute
 
     /// <summary>Record the true outcome of a period stated as closed by mistake.</summary>
     TrueOutcome,
+
+    /// <summary>Change the decision on it. Nothing is raised, so none of the other conditions of the engine is asked.</summary>
+    ChangeDecision,
 }
 
 /// <summary>
@@ -26,8 +29,9 @@ internal enum IpRenewalCloseRoute
 /// <remarks>
 /// <para><b>What is asked.</b></para>
 /// <list type="number">
-/// <item>The engine takes the raises (<see cref="IpRulesEngineCapabilities.TakesClosedByMistake"/>), for every route.</item>
-/// <item>The renewals switch is on (<see cref="IpRenewalsOptions"/>), read from the configuration each time, for closing a period and stating a mistake. NOT for
+/// <item>The engine takes the raises (<see cref="IpRulesEngineCapabilities.TakesClosedByMistake"/>), for every route but the change of a decision. That one raises
+/// nothing and asks <see cref="IpRulesEngineCapabilities.TakesDecisionChange"/> instead.</item>
+/// <item>The renewals switch is on (<see cref="IpRenewalsOptions"/>), read from the configuration each time, for closing a period, stating a mistake and changing a decision. NOT for
 /// the true outcome: a statement stays in force while the switch is off, and only its true outcome ends it.</item>
 /// <item>For the outcome Not payable: the engine takes it (<see cref="IpRulesEngineCapabilities.TakesNotPayable"/>) and the fact document is at version
 /// <see cref="NotPayableContract"/> or later.</item>
@@ -73,7 +77,7 @@ internal sealed class IpRenewalCloseAvailability
     }
 
     /// <summary>
-    /// Whether <paramref name="route"/> may do its work now, with <paramref name="outcome"/> when the person has chosen one (null for a stated mistake).
+    /// Whether <paramref name="route"/> may do its work now, with <paramref name="outcome"/> when the person has chosen one (null for a stated mistake and for a changed decision).
     /// Throws only for the caller's own cancellation.
     /// </summary>
     internal async Task<bool> IsAvailableAsync(IpRenewalCloseRoute route, string? outcome, CancellationToken ct)
@@ -103,6 +107,8 @@ internal sealed class IpRenewalCloseAvailability
     /// <summary>The first condition that is missing apart from the columns, as a code; null when none is.</summary>
     internal static string? MissingOf(IpRenewalCloseRoute route, string? outcome, IpRulesEngineCapabilities engine, bool switchedOn, string contractVersion)
     {
+        if (route == IpRenewalCloseRoute.ChangeDecision)
+            return !engine.TakesDecisionChange ? EngineCode : switchedOn ? null : SwitchCode;
         if (!engine.TakesClosedByMistake)
             return EngineCode;
         if (route != IpRenewalCloseRoute.TrueOutcome && !switchedOn)

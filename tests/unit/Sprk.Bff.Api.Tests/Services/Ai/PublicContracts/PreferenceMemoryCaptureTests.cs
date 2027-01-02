@@ -23,6 +23,7 @@ using Moq;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.PublicContracts;
@@ -36,8 +37,8 @@ public sealed class PreferenceMemoryCaptureTests
     private readonly Mock<IMemoryItemStore> _store = new(MockBehavior.Strict);
     private readonly Mock<ISystemUserIdentityResolver> _resolver = new(MockBehavior.Strict);
 
-    private PreferenceMemoryCapture CreateSut() =>
-        new(_store.Object, _resolver.Object, NullLogger<PreferenceMemoryCapture>.Instance);
+    private PreferenceMemoryCapture CreateSut(SavedTexts? texts = null) =>
+        new(_store.Object, _resolver.Object, (texts ?? SavedTexts.AllPass).Check, NullLogger<PreferenceMemoryCapture>.Instance);
 
     private void SetupResolver(Guid? systemUserId) =>
         _resolver
@@ -53,6 +54,22 @@ public sealed class PreferenceMemoryCaptureTests
             Origin: origin,
             ConfirmedByUser: confirmed,
             SessionId: "session-1");
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("not in full")]
+    [InlineData("no answer")]
+    public async Task CapturePreferenceAsync_StoresNothing_WhenTheTextIsNotPassed(string answer)
+    {
+        SetupResolver(SystemUserId);
+
+        // The strict store has no setup: a write would throw and give Failed.
+        var outcome = await CreateSut(SavedTexts.Answering(answer)).CapturePreferenceAsync(
+            Input(MemoryOrigin.User, confirmed: true), CancellationToken.None);
+
+        outcome.Status.Should().Be(PreferenceMemoryCaptureStatus.Skipped);
+        _store.VerifyNoOtherCalls();
+    }
 
     // ── Explicit directive: User scope, canonical key, user origin, confirmed, full Tier-3 envelope ──
     [Fact]

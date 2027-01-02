@@ -169,6 +169,35 @@ public partial class FieldMappingPushAuthorizationContractTests
         stamps.Asked.Should().HaveCount(2);
     }
 
+    [Theory(DisplayName = "#4428: a push that would complete an engine Task whose type records an Action is refused for that child by the route itself, in both positions of the renewals switch, and the other child is written; the host's own release in force decides")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_CompletingATaskThatRecordsAnAction_IsRefusedForThatChild(bool renewalsOn)
+    {
+        var stamps = new Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads { RenewalsOn = renewalsOn };
+        stamps.MemberKeys[ChildA] = stamps.MemberKeys[ChildB] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.BlockMember;
+        stamps.TypeCodes[ChildA] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RecordsAnAction;
+        await using var host = await PushHost.StartAsync(configure: services => services.AddSingleton(stamps.Renewals).AddSingleton(stamps.Releases));
+        stamps.On(host.Entities);
+        host.Probe.Rights = AccessRights.Read;
+        host.ExtraSourceAttributes.Add("statuscode");
+        host.ArrangeHappyPathData(
+            rules: [PushHost.Rule("statuscode", FieldMappingFieldType.OptionSet, "statuscode", FieldMappingFieldType.OptionSet)],
+            extraSourceColumns: new() { ["statuscode"] = JsonSerializer.SerializeToElement(EventStatusCode.Completed) });
+
+        var response = await host.SendAsync(Authenticated(PushBody()));
+        var text = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        JsonNode.Parse(text)!["updatedCount"]!.GetValue<int>().Should().Be(1, text);
+        host.UpdateOnlyWrites.Select(w => w.Id).Should().Equal(ChildB);
+        text.Should().NotContain(Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.TheAction);
+        var refused = JsonNode.Parse(text)!["errors"]!.AsArray().Should().ContainSingle().Subject!;
+        refused["error"]!.GetValue<string>().Should().Be("Not written: this task is completed in the docket task list with Close, so that its next steps are started.");
+        refused["reasonCode"]!.GetValue<string>().Should().Be("rules.close.use_closure_route");
+        stamps.ReleaseReads.Should().Be(2);
+    }
+
     [Fact]
     public async Task Push_ChildrenTheCallerCannotSee_NeverEnterTheResult()
     {
@@ -476,6 +505,7 @@ public partial class FieldMappingPushAuthorizationContractTests
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_docketreminder")]
+    [InlineData("sprk_renewalcheck")]
     [InlineData("sprk_notificationoutbox")]
     public async Task Push_ToATableOnlyItsWriterChanges_Is400_AndNothingIsAsked(string targetEntity)
     {

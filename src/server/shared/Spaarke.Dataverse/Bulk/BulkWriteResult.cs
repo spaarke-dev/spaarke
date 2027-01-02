@@ -18,7 +18,8 @@ public enum BulkWriteRowStatus
     /// <summary>The row was sent and not written, or Dataverse did not confirm it (see <see cref="BulkWriteRowResult.Code"/>).</summary>
     Failed,
 
-    /// <summary>The row needed no send: an earlier duplicate of a later row, or its chunk is complete in the ledger.</summary>
+    /// <summary>The row needed no send: an earlier duplicate of a later row, its chunk is complete in the ledger, or its record already holds
+    /// what it would write (<see cref="BulkWriteCodes.NothingToWrite"/>, <see cref="BulkWriteCodes.WrittenRowRefused"/>).</summary>
     Skipped,
 }
 
@@ -28,7 +29,7 @@ public enum BulkWriteRowStatus
 /// <param name="InputIndex">The row's position in <see cref="BulkWriteRequest.Rows"/>.</param>
 /// <param name="SourceId">The row's source id as given (so a caller can report a bad row by name).</param>
 /// <param name="Status">What became of it.</param>
-/// <param name="Id">The record id Dataverse returned for a created or updated row.</param>
+/// <param name="Id">The record id Dataverse returned for a created or updated row, or that of the record a row was found to match.</param>
 /// <param name="Code">A stable code (<see cref="BulkWriteCodes"/>, an invariant code <c>invariant.*</c>, or a
 /// <see cref="BulkFaultCodes"/> value) for every status but Created and Updated.</param>
 /// <param name="Column">The column at fault as it is shown (<see cref="ShownColumnName"/>), when known.</param>
@@ -54,10 +55,18 @@ public sealed record BulkWriteRowResult(
         init => _column = ShownColumnName.Of(value);
     }
 
-    /// <summary>For a <see cref="BulkWriteRowStatus.Rejected"/> row, whether the refusal is lasting: the source row alone causes it, so the
-    /// same row is refused again whatever else changes. False for every other refusal and status: the row can be loaded once the cause is
-    /// put right. A chunk with a refusal that is not lasting is not recorded, so the next run judges it again.</summary>
+    /// <summary>For a <see cref="BulkWriteRowStatus.Rejected"/> row and a <see cref="BulkWriteCodes.WrittenRowRefused"/> one, whether the refusal is
+    /// lasting: the source row alone causes it, so the same row is refused again whatever else changes. False for every other refusal and
+    /// status: the row can be loaded once the cause is put right. A chunk with a refusal that is not lasting is not recorded, so the next run
+    /// judges it again.</summary>
     public bool IsLasting { get; init; }
+
+    /// <summary>For a <see cref="BulkWriteCodes.WrittenRowRefused"/> row, the code of the rule that refuses it; otherwise null.</summary>
+    public string? RefusalCode { get; init; }
+
+    /// <summary>True when the record this batch created for the row is confirmed to carry the Don't Monitor stamp: Dataverse confirmed the
+    /// create that carried it, or the record was read back with it.</summary>
+    public bool IsDontMonitorStamped { get; init; }
 }
 
 /// <summary>
@@ -119,6 +128,22 @@ public sealed record BulkWriteResult
     /// <summary>Pacing and failure facts.</summary>
     public required BulkWriteMetrics Metrics { get; init; }
 
+    /// <summary>The hash of the trigger policy the rows were stamped under (<see cref="BulkWriteRequest.TriggerPolicy"/>); null without
+    /// one.</summary>
+    public string? TriggerPolicyHash { get; init; }
+
+    /// <summary>
+    /// Records the batch created for the request's rows, in this call or in any run before it, as the ledger names them
+    /// (<see cref="IBulkWriteLedger.ReadCreatedAsync"/>): each once, also one that is gone by now. So the last result for a request holds its
+    /// whole count, whatever earlier runs did or returned; results of several runs or rounds of the same rows are never added up. 0 on a later
+    /// pass, which creates nothing and leaves the count to the first. <see cref="CreatedCount"/> is this call's part only.
+    /// </summary>
+    public int BatchCreatedCount { get; init; }
+
+    /// <summary>The records of <see cref="BatchCreatedCount"/> that are confirmed to carry the Don't Monitor stamp, counted the same
+    /// way.</summary>
+    public int DontMonitorStampedCount { get; init; }
+
     /// <summary>Rows Dataverse confirmed created.</summary>
     public int CreatedCount => Count(BulkWriteRowStatus.Created);
 
@@ -131,7 +156,7 @@ public sealed record BulkWriteResult
     /// <summary>Rows sent and not written or not confirmed.</summary>
     public int FailedCount => Count(BulkWriteRowStatus.Failed);
 
-    /// <summary>Rows not sent because they were duplicates or already complete in the ledger.</summary>
+    /// <summary>Rows not sent because they were duplicates, already complete in the ledger, or already written.</summary>
     public int SkippedCount => Count(BulkWriteRowStatus.Skipped);
 
     /// <summary>Rows this call changed in Dataverse (created plus updated). A re-run of a loaded batch reports 0 (NFR-05).</summary>
@@ -184,6 +209,78 @@ public static class BulkWriteCodes
     /// the stored row is the cause.</summary>
     public const string RowOwnedByOtherBatch = "onboarding.row_owned_by_other_batch";
 
+    /// <summary>The ledger names a record this batch created for the row, and the keyed read says for certain that the record no longer stands
+    /// under the row's key. Something else took it away, so it is never created again and nothing of the row is sent
+    /// (<see cref="BulkWriteRowResult.Id"/> is the record the ledger names). Not lasting: the stored state is the cause, so every run reads and
+    /// reports the row again, and loads it once its record is back. A read that failed, or did not read the key columns, is
+    /// <see cref="OperationUndecided"/>.</summary>
+    public const string CreatedRecordGone = "onboarding.created_record_gone";
+
+    /// <summary>A record stands under the row's key and carries this batch's id, but it is not known to be this batch's own create: its
+    /// <c>createdby</c> is another than <see cref="BulkWriteRequest.LoadingIdentityId"/> or could not be read, or the request states no identity. The
+    /// ledger does not name it, nothing of the row is sent and the record is not recorded as created. Not lasting: the record, a grant or the
+    /// call is the cause, so the next run reads the row again. Rejected; Failed when this call sent a create that may have landed.</summary>
+    public const string RowNotOwnCreate = "onboarding.row_not_own_create";
+
+    /// <summary>A later pass has a row whose record is not there. A later pass creates nothing, so nothing is sent for the row. Its chunk is not
+    /// recorded, because the record may be created by a first pass.</summary>
+    public const string RowMissing = "onboarding.row_missing";
+
+    /// <summary>On a later pass the record of this batch has another source than the row, or spells it in another way: nothing is sent.</summary>
+    public const string RowOfOtherSource = "onboarding.row_of_other_source";
+
+    /// <summary>On a later pass the identity cannot read a stored column the row is decided by: a landing column, or a column the row fills. The
+    /// record is not known to be this batch's, or the column not known to be empty, so nothing is sent.</summary>
+    public const string StoredColumnUnread = "onboarding.stored_column_unread";
+
+    /// <summary>On a later pass the record holds another value in a column the row fills. A later pass overwrites nothing, so nothing of the
+    /// row is sent; a person looks at it. Its chunk is not recorded, because the stored record is the cause.</summary>
+    public const string StoredValueDiffers = "onboarding.stored_value_differs";
+
+    /// <summary>The record of this batch already holds what the row would write: nothing was sent, and the row is done.</summary>
+    public const string NothingToWrite = "onboarding.nothing_to_write";
+
+    /// <summary>The record of this batch already holds what the row would write, and a rule of this release refuses the row
+    /// (<see cref="BulkWriteRowResult.RefusalCode"/>, with its column and reason). Nothing was sent and the record stays as it is; a person looks at
+    /// it. The row is written, so it is Skipped and the ledger never lists it as unwritten. When the refusal is lasting the row is done;
+    /// otherwise its chunk is not recorded, and the next run judges it again.</summary>
+    public const string WrittenRowRefused = "onboarding.written_row_refused";
+
+    /// <summary>A row of a later pass names a column that <see cref="BulkWriteRequest.DeferredColumns"/> does not; the whole request is refused
+    /// before any I/O.</summary>
+    public const string ColumnNotDeferred = "onboarding.column_not_deferred";
+
+    /// <summary>A row of a later pass gives a column something other than a lookup by record id: a value of another kind, a lookup by alternate
+    /// key, or a lookup with an empty id. The whole request is refused before any I/O.</summary>
+    public const string DeferredValueNotALookup = "onboarding.deferred_value_not_a_lookup";
+
+    /// <summary>A column is to be filled by a later pass that only the first pass may write (<see cref="DeferredColumnRule"/>). The mapping does
+    /// not load, and the writer refuses the whole request before any I/O.</summary>
+    public const string DeferredColumnRefused = "onboarding.deferred_column_refused";
+
+    /// <summary>A column is to be filled by a later pass that the batch's trigger policy tests (in a mapping: may test). The policy decides from
+    /// the row as it is created. The mapping does not load, and the writer refuses the whole request before any send.</summary>
+    public const string DeferredPolicyColumnRefused = "onboarding.deferred_policy_column_refused";
+
+    /// <summary>A later pass could not read which columns the batch's trigger policy tests: the stored policy is not readable, or is not the
+    /// approved one. The whole request is refused before any send.</summary>
+    public const string TriggerPolicyUnread = "onboarding.trigger_policy_unread";
+
+    /// <summary>A first pass over a table whose rows take the Don't Monitor stamp, or one that names deferred columns, gives no trigger policy and
+    /// does not state that none applies; the whole request is refused before any I/O.</summary>
+    public const string TriggerPolicyUnstated = "onboarding.trigger_policy_unstated";
+
+    /// <summary>The request gives a trigger policy and states that none applies; the whole request is refused before any I/O.</summary>
+    public const string TriggerPolicyContradicted = "onboarding.trigger_policy_contradicted";
+
+    /// <summary>A later pass gives a trigger policy or states that none applies; only a first pass does. The whole request is refused before any
+    /// I/O.</summary>
+    public const string TriggerPolicyOnLaterPass = "onboarding.trigger_policy_on_later_pass";
+
+    /// <summary>A mapping asks to update a matched record of a table whose records a load never updates by a match
+    /// (<see cref="RecordInvariants.NeverUpdatedByAMatch"/>); the mapping does not load.</summary>
+    public const string MatchUpdateRefused = "onboarding.match_update_refused";
+
     /// <summary>The row is filed under a row of the same call. Every row is judged before the first is sent, so its parent is judged as
     /// it was before this call: rejected, never sent. Load the parent's level in an earlier call. The chunk is not recorded, because
     /// the refusal is about the call and not about the row.</summary>
@@ -207,6 +304,30 @@ public static class BulkWriteCodes
     /// writer stamps on a create, or none: rejected, and nothing of the row is written; the stored origin is never filled in. Not
     /// lasting: the cause is the stored record. An origin the identity cannot read is <see cref="DerivationConflict"/> instead.</summary>
     public const string StoredOriginDiffers = "onboarding.stored_origin_differs";
+
+    /// <summary>The row's caller columns, or the invariant registry's derived values, name the Don't Monitor column, in any letter case and
+    /// with any value (a null or blank one too), on any table: only the writer sets it, so the row is rejected and never sent. Lasting when
+    /// the source row names it.</summary>
+    public const string DontMonitorWriterOwned = "dont-monitor-writer-owned";
+
+    /// <summary>The trigger policy has a Don't Monitor rule for a table whose rows never take the stamp
+    /// (<see cref="LandingColumns.MonitoringStampTables"/>); the whole request is refused before any I/O.</summary>
+    public const string DontMonitorTableRefused = "dont-monitor-table-refused";
+
+    /// <summary>A column the trigger policy tests holds a value the policy cannot be asked about: a type without a code, a lookup without an
+    /// id, a lookup that the policy's <c>codeColumns</c> does not name, or one whose reference row has no text. Whether the row is stamped is not
+    /// known, so the whole request is refused before any write.</summary>
+    public const string DontMonitorFactUnreadable = "dont-monitor-fact-unreadable";
+
+    /// <summary>A row that is created with the stamp has a record of this batch already, and that record does not carry the stamp, could not
+    /// be read for it, or was written from other source values. Nothing is sent and the record stays as it is; a person looks at it. Its
+    /// chunk is not recorded, because the stored record is the cause.</summary>
+    public const string DontMonitorStoredStateDiffers = "dont-monitor-stored-state-differs";
+
+    /// <summary>Field security refused the create of a row that carries the stamp: the identity may not set that column, or another
+    /// secured column of the row. The row is not written and is never sent without the stamp. Its chunk is not recorded, so the next run sends the row
+    /// again, with the stamp.</summary>
+    public const string DontMonitorFieldSecurityRefused = "dont-monitor-field-security-refused";
 
     /// <summary>The ledger holds a chunk whose hash differs from the one recomputed from this input; nothing is sent.</summary>
     public const string LedgerInputMismatch = "ledger-input-mismatch";

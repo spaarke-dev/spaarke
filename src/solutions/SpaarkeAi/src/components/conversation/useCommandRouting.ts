@@ -55,6 +55,8 @@ export interface CommandRoutingDeps {
   } | null;
   /** Single-slot Assistant-message injection (hard-slash result lines). */
   inject: (message: IChatMessage) => void;
+  /** Injection for a message about the session a command has just opened. */
+  injectInOpenChat: (message: IChatMessage) => void;
   /** Playbook Library opener (`/playbooks` hard slash, browse mode). */
   openLibraryModal: (sessionAttachmentIds: string[]) => void;
 }
@@ -89,6 +91,7 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
     setChatSessionId,
     entityContext,
     inject,
+    injectInOpenChat,
     openLibraryModal,
   } = deps;
 
@@ -151,6 +154,7 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
             content: m.content,
             timestamp: m.timestamp,
           })),
+      confirm: (question: string): boolean => window.confirm(question),
       activeMatterId: entityContext?.matterId ?? null,
       downloadBlob: defaultDownloadBlob,
       // R7 task 094 / FR-18 — `/playbooks` opens the Library (browse mode,
@@ -200,7 +204,8 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
         try {
           const result = await executeHardSlash(intent, hardSlashContext);
           if (result.message) {
-            inject({
+            const say = intent.command === "/new-session" ? injectInOpenChat : inject;
+            say({
               role: "Assistant",
               content: result.message,
               timestamp: new Date().toISOString(),
@@ -230,7 +235,7 @@ export function useCommandRouting(deps: CommandRoutingDeps): CommandRoutingContr
 
       return decorated;
     },
-    [hardSlashContext, referenceResolverContext, inject]
+    [hardSlashContext, referenceResolverContext, inject, injectInOpenChat]
   );
 
   // R4-5 (2026-07-07): header "New session" — remount SprkChat so a cleared

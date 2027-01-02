@@ -141,7 +141,8 @@ public class AiTelemetry : IDisposable
             name: "ai.safety.shield_evaluations",
             unit: "{evaluation}",
             description: "Prompt Shield evaluations by outcome (completed | blocked | " +
-                         "failed_open_timeout | failed_open_error), dimensioned per tenant. " +
+                         "failed_open_timeout | failed_open_error | failed_open_connection | " +
+                         "failed_open_auth | failed_open_input), dimensioned per tenant. " +
                          "failed_open_* / total = the shield fail-open rate " +
                          "(scripts/kql/ai-metering/shield-coverage.kql).");
 
@@ -293,17 +294,26 @@ public class AiTelemetry : IDisposable
     /// <summary>Shield evaluation outcome: the Content Safety API detected an attack and the turn was hard-blocked.</summary>
     public const string ShieldOutcomeBlocked = "blocked";
 
-    /// <summary>Shield evaluation outcome: the 100ms hard deadline elapsed and the request proceeded unshielded.</summary>
+    /// <summary>Shield evaluation outcome: the time limit of the scan elapsed and the request proceeded unshielded.</summary>
     public const string ShieldOutcomeFailedOpenTimeout = "failed_open_timeout";
 
     /// <summary>Shield evaluation outcome: 429/5xx/network/parse failure and the request proceeded unshielded.</summary>
     public const string ShieldOutcomeFailedOpenError = "failed_open_error";
 
     /// <summary>
+    /// Shield evaluation outcome: the connection to Content Safety ended while the request was on its way, and the request
+    /// proceeded unshielded.
+    /// </summary>
+    public const string ShieldOutcomeFailedOpenConnection = "failed_open_connection";
+
+    /// <summary>
     /// Shield evaluation outcome: Content Safety refused the BFF identity (HTTP 401/403) or no token could be
     /// acquired, and the request proceeded unshielded. Not transient — task 230b.
     /// </summary>
     public const string ShieldOutcomeFailedOpenAuth = "failed_open_auth";
+
+    /// <summary>Shield evaluation outcome: the text was not accepted.</summary>
+    public const string ShieldOutcomeFailedOpenInput = "failed_open_input";
 
     /// <summary>
     /// Record one Prompt Shield evaluation outcome (AI-ARCHITECTURE assessment rec 2a).
@@ -317,7 +327,8 @@ public class AiTelemetry : IDisposable
     /// (NFR-07 / ADR-015 — identifiers/counts only, never prompt or document content):
     /// <c>outcome</c> ∈ { <see cref="ShieldOutcomeCompleted"/>, <see cref="ShieldOutcomeBlocked"/>,
     /// <see cref="ShieldOutcomeFailedOpenTimeout"/>, <see cref="ShieldOutcomeFailedOpenError"/>,
-    /// <see cref="ShieldOutcomeFailedOpenAuth"/> }
+    /// <see cref="ShieldOutcomeFailedOpenConnection"/>, <see cref="ShieldOutcomeFailedOpenAuth"/>,
+    /// <see cref="ShieldOutcomeFailedOpenInput"/> }
     /// plus optional <c>tenant.id</c> (opaque AAD GUID). When <paramref name="tenantId"/> is
     /// null the tenant falls back to the ambient <see cref="AiMeteringContext"/> scope set at
     /// the entry seams (same attribution plumbing as <see cref="RecordMeteredTokens"/>);

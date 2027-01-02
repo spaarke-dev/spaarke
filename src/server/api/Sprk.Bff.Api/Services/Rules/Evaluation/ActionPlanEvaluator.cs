@@ -13,7 +13,6 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Facts;
-using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -148,9 +147,7 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <summary>
 /// The one shared "read the Action, derive its right from its intact evaluate run, evaluate it against the release" (spaarke-rules-engine-r1
 /// task 413a-4; uac-r2 2026-12-12 ruling (b), permanent for recalculation). Recalculation (<c>RecalculationJobHandler</c>) evaluates through
-/// it; the interactive commit (task 408) may adopt it through <see cref="CheckRightAsync"/>, which has
-/// the shape of its <see cref="ActionRightSource"/> seam. It is not wired to it here (a close and a confirm have their own source, task 408b B1): 408's production source stays
-/// <see cref="InteractiveRulesService.NoActionRightSource"/> (the ruling does not cover the commit). Writes nothing.
+/// it; a close and a confirm have their own source of the right (task 408b B1). Writes nothing.
 /// </summary>
 /// <remarks>
 /// <para><b>The trusted right (ruling (b)).</b> Only the right recorded on the Action's own intact <c>rules.evaluate</c> run is trusted: a run
@@ -166,8 +163,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <para><b>Fail closed.</b> Any run row of the Action that is not this application's alone (<see cref="StoredRun.IsIntact"/> false, an
 /// unreadable state, a state naming another Action, or a run marked tampered), of ANY pass, makes the Action
 /// <see cref="ActionEvaluationCodes.RightRunUntrusted"/>, even when another run is trusted: a run whose content a person changed may have
-/// been the Action's real right. Intact runs of another pass (the interactive commit's <c>interactive</c>, a docket build's) are not the
-/// Action's evaluate run and are not read for its right: the interactive run's right came from a request.</para>
+/// been the Action's real right. Intact runs of another pass (a docket build's) are not the
+/// Action's evaluate run and are not read for its right.</para>
 /// <para><b>Finding the runs.</b> A run row has no lookup to its Action, so the runs are found by the Action id that begins their payload
 /// (<see cref="RunRecorder.FindRunsOfActionAsync"/>); each row found is then judged on its own stamps and result as above. A Task's
 /// <c>sprk_runid</c> is not used: it names the last run that wrote the Task (a close, a held-change accept), not the one that created it.
@@ -183,8 +180,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <para><b>Renewal parts (task 405n).</b> What they were made from is recorded with the plan, as the evaluate job does, for the comparison before each
 /// renewal date is written. Not known now is a passing code while the renewal switch is on.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EvaluateActionJobHandler</c> (evaluates for a right a job
-/// names, records a run, executes) and <c>InteractiveRulesService</c> (evaluates for the right a request names; its right seam answers
-/// Unavailable). (2) Extension: neither derives the right from the server's own record, and both are tied to their run recording and
+/// names, records a run, executes) and <c>InteractiveRulesService</c> (evaluates for the right a request
+/// names, as the person). (2) Extension: neither derives the right from the server's own record, and the job is tied to its run recording and
 /// execution; this is the one piece the coordinator asked to be shared instead of a third copy. (3) Cost of doing nothing: recalculation
 /// cannot evaluate any Action, so every change set is all errors (FR-04).</para>
 /// </remarks>
@@ -211,6 +208,7 @@ internal sealed class ActionPlanEvaluator
     private readonly ILogger<ActionPlanEvaluator> _logger;
     private readonly DocketingRunSettingsLoader? _settings;
     private readonly EngineOpenBlockReader _openBlocks;
+    private readonly EngineLeftOutTaskReader _leftOut;
 
     public ActionPlanEvaluator(
         IGenericEntityService entities,
@@ -220,7 +218,8 @@ internal sealed class ActionPlanEvaluator
         RenewalInputsReader renewals,
         ILogger<ActionPlanEvaluator> logger,
         DocketingRunSettingsLoader? settings = null,
-        EngineOpenBlockReader? openBlocks = null)
+        EngineOpenBlockReader? openBlocks = null,
+        EngineLeftOutTaskReader? leftOut = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
@@ -232,6 +231,7 @@ internal sealed class ActionPlanEvaluator
 
         // Task 411c R3 S4: the registered reader; otherwise the same reader over the same app-only service (never "no open blocks").
         _openBlocks = openBlocks ?? new EngineOpenBlockReader(entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineOpenBlockReader>.Instance);
+        _leftOut = leftOut ?? new EngineLeftOutTaskReader(runs, _openBlocks, entities, Microsoft.Extensions.Logging.Abstractions.NullLogger<EngineLeftOutTaskReader>.Instance);
     }
 
     /// <summary>
@@ -244,20 +244,6 @@ internal sealed class ActionPlanEvaluator
         return action is null
             ? ActionTrustedRight.None(ActionEvaluationCodes.ActionNotFound)
             : await TrustedRightOfAsync(actionId, action, ct).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The <see cref="ActionRightSource"/> answer from the trusted right: <see cref="ActionRightCheck.Matches"/> when it is
-    /// <paramref name="requestedRightId"/>, <see cref="ActionRightCheck.Mismatch"/> when it is another right, and
-    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to the interactive commit (408); not wired to it here.
-    /// It reads app-only: an adopter checks the caller's read on the Action first (K4).
-    /// </summary>
-    public async Task<ActionRightCheck> CheckRightAsync(Guid actionId, Guid requestedRightId, CancellationToken ct)
-    {
-        var trusted = await TrustedRightAsync(actionId, ct).ConfigureAwait(false);
-        return trusted.RightId is not { } right
-            ? ActionRightCheck.Unavailable
-            : right == requestedRightId ? ActionRightCheck.Matches : ActionRightCheck.Mismatch;
     }
 
     /// <summary>
@@ -369,6 +355,15 @@ internal sealed class ActionPlanEvaluator
                 : ActionEvaluationCodes.OpenBlocksUnavailable);
         }
 
+        //     Task 408b-2: and the Tasks people left out when recording Actions of the right before that run, with the same answers when they cannot be read.
+        var leftOut = await _leftOut.ReadAsync([right], actionId, trusted.EvaluatedAt, release.Content.Rules, ct).ConfigureAwait(false);
+        if (leftOut.Outcome != EngineOpenBlocksOutcome.Ok)
+        {
+            return ActionPlanEvaluation.Unevaluated(leftOut.Outcome == EngineOpenBlocksOutcome.TooLarge
+                ? ActionEvaluationCodes.OpenBlocksTooLarge
+                : ActionEvaluationCodes.OpenBlocksUnavailable);
+        }
+
         // 3. Evaluate with the rules this Action and these open blocks can reach (the same plan as with every rule), as the job does. A throw
         //    here is the engine or the content on these inputs: final.
         var content = release.Content;
@@ -379,7 +374,7 @@ internal sealed class ActionPlanEvaluator
             {
                 Action = new EvaluationAction { ActionId = actionId.ToString("D", CultureInfo.InvariantCulture), TypeCode = typeCode!, BaseDate = base0 },
                 Facts = snapshot.Facts,
-                Rules = release.RulesForAction(typeCode!, openBlocks.Blocks),
+                Rules = release.RulesForAction(typeCode!, openBlocks.Blocks, leftOut.Blocks),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
                 Catalog = content.Catalog,
@@ -387,6 +382,7 @@ internal sealed class ActionPlanEvaluator
                 AsOf = asOf,
                 CalendarKnownAt = evaluatedAt,
                 OpenBlocks = openBlocks.Blocks,
+                LeftOut = leftOut.Blocks,
             });
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

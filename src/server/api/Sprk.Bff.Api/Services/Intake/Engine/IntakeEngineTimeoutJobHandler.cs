@@ -105,7 +105,8 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
         });
 
         var run = await _store.ReadRunAsync(dispatch.RunId, ct).ConfigureAwait(false);
-        if (run is null || run.JobType != (int)ProcessingJobType.IntakeRun)
+        if (run is null || run.JobType != (int)ProcessingJobType.IntakeRun
+            || IntakeRunStore.IsWorkflowRun(run.RequestId, run.HarnessKey))
         {
             _logger.LogInformation("Intake run {RunId}: not an existing intake run; the engine timeout changes nothing", dispatch.RunId);
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);

@@ -160,7 +160,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             Arguments = request.Arguments,
             StartedBy = PlaybookRunStartedBy.Person,
             TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.Person,
-            CorrelationId = httpContext.TraceIdentifier
+            CorrelationId = httpContext.TraceIdentifier,
+            LoadDocument = request.LoadDocument
         };
 
         // If the caller pre-loaded the document context, attach it so all nodes share it.
@@ -410,6 +411,12 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // Validate each node
             foreach (var node in nodes)
             {
+                if (IsRemovedStep(node))
+                {
+                    (node.IsActive ? errors : warnings).Add(
+                        $"Node '{node.Name}' is the Send Email step, which is no longer available. Remove the step.");
+                }
+
                 // Check action exists
                 var action = await _scopeResolver.GetActionAsync(node.ActionId, cancellationToken);
                 if (action == null)
@@ -737,15 +744,20 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // A Running run with no update past the limit was lost (a restart, a failed final write): it reads Failed, timed out. The row
             // is not rewritten, and no background worker looks for such runs (ADR-052).
             // FR-14 (task 030): the limit follows the run's trigger source, so a legitimate long run no person started is not reported lost.
-            var timedOut = stored?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRuns.StoredRunStaleness.LimitFor(stored.TriggerSource));
-            if (timedOut is not null)
+            // The store owns the rule: for a run no person started it also asks the run's durable row, bounded there.
+            if (stored is null)
+            {
+                return null;
+            }
+
+            var reported = await _runRecordStore.AsReportedAsync(stored, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            if (reported.State != stored.State && reported.ErrorCode == PlaybookRunReasonCodes.TimedOut)
             {
                 _logger.LogDebug(
                     "Stored playbook run read as timed out - Outcome: {Outcome}, RunId: {RunId}", StaleRunOutcome, runId);
-                return timedOut;
             }
 
-            return stored;
+            return reported;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -1086,6 +1098,16 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     {
         context.MarkRunning();
 
+        // Every node run comes through here, whoever started it. Disabled steps are left out of a run, so they do not stop it.
+        if (nodes.Any(n => n.IsActive && IsRemovedStep(n)))
+        {
+            _logger.LogWarning("Playbook {PlaybookId} has an active step that is no longer available; run {RunId} did not start", context.PlaybookId, context.RunId);
+            context.MarkFailed(RemovedStepMessage, PlaybookFailureCategories.RemovedStepCode);
+            await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
+                context.RunId, context.PlaybookId, RemovedStepMessage, failureCode: context.FailureCode), cancellationToken);
+            return;
+        }
+
         // Build execution graph
         var graph = new ExecutionGraph(nodes);
         var totalNodes = graph.NodeCount;
@@ -1100,6 +1122,26 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
         // FR-13 (task 005): the durable record of the run starts now (state Running).
         await PersistRunAsync(context, "start");
+
+        // #5051: the document a node reads, when the entry left the loading to the run. Unreadable: the run fails and says so, instead
+        // of a node failing as if the playbook were set up wrongly.
+        if (context.LoadDocument && context.Document is null && PlaybookDocumentNeed.ReadsTheDocument(nodes)
+            && await LoadDocumentAsync(context).ConfigureAwait(false) is { } loadFailure)
+        {
+            // FR-04: a run its starter stopped while the document was read ends cancelled, as between nodes.
+            if (await StarterCancelledAsync(context).ConfigureAwait(false))
+            {
+                context.MarkCancelled();
+                await writer.WriteAsync(PlaybookStreamEvent.RunCancelled(context.RunId, context.PlaybookId), cancellationToken);
+                return;
+            }
+
+            context.MarkFailed(DocumentUnreadableMessage, loadFailure);
+            await writer.WriteAsync(PlaybookStreamEvent.RunFailed(
+                context.RunId, context.PlaybookId, DocumentUnreadableMessage, context.GetMetrics(totalNodes),
+                failureCode: context.FailureCode), cancellationToken);
+            return;
+        }
 
         // Get execution batches for parallel processing
         var batches = graph.GetExecutionBatches();
@@ -1230,6 +1272,60 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
                 context.PlaybookId,
                 context.GetMetrics(totalNodes)), cancellationToken);
         }
+    }
+
+    private const string RemovedStepMessage =
+        "This playbook contains the Send Email step, which is no longer available. Remove the step to run the playbook.";
+
+    /// <summary>A step type that was removed from the product and whose number stays reserved.</summary>
+    private static bool IsRemovedStep(PlaybookNodeDto node) => node.SprkExecutortype == ExecutorType.SendEmail;
+
+    private const string DocumentUnreadableMessage = "The document's text could not be read, so the playbook did not run.";
+
+    /// <summary>
+    /// #5051: loads the run's one document (row and text) into <see cref="PlaybookRunContext.Document"/> through the Analysis path's own
+    /// loader. Returns <c>null</c> when loaded, else the run's failure code (<see cref="PlaybookFailureCategories"/>).
+    /// </summary>
+    private async Task<string?> LoadDocumentAsync(PlaybookRunContext context)
+    {
+        // The run authorization refused several documents already (PlaybookRunAuthorization.SingleDocumentRequired).
+        if (context.DocumentIds.Distinct().ToArray() is not [var documentId])
+        {
+            return PlaybookFailureCategories.DocumentUnreadableCode;
+        }
+
+        // From the run's own request services, as the engine's other per-run services are (no constructor dependency).
+        var loader = context.HttpContext!.RequestServices.GetRequiredService<AnalysisDocumentLoader>();
+        var document = await loader.GetDocumentAsync(documentId.ToString(), context.CancellationToken).ConfigureAwait(false);
+        if (document is null)
+        {
+            _logger.LogWarning("Playbook run {RunId}: document {DocumentId} was not found", context.RunId, documentId);
+            return PlaybookFailureCategories.DocumentUnreadableCode;
+        }
+
+        var read = await loader.ReadDocumentTextAsync(document, context.CancellationToken).ConfigureAwait(false);
+
+        // The loader reports a cancelled read as unreadable; a cancelled run is not a failed one.
+        context.CancellationToken.ThrowIfCancellationRequested();
+        if (!read.IsDocumentText || string.IsNullOrWhiteSpace(read.Text))
+        {
+            _logger.LogWarning("Playbook run {RunId}: document {DocumentId} has no readable text (read fault: {IsFault})", context.RunId, documentId, read.IsFault);
+            return read.IsFault ? PlaybookFailureCategories.DocumentReadFailedCode : PlaybookFailureCategories.DocumentUnreadableCode;
+        }
+
+        context.Document = new DocumentContext
+        {
+            DocumentId = documentId,
+            Name = document.Name ?? "Unknown",
+            FileName = document.FileName,
+            ExtractedText = read.Text,
+            Metadata = new Dictionary<string, object?>
+            {
+                ["GraphDriveId"] = document.GraphDriveId,
+                ["GraphItemId"] = document.GraphItemId,
+            },
+        };
+        return null;
     }
 
     /// <summary>

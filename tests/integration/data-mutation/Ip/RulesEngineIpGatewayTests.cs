@@ -1,5 +1,6 @@
 using Azure.Messaging.ServiceBus;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,8 +15,13 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Deletion;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Deletion;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
+using LapseDateRig = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.EngineLapseDateTests.Rig;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
@@ -53,8 +59,16 @@ public sealed class RulesEngineIpGatewayTests
         return entry;
     }
 
-    private static RulesEngineIpGateway Gateway(IpActionEntry entry, IGenericEntityService? dataverse = null, ILogger<RulesEngineIpGateway>? logger = null) =>
-        new(entry, dataverse ?? new Mock<IGenericEntityService>(MockBehavior.Strict).Object, logger ?? NullLogger<RulesEngineIpGateway>.Instance);
+    private static RulesEngineIpGateway Gateway(
+        IpActionEntry entry, IGenericEntityService? dataverse = null, ILogger<RulesEngineIpGateway>? logger = null, EngineLapseDate? lapseDate = null) =>
+        new(entry, dataverse ?? new Mock<IGenericEntityService>(MockBehavior.Strict).Object, logger ?? NullLogger<RulesEngineIpGateway>.Instance,
+            lapseDate ?? UnaskedLapseDate());
+
+    /// <summary>The engine's last payable day for a test that does not ask it: its first read would fail.</summary>
+    private static EngineLapseDate UnaskedLapseDate() => new(
+        new RenewalInputsReader(new Mock<IGenericEntityService>(MockBehavior.Strict).Object, new ServiceCollection().BuildServiceProvider(), TimeProvider.System,
+            RenewalGuards.Switch(false), NullLogger<RenewalInputsReader>.Instance),
+        NullLogger<EngineLapseDate>.Instance);
 
     [Fact]
     public Task Raise_Created_IsRaisedAsCreated_WithEveryIdAndTheActingUserPassedThrough() => AssertTriggerMapped(IpCreatingTrigger.Created, IpActionTrigger.Created);
@@ -163,15 +177,19 @@ public sealed class RulesEngineIpGatewayTests
     // Registration: the engine's gateway when its entry point is wired, the no-engine default otherwise (FR-23)
     // =====================================================================================
 
-    private static ServiceProvider Provider(bool engineWired)
+    private static ServiceProvider Provider(bool engineWired, IGenericEntityService? dataverse = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddIpModule();
         if (engineWired)
         {
+            // The rules module as the app adds it: the gateway also takes the engine's last payable day from it. The faked entry point is added after it, so it wins.
+            services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+            services.AddSingleton(TimeProvider.System);
+            services.AddRulesModule();
             services.AddScoped(_ => Entry(IpActionEntryResult.Enqueued(RunId)).Object);
-            services.AddSingleton(new DeletionDocket().Dataverse.Object);
+            services.AddSingleton(dataverse ?? new DeletionDocket().Dataverse.Object);
         }
 
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = false });
@@ -187,6 +205,20 @@ public sealed class RulesEngineIpGatewayTests
 
         gateway.Should().BeOfType<RulesEngineIpGateway>();
         (await gateway.ReadDeletedByPersonAsync([ActionId], CancellationToken.None))[ActionId].Should().Be(IpActionDeletedAnswer.NotDeleted);
+    }
+
+    /// <summary>The app's own registrations build the gateway with the engine's answer, with no cycle, and it is asked: a right with no row has no day.</summary>
+    [Fact]
+    public async Task Registration_TheGatewayAsksTheEngineForALastPayableDay()
+    {
+        var world = new RenewalWorld();
+        using var provider = Provider(engineWired: true, world.Entities.Object);
+        using var scope = provider.CreateScope();
+
+        var answer = await scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>()
+            .LastPayableDateAsync(RenewalWorld.RightId, ActionId, 1, CancellationToken.None);
+
+        answer.Should().BeOfType<IpLapseDateAnswer.NotKnown>().Which.Code.Should().Be(EngineLapseDateAnswer.NotKnown.RowNotUsable.Code);
     }
 
     [Fact]
@@ -403,6 +435,180 @@ public sealed class RulesEngineIpGatewayTests
         (await gateway.ReadDeletedByPersonAsync([], CancellationToken.None)).Should().BeEmpty();
     }
 
+    // ── The last payable day of a renewal period ──────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The engine's codes for "no date" (<see cref="EngineLapseDateAnswer.NotKnown"/>), and a code that is in no list.</summary>
+    public static TheoryData<string> NoDateCodes => new()
+    {
+        "rules.lapse_date.no_release", "rules.lapse_date.no_rule", "rules.lapse_date.more_than_one_rule", "rules.lapse_date.outside_calendar",
+        "rules.lapse_date.facts_incomplete", "rules.lapse_date.period_not_planned", "rules.lapse_date.period_payable_later", "rules.lapse_date.row_not_usable",
+        "some.code.of_a_later_engine",
+    };
+
+    /// <summary>Each comes through as it was given, and none of them, known or not, is a date.</summary>
+    [Theory]
+    [MemberData(nameof(NoDateCodes))]
+    public async Task AnAnswerWithoutADate_KeepsItsCode_AndHoldsNoDate(string code)
+    {
+        IIpRulesEngineGateway gateway = new StubRulesEngine { LastPayable = new IpLapseDateAnswer.NotKnown(code) };
+
+        var answer = await gateway.LastPayableDateAsync(RightId, ActionId, 4, CancellationToken.None);
+
+        answer.Should().BeOfType<IpLapseDateAnswer.NotKnown>().Which.Code.Should().Be(code);
+        answer.Should().NotBeAssignableTo<IpLapseDateAnswer.Known>();
+        typeof(IpLapseDateAnswer.NotKnown).GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .Select(p => p.Name).Should().Equal([nameof(IpLapseDateAnswer.NotKnown.Code)], "there is no date beside the code");
+    }
+
+    [Fact]
+    public void TheListOfCodes_IsTheEnginesOwn() =>
+        NoDateCodes.Select(row => (string)row[0]!).Where(code => code.StartsWith("rules.", StringComparison.Ordinal))
+            .Should().BeEquivalentTo(EngineLapseDateAnswer.NotKnown.All.Select(answer => answer.Code));
+
+    [Fact]
+    public async Task AFault_IsNoAnswer()
+    {
+        IIpRulesEngineGateway gateway = new StubRulesEngine { Fault = new TimeoutException("the engine") };
+
+        await gateway.Invoking(g => g.LastPayableDateAsync(RightId, ActionId, 4, CancellationToken.None)).Should().ThrowAsync<TimeoutException>();
+    }
+
+    /// <summary>The default without an engine answers so. The code is IP's own, none of the engine's.</summary>
+    [Fact]
+    public async Task WithoutTheEngine_ThereIsNoDate()
+    {
+        var gateway = new NoEngineGateway(NullLogger<NoEngineGateway>.Instance);
+
+        (await gateway.LastPayableDateAsync(RightId, ActionId, 4, CancellationToken.None)).Should().BeOfType<IpLapseDateAnswer.NotKnown>()
+            .Which.Code.Should().Be("ip_renewal.lapse_date_no_engine");
+        IpLapseDateAnswer.NotKnown.NoEngineCode.Should().NotStartWith("rules.");
+    }
+
+    // ── The engine's answer through its gateway (rules-engine task 405ah): the real engine over a right and a release in memory ──
+
+    private Task<IpLapseDateAnswer> AskTheEngine(LapseDateRig rig, Guid renewalId, int period = 1, CancellationToken ct = default) =>
+        Gateway(Entry(IpActionEntryResult.Enqueued(RunId)).Object, logger: _log, lapseDate: rig.Date())
+            .LastPayableDateAsync(RenewalWorld.RightId, renewalId, period, ct);
+
+    [Fact]
+    public async Task LastPayableDate_TheEnginesDay_ComesWithItsSixValues_ReadAsABackgroundRun()
+    {
+        var rig = await LapseDateRig.WithAsync();
+        var row = rig.Row(1);
+        var own = (EngineLapseDateAnswer.Known)await rig.AskAsync();
+        rig.Asked.Clear();
+
+        var answer = await AskTheEngine(rig, row.Id);
+
+        var known = answer.Should().BeOfType<IpLapseDateAnswer.Known>().Subject;
+        (known.Date, known.RollStated, known.ReleaseId, known.RuleKey, known.RuleVersion, known.ContentHash)
+            .Should().Be((new DateOnly(2027, 8, 16), true, RulesReleaseFiles.ReleaseId, "US-PAT-MAINT-FEE", 1, own.ContentHash));
+        var caller = rig.Asked.Should().ContainSingle().Subject.Caller;
+        (caller.Kind, caller.User).Should().Be((FactCallerKind.BackgroundSystem, (System.Security.Claims.ClaimsPrincipal?)null));
+        _log.Entries.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MapLapseDate_ADay_IsMappedOneToOne(bool rollStated)
+    {
+        var day = new DateOnly(2027, 9, 30);
+
+        var known = RulesEngineIpGateway.MapLapseDate(new EngineLapseDateAnswer.Known(day, rollStated, "release-7", "PAT.ANNUITY", 3, "hash"))
+            .Should().BeOfType<IpLapseDateAnswer.Known>().Subject;
+
+        (known.Date, known.RollStated, known.ReleaseId, known.RuleKey, known.RuleVersion, known.ContentHash)
+            .Should().Be((day, rollStated, "release-7", "PAT.ANNUITY", 3, "hash"));
+    }
+
+    [Fact]
+    public void MapLapseDate_EveryCodeOfTheEngine_IsKeptAsItIs() =>
+        EngineLapseDateAnswer.NotKnown.All.Select(answer => ((IpLapseDateAnswer.NotKnown)RulesEngineIpGateway.MapLapseDate(answer)).Code)
+            .Should().Equal(EngineLapseDateAnswer.NotKnown.All.Select(answer => answer.Code));
+
+    /// <summary>The engine logs the code of an answer without a day; the gateway logs nothing beside it.</summary>
+    [Fact]
+    public async Task LastPayableDate_NoDayOfTheEngine_KeepsItsCode_AndIsLoggedOnce()
+    {
+        var rig = await LapseDateRig.WithAsync();
+        var row = rig.Row(1);
+        rig.Facts.Remove("asset.status.stageCode");
+
+        var answer = await AskTheEngine(rig, row.Id);
+
+        answer.Should().BeOfType<IpLapseDateAnswer.NotKnown>().Which.Code.Should().Be("rules.lapse_date.facts_incomplete");
+        _log.Entries.Should().BeEmpty();
+        rig.Log.Text.Should().Contain("rules.lapse_date.facts_incomplete").And.NotContain(Environment.NewLine);
+    }
+
+    [Fact]
+    public async Task LastPayableDate_AFaultOfTheEngine_IsThrownAsItIs_AndNothingIsLogged()
+    {
+        var rig = await LapseDateRig.WithAsync();
+        var row = rig.Row(1);
+        var fault = new TimeoutException("the facts");
+        rig.Resolves = () => throw fault;
+
+        var ask = () => AskTheEngine(rig, row.Id);
+
+        (await ask.Should().ThrowAsync<TimeoutException>()).Which.Should().BeSameAs(fault);
+        _log.Entries.Should().BeEmpty();
+        rig.Log.Text.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task LastPayableDate_TheCallersCancellation_ReachesTheReads_AndPassesThrough()
+    {
+        var rig = await LapseDateRig.WithAsync();
+        var row = rig.Row(1);
+        using var cancelled = new CancellationTokenSource();
+        rig.World.Entities.Invocations.Clear();
+
+        await AskTheEngine(rig, row.Id, ct: cancelled.Token);
+
+        rig.World.Entities.Invocations.Should().NotBeEmpty().And.OnlyContain(i => i.Arguments.OfType<CancellationToken>().Single() == cancelled.Token);
+
+        await cancelled.CancelAsync();
+        rig.World.BeforeRead = _ => throw new OperationCanceledException(cancelled.Token);
+        var ask = () => AskTheEngine(rig, row.Id, ct: cancelled.Token);
+
+        (await ask.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(cancelled.Token);
+        _log.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ADate_IsGivenWithItsRuleAndRelease()
+    {
+        var known = new IpLapseDateAnswer.Known(new DateOnly(2027, 9, 30), true, "release-7", "PAT.ANNUITY", 3, "hash");
+
+        (known.Date, known.RollStated, known.ReleaseId, known.RuleKey, known.RuleVersion, known.ContentHash)
+            .Should().Be((new DateOnly(2027, 9, 30), true, "release-7", "PAT.ANNUITY", 3, "hash"));
+    }
+
+    [Theory]
+    [InlineData("no date")]
+    [InlineData("no release")]
+    [InlineData("no rule key")]
+    [InlineData("no rule version")]
+    [InlineData("no content hash")]
+    [InlineData("no code")]
+    public void ADateWithoutItsRuleOrRelease_AndNoDateWithoutACode_CannotBeMade(string what)
+    {
+        var day = new DateOnly(2027, 9, 30);
+        Func<IpLapseDateAnswer> make = what switch
+        {
+            "no date" => () => new IpLapseDateAnswer.Known(default, true, "r", "k", 1, "h"),
+            "no release" => () => new IpLapseDateAnswer.Known(day, true, " ", "k", 1, "h"),
+            "no rule key" => () => new IpLapseDateAnswer.Known(day, true, "r", null!, 1, "h"),
+            "no rule version" => () => new IpLapseDateAnswer.Known(day, true, "r", "k", 0, "h"),
+            "no content hash" => () => new IpLapseDateAnswer.Known(day, true, "r", "k", 1, ""),
+            _ => () => new IpLapseDateAnswer.NotKnown(" "),
+        };
+
+        make.Should().Throw<ArgumentException>();
+    }
+
     private sealed class RecordingGateway : IIpRulesEngineGateway
     {
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
@@ -431,5 +637,7 @@ public sealed class RulesEngineIpGatewayTests
 
         public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
             throw new NotSupportedException();
+
+        public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => throw new NotSupportedException();
     }
 }

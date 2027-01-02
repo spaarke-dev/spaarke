@@ -5,12 +5,14 @@ using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.EventRules;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
@@ -85,6 +87,9 @@ public class SessionDispatchOrchestrator
     // CONTRACT strings of the error chunk: the Console chooses its text by them (useConsumerChips.tsx).
     internal const string FilesRequiredErrorCode = "dispatch.files-required";
     internal const string FilesWithoutTextErrorCode = "dispatch.files-without-text";
+    internal const string TextRefusedErrorCode = "dispatch.text-refused";
+    internal const string TextNotInFullErrorCode = "dispatch.text-not-checked-in-full";
+    internal const string TextNotCheckedErrorCode = "dispatch.text-not-checked";
 
     private readonly ChatSessionManager _sessionManager;
     private readonly IConsumerRoutingService _consumerRouting;
@@ -95,6 +100,7 @@ public class SessionDispatchOrchestrator
     private readonly ISessionFileTextSource _sessionFileTextSource;
     private readonly IOutputRouter _outputRouter;
     private readonly PendingPlanManager _pendingPlanManager;
+    private readonly SentTextCheck _sentTextCheck;
     private readonly EventRulesOptions _manifestProbeOptions;
     private readonly Sprk.Bff.Api.Telemetry.AiTelemetry _aiTelemetry;
     private readonly ILogger<SessionDispatchOrchestrator> _logger;
@@ -134,6 +140,7 @@ public class SessionDispatchOrchestrator
         ISessionFileTextSource sessionFileTextSource,
         IOutputRouter outputRouter,
         PendingPlanManager pendingPlanManager,
+        SentTextCheck sentTextCheck,
         IOptions<EventRulesOptions> manifestProbeOptions,
         Sprk.Bff.Api.Telemetry.AiTelemetry aiTelemetry,
         ILogger<SessionDispatchOrchestrator> logger,
@@ -154,6 +161,7 @@ public class SessionDispatchOrchestrator
         _sessionFileTextSource = sessionFileTextSource ?? throw new ArgumentNullException(nameof(sessionFileTextSource));
         _outputRouter = outputRouter ?? throw new ArgumentNullException(nameof(outputRouter));
         _pendingPlanManager = pendingPlanManager ?? throw new ArgumentNullException(nameof(pendingPlanManager));
+        _sentTextCheck = sentTextCheck ?? throw new ArgumentNullException(nameof(sentTextCheck));
         // G-P2 UAT round-1 finding 4 (§11 reuse): the manifest readiness probe settings
         // are the SAME wait-briefly-or-degrade policy the Event path applies to the SAME
         // upload → manifest-write → cache-propagation race (G-P1 Defect 3) — reusing
@@ -197,6 +205,7 @@ public class SessionDispatchOrchestrator
         _sessionFileTextSource = null!;
         _outputRouter = null!;
         _pendingPlanManager = null!;
+        _sentTextCheck = null!;
         _manifestProbeOptions = null!;
         _aiTelemetry = null!;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -237,6 +246,70 @@ public class SessionDispatchOrchestrator
             // and so does an error thrown before the first chunk; that is why it is bounded.
             await RecordRunAsync(run, cancellationToken.IsCancellationRequested).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The check that <see cref="DispatchAsync"/> makes of the argument texts, for a caller that takes the arguments from the store
+    /// before it dispatches. A Binding or Action that cannot be dispatched is left to the dispatch, which answers for it.
+    /// </summary>
+    /// <param name="bindingId">The Binding the arguments are for.</param>
+    /// <param name="args">The dispatch arguments.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public virtual async Task<SentTextUse> CheckTextsAsync(Guid bindingId, JsonElement? args, CancellationToken cancellationToken)
+    {
+        var binding = await _consumerRouting.GetBindingByIdAsync(bindingId, cancellationToken).ConfigureAwait(false);
+        var action = binding?.ActionId is { } actionId && actionId != Guid.Empty
+            ? await _scopeResolver.GetActionAsync(actionId, cancellationToken).ConfigureAwait(false)
+            : null;
+
+        return action is null
+            ? SentTextUse.Allowed
+            : await CheckTextsAsync(binding!, action, args, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The check of arguments that are stored as they are, to be used later: every text in them, as one, in the order of the
+    /// arguments.
+    /// </summary>
+    /// <param name="args">The arguments, as they are stored.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public virtual Task<SentTextUse> CheckStoredTextsAsync(JsonElement? args, CancellationToken cancellationToken) =>
+        _sentTextCheck.CheckAsync(SentTextRoute.Dispatch, args is { } raw ? SentTextCheck.TextsOf(raw) : [], cancellationToken);
+
+    /// <summary>The error code of the check's answer; a contract string of the error chunk.</summary>
+    internal static string TextErrorCodeOf(SentTextUse use) => use switch
+    {
+        SentTextUse.Refused => TextRefusedErrorCode,
+        SentTextUse.NotInFull => TextNotInFullErrorCode,
+        SentTextUse.NoAnswer => TextNotCheckedErrorCode,
+        _ => throw new ArgumentOutOfRangeException(nameof(use), use, null),
+    };
+
+    /// <summary>Whether the code is one of <see cref="TextErrorCodeOf"/>: the capability was not run.</summary>
+    internal static bool IsTextErrorCode(string? code) =>
+        code is TextRefusedErrorCode or TextNotInFullErrorCode or TextNotCheckedErrorCode;
+
+    private Task<SentTextUse> CheckTextsAsync(Binding binding, AnalysisAction action, JsonElement? args, CancellationToken cancellationToken) =>
+        _sentTextCheck.CheckAsync(SentTextRoute.Dispatch, TextsForModel(binding, action, args), cancellationToken);
+
+    /// <summary>
+    /// The texts of the arguments that go into the prompt when this Binding runs, in the order in which the model gets them.
+    /// </summary>
+    private IEnumerable<string?> TextsForModel(Binding binding, AnalysisAction action, JsonElement? args)
+    {
+        if (binding.ActionKind == ActionKind.Coded)
+        {
+            var workflow = binding.WorkflowClass is { Length: > 0 } workflowClass ? _codedWorkflows.GetWorkflow(workflowClass) : null;
+            return workflow is { PutsArgumentsInPrompt: true } && args is { } raw ? SentTextCheck.TextsOf(raw) : [];
+        }
+
+        if (_advisoryRunner is not null && action.GroundedToolAllowList.Count > 0)
+        {
+            return [AdvisoryCapabilityRunner.ExtractOperandText(args)];
+        }
+
+        var input = ContextBinder.ReadArgumentInput(binding.InputSchemaJson, args);
+        return input.HasOperand ? input.Members.Values.SelectMany(SentTextCheck.TextsOf) : [];
     }
 
     private async IAsyncEnumerable<AnalysisChunk> DispatchCoreAsync(
@@ -348,6 +421,17 @@ public class SessionDispatchOrchestrator
             binding.BindingId, binding.Ucid, binding.ConsumerType, action.Id, action.Name,
             binding.Disposition, request.TenantId, request.SessionId, requestedFileIds?.Count ?? 0);
 
+        // Before anything is stored, waits or is taken from the store. A dispatch that waited comes through here again.
+        var textUse = await CheckTextsAsync(binding, action, request.Args, cancellationToken).ConfigureAwait(false);
+        if (textUse != SentTextUse.Allowed)
+        {
+            _logger.LogInformation(
+                "SessionDispatchOrchestrator: the texts of the arguments do not go on (outcome={Outcome}); binding {BindingId} action {ActionId} not run. TenantId={TenantId} SessionId={SessionId}",
+                textUse, binding.BindingId, action.Id, request.TenantId, request.SessionId);
+            yield return AnalysisChunk.FromError(SentTextCheck.DetailOf(textUse), TextErrorCodeOf(textUse));
+            yield break;
+        }
+
         // The arguments can complete a call of this Binding that waits for them, and then they hold what that call already had.
         if (PendingPlanManager.FindPendingGate(session.Gates, PendingPlanManager.GateKindElicitation, binding.BindingId.ToString()) is { } waiting
             && await _pendingPlanManager.GetInvocationAsync(request.TenantId, request.SessionId, waiting.GateId, cancellationToken).ConfigureAwait(false)
@@ -395,6 +479,17 @@ public class SessionDispatchOrchestrator
         if (!gateAlreadyConfirmed
             && PendingPlanManager.RequiresConfirmation(sideEffectClass: null, risk: binding.Risk, dispatchUncertain: request.DispatchUncertain))
         {
+            // The waiting state and the confirm chip hold the arguments as they are.
+            var storedUse = await CheckStoredTextsAsync(request.Args, cancellationToken).ConfigureAwait(false);
+            if (storedUse != SentTextUse.Allowed)
+            {
+                _logger.LogInformation(
+                    "SessionDispatchOrchestrator: the texts of the arguments are not stored (outcome={Outcome}); binding {BindingId} action {ActionId} does not wait. TenantId={TenantId} SessionId={SessionId}",
+                    storedUse, binding.BindingId, action.Id, request.TenantId, request.SessionId);
+                yield return AnalysisChunk.FromError(SentTextCheck.DetailOf(storedUse), TextErrorCodeOf(storedUse));
+                yield break;
+            }
+
             var gateId = $"dispatch-confirm-{Guid.NewGuid():N}";
 
             // LEDGER FIRST (ADR-040): the pending marker must exist before the confirmation renders. A
@@ -439,6 +534,9 @@ public class SessionDispatchOrchestrator
         // write, one render boundary, regardless of ActionKind (ADR-039 / ADR-040).
         JsonElement output;
         IReadOnlyList<string> sourceRefs = Array.Empty<string>();
+        // Set for a run over the text of session files only.
+        IReadOnlyList<string>? sourceFiles = null;
+        IReadOnlyList<string>? fileNotes = null;
 
         if (binding.ActionKind == ActionKind.Coded)
         {
@@ -664,6 +762,7 @@ public class SessionDispatchOrchestrator
                 SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [SessionLedger.DocumentRefOf(session)]);
                 session = fileBind.Session;
                 sourceRefs = fileBind.SourceRefs;
+                (sourceFiles, fileNotes) = (fileBind.SourceFiles, fileBind.FileNotes);
             }
 
             // ai-advanced-capabilities-nda-r1 task 011 (corrected by the task-011 quality-gate fix bundle):
@@ -715,6 +814,8 @@ public class SessionDispatchOrchestrator
                     output = await _advisoryRunner
                         .RunAsync(effectiveAction, session, request, cancellationToken)
                         .ConfigureAwait(false);
+                    // This runner is not given the file text.
+                    (sourceFiles, fileNotes) = (null, null);
                 }
                 else
                 {
@@ -818,7 +919,11 @@ public class SessionDispatchOrchestrator
         yield return DeserializeResultChunk(
             storedEntry.Payload.GetRawText(),
             disposition: storedEntry.Disposition,
-            consumerType: binding.ConsumerType);
+            consumerType: binding.ConsumerType) with
+        {
+            SourceFiles = sourceFiles,
+            FileNotes = fileNotes,
+        };
 
         // ── Next-step chips: the dispatched Binding's curated sprk_chiptransitions follow the terminal
         // complete chunk so the conversation surface always shows the CURRENT next steps.
@@ -1107,6 +1212,11 @@ public class SessionDispatchOrchestrator
             return new FileOperandResult { Session = session, Error = fetchError };
         }
 
+        if (textResult.LeftOutNote is { } leftOutNote)
+        {
+            return new FileOperandResult { Session = session, Error = leftOutNote };
+        }
+
         if (string.IsNullOrWhiteSpace(textResult.ExtractedText))
         {
             return new FileOperandResult
@@ -1145,12 +1255,44 @@ public class SessionDispatchOrchestrator
                 cancellationToken)
             .ConfigureAwait(false);
 
+        var (sourceFiles, fileNotes) = DescribeFiles(targetFiles, textResult.UnusedFiles, uploadedFiles);
+
         return new FileOperandResult
         {
             Session = session,
             Inputs = bound,
             SourceRefs = targetFiles.Select(f => f.FileId).ToList(),
+            SourceFiles = sourceFiles,
+            FileNotes = fileNotes,
         };
+    }
+
+    /// <summary>
+    /// The names of the files whose text is used, and the notes of the files uploaded after the newest of them that the
+    /// assistant does not use: going by what the text source found of them in this run, else by the results the session's
+    /// entries hold. Starts no check.
+    /// </summary>
+    private static (IReadOnlyList<string>? SourceFiles, IReadOnlyList<string>? FileNotes) DescribeFiles(
+        IReadOnlyList<ChatSessionFile> targetFiles,
+        IReadOnlyDictionary<string, SessionFileUse> unusedFiles,
+        IReadOnlyList<ChatSessionFile> uploadedFiles)
+    {
+        var used = targetFiles.Where(f => !unusedFiles.ContainsKey(f.FileId)).ToList();
+        if (used.Count == 0)
+        {
+            return (null, null);
+        }
+
+        var newestUsed = used.Max(f => f.UploadedAt);
+        var notes = uploadedFiles
+            .Where(f => f.UploadedAt > newestUsed)
+            .OrderBy(f => f.UploadedAt)
+            .Select(f => (f.FileName, Use: unusedFiles.TryGetValue(f.FileId, out var found) ? found : SessionFileTextCheck.UseOf(f)))
+            .Where(f => f.Use != SessionFileUse.Allowed)
+            .Select(f => SessionFileTextCheck.LeftOutNote(f.FileName, f.Use))
+            .ToList();
+
+        return (used.Select(f => f.FileName).ToList(), notes.Count > 0 ? notes : null);
     }
 
     // Task 053 (FR-B-04): the conversation-tail reference projection moved to
@@ -1174,6 +1316,12 @@ public class SessionDispatchOrchestrator
 
         /// <summary>Grounding file ids for the ledger <c>SourceRefs</c> (identifiers only, NFR-07).</summary>
         public IReadOnlyList<string> SourceRefs { get; init; } = Array.Empty<string>();
+
+        /// <summary>The names of the files whose text is used, for the terminal chunk.</summary>
+        public IReadOnlyList<string>? SourceFiles { get; init; }
+
+        /// <summary>The notes of newer files that are not used, for the terminal chunk; null when there is none.</summary>
+        public IReadOnlyList<string>? FileNotes { get; init; }
     }
 
     /// <summary>
@@ -1548,6 +1696,10 @@ public class SessionDispatchOrchestrator
 /// Default <c>null</c> = no override; behavior is byte-identical to pre-task-011 (the Action's own tier
 /// governs).
 /// </param>
+/// <param name="SafetyPerimeter">
+/// The answer of the message check of the chat turn that starts this dispatch. A nested turn of the dispatch
+/// (<see cref="AdvisoryCapabilityRunner"/>) takes it over. Null when no chat turn starts it, or when the check is switched off.
+/// </param>
 public sealed record SessionDispatchRequest(
     string TenantId,
     string SessionId,
@@ -1556,7 +1708,8 @@ public sealed record SessionDispatchRequest(
     string? CorrelationId = null,
     string? ActingUserEmail = null,
     bool DispatchUncertain = false,
-    AiModelTier? ModelTierOverride = null);
+    AiModelTier? ModelTierOverride = null,
+    SafetyPerimeterSignal? SafetyPerimeter = null);
 
 /// <summary>
 /// A Click dispatch that was refused at the catalog-resolution boundary (ADR-039:

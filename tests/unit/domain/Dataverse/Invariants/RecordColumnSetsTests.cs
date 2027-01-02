@@ -41,6 +41,27 @@ public class RecordColumnSetsTests
             "modifiedby", "modifiedon", "modifiedonbehalfby",
             "overriddencreatedon", "importsequencenumber");
 
+    [Fact(DisplayName = "MessageColumns holds exactly the message columns of a communication")]
+    public void MessageColumns_Snapshot()
+    {
+        AssertFrozenAndExactly(RecordColumnSets.MessageColumns,
+            "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc",
+            "sprk_subject", "sprk_body", "sprk_bodyformat",
+            "sprk_sentat", "sprk_receiveddate", "overriddencreatedon",
+            "sprk_direction", "sprk_communicationtype",
+            "sprk_graphmessageid", "sprk_internetmessageid", "sprk_inreplyto",
+            "sprk_acsmessageid", "sprk_acsthreadid", "sprk_correlationid",
+            "sprk_hasattachments", "sprk_attachmentcount",
+            "sprk_deliveredmailboxes", "sprk_savedbyusers",
+            "sprk_errormessage", "sprk_retrycount",
+            "sprk_isprivate", "sprk_isinternalonly",
+            "statuscode", "statecode");
+        RecordColumnSets.MessageTable.Should().Be("sprk_communication");
+        RecordColumnSets.MessageColumns.Should()
+            .NotContain(RecordColumnSets.BffOwnedCommunicationColumns[RecordColumnSets.MessageTable], "that set has its own refusal")
+            .And.Contain(RecordColumnSets.CommunicationAccessColumns);
+    }
+
     [Fact(DisplayName = "Task 015 4a (uac-r2 pass 2 condition a; uac-r2 owns): NeverDerivedColumns holds exactly the platform columns and every engine stamp")]
     public void NeverDerivedColumns_Snapshot() =>
         AssertFrozenAndExactly(RecordColumnSets.NeverDerivedColumns,
@@ -70,10 +91,14 @@ public class RecordColumnSetsTests
         RecordColumnSets.NeverDerivedColumns.Should().NotContain("sprk_accesspermission", "slice 4d's row-7 derivation sets it, declared");
     }
 
-    [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): RootServerOwnedColumns holds exactly the pre-move list")]
+    [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): RootServerOwnedColumns holds exactly the pre-move list, and task 041's flag")]
     public void RootServerOwnedColumns_Snapshot() =>
         AssertFrozenAndExactly(RecordColumnSets.RootServerOwnedColumns,
-            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission", "sprk_dontmonitor");
+
+    [Fact(DisplayName = "Task 041: the Don't Monitor flag is one shared name, alone in its set")]
+    public void MonitoringFlagOnly_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.MonitoringFlagOnly, "sprk_dontmonitor");
 
     [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): the single-column names are the pre-move literals")]
     public void SingleColumnNames_Snapshot()
@@ -269,7 +294,7 @@ public class RecordColumnSetsTests
     public void FieldMappingSets_EqualTheBffConstants()
     {
         RecordColumnSets.RootServerOwnedColumns.Should().BeEquivalentTo(
-            "sprk_containerid", SecurableEntityRegistry.SecurityBusinessUnitAttribute, InheritedAccessPermission.Column);
+            "sprk_containerid", SecurableEntityRegistry.SecurityBusinessUnitAttribute, InheritedAccessPermission.Column, RecordColumnSets.MonitoringFlagColumn);
         RecordColumnSets.DocumentAccessRecordColumn.Should().Be(AccessInheritance.Column);
     }
 

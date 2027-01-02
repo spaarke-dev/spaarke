@@ -37,7 +37,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20", filings: [("pat-us-ns", "2025-01-10")]);
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.13.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.15.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -226,10 +226,10 @@ public class IpFactReadModelTests
         doc.Select(p => p.Key).Should().BeEquivalentTo(
             "contractVersion", "asOf", "referenceRelease", "rightId", "ipType", "filingType", "office", "status", "dates", "entitySize", "markForm",
             "kindOfMark", "language", "claimsCount", "classes", "designItems", "parent", "parentChain", "designations", "links", "parties",
-            "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
+            "family", "numbers", "planning", "renewalInstruction", "renewalScope", "priorityClaim", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.13.0");
+        read.ContractVersion.Should().Be("1.15.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -502,15 +502,18 @@ public class IpFactReadModelTests
         doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(3);
     }
 
-    [Fact]
-    public void Renewal_AnAbandonedPeriod_IsRecorded_ButNotPaid_AndNothingIsOpen()
+    [Theory]
+    [InlineData(100000003)] // Abandoned
+    [InlineData(100000006)] // Not paid
+    public void Renewal_AnAbandonedOrNotPaidPeriod_IsRecorded_ButNotPaid_AndNothingIsOpen(int outcome)
     {
-        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(1, 100000000, "2026-01-05"), (2, 100000003, null)]);
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(1, 100000000, "2026-01-05"), (2, outcome, null)]);
 
         doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(2);
         doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(1);
         At(doc, "renewal.lastPaidOn").Should().Be("2026-01-05");
         doc["renewal"]!["openPeriodNumber"].Should().BeNull();
+        doc["renewal"]!["lastNotPayablePeriod"].Should().BeNull();
     }
 
     [Fact]
@@ -850,7 +853,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.13.0");
+        read.ContractVersion.Should().Be("1.15.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");
@@ -1456,16 +1459,16 @@ public class IpFactReadModelTests
         internal static IpFactRenewal AppRow(IpFactRenewal row) =>
             row with { Id = IpRenewalRowId.RowIdOf(row.RightId!.Value, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
 
-        private static List<IpPartyRules.OwnershipRow> OwnershipOf(
+        private static List<IpOwnership.OwnershipRow> OwnershipOf(
             JsonElement root, string familyKey, (bool IsRight, long Role, string Org, string From, string? To)[]? extra)
         {
-            var rows = root.GetProperty("ownership").EnumerateArray().Where(o => Str(o, "target") == familyKey).Select(o => new IpPartyRules.OwnershipRow(
+            var rows = root.GetProperty("ownership").EnumerateArray().Where(o => Str(o, "target") == familyKey).Select(o => new IpOwnership.OwnershipRow(
                 Stable(Str(o, "key")!), Stable("party:" + Str(o, "party")), null, Str(o, "role") == "owner" ? 100000001 : 100000000,
                 o.GetProperty("share").GetDecimal(), DateOnly.Parse(Str(o, "from")!), Str(o, "to") is { } to ? DateOnly.Parse(to) : null, null,
                 Stable(familyKey), null)).ToList();
             foreach (var e in extra ?? [])
             {
-                rows.Add(new IpPartyRules.OwnershipRow(
+                rows.Add(new IpOwnership.OwnershipRow(
                     Stable("extra:" + e.Org), Stable(e.Org), null, e.Role, 100m, DateOnly.Parse(e.From), e.To is null ? null : DateOnly.Parse(e.To), null,
                     e.IsRight ? null : Stable(familyKey), e.IsRight ? Stable("pat-us-ns") : null));
             }

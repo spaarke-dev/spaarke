@@ -347,7 +347,7 @@ public partial class RagService : IRagService
             // ADR-015 amendment Tier 2; intentionally excluded from this event surface to keep
             // it Tier 1 only). The IContextEventEmitter.KnowledgeRetrieved signature is
             // structurally constrained — no string/object parameters accept user content.
-            if (_contextEventEmitter is not null)
+            if (_contextEventEmitter is not null && options.ReportEachResult)
             {
                 foreach (var r in results)
                 {
@@ -1188,6 +1188,10 @@ public partial class RagService : IRagService
                 QueryAnswer = new QueryAnswer(QueryAnswerType.None)
             };
         }
+        else if (options.OrderByChunkIndex)
+        {
+            searchOptions.OrderBy.Add("chunkIndex asc");
+        }
 
         // Add vector search if enabled — both indexes use the same `contentVector3072`
         // field name (3072-dim text-embedding-3-large) per task 001 schema.
@@ -1220,6 +1224,12 @@ public partial class RagService : IRagService
             // with the unconditional tenant filter above). Never OR — cross-tenant
             // session leaks would otherwise be possible.
             filters.Add($"sessionId eq '{EscapeFilterValue(options.SessionId!)}'");
+
+            // #470: in the query, not after it. TopK is a limit on the whole session otherwise, and the files asked for can fall outside it.
+            if (options.SessionFileIds is { } fileIds)
+            {
+                filters.Add($"({string.Join(" or ", fileIds.DefaultIfEmpty(string.Empty).Select(id => $"documentId eq '{EscapeFilterValue(id)}'"))})");
+            }
 
             // The session-files schema (task 001) carries only `tenantId` + `sessionId`
             // + chunk + tags + timestamps columns. It does NOT carry

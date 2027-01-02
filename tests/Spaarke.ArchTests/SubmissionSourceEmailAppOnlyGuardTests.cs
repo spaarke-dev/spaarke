@@ -48,7 +48,10 @@ public sealed class SubmissionSourceEmailAppOnlyGuardTests
     private static readonly Type[] DataOnlyTypes = [typeof(OwnershipParents)];
 
     /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
+    private static readonly Assembly[] Scanned = [typeof(InvoiceSubmissionService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value, RulesDataLibrary.Assembly];
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), Scanned.SelectMany(a => a.GetTypes()));
 
     [Fact(DisplayName = "095a F2 C1: only the reviewed types name sprk_sourceemaildocument (a new reader or writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumn()

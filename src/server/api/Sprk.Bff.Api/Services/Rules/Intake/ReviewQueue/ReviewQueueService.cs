@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Services.Rules.Connectors.Tsdr;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -56,18 +57,20 @@ internal sealed class ReviewQueueService
     private readonly ICandidateAccess _access;
     private readonly ReviewQueueRelease _release;
     private readonly ConnectorCursorStore _connectors;
+    private readonly RunRecorder _runs;
     private readonly IDataProtector _protector;
     private readonly TimeProvider _time;
     private readonly ILogger<ReviewQueueService> _logger;
 
     public ReviewQueueService(
-        ICandidateStore store, ICandidateAccess access, ReviewQueueRelease release, ConnectorCursorStore connectors, IDataProtectionProvider dataProtection,
-        TimeProvider time, ILogger<ReviewQueueService> logger)
+        ICandidateStore store, ICandidateAccess access, ReviewQueueRelease release, ConnectorCursorStore connectors, RunRecorder runs,
+        IDataProtectionProvider dataProtection, TimeProvider time, ILogger<ReviewQueueService> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _access = access ?? throw new ArgumentNullException(nameof(access));
         _release = release ?? throw new ArgumentNullException(nameof(release));
         _connectors = connectors ?? throw new ArgumentNullException(nameof(connectors));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         ArgumentNullException.ThrowIfNull(dataProtection);
         _protector = dataProtection.CreateProtector(ReviewQueueCursor.Purpose);
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -241,20 +244,24 @@ internal sealed class ReviewQueueService
 
         var found = await _store.CasesAsync(ct).ConfigureAwait(false);
         var (waiting, mayBeMore) = await OfficeAnswersWaitingAsync(ct).ConfigureAwait(false);
-        List<CandidateCase> cases = [.. found.Cases, .. waiting];
+        var (closes, othersClosed) = await ClosesNotFinishedAsync(ct).ConfigureAwait(false);
+        List<CandidateCase> cases = [.. found.Cases, .. waiting, .. closes.Select(c => c.Case)];
         var readable = new Dictionary<Guid, bool?>();
         foreach (var rights in cases.Select(c => c.RightId).Distinct().Chunk(RightsPerAsk))
             await AskAsync(rights, caller, readable, ct).ConfigureAwait(false);
         if (readable.Count > 0 && readable.Values.All(allowed => allowed is null))
             throw new CandidateUnavailableException("No read check answered.");
 
-        var shown = cases.Where(c => readable[c.RightId] == true).ToList();
-        var following = shown.GroupBy(c => c.CandidateId ?? c.RightId).Where(g => after is null || g.Key.CompareTo(after.Id) > 0).OrderBy(g => g.Key).Take(pageSize + 1).ToList();
+        // Task 405as: the right of such a case is the one its Task names, so the caller must be able to read the Task too.
+        var ofTasks = closes.Where(c => c.AsksForTask).Select(c => c.Case).ToHashSet();
+        var tasks = await ReadableTasksAsync([.. ofTasks.Where(c => readable[c.RightId] == true).Select(c => c.TaskId!.Value).Distinct()], caller, ct).ConfigureAwait(false);
+        var shown = cases.Where(c => readable[c.RightId] == true && (!ofTasks.Contains(c) || tasks.Contains(c.TaskId!.Value))).ToList();
+        var following = shown.GroupBy(c => c.CandidateId ?? c.TaskId ?? c.RightId).Where(g => after is null || g.Key.CompareTo(after.Id) > 0).OrderBy(g => g.Key).Take(pageSize + 1).ToList();
         var page = following.Take(pageSize).ToList();
         var next = following.Count > page.Count
             ? ReviewQueueCursor.Issue(_protector, holder, AttentionListing, new CandidatePosition(DateOnly.MinValue, page[^1].Key), _time.GetUtcNow())
             : null;
-        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || mayBeMore || shown.Count < cases.Count);
+        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || mayBeMore || othersClosed || shown.Count < cases.Count);
     }
 
     /// <summary>
@@ -282,6 +289,61 @@ internal sealed class ReviewQueueService
         }
 
         return ([.. rights.Select(right => new CandidateCase(null, CandidateCaseKind.OfficeAnswerWaiting, null, right))], mayBeMore);
+    }
+
+    /// <summary>
+    /// The closes that were not finished as the person left them, one case each: those with a list (task 408b-2) and the ordinary ones (task 405as), which are shown only to who can read the Task.
+    /// <c>MayBeMore</c>: one of the two could not be read, or holds a row that cannot be used.
+    /// </summary>
+    private async Task<(IReadOnlyList<(CandidateCase Case, bool AsksForTask)> Cases, bool MayBeMore)> ClosesNotFinishedAsync(CancellationToken ct)
+    {
+        var cases = new List<(CandidateCase Case, bool AsksForTask)>();
+        var mayBeMore = false;
+        await AddAsync(async () =>
+        {
+            var page = await _runs.CloseChoiceCasesAsync(ct).ConfigureAwait(false);
+            cases.AddRange(page.Closes.Where(c => c.Choice.Listed).Select(c => (Case(c.Choice.Ended, c.RightId, c.Choice.TaskId), false)));
+            return page.LeftOut;
+        }).ConfigureAwait(false);
+        await AddAsync(async () =>
+        {
+            var page = await _runs.CloseFinishCasesAsync(ct).ConfigureAwait(false);
+            cases.AddRange(page.Rows.Where(c => c.Finish.Listed).Select(c => (Case(c.Finish.Ended, c.RightId, c.Finish.TaskId), true)));
+            return page.LeftOut;
+        }).ConfigureAwait(false);
+        return (cases, mayBeMore);
+
+        static CandidateCase Case(string? code, Guid rightId, Guid taskId) => new(null, CandidateCaseKind.CloseNotFinished, code, rightId, taskId);
+
+        async Task AddAsync(Func<Task<bool>> read)
+        {
+            try
+            {
+                mayBeMore |= await read().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                mayBeMore = true;
+                _logger.LogWarning("[RULES-REVIEW] the closes that were not finished could not be read ({ExceptionType}).", ex.GetType().Name);
+            }
+        }
+    }
+
+    /// <summary>Which of the Tasks the caller can read. One without an answer is not among them, and its case counts as not shown.</summary>
+    private async Task<IReadOnlySet<Guid>> ReadableTasksAsync(IReadOnlyCollection<Guid> taskIds, ClaimsPrincipal caller, CancellationToken ct)
+    {
+        if (taskIds.Count == 0)
+            return new HashSet<Guid>();
+        try
+        {
+            var answers = await _access.CanCallerReadTasksAsync(taskIds, caller, ct).ConfigureAwait(false);
+            return taskIds.Where(id => answers.GetValueOrDefault(id) == true).ToHashSet();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-REVIEW] the read check of {Count} Tasks faulted ({ExceptionType}).", taskIds.Count, ex.GetType().Name);
+            return new HashSet<Guid>();
+        }
     }
 
     // The routes refuse a caller without these claims before a read starts.

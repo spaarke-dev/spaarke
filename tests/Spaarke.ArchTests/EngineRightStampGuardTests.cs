@@ -11,7 +11,6 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
-using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
 
@@ -94,8 +93,7 @@ public class EngineRightStampGuardTests
 
     /// <summary>
     /// The four create sites take the right as a parameter; these are the only places a right is handed to them, each with its verified
-    /// source: the evaluate job's right read from the Action (ruling A) and the interactive service's right source (task 408; today
-    /// <c>NoActionRightSource</c>, which answers Unavailable, so it runs nothing); recalculation's matched Task's own right
+    /// source: the evaluate job's right read from the Action (ruling A); recalculation's matched Task's own right
     /// (<c>TaskEngineRightAsync</c>, ruling C), passed through <see cref="FieldWriteRequest.EngineRightId"/> to
     /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
     /// Task 405b part 2: a renewal period's completion takes its right from the intake (the right its verified claim row carries) or from the
@@ -105,7 +103,7 @@ public class EngineRightStampGuardTests
     /// </summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
     [
-        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService), typeof(RenewalTaskWrites),
+        (typeof(PlanExecutionRequest), ".ctor", [typeof(EvaluateActionJobHandler), typeof(RenewalTaskWrites),
             typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem)]), // task 405n slice 2c: the verified held item's own right; the request is compared, never executed
         (typeof(PlanExecutionRequest), "set_" + nameof(PlanExecutionRequest.RightId), []),
         (typeof(ClaimOnlyRow), nameof(ClaimOnlyRow.Create), [typeof(RecalculationService)]),
@@ -116,7 +114,7 @@ public class EngineRightStampGuardTests
         (typeof(RenewalPeriodCompletion), "set_" + nameof(RenewalPeriodCompletion.RightId), []),
     ];
 
-    [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, the interactive right source, recalculation's Task read)")]
+    [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, recalculation's Task read)")]
     public void TheRightsOrigins_AreOnlyTheVerifiedSources()
     {
         var found = Origins(BffTypes.Value);
@@ -231,6 +229,7 @@ public class EngineRightStampGuardTests
     private static readonly string[] NamingFiles =
     [
         "Services/Rules/Closures/ClosureRightSource.cs", // task 408b B1: reads the closed row's own stamp and its Action's (K3), never writes
+        "Services/Rules/Closures/TaskRowCloseSource.cs", // task 405as: under which right a close is listed whose row is not verified, when this column and the shown one agree; never writes it
         "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
         "Services/Rules/Execution/ClaimOnlyRow.cs",
@@ -252,6 +251,9 @@ public class EngineRightStampGuardTests
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
         "Services/Rules/Timeline/ActualEventReader.cs", // task 405ad (uac-r2 2026-12-26): in the one method TimelineFilter names: finds rows by the stamp for rights the caller was resolved for; the check follows; never writes
+        "Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.cs", // task 405l: finds the Tasks of a page of rights by the stamp (the query's filter; the check follows), never writes it
+        "Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.Runs.cs", // task 405l: a query's filter for the right's Actions, whose ids lead to runs; never writes it
+        "Services/Rules/Sweeps/RenewalCheck/RenewalCheckReader.Completions.cs", // task 405l: a query's filter for the Actions of a page of rights (the check follows); never writes it
     ];
 
     /// <summary>
@@ -303,6 +305,17 @@ public class EngineRightStampGuardTests
     /// </summary>
     private const string SealFile = "src/server/shared/Spaarke.Rules/Plans/EventSeal.cs";
 
+    /// <summary>
+    /// Task 414c: the files of the library <c>Spaarke.Rules.Data</c> that may name the column, by repo-relative path equality: its name, which the BFF's constant refers to, and the reader
+    /// of the Actions and Tasks about a page of rights. The library has no member that writes (<see cref="RulesDataLibrarySurfaceGuardTests"/>).
+    /// </summary>
+    private static readonly string[] LibraryFiles =
+    [
+        "src/server/shared/Spaarke.Rules.Data/RulesEventColumns.cs",
+        "src/server/shared/Spaarke.Rules.Data/RulesEventPageReader.cs",
+        "src/server/shared/Spaarke.Rules.Data/RulesEventRow.cs",
+    ];
+
     /// <summary>The ownership parents, whose <c>Citations</c> declares the engine right a citation (uac-r2, 2026-12-17: accepted).</summary>
     private const string CitationFile = "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs";
 
@@ -348,6 +361,7 @@ public class EngineRightStampGuardTests
         Assert.Contains(files, f => IsTheAllowedSharedMention(f.Item1, f.Item2));
         Assert.Contains(files, f => IsTheAllowedCitationMention(f.Item1, f.Item2));
         Assert.Contains(files, f => f.Item1.Replace('\\', '/') == SealFile && Names(f.Item2));
+        Assert.All(LibraryFiles, file => Assert.Contains(files, f => f.Item1.Replace('\\', '/') == file && Names(f.Item2)));
     }
 
     [Fact(DisplayName = "411c condition 4 controls: the name outside the reviewed files fires (another Rules file, the engine writer, outside Rules), in any casing; in a reviewed file it does not")]
@@ -385,6 +399,8 @@ public class EngineRightStampGuardTests
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs", CitationFileText()), // the resolver asks the list; it keeps no copy
             ("src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordFamilyEdges.cs", CitationFileText()), // the same mention, another file
             ("other/" + CitationFile, CitationFileText()),
+            ("src/server/shared/Spaarke.Rules.Data/IpFactPageReader.cs", "RulesEventColumns.EngineRight"), // task 414c: another file of the library
+            ("other/" + LibraryFiles[0], "EngineRight"),
             ("other/" + SealFile, "public Guid? EngineRight { get; init; }"), // task 405h: the seal's own file only
             ("src/server/shared/Spaarke.Rules/Plans/Other.cs", "public Guid? EngineRight { get; init; }"),
         ];
@@ -418,7 +434,7 @@ public class EngineRightStampGuardTests
     private static string[] NamedOutsideTheEngine(IEnumerable<(string Path, string Text)> files) =>
         files.Where(f => Names(f.Text) && !IsTheAllowedSharedMention(f.Path, f.Text) && !IsTheAllowedCitationMention(f.Path, f.Text))
             .Select(f => f.Path.Replace('\\', '/'))
-            .Where(p => p != SealFile && !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
+            .Where(p => p != SealFile && !LibraryFiles.Contains(p) && !NamingFiles.Any(allowed => p.EndsWith("/Sprk.Bff.Api/" + allowed, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)
             .ToArray();
 
@@ -487,7 +503,9 @@ public class EngineRightStampGuardTests
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem), // task 405n (uac-r2 2026-12-24, item 1): the comparison is about the held item's own right
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields.AcceptHeldChangeService), // task 405n: a held change and its Task must name the same right
+        typeof(Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.RenewalStartActions), // task 405o: an Action may be run for a right only when it is sealed to it; it reads, and writes nothing
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateRow), // task 500b: a docket candidate's row and its payload must name the same right
+        typeof(Sprk.Bff.Api.Services.Rules.Closures.TaskRowCloseSource), // task 405as: the verified Task's own right, which its source Action and the new Action must have too, and under which a close is listed; writes no event
     ];
 
     /// <summary>

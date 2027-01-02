@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
@@ -37,6 +38,88 @@ public sealed partial class ReviewQueueTests
         (page.NotAllShown, page.Continuation).Should().Be((false, null));
         JsonDocument.Parse(JsonSerializer.Serialize(page.Cases[0], JsonSerializerOptions.Web)).RootElement.EnumerateObject().Select(p => p.Name)
             .Should().BeEquivalentTo("candidateId", "kind", "reason", "rightId");
+    }
+
+    [Theory(DisplayName = "408b-2: a close that was not finished is a case with its Task, its right and a code, only for a person who can read the right; one of a record that cannot be read is said to be missing")]
+    [InlineData("listed")]
+    [InlineData("another right")]
+    [InlineData("not whole")]
+    [InlineData("unreadable")]
+    public async Task Attention_ACloseThatWasNotFinished(string what)
+    {
+        var task = Guid.NewGuid();
+        var close = new StoredCloseChoice(new RulesRunState
+        {
+            RightId = what == "another right" ? Cand.OtherRight : Cand.Right,
+            CloseChoice = new RunCloseChoice { TaskId = task, CloseId = Guid.NewGuid(), Listed = true, Ended = "tries_spent", Tasks = [new RunLeftOutTask { MemberKey = "left-out-member" }] },
+        }, "1");
+        _runs.Page = () => what == "unreadable" ? throw new TimeoutException() : new CloseChoicePage([close], LeftOut: what == "not whole");
+        _access.Walled.Add(Cand.OtherRight);
+
+        var page = await AttentionAsync();
+
+        var shown = what is "listed" or "not whole";
+        page!.Cases.Should().BeEquivalentTo(shown ? [new CandidateCase(null, "closeNotFinished", "tries_spent", Cand.Right, task)] : Array.Empty<CandidateCase>());
+        page.NotAllShown.Should().Be(what != "listed");
+        JsonSerializer.Serialize(page, JsonSerializerOptions.Web).Should().NotContain("left-out-member");
+    }
+
+    [Theory(DisplayName = "405as: an ordinary close that was not finished is a case of four values, only for a person who can read its right and its Task; without an answer the page says that not all is shown")]
+    [InlineData("listed")]
+    [InlineData("another right")]
+    [InlineData("the Task is not readable")]
+    [InlineData("the Task is not answered")]
+    [InlineData("not whole")]
+    [InlineData("unreadable")]
+    public async Task Attention_AnOrdinaryCloseThatWasNotFinished(string what)
+    {
+        var task = Guid.NewGuid();
+        var finish = new RunCloseFinish
+        {
+            TaskId = task,
+            Close = "sha256:" + new string('a', 64),
+            Listed = true,
+            Ended = "closer_may_not",
+        };
+        var row = new StoredCloseFinish(finish, what == "another right" ? Cand.OtherRight : Cand.Right, "1", DateTime.UnixEpoch);
+        _runs.Ordinary = () => what == "unreadable" ? throw new TimeoutException() : new CloseFinishPage([row], new HashSet<Guid>(), LeftOut: what == "not whole");
+        _access.Walled.Add(Cand.OtherRight);
+        if (what == "the Task is not readable")
+            _access.WalledTasks.Add(task);
+        if (what == "the Task is not answered")
+            _access.UnansweredTasks.Add(task);
+
+        var page = await AttentionAsync();
+
+        var shown = what is "listed" or "not whole";
+        page!.Cases.Should().BeEquivalentTo(shown ? [new CandidateCase(null, "closeNotFinished", "closer_may_not", Cand.Right, task)] : Array.Empty<CandidateCase>());
+        page.NotAllShown.Should().Be(what != "listed");
+        _access.TaskChecks.Should().HaveCount(what is "another right" or "unreadable" ? 0 : 1, "the Task is asked about only when the right is readable");
+        var text = JsonSerializer.Serialize(page, JsonSerializerOptions.Web);
+        text.Should().NotContain(finish.Close);
+        if (shown)
+        {
+            JsonDocument.Parse(text).RootElement.GetProperty("cases")[0].EnumerateObject().Where(p => p.Value.ValueKind != JsonValueKind.Null).Select(p => p.Name)
+                .Should().BeEquivalentTo("kind", "reason", "rightId", "taskId");
+        }
+    }
+
+    [Fact(DisplayName = "408b-2: the record of a close that somebody changed is no case, and the page says that not all is shown")]
+    public async Task Attention_ACloseWhoseRecordWasChanged()
+    {
+        var rig = await Closures.ListCloseRig.CreateAsync();
+        await rig.CloseAsync(rig.TheFirst);
+        var unchanged = await rig.Rows.Runs().CloseChoiceCasesAsync(CancellationToken.None);
+        rig.RowOf(rig.Records.Single())["modifiedby"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", Closures.ClosureTestRig.Person);
+        var changed = await rig.Rows.Runs().CloseChoiceCasesAsync(CancellationToken.None);
+
+        foreach (var (records, notAllShown) in new[] { (unchanged, false), (changed, true) })
+        {
+            _runs.Page = () => records;
+            var page = await AttentionAsync();
+            page!.Cases.Should().BeEmpty();
+            page.NotAllShown.Should().Be(notAllShown);
+        }
     }
 
     [Theory(DisplayName = "500b must-fire: a case of a right the caller cannot read, or that nobody answered for, is only said to be there")]

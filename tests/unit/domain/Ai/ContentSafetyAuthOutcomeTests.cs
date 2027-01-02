@@ -22,6 +22,10 @@ public sealed class ContentSafetyAuthOutcomeTests : IDisposable
 
     private readonly MeterListener _listener = new();
     private readonly ConcurrentBag<(string Instrument, string? Outcome)> _measurements = new();
+    private readonly ConcurrentBag<string?> _ownLatencyOutcomes = new();
+
+    /// <summary>The listener hears every class that runs at the same time; a measurement arrives in the flow that recorded it.</summary>
+    private static readonly AsyncLocal<object?> Recorder = new();
 
     public ContentSafetyAuthOutcomeTests()
     {
@@ -31,7 +35,12 @@ public sealed class ContentSafetyAuthOutcomeTests : IDisposable
                 listener.EnableMeasurementEvents(instrument);
         };
         _listener.SetMeasurementEventCallback<long>((i, _, tags, _) => _measurements.Add((i.Name, OutcomeOf(tags))));
-        _listener.SetMeasurementEventCallback<double>((i, _, tags, _) => _measurements.Add((i.Name, OutcomeOf(tags))));
+        _listener.SetMeasurementEventCallback<double>((i, _, tags, _) =>
+        {
+            _measurements.Add((i.Name, OutcomeOf(tags)));
+            if (Recorder.Value == this && i.Name == "ai_safety_prompt_shield_latency_ms")
+                _ownLatencyOutcomes.Add(OutcomeOf(tags));
+        });
         _listener.Start();
     }
 
@@ -58,10 +67,10 @@ public sealed class ContentSafetyAuthOutcomeTests : IDisposable
     {
         var service = PromptShield(new StatusHandler(HttpStatusCode.Forbidden), new FixedTokenCredential(), new AiTelemetry());
 
+        Recorder.Value = this;
         await service.ScanAsync(new PromptShieldRequest("hello"));
 
-        _measurements.Where(m => m.Instrument == "ai_safety_prompt_shield_latency_ms").Select(m => m.Outcome)
-            .Should().Equal("fail_open");
+        _ownLatencyOutcomes.Should().Equal("fail_open");
     }
 
     [Fact]
@@ -118,15 +127,11 @@ public sealed class ContentSafetyAuthOutcomeTests : IDisposable
 
     private static PromptShieldService PromptShield(HttpMessageHandler handler, TokenCredential credential, AiTelemetry aiTelemetry)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["AiSafety:PromptShield:TimeoutMs"] = "10000" })
-            .Build();
         return new PromptShieldService(
             new SingleClientFactory(Client(handler, credential)),
             new PromptShieldTelemetry(),
             aiTelemetry,
-            NullLogger<PromptShieldService>.Instance,
-            configuration);
+            NullLogger<PromptShieldService>.Instance);
     }
 
     /// <summary>The production pipeline: the real ContentSafetyAuthHandler (managed-identity bearer) over a stub transport.</summary>

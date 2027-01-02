@@ -366,17 +366,11 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
       lookupFields: {
         projectTypeName: data.projectTypeName as string | undefined,
         practiceAreaName: data.practiceAreaName as string | undefined,
-        assignedAttorneyName: data.assignedAttorneyName as string | undefined,
-        assignedParalegalName: data.assignedParalegalName as string | undefined,
-        assignedOutsideCounselName: data.assignedOutsideCounselName as string | undefined,
       },
     }),
     lookupResolvers: {
       projectTypeName: v => serviceRef.current.searchProjectTypes(v),
       practiceAreaName: v => serviceRef.current.searchPracticeAreas(v),
-      assignedAttorneyName: v => serviceRef.current.searchContacts(v),
-      assignedParalegalName: v => serviceRef.current.searchContacts(v),
-      assignedOutsideCounselName: v => serviceRef.current.searchOrganizations(v),
     },
     onApply: handlePrefillApply,
     // UAT #1 (W-3 parity, 2026-07-18): a hand-off launch pre-fills the form from the

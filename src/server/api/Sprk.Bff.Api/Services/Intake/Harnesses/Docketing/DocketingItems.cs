@@ -12,13 +12,16 @@ internal delegate Task<IReadOnlySet<Guid>> UsableRights(IReadOnlyCollection<Guid
 /// <summary>Whether this environment's Secure Record setup can be told (<c>OrdinaryRightCheck.SecureTeamAsync</c>).</summary>
 internal delegate Task<bool> SecureSetupIsKnown(CancellationToken ct);
 
+/// <summary>Whether docket candidates are stored in this environment (<c>Rules:DocketCandidates:Enabled</c>).</summary>
+internal delegate bool CandidatesAreStored();
+
 /// <summary>Why an item is left for a person (closed set).</summary>
 internal static class DocketingReasons
 {
-    internal const string RightNotFound = "right-not-found";
-    internal const string RightAmbiguous = "right-ambiguous";
-    internal const string ActionUnresolved = "action-unresolved";
-    internal const string NoOfficeDate = "no-office-date";
+    internal const string RightNotFound = IntakeUnplacedReasons.RightNotFound;
+    internal const string RightAmbiguous = IntakeUnplacedReasons.RightAmbiguous;
+    internal const string ActionUnresolved = IntakeUnplacedReasons.ActionUnresolved;
+    internal const string NoOfficeDate = IntakeUnplacedReasons.NoOfficeDate;
 
     /// <summary>
     /// A code the run is held with, not an item: the settings name a Secure Record business unit or team that this environment does not have,
@@ -26,11 +29,14 @@ internal static class DocketingReasons
     /// </summary>
     internal const string SecureSetupUnknown = "docketing.secure_record_setup_unknown";
 
+    /// <summary>A code the run is held with, not an item: docket candidates are not stored in this environment.</summary>
+    internal const string CandidatesOff = "docketing.candidates_off";
+
     /// <summary>Set by the persist step.</summary>
-    internal const string AlreadyDecided = "already-decided";
+    internal const string AlreadyDecided = IntakeUnplacedReasons.AlreadyDecided;
 
     /// <summary>The document was not read to the end, or its text could not be read at all. Always the last item.</summary>
-    internal const string NotReadWhole = "not-read-whole";
+    internal const string NotReadWhole = IntakeUnplacedReasons.NotReadWhole;
 }
 
 /// <summary>One IP right the document is about, or one naming of a right that needs a person. Numbered from 1.</summary>
@@ -42,6 +48,9 @@ internal sealed record DocketingItem
     public string? Reason { get; init; }
 
     public Guid? RightId { get; init; }
+
+    /// <summary>For <see cref="DocketingReasons.RightAmbiguous"/>: the rights it can be, which the persist step asks again. Null for every other item.</summary>
+    public IReadOnlyList<Guid>? AmongRightIds { get; init; }
 
     /// <summary>
     /// Never exact: a letter can name another right in a way no reading finds, so a person always compares the right with the document.
@@ -69,4 +78,7 @@ internal sealed record DocketingItem
 internal sealed record DocketingResult(int Version, Guid DocumentId, DateOnly? FiledOn, IReadOnlyList<DocketingItem> Items)
 {
     internal const int CurrentVersion = 1;
+
+    /// <summary>The most items of one document, without the one that says it was not read to the end.</summary>
+    internal const int MaxItems = 24;
 }

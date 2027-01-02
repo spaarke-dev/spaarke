@@ -51,6 +51,19 @@ public sealed class MappingVersionStoreTests : IDisposable
         (await Store.GetLatestAsync(Customer, System))!.Version.Should().Be(2);
     }
 
+    /// <summary>Something else among the versions: which one is the newest is not known, so neither a read of it nor a save goes on.</summary>
+    [Fact]
+    public async Task ANameThatIsNoVersion_StopsTheReadOfTheLatest_AndASavedOneIsStillRead()
+    {
+        await SaveNew(Files(MappingFixture.Definition));
+        _fixture.Staging.Plant(StagingPaths.LedgerPrefix(MappingVersionStore.HistoryIdFor(Customer, System), "mapping_versions") + "Copy of v.json", [1]);
+
+        foreach (var call in new Func<Task>[] { () => Store.GetLatestAsync(Customer, System), () => Store.SaveAsync(Customer, Files(MappingFixture.Definition)) })
+            (await call.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.LedgerUnreadable);
+
+        (await Store.GetAsync(Customer, System, 1))!.Version.Should().Be(1);
+    }
+
     [Fact]
     public async Task SaveAsync_OtherKeyOrderCommentsQuotesOrCulture_CreatesNoVersion()
     {
@@ -321,6 +334,8 @@ public sealed class MappingVersionStoreTests : IDisposable
             Writes.Add($"report {batchId} {name}");
             return inner.PutReportAsync(batchId, name, content, overwrite, ct);
         }
+
+        public Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => inner.GetReportAsync(batchId, name, ct);
 

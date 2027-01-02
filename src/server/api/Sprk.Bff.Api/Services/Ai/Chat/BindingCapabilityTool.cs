@@ -1,9 +1,13 @@
+using Sprk.Bff.Api.Api.Filters;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -68,6 +72,7 @@ public sealed class BindingCapabilityTool : AIFunction
     private readonly ILogger _logger;
     private readonly Func<Api.Ai.ChatSseEvent, CancellationToken, Task>? _sseWriter;
     private readonly AiModelTier? _modelTierOverride;
+    private readonly SafetyPerimeterSignal? _safetyPerimeter;
     private readonly string _name;
     private readonly string _description;
     private readonly JsonElement _schema;
@@ -90,6 +95,11 @@ public sealed class BindingCapabilityTool : AIFunction
     /// on <see cref="SessionDispatchRequest.ModelTierOverride"/> at invoke time; null (the default) is a
     /// no-op — the dispatched Binding's own tier composition governs unchanged.
     /// </param>
+    /// <param name="safetyPerimeter">
+    /// The agent's per-turn answer of the message check, the one that <see cref="SideEffectGateAIFunction"/> reads. It is read when the
+    /// tool is called, because it is set after the tools are made. When it says that there is no answer, only a capability of
+    /// <see cref="StartsWithoutAnswer"/> starts. Null when the check is switched off: every capability starts.
+    /// </param>
     public BindingCapabilityTool(
         Binding binding,
         IServiceProvider rootServices,
@@ -97,10 +107,12 @@ public sealed class BindingCapabilityTool : AIFunction
         string sessionId,
         ILogger logger,
         Func<Api.Ai.ChatSseEvent, CancellationToken, Task>? sseWriter = null,
-        AiModelTier? modelTierOverride = null)
+        AiModelTier? modelTierOverride = null,
+        SafetyPerimeterSignal? safetyPerimeter = null)
     {
         _sseWriter = sseWriter;
         _modelTierOverride = modelTierOverride;
+        _safetyPerimeter = safetyPerimeter;
         _binding = binding ?? throw new ArgumentNullException(nameof(binding));
         _rootServices = rootServices ?? throw new ArgumentNullException(nameof(rootServices));
         _tenantId = !string.IsNullOrWhiteSpace(tenantId) ? tenantId : throw new ArgumentException("tenantId required", nameof(tenantId));
@@ -211,6 +223,30 @@ public sealed class BindingCapabilityTool : AIFunction
     /// </summary>
     internal const string ComposeReviseDocumentConsumerType = ConsumerTypes.ComposeReviseDocument;
 
+    /// <summary>
+    /// Whether a capability starts in a turn whose message check gave no answer: only when everything that it does is known to write
+    /// nothing. That holds for its disposition, for its workflow when its Action is coded, and for its target: a Binding that names a
+    /// playbook does not start. Whatever is not known does not start. A prompted Action can run a nested turn with tools of its own
+    /// (<see cref="AdvisoryCapabilityRunner"/>): that turn has no answer either, and its tools follow the same rule.
+    /// </summary>
+    /// <param name="binding">The Binding.</param>
+    /// <param name="workflow">The registered workflow of its <see cref="Binding.WorkflowClass"/>, or null when there is none.</param>
+    internal static bool StartsWithoutAnswer(Binding binding, ICodedWorkflow? workflow) =>
+        binding.HasKnownDisposition
+        && DispositionRoutability.WritesNothing(binding.Disposition)
+        && binding.PlaybookId is null
+        && binding.ActionKind switch
+        {
+            ActionKind.Prompted => true,
+            ActionKind.Coded => workflow is { OnlyReads: true },
+            _ => false,
+        };
+
+    /// <summary>What the model is told of a capability that did not start; the person gets <see cref="PromptShieldChatMiddleware.NotStartedMessage"/>.</summary>
+    internal const string NotStarted =
+        "The capability was not run, and the user is told so. Do not try it again in this turn, also not with another tool, and do not "
+        + "say that it was started or done.";
+
     /// <inheritdoc />
     protected override async ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments,
@@ -246,6 +282,17 @@ public sealed class BindingCapabilityTool : AIFunction
             return "This capability is not available in the current environment (dispatch service disabled).";
         }
 
+        // Before anything is dispatched, stored or left waiting.
+        if (_safetyPerimeter is { Degraded: true } perimeter
+            && !StartsWithoutAnswer(_binding, RegisteredWorkflow(scope.ServiceProvider)))
+        {
+            perimeter.MarkNotStarted();
+            _logger.LogInformation(
+                "[agent-turn.capability] not started, the message check gave no answer — binding={BindingId} disposition={Disposition} session={SessionId}",
+                _binding.BindingId, _binding.Disposition, _sessionId);
+            return NotStarted;
+        }
+
         // ── FR-P2-03 loop-native elicitation ─────────────────────────────────────
         // Validate the model's arguments against the Binding's DECLARED input schema
         // BEFORE dispatch. Missing required args suspend the invocation into the ONE
@@ -255,19 +302,26 @@ public sealed class BindingCapabilityTool : AIFunction
         // one budget unit and is recorded on the ToolChain (NFR-09: elicitation turns
         // count within the per-turn tool budget).
         var missing = BindingInputSchemaValidator.FindMissingRequired(_binding.InputSchemaJson, arguments);
-        if (missing.Count > 0)
-        {
-            return await SuspendForElicitationAsync(
-                scope.ServiceProvider, missing, arguments, cancellationToken).ConfigureAwait(false);
-        }
-        // ── End FR-P2-03 validation ──────────────────────────────────────────────
-
         JsonElement? args = null;
         if (arguments is { Count: > 0 })
         {
             args = JsonSerializer.SerializeToElement(
                 arguments.ToDictionary(a => a.Key, a => a.Value));
         }
+
+        if (missing.Count > 0)
+        {
+            // A call that waits for more arguments is stored before there is a dispatch, with its arguments as they are.
+            var use = await orchestrator.CheckStoredTextsAsync(args, cancellationToken).ConfigureAwait(false);
+            if (use != SentTextUse.Allowed)
+            {
+                return NotRun(SentTextCheck.DetailOf(use));
+            }
+
+            return await SuspendForElicitationAsync(
+                scope.ServiceProvider, missing, arguments, cancellationToken).ConfigureAwait(false);
+        }
+        // ── End FR-P2-03 validation ──────────────────────────────────────────────
 
         // ── DEF-11 (spaarkeai-compose-r2) document-session routing ──────────────────────────────
         // A `compose`-disposition capability invoked from the TEXT/agent path still runs inside the
@@ -289,8 +343,17 @@ public sealed class BindingCapabilityTool : AIFunction
             {
                 var currentSession = await ResolveCurrentSessionAsync(sessionManager, cancellationToken).ConfigureAwait(false);
                 var documentSessionId = currentSession?.ActiveDocument?.DocumentSessionId;
-                if (!string.IsNullOrWhiteSpace(documentSessionId)
-                    && await IsOtherOwnersSessionAsync(sessionManager, currentSession!, documentSessionId, cancellationToken).ConfigureAwait(false))
+                ChatSession? documentSession = null;
+                if (!string.IsNullOrWhiteSpace(documentSessionId))
+                {
+                    documentSession = await ReadDocumentSessionAsync(sessionManager, documentSessionId, cancellationToken).ConfigureAwait(false);
+                    if (documentSession is null)
+                    {
+                        return DocumentNotAvailable;
+                    }
+                }
+
+                if (documentSession is not null && !string.Equals(documentSession.OwnerOid, currentSession!.OwnerOid, StringComparison.Ordinal))
                 {
                     // The id is the browser's. Only a document session of the same owner is used.
                     _logger.LogWarning(
@@ -298,7 +361,27 @@ public sealed class BindingCapabilityTool : AIFunction
                         "binding={BindingId} chatSession={ChatSessionId}",
                         _binding.BindingId, _sessionId);
                 }
-                else if (!string.IsNullOrWhiteSpace(documentSessionId))
+                else if (documentSession?.HostContext is { } record && !IsSameRecord(record, currentSession!.HostContext))
+                {
+                    // The dispatch reads what is stored on the record of the session it runs in. The caller was asked about the
+                    // record of this conversation, so a document session about another one is not used.
+                    _logger.LogWarning(
+                        "[agent-turn.capability] the document session is about another record; nothing was dispatched — " +
+                        "binding={BindingId} chatSession={ChatSessionId}",
+                        _binding.BindingId, _sessionId);
+                    return DocumentOfAnotherRecord;
+                }
+                else if (documentSession is not null
+                    && await AiAuthorizationFilter.DecideDispatchContextAsync(
+                        scope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext, documentSession).ConfigureAwait(false) != FinanceCheckVerdict.Allowed)
+                {
+                    _logger.LogWarning(
+                        "[agent-turn.capability] the context of the document session was not confirmed; nothing was dispatched — " +
+                        "binding={BindingId} chatSession={ChatSessionId}",
+                        _binding.BindingId, _sessionId);
+                    return DocumentNotAvailable;
+                }
+                else if (documentSession is not null)
                 {
                     dispatchSessionId = documentSessionId!;
                     _logger.LogInformation(
@@ -318,28 +401,45 @@ public sealed class BindingCapabilityTool : AIFunction
         // no second scorer/classifier exists (a firing numeric/multi-call producer is a documented
         // follow-on that sets this flag without any dispatch-spine change).
         var request = new SessionDispatchRequest(
-            _tenantId, dispatchSessionId, _binding.BindingId, args, ModelTierOverride: _modelTierOverride);
+            _tenantId, dispatchSessionId, _binding.BindingId, args, ModelTierOverride: _modelTierOverride, SafetyPerimeter: _safetyPerimeter);
 
         try
         {
             string? summary = null;
             string? error = null;
+            string? errorCode = null;
             string? disposition = null;
             JsonElement? launchPayload = null;
+            var files = string.Empty;
+            var ended = false;
+            var hasChips = false;
             await foreach (var chunk in orchestrator.DispatchAsync(request, cancellationToken).ConfigureAwait(false))
             {
+                hasChips |= chunk.Chips is { Count: > 0 };
                 if (!chunk.Done)
                 {
                     continue;
                 }
 
+                ended = true;
                 error = chunk.Error;
+                errorCode = chunk.ErrorCode;
                 summary = chunk.Summary ?? chunk.Content;
                 disposition = chunk.Disposition;
+                files = DescribeFiles(chunk.SourceFiles, chunk.FileNotes);
                 if (chunk.Result is JsonElement resultElement)
                 {
                     launchPayload = resultElement.Clone();
                 }
+            }
+
+            // Chips follow the result of a capability that ran. Chips without a result are the confirmation that the dispatch waits for.
+            if (hasChips && !ended)
+            {
+                _logger.LogInformation(
+                    "[agent-turn.capability] not run, the dispatch waits for a confirmation — binding={BindingId} session={SessionId}",
+                    _binding.BindingId, _sessionId);
+                return NotRun(WaitsForConfirmation);
             }
 
             if (error is not null)
@@ -347,6 +447,11 @@ public sealed class BindingCapabilityTool : AIFunction
                 _logger.LogWarning(
                     "[agent-turn.capability] dispatch error — binding={BindingId} consumerType={ConsumerType} session={SessionId}",
                     _binding.BindingId, _binding.ConsumerType, _sessionId);
+                if (SessionDispatchOrchestrator.IsTextErrorCode(errorCode))
+                {
+                    return NotRun(error);
+                }
+
                 return $"The '{_binding.ConsumerType}' capability failed: {error}. Tell the user honestly; do not fabricate its output.";
             }
 
@@ -413,14 +518,14 @@ public sealed class BindingCapabilityTool : AIFunction
                                "relay it faithfully and do NOT add, drop, or invent any fact, count, name, or date:\n\n" +
                                narration +
                                $"\n\nThe user's {launchConsumerType} view is ALSO opening in a workspace tab. This was a " +
-                               "READ-ONLY capability: do NOT invoke any write tool and do NOT claim you created or changed anything.";
+                               "READ-ONLY capability: do NOT invoke any write tool and do NOT claim you created or changed anything." + files;
                     }
 
                     return $"A pre-seeded {launchConsumerType} surface is now opening for the user to review and " +
                            "complete. This capability produced a DRAFT only — it did NOT create, save, or modify any " +
                            "record. Do NOT invoke any write tool (for example create_record / update_record) and do NOT " +
                            "ask the user to confirm creation in chat: the surface that just opened owns the create/save " +
-                           $"step. Briefly tell the user their {launchConsumerType} is opening with the details pre-filled.";
+                           $"step. Briefly tell the user their {launchConsumerType} is opening with the details pre-filled." + files;
                 }
 
                 // Degraded: no chat SSE surface on this invocation (e.g. a non-chat host). The surface cannot be
@@ -463,7 +568,7 @@ public sealed class BindingCapabilityTool : AIFunction
                    "send this content, you must still invoke the corresponding write tool (it will ask the " +
                    "user to confirm before executing). If the user has ALREADY confirmed, invoke the write " +
                    "tool NOW — do NOT invoke this capability again for the same request, and do NOT ask the " +
-                   $"user to confirm again in chat: the write tool's confirmation dialog IS the approval step.\nOutput:\n{text}";
+                   $"user to confirm again in chat: the write tool's confirmation dialog IS the approval step.{files}\nOutput:\n{text}";
         }
         catch (DispatchRejectedException ex)
         {
@@ -475,6 +580,37 @@ public sealed class BindingCapabilityTool : AIFunction
             return $"The '{_binding.ConsumerType}' capability cannot run right now ({ex.ErrorCode}). Tell the user honestly and suggest an alternative.";
         }
     }
+
+    /// <summary>What the model is told of the files of a run, to pass on; empty for a run without session files.</summary>
+    private static string DescribeFiles(IReadOnlyList<string>? sourceFiles, IReadOnlyList<string>? fileNotes)
+    {
+        var told = string.Empty;
+        if (sourceFiles is { Count: > 0 })
+        {
+            told += $" It was made from the file(s) {string.Join(", ", sourceFiles.Select(name => $"\"{ModelFileName.Of(name)}\""))}. " +
+                    "Name them to the user.";
+        }
+
+        if (fileNotes is { Count: > 0 })
+        {
+            told += $" Also tell the user: {string.Join(" ", fileNotes)}";
+        }
+
+        return told;
+    }
+
+    private static string NotRun(string sentence) => $"The capability was not run. {sentence}";
+
+    /// <summary>What the model is told of a dispatch that waits for a confirmation: the chip that gives it is not shown in a turn.</summary>
+    internal const string WaitsForConfirmation =
+        "It is waiting for a confirmation that this conversation can't show, and nothing was made. Tell the user both, and do not try it "
+        + "again in this turn.";
+
+    /// <summary>The registered workflow of a coded Binding; null for every other Binding, and for a class that is not registered.</summary>
+    private ICodedWorkflow? RegisteredWorkflow(IServiceProvider services) =>
+        _binding is { ActionKind: ActionKind.Coded, WorkflowClass: { Length: > 0 } workflowClass }
+            ? services.GetService<ICodedWorkflowRegistry>()?.GetWorkflow(workflowClass)
+            : null;
 
     /// <summary>
     /// FR-P2-03: suspends a missing-required-args invocation — pending Gate marker to the
@@ -603,11 +739,47 @@ public sealed class BindingCapabilityTool : AIFunction
         return null;
     }
 
-    /// <summary>Whether <paramref name="documentSessionId"/> is a session of somebody other than the owner of <paramref name="session"/>.</summary>
-    private async Task<bool> IsOtherOwnersSessionAsync(
-        ChatSessionManager sessionManager, ChatSession session, string documentSessionId, CancellationToken cancellationToken) =>
-        await sessionManager.GetSessionAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false) is { } document
-        && !string.Equals(document.OwnerOid, session.OwnerOid, StringComparison.Ordinal);
+    /// <summary>What the model is told when the open document belongs to a conversation about another record.</summary>
+    internal const string DocumentOfAnotherRecord =
+        "Nothing was done: the document that is open was opened for another record than the one this conversation is about now. "
+        + "Tell the user this, and that closing the tab of the document and then opening it again in this conversation makes it available here.";
+
+    /// <summary>What the model is told when the open document cannot be used now, whatever the cause.</summary>
+    internal const string DocumentNotAvailable =
+        "Nothing was done: the document that is open is not available to this conversation right now. "
+        + "Tell the user this, and that they can try again, or close the tab of the document and open it again.";
+
+    /// <summary>The document session, or null when there is none under the id or it could not be read.</summary>
+    private async Task<ChatSession?> ReadDocumentSessionAsync(
+        ChatSessionManager sessionManager, string documentSessionId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var session = await sessionManager.GetSessionReportingFaultsAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false);
+            if (session is null)
+            {
+                _logger.LogWarning(
+                    "[agent-turn.capability] no document session under the registered id; nothing was dispatched — binding={BindingId} chatSession={ChatSessionId}",
+                    _binding.BindingId, _sessionId);
+            }
+
+            return session;
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "[agent-turn.capability] the document session could not be read; nothing was dispatched — binding={BindingId} chatSession={ChatSessionId}",
+                _binding.BindingId, _sessionId);
+            return null;
+        }
+    }
+
+    /// <summary>The same record as the authorization filter reads the two: it knows the spellings of one type.</summary>
+    private static bool IsSameRecord(ChatHostContext record, ChatHostContext? other)
+    {
+        var (a, b) = (AiAuthorizationFilter.Classify(record), AiAuthorizationFilter.Classify(other));
+        return a.RecordId != Guid.Empty && a == b;
+    }
 
     /// <summary>Yields <paramref name="sessionId"/> then its GUID "N"/"D" normalizations (when parseable).</summary>
     private static IEnumerable<string> EnumerateSessionIdForms(string sessionId)

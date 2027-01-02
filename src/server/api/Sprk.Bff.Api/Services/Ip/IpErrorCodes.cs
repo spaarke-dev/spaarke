@@ -60,6 +60,12 @@ public static class IpErrorCodes
     /// <summary>A right would be filed under itself or under a right that is filed below it. 400.</summary>
     public const string ParentNotPossible = IpRefusalCodes.ParentNotPossible;
 
+    /// <summary>A right would leave the family that names it as its first filing right. Nothing was written. 409.</summary>
+    public const string FirstFilingOfFamily = IpRefusalCodes.FirstFilingOfFamily;
+
+    /// <summary>The right chosen as a family's first filing right belongs to another family; said only of a right the person can read. Nothing was written. 400.</summary>
+    public const string FirstFilingOtherFamily = IpRefusalCodes.FirstFilingOtherFamily;
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = IpRefusalCodes.SecondParent;
 
@@ -308,6 +314,15 @@ public static class IpErrorCodes
 
     /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
     public const string RenewalTrueOutcomeRecorded = IpRefusalCodes.RenewalTrueOutcomeRecorded;
+
+    /// <summary>A payment of the period is under way, so the decision cannot become Hold or Abandon. Nothing was written. 409.</summary>
+    public const string RenewalPaymentUnderWay = IpRefusalCodes.RenewalPaymentUnderWay;
+
+    /// <summary>The period already has this decision, made by a person. Nothing was written. 409.</summary>
+    public const string RenewalDecisionSame = IpRefusalCodes.RenewalDecisionSame;
+
+    /// <summary>The right has a later renewal period, so the decision on this one is not changed. Nothing was written. 409.</summary>
+    public const string RenewalDecisionLaterPeriod = IpRefusalCodes.RenewalDecisionLaterPeriod;
 
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => IpRefusalCodes.IsIpCode(code);

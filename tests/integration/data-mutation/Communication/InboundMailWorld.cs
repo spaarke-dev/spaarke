@@ -122,6 +122,7 @@ internal sealed class InboundMailWorld
             new("att-4", "logo.png", Bytes(4, 900)),
         ];
         Cache = new WorldCache(this);
+        Locks = new LockRedis(Clock) { BeforeCommand = LocksAnswerAsync };
         Provider = BuildProvider();
         Processor = BuildProcessor();
         Handler = new IncomingCommunicationJobHandler(Processor, Notifications, Options, new WorldLogger<IncomingCommunicationJobHandler>(Log));
@@ -214,6 +215,18 @@ internal sealed class InboundMailWorld
     public Drive Files { get; } = new();
 
     public WorldCache Cache { get; }
+
+    /// <summary>The Redis that holds the runs' processing locks (#4300). It is unreachable whenever <see cref="Cache"/> is for a lock's key.</summary>
+    public LockRedis Locks { get; }
+
+    private Task LocksAnswerAsync(string command)
+    {
+        const string key = "idempotency:processing-lock:";
+        if (Dead) return Task.FromException(new OperationCanceledException("the process is gone"));
+        return Cache.Down?.Invoke(key) == true || (command == LockRedis.Read && Cache.ReadsDown?.Invoke(key) == true)
+            ? Task.FromException(new TimeoutException("cache unavailable"))
+            : Task.CompletedTask;
+    }
 
     /// <summary>Every effect of every run, in order.</summary>
     public List<string> Effects { get; } = [];
@@ -489,9 +502,10 @@ internal sealed class InboundMailWorld
                     : Task.FromException(new DBConcurrencyException("the row version does not match")));
         dv.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression query, CancellationToken ct) => QueryAsync(query, ct));
+        dv.WithUnsecuredFilingColumns();
         dv.Setup(d => d.GetColumnMetadataAsync("sprk_communication", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(PrivateContextColumns.All.ToDictionary(
-                c => c, c => new ColumnMetadata(c, "Lookup", true, true, null), StringComparer.OrdinalIgnoreCase));
+            .ReturnsAsync(UnsecuredFilingColumns.With(PrivateContextColumns.All.ToDictionary(
+                c => c, c => new ColumnMetadata(c, "Lookup", true, true, null), StringComparer.OrdinalIgnoreCase)));
 
         dv.Setup(d => d.ExistsCommunicationByGraphMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(async (string id, CancellationToken ct) =>
@@ -588,7 +602,7 @@ internal sealed class InboundMailWorld
 
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(Clock);
-        services.AddScoped<IIdempotencyService>(_ => new IdempotencyService(Cache, NullLogger<IdempotencyService>.Instance, Clock));
+        services.AddScoped<IIdempotencyService>(_ => new IdempotencyService(Cache, Locks.NewStore(), NullLogger<IdempotencyService>.Instance, Clock));
         services.AddScoped(_ => Spe());
         services.AddScoped(_ => filter.Object);
         services.AddScoped(_ => indexing.Object);

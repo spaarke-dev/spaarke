@@ -193,7 +193,7 @@ public sealed class GetMatterFinanceToolContractTests : SharedHostTest<FinancePr
                 ?? user?.FindFirst("http://schemas.microsoft.com/identity/claims/objectidentifier")?.Value)
             .ReturnsAsync(new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok,
             [
-                new SpendSignalDto { SignalType = "Spend", Severity = "Critical", Message = "Spend to date is 1,250.00.", GeneratedAt = new DateTime(2026, 11, 18, 13, 45, 10, DateTimeKind.Utc) },
+                new SpendSignalDto { SignalType = "Spend", Severity = "Critical", Message = "Spend to date is\n1,250.00.", GeneratedAt = new DateTime(2026, 11, 18, 13, 45, 10, DateTimeKind.Utc) },
                 new SpendSignalDto { SignalType = "Budget", Severity = "Warning", Message = "", GeneratedAt = new DateTime(2026, 11, 19, 0, 0, 0, DateTimeKind.Utc) },
             ]));
 

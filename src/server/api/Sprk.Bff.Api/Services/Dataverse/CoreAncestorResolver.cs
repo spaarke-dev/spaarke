@@ -255,7 +255,8 @@ public sealed class CoreAncestorResolver
         CancellationToken ct = default,
         CoreAncestorIntent intent = CoreAncestorIntent.Write) =>
         // Ontology task 042 (uac-r2 re-check F1): the result records the target it was derived for, so a caller that hands it back to
-        // StampAsync can only have it reused for the SAME target. Set here, in the one public derivation, and nowhere else.
+        // StampAsync can only have it reused for the SAME target. Set here, in the one public derivation, and once more by
+        // DecisionRecordWriter, which files a budget revision with the answer of its budget.
         (await DeriveStampsAsync(targetEntityLogicalName, targetRecordId, ct, intent).ConfigureAwait(false))
             with
         { For = (targetEntityLogicalName, targetRecordId) };
@@ -313,7 +314,7 @@ public sealed class CoreAncestorResolver
                 "Core-ancestor column probe failed for child target {Entity}; failing closed per NFR-01.",
                 targetEntityLogicalName);
             return CoreAncestorResult.Failed(
-                $"Could not read metadata for child target '{targetEntityLogicalName}': {ex.Message}");
+                $"Could not read metadata for child target '{targetEntityLogicalName}': {ex.GetType().Name}");
         }
 
         var applicable = rootColumns
@@ -349,7 +350,7 @@ public sealed class CoreAncestorResolver
             _logger.LogError(ex,
                 "Core-ancestor read failed for {Entity}({Id}); failing closed per NFR-01.",
                 targetEntityLogicalName, targetRecordId);
-            var failure = $"Failed to read core-ancestor lookups from {targetEntityLogicalName}({targetRecordId}): {ex.Message}";
+            var failure = $"Failed to read core-ancestor lookups from {targetEntityLogicalName}({targetRecordId}): {ex.GetType().Name}";
             // Ontology task 142: a target that does not exist is a data condition, not a fault (still Error, still no write).
             return IsRecordNotFound(ex)
                 ? CoreAncestorResult.Refused(failure, CoreAncestorRefusalKind.NotFound)
@@ -1470,7 +1471,7 @@ public sealed class CoreAncestorResolver
     /// <see langword="null"/>: it cannot be told, or a record that one of them names was not read.
     /// </summary>
     private async Task<int?> FiledRankAsync(Guid documentId, IReadOnlyDictionary<Guid, int> levelsAfter, CancellationToken ct) =>
-        await FiledAccessLevel.ReadThroughRequestsAsync(_entityService, _columnProbe, ("sprk_document", documentId), ct, levelsAfter)
+        await FiledAccessLevel.ReadThroughRequestsAsync(_entityService, _columnProbe, ("sprk_document", documentId), _logger, ct, levelsAfter)
                 .ConfigureAwait(false) switch
         {
             FiledAccessLevel.Answer.Restricted => SecureRootInheritance.RankOf(InheritedAccessPermission.Restricted),
@@ -1734,7 +1735,8 @@ public sealed record CoreAncestorResult(
     /// </summary>
     public bool IsPermanent { get; init; }
 
-    /// <summary>The target this result was derived for, set only by <see cref="CoreAncestorResolver.ResolveStampsAsync"/>. A result with
+    /// <summary>The target this result was derived for, set by <see cref="CoreAncestorResolver.ResolveStampsAsync"/>; <c>DecisionRecordWriter</c> sets it to
+    /// a budget revision whose budget it was derived for. A result with
     /// no target (built with the public constructor) is never reused by <c>StampAsync(..., alreadyDerived)</c> (ontology task 042).</summary>
     internal (string Entity, Guid Id)? For { get; init; }
 

@@ -5,6 +5,7 @@ using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Ai;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai;
 
@@ -104,6 +105,16 @@ public class AnalysisContextBuilderTests
         result.Should().Contain("This is the contract text.");
         result.Should().Contain("Please analyze the document above");
         result.Should().NotContain("# Reference Materials");
+    }
+
+    [Fact]
+    public async Task BuildUserPromptAsync_TheKnowledgeName_IsOneLineWithoutDoubleQuotes()
+    {
+        var result = await _builder.BuildUserPromptAsync(
+            "Contract content.", [CreateKnowledge(Name, "Always check.", KnowledgeType.Inline)], CancellationToken.None);
+
+        ShouldNameTheFileThisWay(result);
+        result.Should().Contain($"## {Shown}");
     }
 
     [Fact]

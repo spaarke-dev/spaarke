@@ -133,6 +133,9 @@ export {
   // Dataverse rejects as "Error in query syntax"). No-op on already-bare ids.
   cleanGuid,
   findNavProp,
+  findHostRegardingLookup,
+  NO_REGARDING_LOOKUP_MESSAGE,
+  REGARDING_LOOKUPS_UNREAD_MESSAGE,
   // Shared nav-prop discovery — consolidated 2026-07-09 (task 011, Path A).
   // Used by the array-form wizard services + the field-mapping engine (task 012).
   discoverNavProps,
@@ -166,6 +169,7 @@ export type {
 export {
   TODO_REGARDING_CATALOG,
   resolveAllowedCatalog,
+  regardingCatalogForHost,
   findRegardingCatalogEntry,
   buildTodoRegardingUpdate,
   buildTodoRegardingClear,
@@ -179,6 +183,7 @@ export type {
 } from './TodoRegardingUpdateBuilder';
 export { renderMarkdown, SPRK_MARKDOWN_CSS } from './renderMarkdown';
 export type { RenderMarkdownOptions } from './renderMarkdown';
+export { MODEL_ELEMENTS, showOtherElementsAsText } from './modelHtml';
 export { SprkChatBridge } from './SprkChatBridge';
 
 // Shared people/contact lookup helpers (canonical home for new code).
@@ -205,6 +210,8 @@ export {
   buildDispatchUrl,
   DispatchPreconditionError,
   DispatchFailedError,
+  dispatchTextFailure,
+  DISPATCH_TRY_AGAIN_CODE,
 } from './dispatchConsumer';
 export type {
   ConsumerChip,

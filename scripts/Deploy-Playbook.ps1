@@ -274,7 +274,7 @@ $KnownExecutorTypes = @{
     11  = 'Calculation'
     12  = 'DataTransform'
     20  = 'CreateTask'
-    21  = 'SendEmail'
+    21  = 'SendEmail'   # removed step, number reserved: recognised so that Lint A can refuse it by name
     22  = 'UpdateRecord'
     23  = 'CallWebhook'
     24  = 'SendTeamsMessage'
@@ -394,6 +394,7 @@ if (-not $definition.nodes -or $definition.nodes.Count -eq 0) {
 # Lint runs BEFORE the deploy loop. If any node fails, exit 1 — no partial
 # deploy (which could leave some nodes new-shape + some old-shape).
 $nodesFailingExecutorTypeLint = @()
+$nodesWithRemovedStep = @()
 foreach ($lintNode in $definition.nodes) {
     $resolvedExecutorType = $null
     $resolutionSource     = $null
@@ -416,7 +417,12 @@ foreach ($lintNode in $definition.nodes) {
             Resolution      = $resolutionSource
             ResolvedValue   = $resolvedExecutorType
         }
+    } elseif ($resolvedExecutorType -eq 21) {
+        $nodesWithRemovedStep += $lintNode.name
     }
+}
+if ($nodesWithRemovedStep.Count -gt 0) {
+    throw "Playbook lint failed: the Send Email step (21) is no longer available. Remove it from the definition: $($nodesWithRemovedStep -join ', ')."
 }
 if ($nodesFailingExecutorTypeLint.Count -gt 0) {
     Write-Host ''
@@ -428,8 +434,8 @@ if ($nodesFailingExecutorTypeLint.Count -gt 0) {
     }
     Write-Host ''
     Write-Host 'Fix:' -ForegroundColor Yellow
-    Write-Host '  Set the node `executorType` field to one of the 33 known integer values:' -ForegroundColor Yellow
-    foreach ($k in ($KnownExecutorTypes.Keys | Sort-Object)) {
+    Write-Host '  Set the node `executorType` field to one of the known integer values:' -ForegroundColor Yellow
+    foreach ($k in ($KnownExecutorTypes.Keys | Where-Object { $_ -ne 21 } | Sort-Object)) {
         Write-Host "    $k => $($KnownExecutorTypes[$k])" -ForegroundColor Gray
     }
     Write-Host ''

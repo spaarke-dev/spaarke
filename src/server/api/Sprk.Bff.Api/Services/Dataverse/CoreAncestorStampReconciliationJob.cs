@@ -35,7 +35,9 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <para><b>Fail direction</b> (ADR-003, inverted for a writer, as <c>ExternalAccessReconciliationJob</c>): a scan that
 /// fails writes nothing and the RUN IS RECORDED FAILED — never "0 stale" (that includes the <c>sprk_recordtype_ref</c>
 /// read the orphan clause is bounded by). A source whose root cannot be derived is not guessed: its children are counted
-/// unverified and the run is partial.</para>
+/// unverified and the run is partial. A stamped table that is not installed in the environment
+/// (<see cref="DataverseSchemaFaults.IsMissingTableFault"/>) holds no row: it is skipped by the scan and by the cascade, counted and
+/// named in the report, and is not a failure.</para>
 ///
 /// <para><b>What it reads</b> (verifier round 1 item 4): every row filed under an intermediate (a source column set — the
 /// rows that carry a copy), plus the F-051-6 candidates only — a row filed under nothing whose pair names an intermediate
@@ -53,7 +55,7 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 ///
 /// <para><b>Writes are on by default</b> (the owner wants stamps fresh within minutes). For a dry run set
 /// <see cref="WritesEnabledConfigKey"/> to <c>false</c>: the job then reports every stale row (with its before / after
-/// state) and writes nothing. An unparseable value is report-only too. The admin <c>disable</c> endpoint stops it
+/// state), says so (<see cref="WritesOffNote"/>) and writes nothing. An unparseable value is report-only too. The admin <c>disable</c> endpoint stops it
 /// (ADR-036).</para>
 ///
 /// <para><b>Report-only tables</b> (ontology task 144, uac-r2's "report-only first"): the tables in
@@ -81,6 +83,9 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
     /// <summary>Ontology task 144: tables the job reports but never writes (comma-separated). Absent = <see cref="DefaultReportOnlyTables"/>;
     /// empty = none.</summary>
     internal const string ReportOnlyTablesConfigKey = "CoreAncestor:StampReconciliation:ReportOnlyTables";
+
+    /// <summary>What a run whose writes are off says in its report and its log.</summary>
+    internal const string WritesOffNote = "writes are off, nothing is repaired";
 
     /// <summary>Report-only until the owner turns them on (uac-r2 condition on task 144).</summary>
     internal static readonly IReadOnlyList<string> DefaultReportOnlyTables = ["sprk_signal", "sprk_decisionrecord"];
@@ -261,6 +266,11 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                         string.Join(",", reportOnlyTables.Order(StringComparer.Ordinal)), context.CorrelationId);
                 }
             }
+            else
+            {
+                _logger.LogInformation("{Prefix} {Note}. stale={Stale} correlationId={CorrelationId}",
+                    LogPrefix, WritesOffNote, counts.Stale, context.CorrelationId);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -298,11 +308,13 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             + "repaired={Repaired} cascaded={Cascaded} alreadyApplied={AlreadyApplied} claimHeld={ClaimHeld} "
             + "repairFailures={RepairFailures} unverified={Unverified} orphanSourceGone={OrphanSourceGone} "
             + "scanFailures={ScanFailures} truncated={Truncated} resumed={Resumed} "
+            + "notInstalled={NotInstalled} notInstalledTables=[{NotInstalledTables}] "
             + "reportedOnly={ReportedOnly} reportOnlyTables=[{ReportOnlyTables}] "
             + "durationMs={DurationMs} trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
             LogPrefix, status, writesEnabled ? "write" : "report-only", context.Attempt, counts.Scanned, counts.Stale,
             counts.Repaired, counts.Cascaded, counts.AlreadyApplied, counts.ClaimHeld, counts.RepairFailures,
             counts.Unverified, counts.OrphanSourceGone, counts.ScanFailures, counts.Truncated, counts.Resumed,
+            counts.NotInstalledTables.Count, string.Join(",", counts.NotInstalledTables.Order(StringComparer.Ordinal)),
             counts.ReportedOnly, string.Join(",", reportOnlyTables.Order(StringComparer.Ordinal)),
             (long)duration.TotalMilliseconds, context.Trigger, context.RunId, context.CorrelationId);
 
@@ -317,6 +329,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     status,
                     mode = writesEnabled ? "write" : "report-only",
                     writesEnabled,
+                    note = writesEnabled ? null : WritesOffNote,
                     reportOnlyTables = reportOnlyTables.Order(StringComparer.Ordinal).ToArray(),
                     counts.ReportedOnly,
                     attempt = context.Attempt,
@@ -332,6 +345,8 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     counts.ScanFailures,
                     counts.Truncated,
                     counts.Resumed,
+                    notInstalled = counts.NotInstalledTables.Count,
+                    notInstalledTables = counts.NotInstalledTables.Order(StringComparer.Ordinal).ToArray(),
                     counts.Suppressed,
                     counts.SuppressedFlagWithoutBatch,
                     sampleStale = counts.StaleSample,
@@ -383,6 +398,12 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                if (DataverseSchemaFaults.IsMissingTableFault(ex, childTable))
+                {
+                    counts.NotInstalledTables.Add(childTable);
+                    continue;
+                }
+
                 counts.ScanFailures++;
                 problems.Add($"{childTable}: column metadata unavailable, so its rows were not checked ({ex.Message}).");
                 continue;
@@ -581,7 +602,22 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
             return;
         }
 
-        if (!await idempotency.TryAcquireProcessingLockAsync(claimKey, RepairClaimDuration, ct).ConfigureAwait(false))
+        var claimOwner = context.RunId.ToString("N");
+        bool claimed;
+        try
+        {
+            claimed = await idempotency.TryAcquireProcessingLockAsync(claimKey, claimOwner, RepairClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException)
+        {
+            // #4300: not "held": the claims' store gave no answer, and the next row would wait for the same. The row counts as failed, and the
+            // run stops here and ends as an error; a later run finds the row stale again (after a truncated scan,
+            // once the scan has come round to it).
+            counts.RepairFailures++;
+            throw;
+        }
+
+        if (!claimed)
         {
             counts.ClaimHeld++;
             return;
@@ -590,7 +626,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         var completed = false;
         try
         {
-            // Check again UNDER the claim: the claim is check-then-set and fails open (#984).
+            // Check again UNDER the claim: another run may have finished this row between the first check and the claim.
             if (await idempotency.IsEventProcessedAsync(markerKey, ct).ConfigureAwait(false))
             {
                 counts.AlreadyApplied++;
@@ -630,7 +666,7 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                         .ConfigureAwait(false);
                 }
 
-                await idempotency.ReleaseProcessingLockAsync(claimKey, CancellationToken.None).ConfigureAwait(false);
+                await idempotency.ReleaseProcessingLockAsync(claimKey, claimOwner, CancellationToken.None).ConfigureAwait(false);
             }
             // The marker and the claim are advisory: a write that stuck is never undone because they did not.
             catch (Exception ex)
@@ -917,5 +953,8 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
         /// <summary>Of <see cref="Suppressed"/>: migrated events with no import batch (<see cref="MigrationGuard.ReasonFlagWithoutBatch"/>).</summary>
         public int SuppressedFlagWithoutBatch;
         public List<string> StaleSample { get; } = [];
+
+        /// <summary>Stamped tables that are not installed in this environment: skipped, not a failure.</summary>
+        public List<string> NotInstalledTables { get; } = [];
     }
 }

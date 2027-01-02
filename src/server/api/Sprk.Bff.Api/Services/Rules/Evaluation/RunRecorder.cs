@@ -170,7 +170,7 @@ public partial class RunRecorder
     /// <summary>The characters <c>sprk_correlationid</c> holds.</summary>
     private const int CorrelationMaxLength = 36;
 
-    private const string VersionNumberColumn = "versionnumber";
+    internal const string VersionNumberColumn = "versionnumber";
 
     /// <summary>How many times a guarded write re-reads and retries when another delivery changed the row between its read and its write.</summary>
     private const int ConflictAttempts = 3;
@@ -209,7 +209,7 @@ public partial class RunRecorder
     }
 
     /// <summary>The id a text names: the same text always gives the same id (a name-based Guid, version 5 layout).</summary>
-    private static Guid NameBasedId(string name)
+    internal static Guid NameBasedId(string name)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(name));
         var bytes = hash.AsSpan(0, 16).ToArray();
@@ -387,7 +387,7 @@ public partial class RunRecorder
     /// stored state shows execution began (<see cref="ExecutionBegan"/>) is <see cref="RunWriteOutcome.Superseded"/>, so a second live delivery
     /// that evaluated before the first one wrote its marker never overwrites the first one's plan and never executes. The one exception is
     /// <paramref name="resumesStoredPlan"/>: a delivery that took the run up after execution began and resumes the stored plan itself (the job's
-    /// redelivery after a crash or a failed execution, a commit of the same plan) is written only while the stored plan hash is still the one
+    /// redelivery after a crash or a failed execution) is written only while the stored plan hash is still the one
     /// it resumes. A stored state that does not read as a run (no execution can be ruled out) is Superseded: fail closed, nothing written,
     /// logged at Warning with <see cref="StateUnreadableCode"/>.
     /// </remarks>
@@ -542,6 +542,66 @@ public partial class RunRecorder
         var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
         var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         return rows.Entities.Select(row => new FoundRun(row.Id, StoredOf(row, IntegrityOf(row, app)))).ToList();
+    }
+
+    /// <summary>
+    /// The run rows at <paramref name="runIds"/>, in one query by their primary key (task 405o); an id without a row is not in the answer. Each is judged on its own stamps, and none is left
+    /// out for them: the caller asks <see cref="IsTrustedRunOf"/>. A fault, and no answer, are thrown. Reads only.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="ReadAsync"/>, one run by its id, and <see cref="FindRunsOfActionAsync"/>, the runs of an Action by their
+    /// payloads. (2) Extension: the first throws for a row that is not trusted and asks one id, the second does not find a row whose payload names another Action. (3) Cost of doing nothing:
+    /// the nine attempts of a check pass take nine reads, and one that is not trusted is not counted.
+    /// </remarks>
+    internal async Task<IReadOnlyList<FoundRun>> ReadRunsAsync(IReadOnlyCollection<Guid> runIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(runIds);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(runIds.Count, MaxRunsOfAction, nameof(runIds));
+        if (runIds.Count == 0)
+            return [];
+
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RunEntity) { ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(ReadColumns), TopCount = runIds.Count };
+        query.Criteria.AddCondition(RunIdColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.In, [.. runIds.Cast<object>()]);
+        var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The read of the runs answered no result.");
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        return [.. rows.Entities.Select(row => new FoundRun(row.Id, StoredOf(row, IntegrityOf(row, app))))];
+    }
+
+    /// <summary>
+    /// Which of <paramref name="actionIds"/> have a run row with the status Failed (task 405l): the rows are found by their payloads, as <see cref="FindRunsOfActionAsync"/> finds
+    /// them, <see cref="ActionsPerRunQuery"/> Actions in one query. A row found here proves nothing: the caller asks the runs of the Action themselves. A fault, no answer, and more
+    /// rows than those Actions can have are thrown. Reads only.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="FindRunsOfActionAsync"/>, which reads whole runs of one Action, and
+    /// <see cref="IsEvaluationRunningAsync"/>, the same query for a run in progress. (2) Extension: the first asks one Action, the second answers yes or no. (3) Cost of doing nothing:
+    /// every right of the daily check has all its runs read, each day.
+    /// </remarks>
+    internal async Task<IReadOnlySet<Guid>> FindActionsWithFailedRunAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(actionIds);
+        var failed = new HashSet<Guid>();
+        foreach (var some in actionIds.Where(a => a != Guid.Empty).Distinct().Order().Chunk(ActionsPerRunQuery))
+        {
+            var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RunEntity)
+            {
+                ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(PayloadColumn),
+                TopCount = (some.Length * MaxRunsOfAction) + 1,
+            };
+            query.Criteria.AddCondition(JobTypeColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, (int)ProcessingJobType.RulesEvaluation);
+            query.Criteria.AddCondition(StatusColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, (int)ProcessingJobStatus.Failed);
+            var ofAny = query.Criteria.AddFilter(Microsoft.Xrm.Sdk.Query.LogicalOperator.Or);
+            foreach (var actionId in some)
+                ofAny.AddCondition(PayloadColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.BeginsWith, PayloadPrefixOf(actionId));
+            var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                       ?? throw new InvalidOperationException("The read of the failed runs answered no result.");
+            if (rows.Entities.Count >= query.TopCount)
+                throw new InvalidOperationException("The Actions have more failed runs than one read gives.");
+            var payloads = rows.Entities.Select(r => r.GetAttributeValue<string>(PayloadColumn) ?? string.Empty).ToList();
+            failed.UnionWith(some.Where(a => payloads.Exists(p => p.StartsWith(PayloadPrefixOf(a), StringComparison.OrdinalIgnoreCase))));
+        }
+
+        return failed;
     }
 
     /// <summary>How every payload <see cref="PayloadOf"/> writes for <paramref name="actionEventId"/> begins.</summary>

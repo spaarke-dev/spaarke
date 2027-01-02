@@ -114,7 +114,7 @@ public class RagIndexingJobHandlerTests
 
         _idempotencyServiceMock
             .Setup(x => x.TryAcquireProcessingLockAsync(
-                It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         _idempotencyServiceMock
@@ -124,7 +124,7 @@ public class RagIndexingJobHandlerTests
 
         _idempotencyServiceMock
             .Setup(x => x.ReleaseProcessingLockAsync(
-                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
     }
 
@@ -492,8 +492,10 @@ public class RagIndexingJobHandlerTests
         described.Should().Contain("; Microsoft.AspNetCore.App ").And.NotContain("+").And.NotContain("unknown");
     }
 
-    [Fact]
-    public async Task ProcessAsync_LockNotAcquired_ReturnsSuccessWithoutProcessing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // #4300: the lock's store gave no answer
+    public async Task ProcessAsync_LockNotAcquired_IsRetried_WithoutProcessing(bool storeFault)
     {
         // Arrange — another instance holds the processing lock
         var job = CreateJobContract();
@@ -505,14 +507,16 @@ public class RagIndexingJobHandlerTests
 
         _idempotencyServiceMock
             .Setup(x => x.TryAcquireProcessingLockAsync(
-                It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false); // Lock held by another instance
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Returns(storeFault
+                ? Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"))
+                : Task.FromResult(false)); // Lock held by another instance
 
         // Act
         var result = await _handler.ProcessAsync(job, CancellationToken.None);
 
-        // Assert — success returned to prevent retry (another instance is processing)
-        result.Status.Should().Be(JobStatus.Completed);
+        // Assert — a retry, never done or poisoned: the holder may be a dead attempt, or fail later (#4300)
+        result.Status.Should().Be(JobStatus.Failed);
 
         _fileIndexingServiceMock.Verify(
             x => x.IndexFileAppOnlyAsync(
@@ -542,7 +546,7 @@ public class RagIndexingJobHandlerTests
         // Assert — lock is always released in the finally block
         _idempotencyServiceMock.Verify(
             x => x.ReleaseProcessingLockAsync(
-                It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -911,7 +915,7 @@ public class RagIndexingJobHandlerTests
         var bellKey = RagIndexingJobHandler.IndexFailedBellKeyFor(AttachedDocument.ToString("D"));
         _idempotencyServiceMock.Setup(x => x.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string key, CancellationToken _) => key == bellKey && bellAlreadyRaised);
-        _idempotencyServiceMock.Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+        _idempotencyServiceMock.Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _idempotencyServiceMock.Setup(x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .Callback((string key, TimeSpan? _, CancellationToken _) => steps.Add($"mark:{key}"))

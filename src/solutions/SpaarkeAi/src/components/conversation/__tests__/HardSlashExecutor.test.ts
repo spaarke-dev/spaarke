@@ -10,7 +10,7 @@
  *      User raw text never appears in any telemetry payload.
  *   5. Validation paths (`/save-to-matter` without matter id, `/export` with empty history) degrade gracefully.
  *   6. Pure helpers (`parseFirstArg`, `buildExportFilename`,
- *      `serializeConversationMarkdown`, `serializeConversationCompact`).
+ *      `serializeConversationMarkdown`).
  *
  * @see HardSlashExecutor.ts — module under test
  */
@@ -22,7 +22,7 @@ import {
   parseFirstArg,
   buildExportFilename,
   serializeConversationMarkdown,
-  serializeConversationCompact,
+  SAVE_TO_MATTER_QUESTION,
   TELEMETRY_HARD_SLASH_INVOKED,
   TELEMETRY_HARD_SLASH_FAILED,
   type ExecutorContext,
@@ -60,6 +60,8 @@ interface MakeCtxOptions {
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   /** Optional createNewSession override (default returns 'session-new-1'). */
   createNewSession?: () => Promise<string | null>;
+  /** The person's answer when a command asks (default yes). */
+  confirm?: (question: string) => boolean;
 }
 
 function makeCtx(opts: MakeCtxOptions = {}): TestCtxBundle {
@@ -120,6 +122,7 @@ function makeCtx(opts: MakeCtxOptions = {}): TestCtxBundle {
     },
     createNewSession: opts.createNewSession ?? (async () => 'session-new-1'),
     getConversationHistory: () => history,
+    confirm: opts.confirm ?? (() => true),
     activeMatterId,
     downloadBlob: (blob, filename) => {
       downloads.push({ blob, filename });
@@ -346,7 +349,7 @@ describe('/export', () => {
 
 describe('/save-to-matter', () => {
   it('POSTs to /api/memory/pins with matter id from arg', async () => {
-    const history: ConversationMessage[] = [{ role: 'user', content: 'Q' }];
+    const history: ConversationMessage[] = [{ role: 'user', content: 'SECRET-TEXT' }];
     const bundle = makeCtx({ history });
 
     const { result, elapsed } = await timeIt(() =>
@@ -366,7 +369,46 @@ describe('/save-to-matter', () => {
     expect(body.matterId).toBe('11111111-1111-1111-1111-111111111111');
     expect(body.pinType).toBe('matter-fact');
     expect(typeof body.title).toBe('string');
-    expect(typeof body.content).toBe('string');
+    expect(body.sessionId).toBe('session-1');
+    expect(body).not.toHaveProperty('content');
+    expect(String(bundle.fetchCalls[0]?.init?.body)).not.toContain('SECRET-TEXT');
+  });
+
+  it('asks first, naming who gets the text, and saves nothing on no', async () => {
+    const asked: string[] = [];
+    const bundle = makeCtx({
+      history: [{ role: 'user', content: 'Q' }],
+      activeMatterId: 'matter-1',
+      confirm: (question) => {
+        asked.push(question);
+        return false;
+      },
+    });
+    const result = await executeHardSlash(parse('/save-to-matter'), bundle.ctx);
+    expect(asked).toEqual([SAVE_TO_MATTER_QUESTION]);
+    expect(SAVE_TO_MATTER_QUESTION).toContain('Everyone who uses the Assistant on this matter');
+    expect(result.outcome).toBe('cancelled');
+    expect(bundle.fetchCalls).toHaveLength(0);
+  });
+
+  it('has nothing to save without a session', async () => {
+    const bundle = makeCtx({ history: [{ role: 'user', content: 'Q' }], activeMatterId: 'matter-1', sessionId: '' });
+    const result = await executeHardSlash(parse('/save-to-matter'), bundle.ctx);
+    expect(result.errorCode).toBe('empty-history');
+    expect(bundle.fetchCalls).toHaveLength(0);
+  });
+
+  it.each([422, 503])("shows the server's sentence when it did not save (%i)", async (status) => {
+    const bundle = makeCtx({
+      history: [{ role: 'user', content: 'Q' }],
+      activeMatterId: 'matter-1',
+      fetchImpl: async () => {
+        throw new ApiError(`HTTP ${status}`, status, { title: 'Not saved', status, detail: 'The sentence of the server.' });
+      },
+    });
+    const result = await executeHardSlash(parse('/save-to-matter'), bundle.ctx);
+    expect(result.errorCode).toBe(`http-${status}`);
+    expect(result.message).toBe('The sentence of the server.');
   });
 
   it('falls back to activeMatterId when no arg supplied', async () => {
@@ -653,27 +695,6 @@ describe('serializeConversationMarkdown', () => {
     const md = serializeConversationMarkdown([], null);
     expect(md).toMatch(/# Spaarke Chat Export/);
     expect(md).toMatch(/Session: unknown/);
-  });
-});
-
-describe('serializeConversationCompact', () => {
-  it('produces prefixed lines per role', () => {
-    const compact = serializeConversationCompact([
-      { role: 'user', content: 'Q' },
-      { role: 'assistant', content: 'A' },
-      { role: 'system', content: 'S' },
-    ]);
-    expect(compact).toContain('U: Q');
-    expect(compact).toContain('A: A');
-    expect(compact).toContain('S: S');
-  });
-
-  it('truncates per-message body at 200 chars', () => {
-    const long = 'x'.repeat(500);
-    const compact = serializeConversationCompact([{ role: 'user', content: long }]);
-    // Body is truncated to 200 chars + ellipsis
-    expect(compact.length).toBeLessThan(220);
-    expect(compact).toContain('…');
   });
 });
 

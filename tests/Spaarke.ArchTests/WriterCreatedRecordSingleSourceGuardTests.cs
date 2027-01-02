@@ -5,12 +5,12 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// ebilling-r1 task 165b-3 part B (EB-D-208; ontology-r1 O2): "a row the BFF writer identity created" has ONE definition,
-/// <c>Services/Signals/WriterCreatedRecord.cs</c> (<c>createdby</c> the writer AND <c>createdonbehalfby</c> empty). A query that builds its own
+/// <c>src/server/shared/Spaarke.Rules.Data/WriterCreatedRecord.cs</c> (<c>createdby</c> the writer AND <c>createdonbehalfby</c> empty). A query that builds its own
 /// <c>createdby</c> or <c>createdonbehalfby</c> condition is a second copy of the rule, and a copy that drops <c>createdonbehalfby</c> counts a
 /// row created on the writer's behalf by another identity as the server's.
 /// </summary>
 /// <remarks>
-/// <para>Enforced by: this source scan (CI and the Stop hook) over <c>Services/Finance/**</c> and <c>Services/Signals/**</c> of the BFF. A condition
+/// <para>Enforced by: this source scan (CI and the Stop hook) over <c>Services/Finance/**</c> and <c>Services/Signals/**</c> of the BFF and the library <c>Spaarke.Rules.Data</c>. A condition
 /// is a column name any file can spell, so no type can stop a copy. Outside the helper's file, no code text (line comments stripped)</para>
 /// <list type="bullet">
 /// <item>passes <c>"createdby"</c>, <c>"createdonbehalfby"</c>, <c>CreatedByColumn</c> or <c>CreatedOnBehalfByColumn</c> (qualified or not) as the
@@ -36,7 +36,8 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class WriterCreatedRecordSingleSourceGuardTests
 {
-    private const string HelperFile = "Services/Signals/WriterCreatedRecord.cs";
+    /// <summary>The helper, relative to the repository.</summary>
+    private const string HelperFile = RulesDataLibrary.Folder + "WriterCreatedRecord.cs";
 
     private static readonly string[] ScannedFolders = ["Services/Finance/", "Services/Signals/"];
 
@@ -81,16 +82,21 @@ public class WriterCreatedRecordSingleSourceGuardTests
 
     private static string RelativeToBff(string file) => Path.GetRelativePath(BffRoot, file).Replace('\\', '/');
 
-    private static Dictionary<string, List<int>> Sites() =>
+    /// <summary>The scanned files: of the BFF by their path in it, of the library by their path in the repository; the helper left out.</summary>
+    private static IEnumerable<(string File, string Path)> ScannedFiles() =>
         SourceScan.ServerSourceFiles()
             .Where(f => f.StartsWith(BffRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .Select(f => (File: RelativeToBff(f), Path: f))
-            .Where(f => ScannedFolders.Any(folder => f.File.StartsWith(folder, StringComparison.Ordinal)) && f.File != HelperFile)
+            .Where(f => ScannedFolders.Any(folder => f.File.StartsWith(folder, StringComparison.Ordinal)))
+            .Concat(RulesDataLibrary.SourceFiles().Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Path: f)).Where(f => f.File != HelperFile));
+
+    private static Dictionary<string, List<int>> Sites() =>
+        ScannedFiles()
             .Select(f => (f.File, Lines: ConditionLines(SourceScan.ReadText(f.Path)).ToList()))
             .Where(f => f.Lines.Count > 0)
             .ToDictionary(f => f.File, f => f.Lines, StringComparer.Ordinal);
 
-    [Fact(DisplayName = "165b-3: no source in Services/Finance or Services/Signals builds a createdby / createdonbehalfby condition outside WriterCreatedRecord (beyond the DI-144 baseline)")]
+    [Fact(DisplayName = "165b-3: no source in Services/Finance, Services/Signals or Spaarke.Rules.Data builds a createdby / createdonbehalfby condition outside WriterCreatedRecord (beyond the DI-144 baseline)")]
     public void NoWriterCondition_IsBuiltOutsideTheHelper()
     {
         var over = Sites()
@@ -118,9 +124,14 @@ public class WriterCreatedRecordSingleSourceGuardTests
     [Fact(DisplayName = "165b-3 control: the helper file exists and holds the rule (a rename would silently widen the scan's blind spot)")]
     public void TheHelper_ExistsAndHoldsTheRule()
     {
-        var path = Path.Combine(BffRoot, HelperFile);
+        var path = Path.Combine(SourceScan.RepoRoot, HelperFile);
         Assert.True(File.Exists(path), HelperFile);
         Assert.NotEmpty(ConditionLines(SourceScan.ReadText(path)));
+        // The library's other files are scanned, the helper is not: a condition in one of them is a site.
+        var scanned = ScannedFiles().Select(f => f.File).ToList();
+        Assert.Contains(RulesDataLibrary.Folder + "ApplicationDecisionRecord.cs", scanned);
+        Assert.Contains(RulesDataLibrary.Folder + "IpReinstatementReader.cs", scanned);
+        Assert.DoesNotContain(HelperFile, scanned);
     }
 
     [Fact(DisplayName = "165b-3 control: every baseline entry carries its own reason and an ADR citation (tests/CLAUDE.md)")]

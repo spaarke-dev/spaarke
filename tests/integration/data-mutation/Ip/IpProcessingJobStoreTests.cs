@@ -167,6 +167,79 @@ public sealed class IpProcessingJobStoreTests
         (await Read()).Should().Be(new IpJobRowAnswer(IpJobRowOutcome.Missing));
     }
 
+    // ── Whether a change landed, by its row ──────────────────────────────────────────────────────────────────────
+
+    private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _clock = new();
+
+    private Task<IpChangeLanding> Landed() =>
+        IpProcessingJobStore.ChangeLandedAsync(_app.Object, RowId, RightId, _clock, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+    /// <summary>A change of a parent, a family or anything else, also once the follow-up has moved its row on.</summary>
+    [Theory]
+    [InlineData(IpFactsChangeKind.Parent, ProcessingJobStatus.Pending)]
+    [InlineData(IpFactsChangeKind.Family, ProcessingJobStatus.Completed)]
+    [InlineData(IpFactsChangeKind.FilingType, ProcessingJobStatus.Failed)]
+    public async Task AChange_WhoseRowIsThere_Landed(IpFactsChangeKind kind, ProcessingJobStatus status)
+    {
+        _rows.Seed(RowId, row =>
+        {
+            row["sprk_payload"] = new IpFactsChange(RightId, [kind], Person).ToContent();
+            row["sprk_status"] = new OptionSetValue((int)status);
+        });
+
+        (await Landed()).Should().Be(IpChangeLanding.Landed);
+        _rows.Reads.Should().ContainSingle().Which.Id.Should().Be(RowId);
+    }
+
+    [Fact]
+    public async Task AChange_WhoseRowIsNotThere_IsAbsent()
+    {
+        _rows.Seed(Guid.NewGuid(), row => row["sprk_payload"] = new IpFactsChange(RightId, [IpFactsChangeKind.Parent], Person).ToContent());
+
+        (await Landed()).Should().Be(IpChangeLanding.Absent, "another change of the same right is not this one");
+    }
+
+    [Theory]
+    [MemberData(nameof(NotOurs))]
+    [InlineData("of another right")]
+    [InlineData("without content")]
+    public async Task AChange_WhoseRowCanNotBeUsed_IsNotKnown(string how)
+    {
+        if (how is "of another right" or "without content")
+            _rows.Seed(RowId);
+        else
+            SeedNotOurs(how);
+        if (how != "without content")
+            _rows.Stored[RowId]["sprk_payload"] = new IpFactsChange(how == "of another right" ? Guid.NewGuid() : RightId, [IpFactsChangeKind.Parent], Person).ToContent();
+
+        (await Landed()).Should().Be(IpChangeLanding.Unknown);
+    }
+
+    [Fact]
+    public async Task AChange_WhoseRowCanNotBeRead_IsNotKnown_AndNothingIsThrown()
+    {
+        foreach (var fault in new Exception[] { new TimeoutException("down"), new OperationCanceledException(), IpJobRows.Fault(unchecked((int)0x80040265)) })
+        {
+            _rows.ReadAnswer = () => Task.FromException<Entity>(fault);
+
+            (await Landed()).Should().Be(IpChangeLanding.Unknown);
+        }
+    }
+
+    /// <summary>A read that never answers, and does not end with its token, is given up at the limit.</summary>
+    [Fact]
+    public async Task AChange_WhoseRowIsNotAnswered_IsNotKnown_AtTheLimit()
+    {
+        _rows.ReadAnswer = () => new TaskCompletionSource<Entity>().Task;
+
+        var landed = Landed();
+        _clock.Advance(IpProcessingJobStore.MaxLandingRead - TimeSpan.FromSeconds(1));
+        landed.IsCompleted.Should().BeFalse();
+        _clock.Advance(TimeSpan.FromSeconds(1));
+
+        (await landed.WaitAsync(TimeSpan.FromSeconds(30))).Should().Be(IpChangeLanding.Unknown);
+    }
+
     [Fact]
     public async Task TwoCreatesOfOneId_AtTheSameTime_LeaveOneRow_AndTheOtherReadsIt()
     {
@@ -257,16 +330,72 @@ public sealed class IpProcessingJobStoreTests
         now!.Status.Should().Be(status);
     }
 
+    // ── A version conflict ───────────────────────────────────────────────────────────────────────────────────────
+
+    private static System.Data.DBConcurrencyException Conflict() => new("ConcurrencyVersionMismatch");
+
+    private Task<IpJobRow?> Send(IpJobRow read, ProcessingJobStatus status) =>
+        IpProcessingJobStore.MoveOnAsync(_app.Object, FactsChanged, read, "{\"a\":2}", status, CancellationToken.None);
+
+    [Theory]
+    [InlineData(ProcessingJobStatus.Pending)]
+    [InlineData(ProcessingJobStatus.Completed)]
+    [InlineData(ProcessingJobStatus.Failed)]
+    public async Task AWriteThatLanded_AndReportsAVersionConflict_IsAnsweredAsStored(ProcessingJobStatus status)
+    {
+        await Create();
+        var read = (await Read()).Row!;
+        _rows.AfterUpdate = _ => Conflict();
+
+        (await Send(read, status)).Should().Be(new IpJobRow(RowId, status, "2", "{\"a\":2}"));
+
+        _rows.Updates.Should().ContainSingle("the write is not sent again");
+    }
+
+    [Theory]
+    [InlineData("other content")]
+    [InlineData("another status")]
+    [InlineData("not ours")]
+    public async Task AVersionConflict_OnARowThatDoesNotHoldWhatWasSent_IsAnsweredWithNone_AndTheRowIsLeft(string how)
+    {
+        await Create();
+        var read = (await Read()).Row!;
+        // The row as somebody stored it after that read: what is about to be sent, but for one thing.
+        var row = _rows.Stored[RowId];
+        row["sprk_payload"] = how == "other content" ? "{\"a\":3}" : "{\"a\":2}";
+        row["sprk_status"] = new OptionSetValue((int)(how == "another status" ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed));
+        row["versionnumber"] = 2L;
+        if (how == "not ours")
+            row["modifiedby"] = new EntityReference("systemuser", Person);
+        var (content, status) = (row["sprk_payload"], row["sprk_status"]);
+
+        (await Send(read, ProcessingJobStatus.Completed)).Should().BeNull();
+
+        _rows.Updates.Should().BeEmpty();
+        (row["sprk_payload"], row["sprk_status"], row["versionnumber"]).Should().Be((content, status, (object)2L));
+    }
+
+    [Fact]
+    public async Task AVersionConflict_WhoseReadFaults_ThrowsThatFault()
+    {
+        await Create();
+        var read = (await Read()).Row!;
+        _rows.AfterUpdate = _ => Conflict();
+        _rows.ReadAnswer = () => Task.FromException<Entity>(new TimeoutException("down"));
+
+        await FluentActions.Awaiting(() => Send(read, ProcessingJobStatus.Completed)).Should().ThrowAsync<TimeoutException>();
+    }
+
     // ── The content ──────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
     public void TheContent_HoldsTheRightTheKindsThePersonAndTheReplacedDate_AndNothingElse()
     {
-        var change = new IpFactsChange(RightId, [IpFactsChangeKind.Parent, IpFactsChangeKind.FilingType, IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate, IpFactsChangeKind.ActionDate], Person, new DateOnly(2026, 3, 14));
+        var change = new IpFactsChange(RightId, [IpFactsChangeKind.Parent, IpFactsChangeKind.FilingType, IpFactsChangeKind.FilingDate, IpFactsChangeKind.EntryDate, IpFactsChangeKind.ActionDate, IpFactsChangeKind.Family], Person, new DateOnly(2026, 3, 14));
 
         var content = change.ToContent();
 
-        content.Should().Be($$"""{"rightId":"{{RightId:D}}","kinds":["PARENT","FILING_TYPE","DATE","ENTRY_DATE","ACTION_DATE"],"personId":"{{Person:D}}","replacedDate":"2026-03-14"}""");
+        content.Should().Be($$"""{"rightId":"{{RightId:D}}","kinds":["PARENT","FILING_TYPE","DATE","ENTRY_DATE","ACTION_DATE","FAMILY"],"personId":"{{Person:D}}","replacedDate":"2026-03-14"}""");
         IpFactsChange.TryRead(content, out var read).Should().BeTrue();
         read.Should().BeEquivalentTo(change);
     }

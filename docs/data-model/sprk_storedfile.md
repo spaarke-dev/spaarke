@@ -3,7 +3,7 @@
 > **Project**: ebilling-r1, EB-D-148 (tasks 086, 088, 090; docs task 189)
 > **Last Updated**: 2026-11-25
 > **Solution**: `SpaarkeMaster` (unmanaged). Source: `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_StoredFile/Entity.xml` and the `sprk_storedfile_*` files under `Other/Relationships/`.
-> **Scripts**: `scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile` (import-report purpose value and `sprk_importbatch` parent; data-onboarding task 011), `scripts/ebilling/Deploy-EbillingProcedureSchema.ps1` (table, columns, relationships; task 080), `scripts/ebilling/Deploy-EbillingSubmissionSchema.ps1` (source and creator columns; task 088).
+> **Scripts**: `scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -Apply` (import-report purpose value and `sprk_importbatch` parent; data-onboarding task 011), `scripts/ebilling/Deploy-EbillingProcedureSchema.ps1` (table, columns, relationships; task 080), `scripts/ebilling/Deploy-EbillingSubmissionSchema.ps1` (source and creator columns; task 088).
 > **Architecture**: [EBILLING-FILE-STORE.md](../architecture/EBILLING-FILE-STORE.md). Rationale: [procedure-and-file-model.md](../../projects/ebilling-r1/notes/procedure-and-file-model.md) sections 4, 9, 10.
 
 ## Purpose
@@ -68,7 +68,7 @@ Every column except `sprk_name` is field-secured: read for every user, create an
 | `sprk_procedureversion` | N:1 | `sprk_procedureversion` (`sprk_storedfile_procedureversion_procedureversion`) | **RemoveLink** | A version deleted outside the BFF leaves its file row for the orphan reconcile, which reads the parent from the blob path. |
 | `sprk_invoice` | N:1 | `sprk_invoice` (`sprk_storedfile_invoice_invoice`) | **RemoveLink** | As above, for an invoice. |
 | `sprk_billingexport` | N:1 | `sprk_billingexport` (`sprk_storedfile_billingexport_billingexport`) | **RemoveLink** | As above, for an export. |
-| `sprk_importbatch` | N:1 | `sprk_importbatch` (`sprk_storedfile_importbatch_importbatch`) | **RemoveLink** | As above, for an import report. Created by `scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile`; the reconcile reads this parent too (`StoredFileSchema.ParentLookups`), so a report whose batch is deleted is cleaned up like any other orphan. |
+| `sprk_importbatch` | N:1 | `sprk_importbatch` (`sprk_storedfile_importbatch_importbatch`) | **RemoveLink** | As above, for an import report. Created by `scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -Apply`; the reconcile reads this parent too (`StoredFileSchema.ParentLookups`), so a report whose batch is deleted is cleaned up like any other orphan. |
 | `sprk_ruleset` | N:1 | `sprk_ruleset` (created by task 303's script) | **RemoveLink** | As above, for a rules release bundle. The reconcile reads this parent too (`StoredFileSchema.ParentLookups`), so a bundle whose rule set row is deleted is cleaned up like any other orphan. |
 | `sprk_rulesimulation` | N:1 | `sprk_rulesimulation` (created by task 303's script) | **RemoveLink** | As above, for a rules simulation report. |
 | `sprk_document` | N:1 | `sprk_sourcedocument` (`sprk_storedfile_sourcedocument_document`) | **Restrict** | A document a copy was made from cannot be deleted. |

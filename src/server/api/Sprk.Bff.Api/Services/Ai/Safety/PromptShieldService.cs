@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -16,11 +16,18 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// Failure modes (all fail-open to preserve availability):
 ///   - HTTP 429 (throttled)  → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - HTTP 5xx (server err) → log warning, return <see cref="PromptShieldResult.FailOpen"/>
-///   - Timeout (&gt;100ms)   → log warning, return <see cref="PromptShieldResult.FailOpen"/>
-///   - Network error         → log warning, return <see cref="PromptShieldResult.FailOpen"/>
+///   - Timeout               → log warning, return <see cref="PromptShieldResult.FailOpen"/>
+///   - Text not accepted     → log warning, return
+///     <see cref="PromptShieldResult.FailOpenInputNotAccepted"/>
+///   - Connection ended while the request was on its way → log warning, return <see cref="PromptShieldResult.FailOpen"/> —
+///     a distinct outcome (<c>failed_open_connection</c>); the request is not sent again
+///   - Other network error   → log warning, return <see cref="PromptShieldResult.FailOpen"/>
 ///   - Auth failure (HTTP 401/403, or no token) → log ERROR, return
 ///     <see cref="PromptShieldResult.FailOpenAuthRefused"/> — a distinct outcome
 ///     (<c>failed_open_auth</c>), because it is not transient (task 230b)
+///
+/// Long text goes out in several calls (<see cref="PromptShieldCallPlan"/>). A hit in any of them blocks; the scan
+/// counts as checked only when every call was answered.
 ///
 /// Auth is attached by <see cref="ContentSafetyAuthHandler"/> on the named HttpClient
 /// (managed-identity bearer or API key — assessment rec 3). Every scan outcome is counted
@@ -28,7 +35,7 @@ namespace Sprk.Bff.Api.Services.Ai.Safety;
 /// fail-open rate is observable (assessment rec 2a).
 ///
 /// ADR-015: prompt content and document text are NEVER logged.
-/// Only identifiers (document count, user message character count), outcome, and timing are logged.
+/// Only counts (documents, parts, characters), the service's status and error code, outcome, and timing are logged.
 /// </summary>
 public sealed class PromptShieldService : IPromptShieldService
 {
@@ -38,37 +45,29 @@ public sealed class PromptShieldService : IPromptShieldService
     internal const string ApiPath = "contentsafety/text:shieldPrompt";
     internal const string ApiVersion = "2024-09-01";
 
-    /// <summary>Configuration key for the Prompt Shield call deadline, in milliseconds.</summary>
+    /// <summary>
+    /// Configuration key for the time limit of a check that is one call, in milliseconds. Only a whole number from
+    /// <see cref="DefaultTimeoutMs"/> to <see cref="LongScanTimeout"/> is used (<see cref="ReportIgnoredSetting"/>).
+    /// </summary>
     public const string TimeoutMsConfigKey = "AiSafety:PromptShield:TimeoutMs";
 
     /// <summary>
-    /// Default hard deadline for the Content Safety call within the streaming first-token budget.
+    /// Time limit of a check that is one call, in milliseconds: a typed message alone, or with the documents that fit in the same
+    /// call. A check without an answer at the limit fails open. The chat's first token waits for the check.
     /// </summary>
-    /// <remarks>
-    /// <para><b>Raised from 100ms to 500ms on 2026-08-23</b> (auth-v4 task 050 / FR-E1) on the
-    /// strength of a measurement, after the 100ms budget was found to make the perimeter
-    /// unconditionally inoperative.</para>
-    /// <para><b>The evidence.</b> Over the full 90-day App Insights retention window, dev recorded
-    /// <b>122 Prompt Shield scans and ZERO completions</b> — every one cancelled at the 100ms
-    /// deadline and failed OPEN, while <c>AiSafety:PromptShield:ChatPipelineEnabled=true</c> asserted
-    /// the perimeter was live. Auth was never the cause
-    /// (<c>DefaultAzureCredential.GetToken</c> averages 7ms, p95 1ms, and the token is cached).
-    /// Direct timing of <c>text:shieldPrompt</c> on 2026-08-23, warm connection, 8 samples:
-    /// <b>total 261–351ms (p50 ≈ 272ms)</b> with ~57ms of that connection RTT, i.e. roughly
-    /// <b>205–295ms of server processing</b>. The API cannot answer in 100ms from anywhere.</para>
-    /// <para>The BFF (<c>West US 2</c>) also calls this account <b>cross-region</b> (<c>eastus</c>),
-    /// which adds RTT to every scan. Co-locating them is the cheapest latency win available and would
-    /// justify lowering this value again — measure before doing so.</para>
-    /// <para>500ms = measured p95 (~350ms) plus headroom for cross-region variance. It is a real
-    /// pre-first-token cost on every chat turn, and it is the price of the perimeter doing anything
-    /// at all; the previous value bought 0% coverage for 100ms. Tune via
-    /// <see cref="TimeoutMsConfigKey"/>. Watch <c>ai.safety.shield_evaluations</c> /
-    /// <c>scripts/kql/ai-metering/shield-coverage.kql</c> for a non-zero completed count — that is
-    /// the only proof this perimeter works.</para>
-    /// </remarks>
-    public const int DefaultTimeoutMs = 500;
+    public const int DefaultTimeoutMs = 2_000;
 
-    /// <summary>Hard deadline for the Content Safety call. See <see cref="DefaultTimeoutMs"/>.</summary>
+    /// <summary>Time limit of a whole scan that needs more than one call.</summary>
+    internal static readonly TimeSpan LongScanTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The most calls that one scan makes. A scan of this size is 6% of what the service allows in 10 seconds (1,000 calls, S0).
+    /// </summary>
+    internal const int MaxCalls = 64;
+
+    internal const int MaxCallsAtOnce = 8;
+
+    /// <summary>Time limit of a check that is one call (<see cref="SingleCheckLimit"/>).</summary>
     private readonly TimeSpan _callTimeout;
 
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web);
@@ -77,226 +76,338 @@ public sealed class PromptShieldService : IPromptShieldService
     private readonly PromptShieldTelemetry _telemetry;
     private readonly AiTelemetry _aiTelemetry;
     private readonly ILogger<PromptShieldService> _logger;
+    private readonly TimeProvider _time;
 
     public PromptShieldService(
         IHttpClientFactory httpClientFactory,
         PromptShieldTelemetry telemetry,
         AiTelemetry aiTelemetry,
         ILogger<PromptShieldService> logger,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        TimeProvider? timeProvider = null)
     {
         _httpClientFactory = httpClientFactory;
         _telemetry = telemetry;
         _aiTelemetry = aiTelemetry;
         _logger = logger;
 
-        // Nullable + default keeps existing fixtures compiling (the shape CLAUDE.md prescribes).
-        var configured = configuration?.GetValue<int?>(TimeoutMsConfigKey) ?? DefaultTimeoutMs;
-        _callTimeout = TimeSpan.FromMilliseconds(configured > 0 ? configured : DefaultTimeoutMs);
+        _time = timeProvider ?? TimeProvider.System;
+        _callTimeout = SingleCheckLimit(configuration);
     }
+
+    /// <summary>The time limit of a check that is one call: the configured one when it can be used, else <see cref="DefaultTimeoutMs"/>.</summary>
+    internal static TimeSpan SingleCheckLimit(IConfiguration? configuration) =>
+        TimeSpan.FromMilliseconds(UsableTimeoutMs(configuration?[TimeoutMsConfigKey]) ?? DefaultTimeoutMs);
+
+    /// <summary>
+    /// One Warning when <see cref="TimeoutMsConfigKey"/> has a value that is not used. Names the key only, never its value.
+    /// Called once by <c>StartupValidationService</c>.
+    /// </summary>
+    internal static void ReportIgnoredSetting(IConfiguration configuration, ILogger logger)
+    {
+        var value = configuration[TimeoutMsConfigKey];
+        if (!string.IsNullOrEmpty(value) && UsableTimeoutMs(value) is null)
+        {
+            logger.LogWarning(
+                "The value of the setting {Key} cannot be used, so the built-in time limit of a single check applies. " +
+                "Correct the setting or remove it.",
+                TimeoutMsConfigKey);
+        }
+    }
+
+    private static int? UsableTimeoutMs(string? value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms)
+        && ms >= DefaultTimeoutMs && ms <= LongScanTimeout.TotalMilliseconds
+            ? ms
+            : null;
 
     /// <inheritdoc/>
     public async Task<PromptShieldResult> ScanAsync(PromptShieldRequest request, CancellationToken ct = default)
     {
-        var sw = Stopwatch.StartNew();
+        var started = _time.GetTimestamp();
 
-        // Combine the caller's cancellation token with our hard 100ms deadline.
-        using var timeoutCts = new CancellationTokenSource(_callTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+        var plan = PromptShieldCallPlan.Build(request);
+        var calls = plan.Count > MaxCalls ? plan.Take(MaxCalls).ToList() : plan;
+        var limit = LimitFor(calls);
 
-        try
+        var answers = await CallAllAsync(calls, limit, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        var latencyMs = _time.GetElapsedTime(started).TotalMilliseconds;
+
+        // ADR-015: log only outcome, counts and codes, never prompt text or a file name.
+        var docCount = request.Documents?.Count ?? 0;
+        var chars = request.UserMessage.Length + (request.Documents?.Sum(d => (long)d.Length) ?? 0);
+
+        // One hit in any part blocks, whatever happened to the other parts.
+        var userHit = answers.Any(a => a.UserAttack);
+        var blockedDocuments = answers.SelectMany(a => a.BlockedDocuments).Distinct().Order().ToList();
+        if (userHit || blockedDocuments.Count > 0)
         {
-            var result = await CallApiAsync(request, linked.Token).ConfigureAwait(false);
-            sw.Stop();
-
-            var latencyMs = sw.Elapsed.TotalMilliseconds;
-            result = result with { LatencyMs = latencyMs };
-
-            // ADR-015: log only outcome + counts, never prompt text.
-            _logger.LogInformation(
-                "PromptShield scan complete: isBlocked={IsBlocked}, reason={BlockReason}, " +
-                "docCount={DocCount}, latencyMs={LatencyMs:F1}",
-                result.IsBlocked, result.BlockReason,
-                request.Documents?.Count ?? 0, latencyMs);
-
-            // One latency sample per scan: a fail-open (429 / 5xx / 401 / 403 / unparseable) is recorded as a fail-open,
-            // never also as a completed scan.
-            if (result.FailedOpen)
-            {
-                _telemetry.RecordFailOpen(result.AuthRefused ? "auth" : "error", latencyMs);
-            }
-            else
-            {
-                _telemetry.RecordScan(result, latencyMs);
-            }
-
-            // Shield-coverage counter (assessment rec 2a): CallApiAsync returns FailedOpen
-            // results for 401 / 403 / 429 / 5xx / unparseable responses without throwing, so
-            // classify from the result — not just the exception paths below.
-            _aiTelemetry.RecordShieldEvaluation(
-                result.IsBlocked ? AiTelemetry.ShieldOutcomeBlocked
-                : result.AuthRefused ? AiTelemetry.ShieldOutcomeFailedOpenAuth
-                : result.FailedOpen ? AiTelemetry.ShieldOutcomeFailedOpenError
-                : AiTelemetry.ShieldOutcomeCompleted);
-
-            return result;
+            var blocked = new PromptShieldResult(
+                IsBlocked: true,
+                BlockReason: userHit ? PromptShieldBlockReason.UserInjection : PromptShieldBlockReason.DocumentInjection,
+                DetectedAttackType: userHit ? "UserPromptAttack" : "DocumentAttack",
+                BlockedDocumentIndexes: userHit ? [] : blockedDocuments,
+                LatencyMs: latencyMs);
+            LogComplete(blocked, docCount, plan.Count, chars);
+            _telemetry.RecordScan(blocked, latencyMs);
+            _aiTelemetry.RecordShieldEvaluation(AiTelemetry.ShieldOutcomeBlocked);
+            return blocked;
         }
-        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+
+        // Only a scan in which every part was answered counts as checked.
+        if (plan.Count == calls.Count && answers.All(a => a.State == CallState.Answered))
         {
-            sw.Stop();
-            var latencyMs = sw.Elapsed.TotalMilliseconds;
+            var safe = PromptShieldResult.Safe(latencyMs);
+            LogComplete(safe, docCount, plan.Count, chars);
+            _telemetry.RecordScan(safe, latencyMs);
+            _aiTelemetry.RecordShieldEvaluation(AiTelemetry.ShieldOutcomeCompleted);
+            return safe;
+        }
 
+        return NotCheckedInFull(answers, plan.Count, limit, docCount, chars, latencyMs);
+    }
+
+    private TimeSpan LimitFor(IReadOnlyList<PromptShieldCallPlan.Call> calls) =>
+        calls.Count > 1 ? LongScanTimeout : _callTimeout;
+
+    private void LogComplete(PromptShieldResult result, int docCount, int parts, long chars) =>
+        _logger.LogInformation(
+            "PromptShield scan complete: isBlocked={IsBlocked}, reason={BlockReason}, " +
+            "docCount={DocCount}, parts={Parts}, chars={Chars}, latencyMs={LatencyMs:F1}",
+            result.IsBlocked, result.BlockReason, docCount, parts, chars, result.LatencyMs);
+
+    /// <summary>
+    /// At least one part has no answer. The scan is recorded once, under its gravest cause: refused identity, then the text itself,
+    /// then the time limit, then a connection that ended, then any other failure. Under every cause, a scan that reached its time
+    /// limit is recorded with the limit and not with the time that it took. The caller decides what happens: the chat uses a text
+    /// that was not accepted in full only as far as a scan of its own accepts it, and goes on after the other causes.
+    /// </summary>
+    private PromptShieldResult NotCheckedInFull(
+        CallAnswer[] answers, int parts, TimeSpan limit, int docCount, long chars, double latencyMs)
+    {
+        var answered = answers.Count(a => a.State == CallState.Answered);
+
+        // At the limit the time says nothing about the service's answers.
+        var overLimit = answers.Any(a => a.State == CallState.TimedOut);
+        var time = overLimit
+            ? FormattableString.Invariant($"limitMs={limit.TotalMilliseconds:F0}")
+            : FormattableString.Invariant($"latencyMs={latencyMs:F1}");
+
+        if (answers.FirstOrDefault(a => a.State == CallState.AuthRefused) is { } auth)
+        {
+            // The managed identity has no token, or Content Safety refuses it: every scan fails open until it is fixed.
+            _logger.LogError(auth.Exception,
+                "PromptShield AUTH FAILURE: Content Safety refused the BFF identity or gave no token (HTTP {StatusCode}). Failing open — " +
+                "every request proceeds to the LLM unshielded until the credential is fixed and the identity holds " +
+                "Cognitive Services User on the Content Safety account. docCount={DocCount}, {Time}",
+                auth.StatusCode, docCount, time);
+            return Record("auth", AiTelemetry.ShieldOutcomeFailedOpenAuth, PromptShieldResult.FailOpenAuthRefused(latencyMs));
+        }
+
+        var refused = answers.FirstOrDefault(a => a.State == CallState.InputRefused);
+        if (refused is not null || parts > answers.Length)
+        {
             _logger.LogWarning(
-                "PromptShield scan timed out after {LatencyMs:F1}ms (limit={LimitMs}ms). " +
-                "Failing open — request will proceed to LLM. docCount={DocCount}",
-                latencyMs, _callTimeout.TotalMilliseconds, request.Documents?.Count ?? 0);
+                "PromptShield scan not complete: the text was not accepted in full (HTTP {StatusCode}, code={ErrorCode}). " +
+                "The caller decides what is used. parts={Parts}, answered={Answered}, maxParts={MaxParts}, chars={Chars}, docCount={DocCount}, {Time}",
+                refused?.StatusCode, refused?.ErrorCode ?? "-", parts, answered, MaxCalls, chars, docCount, time);
+            return Record("input", AiTelemetry.ShieldOutcomeFailedOpenInput, PromptShieldResult.FailOpenInputNotAccepted(latencyMs));
+        }
 
-            _telemetry.RecordFailOpen("timeout", latencyMs);
+        if (overLimit)
+        {
+            _logger.LogWarning(
+                "PromptShield scan over the limit: no answer in full within limitMs={LimitMs:F0}. Failing open — request will proceed to LLM. " +
+                "parts={Parts}, answered={Answered}, chars={Chars}, docCount={DocCount}",
+                limit.TotalMilliseconds, parts, answered, chars, docCount);
+            _telemetry.RecordOverLimit(limit);
             _aiTelemetry.RecordShieldEvaluation(AiTelemetry.ShieldOutcomeFailedOpenTimeout);
             return PromptShieldResult.FailOpen(latencyMs);
         }
+
+        if (answers.FirstOrDefault(a => a.State == CallState.ConnectionEnded) is { } ended)
+        {
+            _logger.LogWarning(ended.Exception,
+                "PromptShield scan without an answer in full: the connection ended while a request was on its way. " +
+                "Failing open — request will proceed to LLM. " +
+                "parts={Parts}, answered={Answered}, chars={Chars}, docCount={DocCount}, {Time}",
+                parts, answered, chars, docCount, time);
+            return Record("connection", AiTelemetry.ShieldOutcomeFailedOpenConnection, PromptShieldResult.FailOpen(latencyMs));
+        }
+
+        var failed = answers.First(a => a.State == CallState.Failed);
+        _logger.LogWarning(failed.Exception,
+            "PromptShield scan failed after {LatencyMs:F1}ms (HTTP {StatusCode}). Failing open — request will proceed to LLM. " +
+            "parts={Parts}, answered={Answered}, chars={Chars}, docCount={DocCount}",
+            latencyMs, failed.StatusCode, parts, answered, chars, docCount);
+        return Record("error", AiTelemetry.ShieldOutcomeFailedOpenError, PromptShieldResult.FailOpen(latencyMs));
+
+        PromptShieldResult Record(string cause, string outcome, PromptShieldResult result)
+        {
+            if (overLimit)
+            {
+                _telemetry.RecordOverLimit(limit);
+            }
+            else
+            {
+                _telemetry.RecordFailOpen(cause, latencyMs);
+            }
+
+            _aiTelemetry.RecordShieldEvaluation(outcome);
+            return result;
+        }
+    }
+
+    // =========================================================================
+    // Private: API calls
+    // =========================================================================
+
+    private enum CallState { TimedOut, Answered, InputRefused, AuthRefused, ConnectionEnded, Failed }
+
+    private sealed record CallAnswer(CallState State)
+    {
+        /// <summary>Also the answer of a call that was never started before the time limit.</summary>
+        public static readonly CallAnswer TimedOut = new(CallState.TimedOut);
+
+        public bool UserAttack { get; init; }
+        public IReadOnlyList<int> BlockedDocuments { get; init; } = [];
+        public int? StatusCode { get; init; }
+        public string? ErrorCode { get; init; }
+        public Exception? Exception { get; init; }
+
+        public bool IsHit => UserAttack || BlockedDocuments.Count > 0;
+    }
+
+    /// <summary>Makes the calls, a few at once, until all are answered, one finds an attack, or the time limit is reached.</summary>
+    private async Task<CallAnswer[]> CallAllAsync(
+        IReadOnlyList<PromptShieldCallPlan.Call> calls, TimeSpan limit, CancellationToken ct)
+    {
+        var answers = new CallAnswer[calls.Count];
+        Array.Fill(answers, CallAnswer.TimedOut);
+
+        using var limitReached = new CancellationTokenSource(limit, _time);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, limitReached.Token);
+
+        var options = new ParallelOptions { MaxDegreeOfParallelism = MaxCallsAtOnce, CancellationToken = stop.Token };
+        try
+        {
+            await Parallel.ForEachAsync(Enumerable.Range(0, calls.Count), options, async (i, token) =>
+            {
+                answers[i] = await CallApiAsync(calls[i], token).ConfigureAwait(false);
+                if (answers[i].IsHit)
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // The answers say which calls were made; the caller decides between a hit, the time limit and its own cancellation.
+        }
+
+        // A connect may take as long as a single check (AiSafetyModule), so a single check that ends there is at its own limit.
+        if (answers is [{ Exception: OperationCanceledException { InnerException: TimeoutException } }])
+        {
+            answers[0] = CallAnswer.TimedOut;
+        }
+
+        return answers;
+    }
+
+    private async Task<CallAnswer> CallApiAsync(PromptShieldCallPlan.Call call, CancellationToken ct)
+    {
+        try
+        {
+            // Auth (managed-identity bearer OR Ocp-Apim-Subscription-Key) is attached by ContentSafetyAuthHandler on the
+            // named client pipeline (assessment rec 3). The time limit is the scan's token; the client's own timeout is
+            // set for GroundednessCheckService, which shares the client.
+            var client = _httpClientFactory.CreateClient(HttpClientName);
+            client.Timeout = Timeout.InfiniteTimeSpan;
+
+            var body = new PromptShieldApiRequest(
+                call.Prompt,
+                call.Documents.Count > 0 ? call.Documents.Select(d => d.Text).ToList() : null);
+
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{ApiPath}?api-version={ApiVersion}")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(body, SerializerOptions), Encoding.UTF8, "application/json"),
+            };
+
+            using var response = await client.SendAsync(httpRequest, ct).ConfigureAwait(false);
+            var status = (int)response.StatusCode;
+
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                return new CallAnswer(CallState.AuthRefused) { StatusCode = status };
+            }
+
+            var responseBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+            if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge)
+            {
+                return new CallAnswer(CallState.InputRefused) { StatusCode = status, ErrorCode = ReadErrorCode(responseBody) };
+            }
+
+            return response.IsSuccessStatusCode
+                ? ReadAnswer(responseBody, call) with { StatusCode = status }
+                : new CallAnswer(CallState.Failed) { StatusCode = status };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return CallAnswer.TimedOut;
+        }
         catch (Exception ex) when (ex is AuthenticationFailedException or CredentialUnavailableException)
         {
-            // The managed identity could not produce a token: every scan fails open until it is fixed.
-            sw.Stop();
-            var latencyMs = sw.Elapsed.TotalMilliseconds;
-
-            _logger.LogError(ex,
-                "PromptShield AUTH FAILURE: no Content Safety token for the BFF identity. Failing open — " +
-                "every request proceeds to the LLM unshielded until the credential is fixed. docCount={DocCount}",
-                request.Documents?.Count ?? 0);
-
-            _telemetry.RecordFailOpen("auth", latencyMs);
-            _aiTelemetry.RecordShieldEvaluation(AiTelemetry.ShieldOutcomeFailedOpenAuth);
-            return PromptShieldResult.FailOpenAuthRefused(latencyMs);
+            return new CallAnswer(CallState.AuthRefused) { Exception = ex };
         }
         catch (Exception ex)
         {
-            sw.Stop();
-            var latencyMs = sw.Elapsed.TotalMilliseconds;
-
-            _logger.LogWarning(ex,
-                "PromptShield scan failed after {LatencyMs:F1}ms. " +
-                "Failing open — request will proceed to LLM. docCount={DocCount}",
-                latencyMs, request.Documents?.Count ?? 0);
-
-            _telemetry.RecordFailOpen("error", latencyMs);
-            _aiTelemetry.RecordShieldEvaluation(AiTelemetry.ShieldOutcomeFailedOpenError);
-            return PromptShieldResult.FailOpen(latencyMs);
+            return new CallAnswer(IsEndOfConnection(ex) ? CallState.ConnectionEnded : CallState.Failed) { Exception = ex };
         }
     }
 
-    // =========================================================================
-    // Private: API call
-    // =========================================================================
+    /// <summary>
+    /// The connection was there and ended before the whole answer had arrived: closed in order (<c>ResponseEnded</c>) or broken off
+    /// (a plain <see cref="IOException"/>). A connection that was never made has an error of its own.
+    /// </summary>
+    private static bool IsEndOfConnection(Exception exception) => exception
+        is HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded }
+        or HttpRequestException { HttpRequestError: HttpRequestError.Unknown, InnerException: IOException and not HttpIOException };
 
-    private async Task<PromptShieldResult> CallApiAsync(PromptShieldRequest request, CancellationToken ct)
-    {
-        var client = _httpClientFactory.CreateClient(HttpClientName);
-
-        // Auth (managed-identity bearer OR Ocp-Apim-Subscription-Key) is attached by
-        // ContentSafetyAuthHandler on the named client pipeline (assessment rec 3).
-        // The handler reads configuration at call time (Key Vault rotation still works);
-        // auth failures throw and land in ScanAsync's fail-open catch.
-        var requestBody = BuildRequestBody(request);
-        var requestUrl = $"{ApiPath}?api-version={ApiVersion}";
-
-        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, requestUrl);
-        httpRequest.Content = new StringContent(
-            JsonSerializer.Serialize(requestBody, SerializerOptions),
-            Encoding.UTF8,
-            "application/json");
-
-        using var response = await client.SendAsync(httpRequest, ct).ConfigureAwait(false);
-
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            _logger.LogError(
-                "PromptShield AUTH FAILURE: Content Safety refused the BFF identity (HTTP {StatusCode}). Failing open — " +
-                "every request proceeds to the LLM unshielded until the identity holds Cognitive Services User on the " +
-                "Content Safety account.",
-                (int)response.StatusCode);
-            return PromptShieldResult.FailOpenAuthRefused(0);
-        }
-
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
-        {
-            _logger.LogWarning(
-                "PromptShield: Content Safety API returned 429 (rate limited). Failing open.");
-            return PromptShieldResult.FailOpen(0);
-        }
-
-        if ((int)response.StatusCode >= 500)
-        {
-            _logger.LogWarning(
-                "PromptShield: Content Safety API returned HTTP {StatusCode}. Failing open.",
-                (int)response.StatusCode);
-            return PromptShieldResult.FailOpen(0);
-        }
-
-        response.EnsureSuccessStatusCode();
-
-        var responseBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        return ParseResponse(responseBody, request);
-    }
-
-    // =========================================================================
-    // Private: request / response mapping
-    // =========================================================================
-
-    private static PromptShieldApiRequest BuildRequestBody(PromptShieldRequest request)
-    {
-        var documents = request.Documents is { Count: > 0 }
-            ? request.Documents.Select(d => new PromptShieldDocument(d)).ToList()
-            : null;
-
-        return new PromptShieldApiRequest(request.UserMessage, documents);
-    }
-
-    private static PromptShieldResult ParseResponse(string json, PromptShieldRequest request)
+    /// <summary>An answer counts only when it has a verdict for everything that the call sent.</summary>
+    private static CallAnswer ReadAnswer(string json, PromptShieldCallPlan.Call call)
     {
         var response = JsonSerializer.Deserialize<PromptShieldApiResponse>(json, SerializerOptions);
-        if (response is null)
-        {
-            // Unparseable response — fail open.
-            return PromptShieldResult.FailOpen(0);
-        }
+        var documents = response?.DocumentsAnalysis ?? [];
 
-        // --- Check user prompt attack ---
-        if (response.UserPromptAnalysis?.AttackDetected == true)
-        {
-            return new PromptShieldResult(
-                IsBlocked: true,
-                BlockReason: PromptShieldBlockReason.UserInjection,
-                DetectedAttackType: "UserPromptAttack",
-                BlockedDocumentIndexes: [],
-                LatencyMs: 0);
-        }
+        var userAttack = response?.UserPromptAnalysis?.AttackDetected == true;
+        var blocked = call.Documents
+            .Where((_, i) => i < documents.Count && documents[i]?.AttackDetected == true)
+            .Select(d => d.DocumentIndex)
+            .ToList();
 
-        // --- Check document attacks ---
-        var blockedIndexes = new List<int>();
-        if (response.DocumentsAnalysis is { Count: > 0 })
-        {
-            for (int i = 0; i < response.DocumentsAnalysis.Count; i++)
-            {
-                if (response.DocumentsAnalysis[i].AttackDetected == true)
-                {
-                    blockedIndexes.Add(i);
-                }
-            }
-        }
+        var complete = (call.Prompt.Length == 0 || response?.UserPromptAnalysis?.AttackDetected is not null)
+            && documents.Count >= call.Documents.Count
+            && documents.All(d => d?.AttackDetected is not null);
 
-        if (blockedIndexes.Count > 0)
-        {
-            return new PromptShieldResult(
-                IsBlocked: true,
-                BlockReason: PromptShieldBlockReason.DocumentInjection,
-                DetectedAttackType: "DocumentAttack",
-                BlockedDocumentIndexes: blockedIndexes.AsReadOnly(),
-                LatencyMs: 0);
-        }
+        return new CallAnswer(complete ? CallState.Answered : CallState.Failed) { UserAttack = userAttack, BlockedDocuments = blocked };
+    }
 
-        return PromptShieldResult.Safe(0);
+    /// <summary>The service's error code only. Its message is not read, and anything but a short plain word is dropped (ADR-015).</summary>
+    private static string? ReadErrorCode(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var code = document.RootElement.GetProperty("error").GetProperty("code").GetString();
+            return code is { Length: > 0 and <= 40 } && code.All(char.IsAsciiLetterOrDigit) ? code : null;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     // =========================================================================
@@ -305,10 +416,7 @@ public sealed class PromptShieldService : IPromptShieldService
 
     private sealed record PromptShieldApiRequest(
         [property: JsonPropertyName("userPrompt")] string UserPrompt,
-        [property: JsonPropertyName("documents")] List<PromptShieldDocument>? Documents);
-
-    private sealed record PromptShieldDocument(
-        [property: JsonPropertyName("text")] string Text);
+        [property: JsonPropertyName("documents")] List<string>? Documents);
 
     private sealed class PromptShieldApiResponse
     {

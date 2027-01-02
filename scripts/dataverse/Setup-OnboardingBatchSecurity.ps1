@@ -18,7 +18,7 @@
       sprk_importbatch.sprk_stagedby             the extract stage compares it with the run's person (task 031)
       sprk_importbatch.sprk_rolledbackby         the job checks it before it sets Rolled back and sends that signal (tasks 062 and 063)
       sprk_processingjob.sprk_createdbyperson    the run's person (tasks 031 and 062)
-    One that is not secured is refused with the script to run first: Setup-OnboardingBatchSchema.ps1 for the batch,
+    One that is not secured is refused with the script to run first: Setup-OnboardingBatchSchema.ps1 -Apply for the batch,
     scripts/Set-ChildRecordCreatorPersonSchema.ps1 for the run. For the batch's sprk_createdbyperson, sprk_triggerpolicyrequestedby and
     sprk_releasedby it changes nothing; -Verify requires that the migration reader profile holds no permission on them and proves that
     the migration identity cannot write them.
@@ -86,7 +86,7 @@
 
     ORDER, in every environment, DEV included:
       1. the BFF whose generic create, update and field-mapping paths refuse these columns and whose stage-start route voids an approval
-         (task 042);
+         (task 042); no stage is started before step 3 is done, because every start writes these columns;
       2. the onboarding job that refuses to extract a batch with an approval (task 031);
       3. this script;
       4. the BFF build and the onboarding job build that read the three fallback team columns (task 035). Where 1 to 3 are done already, run
@@ -178,7 +178,7 @@ $StageRunPersonColumn = 'sprk_createdbyperson'
 
 $Batch = 'sprk_importbatch'
 $StageRun = 'sprk_processingjob'
-$PersonScript = 'Setup-OnboardingBatchSchema.ps1'
+$PersonScript = 'Setup-OnboardingBatchSchema.ps1 -Apply'
 $StageRunPersonScript = 'scripts/Set-ChildRecordCreatorPersonSchema.ps1'
 $ColumnTypes = @{
     sprk_approval = 'Lookup'; sprk_approvedmappingversion = 'Integer'; sprk_approvedreporthash = 'String'; sprk_triggerpolicyhash = 'String'; sprk_triggerpolicyrequest = 'Memo'
@@ -219,7 +219,7 @@ $EndedRunStatuses = @(2, 3, 4)                 # ProcessingJobStatus Completed, 
 $SignalClaimKeyPrefix = 'onb-sig:'             # ImportBatchStageRuns.SignalClaimKeyPrefix: such a row is no stage run
 
 $OrderLines = @(
-    '1. the BFF whose generic paths refuse these columns and whose stage-start route voids an approval (task 042);'
+    '1. the BFF whose generic paths refuse these columns and whose stage-start route voids an approval (task 042); start no stage before step 3;'
     '2. the onboarding job that refuses to extract a batch with an approval (task 031);'
     '3. this script;'
     '4. the BFF build and the onboarding job build that read the three fallback team columns (task 035).'
@@ -834,7 +834,7 @@ try {
         }
     }
     $script:Calls = $true
-    if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName" -Retries 2)) { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: run Setup-OnboardingBatchSchema.ps1 first. Nothing was changed.") }
+    if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')?`$select=LogicalName" -Retries 2)) { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: run Setup-OnboardingBatchSchema.ps1 -Apply first. Nothing was changed.") }
 
     # --- Rollback ---------------------------------------------------------------------------------------------------------------
     if ($Mode -eq 'Rollback') {

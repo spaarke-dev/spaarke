@@ -434,6 +434,50 @@ describe('ComposeCommentGutter', () => {
     editor.destroy();
   });
 
+  it.each([
+    ['with a standard-text resolver', async () => 'Clause text.'],
+    ['without a resolver', undefined],
+  ])('renders a finding with no standard reference in full, with no "Standard" label (%s)', async (_, resolver) => {
+    const editor = makeEditor();
+    applyCommentAnchor(editor, 'thread-1', 1, 20);
+    applyCommentAnchor(editor, 'thread-2', 25, 40);
+    jest.spyOn(editor.view, 'coordsAtPos').mockReturnValue({ top: 100, bottom: 120, left: 0, right: 0 });
+
+    const scrollContainerRef = React.createRef<HTMLDivElement>();
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <div ref={scrollContainerRef}>
+          <ComposeCommentGutter
+            editor={editor}
+            threads={[
+              makeThread({ sectionRef: 'Section 3', riskLevel: 'Medium', standardRef: 'B3 - Retention' }),
+              makeThread({
+                id: 'thread-2',
+                sectionRef: 'Section 4',
+                riskLevel: 'High',
+                flaggedClause: 'Text addressed to a reviewer: closing remark',
+                assessment: 'An attorney should look at this text and decide whether to remove it.',
+                standardRef: '',
+              }),
+            ]}
+            scrollContainerRef={scrollContainerRef}
+            resolveStandardText={resolver}
+          />
+        </div>
+      </FluentProvider>
+    );
+
+    const card = await screen.findByTestId('compose-comment-gutter-card-thread-2');
+    expect(card).toHaveTextContent('Text addressed to a reviewer: closing remark');
+    expect(card).toHaveTextContent('An attorney should look at this text and decide whether to remove it.');
+    expect(screen.getByTestId('compose-comment-gutter-risk-thread-2')).toHaveTextContent('High');
+    expect(card).not.toHaveTextContent('Standard');
+    expect(screen.queryByTestId('compose-comment-gutter-standard-thread-2')).not.toBeInTheDocument();
+    expect(screen.getByTestId('compose-comment-gutter-card-thread-1')).toHaveTextContent('Standard: B3 - Retention');
+
+    editor.destroy();
+  });
+
   it('a short comment is not clickable and shows no expand cue (UAT round-2 #5)', async () => {
     const editor = makeEditor();
     applyCommentAnchor(editor, 'thread-1', 1, 20);

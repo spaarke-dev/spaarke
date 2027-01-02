@@ -584,10 +584,20 @@ public sealed class CoreAncestorRestamper
                 continue; // a report-only table of the job: its stale rows are reported by the job's own scan, never written here
             }
 
+            if (report.NotInstalledTables.Contains(childTable))
+            {
+                continue; // found not installed earlier in this cascade: asked once, not again below each row
+            }
+
             IReadOnlySet<string> host;
             try
             {
                 host = await _coreAncestors.ProbeColumnsAsync(childTable, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (DataverseSchemaFaults.IsMissingTableFault(ex, childTable))
+            {
+                report.NotInstalledTables.Add(childTable); // the environment has no such table, which holds no row: nothing to re-stamp
+                continue;
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, ct))
             {
@@ -867,7 +877,8 @@ public sealed class CoreAncestorRestamper
         if (!root.Succeeded)
         {
             throw new CoreAncestorStampUnderivableException(
-                $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind,
+                $"the root of its {decision.Source.Intermediate} could not be derived ({root.Fault?.GetType().Name ?? root.RefusalKind.ToString()})",
+                root.IsPermanent, root.RefusalKind,
                 root.Fault);
         }
 
@@ -1051,9 +1062,10 @@ public sealed class CoreAncestorRestamper
                 await _entityService.RetrieveAsync(intermediate, pairId, [], ct).ConfigureAwait(false);
                 hits.Add(intermediate);
             }
-            catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(ex))
+            catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(ex)
+                                       || DataverseSchemaFaults.IsMissingTableFault(ex, intermediate))
             {
-                // Not this table.
+                // Not this table: it holds no such row, or the environment has no such table, which holds no row at all.
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, ct))
             {
@@ -1235,16 +1247,16 @@ public sealed class CoreAncestorRestamper
         {
             _logger.LogWarning(
                 "{Prefix} Cascade INCOMPLETE {Context}: examined={Examined} changed={Changed} skipped={Skipped} "
-                + "failed={Failed} truncated={Truncated} [{Failures}]. The record's own write stands; the reconciliation "
+                + "failed={Failed} truncated={Truncated} notInstalledTables=[{NotInstalledTables}] [{Failures}]. The record's own write stands; the reconciliation "
                 + "job repairs the rest, unless the table is held back there, and the storage resolver refuses a stale copy until then.",
                 LogPrefix, context, report.Examined, report.Changed, report.Skipped, report.Failures.Count,
-                report.Truncated, string.Join("; ", report.Failures.Select(f => $"{f.Entity} {f.Id}: {f.Reason}")));
+                report.Truncated, string.Join(",", report.NotInstalledTables), string.Join("; ", report.Failures.Select(f => $"{f.Entity} {f.Id}: {f.Reason}")));
         }
         else if (report.Changed > 0)
         {
             _logger.LogInformation(
-                "{Prefix} Cascade {Context}: examined={Examined} changed={Changed} skipped={Skipped}.",
-                LogPrefix, context, report.Examined, report.Changed, report.Skipped);
+                "{Prefix} Cascade {Context}: examined={Examined} changed={Changed} skipped={Skipped} notInstalledTables=[{NotInstalledTables}].",
+                LogPrefix, context, report.Examined, report.Changed, report.Skipped, string.Join(",", report.NotInstalledTables));
         }
     }
 
@@ -1271,6 +1283,10 @@ public sealed class RestampReport
     /// back there.</summary>
     public List<RestampFailure> Failures { get; } = [];
 
+    /// <summary>Child tables the cascade skipped because this environment does not have them
+    /// (<see cref="DataverseSchemaFaults.IsMissingTableFault"/>): they hold no row, so this is not a failure.</summary>
+    public SortedSet<string> NotInstalledTables { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Every (entity, id) whose stamp was written.</summary>
     public HashSet<(string Entity, Guid Id)> ChangedRecords { get; } = [];
 
@@ -1294,6 +1310,7 @@ public sealed class RestampReport
         Skipped += other.Skipped;
         Truncated |= other.Truncated;
         Failures.AddRange(other.Failures);
+        NotInstalledTables.UnionWith(other.NotInstalledTables);
         ChangedRecords.UnionWith(other.ChangedRecords);
         NothingListedUnder.UnionWith(other.NothingListedUnder);
     }

@@ -54,6 +54,12 @@ public interface IStagingStore
     /// that is not replaceable (<see cref="StagingPaths.ValidateReplaceable"/>).</param>
     Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default);
 
+    /// <summary>
+    /// Removes the note on a refused extract; when there is none, that is no error. Any other report is refused with
+    /// <see cref="ArgumentException"/> before any I/O (<see cref="StagingPaths.RemovableReport"/>).
+    /// </summary>
+    Task RemoveReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default);
+
     /// <summary>The report, or null when it has not been written.</summary>
     Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default);
 
@@ -87,10 +93,12 @@ public interface IStagingStore
     Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default);
 
     /// <summary>A table's ledger entries in chunk-id order, or only <paramref name="chunkId"/>'s entry when given (none if absent).</summary>
+    /// <remarks>A table is read whole or not at all: something in its area whose name is no chunk id, or an entry that is listed and cannot be
+    /// found, fails with <see cref="StagingErrorCodes.LedgerUnreadable"/>.</remarks>
     IAsyncEnumerable<StagingLedgerEntry> ReadLedgerAsync(Guid batchId, string table, string? chunkId = null, CancellationToken ct = default);
 }
 
-/// <summary>One ledger entry as stored: the chunk it records and its content (task 037 owns the content's shape).</summary>
+/// <summary>One ledger entry as stored: the chunk it records and its content (whoever appends it owns the content's shape).</summary>
 public sealed record StagingLedgerEntry(string ChunkId, BinaryData Content);
 
 /// <summary>A text file as stored: its name beside the reports, and the SHA-256 of its bytes in lower-case hex.</summary>
@@ -104,6 +112,10 @@ public static class StagingErrorCodes
 
     /// <summary>A ledger entry exists with different content.</summary>
     public const string LedgerConflict = "staging-ledger-conflict";
+
+    /// <summary>A stored ledger entry is not one its reader wrote: an unknown format version or name, a missing or unknown field, or no JSON.
+    /// Also one that is listed and cannot be found.</summary>
+    public const string LedgerUnreadable = "staging-ledger-unreadable";
 
     /// <summary>A report or a text file exists with different content.</summary>
     public const string ReportExists = "staging-report-exists";

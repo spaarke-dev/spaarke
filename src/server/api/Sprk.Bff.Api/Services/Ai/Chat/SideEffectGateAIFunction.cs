@@ -7,7 +7,9 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat.Gate;
+using Sprk.Bff.Api.Services.Ai.Chat.Middleware;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Safety;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -115,7 +117,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
     private readonly ILogger _logger;
     private readonly Func<Api.Ai.ChatSseEvent, CancellationToken, Task>? _sseWriter;
     private readonly Func<bool>? _dispatchUncertaintyProbe;
-    private readonly Func<bool>? _safetyPerimeterDegradedProbe;
+    private readonly SafetyPerimeterSignal? _safetyPerimeter;
 
     /// <param name="inner">The wrapped side-effecting tool (typed-handler adapter).</param>
     /// <param name="declaredClass">The row's declared <c>sprk_sideeffectclass</c> that fired the gate.</param>
@@ -141,24 +143,15 @@ public sealed class SideEffectGateAIFunction : AIFunction
     /// by layer 1), so the overlay honestly stays unfired — the gate HONORS a real signal when one
     /// exists rather than hardcoding it. Threading a real routing-confidence producer is the
     /// documented follow-on; the content-safety <i>fail-open</i> perimeter signal is a DISTINCT
-    /// overlay (overlay 2) handled by <paramref name="safetyPerimeterDegradedProbe"/>, not here.
+    /// overlay (overlay 2) handled by <paramref name="safetyPerimeter"/>, not here.
     /// </param>
-    /// <param name="safetyPerimeterDegradedProbe">
-    /// OPTIONAL gate-side safety-perimeter backstop (Policy v2 overlay 2 — F-8 follow-on to task 044).
-    /// When supplied and it returns <c>true</c>, the invocation is evaluated as occurring on a turn
-    /// whose PromptShield perimeter FAILED OPEN (timeout / 429 / 5xx), so gated WRITES (Tier ≥ 2)
-    /// degrade to confirm-required while reads/drafts (Tier ≤ 1) stay fail-open (D-F0(b)). The REAL
-    /// producer is the per-turn <see cref="Safety.PromptShieldResult.FailedOpen"/> verdict computed by
-    /// the pre-LLM perimeter. The F-8 follow-up wired that producer as
-    /// <see cref="Middleware.PromptShieldChatMiddleware"/> (the focused pre-LLM injection perimeter,
-    /// distinct from the two-phase <c>SafetyPipelineMiddleware</c>), added OUTERMOST
-    /// by <c>SprkChatAgentFactory.WrapWithMiddleware</c> and threaded to this probe via a shared
-    /// per-turn <see cref="Middleware.SafetyPerimeterSignal"/> — but ONLY when
-    /// <c>AiSafety:PromptShield:ChatPipelineEnabled</c> is true. When the shield is disabled (the
-    /// default), the factory passes <c>null</c> here exactly as before (unfed overlay, byte-identical
-    /// to pre-F-8). Either way the gate HONORS a real signal when one is threaded (proven by the
-    /// anti-shim test) and honestly stays unfired otherwise — the value flows from the probe and is
-    /// NEVER hardcoded.
+    /// <param name="safetyPerimeter">
+    /// The agent's per-turn answer of the message check (Policy v2 overlay 2), written by <see cref="PromptShieldChatMiddleware"/>.
+    /// It is read when the tool is called, because it is set after the tools are made. In a turn whose PromptShield perimeter FAILED
+    /// OPEN (timeout / 429 / 5xx), a tool of Tier 2 or higher asks for a confirmation. A tool of a lower tier would run without asking:
+    /// it runs only when <see cref="ChatToolHandlerReads"/> says that it only reads, and otherwise nothing of it runs or is stored, the
+    /// model gets <see cref="BindingCapabilityTool.NotStarted"/> and the person is told by the middleware. Null when the check is
+    /// switched off (<c>AiSafety:PromptShield:ChatPipelineEnabled</c>): the overlay does not fire.
     /// </param>
     public SideEffectGateAIFunction(
         AIFunction inner,
@@ -169,7 +162,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
         ILogger logger,
         Func<Api.Ai.ChatSseEvent, CancellationToken, Task>? sseWriter = null,
         Func<bool>? dispatchUncertaintyProbe = null,
-        Func<bool>? safetyPerimeterDegradedProbe = null)
+        SafetyPerimeterSignal? safetyPerimeter = null)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _declaredClass = declaredClass;
@@ -179,7 +172,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _sseWriter = sseWriter;
         _dispatchUncertaintyProbe = dispatchUncertaintyProbe;
-        _safetyPerimeterDegradedProbe = safetyPerimeterDegradedProbe;
+        _safetyPerimeter = safetyPerimeter;
     }
 
     /// <summary>The wrapped inner function (exposed for projection fingerprinting + tests).</summary>
@@ -301,6 +294,18 @@ public sealed class SideEffectGateAIFunction : AIFunction
             "completeness={Completeness} outcome={Outcome} session={SessionId}",
             Name, decision.Tier, decision.Origin, decision.Completeness, decision.Outcome, _sessionId);
 
+        // Without an answer of the message check, a tool that would run now and does more than read does not run. What its handler
+        // does decides, not its tier. Where the policy asks the person, it asks.
+        if (_safetyPerimeter is { Degraded: true } perimeter
+            && decision.Outcome is GateOutcome.Execute or GateOutcome.ExecuteWithUndo
+            && (adapter is null || !ChatToolHandlerReads.OnlyReads(adapter.Tool)))
+        {
+            perimeter.MarkNotStarted();
+            _logger.LogInformation(
+                "[agent-turn.tool] not started, the message check gave no answer — tool={ToolName} session={SessionId}", Name, _sessionId);
+            return BindingCapabilityTool.NotStarted;
+        }
+
         return decision.Outcome switch
         {
             GateOutcome.Execute or GateOutcome.ExecuteWithUndo =>
@@ -311,7 +316,8 @@ public sealed class SideEffectGateAIFunction : AIFunction
             GateOutcome.HonestBlock => RenderHonestBlock(),
 
             // ConfirmDialog (and any fail-closed default) → the existing suspend MECHANISM.
-            _ => await SuspendForConfirmationAsync(pendingManager, arguments, cancellationToken).ConfigureAwait(false),
+            _ => await SuspendForConfirmationAsync(
+                pendingManager, scope.ServiceProvider.GetRequiredService<SentTextCheck>(), arguments, cancellationToken).ConfigureAwait(false),
         };
     }
 
@@ -431,13 +437,10 @@ public sealed class SideEffectGateAIFunction : AIFunction
         // the integration proof fails if this were faked to a constant.
         var dispatchUncertain = _dispatchUncertaintyProbe?.Invoke() ?? false;
 
-        // OPTIONAL safety-perimeter backstop (overlay 2) — HONORED from the injected probe. The REAL
-        // producer is the per-turn PromptShield fail-OPEN verdict (timeout / 429 / 5xx). Like
-        // dispatchUncertain it is NOT hardcoded: the value flows from the probe, so a degraded turn
-        // flips a gated WRITE to confirm-required (Tier ≤ 1 reads/drafts stay fail-open) and the
-        // anti-shim test fails if this were faked. Production passes null TODAY — see the ctor param
-        // remark for the precise, escalated reason the live producer is not yet threaded.
-        var safetyPerimeterDegraded = _safetyPerimeterDegradedProbe?.Invoke() ?? false;
+        // Safety-perimeter backstop (overlay 2): the PromptShield fail-OPEN verdict of this turn (timeout / 429 / 5xx). A degraded
+        // turn flips a WRITE of Tier 2 or higher to confirm-required. For a lower tier the policy answers "run"; the caller then lets
+        // it run only when it only reads.
+        var safetyPerimeterDegraded = _safetyPerimeter is { Degraded: true };
 
         var confident = declaredProfile is not null && !dispatchUncertain;
         var origin = new GateOriginRequest
@@ -460,8 +463,8 @@ public sealed class SideEffectGateAIFunction : AIFunction
             // DispatchUncertain || ContentSafetyFlagged), so overlay 1 is already reachable/honored via
             // the probe above. Kept honestly false — never a fabricated positive verdict.
             ContentSafetyFlagged = false,
-            // Overlay 2 (safety-perimeter degraded) — the REAL PromptShield fail-open verdict, routed
-            // through the probe. False when no producer is threaded (today, production); never hardcoded.
+            // Overlay 2 (safety-perimeter degraded) — the PromptShield fail-open verdict of this turn. False when the check is
+            // switched off.
             SafetyPerimeterDegraded = safetyPerimeterDegraded,
             // First evaluation of a fresh invocation — no gate id yet ⇒ ConfirmationState = None
             // (the ADR-040 "no second ask" applies on the resume path, not this first pass).
@@ -628,6 +631,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
     /// </summary>
     private async Task<object?> SuspendForConfirmationAsync(
         PendingPlanManager pendingManager,
+        SentTextCheck textCheck,
         AIFunctionArguments arguments,
         CancellationToken cancellationToken)
     {
@@ -635,6 +639,17 @@ public sealed class SideEffectGateAIFunction : AIFunction
         var argsJson = arguments is { Count: > 0 }
             ? JsonSerializer.Serialize(arguments.ToDictionary(a => a.Key, a => a.Value))
             : "{}";
+
+        // The waiting state holds the arguments as they are.
+        var use = await textCheck.CheckAsync(
+            SentTextRoute.Dispatch, SentTextCheck.TextsOf(JsonSerializer.Deserialize<JsonElement>(argsJson)), cancellationToken).ConfigureAwait(false);
+        if (use != SentTextUse.Allowed)
+        {
+            _logger.LogInformation(
+                "[FR-P2-02][gate] the texts of the arguments are not stored (outcome={Outcome}) — tool={ToolName} session={SessionId}",
+                use, Name, _sessionId);
+            return $"The action was not run. {SentTextCheck.DetailOf(use)}";
+        }
 
         var suspended = await pendingManager.SuspendInvocationAsync(
             new PendingInvocation

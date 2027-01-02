@@ -7,6 +7,7 @@
  *  - the request carries one item per Task (its own right) and the one outcome;
  *  - NEGATIVE: a call that fails as a whole shows its reason once, no rows and no "closed" count;
  *  - a Task that is closed and not finished is counted and named on its own and can be retried; a renewal Task that needs a date gets one;
+ *  - a bulk close asks for no preview and leaves no Task out;
  *  - nothing selected or no outcome in common offers nothing; every control works from the keyboard.
  */
 
@@ -70,6 +71,17 @@ async function pick(label: string) {
 }
 
 describe('BulkQuickClose', () => {
+  it('asks for no preview and names no Task to leave out', async () => {
+    const service = makeService({ closeBulk: { ok: true, value: twoOfThree } });
+    renderWithTheme(<BulkQuickClose service={service} tasks={tasks} />);
+    await pick('Completed');
+    fireEvent.click(screen.getByRole('button', { name: /^Close/ }));
+    await waitFor(() => expect(service.closeBulk).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(service.closeBulk.mock.calls)).not.toContain('leaveOut');
+    expect(service.previewClose).not.toHaveBeenCalled();
+    expect(service.close).not.toHaveBeenCalled();
+  });
+
   it('lists only the outcomes every selected Task allows', async () => {
     renderWithTheme(<BulkQuickClose service={makeService({})} tasks={tasks} />);
     fireEvent.click(combo());

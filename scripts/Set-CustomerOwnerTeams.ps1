@@ -27,7 +27,15 @@
           keep the seeding identity until a new run or an operator re-owns them to this team. Users keep reading the rows through their own roles
           (Spaarke Core User, Deep).
 
-    Every customer top unit needs both set up BEFORE a BFF with the rule, or a seeder, writes its rows.
+      ip-owner-role.json                      'Spaarke IP Record Owners' / 'IP Record Owner'
+          spaarke-ip-module-r1 task 038: a non-secure row of an IP table is owned by this team. The BFF finds it in the row's
+          own unit and refuses the write (record_owner_ip_owner_team_unresolved) while the team is missing, ambiguous or has a
+          member. For this file the run also checks the shared IP placement rule (scripts/common/IpOwnerTeamPlacement.ps1): the
+          team is never in Secure Record, in an ancestor of it (the root included) or in a unit below it. The dry run and
+          -Verify report a breach as IP TEAM PLACE (an owner decision), and -Apply asserts the rule before it writes anything.
+          Every table in the file must exist in the environment first: a table that metadata does not know stops the run.
+
+    Every customer top unit needs all of them set up BEFORE a BFF with the rule, or a seeder, writes its rows.
 
     The same run also sets up one role that NO team holds (ebilling-r1 task 089d, option R; owner 2026-11-04 "use direct
     role approach"):
@@ -72,7 +80,8 @@
                  takes a role off a principal or takes another role off a team: each of those is drift an owner decides,
                  and -Apply refuses before writing anything (the org setting included).
                  A dry run exits 0 with the plan, or exits 1 with the OWNER DECISION NEEDED summary when any drift is
-                 one -Apply refuses (a member, another role, the wrong team type, a default team, a role assigned
+                 one -Apply refuses (a member, another role, the wrong team type, a default team, a team in a refused unit
+                 (TEAM PLACE, IP TEAM PLACE), a role assigned
                  elsewhere, a team holding the directly assigned role, its holder without the marker or homed outside the
                  customer's units, a user -AssignBillingRuleReader names who fails the same checks): such a plan cannot be
                  applied as it stands.
@@ -153,11 +162,16 @@
     plan only.
 
 .PARAMETER ConfigPaths
-    The codified sets. Defaults to every file in $DeclaredRoleFiles under config/ at the repository root.
+    The codified sets. Defaults to every file in $DeclaredRoleFiles under config/ at the repository root. Naming one owner-team
+    file limits the run to it: no other declared team or role, and not the org setting, is read, planned or written.
 
 .EXAMPLE
     .\Set-CustomerOwnerTeams.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -CustomerBusinessUnitName 'Spaarke Business Unit 1'
     Dry run: the plan for the org setting, every declared team and the role, with no writes.
+
+.EXAMPLE
+    .\Set-CustomerOwnerTeams.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -CustomerBusinessUnitId <id> -ConfigPaths .\config\ip-owner-role.json
+    Dry run for the IP owner team and its role only, with no writes.
 
 .EXAMPLE
     .\Set-CustomerOwnerTeams.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -CustomerBusinessUnitId <id> -AssignBillingRuleReader <systemuserid> -Apply
@@ -203,12 +217,16 @@ param(
     [string[]]$ConfigPaths
 )
 
+# The IP owner team's file (spaarke-ip-module-r1 task 038): its team also gets the IP placement check (Test-IpOwnerTeamPlacement).
+$IpOwnerRoleFile = 'ip-owner-role.json'
+
 # THE declared role files, one config file each. RestrictedContentOwnerRoleGuardTests requires this array (its uncommented
 # entries) to EQUAL the guard's declared set: no declared file missing, no other file added.
 $DeclaredRoleFiles = @(
     'restricted-content-owner-role.json',
     'customer-configuration-owner-role.json',
-    'billing-rule-readers-role.json'
+    'billing-rule-readers-role.json',
+    'ip-owner-role.json'
 )
 
 # 089d (option R): the org setting a directly assigned role from another unit's copy needs (matrix business units).
@@ -234,6 +252,8 @@ $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $Api = "$EnvironmentUrl/api/data/v9.2"
 # Task 269: the ontology writer's business unit (task 267), found by the shared helper H7b's name is pinned to.
 . (Join-Path $PSScriptRoot 'common/OntologyWriterUnit.ps1')
+# Task 038: the IP owner team's placement rule (never Secure Record, its ancestors or its descendants), shared with Set-IpPartySchema.ps1.
+. (Join-Path $PSScriptRoot 'common/IpOwnerTeamPlacement.ps1')
 $IsDirectMode = $PSCmdlet.ParameterSetName -eq 'Direct'
 if ($IsDirectMode -and (-not $ConfigPaths -or $ConfigPaths.Count -eq 0)) {
     $ConfigPaths = @($DirectMessageRoleFiles | ForEach-Object { Join-Path $PSScriptRoot '..' 'config' $_ })
@@ -706,6 +726,15 @@ try {
             $otherRoles = @($s.TeamRoles | Where-Object { $roleIds -notcontains $_.roleid })
             foreach ($o in $otherRoles) { $r.Add("TEAM ROLE: '$($config.teamName)' holds another role '$($o.name)' ($($o.roleid)).") }
         }
+        # Task 038: the IP owner team also passes the shared IP placement rule: every unit that holds a team of its name, and
+        # this run's unit, where -Apply would create it.
+        if ($d.File -eq $IpOwnerRoleFile) {
+            foreach ($place in @(@($customerId) + @($s.AllTeams | ForEach-Object { $_._businessunitid_value }) | Select-Object -Unique)) {
+                if (-not (Test-IpOwnerTeamPlacement -Units $units -TeamBusinessUnitId $place -SecureBusinessUnitId $secureId)) {
+                    $r.Add("IP TEAM PLACE: '$($config.teamName)' in unit $place fails the IP placement rule (Secure Record, an ancestor or a descendant of it, or a unit whose chain cannot be read).")
+                }
+            }
+        }
         if ($null -eq $s.Role) { $r.Add("ROLE MISSING: no role named '$($config.roleName)' in the root business unit.") }
         else {
             if ($null -eq $s.Copy) { $r.Add("ROLE COPY MISSING: '$($config.roleName)' has no copy in $($customer.name).") }
@@ -1059,7 +1088,7 @@ try {
 
     # ── What -Apply may and may not change ──────────────────────────────────────────────────────────────────
     # Owner decisions, never changed here: refuse before anything is written (the org setting included).
-    $ownerOnly = @(@($results | ForEach-Object { $_.Drift } | Where-Object { $_ -match '^(TEAM PLACE|TEAM TYPE|TEAM DEFAULT|TEAM MEMBERS|TEAM ROLE|ROLE ASSIGNED ELSEWHERE|ROLE HELD BY TEAM|HOLDER PRIVILEGE|HOLDER UNIT):' }) + $assignRefusals)
+    $ownerOnly = @(@($results | ForEach-Object { $_.Drift } | Where-Object { $_ -match '^(TEAM PLACE|IP TEAM PLACE|TEAM TYPE|TEAM DEFAULT|TEAM MEMBERS|TEAM ROLE|ROLE ASSIGNED ELSEWHERE|ROLE HELD BY TEAM|HOLDER PRIVILEGE|HOLDER UNIT):' }) + $assignRefusals)
     Write-Host ''
     if ($ownerOnly.Count -gt 0) {
         Write-Host "OWNER DECISION NEEDED: -Apply never changes these; it refuses while they stand:" -ForegroundColor Red
@@ -1089,6 +1118,11 @@ try {
         exit 0
     }
     if ($ownerOnly.Count -gt 0) { throw 'Refused: the drift above is an owner decision. Nothing was written.' }
+    # Task 038: asserted again before the first write of the run (the org setting included): -Apply never creates or changes the
+    # IP owner team in a unit the IP placement rule refuses.
+    foreach ($x in @($results | Where-Object { $_.Kind -eq 'team' -and $_.Drift.Count -gt 0 -and $_.Def.File -eq $IpOwnerRoleFile })) {
+        Assert-IpOwnerTeamPlacement -Units $units -TeamBusinessUnitId $customerId -SecureBusinessUnitId $secureId
+    }
 
     # ── Apply ───────────────────────────────────────────────────────────────────────────────────────────────
     if ($orgDrift.Count -gt 0) {

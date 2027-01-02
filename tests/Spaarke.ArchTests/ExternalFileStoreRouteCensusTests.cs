@@ -42,7 +42,8 @@ namespace Spaarke.ArchTests;
 ///   <see cref="StoredFileSchema"/> static field; a type reference to or generic resolution of any of those; or any string literal that
 ///   contains <c>sprk_storedfile</c> (this covers <c>sprk_storedfiles</c> and <c>StoredFileSchema.Entity</c> / <c>.EntitySet</c>, which the
 ///   compiler inlines, and an interpolated OData url the compiler folded). A legitimate reach is listed, with its route and why it exposes
-///   no Stored File content or metadata, in <see cref="AllowedReach"/>; that list only shrinks (an entry no longer reached fails).</item>
+///   no Stored File content or metadata, in <see cref="AllowedReach"/>; a new entry there needs a reason of its own and the agreement of the owner of that route (an entry no
+///   longer reached fails).</item>
 /// </list>
 ///
 /// <para><b>Known limits — what the guard does NOT see.</b> It is a static scan of compiled IL, not a proof. (1) A table name built at run
@@ -162,7 +163,7 @@ public sealed partial class ExternalFileStoreRouteCensusTests
             + "release bundle, parent the release's sprk_ruleset row, acting user the approving administrator); lists and serves no other Stored File."),
         ["Sprk.Bff.Api.Services.Rules.Store.RuleStore"] = new(Reach.NotOnAnExternalRoute,
             "Reads the release's bundle and manifest back (OpenForProcessingAsync, by the two deterministic file ids of the applied release) for the "
-            + "load check and the compiled index; reached by the import and the rules engine, never by an external route."),
+            + "load check and the compiled index; reached by the import and the rules engine, and by one external route through the one listed call (AllowedReach: the event PATCH's completion check)."),
 
         // spaarke-rules-engine-r1 task 413a-2: the recalculation change-set store. It keeps a run's per-line diff as one Stored File of purpose
         // Rules simulation report (parent the run's sprk_rulesimulation row). Not mapped to any route in this slice; 413a-3/413a-4 reach it
@@ -170,6 +171,10 @@ public sealed partial class ExternalFileStoreRouteCensusTests
         ["Sprk.Bff.Api.Services.Rules.Recalculation.ChangeSetStore"] = new(Reach.NotOnAnExternalRoute,
             "Writes the run's report through StoredFileService.CreateRulesChangeSetReportFileAsync (413a-2b; purpose Rules simulation report, parent the run's sprk_rulesimulation "
             + "row, deterministic file id) and reads it back through OpenForProcessingAsync by that id; lists and serves no other Stored File."),
+
+        ["Sprk.Bff.Api.Services.Onboarding.OnboardingBaselinePassJobHandler"] = new(Reach.NotOnAnExternalRoute,
+            "A Service Bus job: writes the report of an import batch's baseline pass through StoredFileService.CreateForAppAsync (purpose Import report, parent "
+            + "the batch); reads, lists and serves no Stored File."),
 
         // spaarke-rules-engine-r1 task 413a-4: the Recalculation area's registration builds ChangeSetStore by factory (so its owner question
         // goes to the registered app-only resolver), which names StoredFileService as a constructor argument. Registration only.
@@ -626,7 +631,15 @@ public sealed partial class ExternalFileStoreRouteCensusTests
     private const string Files = "Sprk.Bff.Api.Services.Finance.Files";
     private const string SubmissionService = "Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionService";
     private const string SubmitHandler = "Sprk.Bff.Api.Api.ExternalAccess.ExternalInvoiceSubmissionEndpoints::SubmitAsync";
+    private const string UpdateEventHandler = "Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints::UpdateEvent";
+    private const string ReleaseInForce = "Sprk.Bff.Api.Services.Rules.Closures.ClosureReleaseInForce";
     private const string DeleteDocumentHandler = "Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints::DeleteOwnDocument";
+
+    /// <summary>#4428 (spaarke-rules-engine-r1, agreed with uac-r2): why the external event PATCH may ask the applied rules release.</summary>
+    private const string ReleaseWhy =
+        "RenewalTaskCloseGuard, after the route's own read and edit checks and only for a change to Completed of an engine Task, asks whether the Task's type records an Action when it is completed. "
+        + "The store reads the two files of the applied release by their own deterministic ids, never by anything the caller sends; the caller gets one fixed refusal or none, and no file, name, id or "
+        + "content of the release.";
 
     private static string Id(string handler, string kind, string from, string to) => $"{handler} => {kind}: {from} -> {to}";
 
@@ -656,6 +669,14 @@ public sealed partial class ExternalFileStoreRouteCensusTests
             "DocumentCheckoutService.DeleteAsync counts (OData, app-only, ids not returned) the Stored Files that name the caller's own document as their source document, "
             + "and the route answers only a generic 'in use' refusal (ExternalProjectDataEndpoints InvoiceSourceDeleteResult). No Stored File content, name, id or count "
             + "reaches the caller. A Procedure source has no source document, so it can never be counted."),
+
+        // ── A yes or no from the applied rules release ──
+        [Id(UpdateEventHandler, "NotOnAnExternalRoute member", ReleaseInForce + "::ReadAsync", "Sprk.Bff.Api.Services.Rules.Store.RuleStore::LoadCurrentAsync")] = new(
+            "PATCH /api/v1/external/events/{id}",
+            ReleaseWhy),
+        [Id(UpdateEventHandler, "file store type resolved or held", ReleaseInForce + "::ReadAsync", "RuleStore")] = new(
+            "PATCH /api/v1/external/events/{id}",
+            ReleaseWhy),
 
         // ── Shared infrastructure: static tables that NAME the table, none a query (the closure reaches them through a static field read) ──
         [Id(AnyHandler, "table-name literal", "Sprk.Bff.Api.Services.Access.SecureChildLineage::.cctor", "sprk_storedfile")] = new(

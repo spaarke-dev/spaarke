@@ -150,7 +150,7 @@ public class DailyBriefingCollector : ICodedWorkflow
     /// Per-user briefing date windows, sourced from the caller's Display Parameters
     /// (sprk_userpreference: Due-soon window + Recency window) and applied to the
     /// deterministic collector queries. <see cref="DueWithinDays"/> bounds the upcoming
-    /// tasks/events look-ahead (NextXDays); <see cref="RecencyHours"/> bounds the
+    /// tasks/events look-ahead (today and the N days after it); <see cref="RecencyHours"/> bounds the
     /// documents/matters/projects modified-on look-back. <see cref="Default"/> reproduces
     /// the pre-wiring fixed 5-day behavior for callers that pass no options.
     /// </summary>
@@ -258,6 +258,13 @@ public class DailyBriefingCollector : ICodedWorkflow
     public string WorkflowClassRef => nameof(DailyBriefingCollector);
 
     /// <inheritdoc />
+    public bool PutsArgumentsInPrompt => false;
+
+    /// <inheritdoc />
+    /// <remarks>True: it resolves the ids of the caller's records and queries those records as the caller, and returns them.</remarks>
+    public bool OnlyReads => true;
+
+    /// <inheritdoc />
     /// <remarks>
     /// FR-P0-06 convention entry point: requires <see cref="CodedWorkflowContext.UserId"/>
     /// (the collector queries Dataverse scoped to the acting user) and delegates to
@@ -333,7 +340,7 @@ public class DailyBriefingCollector : ICodedWorkflow
 
         // ── Phase 2: read each channel AS THE CALLER, in parallel.
         var results = await Task.WhenAll(
-            QueryUpcomingTasksAsync(systemUserId, events, matters, projects, w.DueWithinDays, ct),
+            QueryUpcomingTasksAsync(systemUserId, events, matters, projects, w.DueWithinDays, userDay, ct),
             QueryOverdueTasksAsync(systemUserId, events, matters, projects, userDay, ct),
             QueryDocumentsAsync(systemUserId, documents, matters, projects, w.RecencyHours, ct),
             QueryMattersAsync(systemUserId, matters, w.RecencyHours, ct),
@@ -938,28 +945,40 @@ public class DailyBriefingCollector : ICodedWorkflow
     };
 
     /// <summary>
-    /// Upcoming Tasks — sprk_event of type Task, due in the next N days, status Open.
+    /// Upcoming Tasks — sprk_event of type Task, due today (the caller's local day) or in the N days after it, status Open.
     /// For the caller: the event itself, or its regarding matter / project.
     /// </summary>
-    private Task<ChannelResult> QueryUpcomingTasksAsync(
+    private async Task<ChannelResult> QueryUpcomingTasksAsync(
         Guid systemUserId,
         PeopleSet events,
         PeopleSet matters,
         PeopleSet projects,
         int dueWithinDays,
+        Lazy<Task<UserDay>> userDay,
         CancellationToken ct)
     {
-        var days = dueWithinDays.ToString(CultureInfo.InvariantCulture);
-        return QueryEventsAsync(
+        // The window as two dates, from the same local today that ends Overdue: a task due today is in this channel. A relative operator (NextXDays) does not say
+        // whether its first day is today.
+        var today = await TaskChannelsTodayAsync(events, matters, projects, userDay).ConfigureAwait(false);
+        return await QueryEventsAsync(
             ChannelUpcomingTasks,
             systemUserId,
             events,
             matters,
             projects,
             // sprk_duedate within the user's Due-soon window (days). D-27: never sprk_finalduedate.
-            $"Microsoft.Dynamics.CRM.NextXDays(PropertyName='sprk_duedate',PropertyValue={days})",
-            ct);
+            $"Microsoft.Dynamics.CRM.OnOrAfter(PropertyName='sprk_duedate',PropertyValue='{DataverseDateOnly.Format(today)}')"
+            + $" and Microsoft.Dynamics.CRM.OnOrBefore(PropertyName='sprk_duedate',PropertyValue='{DataverseDateOnly.Format(today.AddDays(dueWithinDays))}')",
+            ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The day the two task channels meet at: the caller's LOCAL today (task 098 / D-25). With nothing FOR the caller nothing is read, so the time zone is not read either.
+    /// </summary>
+    private async Task<DateOnly> TaskChannelsTodayAsync(PeopleSet events, PeopleSet matters, PeopleSet projects, Lazy<Task<UserDay>> userDay) =>
+        events.Ids.Count + matters.Ids.Count + projects.Ids.Count > 0
+            ? (await userDay.Value.ConfigureAwait(false)).Today
+            : DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
 
     /// <summary>
     /// Overdue Tasks — sprk_event of type Task, due before the caller's local today (D-43), status Open.
@@ -977,10 +996,7 @@ public class DailyBriefingCollector : ICodedWorkflow
         // day (task 098 / D-25: the person the briefing is for). Upcoming starts AT today, so a task due in the past or
         // in the Due-soon window is in exactly one task channel; the former "on or before today - 5" left tasks due
         // 1-4 days ago in neither. Same boundary as High Priority's ClassifyAction ("Overdue" = due < today).
-        // Nothing FOR the caller → nothing is read, so the time zone is not read either.
-        var today = events.Ids.Count + matters.Ids.Count + projects.Ids.Count > 0
-            ? (await userDay.Value.ConfigureAwait(false)).Today
-            : DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
+        var today = await TaskChannelsTodayAsync(events, matters, projects, userDay).ConfigureAwait(false);
         var cutoff = DataverseDateOnly.Format(today.AddDays(-1));
         return await QueryEventsAsync(
             ChannelOverdueTasks,

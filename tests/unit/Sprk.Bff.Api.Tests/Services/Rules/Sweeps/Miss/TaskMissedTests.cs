@@ -211,6 +211,21 @@ public sealed class TaskMissedTests
         _world.Submitted.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "408b-2: the record of a passed date never asks for a close with a list: it records and submits as before, although the Task was closed with one and opened again")]
+    public async Task APassedDate_AsksForNoCloseRecord()
+    {
+        var task = _world.AddTask(Yesterday, ruleKey: MissWorld.DeadlineRule, version: 1, member: "ssp");
+        task[EngineEventColumns.FieldProvenance] = $"{{\"{EngineEventColumns.CompletionOutcome}\":{{\"source\":\"Human\",\"closedBy\":\"{MissWorld.Person:D}\",\"closeId\":\"{Guid.NewGuid():D}\"}}}}";
+        task.Sealed();
+        _world.CompletionRuns = new Closures.NoCloseRecords(_world.Dataverse.Object);
+
+        var result = await _world.Actions().RecordMissAsync(new MissedTask(task.Id, Yesterday, MissRunId.For(task.Id, Yesterday)), "corr-408b", null, CancellationToken.None);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+        _world.Creator.Creates.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "411c-2: a malformed stamp is a deterministic refusal, never a retried fault")]
     public async Task AMalformedStamp_IsRefused_NotRetried()
     {

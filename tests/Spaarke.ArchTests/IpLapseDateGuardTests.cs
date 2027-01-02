@@ -13,8 +13,8 @@ namespace Spaarke.ArchTests;
 /// callers, by full signature.
 /// </summary>
 /// <remarks>
-/// <para><b>The lists.</b> The planning has one caller, the answer. The answer has none in this build: IP's gateway is added here, under uac-r2's review, in the change that makes
-/// the call. Every reference counts: a call, a call in a lambda and a method group.</para>
+/// <para><b>The lists.</b> The planning has one caller, the answer. The answer has one: IP's gateway (<c>RulesEngineIpGateway.LastPayableDateAsync</c>), under uac-r2's review; who may
+/// call the gateway's method is pinned by <c>IpLapseGuardTests</c>. Every reference counts: a call, a call in a lambda and a method group.</para>
 /// <para><b>Enforced by this test</b> (compiled IL of <c>Sprk.Bff.Api</c>), with must-fire controls (a call, a lambda, a method group) and a must-not-fire control (the name alone).</para>
 /// <para><b>Not covered:</b> reflection.</para>
 /// </remarks>
@@ -30,7 +30,10 @@ public sealed class IpLapseDateGuardTests
         "System.Guid", "System.Guid", "System.Int32", Caller, Ct);
 
     /// <summary>The methods that may call <see cref="Answer"/>.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AnswerCallers = new HashSet<MemberSig>();
+    internal static readonly IReadOnlySet<MemberSig> AnswerCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway", "LastPayableDateAsync", "System.Guid", "System.Guid", "System.Int32", Ct),
+    };
 
     /// <summary>The methods that may call <see cref="Planning"/>.</summary>
     internal static readonly IReadOnlySet<MemberSig> PlanningCallers = new HashSet<MemberSig> { Answer };

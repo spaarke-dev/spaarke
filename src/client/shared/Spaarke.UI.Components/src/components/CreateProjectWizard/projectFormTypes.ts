@@ -22,18 +22,6 @@ export interface ICreateProjectFormState {
   practiceAreaName: string;
   /** Project Name — free text (required). Maps to sprk_name. */
   projectName: string;
-  /** Assigned Attorney — contact GUID. */
-  assignedAttorneyId: string;
-  /** Display name of the assigned attorney. */
-  assignedAttorneyName: string;
-  /** Assigned Paralegal — contact GUID. */
-  assignedParalegalId: string;
-  /** Display name of the assigned paralegal. */
-  assignedParalegalName: string;
-  /** Assigned Outside Counsel — sprk_organization GUID. */
-  assignedOutsideCounselId: string;
-  /** Display name of the assigned outside counsel organization. */
-  assignedOutsideCounselName: string;
   /** Description — free text, multi-line (optional). Maps to sprk_projectdescription. */
   description: string;
   /**
@@ -54,12 +42,6 @@ export const EMPTY_PROJECT_FORM: ICreateProjectFormState = {
   practiceAreaId: '',
   practiceAreaName: '',
   projectName: '',
-  assignedAttorneyId: '',
-  assignedAttorneyName: '',
-  assignedParalegalId: '',
-  assignedParalegalName: '',
-  assignedOutsideCounselId: '',
-  assignedOutsideCounselName: '',
   description: '',
   isSecure: false,
 };

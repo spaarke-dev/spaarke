@@ -238,6 +238,9 @@ public sealed class TodoGenerationService : IScheduledJob
     // Secure team when that record is secure. Never app-owned: with no record at all, the to-do is not created.
     private Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver? _ownership;
 
+    // #4948: the shared step after a direct create (CreateTodoAsync). Lazily resolved alongside _dataverse.
+    private CoreAncestorAfterWriteRestamp? _restamp;
+
     // Data onboarding task 016 (FR-19): every rule asks the guard about its row before anything else, so a migrated row of
     // an unreleased batch, and a migrated history event at any time, never produces a to-do. Lazily resolved alongside
     // _dataverse (it reads batch status through the same Dataverse service).
@@ -322,10 +325,10 @@ public sealed class TodoGenerationService : IScheduledJob
             ResultJson: $"{{\"created\":{created},\"skipped\":{skipped},\"failed\":{failed}}}");
     }
 
-    private bool TryEnsureDependencies()
+    internal bool TryEnsureDependencies()
     {
         if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null
-            && _guard is not null)
+            && _guard is not null && _restamp is not null)
         {
             return true;
         }
@@ -348,6 +351,7 @@ public sealed class TodoGenerationService : IScheduledJob
             _ownership ??= _serviceProvider
                 .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
             _guard ??= _serviceProvider.GetRequiredService<MigrationGuard>();
+            _restamp ??= _serviceProvider.GetRequiredService<CoreAncestorAfterWriteRestamp>();
             return true;
         }
         catch (Exception ex)
@@ -1384,7 +1388,15 @@ public sealed class TodoGenerationService : IScheduledJob
             _logger,
             ct).ConfigureAwait(false);
 
-        return await _dataverse!.CreateAsync(entity, ct);
+        var todoId = await _dataverse!.CreateAsync(entity, ct);
+        // #4948: set by TryEnsureDependencies, which every production pass runs first.
+        if (_restamp is not null)
+        {
+            await _restamp.RestampAfterCreateAsync(EntityTodo, todoId, entity.Attributes.Keys.ToArray(), _logger, "To-do")
+                .ConfigureAwait(false);
+        }
+
+        return todoId;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -1523,6 +1535,13 @@ public sealed class TodoGenerationService : IScheduledJob
                 var type = query.Criteria.AddFilter(LogicalOperator.Or);
                 type.AddCondition("sprk_eventtypecode", ConditionOperator.Null);
                 type.AddCondition("sprk_eventtypecode", ConditionOperator.NotEqual, Sprk.Bff.Api.Services.Rules.Intake.Gate.DocketCandidate.TypeCode);
+
+                // Rules engine task 405m: the daily renewal check keeps its own Tasks up to date, so they get no To Do. An event without a mark stays.
+                var mark = query.Criteria.AddFilter(LogicalOperator.Or);
+                mark.AddCondition(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.ClosureGroup, ConditionOperator.Null);
+                mark.AddCondition(
+                    Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.ClosureGroup, ConditionOperator.DoesNotBeginWith,
+                    Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck.Findings.RenewalFindingTasks.MarkStart);
 
                 // Deterministic order — the same as Rules 1 and 3 (DataverseWebApiService.BuildEventQueryUrl): due date
                 // ascending, newest first, then the id as the final tiebreak, so pages never overlap or skip rows.

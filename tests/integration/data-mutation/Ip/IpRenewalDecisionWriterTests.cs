@@ -42,6 +42,9 @@ public sealed partial class IpRenewalDecisionWriterTests
     private readonly Microsoft.Extensions.Time.Testing.FakeTimeProvider _time = new(new DateTimeOffset(2026, 5, 3, 8, 0, 0, TimeSpan.Zero));
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
+
+    /// <summary>The person holds Write on the row at each write.</summary>
+    private static Task<bool> MayWrite(CancellationToken ct) => Task.FromResult(true);
     private readonly LosableLease _lease = new();
     private static readonly Guid BffApplication = Guid.Parse("06400000-0000-4000-8000-0000000000ac");
     private Exception? _identityFault;
@@ -56,7 +59,12 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     public IpRenewalDecisionWriterTests()
     {
-        _rights[Right] = new Entity(IpRenewalPeriodWriter.RightTable, Right) { ["statecode"] = new OptionSetValue(0) };
+        _rights[Right] = new Entity(IpRenewalPeriodWriter.RightTable, Right)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
+        };
+        _families[Family] = new Entity("sprk_ipfamily", Family);
         _renewals[Renewal] = RowAt(Renewal, Right, Me);
         _standingRecords = new StandingRecords(_records, RecordWriter);
 
@@ -78,7 +86,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
-            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time,
+            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync,
+            Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, _time,
             Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _log, _bffApplications);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
@@ -349,7 +358,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "it names no right": Row.Attributes.Remove("sprk_rightid"); break;
             case "it names a design item": Row["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", Guid.NewGuid()); break;
             case "it names another period": Row["sprk_periodnumber"] = 9; break;
-            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000006); break;
+            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000007); break;
             case "its creator is not found": Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.MissingUser); break;
             case "it names another right":
                 Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);

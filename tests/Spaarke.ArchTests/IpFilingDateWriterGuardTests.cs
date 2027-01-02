@@ -3,6 +3,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Data;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -62,6 +63,9 @@ public class IpFilingDateWriterGuardTests
         ["Spaarke.Dataverse.Ip.IpBaseDateMap::.cctor"] = (false, "The shared map from a creating Action's code to its date column; no row is touched."),
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ParseChange"] = (true, "Reads the request body into the named dates; ApplyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Dataverse.CallerWriteAuthorization::.cctor"] = (false, "The secured columns a person may still name on a new right; the create's own rule decides the date."),
+        ["Sprk.Bff.Api.Services.Ip.IpFactSource::ReadCoreAsync"] = (true, "Reads the right and its related rights with the library's list of columns; it sets only its own in-memory maps by id, and writes no row."),
+        ["Spaarke.Rules.Data.IpFactReadList::get_ByTable"] = (true, "The map from a table to the names of the columns a run must be able to read; no row is touched."),
+        ["Spaarke.Rules.Data.IpFactPageReader::ReadRightsAsync"] = (true, "Reads a page of rights and the parents of their filing dates with the library's lists of columns; it sets only its own in-memory maps by id, and writes no row."),
         ["Sprk.Bff.Api.Services.Ip.IpFactsChangedJob::TakersBelowAsync"] = (false,
             "Looks for the rights below that still need the date, or the move of an Action that runs from it; IpPctFilingDateCorrection.CopyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::.cctor"] = (false, "The closed set of columns of the application's write (IpKeyFieldApplicationWriteGuardTests); ApplyAsync decides and writes."),
@@ -73,6 +77,9 @@ public class IpFilingDateWriterGuardTests
 
     /// <summary>The shared lists and lookups that hold the column.</summary>
     private static readonly HashSet<string> Lists = new(StringComparer.Ordinal) { "BaseDateColumns", "BaseDateColumnOf", "ColumnByActionCode", "RightDateColumns" };
+
+    /// <summary>The library's lists that hold the column, by type too: another type has a list with one of these names.</summary>
+    private static readonly HashSet<string> LibraryLists = new(StringComparer.Ordinal) { nameof(IpFactRows.RightColumns), nameof(IpFactRows.FilingDateParentColumns) };
 
     private static readonly HashSet<string> SetNames = new(StringComparer.Ordinal) { "set_Item", "Add", "TryAdd", "SetAttributeValue", "Propose" };
 
@@ -106,7 +113,8 @@ public class IpFilingDateWriterGuardTests
         static bool Names(Instruction instruction) => instruction.Operand switch
         {
             string => IsTheColumn(instruction),
-            FieldReference field => Lists.Contains(field.Name),
+            FieldReference field => Lists.Contains(field.Name)
+                || LibraryLists.Contains(field.Name) && field.DeclaringType.FullName == typeof(IpFactRows).FullName,
             MethodReference method => Lists.Contains(method.Name.StartsWith("get_", StringComparison.Ordinal) ? method.Name[4..] : method.Name),
             _ => false,
         };
@@ -126,7 +134,9 @@ public class IpFilingDateWriterGuardTests
     {
         using var bff = Module(typeof(Program));
         using var shared = Module(typeof(DataverseServiceClientImpl));
-        var found = Found(bff).Concat(Found(shared)).ToList();
+        using var library = Module(typeof(IpRenewalHistorySource)); // code the BFF uses from the library
+        Assert.Contains(library.GetTypes(), t => t.FullName == typeof(IpFilingDateFact).FullName);
+        var found = Found(bff).Concat(Found(shared)).Concat(Found(library)).ToList();
 
         var unlisted = found.Where(m => !Writers.ContainsKey(m.Method) && !(Reviewed.TryGetValue(m.Method, out var reviewed) && (m.ListOnly || !reviewed.ListOnly)))
             .Select(m => m.Method).ToList();
@@ -209,16 +219,30 @@ public class IpFilingDateWriterGuardTests
     [Fact(DisplayName = "IP filing date: no other server project names it")]
     public void NoOtherServerProjectNamesTheColumn()
     {
-        var scanned = new[] { "src/server/api/Sprk.Bff.Api/", "src/server/shared/Spaarke.Dataverse/" };
         var named = SourceScan.ServerSourceFiles().Select(f => (File: f, Path: SourceScan.Relative(f).Replace('\\', '/')))
-            .Where(f => !scanned.Any(s => f.Path.StartsWith(s, StringComparison.Ordinal)) && NamesInCode(SourceScan.ReadLines(f.File)))
+            .Where(f => NamedOutside(f.Path, () => SourceScan.ReadLines(f.File)))
             .Select(f => f.Path).ToList();
 
-        Assert.True(named.Count == 0, "Name the filing date only in the BFF or Spaarke.Dataverse, which this guard scans, or widen the scan:\n  " + string.Join("\n  ", named));
+        Assert.True(named.Count == 0, "Name the filing date only in the BFF, Spaarke.Dataverse or Spaarke.Rules.Data, which this guard scans, or widen the scan:\n  " + string.Join("\n  ", named));
         Assert.True(NamesInCode(["row[\"sprk_filingdate\"] = date;"]));
         Assert.True(NamesInCode(["row[IpBaseDateMap.FilingDateColumn] = date;"]));
         Assert.False(NamesInCode(["// sprk_filingdate", "row[\"sprk_targetfilingdate\"] = date;"]));
     }
+
+    [Theory(DisplayName = "IP filing date controls: a file outside the three scanned folders that names it fires, one inside does not")]
+    [InlineData("src/server/services/Sprk.Rules.Job/NewWriter.cs", true)]
+    [InlineData("src/server/shared/Spaarke.Rules/NewWriter.cs", true)]
+    [InlineData("src/server/shared/Spaarke.Rules.Data/NewReader.cs", false)]
+    [InlineData("src/server/shared/Spaarke.Dataverse/NewReader.cs", false)]
+    [InlineData("src/server/api/Sprk.Bff.Api/NewReader.cs", false)]
+    public void AFileOutsideTheScannedFolders_Fires(string path, bool fires) =>
+        Assert.Equal(fires, NamedOutside(path, () => ["row[\"sprk_filingdate\"] = date;"]));
+
+    /// <summary>The folders whose compiled code <see cref="EveryWriterOfTheFilingDateIsListed"/> reads.</summary>
+    private static readonly string[] ScannedFolders = ["src/server/api/Sprk.Bff.Api/", "src/server/shared/Spaarke.Dataverse/", RulesDataLibrary.Folder];
+
+    private static bool NamedOutside(string path, Func<IEnumerable<string>> lines) =>
+        !ScannedFolders.Any(s => path.StartsWith(s, StringComparison.Ordinal)) && NamesInCode(lines());
 
     private static bool NamesInCode(IEnumerable<string> lines)
     {
@@ -236,12 +260,13 @@ public class IpFilingDateWriterGuardTests
                      (nameof(IpFilingDateLiteralWriterFixture) + "::Write", false), (nameof(IpFilingDateConstantWriterFixture) + "::Derive", false),
                      (nameof(IpFilingDateListWriterFixture) + "::Copy", true), (nameof(IpFilingDateAttributeWriterFixture) + "::Set", false),
                      (nameof(IpFilingDateJsonWriterFixture) + "::Write", false),
+                     (nameof(IpFilingDateRightColumnsWriterFixture) + "::Copy", true), (nameof(IpFilingDateParentColumnsWriterFixture) + "::Copy", true),
                  })
         {
             Assert.Contains((FixtureNamespace + fires, listOnly), found);
         }
 
-        foreach (var quiet in new[] { nameof(IpFilingDateReaderFixture), nameof(IpFilingDateLongerNameFixture), nameof(IpFilingDateOtherColumnFixture) })
+        foreach (var quiet in new[] { nameof(IpFilingDateReaderFixture), nameof(IpFilingDateLongerNameFixture), nameof(IpFilingDateOtherColumnFixture), nameof(IpFilingDateOtherListFixture) })
             Assert.DoesNotContain(found, m => m.Method.StartsWith(FixtureNamespace + quiet, StringComparison.Ordinal));
     }
 }
@@ -285,6 +310,38 @@ internal static class IpFilingDateJsonWriterFixture
 {
     internal static Task Write(IDataverseUserClient user, Guid id, CancellationToken ct) =>
         user.PatchAsync($"sprk_iprights({id})", "{\"sprk_filingdate\":null}", 1, ct);
+}
+
+/// <summary>MUST FIRE: the library's columns of a right.</summary>
+internal static class IpFilingDateRightColumnsWriterFixture
+{
+    internal static void Copy(Dictionary<string, object?> from, Dictionary<string, object?> to)
+    {
+        foreach (var column in IpFactRows.RightColumns)
+            to[column] = from[column];
+    }
+}
+
+/// <summary>MUST FIRE: the library's columns of a filing date's origin.</summary>
+internal static class IpFilingDateParentColumnsWriterFixture
+{
+    internal static void Copy(Dictionary<string, object?> from, Dictionary<string, object?> to)
+    {
+        foreach (var column in IpFactRows.FilingDateParentColumns)
+            to[column] = from[column];
+    }
+}
+
+/// <summary>MUST NOT FIRE: another type's list with the same name.</summary>
+internal static class IpFilingDateOtherListFixture
+{
+    private static readonly string[] RightColumns = ["sprk_grantdate"];
+
+    internal static void Copy(Dictionary<string, object?> from, Dictionary<string, object?> to)
+    {
+        foreach (var column in RightColumns)
+            to[column] = from[column];
+    }
 }
 
 /// <summary>MUST NOT FIRE: reads the column and sets nothing.</summary>

@@ -10,9 +10,18 @@
  * - Diagnostics are information, never defects (R4c-7, wave 4b fix A): every kind the projection or a plan can report has its own
  *   case, `NotStarted` and `ExpectedMilestoneRecorded` included, and an unknown kind is shown as information too.
  * - "Missed" is never shown: a status or outcome named so reads "Date passed" (owner 2026-12-12).
+ * - A Task a person left out is never a row: it has a list of its own, and is in no count (task 408b-2).
  */
 
-import type { RuleTimelineEntry, RuleTimelineProjection } from '@spaarke/ui-components';
+import {
+  RULE_LEFT_OUT_TEXT,
+  formatDateOnly,
+  parseDueDate,
+  type RuleLeftOutTaskKey,
+  type RuleTimelineEntry,
+  type RuleTimelineLeftOutTask,
+  type RuleTimelineProjection,
+} from '@spaarke/ui-components';
 
 export type TimelineTarget = { kind: 'right'; id: string } | { kind: 'family'; id: string };
 
@@ -41,6 +50,20 @@ export interface TimelineRow {
   projectedRule: { ruleKey: string; version: number | null; contentHash: string | null } | null;
   /** The 1-based member number of the row's right in a family view; null for a right view. */
   memberNumber: number | null;
+}
+
+/** One Task a person left out. */
+export interface LeftOutRow {
+  key: string;
+  /** As `TimelineRow.title`: a Task that was not created has no name, so its type code. */
+  title: string;
+  date: string;
+  /** Who left it out, and when. */
+  line: string;
+  hasReason: boolean;
+  /** How the reason is asked for. */
+  task: RuleLeftOutTaskKey;
+  memberLabel: string | null;
 }
 
 /** One possible next step. */
@@ -170,6 +193,29 @@ export function buildRows(
     });
   });
   return rows;
+}
+
+/** The Tasks people left out, in date order. The day it was done is the reader's own calendar day. */
+export function buildLeftOut(
+  members: ReadonlyArray<{ rightId: string; leftOut: readonly RuleTimelineLeftOutTask[] | null | undefined }>,
+  memberOrder?: readonly string[]
+): LeftOutRow[] {
+  return members
+    .flatMap(({ rightId, leftOut }) =>
+      (leftOut ?? []).map((left): LeftOutRow => {
+        const at = parseDueDate(left.leftOutAt);
+        return {
+          key: [rightId, left.actionId, left.ruleKey, left.memberKey].join('|'),
+          title: left.typeCode ?? kindLabel('Task'),
+          date: left.date,
+          line: RULE_LEFT_OUT_TEXT.leftOut(left.leftOutByName ?? null, at ? formatDateOnly(at) : left.leftOutAt),
+          hasReason: left.hasReason,
+          task: { actionId: left.actionId, rightId, ruleKey: left.ruleKey, memberKey: left.memberKey },
+          memberLabel: memberLabelFor(rightId, memberOrder),
+        };
+      })
+    )
+    .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1)); // ISO yyyy-MM-dd compares as text.
 }
 
 /** The words for a next step (`NextStepKind`). */

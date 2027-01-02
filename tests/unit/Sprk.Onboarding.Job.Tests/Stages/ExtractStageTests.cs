@@ -4,6 +4,8 @@ using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Sources.Canonical;
+using Sprk.Onboarding.Job.Sources;
+using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Staging;
 using Xunit;
 
@@ -38,9 +40,10 @@ public class ExtractStageTests
         fixture.Tables[OnboardingTables.Batches, StageFixture.BatchId].RowVersion.Should().Be(version);
     }
 
+    /// <summary>Nothing but the note for people, when the source could not be read.</summary>
     private static void NothingHappened(StageFixture fixture, string code)
     {
-        fixture.Staging.Writes.Should().BeEmpty();
+        fixture.Staging.Writes.Should().Equal(code == "ONBOARDING_SOURCE_UNREADABLE" ? ["report ExtractRefusal"] : []);
         fixture.Tables.Updates.Should().NotContain(update => update.Table == OnboardingTables.Batches);
         fixture.Logs.Lines.Should().Contain(line => line.Contains("Onboarding job refused") && line.Contains($"Code={code}") && line.Contains("ExitCode=1"));
         NoSourceTextIsLogged(fixture);
@@ -104,14 +107,11 @@ public class ExtractStageTests
         (await fixture.RowsAsync())["set_001"].Select(row => row.Values["CASE_ID"]).Should().Equal("1", "2", "3", "4", "5");
     }
 
-    [Theory]
-    [InlineData(ImportBatchStatus.Draft)]
-    [InlineData(ImportBatchStatus.Staged)]
-    [InlineData(ImportBatchStatus.Validated)]
-    public async Task Extract_RunsOnABatchThatIsNotApproved_AndWritesStatusAndTimeOnly(ImportBatchStatus status)
+    [Fact]
+    public async Task Extract_RunsOnAStagedBatch_AndWritesStatusAndTimeOnly()
     {
         using var fixture = await StageFixture.WithSourceAsync();
-        fixture.SetStatus(status);
+        fixture.SetStatus(ImportBatchStatus.Staged);
 
         (await fixture.JobAsync("extract", fixture.Queue("extract"))).Should().Be(JobExitCodes.Success);
 
@@ -155,7 +155,7 @@ public class ExtractStageTests
     // ---- refusals: the batch ----
 
     public static IEnumerable<object[]> ClosedStatuses() =>
-        Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Draft, ImportBatchStatus.Staged, ImportBatchStatus.Validated]).Select(status => new object[] { status });
+        Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Staged]).Select(status => new object[] { status });
 
     [Theory]
     [MemberData(nameof(ClosedStatuses))]
@@ -289,6 +289,136 @@ public class ExtractStageTests
         fixture.Logs.Lines.Should().Contain(line => line.Contains("SourceCode=header-repeated"));
     }
 
+    // ---- the note on a refused source ----
+
+    private static async Task<string?> NoteAsync(StageFixture fixture) =>
+        (await fixture.Staging.Inner.GetReportAsync(StageFixture.BatchId, StagingReportName.ExtractRefusal))?.ToString();
+
+    [Fact]
+    public async Task RefusedSource_LeavesANoteWithTheRunTheCodeAndTheNames_AndNothingElse()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Files.Add("CASES.csv", "CASE_ID,CASE_ID\nZebra-1,2\n");
+        var run = fixture.Queue("extract");
+
+        await RefusesAsync(fixture, "ONBOARDING_SOURCE_UNREADABLE", run);
+
+        (await NoteAsync(fixture)).Should().Be(
+            $"{{\"formatVersion\":1,\"batchId\":\"{StageFixture.BatchId:D}\",\"runId\":\"{run:D}\",\"code\":\"header-repeated\",\"files\":[\"CASES.csv\"],"
+            + "\"sets\":[],\"columns\":[],\"columnPositions\":[1,2],\"options\":[],\"cut\":false}");
+    }
+
+    [Fact]
+    public async Task RefusedSource_AgainForAnotherReason_ReplacesTheNote()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Files.Add("CASES.csv", "CASE_ID,CASE_ID\n1,2\n");
+        await fixture.JobAsync("extract", fixture.Queue("extract"));
+        fixture.Files.Add("CASES.csv", "CASE_ID,\n1,2\n");
+        var second = fixture.Queue("extract");
+
+        await fixture.JobAsync("extract", second);
+
+        (await NoteAsync(fixture)).Should().Contain($"{second:D}").And.Contain("header-empty").And.NotContain("header-repeated");
+    }
+
+    [Fact]
+    public async Task ExtractThatSucceeds_RemovesTheNote_AfterItsSummary()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Files.Add("CASES.csv", "CASE_ID,CASE_ID\n1,2\n");
+        await fixture.JobAsync("extract", fixture.Queue("extract"));
+        fixture.Files.Add("CASES.csv", "CASE_ID\n1\n");
+
+        (await fixture.JobAsync("extract", fixture.Queue("extract"))).Should().Be(JobExitCodes.Success);
+
+        (await NoteAsync(fixture)).Should().BeNull();
+        fixture.Staging.Writes.TakeLast(2).Should().Equal("report ExtractSummary", "remove report ExtractRefusal");
+    }
+
+    [Fact]
+    public async Task NoteThatCannotBeWritten_ChangesNothingAboutTheRefusal()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Files.Add("CASES.csv", "CASE_ID,CASE_ID\n1,2\n");
+        fixture.Staging.Unwritable = StagingReportName.ExtractRefusal;
+
+        await RefusesAsync(fixture, "ONBOARDING_SOURCE_UNREADABLE");
+
+        (await NoteAsync(fixture)).Should().BeNull();
+        fixture.Logs.Lines.Should().Contain(line => line.Contains("not written") && line.Contains("ExceptionType=InvalidOperationException"));
+    }
+
+    [Fact]
+    public async Task NoteThatCannotBeRemoved_ChangesNothingAboutTheExtract()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Staging.Unwritable = StagingReportName.ExtractRefusal;
+        var run = fixture.Queue("extract");
+
+        (await fixture.JobAsync("extract", run)).Should().Be(0);
+
+        fixture.Run(run).Status.Should().Be(ImportBatchStageRuns.StatusCompleted);
+        fixture.Logs.Lines.Should().Contain(line => line.Contains("not removed") && line.Contains("ExceptionType=InvalidOperationException"));
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Approved)]
+    [InlineData(ImportBatchStatus.Loading)]
+    public async Task BatchThatMayNotBeStaged_GetsNoNote_AlsoWhenItsSourceIsUnreadable(ImportBatchStatus status)
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        fixture.Files.Add("CASES.csv", "CASE_ID,CASE_ID\n1,2\n");
+        fixture.SetStatus(status);
+
+        await RefusesAsync(fixture, "ONBOARDING_BATCH_WRONG_STATE");
+
+        (await NoteAsync(fixture)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Note_CutsWhatIsTooMuch_AndSaysSo()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        var name = new string('a', ExtractRefusalNote.MaxNameLength - 1) + "\U0001F600b";
+        var refusal = new SourceReadException("columns-differ", "never written", new SourceNames
+        {
+            Files = [name],
+            Columns = [.. Enumerable.Range(1, ExtractRefusalNote.MaxNames + 1).Select(number => $"c{number}")],
+        });
+
+        await ExtractRefusalReport.WriteAsync(
+            fixture.Staging, StageFixture.BatchId, Guid.NewGuid(), refusal, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        var note = System.Text.Json.Nodes.JsonNode.Parse((await NoteAsync(fixture))!)!;
+        ((bool)note["cut"]!).Should().BeTrue();
+        ((string)note["files"]![0]!).Should().Be(name[..(ExtractRefusalNote.MaxNameLength - 1)]);
+        note["columns"]!.AsArray().Should().HaveCount(ExtractRefusalNote.MaxNames);
+        note.ToJsonString().Should().NotContain("never written");
+    }
+
+    [Fact]
+    public async Task Note_FullOfNamesOutsideAscii_IsStillOneThatCanBeRead()
+    {
+        using var fixture = await StageFixture.WithSourceAsync();
+        string[] names = [.. Enumerable.Repeat(new string('\u540D', ExtractRefusalNote.MaxNameLength), ExtractRefusalNote.MaxNames)];
+        var refusal = new SourceReadException("columns-differ", "", new SourceNames
+        {
+            Files = names,
+            Sets = names,
+            Columns = names,
+            Options = names,
+            ColumnPositions = [.. Enumerable.Repeat(int.MaxValue, ExtractRefusalNote.MaxNames)],
+        });
+
+        await ExtractRefusalReport.WriteAsync(
+            fixture.Staging, StageFixture.BatchId, Guid.NewGuid(), refusal, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        var bytes = (await fixture.Staging.Inner.GetReportAsync(StageFixture.BatchId, StagingReportName.ExtractRefusal))!.ToArray();
+        bytes.Length.Should().BeGreaterThan(128 * 1024).And.BeLessThanOrEqualTo(ExtractRefusalNote.MaxBytes);
+        ExtractRefusalNote.Read(bytes)!.Sets.Should().Equal(names);
+    }
+
     [Theory]
     [InlineData("legacy-ipms", true)]
     [InlineData("another-ipms", false)]
@@ -328,7 +458,7 @@ public class ExtractStageTests
     public async Task Extract_WhenTheBatchIsApprovedBeforeTheMove_StagesNothing_AndTheApprovalStands()
     {
         using var fixture = await StageFixture.WithSourceAsync();
-        fixture.SetStatus(ImportBatchStatus.Validated);
+        fixture.SetStatus(ImportBatchStatus.Staged);
         var run = fixture.Queue("extract");
         fixture.Staging.OnList = () =>
         {

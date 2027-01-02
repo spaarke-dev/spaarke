@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -39,15 +40,66 @@ namespace Spaarke.ArchTests;
 /// the candidate's right (<c>CallerRecordAccessProbe</c>, by <c>CandidateAuthorization.DecideRecordAsync</c>), on confirm, on correct and on finishing one. The
 /// recorder records only a stored confirmation that names its person, and creates the Action itself. Tested in <c>CandidateDispositionsTests</c> and
 /// <c>CandidateAccessAuthTests</c>. The recorder is reached only through the dispositions, pinned below.</para>
+/// <para>Task 408b-2: a person can leave out Tasks when an Action is recorded, and the first run of that Action has to find the choice. So each submit of a producer keeps the choice first, or
+/// <see cref="NoChoice"/> says why there can be none; a new producer does one of the two.</para>
+/// <para>Task 405o: <see cref="RenewalCheckStarter"/>, of the daily renewal check, is the fourth producer. No person is behind it and it records no Action: it starts the evaluation of an Action
+/// that is there, and only of one this application sealed for the right that is checked, or of IP's own Action at the id computed from that right (<c>RenewalStartActions</c>); a person's Action
+/// is never one of them. Directly before each submit it reads the right, the Action, its runs and the stored choices again and decides again. Tested in <c>RenewalStartActionsTests</c> and
+/// <c>RenewalCheckStarterTests</c>. It is also the one caller of the factory of a check pass, whose pass key is reserved (<see cref="EvaluateActionJobHandler.CreateCheckPassJob"/>), and the
+/// sweep is the one caller of the starter; both are pinned below, each with what is asked first.</para>
 /// Enforced by: this IL scan (CI and the Stop hook), with a must-fire control per form and must-not-fire controls.
 /// </summary>
 public sealed class EvaluateActionProducerGuardTests
 {
-    /// <summary>The handler (with its partial parts and nested types), its payload record, and the three producers (task 412: the IP entry point; task 500b: the recorder of a docket candidate's Action).</summary>
-    private static readonly Type[] Producers =
-        [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder)];
+    /// <summary>The methods that submit an evaluation without keeping a choice first, each with why the Action can have none.</summary>
+    private static readonly IReadOnlyDictionary<string, string> NoChoice = new SortedDictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["CompletionActionEnqueuer.RecordMissAsync"] = "The Action of a passed date: no person records it, so nobody can leave anything out.",
+        ["RenewalCheckStarter.Work.JobOf"] = "An Action that is there already. The decision before each submit asks for a choice whose row is still to come (RunRecorder.CloseChoiceToComeAsync), and nothing is started while there is one.",
+        ["IpActionEntry.RaiseAsync"] = "IP's own Action. An engine row (EvaluateActionJobHandler.ClaimsEngine) is refused there, so it never submits a completion Action or a candidate's whose choice is still to come.",
+    };
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The methods of <paramref name="types"/> that submit an evaluation of an Action and do not call <c>KeepChoiceAsync</c> before it.</summary>
+    private static string[] SubmitsWithoutAChoice(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .GroupBy(r => (r.Caller, r.CallerMethod))
+            .Where(body => body.Any(r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateJob)))
+            .Where(body => !body.TakeWhile(r => r.Target.Name != nameof(JobSubmissionService.SubmitJobAsync)).Any(r => r.Target.Name == "KeepChoiceAsync"))
+            .Select(body => $"{IlCallScan.Outermost(body.Key.Caller).Name}.{IlCallScan.SourceMethodName(body.Key.Caller, body.Key.CallerMethod)}")
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "408b-2: every submit of an Action's evaluation keeps what a person left out first, or is listed with why there can be nothing")]
+    public void EverySubmit_KeepsTheChoiceFirst()
+    {
+        var found = SubmitsWithoutAChoice(BffTypes.Value.Where(t => IlCallScan.Outermost(t) != typeof(EvaluateActionJobHandler)));
+        Assert.True(found.SequenceEqual(NoChoice.Keys, StringComparer.Ordinal),
+            "An evaluation that starts before the choice row is there creates the Tasks a person left out. Keep the choice before SubmitJobAsync, or list the method in NoChoice with why there can be none. Found:\n"
+            + string.Join("\n", found));
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(IpActionEntry))),
+            r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.ClaimsEngine));
+        Assert.Contains(IlCallScan.MethodReferences(IlCallScan.WithNested(typeof(RenewalStartActions))),
+            r => r.Target.DeclaringType == typeof(RunRecorder) && r.Target.Name == nameof(RunRecorder.CloseChoiceToComeAsync));
+    }
+
+    [Fact(DisplayName = "408b-2 controls: a submit without the choice, and one before it, fire; one after it does not")]
+    public void TheChoiceScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(ChoiceControlNone), typeof(ChoiceControlAfter) })
+            Assert.Equal(new[] { $"{control.Name}.Run" }, SubmitsWithoutAChoice(IlCallScan.WithNested(control)));
+        Assert.Empty(SubmitsWithoutAChoice(IlCallScan.WithNested(typeof(ChoiceControlBefore))));
+    }
+
+    /// <summary>The handler (with its partial parts and nested types), its payload record, and the four producers (task 412: the IP entry point; task 500b: the recorder of a docket candidate's Action; task 405o: the starter of the renewal check).</summary>
+    private static readonly Type[] Producers =
+        [typeof(EvaluateActionJobHandler), typeof(EvaluateActionPayload), typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder), typeof(RenewalCheckStarter)];
+
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
 
     /// <summary>The outermost types (not in <see cref="Producers"/>) that create an evaluate-action job or its payload, by form.</summary>
     private static (Type Type, string Form)[] ProducersOutside(IEnumerable<Type> types)
@@ -69,7 +121,7 @@ public sealed class EvaluateActionProducerGuardTests
             .ToArray();
     }
 
-    [Fact(DisplayName = "411c S2 ruling A, 412, 500b: only CompletionActionEnqueuer, IpActionEntry and CandidateActionRecorder produce an evaluate-action job (a person's Action is never enqueued without a user right check)")]
+    [Fact(DisplayName = "411c S2 ruling A, 412, 500b, 405o: only CompletionActionEnqueuer, IpActionEntry, CandidateActionRecorder and RenewalCheckStarter produce an evaluate-action job (a person's Action is never enqueued without a user right check)")]
     public void OnlyTheKnownProducers_ProduceEvaluateActionJobs()
     {
         var outside = ProducersOutside(BffTypes.Value);
@@ -79,7 +131,7 @@ public sealed class EvaluateActionProducerGuardTests
             string.Join("\n", outside.Select(o => $"{o.Type.FullName} ({o.Form})")));
 
         // Armed, and not stale: each producer is found creating the job and the payload.
-        foreach (var producer in new[] { typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder) })
+        foreach (var producer in new[] { typeof(CompletionActionEnqueuer), typeof(IpActionEntry), typeof(CandidateActionRecorder), typeof(RenewalCheckStarter) })
         {
             var types = IlCallScan.WithNested(producer).ToArray();
             Assert.Contains(IlCallScan.MethodReferences(types), r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateJob));
@@ -181,6 +233,161 @@ public sealed class EvaluateActionProducerGuardTests
             Assert.Equal([control], PeriodCallers(IlCallScan.WithNested(control)));
         Assert.Empty(PeriodCallers(IlCallScan.WithNested(typeof(TaskMissedCallerControlQuiet))));
     }
+
+    /// <summary>The outermost types that reference <see cref="EvaluateActionJobHandler.CreateCheckPassJob"/> (call or method group).</summary>
+    private static Type[] CheckPassCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(EvaluateActionJobHandler) && r.Target.Name == nameof(EvaluateActionJobHandler.CreateCheckPassJob))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "405o: only the starter of the renewal check makes the job of a check pass (EvaluateActionJobHandler.CreateCheckPassJob), once it decided again and kept that it starts it")]
+    public void OnlyTheStarter_StartsACheckPass()
+    {
+        var callers = CheckPassCallers(BffTypes.Value);
+        Assert.True(callers.SequenceEqual([typeof(RenewalCheckStarter)]),
+            "A check pass is started only by the renewal check (task 405o), which decides again on fresh reads first. Callers:\n" + string.Join("\n", callers.Select(c => c.FullName)));
+        var starter = IlCallScan.WithNested(typeof(RenewalCheckStarter)).ToArray();
+        Assert.Empty(SubmitsBeforeItsQuestions(starter));
+        Assert.Single(IlCallScan.MethodReferences(starter), r => r.Target.DeclaringType == typeof(JobSubmissionService)); // armed: its one submit is seen
+    }
+
+    /// <summary>What the starter asks before it submits, in this order.</summary>
+    private static readonly string[] AskedBeforeASubmit = [nameof(RenewalCheckService.DecideAgainAsync), nameof(RenewalCheckStore.ClaimStartAsync)];
+
+    /// <summary>The methods of <paramref name="types"/> that submit a job and do not call the questions of <see cref="AskedBeforeASubmit"/> before it, each after the one before.</summary>
+    private static string[] SubmitsBeforeItsQuestions(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .GroupBy(r => (r.Caller, r.CallerMethod))
+            .Where(body => body.Any(r => r.Target.DeclaringType == typeof(JobSubmissionService)))
+            .Where(body => !body.TakeWhile(r => r.Target.DeclaringType != typeof(JobSubmissionService)).Select(r => r.Target.Name).Where(AskedBeforeASubmit.Contains).SequenceEqual(AskedBeforeASubmit))
+            .Select(body => $"{IlCallScan.Outermost(body.Key.Caller).Name}.{IlCallScan.SourceMethodName(body.Key.Caller, body.Key.CallerMethod)}")
+            .Distinct()
+            .ToArray();
+
+    [Fact(DisplayName = "405o controls: a submit with no decision or no claim before it fires, and so does one before the claim; one after both does not")]
+    public void TheSubmitScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(StarterControlNoDecision), typeof(StarterControlNoClaim), typeof(StarterControlSubmitFirst) })
+            Assert.Equal(new[] { $"{control.Name}.Run" }, SubmitsBeforeItsQuestions(IlCallScan.WithNested(control)));
+        Assert.Empty(SubmitsBeforeItsQuestions(IlCallScan.WithNested(typeof(StarterControlInOrder))));
+    }
+
+    /// <summary>The outermost types, other than the starter itself, that reference <see cref="RenewalCheckStarter.RunAsync"/> (call or method group).</summary>
+    private static Type[] StarterCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(RenewalCheckStarter) && r.Target.Name == nameof(RenewalCheckStarter.RunAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(t => t != typeof(RenewalCheckStarter))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "405o: only the sweep of the renewal check runs its starter")]
+    public void OnlyTheSweep_RunsTheStarter()
+    {
+        var callers = StarterCallers(BffTypes.Value);
+        Assert.True(callers.SequenceEqual([typeof(RenewalCheckSweep)]),
+            "The starts are made after the walk over the rights, by the sweep (task 405o). Callers:\n" + string.Join("\n", callers.Select(c => c.FullName)));
+    }
+
+    [Fact(DisplayName = "405o controls: a call and a method group of the starter fire; a nameof does not")]
+    public void TheStarterCallerScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(StarterCallerControlDirect), typeof(StarterCallerControlMethodGroup) })
+            Assert.Equal([control], StarterCallers(IlCallScan.WithNested(control)));
+        Assert.Empty(StarterCallers(IlCallScan.WithNested(typeof(StarterCallerControlQuiet))));
+    }
+
+    [Fact(DisplayName = "405o controls: a call and a method group of CreateCheckPassJob fire; CreateJob and a nameof do not")]
+    public void TheCheckPassCallerScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(CheckPassCallerControlDirect), typeof(CheckPassCallerControlMethodGroup) })
+            Assert.Equal([control], CheckPassCallers(IlCallScan.WithNested(control)));
+        Assert.Equal([typeof(RenewalCheckStarter)], CheckPassCallers(IlCallScan.WithNested(typeof(RenewalCheckStarter)))); // the real caller is seen, and is the one that is allowed
+        foreach (var quiet in new[] { typeof(EvaluateProducerControlCreateJob), typeof(CheckPassCallerControlQuiet) })
+            Assert.Empty(CheckPassCallers(IlCallScan.WithNested(quiet)));
+    }
+}
+
+/// <summary>MUST FIRE (order of the starter): the start is kept and submitted, and nothing was decided again.</summary>
+internal static class StarterControlNoDecision
+{
+    internal static async Task Run(RenewalCheckStore store, JobSubmissionService jobs)
+    {
+        await store.ClaimStartAsync(null!, default, null!, default!, default);
+        await jobs.SubmitJobAsync(null!, default);
+    }
+}
+
+/// <summary>MUST FIRE (order of the starter): the start is not kept before it is submitted.</summary>
+internal static class StarterControlNoClaim
+{
+    internal static async Task Run(RenewalCheckService service, JobSubmissionService jobs)
+    {
+        await service.DecideAgainAsync(default, null!, default);
+        await jobs.SubmitJobAsync(null!, default);
+    }
+}
+
+/// <summary>MUST FIRE (order of the starter): the start is kept after it was submitted.</summary>
+internal static class StarterControlSubmitFirst
+{
+    internal static async Task Run(RenewalCheckService service, RenewalCheckStore store, JobSubmissionService jobs)
+    {
+        await service.DecideAgainAsync(default, null!, default);
+        await jobs.SubmitJobAsync(null!, default);
+        await store.ClaimStartAsync(null!, default, null!, default!, default);
+    }
+}
+
+/// <summary>MUST NOT FIRE (order of the starter): decided again, kept, submitted.</summary>
+internal static class StarterControlInOrder
+{
+    internal static async Task Run(RenewalCheckService service, RenewalCheckStore store, JobSubmissionService jobs)
+    {
+        await service.DecideAgainAsync(default, null!, default);
+        await store.ClaimStartAsync(null!, default, null!, default!, default);
+        await jobs.SubmitJobAsync(null!, default);
+    }
+}
+
+/// <summary>MUST FIRE (starter pin): a direct call.</summary>
+internal static class StarterCallerControlDirect
+{
+    internal static Task<RenewalStartCounts> Run(RenewalCheckStarter starter) => starter.RunAsync(null!, default!, 1, default, "c", default);
+}
+
+/// <summary>MUST FIRE (starter pin): the starter as a method group.</summary>
+internal static class StarterCallerControlMethodGroup
+{
+    internal static Func<Func<Task<RenewalCheckTick?>>, RenewalIdentityAnswer, int, TimeSpan, string, CancellationToken, Task<RenewalStartCounts>> Run(RenewalCheckStarter starter) => starter.RunAsync;
+}
+
+/// <summary>MUST NOT FIRE (starter pin): named only.</summary>
+internal static class StarterCallerControlQuiet
+{
+    internal static string Run() => nameof(RenewalCheckStarter.RunAsync);
+}
+
+/// <summary>MUST FIRE (check pass pin): a direct call of the factory.</summary>
+internal static class CheckPassCallerControlDirect
+{
+    internal static JobContract Run(Guid action, Guid right, RenewalCheckPassKey key) => EvaluateActionJobHandler.CreateCheckPassJob(action, right, null, key, "c");
+}
+
+/// <summary>MUST FIRE (check pass pin): the factory as a method group.</summary>
+internal static class CheckPassCallerControlMethodGroup
+{
+    internal static Func<Guid, Guid, Guid?, RenewalCheckPassKey, string, JobContract> Run() => EvaluateActionJobHandler.CreateCheckPassJob;
+}
+
+/// <summary>MUST NOT FIRE (check pass pin): names the factory without calling it.</summary>
+internal static class CheckPassCallerControlQuiet
+{
+    internal static string Run() => nameof(EvaluateActionJobHandler.CreateCheckPassJob);
 }
 
 /// <summary>MUST FIRE (renewal period pin): a direct call of the period path.</summary>
@@ -279,4 +486,34 @@ internal sealed class CandidateRecorderControlDirect(CandidateActionRecorder rec
 internal static class CandidateRecorderControlQuiet
 {
     internal static string Name() => nameof(ICandidateActionRecorder.RecordAsync);
+}
+
+/// <summary>MUST FIRE: a submit that keeps no choice.</summary>
+internal static class ChoiceControlNone
+{
+    internal static async Task Run(JobSubmissionService jobs) => await jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(null!, "c"), default);
+}
+
+/// <summary>MUST FIRE: the choice is kept after the submit.</summary>
+internal static class ChoiceControlAfter
+{
+    internal static async Task Run(JobSubmissionService jobs)
+    {
+        await jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(null!, "c"), default);
+        await KeepChoiceAsync();
+    }
+
+    private static Task KeepChoiceAsync() => Task.CompletedTask;
+}
+
+/// <summary>MUST NOT FIRE: the choice is kept first.</summary>
+internal static class ChoiceControlBefore
+{
+    internal static async Task Run(JobSubmissionService jobs)
+    {
+        await KeepChoiceAsync();
+        await jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(null!, "c"), default);
+    }
+
+    private static Task KeepChoiceAsync() => Task.CompletedTask;
 }

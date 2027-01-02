@@ -94,11 +94,23 @@ public static class IntakeRunCodes
     /// </summary>
     public const string TriageTooManySubjects = "intake.triage.too_many_subjects";
 
+    /// <summary>The harness filed what it could and left items it could not place (<see cref="IntakePersistedOutputs.UnplacedCounts"/>).
+    /// Unlike the other triage reasons it is decided after Persist, so the stored outputs carry it, not the route.</summary>
+    public const string TriageUnplacedItems = "intake.triage.unplaced_items";
+
     /// <summary>Task 016: the triage step's Signal trigger could not be queued; retried, then held (never Completed without it).</summary>
     public const string TriageTriggerNotQueued = "intake.triage_trigger_not_queued";
 
     /// <summary>Task 016 follow-up: the approval step's Signal trigger could not be queued; retried, then held (never marked as waiting without it).</summary>
     public const string ApprovalTriggerNotQueued = "intake.approval_trigger_not_queued";
+
+    /// <summary>The requester's status email could not be sent. For a run with nothing to return, the only answer its requester gets, it is
+    /// retried, then held; every other run records it and goes on.</summary>
+    public const string StatusEmailUnavailable = "intake.status_email_unavailable";
+
+    /// <summary>It is not known whether the requester of a run with nothing to return got their email, and it is not sent again: an
+    /// administrator looks in the mailbox's Sent Items and writes to the requester if it is not there.</summary>
+    public const string StatusEmailUnconfirmed = "intake.status_email_unconfirmed";
 
     /// <summary>
     /// Task 021a: a door created the run but its first <c>IntakeRun</c> job could not be sent. The run is held at Receive (status stays
@@ -209,6 +221,10 @@ public sealed record IntakeAwaitingStep(string Step, DateTimeOffset Since, bool 
 /// Those edits, codes and ids only, capped at <see cref="MaxStoredRefusedEdits"/> (the state column holds the run). Stored grouped by
 /// subject and source (<see cref="IntakeRefusedEditListConverter"/>, task 021 review F1).
 /// </param>
+/// <param name="NothingToReturn">The harness said that no document goes back to the requester. Absent when false.</param>
+/// <param name="UnplacedCounts">How many items each subject document left for a person (exact, by subject). Absent when none has any: a
+/// run that has it ends in manual triage after Persist, on this delivery or a later one.</param>
+/// <param name="UnplacedItems">Those items, numbers and codes only, at most <see cref="MaxStoredUnplacedItems"/>.</param>
 public sealed record IntakePersistedOutputs(
     IReadOnlyDictionary<string, Guid> DocumentIdsByRole,
     IReadOnlyDictionary<string, Guid> ResultIdsByKind,
@@ -217,8 +233,14 @@ public sealed record IntakePersistedOutputs(
     IReadOnlyList<string> ReturnDocumentRoles,
     string? SourceStandard = null,
     int RefusedEditCount = 0,
-    [property: JsonConverter(typeof(IntakeRefusedEditListConverter))] IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null)
+    [property: JsonConverter(typeof(IntakeRefusedEditListConverter))] IReadOnlyList<IntakeRefusedEdit>? RefusedEdits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool NothingToReturn = false,
+    IReadOnlyList<int>? UnplacedCounts = null,
+    IReadOnlyList<IntakeUnplacedItem>? UnplacedItems = null)
 {
+    /// <summary>The most unplaced items stored on the run; <see cref="UnplacedCounts"/> stay exact beyond it.</summary>
+    public const int MaxStoredUnplacedItems = 25;
+
     /// <summary>The most refused edits stored on the run; <see cref="RefusedEditCount"/> stays exact beyond it.</summary>
     public const int MaxStoredRefusedEdits = 25;
 }
@@ -925,8 +947,9 @@ public sealed record IntakeRunAdminView
 /// <summary>One page of <see cref="IntakeRunAdminView"/> rows, newest first.</summary>
 public sealed record IntakeRunAdminPage(IReadOnlyList<IntakeRunAdminView> Runs, bool HasMore);
 
-/// <summary>Task 041: a request a person started from an email, with no current run. Ids and the creation time only.</summary>
-public sealed record IntakeRequestWithoutRun(Guid RequestId, Guid CommunicationId, DateTimeOffset? CreatedOn);
+/// <summary>Tasks 041 and 044: a request a person started, with no current run. Ids and the creation time only.</summary>
+/// <param name="CommunicationId">The email it was started from; null for a stored document submitted from Copilot.</param>
+public sealed record IntakeRequestWithoutRun(Guid RequestId, Guid? CommunicationId, DateTimeOffset? CreatedOn);
 
 /// <summary>How <c>IntakeRunStore.RecordRedriveAsync</c> ended.</summary>
 public enum IntakeRedriveMarkOutcome
@@ -967,6 +990,9 @@ public sealed record IntakeRequestSnapshot
 
     /// <summary>The request is closed, returned or inactive: an email does not reopen it (task 040).</summary>
     public bool IsEnded { get; init; }
+
+    /// <summary>The request's row is inactive.</summary>
+    public bool IsInactive { get; init; }
 
     /// <summary>The <c>versionnumber</c> read, for the conditional stage write.</summary>
     public string? RowVersion { get; init; }
@@ -1036,6 +1062,10 @@ public sealed record IntakeReturnContext
     /// <summary>An administrator decided to finish the run without documents (<see cref="IntakeRunState.WithoutDocuments"/>): the door
     /// releases nothing and tells the requester that none are returned.</summary>
     public bool WithoutDocuments { get; init; }
+
+    /// <summary>The run has no document for the requester (<see cref="IntakePersistedOutputs.NothingToReturn"/>) and nobody approved it: the
+    /// door releases nothing, and a door whose message is written in the approver's name sends none.</summary>
+    public bool NothingToReturn { get; init; }
 
     /// <summary>Task 021b: the SPE version id of each output document when it was approved (<see cref="IntakeRunState.ApprovedVersions"/>,
     /// document id → version id). A document with no entry was not approved.</summary>

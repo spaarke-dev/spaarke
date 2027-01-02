@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
 
@@ -162,6 +163,46 @@ public partial class IpEndpointsContractTests
             new[] { ("id", (string?)shown.ToString("D")), ("name", "A widget") });
     }
 
+    /// <summary>The same list through the host: a mistake about a renewal follows the rights on the renewal rows of the administrator who asks.</summary>
+    [Fact]
+    public async Task TheUnfinishedFollowUps_ShowAMistake_OnlyWithTheAdministratorsOwnRightsOnTheRenewalRows()
+    {
+        var world = new InMemoryEntityWorld();
+        var mistake = IpPeriodCloseSamples.Mistake();
+        world.Add("sprk_ipright", mistake.RightId, ("sprk_name", "A widget"));
+        world.Add(IpRenewalPeriodWriter.Table, mistake.RenewalId, ("createdon", mistake.RowCreatedOn), ("sprk_rightid", new EntityReference("sprk_ipright", mistake.RightId)),
+            ("sprk_periodnumber", mistake.PeriodNumber), ("sprk_outcome", new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel)), ("sprk_decidedon", IpPeriodCloseSamples.ClosedAt));
+        var record = IpPeriodCloseSamples.Record(mistake, writer: DecisionRecordWriterTests.WriterUser);
+        record["modifiedonbehalfby"] = new EntityReference("systemuser", Guid.NewGuid());
+        IpReinstatementSamples.Store(world, record);
+        var user = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>(MockBehavior.Strict);
+        user.Setup(u => u.GetAsync(It.Is<string>(path => path.StartsWith("sprk_iprights?", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Sprk.Bff.Api.Infrastructure.Dataverse.DataverseUserResponse.Ok(200,
+                JsonSerializer.SerializeToElement(new { value = new[] { new { sprk_iprightid = mistake.RightId, sprk_name = "A widget" } } })));
+        var administrator = Guid.NewGuid();
+        var caller = new IpRenewalDecisionWriterTests.CallerDouble { Token = "test-token", Person = administrator };
+        caller.OnRenewals.On(world.Entities);
+        _factory.AppSlot.Set(world.Entities.Object);
+        _factory.CallerSlot.Set(user.Object);
+        _factory.ProbeSlot.Set(caller);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(new DecisionRecordWriterTests.Harness()));
+        _factory.MetadataSlot.Set(AnAdministrator());
+        async Task<IReadOnlyList<string?>> MistakesShown()
+        {
+            var response = await SendAsync(("GET", "/api/ip/admin/unfinished", null));
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("notRead").EnumerateArray().Select(k => k.GetString()).Should().NotContain(IpUnfinishedList.MistakeNotTrusted);
+            return [.. body.RootElement.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("kind").GetString())];
+        }
+
+        (await MistakesShown()).Should().Equal(IpUnfinishedList.MistakeNotTrusted);
+        caller.OnRenewals.Asked.Should().Equal((administrator, RenewalRowRights.Privilege), (administrator, mistake.RenewalId.ToString("D")));
+
+        caller.OnRenewals.Rows[mistake.RenewalId] = AccessRights.None;
+        (await MistakesShown()).Should().BeEmpty();
+    }
+
     /// <summary>On the same host, a caller without access gets the answer for a renewal that does not exist, and is told nothing of the availability.</summary>
     [Fact]
     public async Task TheRoutesAboutARenewal_WithoutAccess_AnswerAsForARenewalThatIsNotThere()
@@ -195,7 +236,7 @@ public partial class IpEndpointsContractTests
         preview.StatusCode.Should().Be(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
         using var shown = JsonDocument.Parse(await preview.Content.ReadAsStringAsync());
         shown.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-            "period", "dueDate", "lastPayableDate", "outcome", "rowVersion", "answers", "refusal", "closesOpenTasks");
+            "period", "dueDate", "lastPayableDate", "outcome", "rowVersion", "answers", "refusal", "closesOpenTasks", "paymentNotice");
         var rowVersion = shown.RootElement.GetProperty("rowVersion").GetString();
 
         var response = await SendAsync(("POST", $"/api/ip/renewals/{world.RenewalId:D}/close-period",
@@ -211,10 +252,52 @@ public partial class IpEndpointsContractTests
                 ["alreadyRecorded"] = "False",
                 ["followsWithDailyCheck"] = "False",
                 ["followUp"] = string.Empty,
+                ["paymentNotice"] = string.Empty,
             });
         world.Row().GetAttributeValue<OptionSetValue>("sprk_outcome").Value.Should().Be((int)IpFactCodes.OutcomePaidOtherChannel);
         world.Written.Should().ContainSingle();
         world.Engine.Raises.Should().ContainSingle();
+    }
+
+    /// <summary>The decision on a period through the writer that the host itself builds: the members of both answers, by their names on the wire, and no raise.</summary>
+    [Fact]
+    public async Task ChangeDecision_ThroughTheHostsOwnWriter_WritesTheRowAndRaisesNothing()
+    {
+        var world = InTheHost();
+        using var switchedOn = new SwitchedOn(_factory.Services.GetRequiredService<IConfiguration>());
+        var path = $"/api/ip/renewals/{world.RenewalId:D}/decision";
+
+        var preview = await SendAsync(("GET", path, null));
+        preview.StatusCode.Should().Be(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+        using var shown = JsonDocument.Parse(await preview.Content.ReadAsStringAsync());
+        shown.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(
+            "period", "dueDate", "lastPayableDate", "decision", "decidedBy", "outcome", "rowVersion", "paymentUnderWay", "instructionNotice", "answers", "refusal");
+        var answers = shown.RootElement.GetProperty("answers").EnumerateArray().ToList();
+        answers.Should().HaveCount(3);
+        foreach (var answer in answers)
+            answer.EnumerateObject().Select(p => p.Name).Should().Equal("decision", "reasonRequired", "followUp", "refusal");
+        (shown.RootElement.GetProperty("decidedBy").ValueKind, shown.RootElement.GetProperty("refusal").ValueKind).Should().Be((JsonValueKind.Null, JsonValueKind.Null));
+        var rowVersion = shown.RootElement.GetProperty("rowVersion").GetString();
+
+        var invalid = await RefusalAsync(await SendAsync(("POST", path, new { decision = "PAY", rowVersion, outcome = "PAID" })));
+        (invalid.Status, invalid.Code).Should().Be((HttpStatusCode.BadRequest, IpErrorCodes.RenewalCloseInvalid));
+        world.Written.Should().BeEmpty();
+
+        var response = await SendAsync(("POST", path, new { decision = "HOLD", reason = "why", rowVersion }));
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        JsonSerializer.Deserialize<JsonElement>(body).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.ToString()).Should().BeEquivalentTo(
+            new Dictionary<string, string>
+            {
+                ["renewalId"] = world.RenewalId.ToString("D"),
+                ["decision"] = "HOLD",
+                ["alreadyRecorded"] = "False",
+                ["followUp"] = string.Empty,
+            });
+        world.Row().GetAttributeValue<OptionSetValue>("sprk_decision").Value.Should().Be((int)IpRenewalDecisionRules.DecisionHold);
+        world.Written.Should().ContainSingle();
+        world.Engine.Raises.Should().BeEmpty();
     }
 
     /// <summary>A mistake stated and settled through the host's own parts: in the ordinary way, and in the administrator's when the statement's record is not trusted.</summary>

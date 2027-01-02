@@ -111,6 +111,10 @@ public static class LineDecisionCodes
     public const string LineChanged = "ebilling.line.changed";
     public const string OwnerUnresolved = "ebilling.decision.owner_unresolved";
     public const string Unavailable = "ebilling.decision.unavailable";
+
+    /// <summary>503 (#5004, #5028): who the caller is, or the caller's rights to close the lines' Signals, could not be asked; this attempt wrote nothing. The Invoice Review
+    /// page reads it as an ordinary refusal: its form stays open, and it is never "saved in part".</summary>
+    public const string CheckUnavailable = "ebilling.decision.check_unavailable";
     public const string Incomplete = "ebilling.decision.incomplete";
 
     /// <summary>409 (ISS-029): the decision id is already recorded on a chosen line with another decision; nothing was changed.</summary>
@@ -830,7 +834,12 @@ public sealed class InvoiceLineDecisionService
         }
 
         // ── FR-51, before any write: closing Signals (app identity, no impersonation) needs the caller's rights, asked as the caller. ──
-        if (await AuthorizeCloseAsync(command, invoice, signalSets.ByLine, ct).ConfigureAwait(false) is { } denied)
+        //    #5004: this attempt has written nothing, but it may be the repeat of one that did: a line already recorded under this decision id,
+        //    or already holding this decision's outcome by this decider (written, its record missing).
+        var earlierMayHaveSaved = signalSets.Stored is { Count: > 0 }
+            || proposals.Any(p => p.Line.Status == p.Status && p.Line.PreviousApproved == p.Approved
+                && p.Line.Row.GetAttributeValue<EntityReference>(InvoiceReviewReadService.LineReviewedBy)?.Id == command.DeciderSystemUserId);
+        if (await AuthorizeCloseAsync(command, invoice, signalSets.ByLine, earlierMayHaveSaved, ct).ConfigureAwait(false) is { } denied)
         {
             return denied;
         }
@@ -1252,10 +1261,13 @@ public sealed class InvoiceLineDecisionService
     /// FR-51 when the decision closes at least one Signal: AppendTo on the invoice's core record and Write for every decided line that has a
     /// Signal (each Signal's subject is its line), asked as the caller. A line's Write is asked on its PARENT INVOICE (ontology-r1 2026-10-20:
     /// line subject → Write on the parent invoice, D-90; <see cref="HumanDecisionSignalClose.AuthorizeAsync"/>): every decided line was read
-    /// by this invoice, so the parent is <see cref="LineDecisionCommand.InvoiceId"/>. Null when allowed or there is nothing to close.
+    /// by this invoice, so the parent is <see cref="LineDecisionCommand.InvoiceId"/>. Null when allowed or there is nothing to close. A check that
+    /// got no answer is <see cref="LineDecisionCodes.CheckUnavailable"/>, never a missing right (#5004).
     /// </summary>
+    /// <param name="earlierMayHaveSaved">An earlier attempt may have saved a part, so the text does not say that nothing was changed.</param>
     private async Task<LineDecisionResult?> AuthorizeCloseAsync(
-        LineDecisionCommand command, Entity invoice, IReadOnlyDictionary<Guid, InvoiceSubmissionAfterSteps.ResolvedSignalSet> sets, CancellationToken ct)
+        LineDecisionCommand command, Entity invoice, IReadOnlyDictionary<Guid, InvoiceSubmissionAfterSteps.ResolvedSignalSet> sets, bool earlierMayHaveSaved,
+        CancellationToken ct)
     {
         var subjects = sets.Where(s => s.Value.Signals.Count > 0).Select(s => (InvoiceReviewReadService.LineEntity, s.Key)).ToList();
         if (subjects.Count == 0)
@@ -1275,7 +1287,8 @@ public sealed class InvoiceLineDecisionService
             case DecisionCallerRefusal.None:
                 return null;
             case DecisionCallerRefusal.Unavailable:
-                return new LineDecisionResult(LineDecisionStatus.Unavailable, LineDecisionCodes.Unavailable, "The decision could not be checked; nothing was changed. Try again.");
+                return new LineDecisionResult(LineDecisionStatus.Unavailable, LineDecisionCodes.CheckUnavailable,
+                    earlierMayHaveSaved ? HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText : HumanDecisionSignalClose.CheckUnavailableText);
             default:
                 _logger.LogWarning("Line decision on invoice {InvoiceId}: the caller may not close its Signals ({Refusal}); nothing changed.", command.InvoiceId, refusal);
                 return new LineDecisionResult(LineDecisionStatus.Forbidden, LineDecisionCodes.NotAuthorized,

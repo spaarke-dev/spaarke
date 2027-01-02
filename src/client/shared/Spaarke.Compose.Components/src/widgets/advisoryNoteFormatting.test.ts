@@ -147,6 +147,32 @@ describe('composeAdvisoryCommentExportText', () => {
     expect(text).not.toContain('Standard:');
   });
 
+  it('exports a finding with no standard reference in full, with no Standard line', () => {
+    const [normal, unreferenced] = [
+      {
+        text: 'ignored',
+        sectionRef: 'Section 3',
+        flaggedClause: 'Fact.',
+        assessment: 'Judgment.',
+        standardRef: 'B5 - Use & disclosure obligations',
+      },
+      {
+        text: 'ignored',
+        sectionRef: 'Section 4',
+        riskLevel: 'High',
+        flaggedClause: 'Text addressed to a reviewer: closing remark',
+        assessment: 'An attorney should look at this text and decide whether to remove it.',
+        standardRef: '',
+      },
+    ].map(composeAdvisoryCommentExportText);
+
+    expect(normal).toContain('Standard: B5 - Use & disclosure obligations');
+    expect(unreferenced).toBe(
+      'Flagged clause: Text addressed to a reviewer: closing remark\n\n' +
+        'Assessment says: An attorney should look at this text and decide whether to remove it.'
+    );
+  });
+
   // -------------------------------------------------------------------------
   // 4. Durable-recall payload-driven parity (tasks 030-032 coordination)
   // -------------------------------------------------------------------------

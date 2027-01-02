@@ -1,3 +1,5 @@
+using Microsoft.Xrm.Sdk;
+
 namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 
 /// <summary>
@@ -30,6 +32,49 @@ public sealed record DurableRunRow<TState>
     /// <summary>The parent lookup <paramref name="column"/>'s id; null when it is empty or was not read.</summary>
     public Guid? Parent(string column) => Parents.TryGetValue(column, out var id) ? id : null;
 }
+
+/// <summary>
+/// A run to create (task 063e; design §2.3). The caller derives the id and names the parents; the core derives neither.
+/// </summary>
+/// <param name="RunId">The run's deterministic id: the same start always names the same run.</param>
+/// <param name="Parents">
+/// The records the run is filed under, by lookup column (<c>sprk_servicerequest</c>, the only one accepted). The run's owner comes from
+/// them: a run that names none, or another column, is refused.
+/// </param>
+/// <param name="InitiatedBy">The user who asked; not written when null or empty, and never an answer to who owns the run.</param>
+/// <param name="IsSameRun">Asked with the row that already has <paramref name="RunId"/>: is it the run this create means?</param>
+/// <param name="HarnessKey">Written on create when given (a generic run: <see cref="DurableRunIds.HarnessKeyFor"/>).</param>
+public sealed record DurableRunCreate<TState>(
+    Guid RunId,
+    string Name,
+    IReadOnlyDictionary<string, EntityReference> Parents,
+    string CorrelationId,
+    string IdempotencyKey,
+    TState State,
+    Guid? InitiatedBy,
+    Func<DurableRunRow<TState>, bool> IsSameRun,
+    string? HarnessKey = null)
+    where TState : class, IDurableRunState;
+
+/// <summary>What <see cref="DurableRunRowStore{TState}.TryCreateRunAsync"/> did.</summary>
+public enum DurableRunCreateOutcome
+{
+    /// <summary>This call wrote the row.</summary>
+    Created = 0,
+
+    /// <summary>The run was there already (a retry, or a concurrent call created it first). It holds the other call's state.</summary>
+    AlreadyExists = 1,
+
+    /// <summary>A row with that id exists and is not the run the caller means: nothing was written.</summary>
+    AnotherRun = 2,
+
+    /// <summary>No owner team resolves for the run, or what it names is not accepted (the refusal code says which): nothing was written.</summary>
+    OwnerRefused = 3,
+}
+
+/// <summary>A create: its outcome and, when <see cref="DurableRunCreateOutcome.OwnerRefused"/>, the stable refusal code (the resolver's, or
+/// <see cref="DurableRunRowStore{TState}.ParentNotAccepted"/>, or a <see cref="DurableRunCodes"/> code of a run over documents).</summary>
+public sealed record DurableRunCreation(DurableRunCreateOutcome Outcome, string? OwnerRefusal = null);
 
 /// <summary>What <see cref="DurableRunRowStore{TState}.TryClaimAsync"/> found. Nothing was written unless <see cref="Claimed"/>.</summary>
 public enum DurableRunClaimOutcome

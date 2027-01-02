@@ -259,6 +259,28 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
+    public async Task CreateAsync_ARightNamingItsPriorityClaim_WritesIt()
+    {
+        IpWorld();
+
+        var outcome = await Service().CreateAsync(
+            WebApiRequest(IpFamilyInvariant.RightTable, new Dictionary<string, object?>
+            {
+                ["sprk_name"] = "Widget",
+                ["sprk_iptype"] = Patent,
+                ["sprk_applicationnumber"] = "17/123,456",
+                ["sprk_priorityclaim"] = 100000001,
+                ["sprk_OfficeId_bind"] = $"/sprk_countryregion_refs({IpOffice:D})",
+                ["sprk_FilingTypeId_bind"] = $"/sprk_ipfilingtype_refs({IpFilingType:D})",
+                ["sprk_FamilyId_bind"] = $"/sprk_ipfamilies({IpExistingFamily:D})",
+            }),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        Text(_creates.Should().ContainSingle().Subject.Fields, "sprk_priorityclaim").Should().Be("100000001");
+    }
+
+    [Fact]
     public async Task CreateAsync_ARightNamingItsFamily_CreatesOnlyTheRight()
     {
         IpWorld();

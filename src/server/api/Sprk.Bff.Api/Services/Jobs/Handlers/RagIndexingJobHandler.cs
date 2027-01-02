@@ -52,11 +52,18 @@ public class RagIndexingJobHandler : IJobHandler
     // tests) skips the check; IGenericEntityService is registered in every host, so the container always passes it.
     private readonly IGenericEntityService? _partyNameReader;
     private readonly MigrationGuard _migrationGuard;
+    private readonly TimeProvider _time;
+
+    /// <summary>How long the processing lock lasts from its take and from each renewal.</summary>
+    private static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing RAG indexing jobs.
     /// </summary>
     public const string JobTypeName = "RagIndexing";
+
+    /// <summary>The <see cref="JobOutcome"/> error text of a delivery that was refused the processing lock.</summary>
+    internal const string LockHeldError = "ProcessingLockHeld";
 
     /// <summary>How long the bell marker is kept (beyond the broker's redelivery window; as the archive bell's).</summary>
     internal static readonly TimeSpan BellMarkerRetention = TimeSpan.FromDays(7);
@@ -80,7 +87,8 @@ public class RagIndexingJobHandler : IJobHandler
         NotificationService notifications,
         ILogger<RagIndexingJobHandler> logger,
         MigrationGuard migrationGuard,
-        IGenericEntityService? partyNameReader = null)
+        IGenericEntityService? partyNameReader = null,
+        TimeProvider? time = null)
     {
         _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _fileIndexingService = fileIndexingService ?? throw new ArgumentNullException(nameof(fileIndexingService));
@@ -92,6 +100,7 @@ public class RagIndexingJobHandler : IJobHandler
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _partyNameReader = partyNameReader;
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -291,21 +300,27 @@ public class RagIndexingJobHandler : IJobHandler
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
-            // Try to acquire processing lock
-            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, TimeSpan.FromMinutes(10), ct))
+            // The lock is held under this job's own id, so its redelivery takes over what a dead attempt left behind (#1086, #4300)
+            var lockOwner = job.JobId.ToString("N");
+            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, lockOwner, LockDuration, ct))
             {
                 _logger.LogWarning(
                     "Could not acquire processing lock for file {FileName} (idempotency key: {IdempotencyKey})",
                     payload.FileName, idempotencyKey);
 
-                // Return success to prevent retry - another instance is processing
-                _telemetry.RecordRagIndexingJobSkippedDuplicate();
+                // Never done (#4300): the holder may be a dead attempt or this job's own faulted take, and the file would not be indexed.
+                // When the holder finishes, the retry meets the processed marker and ends as done.
+                _telemetry.RecordRagIndexingJobFailure("lock_held");
                 stopwatch.Stop();
-                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                return JobOutcome.Failure(job.JobId, JobType, LockHeldError, job.Attempt, stopwatch.Elapsed);
             }
 
             try
             {
+                // Only a dead attempt's lock gets old enough for this job's next delivery to take over (#4300)
+                await using var heartbeat = ProcessingLockHeartbeat.StartForJob(
+                    _idempotencyService, idempotencyKey, lockOwner, LockDuration, _time, _logger, ct);
+
                 // #1510 (unified-access-control-r2 task 177): a producer that knows the document but sent no parent — the
                 // relocation after a secure transition, an Office new-item save, the post-analysis re-index — would write
                 // chunks with no parent, and the document would drop out of record search and parent-scoped RAG. Recover
@@ -454,8 +469,8 @@ public class RagIndexingJobHandler : IJobHandler
             }
             finally
             {
-                // Always release the lock
-                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, ct);
+                // Always release the lock, also on a graceful stop, which has cancelled ct
+                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, lockOwner, CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -645,6 +660,12 @@ public class RagIndexingJobHandler : IJobHandler
     /// </summary>
     private static bool IsRetryableException(Exception ex)
     {
+        // The lock's store gave no answer (#4300): nothing ran, so the retry does the work.
+        if (ex is ProcessingLockUnavailableException)
+        {
+            return true;
+        }
+
         // HTTP 429 (throttling), 503 (service unavailable), timeouts
         if (ex is HttpRequestException)
         {

@@ -80,7 +80,8 @@ public class I4_SpeContainerIdLiteralTests
             $"{ScanRelDir} directory not found at '{scanRoot}'. The I4 ArchTest cannot run without it.");
 
         var offenders = new List<string>();
-        foreach (var file in EnumerateProductionCsFiles(scanRoot))
+        // The library Spaarke.Rules.Data holds code that the BFF's Services use (SourceFiles throws when it finds none).
+        foreach (var file in EnumerateProductionCsFiles(scanRoot).Concat(RulesDataLibrary.SourceFiles()))
         {
             var rel = RelPath(file);
             if (ExcludedFileRelPaths.Contains(rel)) continue;

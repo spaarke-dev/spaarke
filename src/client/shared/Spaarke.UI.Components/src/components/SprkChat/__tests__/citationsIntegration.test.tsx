@@ -772,6 +772,79 @@ describe('SprkChat - Citations Integration', () => {
     // No External Source badge for document citations
     expect(screen.queryByTestId('citation-external-badge-1')).not.toBeInTheDocument();
   });
+
+  describe('a plain-words lead', () => {
+    // A name that markdown would turn into a link, in a note followed by markdown.
+    const note = '"www.example.com.pdf" [a](b) was not read.';
+    const lead = `${note}\n\n`;
+    const rest = 'The **answer**.';
+
+    async function expectPlainNoteAndMarkdownRest() {
+      await waitFor(() => expect(screen.getByText('answer').tagName).toBe('STRONG'));
+      expect(screen.getByText(note)).toBeInTheDocument();
+      expect(document.querySelector('[role="listitem"] a')).toBeNull();
+    }
+
+    it('shows the streamed note as written when the answer is finished', async () => {
+      const user = await renderChatWithSession();
+
+      await sendMessageAndStream(user, 'Summarize', [
+        { type: 'token', content: lead, data: { plainWords: true } },
+        { type: 'token', content: rest },
+        { type: 'done', content: null },
+      ]);
+
+      await expectPlainNoteAndMarkdownRest();
+    });
+
+    it('keeps a marker in the note as text when the answer has citations', async () => {
+      const user = await renderChatWithSession();
+
+      await sendMessageAndStream(user, 'Summarize', [
+        { type: 'token', content: '"Lease[1].pdf" was not read.\n\n', data: { plainWords: true } },
+        { type: 'token', content: 'The rent is due monthly [1].' },
+        {
+          type: 'citations',
+          content: null,
+          data: { citations: [{ id: 1, sourceName: 'Other.pdf', page: 1, excerpt: 'Rent.', chunkId: 'c1' }] },
+        },
+        { type: 'done', content: null },
+      ]);
+
+      await waitFor(() => expect(screen.getAllByTestId('citation-marker-1')).toHaveLength(1));
+      expect(screen.getByText(/"Lease\[1\]\.pdf" was not read\./)).toBeInTheDocument();
+    });
+
+    it('shows the note of a reopened conversation as written', async () => {
+      mockFetch.mockImplementation((url: string) =>
+        Promise.resolve(
+          createFetchResponse(
+            url.includes('/history')
+              ? {
+                  sessionId: 'session-123',
+                  messages: [
+                    {
+                      role: 'Assistant',
+                      content: lead + rest,
+                      timestamp: '2026-10-15T00:00:00Z',
+                      plainLength: lead.length,
+                    },
+                  ],
+                }
+              : url.includes('/playbooks')
+                ? PLAYBOOKS_RESPONSE
+                : SESSION_RESPONSE
+          )
+        )
+      );
+
+      await act(async () => {
+        renderWithProviders(<SprkChat {...defaultProps} sessionId="session-123" />);
+      });
+
+      await expectPlainNoteAndMarkdownRest();
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

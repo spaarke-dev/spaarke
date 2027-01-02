@@ -42,7 +42,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private Task<IpRenewalWriteResult> SendAnswer(IpTrueOutcomeFacts facts, string? seen = null, string? reason = Why, Guid? statement = null) =>
         Writer().RecordCorrectedOutcomeAsync(
-            IpRenewalDecisionInput.ForCorrection(Renewal, facts.TrueOutcome, statement ?? facts.StatementId, facts.RecordId, reason, seen ?? Row.RowVersion),
+            IpRenewalDecisionInput.ForCorrection(Renewal, facts.TrueOutcome, statement ?? facts.StatementId, facts.RecordId, reason, seen ?? Row.RowVersion), MayWrite,
             CancellationToken.None);
 
     private Task<IpRenewalWriteResult> Settle(IpTrueOutcomeFacts facts)
@@ -358,11 +358,11 @@ public sealed partial class IpRenewalDecisionWriterTests
         await IsRefused(() => what switch
         {
             "another outcome" => Writer().RecordCorrectedOutcomeAsync(
-                IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement.RecordId, answer.RecordId, Why, Row.RowVersion), CancellationToken.None),
+                IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement.RecordId, answer.RecordId, Why, Row.RowVersion), MayWrite, CancellationToken.None),
             "another statement" => SendAnswer(answer, statement: Guid.NewGuid()),
             "another reason" => SendAnswer(answer, reason: "something else"),
             _ => Writer().RecordCorrectedOutcomeAsync(
-                IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement.RecordId, close.Id, Why, Row.RowVersion), CancellationToken.None),
+                IpRenewalDecisionInput.ForCorrection(Renewal, OtherChannel, statement.RecordId, close.Id, Why, Row.RowVersion), MayWrite, CancellationToken.None),
         }, IpRenewalDecisionRules.DecisionRecordInvalidCode);
     }
 
@@ -576,7 +576,12 @@ public sealed partial class IpRenewalDecisionWriterTests
                 IpRenewalDecisionEntry.UntrustedCorrection =>
                 [
                     () => Writer().RecordOutcomeOfUntrustedStatementAsync(
-                        IpRenewalDecisionInput.ForUntrustedStatement(Renewal, Paid, statement.RecordId, administrators.RecordId, Why, Row.RowVersion), CancellationToken.None),
+                        IpRenewalDecisionInput.ForUntrustedStatement(Renewal, Paid, statement.RecordId, administrators.RecordId, Why, Row.RowVersion), MayWrite, CancellationToken.None),
+                ],
+                IpRenewalDecisionEntry.DecisionChange =>
+                [
+                    .. IpRenewalDecisionKey.UserDecisions.Select(d => (Func<Task<IpRenewalWriteResult>>)(() => Writer().RecordDecisionChangeAsync(
+                        IpRenewalDecisionInput.ForDecisionChange(Renewal, d, Ben, Why, Row.RowVersion), MayWrite, CancellationToken.None))),
                 ],
                 _ => throw new InvalidOperationException($"{entry} is not covered: it must not write decided-on while a statement is in force."),
             };

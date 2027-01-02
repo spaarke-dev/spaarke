@@ -44,13 +44,23 @@ describe('UnfinishedPanel', () => {
     expect(states()).toEqual(['list']);
   });
 
-  it('every kind of the server has its own words, and so have the two codes that change them', () => {
+  it('every kind of the server has its own words, and so have the three codes that change them', () => {
     const words = UNFINISHED_KINDS.map(kind => saysOf(entry({ kind })));
-    words.push(saysOf(entry({ kind: 'OTHER_FILING_DATE', code: 'NO_DATE' })), saysOf(entry({ kind: 'FILING_TYPE_ACTION', code: 'ip_filing_type.action_deleted_earlier' })));
-    expect(new Set(words).size).toBe(UNFINISHED_KINDS.length + 2);
+    words.push(saysOf(entry({ kind: 'OTHER_FILING_DATE', code: 'NO_DATE' })), saysOf(entry({ kind: 'FILING_TYPE_ACTION', code: 'ip_filing_type.action_deleted_earlier' })), saysOf(entry({ code: 'ip_date_copy.setting_off' })));
+    expect(new Set(words).size).toBe(UNFINISHED_KINDS.length + 3);
     expect(words).not.toContain('Something is not finished.');
     expect(saysOf(entry({ kind: 'OTHER_FILING_DATE', code: 'OTHER_DATE' }))).toBe(words[2]);
     expect(saysOf(entry({ kind: 'A_NEW_KIND' }))).toBe('Something is not finished.');
+  });
+
+  it('a follow-up that only waits for the setting says that the setting was off when it last came to the right, and that nothing is wrong there', async () => {
+    renderList({ entries: [entry({ code: 'ip_date_copy.setting_off' })] });
+    const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
+    expect(cells[1].textContent).toBe(
+      'The filing date of this right was changed. When the follow-up last came to this right, the setting that gives the date to other ' +
+        'rights (Ip:PctFilingDateCorrection:Enabled) was off. Once it is on, the follow-up goes on by itself within about a day. ' +
+        'This is no fault, and nothing has to be corrected on this right.ip_date_copy.setting_off'
+    );
   });
 
   it('another filing date and a missing one name both places the date can come from', () => {
@@ -60,6 +70,22 @@ describe('UnfinishedPanel', () => {
     expect(saysOf(entry({ kind: 'OTHER_FILING_DATE', code: 'NO_DATE' }))).toBe(
       'This right has no filing date, and the PCT application or European patent it comes from has one.'
     );
+  });
+
+  it('a statement about priority says what is stated and that there is a link, and the part has its own name', async () => {
+    expect(UNFINISHED_KINDS[UNFINISHED_KINDS.length - 2]).toBe('PRIORITY_STATEMENT');
+    renderList({ entries: [entry({ kind: 'PRIORITY_STATEMENT', since: null })], notRead: ['PRIORITY_STATEMENT'] });
+    const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toEqual(['A widget', 'This right says that no priority is claimed, and it has a link that claims priority.', '']);
+    expect(screen.getByTestId('unfinished-not-read')).toHaveTextContent('entries can be missing: statements about priority. Refresh the list.');
+  });
+
+  it('a renewal that is not paid says that the right is not closed, and the part has its own name', async () => {
+    expect(UNFINISHED_KINDS[UNFINISHED_KINDS.length - 1]).toBe('NOT_PAID_NOT_CLOSED');
+    renderList({ entries: [entry({ kind: 'NOT_PAID_NOT_CLOSED', since: null })], notRead: ['NOT_PAID_NOT_CLOSED'] });
+    const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toEqual(['A widget', 'A renewal of this right is recorded as not paid, and the right is not closed.', '']);
+    expect(screen.getByTestId('unfinished-not-read')).toHaveTextContent('entries can be missing: renewals that are not paid, of rights that are not closed. Refresh the list.');
   });
 
   it('loading is neither empty nor a failure', () => {

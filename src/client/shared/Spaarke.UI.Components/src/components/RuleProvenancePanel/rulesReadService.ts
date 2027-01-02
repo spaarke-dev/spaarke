@@ -5,6 +5,7 @@
  *   GET /api/rules/tasks/{id}/provenance                           200 TaskProvenanceResponse
  *   GET /api/rules/rights/{id}/timeline?includeProjected=true|false 200 RightTimelineResponse
  *   GET /api/rules/families/{id}/timeline?includeProjected=...      200 FamilyTimelineResponse
+ *   GET /api/rules/actions/{id}/left-out-reason?rightId=&ruleKey=&memberKey=   200 LeftOutReasonResponse (task 408b-2)
  *
  * The client never decides access: the BFF reads every right, family and Task AS THE CALLER, and a record the caller may not read is
  * the same 404 as one that does not exist (uac-r2: an inaccessible record is absent everywhere). This module sends the request and
@@ -12,6 +13,7 @@
  *   - `{ ok: true, value }` when the server answered 200 with the contract's shape;
  *   - `{ ok: false, status, errorCode, message }` otherwise, where `message` is a fixed plain sentence chosen from the status and the
  *     problem's `errorCode` / `reasonCode`, never the server's own `detail` (ADR-015).
+ * The reason of a left-out Task is the exception: it has no failure of its own, every one is `cannotBeShown`.
  *
  * Both fetch shapes are handled (`utils/fetchTypes.ts`, `utils/thrownFetchError.ts`): `@spaarke/auth`'s `authenticatedFetch` THROWS
  * an `ApiError` / `AuthError`, a returning fetch gives a non-2xx `Response`. ADR-012 / ADR-028: the fetch is injected. ADR-015: the
@@ -113,6 +115,37 @@ export interface RuleTimelineCaveat {
   message: string;
 }
 
+/** `TimelineLeftOutTask`: a Task a person left out when recording an Action. It is no entry, and in no count. */
+export interface RuleTimelineLeftOutTask {
+  actionId: string;
+  ruleKey: string;
+  ruleVersion: number;
+  memberKey: string;
+  typeCode?: string | null;
+  /** The due date the rules give now. */
+  date: string;
+  /** The due date the person saw. */
+  seenDate: string;
+  leftOutBy: string;
+  /** Absent when the name could not be read. */
+  leftOutByName?: string | null;
+  /** When, in UTC. */
+  leftOutAt: string;
+  hasReason: boolean;
+}
+
+/** One left-out Task, as the reason route asks for it. */
+export interface RuleLeftOutTaskKey {
+  actionId: string;
+  /** The right whose timeline lists the Task. */
+  rightId: string;
+  ruleKey: string;
+  memberKey: string;
+}
+
+/** Why a Task was left out. `cannotBeShown` is every other answer too: refused, not found, failed or not reached. */
+export type RuleLeftOutReason = { state: 'shown'; reason: string } | { state: 'none' } | { state: 'cannotBeShown' };
+
 /** `RightTimelineResponse`. */
 export interface RuleRightTimeline {
   rightId: string;
@@ -122,6 +155,8 @@ export interface RuleRightTimeline {
   suppressedProjected: number;
   projection?: RuleTimelineProjection | null;
   diagnostics: RuleTimelineCaveat[];
+  /** Absent when there are none for this reader. */
+  leftOutByPerson?: RuleTimelineLeftOutTask[] | null;
 }
 
 /** `FamilyTimelineMember`. */
@@ -129,6 +164,8 @@ export interface RuleFamilyTimelineMember {
   rightId: string;
   suppressedProjected: number;
   projection?: RuleTimelineProjection | null;
+  /** As `RuleRightTimeline.leftOutByPerson`, for this member. */
+  leftOutByPerson?: RuleTimelineLeftOutTask[] | null;
 }
 
 /** `FamilyTimelineResponse`. */
@@ -156,6 +193,8 @@ export interface RulesReadService {
   getTaskProvenance(taskId: string): Promise<RulesReadCall<RuleTaskProvenance>>;
   getRightTimeline(rightId: string, includeProjected: boolean): Promise<RulesReadCall<RuleRightTimeline>>;
   getFamilyTimeline(familyId: string, includeProjected: boolean): Promise<RulesReadCall<RuleFamilyTimeline>>;
+  /** Why one Task was left out. Read only when a person asks for it; the answer is kept nowhere here. */
+  getLeftOutReason(task: RuleLeftOutTaskKey): Promise<RuleLeftOutReason>;
 }
 
 // -------------------------------------------------------------------------------------------------------------------------------
@@ -168,6 +207,20 @@ export const FAMILY_UNAVAILABLE_CODE = 'rules.timeline.family_unavailable';
 export const NOT_AVAILABLE_MESSAGE =
   "This isn't available to you. It may have been removed, or you may not have access to it.";
 export const FAMILY_NOT_AVAILABLE_YET_MESSAGE = 'The family timeline is not available yet in this environment.';
+
+/** Everything a timeline says about the Tasks a person left out. The wording is in this one place. */
+export const RULE_LEFT_OUT_TEXT = {
+  heading: 'Tasks left out',
+  leftOut: (name: string | null, date: string): string =>
+    name ? `Left out by ${name} on ${date}` : `Left out on ${date}`,
+  noReason: 'No reason given.',
+  showReason: 'Show reason',
+  hideReason: 'Hide reason',
+  reading: 'Reading...',
+  reason: (text: string): string => `Reason: ${text}`,
+  cannotBeShown: "The reason can't be shown now.",
+} as const;
+
 const SIGN_IN_MESSAGE = 'Your sign-in has expired. Sign in again and retry.';
 const NO_ANSWER_MESSAGE = 'The server could not be reached. Check your connection and try again.';
 const TRY_AGAIN_MESSAGE = 'This could not be read right now. Try again.';
@@ -191,6 +244,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.timeline.engine_fault':
     'The projected items could not be worked out. Turn off projected items to see the recorded ones.',
   'rules.timeline.not_configured': 'The timeline is not switched on in this environment.',
+  'rules.timeline.left_out_task_invalid': RULE_LEFT_OUT_TEXT.cannotBeShown,
+  'rules.timeline.left_out_unavailable': RULE_LEFT_OUT_TEXT.cannotBeShown,
   'rules.provenance.release_missing': 'The rule that created this Task cannot be shown.',
   'rules.provenance.hash_mismatch': 'The rule that created this Task cannot be shown.',
   'rules.provenance.stamp_invalid': 'The rule that created this Task cannot be shown.',
@@ -267,6 +322,21 @@ async function get<T>(
   return { ok: true, value };
 }
 
+/**
+ * The reason of a left-out Task. Every failure is the one answer `cannotBeShown`, without a log line.
+ */
+async function getReason(fetchFn: ResponseFetchFn, address: string): Promise<RuleLeftOutReason> {
+  try {
+    const response = await fetchFn(address, { method: 'GET', headers: { Accept: 'application/json' } });
+    const json: unknown = response.ok ? await response.json() : null;
+    if (isRecord(json) && json.state === 'none') return { state: 'none' };
+    const reason = isRecord(json) && json.state === 'shown' ? asString(json.reason) : null;
+    return reason === null ? { state: 'cannotBeShown' } : { state: 'shown', reason };
+  } catch {
+    return { state: 'cannotBeShown' };
+  }
+}
+
 function acceptProvenance(json: unknown): RuleTaskProvenance | null {
   if (!isRecord(json) || typeof json.taskId !== 'string' || typeof json.source !== 'string') return null;
   if (json.source === 'engine' && !isRecord(json.stamp)) return null;
@@ -332,6 +402,12 @@ export function createRulesReadService(options: {
         familyId,
         `${base}/families/${encodeURIComponent(familyId)}/timeline?includeProjected=${includeProjected ? 'true' : 'false'}`,
         acceptFamily
+      ),
+    getLeftOutReason: ({ actionId, rightId, ruleKey, memberKey }) =>
+      getReason(
+        fetchFn,
+        `${base}/actions/${encodeURIComponent(actionId)}/left-out-reason?rightId=${encodeURIComponent(rightId)}` +
+          `&ruleKey=${encodeURIComponent(ruleKey)}&memberKey=${encodeURIComponent(memberKey)}`
       ),
   };
 }

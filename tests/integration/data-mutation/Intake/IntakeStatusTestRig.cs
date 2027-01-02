@@ -43,9 +43,12 @@ internal sealed class IntakeStatusTestRig
     public AtomicMarkerStore Markers { get; } = new();
     public IntakeStatusNotifier Notifier { get; }
 
+    /// <summary>The approved senders, read at every send.</summary>
+    public CommunicationOptions Communication { get; }
+
     public IntakeStatusTestRig(InMemoryDataverse dataverse, TestOptionsMonitor options)
     {
-        var communicationOptions = new CommunicationOptions
+        var communicationOptions = Communication = new CommunicationOptions
         {
             ApprovedSenders = [new ApprovedSenderConfig { Email = Mailbox, DisplayName = "Legal", IsDefault = true }],
             DefaultMailbox = Mailbox,
@@ -62,7 +65,7 @@ internal sealed class IntakeStatusTestRig
             new ICommunicationArchiver[] { new EmailArchiver(new EmlGenerationService(NullLogger<EmlGenerationService>.Instance)) });
         var communications = new CommunicationService(
             dispatcher, senderValidator, Mock.Of<ICommunicationDataverseService>(), dataverse.Object,
-            Mock.Of<IDocumentDataverseService>(), null!, null!, Mock.Of<ICommunicationEnrichmentService>(),
+            Mock.Of<IDocumentDataverseService>(), Accounts(), null!, Mock.Of<ICommunicationEnrichmentService>(),
             Microsoft.Extensions.Options.Options.Create(communicationOptions),
             Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
@@ -74,6 +77,20 @@ internal sealed class IntakeStatusTestRig
         // read of a column that does not exist can never pass here. The list is the columns of sprk_servicerequest this code reads, each
         // checked against SpaarkeMaster Entity.xml / docs/data-model/sprk_servicerequest.md (there is NO sprk_createdbyperson on it).
         dataverse.ColumnAllowList[IntakeRunStore.RequestEntity] = RequestColumns;
+    }
+
+    /// <summary>When set, the mailbox has a communication account that is not enabled for sending (#5147).</summary>
+    public bool MailboxNotEnabledForSending { get; set; }
+
+    private CommunicationAccountService Accounts()
+    {
+        var accounts = new Mock<IDataverseService>();
+        accounts.Setup(a => a.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string filter, string _, CancellationToken _) => MailboxNotEnabledForSending && filter.Contains("sprk_sendenabled eq false", StringComparison.Ordinal)
+                ? [new Entity("sprk_communicationaccount", Guid.NewGuid()) { ["sprk_emailaddress"] = Mailbox }]
+                : []);
+        return new CommunicationAccountService(
+            accounts.Object, accounts.Object, Mock.Of<IDistributedCache>(), NullLogger<CommunicationAccountService>.Instance);
     }
 
     /// <summary>Turns the status emails on (the kill switch, ADR-032) and gives the Console a link template.</summary>
@@ -145,6 +162,9 @@ internal sealed class IntakeStatusTestRig
         /// <summary>When set, the store cannot be reached.</summary>
         public bool Unavailable { get; set; }
 
+        /// <summary>When set, a claim lands but its answer is lost: the caller sees the same fault.</summary>
+        public bool LosesItsAnswer { get; set; }
+
         public bool IsDistributed => true;
 
         public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken)
@@ -152,6 +172,12 @@ internal sealed class IntakeStatusTestRig
             if (Unavailable)
             {
                 throw new ScheduledJobLeaseUnavailableException("the marker store is down");
+            }
+
+            if (LosesItsAnswer)
+            {
+                Claimed.TryAdd(jobId, duration);
+                throw new ScheduledJobLeaseUnavailableException("the answer of the marker store was lost");
             }
 
             return Task.FromResult(Claimed.TryAdd(jobId, duration) ? ScheduledJobLeaseGrant.Granted("token") : ScheduledJobLeaseGrant.Held);

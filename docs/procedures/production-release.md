@@ -1,6 +1,6 @@
 # Production Release Procedure
 
-> **Last Updated**: 2026-12-28 (examples no longer name the deleted shared production app). 2026-12-25 (Phase 0.4: full unit tests on the exact commit)
+> **Last Updated**: 2027-01-01 (Phase 0.7: the top-level domain list). 2026-12-28 (examples no longer name the deleted shared production app). 2026-12-25 (Phase 0.4: full unit tests on the exact commit)
 > **Last Reviewed**: 2026-12-28
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
@@ -321,6 +321,10 @@ git diff v1.0.0..HEAD --name-only -- src/client/          # Client changes
 git diff v1.0.0..HEAD --name-only -- src/solutions/        # Solution changes
 ```
 
+### 0.7 Top-Level Domain List
+
+`src/server/api/Sprk.Bff.Api/Services/Communication/TopLevelDomains.cs` holds IANA's list of top-level domains with its version and date. If its version is older than six months, renew it in a normal pull request before the next release; the file says how. This is a notice: it does not stop a release.
+
 ---
 
 ## Phase 1: Export SpaarkeMaster from Dev
@@ -422,10 +426,14 @@ curl https://<bff-host>/ping        # Should return 200
 | `-ResourceGroupName` | string | spe-infrastructure-westus2 | Azure resource group |
 | `-AppServiceName` | string | spe-api-dev-67e2xz | Azure App Service name |
 | `-UseSlotDeploy` | switch | $false | **Required for production** — staging slot swap |
+| `-StopFirst` | switch | $false | Direct deploy with downtime and no overlap: stop, prove from the platform's container logs that the old version has ended, deploy, check the files, start. For a build that must not run beside the previous one. Refused with `-UseSlotDeploy`, while another slot is not stopped, and while the app's file service (`<app>.scm.azurewebsites.net`) does not answer; a failure leaves the app stopped |
+| `-StopWaitSeconds` | int | 30 | With `-StopFirst`: wait after the stop before the logs are asked; they are asked again for up to 3 minutes |
 | `-SkipBuild` | switch | $false | Skip dotnet publish, use existing artifacts |
 | `-RollbackOnFailure` | bool | $true | Auto-rollback if post-swap health fails |
 | `-MaxHealthCheckRetries` | int | 12 | Retry count for health checks |
 | `-HealthCheckIntervalSeconds` | int | 5 | Seconds between retries |
+
+The health check counts a `200` answer that is not `Healthy` (for example `Degraded`) as a failed try. A slot deploy can therefore roll back on `Degraded`; before, the script waited without end.
 
 **GATE**: BFF API health check must pass before proceeding to Dataverse deployment.
 

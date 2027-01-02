@@ -205,6 +205,18 @@ public sealed partial class DataverseSearchDataHandler : IToolHandler
             }
         }
 
+        // A scope that named only tables the tools do not read makes no search at all, never an unscoped one.
+        if (entityFilter.RemoveAll(ToolExcludedTables.Contains) > 0)
+        {
+            warnings.Add(ToolExcludedTables.RefusalMessage);
+            if (entityFilter.Count == 0)
+            {
+                stopwatch.Stop();
+                return Completed(context, tool, query.Length, "(none)", new List<object>(), new List<ToolResultCitation>(),
+                    warnings, startedAt, stopwatch.ElapsedMilliseconds);
+            }
+        }
+
         try
         {
             // ISS-010 (task 078): externality is resolved lazily — only when the entity filter names a
@@ -313,7 +325,8 @@ public sealed partial class DataverseSearchDataHandler : IToolHandler
                 {
                     var entityName = GetString(hit, "entityname") ?? GetString(hit, "EntityName");
                     var objectIdRaw = GetString(hit, "objectid") ?? GetString(hit, "ObjectId") ?? GetString(hit, "id") ?? GetString(hit, "Id");
-                    if (entityName is null || !Guid.TryParse(objectIdRaw, out var recordId))
+                    if (entityName is null || !Guid.TryParse(objectIdRaw, out var recordId)
+                        || ToolExcludedTables.Contains(entityName))
                     {
                         continue;
                     }

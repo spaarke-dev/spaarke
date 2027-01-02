@@ -99,7 +99,7 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     public static TheoryData<string, bool> WriterOnlyTablesAndApproval()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_docketreminder",
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob", "sprk_rulesimulation", "sprk_docketreminder", "sprk_renewalcheck",
             // spaarke-rules-engine-r1 task 418 (uac-r2 ruling A.1): registered for their columns, with the generic delete refused.
             "sprk_policy", "sprk_policyversion",
             // spaarke-ip-module-r1 task 025: a link is removed only by its typed route.
@@ -276,5 +276,20 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
 
         result.Success.Should().BeFalse();
         result.ErrorCode.Should().Be(DataverseUserClientErrorCodes.UserContextRequired);
+    }
+
+    [Theory(DisplayName = "delete_record: the chat tables are refused before any request")]
+    [InlineData("sprk_aichatmessage")]
+    [InlineData("SPRK_AIChatSummary")]
+    public async Task AChatTable_IsRefusedWithoutARequest(string table)
+    {
+        var ctx = BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { tablename = table, recordId = Guid.NewGuid(), hasUserApproved = true }));
+
+        CreateHandler().ValidateChat(ctx, BuildDeleteTool()).Errors.Should().Equal(ToolExcludedTables.RefusalMessage);
+        var result = await CreateHandler().ExecuteChatAsync(ctx, BuildDeleteTool(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Be(ToolExcludedTables.RefusalMessage);
+        _dataverse.Invocations.Should().BeEmpty();
     }
 }

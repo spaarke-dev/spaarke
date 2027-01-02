@@ -45,6 +45,7 @@ public class AccessTableReaderScanTests
             ["activitypointer"] = "Every activity, read by the repair pass (task 052f) top 1 on regardingobjectid only to tell whether a row has an activity child before an owner write; it decides no access and writes nothing to an activity.",
             ["sprk_document"] = "A child record: its Access Permission, own narrowing, D7 links and BFF-owned columns are refused per column.",
             ["sprk_communication"] = "A child record: its internal-only flag is refused per column (AccessColumns), its owner is refused (OwnerColumns); the rest follows its parents.",
+            ["sprk_eventtype_ref"] = "The catalog of event types: the rules job reads a type's code and kind (RulesEventPageReader, task 414c); it decides no access.",
             ["sprk_event"] = "A child record; its access follows its parents, its owner and creator are refused (OwnerColumns, CreatorColumns).",
             ["sprk_todo"] = "A child record; its access follows its parents, its owner and creator are refused.",
             ["sprk_invoice"] = "A child record; its access follows its parents, its owner and creator are refused. Its firm (sprk_vendororg) and its firm hold (sprk_firmhold, task 095c-5, field-secured) decide no access but hold the invoice from approval and export; both are typed-writer only and refused per column (AccessColumns). Its review detail (sprk_reviewdetail, task 082c-2, derived from the open hold reasons) decides no access and no hold; it is typed-writer only and refused per column too (AccessColumns). Its billed total and five derived totals (sprk_totalamount, sprk_feestotal, sprk_expensestotal, sprk_lineadjustmentstotal, sprk_invoiceadjustmentstotal, sprk_approvedtotal, task 166, field-secured) decide no access; their writers are typed (InvoiceTotalsService, the submission persister, InvoiceCorrectionService) and the BFF application user is a Writers-profile member, so they are refused per column too (AccessColumns).",
@@ -102,6 +103,17 @@ public class AccessTableReaderScanTests
             ["transactioncurrency"] = "A platform currency row: DecisionParameterSources reads the active currencies' name and ISO code to offer a budget's Currency choice, and checks that a chosen or defaulted currency is active with an ISO code before a budget is written. No access decision reads its columns.",
             // spaarke-intake-pipeline-r1 task 024 (uac-r2 ruling (a)): the run-status route's workforce ceiling names the table.
             ["sprk_processingjob"] = "A processing job (an intake run is job type 7): WorkforceRoleCeilingGate names it only to require the caller's role holds table Read before GET /servicerequests/{id}/runs (ReadServiceRequestRuns, ADR-008 endpoint filter); no access decision reads its columns. Every reader of a run is behind one of four gates, none of them a run column: the internal GET /api/intake/requests/{requestId}/runs needs the caller's own Read on the parent request (IntakeRunStatusAuthorizationFilter -> IntakeRunStatusService.GetCallerRightsAsync, OBO); the external GET /servicerequests/{id}/runs needs the requester decision on the parent request (ExternalIntakeRunStatusAuthorizationFilter -> ExternalMessageEndpoints.GetRecordRightsDecisionAsync); the admin run reads need SystemAdmin (IntakeRunsAdminEndpoints, RequireAuthorization(\"SystemAdmin\")); and the Office job read needs the caller to be the job's recorded creator and answers any intake run as not found (OfficeJobStatusService.GetAsync). Runs are read only by the route's request id, never by their own id from a caller, and the run rows are written only by the intake job's typed writer (IntakeRunStore, ADR-004).",
+            // spaarke-rules-engine-r1 task 414c: the tables of the facts of an IP right, named in the library Spaarke.Rules.Data, which this scan takes in.
+            ["sprk_iprightlink"] = "A link between two IP rights, a child record: its access follows its parents (SecureChildLineage). IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; the library writes nothing to it.",
+            ["sprk_ipwizardrun"] = "A run of the IP family wizard: IpWizardRunRows (Spaarke.Rules.Data) finds it by its run id and reads its family and status, to say that a right's links are not all written; no access decision reads it, and the library writes nothing to it.",
+            ["sprk_iptrademarkclass"] = "A trademark class, a child record: its access follows its parents (SecureChildLineage). IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; the library writes nothing to it.",
+            ["sprk_ipdesignitem"] = "A design item, a child record: its access follows its parents (SecureChildLineage). IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; the library writes nothing to it.",
+            ["sprk_ipownership"] = "An IP ownership record (who owns the right, not the row), a child record: its access follows its parents (SecureChildLineage). IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; the library writes nothing to it.",
+            ["sprk_countryregion_ref"] = "A reference list: IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; no access decision reads its columns.",
+            ["sprk_ipstage_ref"] = "A reference list: IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; no access decision reads its columns.",
+            ["sprk_ipclosedreason_ref"] = "A reference list: IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; no access decision reads its columns.",
+            ["sprk_iplinktype_ref"] = "A reference list: IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; no access decision reads its columns.",
+            ["sprk_ipfilingtype_ref"] = "A reference list: IpFactRows (Spaarke.Rules.Data) names it for the facts of a right; no access decision reads its columns.",
         };
 
     /// <summary>
@@ -189,6 +201,15 @@ public class AccessTableReaderScanTests
         Assert.True(stale.Count == 0, "Listed but no longer named (remove them): " + string.Join(", ", stale));
     }
 
+    [Fact(DisplayName = "#2253 K3 control (must fire): the scan reads the library Spaarke.Rules.Data, and a new table named there is not covered")]
+    public void ATableNamedInTheLibrary_IsSeen()
+    {
+        Assert.Contains(ScanServer(), hit => hit.Table == "systemuser" && RulesDataLibrary.IsSource(hit.File));
+
+        var planted = Assert.Single(Scan(RulesDataLibrary.Folder + "NewReader.cs", "private const string GrantTable = \"sprk_newaccesstable\";"));
+        Assert.False(IsCovered(planted.Table));
+    }
+
     [Fact(DisplayName = "#2253 K3: no table is both refused whole and listed as not access")]
     public void NoTable_IsBothRefusedAndListed()
     {
@@ -230,6 +251,7 @@ public class AccessTableReaderScanTests
             .SelectMany(d => Directory.EnumerateFiles(d, "*.cs", SearchOption.AllDirectories))
             .ToList();
         Assert.NotEmpty(files);
+        files.AddRange(RulesDataLibrary.SourceFiles());
         return files.SelectMany(f => Scan(SourceScan.Relative(f), File.ReadAllText(f))).ToList();
     }
 

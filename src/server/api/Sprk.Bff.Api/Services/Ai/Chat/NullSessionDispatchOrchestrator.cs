@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.Safety;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -42,6 +44,14 @@ public sealed class NullSessionDispatchOrchestrator : SessionDispatchOrchestrato
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    /// <inheritdoc />
+    public override Task<SentTextUse> CheckTextsAsync(Guid bindingId, JsonElement? args, CancellationToken cancellationToken) =>
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+
+    /// <inheritdoc />
+    public override Task<SentTextUse> CheckStoredTextsAsync(JsonElement? args, CancellationToken cancellationToken) =>
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
 
     public override async IAsyncEnumerable<AnalysisChunk> DispatchAsync(
         SessionDispatchRequest request,

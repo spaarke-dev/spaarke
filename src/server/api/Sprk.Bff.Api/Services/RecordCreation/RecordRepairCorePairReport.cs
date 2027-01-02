@@ -134,7 +134,22 @@ internal sealed class RecordRepairCorePairReport
     {
         var claimKey = ClaimKeyOf(table);
         var owner = _context.RunId.ToString("N", CultureInfo.InvariantCulture);
-        if (!await _claims.TryAcquireProcessingLockAsync(claimKey, owner, ClaimDuration, ct).ConfigureAwait(false))
+        bool claimed;
+        try
+        {
+            claimed = await _claims.TryAcquireProcessingLockAsync(claimKey, owner, ClaimDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: whether another runner holds the report is not known, so its state is not touched.
+            result.Failures++;
+            result.Problems.Add($"{table}: the claim of its core-pair report could not be asked for; not read this run.");
+            _logger.LogError(ex, "{Prefix} The claim of the core-pair report of {Table} could not be asked for; not read. correlationId={CorrelationId}",
+                RecordRepairPassJob.LogPrefix, table, _context.CorrelationId);
+            return;
+        }
+
+        if (!claimed)
         {
             result.ClaimHeld++;
             result.Problems.Add($"{table}: another runner holds its core-pair report; not read this run.");

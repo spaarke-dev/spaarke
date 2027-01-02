@@ -23,6 +23,7 @@ import {
   createConsumerDispatcher,
   parseConsumerChips,
   buildDispatchUrl,
+  dispatchTextFailure,
   DispatchPreconditionError,
   type DispatchWorkspaceEvent,
 } from '../dispatchConsumer';
@@ -436,6 +437,18 @@ describe('dispatchConsumer SSE → workspace-channel bridging', () => {
     expect((error as Error).message).not.toContain('boom');
   });
 
+  it.each([
+    ['dispatch.text-refused', 'This text cannot be used.'],
+    ['dispatch.text-not-checked-in-full', 'This text is too long to be checked in full. Use a shorter part of it.'],
+    ['dispatch.text-not-checked', 'This text could not be checked right now. Try again shortly.'],
+    ['dispatch.files-required', undefined],
+  ])('dispatchTextFailure: %s', async (code, sentence) => {
+    const { publish } = makePublishSpy();
+    mockFetch.mockResolvedValueOnce(sseResponse([JSON.stringify({ type: 'error', error: 'other', errorCode: code })]));
+    const error = await makeDispatcher(publish)(BINDING_ID).catch((reason: unknown) => reason);
+    expect(dispatchTextFailure(error)).toBe(sentence);
+  });
+
   it('HTTP non-OK surfaces the ADR-019 errorCode, publishes declined, rejects', async () => {
     const { publish, events } = makePublishSpy();
     const dispatchConsumer = makeDispatcher(publish);
@@ -572,6 +585,21 @@ describe('dispatchConsumer result + chips capture (G-P1 Defect 1)', () => {
         requiresAttachments: true,
       },
     ]);
+  });
+
+  it('returns the source files and file notes of the terminal complete chunk', async () => {
+    const { publish } = makePublishSpy();
+    const dispatchConsumer = makeDispatcher(publish);
+    mockFetch.mockResolvedValueOnce(
+      sseResponse([
+        '{"type":"complete","done":true,"result":{"tldr":"T."},"sourceFiles":["a.pdf"],"fileNotes":["A note."]}',
+      ])
+    );
+
+    const result = await dispatchConsumer(BINDING_ID);
+
+    expect(result.sourceFiles).toEqual(['a.pdf']);
+    expect(result.fileNotes).toEqual(['A note.']);
   });
 
   it('falls back to the legacy summary string when the complete chunk has no structured result', async () => {

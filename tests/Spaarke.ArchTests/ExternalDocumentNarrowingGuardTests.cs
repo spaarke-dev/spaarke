@@ -61,7 +61,11 @@ public class ExternalDocumentNarrowingGuardTests
             "narrowing (pinned above).",
     };
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
 
     /// <summary>The types the 191b ratchet reads: the BFF's and those of the shared library its table lists live in
     /// (<c>src/server/shared/Spaarke.Dataverse</c>).</summary>
@@ -911,9 +915,11 @@ public class ExternalDocumentNarrowingGuardTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> AiContentDownloadsDecidedElsewhere = new Dictionary<string, string>
     {
-        ["Sprk.Bff.Api.Services.Ai.AnalysisDocumentLoader::ExtractDocumentTextAsync"] =
+        ["Sprk.Bff.Api.Services.Ai.AnalysisDocumentLoader::ReadDocumentTextAsync"] =
             "Analysis execute: the route's AnalysisAuthorizationFilter (DocumentAccess) decided every body document through " +
-            "IAiAuthorizationService.AuthorizeAsync, which narrows, before the loader runs.",
+            "IAiAuthorizationService.AuthorizeAsync, which narrows, before the loader runs. Playbook run (#5051, LoadDocument): the " +
+            "run authorization (PlaybookAuthorizationFilter.DecideRunAsync) decided every run document through " +
+            "InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync before the run started.",
         ["Sprk.Bff.Api.Services.Ai.Chat.DocumentContextService::ExtractDocumentTextAsync"] =
             "Chat document context: AiAuthorizationFilter decided the session's documents (DocumentId, AdditionalDocumentIds, " +
             "an sprk_document host, the compose active document) through IAiAuthorizationService.AuthorizeAsync, which narrows.",
@@ -1389,7 +1395,10 @@ public class ExternalDocumentNarrowingGuardTests
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteGuardedAsync"] = "Writes sprk_processingjob only (RunEntity): the rules run record's result, status and error code (spaarke-rules-engine-r1 task 401); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteTaskChoiceAsync"] = "Writes sprk_processingjob only (RunEntity): the row of the Tasks a person left out, its result and status (spaarke-rules-engine-r1 task 408b-2); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCloseChoiceAsync"] = "Writes sprk_processingjob only (RunEntity): the record of a close with a list, its result, status and error code (spaarke-rules-engine-r1 task 408b-2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCandidateAsync"] = "Writes sprk_processingjob only (RunEntity): a docket candidate's register entry, its result, status and error code (spaarke-rules-engine-r1 task 500b); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteCloseFinishAsync"] = "Writes sprk_processingjob only (RunEntity): the row with the tries of a close, its result, status and error code (spaarke-rules-engine-r1 task 405as); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
             "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateRowReplacer::ReplaceAsync"] =
@@ -1411,6 +1420,8 @@ public class ExternalDocumentNarrowingGuardTests
             "spaarke-ip-module-r1 (PCT filing date): writes a sprk_ipright's sprk_filingdate and sprk_keychangebyid only (IpFamilyInvariant.RightTable, two literal keys), under the row version read, and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
         ["Sprk.Bff.Api.Services.Communication.CommunicationAccountService::IncrementSendCountAsync"] =
             "Writes sprk_communicationaccount only: the daily send count sprk_sendstoday (one literal key built in the method), under the row version read (#4834); no document column.",
+        ["Sprk.Bff.Api.Services.Monitoring.DontMonitorService::AttemptAsync"] =
+            "spaarke-data-onboarding-r1 task 046: writes sprk_dontmonitor only (RecordColumnSets.MonitoringFlagColumn, one constant key built in the method), under the row version read, on a table that has the flag (SignalGuardTerms.FlagTables).",
         // admin-monitoring-list-r1 task 012: the table is a constant, and the columns come from SystemAlertState only.
         ["Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService::WriteRowAsync"] =
             "Writes sprk_systemalert only (EntityLogicalName, a constant): the alert columns SystemAlertState gives, conditional on the row version; never a document.",
@@ -1428,7 +1439,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MoveStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
         // specialist-legal-agents-contracts-r2 task 014-B: the playbook run store's one conditional writer (engine dispatch rows and the run's
         // failure end). Its callers pass only payloads the store builds from its own column constants; it never writes a document.
@@ -1459,6 +1470,8 @@ public class ExternalDocumentNarrowingGuardTests
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",
+        ["Sprk.Bff.Api.Services.Jobs.Handlers.InvoiceSubmissionProcessingJobHandler::WriteStatusIfUnchangedAsync"] =
+            "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): the processing status and the reason code (two fixed keys, built in this handler), under the row version read (#5041); no document column.",
         // ebilling-r1 (D-104): the rollup's write moved into WriteRollupAsync, whose one caller passes BuildRollupFields.
         ["Sprk.Bff.Api.Services.Finance.FinanceRollupService::WriteRollupAsync"] =
             "Writes its own rollup fields (BuildRollupFields, then BuildPendingSpendFields) to sprk_matter or sprk_project only " +
@@ -1984,6 +1997,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog::IpFamilyWizardDefinitions"] = new(
                 ["sprk_ipright"],
                 "Task 037a: the family wizard's Decision Record action names its basis right as a Lookup parameter (server-written only); a catalog parameter, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog::IpLapseDefinitions"] = new(
+                ["sprk_iprenewal"],
+                "spaarke-ip-module-r1: the lapse's Decision Record action names its renewal period as a Lookup parameter; a catalog parameter, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::SourceOnlyTables"] = new(
                 ["sprk_ipright"],
                 "Task 046 (022b, uac-r2 approved 2026-12-11): the tables whose sprk_accesspermission is read only as a field-mapping source; an access-column list for the Restricted-source check, not an external-visibility map."),
@@ -2048,6 +2064,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Spaarke.Dataverse.Invariants.RecordFilingLookups::ByTable"] = new(
                 ["sprk_ipright"],
                 "The filing lookups of the event, the communication and the document; what a row is filed under, not an external-visibility map (the registry reads it for its parents and sets each marker itself)."),
+            ["Spaarke.Dataverse.Ip.Reading.IpRightParents::FilingLookups"] = new(
+                ["sprk_ipright"],
+                "Rules engine task 414c: the lookups of an IP right and the tables they name, the one definition SecureChildLineage builds its entry from; it maps no table to an external rule."),
             // Ip/IpInvariants.cs
             ["Spaarke.Dataverse.Ip.IpInvariants::Entries"] = new(
                 ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],

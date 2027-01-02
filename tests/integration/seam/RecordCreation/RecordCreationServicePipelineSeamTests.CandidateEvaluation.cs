@@ -544,8 +544,12 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         public int Creates => _creates;
 
+        /// <summary>Runs before each create.</summary>
+        public Action? BeforeCreate { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
+            BeforeCreate?.Invoke();
             var id = Guid.NewGuid();
             if (!Rows.TryAdd(create.IntentKey, (id, route.RunId, create)))
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Rows[create.IntentKey].Id));

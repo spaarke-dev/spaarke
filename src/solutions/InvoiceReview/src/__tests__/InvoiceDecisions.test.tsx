@@ -248,9 +248,9 @@ describe('Approve', () => {
 
   it('adds an invoice adjustment through route 102 and shows the server totals, with no amount computed here', async () => {
     const decision = mockDecisionApi();
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: -250 });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: null });
     const base = clean();
-    const adjusted = review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: -250, approved: 4750 } });
+    const adjusted = review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: 250, approved: 4750 } });
     renderDecisions([base, adjusted], decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -271,13 +271,13 @@ describe('Approve', () => {
       ruleId: null,
     });
     // The totals shown are the re-read ones.
-    await waitFor(() => expect(within(d).getByTestId('wizard-invoice-adj')).toHaveTextContent('250.00'));
+    await waitFor(() => expect(within(d).getByTestId('wizard-invoice-adj')).toHaveTextContent('−250.00'));
     expect(within(d).getByTestId('wizard-approved')).toHaveTextContent('4,750.00');
-    expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('Courtesy');
+    expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('−250.00 · Courtesy');
     await waitFor(() => expect(next(d)).toBeEnabled());
 
     press(d, 'Next');
-    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('Courtesy');
+    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('−250.00 · Courtesy');
     expect(within(d).getByTestId('confirm-approved')).toHaveTextContent('4,750.00');
     expect(finishBtn(d, /Approve .*4,750\.00 & record/)).toBeEnabled();
   });
@@ -331,9 +331,9 @@ describe('Approve', () => {
     fireEvent.change(within(d).getByLabelText('Adjustment reason'), { target: { value: 'Courtesy' } });
   };
   const adjusted = () => {
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: -250 });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy', approvedAmount: null });
     const base = clean();
-    return review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: -250, approved: 4750 } });
+    return review([line(1), line(2), adj], { totals: { ...base.totals, invoiceAdjustments: 250, approved: 4750 } });
   };
 
   it('after a 503 incomplete the page shows the re-read totals, and Skip goes to a Confirm step with them', async () => {
@@ -350,7 +350,7 @@ describe('Approve', () => {
     expect(within(d).getByTestId(`adjustment-${lineId(90)}`)).toHaveTextContent('Courtesy');
 
     press(d, 'Skip');
-    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('Courtesy');
+    expect(await within(d).findByTestId('confirm-invoice-adj')).toHaveTextContent('−250.00 · Courtesy');
     expect(within(d).getByTestId('confirm-approved')).toHaveTextContent('4,750.00');
     expect(finishBtn(d, /Approve .*4,750\.00 & record/)).toBeEnabled();
   });
@@ -401,6 +401,32 @@ describe('Approve', () => {
     await waitFor(() => expect(within(d).queryByTestId('adjustment-error')).not.toBeInTheDocument());
     expect(within(d).getByLabelText('Adjustment value')).toHaveValue(null);
     expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
+  });
+
+  it('#5028: an add refused because the caller could not be checked leaves the form open; after a send that may be saved the lock stays', async () => {
+    const NOT_CHECKED = 'Your user could not be checked right now, so this request did nothing. Try again.';
+    const notChecked = () => failed<never>(problem(503, 'ebilling.decision.check_unavailable', { detail: NOT_CHECKED }));
+    const decision = mockDecisionApi();
+    renderDecisions(clean(), decision);
+    const d = await openWizard();
+    await fillAdjustment(d);
+    decision.addAdjustment.mockResolvedValueOnce(notChecked());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    expect(await within(d).findByTestId('adjustment-error')).toHaveTextContent(NOT_CHECKED);
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    expect(within(d).getByLabelText('Adjustment value')).toBeEnabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Add adjustment');
+
+    decision.addAdjustment.mockResolvedValueOnce(failed(problem(503, 'ebilling.decision.unavailable')));
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat'));
+    decision.addAdjustment.mockResolvedValueOnce(notChecked());
+    await waitFor(() => expect(within(d).getByTestId('add-adjustment')).toBeEnabled());
+    fireEvent.click(within(d).getByTestId('add-adjustment'));
+    await waitFor(() => expect(within(d).getByTestId('adjustment-error')).toHaveTextContent(NOT_CHECKED));
+    expect(within(d).getByLabelText('Adjustment value')).toBeDisabled();
+    expect(within(d).getByTestId('add-adjustment')).toHaveTextContent('Repeat');
+    expect(new Set(decision.addAdjustment.mock.calls.map(c => c[1].adjustmentId)).size).toBe(1);
   });
 
   it('#4351: a Repeat whose rights check got no answer keeps the lock and the id; a definite 403 releases the form', async () => {
@@ -454,7 +480,7 @@ describe('Approve', () => {
 
   it('keeps the remove form open with an error when the removal is saved but the re-read fails', async () => {
     const decision = mockDecisionApi();
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
     const { api } = renderDecisions([review([line(1), adj]), review([line(1)])], decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -474,8 +500,8 @@ describe('Approve', () => {
 
   it('removes an adjustment after a confirm form, through route 102', async () => {
     const decision = mockDecisionApi();
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
-    const base = review([line(1), adj], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: -250, approved: 4750 } });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+    const base = review([line(1), adj], { totals: { billed: 5000, fees: 5000, expenses: 0, lineAdjustments: 0, invoiceAdjustments: 250, approved: 4750 } });
     const { api } = renderDecisions([base, review([line(1)])], decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -493,7 +519,7 @@ describe('Approve', () => {
   it('keeps the remove form open with the code when the removal is refused', async () => {
     const decision = mockDecisionApi();
     decision.removeAdjustment.mockResolvedValue(failed(problem(409, 'ebilling.invoice.not_in_review', { detail: 'The invoice is no longer in review.' })));
-    const adj = line(90, { type: 'Adjustment', amount: -250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
+    const adj = line(90, { type: 'Adjustment', amount: 250, status: 'Accepted', statusLabel: 'Accepted', reason: 'Courtesy' });
     renderDecisions(review([line(1), adj]), decision);
     const d = await openWizard();
     press(d, 'Next');
@@ -1056,6 +1082,68 @@ describe('the blocked-submission view', () => {
     press(dialog, 'Override');
     await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
     expect(decision.overrideBlocked.mock.calls[1]).toEqual(decision.overrideBlocked.mock.calls[0]);
+  });
+
+  it('on 503 ebilling.blocked.check_unavailable (refused before anything was written, #4351) says so and locks nothing', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked.mockResolvedValueOnce(
+      failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: 'Your permission could not be checked. Nothing was changed. Try again.' }))
+    );
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+
+    const error = await within(dialog).findByTestId('blocked-error');
+    expect(error).toHaveTextContent('Nothing was changed. Try again.');
+    expect(error).not.toHaveTextContent('saved in part');
+    // The form stays open for a changed reason: this was not a decision whose text the server may have kept.
+    expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Another reason' } });
+    press(dialog, 'Override');
+    await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(2));
+  });
+
+  // #5004: the server's words when an attempt that wrote nothing may follow one that saved a part.
+  const EARLIER_ATTEMPT =
+    'Your permission to do this could not be checked right now. This attempt changed nothing, and anything an earlier attempt saved is kept. Try again.';
+
+  it('#5004: an Override locked as saved in part keeps its lock when the repeat is answered check_unavailable, and shows the server text', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.unavailable', { detail: 'The decision could not be completed right now.' })))
+      .mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: EARLIER_ATTEMPT })));
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+    await waitFor(() => expect(within(dialog).getByLabelText('Reason')).toHaveAttribute('readonly'));
+
+    press(dialog, 'Override');
+    await waitFor(() => expect(within(dialog).getByTestId('blocked-error')).toHaveTextContent(EARLIER_ATTEMPT));
+    expect(within(dialog).getByLabelText('Reason')).toHaveAttribute('readonly');
+    expect(within(dialog).getByTestId('blocked-note-locked')).toBeInTheDocument();
+    press(dialog, 'Override');
+    await waitFor(() => expect(decision.overrideBlocked).toHaveBeenCalledTimes(3));
+    expect(decision.overrideBlocked.mock.calls[2]).toEqual(decision.overrideBlocked.mock.calls[0]);
+  });
+
+  it('#5004: an unlocked form answered check_unavailable with the earlier-attempt text shows it and stays open for editing', async () => {
+    const decision = mockDecisionApi(held());
+    decision.overrideBlocked.mockResolvedValueOnce(failed(problem(503, 'ebilling.blocked.check_unavailable', { detail: EARLIER_ATTEMPT })));
+    renderDecisions(heldReview(), decision);
+    fireEvent.click(await screen.findByTestId('override-block'));
+    const dialog = await screen.findByRole('dialog', { name: 'Override the block', hidden: true });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Known resubmission' } });
+    press(dialog, 'Override');
+
+    const error = await within(dialog).findByTestId('blocked-error');
+    expect(error).toHaveTextContent(EARLIER_ATTEMPT);
+    expect(error).not.toHaveTextContent('saved in part');
+    expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('readonly');
+    expect(within(dialog).queryByTestId('blocked-note-locked')).not.toBeInTheDocument();
   });
 });
 

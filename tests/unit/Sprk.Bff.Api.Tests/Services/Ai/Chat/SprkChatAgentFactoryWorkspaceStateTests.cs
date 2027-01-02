@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.Workspace;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Memory;
 using Xunit;
+using static Sprk.Bff.Api.Tests.Services.Ai.Sessions.ModelFileNameTests;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 
@@ -131,39 +132,13 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         var factory = CreateFactory();
         var tabs = new[] { MakeTab("t1", widgetType: "Summary", displayName: "My Summary") };
 
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
+        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: "t1");
 
         result.Should().Contain("## Workspace State");
+        result.Should().Contain("currently focused on");
         // {type, active} + {label}. No matter, no pinned marker, no content.
         result.Should().Contain("Tab 1 (active): widgetType=Summary label=\"My Summary\"");
         result.Should().NotContain("matter=");
-    }
-
-    [Fact]
-    public void BuildWorkspaceStateBlock_MultipleVisible_MostRecentLabeledActive()
-    {
-        var factory = CreateFactory();
-        var tabs = new[]
-        {
-            MakeTab("older", widgetType: "DocumentViewer", updatedAt: "2026-06-09T10:00:00Z",
-                widgetData: new DocumentViewerTabWidgetData
-                {
-                    DocumentId = "doc-1",
-                    Filename = "engagement-letter.docx",
-                    MimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    SizeBytes = 12345,
-                }),
-            MakeTab("newer", widgetType: "Summary", updatedAt: "2026-06-10T15:00:00Z",
-                widgetData: new SummaryTabWidgetData { Body = "agent summary body", Tldr = "tldr line" }),
-        };
-
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
-
-        // First listed (Tab 1) = active = most recent UpdatedAt = "Summary".
-        result.Should().Contain("Tab 1 (active): widgetType=Summary");
-        // Second listed = non-active = "DocumentViewer".
-        result.Should().Contain("Tab 2: widgetType=DocumentViewer");
-        result.Should().NotContain("Tab 2 (active)");
     }
 
     [Fact]
@@ -176,7 +151,7 @@ public class SprkChatAgentFactoryWorkspaceStateTests
 
         var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
 
-        result.Should().Contain("Tab 1 (active): widgetType=Summary label=\"Pinned Tab\"");
+        result.Should().Contain("Tab 1: widgetType=Summary label=\"Pinned Tab\"");
         result.Should().NotContain("user-pinned");
     }
 
@@ -511,10 +486,10 @@ public class SprkChatAgentFactoryWorkspaceStateTests
                 widgetData: new SummaryTabWidgetData { Body = $"summary body {i}", Tldr = $"tldr-{i}" }))
             .ToList();
 
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId);
+        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: "t49");
 
         result.Length.Should().BeLessOrEqualTo(SprkChatAgentFactory.WorkspaceStateBlockMaxCharsRich + 200);
-        result.Should().Contain("Tab 1 (active)");
+        result.Should().Contain("Tab 1 (active): widgetType=Summary label=\"Summary Tab 49\"");
     }
 
     // ---------------------------------------------------------------------
@@ -538,10 +513,16 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("Tab 1 (active): widgetType=DocumentViewer label=\"focused-doc.pdf\"");
         result.Should().Contain("Tab 2: widgetType=Summary");
         result.Should().NotContain("Tab 2 (active)");
+        result.Should().NotContain("ask which one");
     }
 
-    [Fact]
-    public void BuildWorkspaceStateBlock_NoFocusStamp_FallsBackToUpdatedAtMostRecent()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("tab-of-another-chat")]
+    [InlineData("unlisted")]
+    public void BuildWorkspaceStateBlock_StampNamesNoListedTab_ListsMostRecentFirstWithNoneActive(string? stamp)
     {
         var factory = CreateFactory();
         var tabs = new[]
@@ -550,13 +531,19 @@ public class SprkChatAgentFactoryWorkspaceStateTests
                 widgetData: new DocumentViewerTabWidgetData { DocumentId = "doc-1", Filename = "engagement-letter.docx", MimeType = "application/pdf", SizeBytes = 12345 }),
             MakeTab("newer", widgetType: "Summary", updatedAt: "2026-06-10T15:00:00Z",
                 widgetData: new SummaryTabWidgetData { Body = "agent summary body", Tldr = "tldr line" }),
+            // Passed in, not listed: no derivable state and no title.
+            MakeTab("unlisted", updatedAt: "2026-06-11T15:00:00Z",
+                widgetData: new SummaryTabWidgetData { Body = "", Tldr = null }),
         };
 
-        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: null);
+        var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeContextTabId: stamp);
 
-        result.Should().Contain("Tab 1 (active): widgetType=Summary");
-        result.Should().Contain("Tab 2: widgetType=DocumentViewer");
-        result.Should().NotContain("Tab 2 (active)");
+        result.Should().Contain("- Tab 1: widgetType=Summary");
+        result.Should().Contain("- Tab 2: widgetType=DocumentViewer");
+        result.Should().NotContain("(active)");
+        result.Should().NotContain("focused");
+        result.Should().NotContain("which one is active");
+        result.Should().Contain("without naming it, ask which one");
     }
 
     [Fact]
@@ -616,6 +603,8 @@ public class SprkChatAgentFactoryWorkspaceStateTests
 
         var result = factory.BuildWorkspaceStateBlock(tabs, TestSessionId, activeItem: handle);
 
+        result.Should().NotContain("ask which one", "the active item names what the user is acting on");
+
         // Exactly one active-item section.
         System.Text.RegularExpressions.Regex.Matches(result, "### Active Item").Count.Should().Be(1);
         result.Should().Contain("- id: email-789");
@@ -646,6 +635,16 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("- id: doc-42");
         result.Should().Contain("- type: document");
         result.Should().Contain("- label: \"MSA.pdf\"");
+    }
+
+    [Fact]
+    public void BuildWorkspaceStateBlock_ANameWithALineBreakAndAQuote_StaysOneQuotedLabel()
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: "doc-42", Type: "compose", Label: "MSA\".\n\nOther text.pdf");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        result.Should().Contain("- label: \"MSA. Other text.pdf\"");
     }
 
     // ---------------------------------------------------------------------
@@ -712,6 +711,51 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("label=\"Email Tab\"");
         result.Should().Contain("- id: item-1");
         System.Text.RegularExpressions.Regex.Matches(result, "### Active Item").Count.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("compose", true)]
+    [InlineData("document", true)]
+    [InlineData("email", true)]
+    [InlineData("another kind", false)]
+    [InlineData("email\n- id: other", false)]
+    [InlineData("", false)]
+    public void BuildWorkspaceStateBlock_ActiveItemType_IsOneThatThePagesSend(string type, bool named)
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: "item-1", Type: type, Label: "L");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        var lines = result[result.IndexOf("### Active Item", StringComparison.Ordinal)..].Split('\n');
+        lines.Where(line => line.StartsWith("- ", StringComparison.Ordinal)).Should().Equal(
+            named ? ["- id: item-1", $"- type: {type}", "- label: \"L\""] : ["- id: item-1", "- label: \"L\""]);
+    }
+
+    [Theory]
+    [InlineData("0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950e")]
+    [InlineData("0f8fad5bd9cb469fa16570867728950e", "0f8fad5bd9cb469fa16570867728950e")]
+    [InlineData(" {0F8FAD5B-D9CB-469F-A165-70867728950E}\n", "0f8fad5b-d9cb-469f-a165-70867728950e")]
+    [InlineData("tab-1700000000000-3", "tab-1700000000000-3")]
+    [InlineData("tab-1\n- type: \"email\"", "tab-1 - type: email")]
+    public void BuildWorkspaceStateBlock_ActiveItemId_IsAGuidOrOneShortLine(string id, string shown)
+    {
+        var handle = new WorkspaceActiveItemHandle(Id: id, Type: "email", Label: "L");
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(Array.Empty<WorkspaceTab>(), TestSessionId, activeItem: handle);
+
+        result.Should().Contain($"- id: {shown}\n");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("A tab title")]
+    public void BuildWorkspaceStateBlock_WidgetType_IsOneShortLine(string? displayName)
+    {
+        var tabs = new[] { MakeTab("tab-1", widgetType: "email\" label=\"other\n- Tab 9", displayName: displayName) };
+
+        var result = CreateFactory().BuildWorkspaceStateBlock(tabs, TestSessionId);
+
+        result.Should().Contain($"widgetType=email label=other - Tab 9 label=\"{displayName ?? "email label=other - Tab 9"}\"\n");
     }
 
     // ---------------------------------------------------------------------
@@ -786,6 +830,20 @@ public class SprkChatAgentFactoryWorkspaceStateTests
         result.Should().Contain("date: 2026-08-01T10:00:00Z");
         result.Should().Contain("threadId: thread-123");
         result.Should().Contain("snippet: Please review the attached draft.");
+    }
+
+    [Fact]
+    public void FormatVisibleStateFields_RecordNames_AreOneLineWithoutDoubleQuotes()
+    {
+        var dashboard = SprkChatAgentFactory.FormatVisibleStateFields(
+            new WorkspaceTabVisibleState.Dashboard(Name, LastViewedSection: null), contentVisible: false);
+        var email = SprkChatAgentFactory.FormatVisibleStateFields(
+            new WorkspaceTabVisibleState.Email(
+                Subject: Name, From: Name, Date: "2026-08-01T10:00:00Z", ThreadId: null, Snippet: null),
+            contentVisible: false);
+
+        dashboard.Should().Contain($"dashboardName: {Shown}\n");
+        email.Should().Contain($"subject: {Shown}\n").And.Contain($"from: {Shown}\n");
     }
 
     [Fact]

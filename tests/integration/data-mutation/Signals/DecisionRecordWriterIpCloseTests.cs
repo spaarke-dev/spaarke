@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
@@ -21,7 +22,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 /// read); <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> creates it in ONE transaction with the right's version-conditional update.
 /// The writer's Dataverse doubles are <see cref="DecisionRecordWriterTests.Harness"/>'s. KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
-public sealed class DecisionRecordWriterIpCloseTests
+public sealed partial class DecisionRecordWriterIpCloseTests
 {
     private static readonly Guid RightId = Guid.Parse("023c4000-0000-4000-8000-0000000000a1");
     private static readonly Guid FamilyId = Guid.Parse("023c4000-0000-4000-8000-0000000000f1");
@@ -32,7 +33,7 @@ public sealed class DecisionRecordWriterIpCloseTests
     private static readonly Guid RightType = Guid.Parse("023c4000-0000-4000-8000-0000000000b2");
     private const string Version = "1234567";
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(CoreAncestorAfterWriteRestamp? restamp = null)
     {
         var h = new DecisionRecordWriterTests.Harness();
         // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
@@ -52,6 +53,8 @@ public sealed class DecisionRecordWriterIpCloseTests
             ["sprk_ipfamily"] = FamilyType,
             ["sprk_ipright"] = RightType,
         };
+        // The writer's read of its own record after a refused transaction: nothing is stored unless a test says so.
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
         var coreAncestors = new CoreAncestorResolver(
             h.Entities.Object,
             (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
@@ -62,7 +65,8 @@ public sealed class DecisionRecordWriterIpCloseTests
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing,
+            restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         return (h, writer);
     }
 
@@ -200,6 +204,49 @@ public sealed class DecisionRecordWriterIpCloseTests
 
         ex.Reason.Should().Be(reason);
         h.Created.Should().BeEmpty("a transaction that faults writes neither the right's close nor the record");
+    }
+
+    // ── #4980: after a duplicate or a moved version, this close's stored record decides ───────────────────────────────────────────
+
+    private const int VersionMoved = unchecked((int)0x80060882), RecordIdTaken = unchecked((int)0x80040237);
+
+    private static FaultException<OrganizationServiceFault> Fault(int code) => new(new OrganizationServiceFault { ErrorCode = code }, "Test fault");
+
+    [Theory]
+    [InlineData("sprk_confirmedby", RecordIdTaken, DecisionRecordRefusalReason.IpCloseAlreadyRecorded)]
+    [InlineData("sprk_actioncode", VersionMoved, DecisionRecordRefusalReason.IpCloseRightChanged)]
+    public async Task Commit_ARecordThatNamesNoDeciderOrNoAction_IsNeverProvenStored(string column, int fault, string reason)
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        record.Create.Attributes.Remove(column);
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(Fault(fault));
+        // A read without the missing condition would find a row.
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
+
+        (await writer.Invoking(w => w.CommitIpCloseAsync(record, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(reason);
+        h.Entities.Verify(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Commit_TheStoredRecordIsReadWithoutTheRequestsToken()
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        using var request = new CancellationTokenSource();
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((_, _) => request.Cancel())
+            .ThrowsAsync(Fault(VersionMoved));
+        h.Entities.Setup(o => o.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new EntityCollection(new List<Entity> { new("sprk_decisionrecord", record.RecordId) }));
+            });
+
+        await writer.Awaiting(_ => writer.CommitIpCloseAsync(record, RightUpdate(), request.Token)).Should().NotThrowAsync();
     }
 
     [Theory]
@@ -417,6 +464,38 @@ public sealed class DecisionRecordWriterIpCloseTests
             DecisionActionCatalog.TryGetBilling(code, out _).Should().BeFalse(code);
             DecisionActionCatalog.TryGetRecordProcedure(code, out _).Should().BeFalse(code);
         }
+    }
+
+    /// <summary>The reason of a lapse after an unanswered office letter is a reason of its own, with the data of the fee's lapse: it is never read as that one.</summary>
+    [Fact]
+    public void TheLapseOfAnAnswer_IsASeedReasonOfItsOwn_WithTheDataOfTheLapseOfAFee()
+    {
+        using var seed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "seed-data", "reference",
+            "sprk_ipclosedreason_ref.json")));
+        var rows = seed.RootElement.GetProperty("rows").EnumerateArray().ToList();
+        System.Text.Json.JsonElement Row(string code) => rows.Single(r => r.GetProperty("sprk_code").GetString() == code);
+        var (answer, fee) = (Row("LAPSED_ANSWER"), Row("LAPSED"));
+
+        answer.GetProperty("sprk_name").GetString().Should().Be("Lapsed (answer to the office missed)");
+        answer.GetProperty("sprk_nonroutine").GetBoolean().Should().BeFalse();
+        string[] own = ["sprk_ipclosedreason_refid", "sprk_code", "sprk_name", "sprk_sourcenote"];
+        IEnumerable<(string, string)> Rest(System.Text.Json.JsonElement row) =>
+            row.EnumerateObject().Where(p => !own.Contains(p.Name)).Select(p => (p.Name, p.Value.GetRawText()));
+        Rest(answer).Should().Equal(Rest(fee));
+        rows.Select(r => r.GetProperty("sprk_ipclosedreason_refid").GetString()).Should().OnlyHaveUniqueItems();
+        DecisionActionCatalog.IpCloseActionCodeByClosedReason.Should().NotContainKey("LAPSED_ANSWER");
+    }
+
+    /// <summary>The seeder of a new environment does not take the closed reasons, so this row reaches none by itself (release-order.md).</summary>
+    [Fact]
+    public void TheSeederOfANewEnvironment_DoesNotTakeTheClosedReasons()
+    {
+        var folder = Path.Combine(RepoRoot(), "src", "server", "services", "Sprk.Provisioning.ControlPlane.Core");
+        var files = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(folder, "*.csproj"))
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)).Select(File.ReadAllText).ToList();
+
+        files.Should().Contain(text => text.Contains("sprk_eventtype_ref", StringComparison.Ordinal), "the files that name the tables are looked at");
+        files.Should().NotContain(text => text.Contains("sprk_ipclosedreason_ref", StringComparison.Ordinal));
     }
 
     private static string RepoRoot()

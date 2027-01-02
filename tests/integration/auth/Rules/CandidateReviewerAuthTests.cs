@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip.Reading;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Nodes;
@@ -12,7 +13,6 @@ using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
-using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
@@ -75,7 +75,7 @@ public sealed class CandidateReviewerAuthTests
         .Add(Family, OwnFamily).Add(Family, StampedFamily).Add(Family, ParentFamily).Add(Family, ParentStampedFamily)
         .Add(Right, RightId, ("sprk_familyid", Ref(Family, OwnFamily)), ("sprk_regardingipfamily", Ref(Family, StampedFamily)), ("sprk_parentrightid", Ref(Right, ParentRight)))
         .Add(Right, ParentRight, ("sprk_familyid", Ref(Family, ParentFamily)), ("sprk_regardingipfamily", Ref(Family, ParentStampedFamily)), ("sprk_parentrightid", Ref(Right, TopRight)))
-        .Add(Right, TopRight);
+        .Add(Right, TopRight, ("sprk_familyid", Ref(Family, OwnFamily)));
 
     private static EntityReference Ref(string table, Guid id) => new(table, id);
 
@@ -264,6 +264,29 @@ public sealed class CandidateReviewerAuthTests
     }
 
     [Theory]
+    [InlineData("the right")]
+    [InlineData("the parent right")]
+    [InlineData("the right at the top")]
+    public async Task ARightOfTheWalkWithoutAFamily_CannotBeTold_AndARefusalIsStillNo(string where)
+    {
+        _world.Set(Right, IdOf(where), "sprk_familyid", null);
+        await CannotBeToldAsync();
+
+        _answers.Given[(List, ParentStampedFamily)] = NotificationRecipientDecision.Refused;
+        (await MayAsync()).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("the right")]
+    [InlineData("the parent right")]
+    public async Task ARightWithoutAStampedFamily_IsToldByItsFamily(string where)
+    {
+        _world.Set(Right, IdOf(where), "sprk_regardingipfamily", null);
+
+        (await MayAsync()).Should().BeTrue();
+    }
+
+    [Theory]
     [InlineData(IpRightParents.MaxParentRights, true)]
     [InlineData(IpRightParents.MaxParentRights + 1, false)]
     public async Task ParentRights_AreFollowedUpToTheBound(int parents, bool told)
@@ -271,7 +294,7 @@ public sealed class CandidateReviewerAuthTests
         var chain = Enumerable.Range(1, parents).Select(i => Guid.Parse($"50000000-0000-4000-8000-0000000c{i:D4}")).ToList();
         _world.Set(Right, RightId, "sprk_parentrightid", Ref(Right, chain[0]));
         for (var i = 0; i < parents; i++)
-            _world.Add(Right, chain[i], i + 1 < parents ? [("sprk_parentrightid", Ref(Right, chain[i + 1]))] : []);
+            _world.Add(Right, chain[i], i + 1 < parents ? [("sprk_familyid", Ref(Family, OwnFamily)), ("sprk_parentrightid", Ref(Right, chain[i + 1]))] : [("sprk_familyid", Ref(Family, OwnFamily))]);
 
         if (told)
             (await MayAsync()).Should().BeTrue();
@@ -298,7 +321,7 @@ public sealed class CandidateReviewerAuthTests
             ip.Walled.Add(right);
         var candidate = Cand.Candidate(Cand.Signal(right: right)) with { OwnerId = current };
         _store.Put(candidate);
-        return await new CandidateDispositions(_store, Access(new IpFactResolver(ip, NullLogger<IpFactResolver>.Instance)), new FakeActionRecorder(), TimeProvider.System,
+        return await new CandidateDispositions(_store, Access(new IpFactResolver(ip, NullLogger<IpFactResolver>.Instance)), new FakeActionRecorder(), ClosedDoor.New(), TimeProvider.System,
             NullLogger<CandidateDispositions>.Instance).ReassignAsync(candidate.Id, candidate.Version, User, Cand.User(), CancellationToken.None);
     }
 

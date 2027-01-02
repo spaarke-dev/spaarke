@@ -135,7 +135,8 @@ internal enum RenewalPeriodPlanState
     /// <summary>The right's reinstatements leave the period behind: nothing is planned for it any more.</summary>
     LeftBehind,
 
-    /// <summary>The right's facts are not there in full (for a European divisional its filing date too), are not the IP module's, or do not state the same history as its rows.</summary>
+    /// <summary>The right's facts are not there in full (for a European divisional its filing date too, and for year 3 of a European entry from a PCT application whether priority is
+    /// claimed), are not the IP module's, or do not state the same history as its rows.</summary>
     FactsIncomplete,
 
     /// <summary>No release is in force.</summary>
@@ -147,7 +148,8 @@ internal enum RenewalPeriodPlanState
 /// <param name="ThroughPeriod">The last period the period's own row covers; set when asked.</param>
 /// <param name="ReleaseId">The release the planner was asked under; set when asked.</param>
 /// <param name="Slots">The planner's answer for each renewal slot of the right; empty when it was not asked.</param>
-/// <param name="PassedFeesEnd">For a European divisional, <see cref="RenewalInputsReader.PassedFeesEnd"/> of its filing date, from the read the slots were planned from; null for every other right.</param>
+/// <param name="PassedFeesEnd">For a European divisional, <see cref="RenewalInputsReader.PassedFeesEnd"/> of its filing date; for a European entry from a PCT application that claims no
+/// priority, <see cref="RenewalInputsReader.PctYearThreeEnd"/> of that application's filing date. Both from the read the slots were planned from; null for every other right.</param>
 internal sealed record RenewalPeriodPlan(
     RenewalPeriodPlanState State, int ThroughPeriod, string? ReleaseId, IReadOnlyList<RenewalPeriodSlot> Slots, LocalDate? PassedFeesEnd = null)
 {
@@ -191,9 +193,15 @@ internal class RenewalInputsReader
     private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
     private const string FilingTypeFact = "asset.filingType.code";
     private const string FilingFact = "asset.dates.filing";
+    private const string PctFilingFact = "asset.parent.dates.filing";
+    private const string PriorityClaimFact = "asset.priorityClaim.code";
     private const string EuropeanDivisional = "EP-PAT-DIV";
+    private const string EuropeanPctEntry = "EP-PAT-EPCT";
+    private const string PriorityClaimed = "CLAIMED";
+    private const string NoPriorityClaimed = "NONE";
 
     private static readonly DatePeriod PassedFeesPeriod = DatePeriod.Parse("P6M");
+    private static readonly DatePeriod PctEntryPeriod = DatePeriod.Parse("P2Y7M");
 
     private readonly IGenericEntityService _entities;
     private readonly IServiceProvider _services;
@@ -384,9 +392,19 @@ internal class RenewalInputsReader
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
         }
 
-        var divisional = facts.TryGet(FilingTypeFact, out var type) && string.Equals(type.Text, EuropeanDivisional, StringComparison.Ordinal);
-        var filed = divisional && facts.TryGet(FilingFact, out var filing) ? filing.Date : null;
-        if (divisional && filed is null)
+        // The day of year 3 of a European entry from a PCT application needs to know whether priority is claimed, whatever the rule in force tests.
+        var pctEntry = Says(facts, FilingTypeFact, EuropeanPctEntry);
+        if (pctEntry && period <= 3 && IpFactCodes.LastPeriodCovered(period, own.PeriodsCovered) >= 3
+            && !Says(facts, PriorityClaimFact, PriorityClaimed) && !Says(facts, PriorityClaimFact, NoPriorityClaimed))
+        {
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
+        }
+
+        // A European divisional, and a European entry from a PCT application that claims no priority, can pay some fees later than the yearly series says.
+        var divisional = Says(facts, FilingTypeFact, EuropeanDivisional);
+        var withoutPriority = pctEntry && Says(facts, PriorityClaimFact, NoPriorityClaimed);
+        var filed = (divisional || withoutPriority) && facts.TryGet(divisional ? FilingFact : PctFilingFact, out var filing) ? filing.Date : null;
+        if ((divisional || withoutPriority) && filed is null)
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
 
         if (IpRenewalHistory.IsSkipped(own, RenewalInputsRead.SkippedThroughPeriodIn(facts)))
@@ -409,8 +427,10 @@ internal class RenewalInputsReader
         return new RenewalPeriodPlan(
             RenewalPeriodPlanState.Asked, IpFactCodes.LastPeriodCovered(period, own.PeriodsCovered), content.ReleaseId,
             [.. slots.Select(slot => new RenewalPeriodSlot(slot, slot.Rule is { } rule && NamesACalendar(content.Rules, rule)))],
-            filed is { } day ? PassedFeesEnd(day) : null);
+            filed is not { } day ? null : divisional ? PassedFeesEnd(day) : PctYearThreeEnd(day));
     }
+
+    private static bool Says(FactSnapshot facts, string fact, string code) => facts.TryGet(fact, out var value) && string.Equals(value.Text, code, StringComparison.Ordinal);
 
     /// <summary>
     /// The facts a check pass (<see cref="PlanExecutionRequest.CheckPeriod"/>) plans its period from (task 405ap). A period that stands abandoned under an instruction is history to an ordinary
@@ -452,6 +472,97 @@ internal class RenewalInputsReader
     }
 
     /// <summary>
+    /// The inputs of a check pass (task 405o) before it is planned: <paramref name="facts"/> as the pass read them, with the right's renewal rows, read for this call. The rows are read here, so the
+    /// job compares fingerprints and reads no renewal row itself. A read that faults is thrown.
+    /// </summary>
+    /// <param name="facts">The right's facts, as the pass read them.</param>
+    /// <param name="releaseContentHash">The content hash of the release the pass runs under.</param>
+    /// <param name="actionTypeCode">The Action's type code.</param>
+    /// <param name="actionBaseDate">The Action's base date.</param>
+    /// <param name="rightId">The Action's right.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    internal async Task<RenewalInputsRead> ReadWithFactsAsync(
+        Facts.FactSnapshot facts, string releaseContentHash, string actionTypeCode, LocalDate actionBaseDate, Guid rightId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return new RenewalInputsRead(
+            actionTypeCode, actionBaseDate, rightId, releaseContentHash, facts.Facts, await IpRenewalRowReader.ReadRightAsync(_entities, rightId, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// What <paramref name="release"/> expects of every slot of the right now, for a caller that has no Action (task 405l): the planner of every other renewal plan
+    /// (<see cref="ExpectedRenewal.For"/>), the right's facts, read for this call, and the fingerprint every other plan's inputs get. No Action recorded the date a
+    /// period is counted from, so the fingerprint has no recorded date. Nothing is written, and the renewal switch is not asked.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="PlanOwnPeriodAsync"/> plans one period a right already has, and <see cref="ReadAsync"/> reads for the
+    /// Action of a run. (2) Extension: the first leaves the period's own row out of the history and the second needs an Action; this one shares their reads, checks and
+    /// fingerprint. (3) Cost of doing nothing: the daily check would need its own reader of the same inputs.
+    /// </remarks>
+    /// <param name="rightId">The right.</param>
+    /// <param name="rows">The right's trusted renewal rows, read before this call (<see cref="IpRenewalRowReader.ReadForCheckAsync"/>).</param>
+    /// <param name="release">The release to ask, one for a whole pass.</param>
+    /// <param name="caller">The background run to read the facts as; a user is refused.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <exception cref="InvalidOperationException">The caller is no background run. Any fault of the fact read is thrown too, but not that the family's row is not found
+    /// (<see cref="RenewalRightPlanState.FamilyNotFound"/>).</exception>
+    internal async Task<RenewalRightPlan> PlanRightAsync(
+        Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows, CompiledRuleIndex release, FactCaller caller, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(release);
+        ArgumentNullException.ThrowIfNull(caller);
+        if (caller.Kind != FactCallerKind.BackgroundSystem)
+            throw new InvalidOperationException("The facts of a right's renewal are read as a background run.");
+
+        var now = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        FactResolution resolved;
+        try
+        {
+            resolved = await _services.GetRequiredService<IFactResolver>()
+                .ResolveAsync(new FactRequest { RightId = rightId, AsOf = now, Caller = caller }, ct).ConfigureAwait(false);
+        }
+        catch (IpFamilyUnreadException ex) when (ex.RowNotFound)
+        {
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.FamilyNotFound);
+        }
+
+        if (resolved.Snapshot is not { } snapshot)
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.FactsNotFound);
+        if (snapshot.Source != FactSource.Ip)
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.FactsNotLive);
+
+        var read = new RenewalInputsRead(string.Empty, default, rightId, release.Key.ContentHash, snapshot.Facts, rows);
+        if (read.UnavailableFacts.Contains("links", StringComparer.Ordinal))
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.LinksPending);
+        // A history that cannot be relied on is in no fact, so there is nothing to compare the rows with: the facts say so themselves.
+        if (!read.UnavailableFacts.Contains("renewal", StringComparer.Ordinal) && !Agrees(snapshot.Facts, rightId, rows))
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.RowsDiffer);
+
+        var context = new ProjectionContext
+        {
+            Facts = snapshot.Facts,
+            Rules = release.Content.Rules,
+            Calendars = release.Content.Calendars,
+            Parameters = release.Content.Parameters,
+            Catalog = release.Content.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = release.Content.ReleaseId },
+            AsOf = now.InUtc().Date,
+            CalendarKnownAt = now,
+        };
+        return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
+        {
+            AskedWith = context,
+            FamilyIsKnown = snapshot.FamilyId is not null,
+        };
+
+        string? FingerprintNow(ExpectedRenewalResult slot) =>
+            slot is { Slot: { } name, Period: { } period } && UnknownNeighbours(read, period) is null
+                ? FingerprintOf(name, period, recordedFact: null, read, RenewalInputsFingerprint.PlannerNumber).Value
+                : null;
+    }
+
+    /// <summary>
     /// The slot of each rule of the release in force, by rule key, read now (task 405ap): it tells a rule of another slot from one that is in no slot any more. Empty when no
     /// release is in force.
     /// </summary>
@@ -483,10 +594,20 @@ internal class RenewalInputsReader
     /// </summary>
     internal static LocalDate PassedFeesEnd(LocalDate filed) => DateOperators.Plus(filed, PassedFeesPeriod);
 
+    /// <summary>
+    /// The last day on which the fee for year 3 of a European entry from a PCT application that claims no priority can be paid, with the additional fee: six months
+    /// from the last day of the 31 months after the PCT application's filing (Rules 159(1)(g) and 51(2) EPC), by the operators and with no move for a closed day, as the last Task of
+    /// EP-PAT-ANNUITY-PCT-YEAR3. In two steps, because the 31 months can end on a shorter month's last day. The entry day is not asked: no fact
+    /// says whether it came with a request for early processing, and without one this is the legal day whatever the entry day.
+    /// </summary>
+    internal static LocalDate PctYearThreeEnd(LocalDate filed) => DateOperators.GraceAfter(DateOperators.Plus(filed, PctEntryPeriod), PassedFeesPeriod);
+
     /// <summary>Whether the last step of <paramref name="rule"/>'s cycle, its roll, names a calendar.</summary>
     private static bool NamesACalendar(IReadOnlyList<CompiledRule> rules, PlanRuleReference rule) =>
-        rules.Single(r => r.Document.Version == rule.Version && string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal))
-            .Document.Cycle is { Roll: { Mode: not ParametersCycleRollMode.None, Calendar.Length: > 0 } };
+        NamesACalendar(rules.Single(r => r.Document.Version == rule.Version && string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal)));
+
+    /// <summary>The same of the rule itself (the daily check, task 405l): only the period of such a rule has an office zone.</summary>
+    internal static bool NamesACalendar(CompiledRule rule) => rule.Document.Cycle is { Roll: { Mode: not ParametersCycleRollMode.None, Calendar.Length: > 0 } };
 
     /// <summary>
     /// <paramref name="facts"/> with the right's renewal history as its rows other than <paramref name="own"/> give it, by the judge that <see cref="Agrees"/> uses, and

@@ -102,16 +102,16 @@ internal static class EngineEventRegardingLock
     internal const string BaseDateReason = "the base date of this event is set by the rules engine and cannot be changed here";
 
     /// <summary>The right the event is about (IP task 015 schema).</summary>
-    internal const string RightColumn = "sprk_regardingipright";
+    internal const string RightColumn = RulesEventColumns.RegardingRight;
 
     /// <summary>The family the event is about, or the stamp copied from its right (IP task 015 schema; a filing lookup).</summary>
     internal const string FamilyColumn = "sprk_regardingipfamily";
 
     /// <summary>The type code (text 100) the rules read.</summary>
-    internal const string TypeCodeColumn = "sprk_eventtypecode";
+    internal const string TypeCodeColumn = RulesEventColumns.TypeCode;
 
     /// <summary>The type lookup.</summary>
-    internal const string TypeLookupColumn = "sprk_eventtype_ref";
+    internal const string TypeLookupColumn = RulesEventColumns.TypeLookup;
 
     /// <summary><c>sprk_source</c> System.</summary>
     internal const int SystemSourceValue = 1;

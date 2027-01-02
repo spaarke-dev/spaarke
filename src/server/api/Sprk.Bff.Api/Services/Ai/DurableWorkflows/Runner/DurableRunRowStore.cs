@@ -4,11 +4,12 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 
 /// <summary>
-/// The runner core's reads and conditional writes of a durable run row (<c>sprk_processingjob</c>, job type 7, ADR-036): the claim, the
+/// The runner core's reads, create and conditional writes of a durable run row (<c>sprk_processingjob</c>, job type 7, ADR-036): the claim, the
 /// fenced write, the claim refresh and release, an external step's result, the stop of a wait, the continuation marker and the re-drive
 /// marker (spaarke-ai-platform-consolidation-r1 task 063b; design <c>notes/task-063-design.md</c> §1, §2.1; FR-25). Extracted from
 /// <c>IntakeRunStore</c>, whose behaviour it keeps exactly: the same reads (columns and their order), the same conditional writes (fields,
@@ -26,7 +27,8 @@ namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 /// to) come in as predicates (<see cref="DurableRunDispatchRules{TState}"/>). The parent lookups a caller wants read (intake:
 /// <c>sprk_servicerequest</c>) are configured, never assumed. The store <b>logs nothing</b>: it answers with outcomes, and each caller
 /// keeps its own log lines and exceptions.</para>
-/// <para><b>Creation</b> (the create seam with its owner rule) is task 063e; <b>delivery</b> (re-read, terminal first, the #3688 claim and
+/// <para><b>Creation</b> (task 063e): a run is always owned as a child of the parents its row names
+/// (<see cref="RecordOwnershipContext.ForChild"/>), so there is no run without a parent and no second ownership rule. <b>Delivery</b> (re-read, terminal first, the #3688 claim and
 /// retry) is task 063d.</para>
 /// </remarks>
 /// <typeparam name="TState">The run's state; its codec owns its JSON.</typeparam>
@@ -36,6 +38,9 @@ public class DurableRunRowStore<TState>
     /// <summary>The durable run table.</summary>
     public const string RunEntity = "sprk_processingjob";
 
+    public const string RunName = "sprk_name";
+    public const string RunIdempotencyKey = "sprk_idempotencykey";
+    public const string RunInitiatedBy = "sprk_initiatedby";
     public const string RunJobType = "sprk_jobtype";
     public const string RunStatus = "sprk_status";
     public const string RunCurrentStage = "sprk_currentstage";
@@ -72,6 +77,15 @@ public class DurableRunRowStore<TState>
         RunStarted, RunCompleted, RunCreatedOn, RunRedriveCount, RunLastRedrive, RunModifiedOn, RunEngineExecution, RunState, RowVersionColumn,
     ];
 
+    /// <summary>
+    /// The records a durable run may be filed under, by lookup column: closed. A run is owned through them, so another column needs its
+    /// ownership question answered first (unified-access-control-r2) and is refused until then.
+    /// </summary>
+    private static readonly string[] AcceptedParentColumns = ["sprk_servicerequest"];
+
+    /// <summary>The refusal of a create that names a parent outside <see cref="AcceptedParentColumns"/>.</summary>
+    public const string ParentNotAccepted = "durable_run_parent_not_accepted";
+
     private readonly IGenericEntityService _entities;
     private readonly TimeProvider _time;
     private readonly IDurableRunStateCodec<TState> _codec;
@@ -84,7 +98,7 @@ public class DurableRunRowStore<TState>
     /// <param name="codec">The state's stored form.</param>
     /// <param name="parentLookups">
     /// Lookup columns to read before the run's own columns and expose as <see cref="DurableRunRow{TState}.Parents"/> (intake:
-    /// <c>sprk_servicerequest</c>). None for a generic run.
+    /// <c>sprk_servicerequest</c>; a generic run: its subject's column). A run can be created only with parents named here.
     /// </param>
     public DurableRunRowStore(
         IGenericEntityService entities, TimeProvider time, IDurableRunStateCodec<TState> codec, IReadOnlyList<string>? parentLookups = null)
@@ -101,6 +115,83 @@ public class DurableRunRowStore<TState>
         _runColumns = [.. _parentColumns, .. RunColumns];
         _redriveColumns = [.. _parentColumns, .. RedriveColumns];
     }
+
+    /// <summary>
+    /// Creates the run row, Pending, owned as a child of <see cref="DurableRunCreate{TState}.Parents"/> (secure-if-any, unified-access-control-r2
+    /// task 146). Idempotent on the run id: a row that is there already is reported, never written.
+    /// </summary>
+    /// <param name="ownership">Answers the owner team. A refusal (no parent named, a parent not accepted, no team) writes nothing.</param>
+    /// <exception cref="ArgumentException">A parent column this store does not read: a replay could never recognise the run by it.</exception>
+    public virtual async Task<DurableRunCreation> TryCreateRunAsync(
+        DurableRunCreate<TState> create, IRecordOwnershipResolver ownership, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(create);
+        ArgumentNullException.ThrowIfNull(ownership);
+        if (create.Parents.Keys.Except(AcceptedParentColumns, StringComparer.Ordinal).Any())
+        {
+            return new(DurableRunCreateOutcome.OwnerRefused, ParentNotAccepted);
+        }
+
+        if (create.Parents.Keys.Except(_parentColumns, StringComparer.Ordinal).FirstOrDefault() is { } unread)
+        {
+            throw new ArgumentException($"The parent column {unread} is not one this store reads.", nameof(create));
+        }
+
+        var entity = new Entity(RunEntity, create.RunId)
+        {
+            [RunName] = create.Name,
+            [RunJobType] = new OptionSetValue(DurableRunJobType),
+            [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Pending),
+        };
+        foreach (var (column, parent) in create.Parents)
+        {
+            entity[column] = parent;
+        }
+
+        entity[RunCorrelation] = create.CorrelationId;
+        entity[RunIdempotencyKey] = create.IdempotencyKey;
+        entity[RunState] = _codec.Serialize(create.State, create.RunId);
+        if (create.HarnessKey is not null)
+        {
+            entity[RunHarnessKey] = create.HarnessKey;
+        }
+
+        if (create.InitiatedBy is { } user && user != Guid.Empty)
+        {
+            entity[RunInitiatedBy] = new EntityReference("systemuser", user);
+        }
+
+        var owner = await ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(entity), ct).ConfigureAwait(false);
+        if (!owner.IsOwned)
+        {
+            return new(DurableRunCreateOutcome.OwnerRefused, owner.RefusalCode);
+        }
+
+        entity["ownerid"] = new EntityReference("team", owner.OwningTeamId!.Value);
+        owner.StampCreatorOn(entity);
+
+        try
+        {
+            await _entities.CreateAsync(entity, ct).ConfigureAwait(false);
+            return new(DurableRunCreateOutcome.Created);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // A duplicate create (the caller retried) fails on the primary key: the run already exists. Anything else rethrows.
+            if (await ExistingRunAsync(create.RunId, create.IsSameRun, ct).ConfigureAwait(false) is { } existing)
+            {
+                return existing;
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>What a failed create of <paramref name="runId"/> comes to: the run is there already, or another row is; null when none is.</summary>
+    protected async Task<DurableRunCreation?> ExistingRunAsync(Guid runId, Func<DurableRunRow<TState>, bool> isSameRun, CancellationToken ct) =>
+        await ReadRunAsync(runId, ct).ConfigureAwait(false) is { } existing
+            ? new(isSameRun(existing) ? DurableRunCreateOutcome.AlreadyExists : DurableRunCreateOutcome.AnotherRun)
+            : null;
 
     /// <summary>Reads the run; null when it does not exist. A state column of another shape throws (the codec's exception).</summary>
     public virtual async Task<DurableRunRow<TState>?> ReadRunAsync(Guid runId, CancellationToken ct)
@@ -381,7 +472,12 @@ public class DurableRunRowStore<TState>
     /// version read, only while it is still held with <paramref name="code"/>, unclaimed and awaiting nothing. Anything else (a re-drive
     /// claimed it, a result was recorded, another hold) leaves the hold standing.
     /// </summary>
-    public virtual async Task<DurableRunFailHeldOutcome> FailHeldRunAsync(Guid runId, string code, CancellationToken ct)
+    /// <param name="runId">The run.</param>
+    /// <param name="code">The hold's code.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <param name="endedAt">The completed time to write, for a caller that also passes it on; now when null.</param>
+    public virtual async Task<DurableRunFailHeldOutcome> FailHeldRunAsync(
+        Guid runId, string code, CancellationToken ct, DateTimeOffset? endedAt = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         for (var attempt = 1; ; attempt++)
@@ -397,7 +493,7 @@ public class DurableRunRowStore<TState>
             var terminal = new Dictionary<string, object>
             {
                 [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Failed),
-                [RunCompleted] = _time.GetUtcNow().UtcDateTime,
+                [RunCompleted] = (endedAt ?? _time.GetUtcNow()).UtcDateTime,
                 [RunState] = _codec.Serialize(held.State, held.RunId),
             };
             try
