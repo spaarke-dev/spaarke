@@ -159,6 +159,7 @@ Notes:
 
 ## Added 2027-01-02
 
+- **A stage "Will lapse" (`WILL_LAPSE`) is added to the reference data only after the rules name it:** every renewal series rule in the release in force there names it among its start stages, with a golden case. Tell rules-engine-r1 before the stage is added to the seed (their list, row 191).
 - **The renewal outcome Not paid (`sprk_iprenewal.sprk_outcome` 100000006, fact contract 1.15.0), per environment, DEV included, in this order:** (1) a build with contract 1.15.0 is live there; (2) the target `IpRenewalRow` of `Set-IpFieldSecurity.ps1` is set there and `-Verify` answers 0; (3) the option comes, with the package. `Set-IpRenewalSchema.ps1` adds no option to a column that exists: in an environment whose column has six options, `-Verify` and `-Apply` stop at the outcome until the seventh is there. Where the package brings the option first, the environment has no renewal rows and nobody holds an IP role there until (1) and (2) are done, confirmed by a count.
 - **Rollback floor.** Once a renewal row holds Not paid in an environment, no build below the first one with contract 1.15.0 runs there.
 - **The closed reason `LAPSED_ANSWER` (`scripts/seed-data/reference/sprk_ipclosedreason_ref.json`)** is not seeded in any environment, DEV included, before the version that writes a closing record for every close is live there. Seeding it is a step of its own, with the owner's go; rules-engine-r1 is told when the row of the file is on master.
