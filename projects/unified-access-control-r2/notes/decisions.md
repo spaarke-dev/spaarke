@@ -4460,3 +4460,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5216 (onboarding 037 slice 1) landed as dc1053e66b7f971d9b27fac032f4cfc102c7c143; tree checked against the agreed head.
 - 2027-01-02: PR 5215 (IP: the renewal outcome Not paid is known to every reader) landed as 9393f5759b49efa6205308c4ce08ece9dd775a52; tree checked against the agreed head.
 - 2027-01-02: IP: the slice "routine close and reopen with a Decision Record" agreed with conditions; the shape of the next slice comes once more (private notes).
+- 2027-01-02: IP: the second shape (version 2) agreed with conditions (private notes).
