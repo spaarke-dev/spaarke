@@ -4,7 +4,7 @@
     <title>Load stage</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (stage 5 runner and its approval gate) that writes to Dataverse; depends on 3 tasks (014, 034, 036); a fail-open gate here is a data-loss outcome.</rigor-reason>
     <model-tier>sonnet</model-tier>
