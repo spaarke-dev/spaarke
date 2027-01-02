@@ -269,7 +269,7 @@ internal static class IpRenewalDecisionRules
     /// <summary>The standing entry's Written answer when it took an earlier standing decision back. The period is open and undecided.</summary>
     internal const string StandingWithdrawnCode = "ip_renewal.standing_withdrawn";
 
-    /// <summary>Not an error (standing path): the look-up ends for a period that holds a standing Pay, and its payment is under way. The decision stays and
+    /// <summary>Not an error (standing path): the look-up ends, or becomes "do not renew", for a period that holds a standing Pay whose payment is under way. The decision stays and
     /// the period stays open.</summary>
     internal const string StandingPayKeptCode = "ip_renewal.standing_pay_kept";
 
@@ -759,7 +759,8 @@ internal static class IpRenewalDecisionRules
     /// never re-decides a period whose current decision a person made, in either direction (task 064g: <see cref="StandingSkipUserDecidedCode"/>,
     /// nothing to decide); a closed period (<see cref="IsDecisionClosed"/>) or an abandoned one is <see cref="DecisionClosedCode"/> (the standing
     /// path never leaves Abandon: only a person does, through rules task 410's route, which checks Write on the right). It writes an undecided
-    /// open row, or moves its own Pay to an Abandon when the instruction changed. Columns: decision, actor Standing instruction, no decider,
+    /// open row, or moves its own Pay to an Abandon when the instruction changed, unless the payment is under way (<see cref="IsPaymentUnderWay"/>:
+    /// <see cref="StandingPayKeptCode"/>, nothing to decide). Columns: decision, actor Standing instruction, no decider,
     /// decided on, no reason; PAY_AUTO: pipeline Instructed to pay, the outcome untouched (owner O1: paid only on evidence); DO_NOT_RENEW: outcome
     /// Abandoned, pipeline Abandoned, the right to Will lapse (the seam; task 064g-2 with 064f).
     /// </summary>
@@ -781,6 +782,9 @@ internal static class IpRenewalDecisionRules
             return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.NothingToDecide, StandingSkipUserDecidedCode, new Dictionary<string, object?>());
         if (IsDecisionClosed(row) || !IpFactCodes.IsOpenOutcome(row.Outcome))
             return IpRenewalDecisionVerdict.Refuse(DecisionClosedCode);
+        // Its own Pay, and the payment is under way: it stays, as when the instruction ends (DecideWithdrawal).
+        if (IsPaymentUnderWay(row))
+            return new IpRenewalDecisionVerdict(IpRenewalDecisionVerdictKind.NothingToDecide, StandingPayKeptCode, new Dictionary<string, object?>());
 
         var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
