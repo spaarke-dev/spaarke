@@ -55,6 +55,36 @@ public sealed class RenewalCheckAlertsTests
         row.GetAttributeValue<string>(SystemAlertColumns.ReasonCode).Should().BeNull();
     }
 
+    /// <summary>A finding Task that no owner was given for is a case of the alert; every pass asks again, and makes the Task once there is an owner.</summary>
+    [Fact]
+    public async Task ATaskWithoutAnOwner_RaisesLook_AndTheNextPassAsksAgain()
+    {
+        var world = await RaisingAsync();
+        await AddFindingAsync(world);
+        world.Finding.Ownership.TeamId = null;
+        await world.PassAsync();
+        world.Alerts.Writes.Should().BeEmpty("nothing is shown before the second pass");
+
+        for (var seen = 1; seen <= 2; seen++)
+        {
+            world.Clock.Advance(TimeSpan.FromDays(1));
+            await world.PassAsync();
+            (StatusOf(world.Alert(Look)!), world.Alert(Look)!.GetAttributeValue<int>(SystemAlertColumns.TimesSeen)).Should().Be((Open, seen));
+            (await world.StateAsync()).Counts.FindingTasksWithoutOwner.Should().Be(1);
+            world.Log.Of(RenewalCheckEvents.PassAlerts)[^1].Should().Contain("without an owner: True (1)");
+            world.Finding.Sent.Should().BeEmpty();
+        }
+
+        world.Finding.Ownership.Requests.Should().HaveCount(2).And.OnlyContain(r => r.RequestedBy == null);
+        world.Finding.Ownership.TeamId = Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble.DefaultTeamId;
+        world.Clock.Advance(TimeSpan.FromDays(1));
+        await world.PassAsync();
+
+        world.Finding.Sent.Should().ContainSingle();
+        (await world.StateAsync()).Counts.FindingTasksWithoutOwner.Should().Be(0);
+        world.Alert(Look)!.GetAttributeValue<int>(SystemAlertColumns.TimesSeen).Should().Be(2, "with an owner it is no case any more");
+    }
+
     /// <summary>At the threshold a missing seal is a finding of its own.</summary>
     [Fact]
     public async Task AtTheThreshold_NothingIsRaised()
@@ -152,6 +182,7 @@ public sealed class RenewalCheckAlertsTests
         await world.PassAsync();
         (StatusOf(world.Alert(Unassigned)!), world.Alert(Unassigned)!.GetAttributeValue<int>(SystemAlertColumns.TimesSeen)).Should().Be((Open, 2), "nothing was written on the Task, and it is still so");
 
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightB, true);
         world.Stored.AddTask("period:1/due", right: RenewalCheckReaderWorld.RightB, change: r => r[EventStateColumns.DueDate] = new DateTime(2027, 2, 10));
         world.Clock.Advance(TimeSpan.FromDays(1));
         await world.PassAsync();
@@ -299,6 +330,8 @@ public sealed class RenewalCheckAlertsTests
         var world = await World.CreateAsync();
         world.Options.Mode = "Raise";
         world.Options.MissingSealAlertThreshold = 0;
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightA, false);
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightB, false);
         return world;
     }
 
@@ -314,11 +347,15 @@ public sealed class RenewalCheckAlertsTests
             RenewalCheckWorld.Person);
 
     /// <summary>Right A has a payment Task with another date than the rule gives, which is a line of its finding Task from the second pass on.</summary>
-    private static Task AddFindingAsync(World world) => world.World.AddPeriodAsync((member, row) =>
+    private static Task AddFindingAsync(World world)
     {
-        if (member == RenewalMembers.Due)
-            row[EventStateColumns.DueDate] = new DateTime(2027, 2, 10);
-    });
+        world.ExpectRenewals(RenewalCheckReaderWorld.RightA, true);
+        return world.World.AddPeriodAsync((member, row) =>
+        {
+            if (member == RenewalMembers.Due)
+                row[EventStateColumns.DueDate] = new DateTime(2027, 2, 10);
+        });
+    }
 
     private static int? StatusOf(Entity row) => row.GetAttributeValue<OptionSetValue>(SystemAlertColumns.Status)?.Value;
 

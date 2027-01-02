@@ -104,6 +104,8 @@ internal sealed class RenewalCheckService
 
     private async Task<RenewalRightResult> CheckAsync(RenewalRightRead read, RenewalCheckRows stored, RenewalCheckTick tick, Page page, CancellationToken ct)
     {
+        if (read.WithoutFamily is { } withoutFamily)
+            return await WithoutFamilyAsync(withoutFamily, stored, tick, page, ct).ConfigureAwait(false);
         if (read.Right is not { } right)
             return await NotCheckedAsync(read.RightId, read.Code!, stored, tick, ct).ConfigureAwait(false);
 
@@ -148,6 +150,36 @@ internal sealed class RenewalCheckService
         return await NotCheckedAsync(right.RightId, RenewalServiceReasons.NotRecorded, stored: null, tick, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Records that a right could not be checked because the row of its family is not found, with the finding about it while a period of the right is not settled
+    /// (<see cref="RenewalRightWithoutFamily.Unsettled"/>), and gives that finding its line. Every other line stays, because nothing was compared.
+    /// </summary>
+    private async Task<RenewalRightResult> WithoutFamilyAsync(RenewalRightWithoutFamily read, RenewalCheckRows stored, RenewalCheckTick tick, Page page, CancellationToken ct)
+    {
+        var right = read.Right;
+        var runs = await _reader.ReadRunsAsync(right, tick.Release, tick.Seal, ct).ConfigureAwait(false);
+        if (runs.Code is { } notRead)
+            return await NotCheckedAsync(right.RightId, notRead, stored, tick, ct).ConfigureAwait(false);
+
+        var unsettled = read.Unsettled(stored, runs);
+        var result = await NotCheckedAsync(right.RightId, RenewalReadCodes.FamilyNotFound, stored, tick, ct, unsettled).ConfigureAwait(false);
+        if (tick.FindingTasks is { } tasks && result.CodeIsKept && unsettled.Count > 0)
+        {
+            page.Count(await tasks.KeepAsync(
+                new RenewalFindingWork(
+                    right.RightId,
+                    () => RenewalFindingLines.Of(
+                        right, runs, right.Tasks, result.Findings, stored.FindingLines(right.RightId), page.Today, tick.MissingSealAlertOpen, notChecked: true),
+                    stored, page.Today)
+                {
+                    NotChecked = true,
+                },
+                tick, ct).ConfigureAwait(false));
+        }
+
+        return result;
+    }
+
     /// <summary>What the comparison of one right gave. With a code, nothing is set but the code: what was read was not whole.</summary>
     private sealed record Compared(string? Code, RightCheck Check, IReadOnlyList<RenewalCheckRecord> Records, RenewalCheckRuns? Runs);
 
@@ -174,9 +206,34 @@ internal sealed class RenewalCheckService
         {
             var decisions = await starts.DecideAsync(right, records, runs, completions, stored, tick.Release, tick.Seal, _clock.GetUtcNow(), ct).ConfigureAwait(false);
             records = [.. records.Select(r => r with { Start = decisions[r.Key.Slot ?? string.Empty] })];
+            records = [.. records.Select(r => r with { Own = [.. r.Own, .. OfTheStart(r, records, right.HeldItems)] })];
         }
 
         return new Compared(null, check, records, runs);
+    }
+
+    /// <summary>
+    /// What a person is to know of the decision about one slot (<see cref="RenewalOwnCodes.StartNeedsPerson"/>), said of the period it is about: the expected one, or the one of an item that is
+    /// not needed. Not what a finding says already: a code of the comparison, or one a run ended with.
+    /// </summary>
+    internal static IEnumerable<RenewalOwnFinding> OfTheStart(RenewalCheckRecord record, IReadOnlyList<RenewalCheckRecord> ofTheRight, IReadOnlyList<RenewalHeldItem> items)
+    {
+        var start = record.Start!;
+        bool IsNotApplied(RenewalCheckResult result) => result.Code == RenewalCheckCodes.RunNotApplied && result.Period == record.Period;
+        if (start.IsShown ? !record.Outcome.Results.Any(IsNotApplied) : start is { NeedsPerson: true, Code: { } code and not RenewalItemCodes.NotNeeded } && !IsSaid(code))
+            yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = record.Period, Reason = start.Code };
+
+        if (start.Code == RenewalItemCodes.NotNeeded || start.Beside == RenewalItemCodes.NotNeeded)
+        {
+            foreach (var period in items.Where(i => i.Slot == record.Key.Slot && i.Period != record.Period).Select(i => i.Period).Distinct().Order())
+                yield return new RenewalOwnFinding(RenewalOwnCodes.StartNeedsPerson) { Period = period, Reason = RenewalItemCodes.NotNeeded };
+        }
+
+        bool IsSaid(string code) =>
+            record.Outcome.Results.Any(r => r.Code == code || (r.Reason == code && IsNotApplied(r)))
+            || ofTheRight.SelectMany(r => r.Own).Any(f => f.Period == record.Period
+                ? f.Code == code || (f.Code == RenewalOwnCodes.RenewalRunFailed && f.Reason == code)
+                : f is { Code: RenewalOwnCodes.RenewalRunFailed, Period: null } && f.Reason == code);
     }
 
     /// <summary>
@@ -189,10 +246,17 @@ internal sealed class RenewalCheckService
     internal async Task<RenewalDecidedAgain> DecideAgainAsync(Guid rightId, RenewalCheckTick tick, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(tick);
+        var stored = new RenewalCheckRows([]);
         try
         {
-            var stored = await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
+            stored = await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
             var read = (await _reader.ReadRightsAsync([rightId], tick.Release, tick.Seal, tick.Caller, ct).ConfigureAwait(false)).Single();
+            if (read.WithoutFamily is { } withoutFamily)
+            {
+                var runs = await _reader.ReadRunsAsync(withoutFamily.Right, tick.Release, tick.Seal, ct).ConfigureAwait(false);
+                return new RenewalDecidedAgain(runs.Code, runs.Code is null ? WaitingForTheFamily(rightId, stored, tick.PassStartedOn, runs, _clock.GetUtcNow()) : [], stored);
+            }
+
             if (read.Right is not { } right)
             {
                 if (read.Code != RenewalReadCodes.FactsNotFound)
@@ -211,8 +275,28 @@ internal sealed class RenewalCheckService
         catch (Exception ex) when (!IsCancelled(ex, ct))
         {
             _logger.LogWarning(RenewalCheckEvents.NotRead, "[RENEWAL-CHECK] What right {RightId} would start could not be decided again ({ExceptionType}).", rightId, ex.GetType().Name);
-            return new RenewalDecidedAgain(RenewalStartCodes.ReadUnavailable, [], new RenewalCheckRows([]));
+            return new RenewalDecidedAgain(RenewalStartCodes.ReadUnavailable, [], stored);
         }
+    }
+
+    /// <summary>
+    /// The decisions of a right whose family's row is not found, for its slots that have one: each waits for the family, and a slot whose started run has not ended stays as it is.
+    /// </summary>
+    private static IReadOnlyList<RenewalCheckRecord> WaitingForTheFamily(Guid rightId, RenewalCheckRows stored, DateTimeOffset passStartedOn, RenewalCheckRuns runs, DateTimeOffset now)
+    {
+        var slots = stored.SlotsOf(rightId).Select(slot => stored.Slot(new RenewalCheckKey(rightId, slot))).OfType<RenewalSlotRow>().Where(s => s.Start is not null).ToList();
+        var decisions = RenewalStartRules.OfRight(
+            [.. slots.Select(s => (new RenewalStartSlot { Slot = s.Key.Slot, Period = s.ExpectedPeriod, DueDate = s.DueDate, LastStart = s.LastStart },
+                new RenewalStartDecision(RenewalStartKind.Wait, RenewalStartCodes.FamilyUnknown)))], runs.Known, now);
+        return
+        [
+            .. slots.Select(s => new RenewalCheckRecord(s.Key, new RenewalComparisonOutcome([], RenewalMemory.None))
+            {
+                PassStartedOn = passStartedOn,
+                DueDate = s.DueDate,
+                Start = decisions[s.Key.Slot ?? string.Empty],
+            }),
+        ];
     }
 
     /// <summary>
@@ -228,13 +312,15 @@ internal sealed class RenewalCheckService
 
     /// <summary>Puts the code on the right's row. When that fails too, the code is in the answer and in the log only.</summary>
     /// <param name="stored">What is remembered of the right; null: it is read again, because a write of it did not go through.</param>
-    private async Task<RenewalRightResult> NotCheckedAsync(Guid rightId, string code, RenewalCheckRows? stored, RenewalCheckTick tick, CancellationToken ct)
+    /// <param name="unsettled">For a right whose family is not known, as <see cref="RenewalCheckStore.RecordNotCheckedAsync"/> takes it.</param>
+    private async Task<RenewalRightResult> NotCheckedAsync(
+        Guid rightId, string code, RenewalCheckRows? stored, RenewalCheckTick tick, CancellationToken ct, IReadOnlyList<LocalDate?>? unsettled = null)
     {
         var result = new RenewalRightResult(rightId) { Code = code };
         try
         {
             stored ??= await _store.ReadAsync([rightId], tick.Identity, ct).ConfigureAwait(false);
-            var write = await _store.RecordNotCheckedAsync(rightId, code, tick.PassStartedOn, stored, tick.Identity, ct).ConfigureAwait(false);
+            var write = await _store.RecordNotCheckedAsync(rightId, code, tick.PassStartedOn, stored, tick.Identity, ct, unsettled).ConfigureAwait(false);
             if (write.IsKept)
                 return result with { Findings = write.Findings, Replaced = write.Replaced, CodeIsKept = true };
             _logger.LogWarning(RenewalCheckEvents.NotRecorded, "[RENEWAL-CHECK] That right {RightId} could not be checked ({Code}) was not recorded ({Outcome}).", rightId, code, write.Outcome);
@@ -434,11 +520,18 @@ internal sealed class RenewalCheckService
             if (!right.IsJudged)
                 return records;
             var compared = records.SelectMany(r => r.Outcome.Results).ToList();
-            RenewalOwnFinding[] added = [.. OfEndedPeriods(completions, compared), .. OfOfficeZones(completions), .. OfFailedRuns(runs, compared)];
+            RenewalOwnFinding[] added = [.. OfEndedPeriods(completions, compared), .. OfOfficeZones(completions), .. OfFailedRuns(runs, compared), .. OfTheFamily()];
 
             // A period the engine never raised is no finding, whatever its outcome.
             var own = records[0].Own.Where(f => f.Code != RenewalOwnCodes.AbandonedWithoutRecord || f.Period is not { } period || !completions.NeverRaised.Contains(period));
             return [records[0] with { Own = [.. own, .. added.Select(f => f with { OfTheRight = true })] }, .. records.Skip(1)];
+        }
+
+        /// <summary>That the right's family is not known, while the rules expect a period of the right. It has the due date of the first record, which is the earliest one.</summary>
+        private IEnumerable<RenewalOwnFinding> OfTheFamily()
+        {
+            if (right is { FamilyIsUnknown: true, Closed: false } && _today.Any(e => e is { Status: ExpectedRenewalStatus.Planned, Period: not null }))
+                yield return new RenewalOwnFinding(RenewalOwnCodes.RightFamilyUnknown);
         }
 
         private IEnumerable<RenewalOwnFinding> OfEndedPeriods(RenewalCheckCompletions completions, IReadOnlyList<RenewalCheckResult> compared)

@@ -267,7 +267,7 @@ public sealed class PlaybookRunOnBehalfOfTests
             "both are server-built; a request, body, tool input or run request type here would be a caller path");
     }
 
-    [Fact(DisplayName = "062 negative: only the engine's and the detached runner's person-run builders set OnBehalfOf; only the store names the column; none reads a request")]
+    [Fact(DisplayName = "062 negative: only the engine's and the detached runner's person-run builders and the durable run recorder set OnBehalfOf; only the store names the column; none reads a request")]
     public void OnBehalfOf_HasExactlyTheAllowedSetSites()
     {
         var root = Path.Combine(RepoRoot(), "src", "server");
@@ -279,7 +279,7 @@ public sealed class PlaybookRunOnBehalfOfTests
             .Where(kv => Regex.IsMatch(kv.Value, @"^\s*OnBehalfOf\s*=", RegexOptions.Multiline))
             .Select(kv => Path.GetFileName(kv.Key)).Order().ToList();
         setSites.Should().Equal(
-            ["DetachedPlaybookRunner.cs", "PlaybookOrchestrationService.cs"], "task 063 and 064 add their producers here, with their own tests");
+            ["DetachedPlaybookRunner.cs", "DurableRunRecorder.cs", "PlaybookOrchestrationService.cs"], "task 064 adds its producer here, with its own tests");
 
         // The engine's site is the person-run builder, from the verified run user; never a request member.
         string Source(string file) => sources.Single(kv => Path.GetFileName(kv.Key) == file).Value;
@@ -289,6 +289,10 @@ public sealed class PlaybookRunOnBehalfOfTests
         Regex.Matches(Source("DetachedPlaybookRunner.cs"), @"^\s*OnBehalfOf\s*=\s*([\w.]+),", RegexOptions.Multiline)
             .Select(m => m.Groups[1].Value)
             .Should().ContainSingle().Which.Should().Be("target.SystemUserId");
+        // The recorder's site is the resolver's decision, never the principal it was given.
+        Regex.Matches(Source("DurableRunRecorder.cs"), @"^\s*OnBehalfOf\s*=\s*([\w.]+),", RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value)
+            .Should().ContainSingle().Which.Should().Be("decision.UserId");
 
         var namesTheColumn = sources
             .Where(kv => kv.Value.Contains("OnBehalfOfColumn", StringComparison.Ordinal) || kv.Value.Contains("\"sprk_onbehalfofuser\"", StringComparison.Ordinal))

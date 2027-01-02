@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
@@ -32,9 +33,9 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.RenewalCheck;
 /// </summary>
 public sealed class RenewalCheckStarterTests
 {
-    private static readonly DateTime Granted = new(2023, 8, 15);
+    internal static readonly DateTime Granted = new(2023, 8, 15);
 
-    private static async Task<RenewalCheckJobWorld> RaisingAsync()
+    internal static async Task<RenewalCheckJobWorld> RaisingAsync()
     {
         var world = await RenewalCheckJobWorld.CreateAsync();
         world.Options.Mode = nameof(RenewalCheckMode.Raise);
@@ -42,7 +43,7 @@ public sealed class RenewalCheckStarterTests
     }
 
     /// <summary>Right A with period 1 paid, period 2 missing and the completion Action of period 1; right B has nothing that may be run.</summary>
-    private static async Task<(RenewalCheckJobWorld World, Guid Action)> PaidAsync()
+    internal static async Task<(RenewalCheckJobWorld World, Guid Action)> PaidAsync()
     {
         var world = await RaisingAsync();
         world.Stored.AddRow(1, (int)IpFactCodes.OutcomePaid, due: RenewalCheckServiceWorld.DueDate.ToDateTimeUnspecified());
@@ -68,7 +69,7 @@ public sealed class RenewalCheckStarterTests
     }
 
     /// <summary>A right granted on <paramref name="granted"/>, with the Action that records it and nothing else: its first period is missing.</summary>
-    private static Guid AddGranted(RenewalCheckJobWorld world, DateTime granted, Guid? id = null)
+    internal static Guid AddGranted(RenewalCheckJobWorld world, DateTime granted, Guid? id = null)
     {
         var right = id ?? world.Stored.AddPatent();
         if (!world.Stored.Facts.ContainsKey(right))
@@ -89,7 +90,7 @@ public sealed class RenewalCheckStarterTests
     private static async Task<RenewalSlotRow> SlotAsync(RenewalCheckJobWorld world, string? slot = null) =>
         (await world.World.RowsAsync()).Slot(RenewalCheckServiceWorld.Key(slot ?? world.Stored.Slot))!;
 
-    private static async Task<(Kind? Kind, string? Code)> KeptAsync(RenewalCheckJobWorld world, string? slot = null)
+    internal static async Task<(Kind? Kind, string? Code)> KeptAsync(RenewalCheckJobWorld world, string? slot = null)
     {
         var start = (await SlotAsync(world, slot)).Start;
         return (start?.Kind, start?.Code);
@@ -98,11 +99,11 @@ public sealed class RenewalCheckStarterTests
     private static IEnumerable<EvaluateActionPayload> Payloads(RenewalCheckJobWorld world) => world.Submitted.Select(RenewalReleaseTestData.PayloadOf);
 
     /// <summary>The counts of the starts that are not null; null when the tick did not get to them.</summary>
-    private static string? Counts(Ticked tick) => tick.Report.GetProperty("starts") is { ValueKind: System.Text.Json.JsonValueKind.Object } made
+    internal static string? Counts(Ticked tick) => tick.Report.GetProperty("starts") is { ValueKind: System.Text.Json.JsonValueKind.Object } made
         ? string.Join(" ", made.EnumerateObject().Where(p => p.Value.ValueKind != System.Text.Json.JsonValueKind.Null && p.Value.ToString() != "0").Select(p => $"{p.Name}={p.Value}"))
         : null;
 
-    private static Task<Ticked> DayAsync(RenewalCheckJobWorld world, int day)
+    internal static Task<Ticked> DayAsync(RenewalCheckJobWorld world, int day)
     {
         world.Clock.SetUtcNow(RenewalCheckServiceWorld.Day1.AddDays(day));
         return world.PassAsync();
@@ -174,6 +175,26 @@ public sealed class RenewalCheckStarterTests
         Payloads(world).Should().HaveCount(3).And.OnlyContain(p => p == new EvaluateActionPayload(action, Rights.RightA));
         counted.Should().Equal(1, 2, 3);
         (await KeptAsync(world)).Should().Be((Kind.Show, RenewalStartCodes.AttemptsUsed));
+    }
+
+    [Fact(DisplayName = "405o: a run that ended because the right's family was not known is sent again once a day for as many days as it ends so; it is not counted, and no person is shown it")]
+    public async Task ARunThatEndedForTheFamily_IsSentAgainUncounted()
+    {
+        var (world, action) = await PaidAsync();
+        var run = world.Stored.AddRun(period: 2, action: action, status: RulesRunStatus.Failed, error: IpRenewalPeriodRules.FamilyUnknownCode, inputs: await InputsAsync(world));
+
+        for (var day = 0; day < 5; day++)
+        {
+            Counts(await DayAsync(world, day)).Should().Be("resend=1", $"it is day {day}");
+            (await SlotAsync(world)).Attempts.Should().Be(0);
+
+            world.Stored.Table(RunRecorder.RunEntity)[run]["modifiedon"] = world.Clock.GetUtcNow().UtcDateTime.AddMinutes(2);
+            for (var tick = 0; tick < 2; tick++)
+                (Counts(await world.NextTickAsync()) ?? "").Should().Be("", "it was tried today");
+            (await world.World.FindingsAsync()).Should().NotContain(f => f.Code == RenewalOwnCodes.StartNeedsPerson);
+        }
+
+        Payloads(world).Should().HaveCount(5).And.OnlyContain(p => p == new EvaluateActionPayload(action, Rights.RightA));
     }
 
     [Theory(DisplayName = "405o: after a failed run with other inputs than today's, or with none that were kept, a check pass of the period is started")]
@@ -474,7 +495,7 @@ public sealed class RenewalCheckStarterTests
         Counts(await world.NextTickAsync()).Should().Be("");
     }
 
-    private static void Change(RenewalCheckJobWorld world, Guid action, string what)
+    internal static void Change(RenewalCheckJobWorld world, Guid action, string what)
     {
         switch (what)
         {
@@ -634,18 +655,75 @@ public sealed class RenewalCheckStarterTests
         (await KeptAsync(world)).Should().Be(byAnother ? (Kind.Show, RenewalStartCodes.TaskChoiceNotTrusted) : (Kind.Wait, RenewalStartCodes.TaskChoiceWaiting));
     }
 
-    [Fact(DisplayName = "405o: with as many close records as are read for one answer there may be more, and nothing is started")]
-    public async Task TooManyCloseRecords()
+    [Theory(DisplayName = "405o: with more close records than are read for one answer nothing is started; with exactly as many, all are known, and the right is started")]
+    [InlineData(1, "notReadable=1")]
+    [InlineData(0, "evaluate=1")]
+    public async Task AsManyCloseRecordsAsAreRead(int more, string counts)
     {
         var (world, _) = await PaidAsync();
-        await AddCopiesAsync(world, RunRecorder.MaxListedCloses, byAnother: true);
+        await AddCopiesAsync(world, RunRecorder.MaxListedCloses + more, byAnother: true);
 
-        Counts(await world.TickAsync()).Should().Be("notReadable=1");
-        world.Submitted.Should().BeEmpty();
+        Counts(await world.TickAsync()).Should().Be(counts);
+        world.Submitted.Should().HaveCount(1 - more);
+    }
+
+    [Theory(DisplayName = "405o: a close record that holds the starts of its right holds them every day, also when what it says of itself is changed, and the look alert is raised; once the record is gone the next pass starts the Action")]
+    [InlineData("changed")]
+    [InlineData("changed to finished")]
+    [InlineData("changed to name this right")]
+    [InlineData("changed to another name")]
+    [InlineData("listed")]
+    public async Task ARecordThatHoldsARight_IsGone(string how)
+    {
+        var (world, action) = await PaidAsync();
+        var record = await world.Stored.AddWrittenCloseChoiceAsync(
+            right: how == "changed to name this right" ? Rights.RightB : Rights.RightA, later: how == "listed" ? c => c with { Listed = true, Ended = "a_code" } : null);
+        if (how != "listed")
+        {
+            var text = record.GetAttributeValue<string>(RunRecorder.ResultColumn);
+            record[RunRecorder.ResultColumn] = how == "changed to name this right"
+                ? text.Replace(Rights.RightB.ToString("D"), Rights.RightA.ToString("D"), StringComparison.Ordinal)
+                : how == "changed to finished" ? text.Replace("\"started\":false", "\"started\":true", StringComparison.Ordinal) : text;
+            (record.GetAttributeValue<string>(RunRecorder.ResultColumn) == text).Should().Be(how is "changed" or "changed to another name", "the test's premise");
+            if (how == "changed to another name")
+                record[RunRecorder.NameColumn] = "another name";
+            record[RunRecorder.ErrorCodeColumn] = null;
+            record["modifiedby"] = new EntityReference("systemuser", Rights.Person);
+        }
+
+        for (var day = 0; day < 2; day++)
+        {
+            await DayAsync(world, day);
+            world.Submitted.Should().BeEmpty();
+            (await KeptAsync(world)).Should().Be(how == "listed" ? (Kind.Wait, RenewalStartCodes.TaskChoiceWaiting) : (Kind.Show, RenewalStartCodes.TaskChoiceNotTrusted));
+            (world.Alert(Sprk.Bff.Api.Services.SystemAlerts.SystemAlertCode.RulesRenewalCheckLook) is null).Should().Be(how == "listed", "a listed record is on the list of the administrators");
+        }
+
+        world.Stored.Table(RunRecorder.RunEntity).Remove(record.Id);
+        await DayAsync(world, 2);
+
+        Payloads(world).Should().Equal(new EvaluateActionPayload(action, Rights.RightA));
+    }
+
+    [Theory(DisplayName = "405o: a close record that somebody else gave another name holds the right it names and no other; one that cannot be read holds every right, and a run that somebody else changed holds none")]
+    [InlineData("a record of another right", "evaluate=1")]
+    [InlineData("a record that cannot be read", "notReadable=1")]
+    [InlineData("a run", "evaluate=1")]
+    public async Task ARecordUnderAnotherName(string what, string counts)
+    {
+        var (world, _) = await PaidAsync();
+        var row = await world.Stored.AddWrittenCloseChoiceAsync(right: Rights.RightB);
+        (row[RunRecorder.NameColumn], row["modifiedby"]) = ("another name", new EntityReference("systemuser", Rights.Person));
+        if (what != "a record of another right")
+            row[RunRecorder.ResultColumn] = "no document";
+        if (what == "a run")
+            row[RunRecorder.CorrelationColumn] = Guid.NewGuid().ToString("N");
+
+        Counts(await world.TickAsync()).Should().Be(counts);
     }
 
     /// <summary>Close records of right B, each at an id before every computed one.</summary>
-    private static async Task AddCopiesAsync(RenewalCheckJobWorld world, int count, bool byAnother)
+    internal static async Task AddCopiesAsync(RenewalCheckJobWorld world, int count, bool byAnother)
     {
         var record = await world.Stored.AddWrittenCloseChoiceAsync(right: Rights.RightB);
         world.Stored.Table(RunRecorder.RunEntity).Remove(record.Id);
@@ -662,7 +740,7 @@ public sealed class RenewalCheckStarterTests
 
     // ── Reads and writes that fault ──
 
-    [Theory(DisplayName = "405o: a read that faults before the start leaves everything as it is, and the next tick starts it")]
+    [Theory(DisplayName = "405o: a read that faults before the start starts nothing; the next tick decides again, and the one after it starts. When the check's own rows are what cannot be read, what they hold stands")]
     [InlineData("the facts")]
     [InlineData("the right")]
     [InlineData("the events")]
@@ -695,10 +773,13 @@ public sealed class RenewalCheckStarterTests
 
         Counts(await world.TickAsync()).Should().Be("notReadable=1");
         world.Submitted.Should().BeEmpty();
-        (await KeptAsync(world)).Kind.Should().Be(Kind.Evaluate);
+        var isKept = which != "the check's own rows";
+        (await KeptAsync(world)).Should().Be(isKept ? (Kind.Wait, RenewalStartCodes.ReadUnavailable) : (Kind.Evaluate, null));
 
         world.Stored.Resolves.Clear();
         (world.Stored.RowFault, world.Stored.Fault, world.Table.ReadFaultOf) = (null, null, null);
+        if (isKept)
+            Counts(await world.NextTickAsync()).Should().Be("waiting=1");
         Counts(await world.NextTickAsync()).Should().Be("evaluate=1");
     }
 
@@ -717,7 +798,7 @@ public sealed class RenewalCheckStarterTests
         Counts(await world.NextTickAsync()).Should().Be("evaluate=1");
     }
 
-    [Fact(DisplayName = "405o: a slot whose decision cannot be made again keeps the one it has, and what was decided about the right's other slots is kept")]
+    [Fact(DisplayName = "405o: that a slot cannot be decided about is kept with what was started last, and what is started is not started again; what is decided about a slot is kept, and nothing else of it is changed")]
     public async Task OneSlotCannotBeDecided()
     {
         var (world, _) = await PaidAsync();
@@ -727,12 +808,188 @@ public sealed class RenewalCheckStarterTests
         RenewalCheckRecord Decided(RenewalCheckKey of, RenewalStartDecision start) => new(of, new RenewalComparisonOutcome([], RenewalMemory.None)) { PassStartedOn = RenewalCheckServiceWorld.Day1, Start = start };
 
         (await world.Table.Store.RecordStartsAsync([Decided(key, new(Kind.Wait, RenewalStartCodes.ReadUnavailable))], rows, RenewalCheckJobWorld.App, default)).IsKept.Should().BeTrue();
-        (await KeptAsync(world)).Should().Be((Kind.Started, null));
+        (await KeptAsync(world)).Should().Be((Kind.Wait, RenewalStartCodes.ReadUnavailable));
+        (await SlotAsync(world)).LastStart.Should().Be(rows.Slot(key)!.LastStart).And.NotBeNull();
 
+        for (var tick = 0; tick < 2; tick++)
+        {
+            Counts(await world.NextTickAsync()).Should().Be(tick == 0 ? "" : "running=1");
+            (await KeptAsync(world)).Should().Be((Kind.Started, null));
+        }
+
+        world.Submitted.Should().ContainSingle();
+        rows = await world.World.RowsAsync();
         (await world.Table.Store.RecordStartsAsync([Decided(key, new(Kind.Show, RenewalStartCodes.AttemptsUsed)), Decided(key with { Slot = "no-row" }, new(Kind.Show, "x"))], rows, RenewalCheckJobWorld.App, default))
             .IsKept.Should().BeTrue();
         (await KeptAsync(world)).Should().Be((Kind.Show, RenewalStartCodes.AttemptsUsed));
         (await SlotAsync(world)).Should().Match<RenewalSlotRow>(s => s.State == RenewalCheckCodes.Start && s.ExpectedPeriod == 2 && s.LastStart != null, "nothing else of the row is changed");
+    }
+
+    [Fact(DisplayName = "405o: of a right that cannot be read, a slot that is shown to a person stays so")]
+    public async Task ARightThatCannotBeRead_WithAShownSlot()
+    {
+        var (world, action) = await PaidAsync();
+        Change(world, action, "the Action is cancelled");
+        await world.TickAsync();
+        var before = await KeptAsync(world);
+        before.Should().Be((Kind.Show, RenewalStartCodes.NoUsableAction));
+
+        (await world.Table.Store.RecordUndecidedAsync(Rights.RightA, await world.World.RowsAsync(), RenewalCheckJobWorld.App, default)).IsKept.Should().BeTrue();
+
+        (await KeptAsync(world)).Should().Be(before);
+    }
+
+    // ── The order of those that cannot be read ──
+
+    /// <summary>
+    /// These rights cannot be read from now on, as a whole or in what only the decision needs, and asking one of them takes all the time a tick has. Gives the rights in the order they are asked.
+    /// </summary>
+    private static List<Guid> ReadsTakeTheTick(RenewalCheckJobWorld world, bool asAWhole, params Guid[] rights)
+    {
+        var asked = new List<Guid>();
+        TimeoutException Ask(Guid id)
+        {
+            asked.Add(id);
+            world.Clock.Advance(RenewalCheckSweep.TickBudget);
+            return new TimeoutException();
+        }
+
+        world.Stored.RowFault = (table, id) => !asAWhole && table == IpRenewalPeriodWriter.RightTable && rights.Contains(id) ? Ask(id) : null;
+        foreach (var right in asAWhole ? rights : [])
+            world.Stored.Resolves[right] = () => throw Ask(right);
+        return asked;
+    }
+
+    [Theory(DisplayName = "405o: of the rights that cannot be read the one that was tried longest ago is tried first, whichever is due first: each is tried before one is tried again")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RightsThatCannotBeRead_TakeTurns(bool asAWhole)
+    {
+        var world = await RaisingAsync();
+        var rights = Enumerable.Range(0, 3).Select(i => AddGranted(world, Granted.AddDays(30 * i))).ToArray();
+        world.Stored.RowFault = (table, id) => table == IpRenewalPeriodWriter.RightTable && rights.Contains(id) ? new TimeoutException() : null;
+        await world.TickAsync();
+        var asked = ReadsTakeTheTick(world, asAWhole, rights);
+
+        for (var tick = 0; tick < 6; tick++)
+            Counts(await world.NextTickAsync()).Should().Be("waiting=2 notReadable=1");
+
+        asked.Take(3).Should().BeEquivalentTo(rights);
+        asked.Skip(3).Should().Equal(asked.Take(3));
+        world.Stored.RowFault = null;
+        world.Stored.Resolves.Clear();
+        await world.NextTickAsync();
+        Counts(await world.NextTickAsync()).Should().Be("evaluate=3");
+    }
+
+    [Theory(DisplayName = "405o: when the close records hold the first of the rights that could not be decided about, the tick decides about no other of them, and the next tick begins with another; else each of them is decided")]
+    [InlineData("the close records hold every right")]
+    [InlineData("the close records hold every right but the first, which cannot be read")]
+    [InlineData("the rights cannot be read")]
+    [InlineData("nothing holds them")]
+    public async Task ManyRightsThatWait(string what)
+    {
+        var world = await RaisingAsync();
+        var rights = Enumerable.Range(0, 4).Select(i => AddGranted(world, Granted.AddDays(30 * i))).ToArray();
+        Func<string, Guid, Exception?> unread = (table, id) => table == IpRenewalPeriodWriter.RightTable && rights.Contains(id) ? new TimeoutException() : null;
+        world.Stored.RowFault = unread;
+        await world.TickAsync();
+        var isHeld = what == "the close records hold every right";
+        var versions = await VersionsAsync();
+        var first = rights.MinBy(r => long.Parse(versions[r]!, System.Globalization.CultureInfo.InvariantCulture));
+        world.Stored.RowFault = what switch
+        {
+            "the rights cannot be read" => unread,
+            "the close records hold every right but the first, which cannot be read" => (table, id) => id == first ? unread(table, id) : null,
+            _ => null,
+        };
+        if (what.StartsWith("the close records", StringComparison.Ordinal))
+            (await world.Stored.AddWrittenCloseChoiceAsync(right: Rights.RightB))[RunRecorder.ResultColumn] = "no document";
+        var decided = new List<Guid>();
+
+        for (var tick = 0; tick < (isHeld ? 4 : 1); tick++)
+        {
+            Counts(await world.NextTickAsync()).Should().Be(what switch { "the close records hold every right" => "waiting=3 notReadable=1", "nothing holds them" => "waiting=4", _ => "notReadable=4" });
+            var after = await VersionsAsync();
+            var changed = rights.Where(r => after[r] != versions[r]).ToList();
+            changed.Should().HaveCount(isHeld ? 1 : 4);
+            decided.AddRange(changed);
+            versions = after;
+        }
+
+        decided.Should().BeEquivalentTo(rights, "each of them has its turn");
+
+        async Task<Dictionary<Guid, string?>> VersionsAsync()
+        {
+            var rows = await world.World.RowsAsync(rights);
+            return rights.ToDictionary(r => r, r => rows.Of(RenewalCheckServiceWorld.Key(world.Stored.Slot, r), RenewalCheckRowKind.Slot).Single().Version);
+        }
+    }
+
+    [Theory(DisplayName = "405o: a start that is due first and whose right cannot be read comes after the others in the next tick; rights that can be read keep the order of their due dates")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AStartWhoseRightCannotBeRead(bool isReadable, bool asAWhole)
+    {
+        var world = await RaisingAsync();
+        world.Options.MaxStartsPerTick = 1;
+        var rights = Enumerable.Range(0, 3).Select(i => AddGranted(world, Granted.AddDays(30 * i))).ToArray();
+        Counts(await world.TickAsync()).Should().Be("evaluate=1 waiting=2");
+        var asked = isReadable ? [] : ReadsTakeTheTick(world, asAWhole, rights[1]);
+
+        await world.NextTickAsync();
+        await world.NextTickAsync();
+
+        Payloads(world).Select(p => p.RightId).Should().Equal(isReadable ? rights : [rights[0], rights[2]]);
+        asked.Should().Equal(isReadable ? [] : [rights[1], rights[1]], "once as the start that is due first, and once after the other start");
+    }
+
+    [Fact(DisplayName = "405o: a fault of the decision itself, after the check's own rows were read, gives the code together with those rows, so that it can be kept on them")]
+    public async Task AFaultAfterTheRowsWereRead()
+    {
+        var world = await RenewalCheckServiceWorld.CreateAsync();
+        world.Decides = true;
+        await world.PassAsync();
+        var slots = (await world.RowsAsync()).SlotsOf(Rights.RightA);
+        slots.Should().NotBeEmpty("the test's premise");
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(c => c.GetUtcNow()).Throws<InvalidOperationException>();
+        var tick = new RenewalCheckTick(world.Stored.Release, world.Identity, await world.Stored.SealAsync(), FactCaller.ForBackgroundRun(), RenewalCheckServiceWorld.Day1)
+        {
+            StartActions = world.Stored.StartActions(),
+        };
+
+        var again = await new RenewalCheckService(world.Table.Store, world.Stored.Reader(), clock.Object, world.Stored.Log.For<RenewalCheckService>()).DecideAgainAsync(Rights.RightA, tick, default);
+
+        again.Code.Should().Be(RenewalStartCodes.ReadUnavailable);
+        again.Records.Should().BeEmpty();
+        again.Stored.SlotsOf(Rights.RightA).Should().Equal(slots);
+    }
+
+    [Fact(DisplayName = "405o: when the right of a run that ended cannot be read, that is kept with the run and how often it was sent, and each tick tries it; once it can be read nothing is started again on that day")]
+    public async Task AnEndedRunWhoseRightCannotBeRead()
+    {
+        var (world, _, run) = await FailedAsync();
+        Counts(await world.TickAsync()).Should().Be("resend=1");
+        var started = await SlotAsync(world);
+        world.Stored.Table(RunRecorder.RunEntity)[run]["modifiedon"] = world.Clock.GetUtcNow().UtcDateTime.AddMinutes(2);
+        world.Stored.RowFault = (table, id) => table == IpRenewalPeriodWriter.RightTable && id == Rights.RightA ? new TimeoutException() : null;
+
+        var versions = new List<string?>();
+        for (var tick = 0; tick < 3; tick++)
+        {
+            Counts(await world.NextTickAsync()).Should().Be("notReadable=1");
+            var slot = await SlotAsync(world);
+            slot.Should().Match<RenewalSlotRow>(s => s.Start!.Code == RenewalStartCodes.ReadUnavailable && s.LastStart == started.LastStart && s.Attempts == 1 && s.AttemptsOf == started.AttemptsOf);
+            versions.Add((await world.World.RowsAsync()).ById[slot.Id].Version);
+        }
+
+        versions.Should().OnlyHaveUniqueItems("the row says when it was tried last");
+        world.Stored.RowFault = null;
+        Counts(await world.NextTickAsync()).Should().Be("");
+        (await KeptAsync(world)).Should().Be((Kind.Wait, RenewalStartCodes.TriedToday));
+        world.Submitted.Should().ContainSingle();
     }
 
     [Theory(DisplayName = "405o: nothing is sent when it cannot be kept first that it is sent, by a fault or by another writer; the next tick sends it and counts it once")]
@@ -979,6 +1236,7 @@ public sealed class RenewalCheckStarterTests
         {
             await DayAsync(world, day);
             (await KeptAsync(world)).Should().Be(day <= 3 ? (Kind.Started, null) : (Kind.Show, RenewalStartCodes.RunLastWriteUnknown), $"it is day {day}");
+            (await RenewalStartFindingTests.FoundAsync(world)).Should().Equal(day <= 3 ? [] : [(2, RenewalStartCodes.RunLastWriteUnknown)]);
         }
 
         world.Submitted.Should().ContainSingle();

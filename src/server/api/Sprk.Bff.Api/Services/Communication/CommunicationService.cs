@@ -3073,7 +3073,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Step 2b: Check that the mailbox may send (#5147) and its daily send limit. When its account cannot be read, the send goes ahead (#4167).
+        // Step 2b: Check that the mailbox may send (#5147) and its daily send limit. When its account cannot be read, the send goes ahead (known limit).
         CommunicationAccount? senderAccount = null;
         var setNotToSend = false;
         try

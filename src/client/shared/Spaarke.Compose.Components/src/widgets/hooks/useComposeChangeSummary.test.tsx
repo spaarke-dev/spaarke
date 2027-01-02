@@ -179,6 +179,21 @@ describe('useComposeChangeSummary — failure', () => {
     expect(outcome).toMatchObject({ kind: 'failed' });
   });
 
+  it('has no message of its own when the dispatch was not run because of its text', async () => {
+    const { hook } = setup({
+      pullResult: pulled({ revisions: [revision()] }),
+      dispatchError: Object.assign(new Error('not run'), { code: 'dispatch.text-refused' }),
+    });
+
+    let outcome;
+    await act(async () => {
+      outcome = await hook.result.current.requestSummary(TARGET);
+    });
+
+    expect(outcome).toEqual({ kind: 'not-run' });
+    expect(hook.result.current.running).toBe(false);
+  });
+
   it('clears the running flag after a failure so the trigger is not left disabled', async () => {
     const { hook } = setup({ pullError: new Error('boom') });
 

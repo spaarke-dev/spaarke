@@ -170,7 +170,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                         Error(at, $"The column '{column}' takes the function 'source_key' only, which gives a value that works as a key.");
                     }
                 }
-                else if (LandingColumns.WriterOwned.Contains(column))
+                else if (LandingColumns.WriterOwned.Contains(column) || DontMonitorStamp.Names(column))
                 {
                     Error(at, $"The column '{column}' is set by the load itself, never by a mapping.");
                 }

@@ -55,6 +55,8 @@ internal sealed class RenewalFindingWorld
             {
                 if (table == "sprk_matter")
                     BeforeMatterRead?.Invoke();
+                if (table == IpRenewalPeriodWriter.RightTable && columns.Contains("sprk_familyid") && FamilyFault is { } fault)
+                    return System.Threading.Tasks.Task.FromException<Entity>(fault);
                 return stored.Dataverse.RetrieveAsync(table, id, columns, ct);
             });
         _entities.Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).Returns((Entity row, CancellationToken _) => Create(row));
@@ -90,6 +92,9 @@ internal sealed class RenewalFindingWorld
 
     /// <summary>Thrown in place of a write of an event; it is not applied.</summary>
     internal Exception? WriteFault { get; set; }
+
+    /// <summary>Thrown by the read of the right's own family column.</summary>
+    internal Exception? FamilyFault { get; set; }
 
     /// <summary>Runs just before a write of an event: another writer.</summary>
     internal Action? BeforeWrite { get; set; }

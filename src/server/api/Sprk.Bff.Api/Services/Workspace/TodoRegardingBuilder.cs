@@ -134,7 +134,8 @@ internal sealed class TodoRegardingBuilder
 
     /// <summary>
     /// The specific regarding lookups of <c>sprk_decisionrecord</c>: the ten it shares with <c>sprk_signal</c>
-    /// (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>) plus the IP right, the IP family and the import batch.
+    /// (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>) plus the IP right, the IP family, the import batch, the budget and
+    /// the budget revision.
     /// </summary>
     /// <remarks>
     /// spaarke-ip-module-r1 task 023 criterion 4 (owner option a, 2026-12-09): a non-routine close of an IP right is recorded as a
@@ -149,6 +150,9 @@ internal sealed class TodoRegardingBuilder
     /// <c>sprk_regardingimportbatch</c>, the batch approval's subject. The column is on <c>sprk_decisionrecord</c> only
     /// (<c>scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordLookup</c>), so a Signal create with an import-batch
     /// subject is refused by this builder.</para>
+    /// <para><b>The budget and the budget revision</b> (spaarke-data-onboarding-r1 task 046): the subjects of a Don't Monitor decision. Both
+    /// columns are on <c>sprk_decisionrecord</c> only (<c>Setup-OnboardingBatchSchema.ps1 -IncludeDecisionRecordBudgetLookups</c>), and an
+    /// environment has them before it gets a build that names them.</para>
     /// </remarks>
     internal static readonly IReadOnlyDictionary<string, string> DecisionRecordRegardingLookupByEntity =
         new Dictionary<string, string>(SignalAndDecisionRecordRegardingLookupByEntity, StringComparer.OrdinalIgnoreCase)
@@ -156,6 +160,8 @@ internal sealed class TodoRegardingBuilder
             ["sprk_ipright"] = "sprk_regardingipright",
             ["sprk_ipfamily"] = "sprk_regardingipfamily",
             ["sprk_importbatch"] = "sprk_regardingimportbatch",
+            ["sprk_budget"] = "sprk_regardingbudget",
+            ["sprk_budgetrevision"] = "sprk_regardingbudgetrevision",
         };
 
     /// <summary>

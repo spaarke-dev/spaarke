@@ -22,6 +22,9 @@ internal enum RenewalRightPlanState
 
     /// <summary>The facts and the renewal rows are not of one moment: the right is read again.</summary>
     RowsDiffer,
+
+    /// <summary>The right names a family and the row of that family is not found. A read of it that faults is thrown.</summary>
+    FamilyNotFound,
 }
 
 /// <summary>What the rules expect of one slot of a right now, and the fingerprint of what that was planned from.</summary>
@@ -38,6 +41,9 @@ internal sealed record RenewalRightPlan(RenewalRightPlanState State, FactSnapsho
 {
     /// <summary>What the rules were asked with; null when they were not.</summary>
     public ProjectionContext? AskedWith { get; init; }
+
+    /// <summary>The right names its family, and that family was read.</summary>
+    public bool FamilyIsKnown { get; init; }
 
     internal static RenewalRightPlan NotAsked(RenewalRightPlanState state) => new(state, null, []);
 }

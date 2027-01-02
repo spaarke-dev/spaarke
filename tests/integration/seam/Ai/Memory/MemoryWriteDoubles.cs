@@ -25,7 +25,10 @@ internal sealed class SavedTexts : IPromptShieldService
     /// <summary>Every text that was checked, in order.</summary>
     public List<string> Checked { get; } = [];
 
-    public SavedTextCheck Check => new(
+    public SavedTextCheck Check => new(SentCheck);
+
+    /// <summary>A new check, as every request has its own.</summary>
+    public SentTextCheck SentCheck => new(
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [PromptShieldChatMiddleware.ChatPipelineEnabledConfigKey] = "true",

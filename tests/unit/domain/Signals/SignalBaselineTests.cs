@@ -3,9 +3,11 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Domain.Dataverse;
 using Xunit;
 using Ownership = Sprk.Bff.Api.Services.Dataverse;
 
@@ -259,7 +261,7 @@ public partial class SignalReevaluationJobTests
         };
 
         (await BatchPassAsync(h, MattersAndCommunications, batch, lease: lease)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 });
 
         others.Should().NotBeEmpty().And.OnlyContain(s => s == ScheduledJobLeaseStatus.HeldElsewhere);
         (await lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, null, RenewalStep, default)).Status
@@ -303,7 +305,7 @@ public partial class SignalReevaluationJobTests
 
         h.Org.CreateFaultFor = null;
         (await BatchPassAsync(h, MattersAndCommunications, batch, busy.Cursor)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 2, Refused = 1 });
     }
 
     [Fact]
@@ -371,7 +373,7 @@ public partial class SignalReevaluationJobTests
 
         var result = await BatchPassAsync(h, MattersAndCommunications, batch);
 
-        result.Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+        result.Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 });
         var signal = h.Org.CreatedPayloads.Should().ContainSingle().Subject;
         signal.LogicalName.Should().Be("sprk_signal", "no Work Item and no Decision Record");
         signal.GetAttributeValue<OptionSetValue>("sprk_signalstatus").Value.Should().Be(SignalWriter.SignalStatusResolved);
@@ -413,11 +415,11 @@ public partial class SignalReevaluationJobTests
         var (h, batch) = WithBatchMatter(live: false, (future ? RunAt.UtcDateTime.AddDays(3) : Old, true));
         var willRaise = future ? 1 : 0;
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, WillRaise = willRaise });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1, WillRaise = willRaise });
         h.Clock.Advance(TimeSpan.FromMinutes(5));
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { WillRaise = willRaise });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { StandsBaselined = 1, WillRaise = willRaise });
 
         h.Org.Rows.Should().ContainSingle();
         await ReleaseAndRunAsync(h, batch);
@@ -646,7 +648,7 @@ public partial class SignalReevaluationJobTests
 
         h.Org.RetrieveFault = null;
         (await BatchPassAsync(h, MattersAndCommunications, batch, failed.Cursor)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, Refused = 1 }, "the calls add up");
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 2, Refused = 1 }, "the calls add up");
         h.Org.Rows.Should().HaveCount(2);
     }
 
@@ -663,7 +665,7 @@ public partial class SignalReevaluationJobTests
 
         h.Org.OwnerReadBack = null;
         (await BatchPassAsync(h, MattersAndCommunications, batch, failed.Cursor)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 2 }, "the calls add up");
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 2, StandsBaselined = 3 }, "the calls add up");
     }
 
     [Fact]
@@ -713,7 +715,7 @@ public partial class SignalReevaluationJobTests
         h.Sysadmin.FetchFaultOn = table => table == "sprk_todo" ? MissingColumnFault("sprk_todo", "sprk_duedate") : null;
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, PassedOver = ["A-TODO"] });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1, PassedOver = ["A-TODO"] });
 
         h.Sysadmin.AddPolicy("B-INVALID", SignalWriter.LaneDo, true, "{}", "x");
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should().BeEquivalentTo(
@@ -734,7 +736,7 @@ public partial class SignalReevaluationJobTests
         h.Sysadmin.SetMatterScope("B-TODO", MatterId); // a matter scope on a rule that is not about matters
 
         (await BatchPassAsync(h, MattersAndCommunications, batch)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, PassedOver = ["A-TENANT", "B-TODO"] });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1, PassedOver = ["A-TENANT", "B-TODO"] });
         h.Org.CreatedPayloads.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_dedupekey").Should().StartWith(PolicyCode + "|");
     }
 
@@ -957,13 +959,29 @@ public partial class SignalReevaluationJobTests
         (result.Baselined, result.WillRaise).Should().Be(live ? (0, 1) : (1, 0));
     }
 
+    /// <summary>A lookup that the policy's codeColumns does not name is its id, as in the import. A rule that tests a column the metadata calls a
+    /// lookup is then refused before any row is read (the next test).</summary>
+    [Theory]
+    [InlineData("0c000000-0000-0000-0000-00000000000a", true)]
+    [InlineData("0c000000-0000-0000-0000-00000000000b", false)]
+    public async Task Baseline_ACodeThatIsALookup_IsComparedByItsId(string id, bool live)
+    {
+        var (h, batch, policy) = WithTypedMatter(
+            """{"liveWhen":[{"name":"type","when":[{"code":"sprk_mattertype","in":["0c000000-0000-0000-0000-00000000000a"]}]}]}""", "String");
+        SubjectOf(h, MatterId)["sprk_mattertype"] = new EntityReference("sprk_mattertype_ref", Guid.Parse(id));
+
+        var result = await BatchPassAsync(h, policy, batch);
+
+        (result.Outcome, result.Baselined, result.WillRaise).Should().Be((SignalBaselineOutcome.Completed, live ? 0 : 1, live ? 1 : 0));
+    }
+
     [Theory]
     [InlineData(LiveTypes, "Lookup")]
     [InlineData(LiveTypes, "Customer")]
     [InlineData(LiveTypes, null)]      // the metadata does not say
     [InlineData(LiveTypes, "missing")] // nor does it know the column
     [InlineData(StampedTypes, "Lookup")]
-    public async Task Baseline_APolicyWithARuleThatTestsACodeOnALookup_IsRefused(string rules, string? type)
+    public async Task Baseline_ARuleThatTestsACodeOnALookupWithoutItsCodeColumn_IsRefused(string rules, string? type)
     {
         var (h, batch, policy) = WithTypedMatter(rules, type);
         SubjectOf(h, MatterId).Attributes.Remove("sprk_mattertype"); // no row says that it is one
@@ -991,16 +1009,198 @@ public partial class SignalReevaluationJobTests
     [Theory]
     [InlineData("subject not returned")]
     [InlineData("another type of value")]
+    [InlineData("a lookup without an id")]
     public async Task Baseline_AFactThatCannotBeDetermined_FailsThePolicy(string what)
     {
         var (h, batch, policy) = WithTypedMatter(LiveTypes, "String");
         if (what == "subject not returned") h.Sysadmin.FactsWithheld.Add(MatterId);
-        if (what == "another type of value") SubjectOf(h, MatterId)["sprk_mattertype"] = 7;
+        if (what == "another type of value") SubjectOf(h, MatterId)["sprk_mattertype"] = new Money(7m);
+        if (what == "a lookup without an id") SubjectOf(h, MatterId)["sprk_mattertype"] = new EntityReference("sprk_mattertype_ref");
 
         var result = await BatchPassAsync(h, policy, batch);
 
         (result.Outcome, result.Reason, result.PolicyCode).Should().Be((SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed, PolicyCode));
         ShouldHaveWrittenNothing(h);
+    }
+
+    public static TheoryData<string> LookupCases => new(ReferenceCodeCase.All.Keys);
+
+    /// <summary>The cases that validation and the bulk writer judge too.</summary>
+    [Theory]
+    [MemberData(nameof(LookupCases))]
+    public async Task Baseline_ACodeOnALookup_IsJudgedByTheTextOfItsRow(string name)
+    {
+        var lookup = ReferenceCodeCase.All[name];
+        var (types, id) = lookup.Arrange();
+        var (h, batch, policy) = WithLookupMatter(lookup.PolicyOf("liveWhen"), types, id);
+
+        var result = await BatchPassAsync(h, policy, batch);
+
+        if (lookup.Holds is { } holds)
+        {
+            (result.Outcome, result.Baselined, result.WillRaise).Should().Be((SignalBaselineOutcome.Completed, holds ? 0 : 1, holds ? 1 : 0));
+            return;
+        }
+
+        (result.Outcome, result.Reason, result.PolicyCode).Should().Be((SignalBaselineOutcome.Failed, SignalBaseline.PolicyFailed, PolicyCode));
+        ShouldHaveWrittenNothing(h);
+    }
+
+    [Theory]
+    [InlineData("no lookup")]
+    [InlineData("a lookup to another table")]
+    [InlineData("a customer")]
+    [InlineData("the match column is a choice")]
+    [InlineData("the match column is missing")]
+    [InlineData("the table has no state")]
+    public async Task Baseline_ACodeColumnThatIsNotWhatThePolicySays_IsRefused(string what)
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy("liveWhen", "in"));
+        var (columns, types) = (h.Sysadmin.Guard.Columns, h.Sysadmin.Guard.Types!.Columns);
+        const string Match = ReferenceTable.MatchColumn;
+        switch (what)
+        {
+            case "no lookup": columns[TypeLookup] = new(TypeLookup.Column, "Picklist", true, false, null); break;
+            case "a lookup to another table": columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column, "sprk_practicearea_ref"); break;
+            case "a customer": columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column) with { AttributeType = "Customer" }; break;
+            case "the match column is a choice": types[Match] = types[Match] with { AttributeType = "Picklist" }; break;
+            case "the match column is missing": types.Remove(Match); break;
+            default: types.Remove("statecode"); break;
+        }
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.CodeColumnMismatch);
+    }
+
+    [Theory]
+    [InlineData("no row", "liveWhen")]
+    [InlineData("an inactive row", "liveWhen")]
+    [InlineData("an inactive row", "dontMonitorWhen")]
+    [InlineData("two rows", "liveWhen")]
+    [InlineData("two rows in other letters", "liveWhen")]
+    [InlineData("other letters", "liveWhen")]
+    public async Task Baseline_ACodeThatIsNotExactlyOneActiveRow_IsRefused(string what, string rules)
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy(rules, "in"));
+        var types = h.Sysadmin.Guard.Types!;
+        switch (what)
+        {
+            case "no row": types.Change("Patent", "Another"); break;
+            case "an inactive row": types.Change("Patent", "Patent", active: false); break;
+            case "two rows": types.Add("Patent"); break;
+            case "two rows in other letters": types.Add("PATENT"); break;
+            default: types.Change("Patent", "PATENT"); break;
+        }
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.CodeNotResolved);
+    }
+
+    /// <summary>Every call asks again: the row may have changed since the call before.</summary>
+    [Fact]
+    public async Task Baseline_ACodeWhoseRowIsSwitchedOffBetweenTwoCalls_IsRefusedInTheSecond()
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy("liveWhen", "in"));
+        h.Sysadmin.AddPolicy("A-FIRST", SignalWriter.LaneDecide, true, PathBBody, PathBTemplate);
+        (await BatchPassAsync(h, policy, batch)).Outcome.Should().Be(SignalBaselineOutcome.Completed);
+        h.Sysadmin.Guard.Types!.Change("Patent", "Patent", active: false);
+
+        (await BatchPassAsync(h, policy, batch, cursor: PolicyCode)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Refused, SignalBaseline.CodeNotResolved));
+    }
+
+    /// <summary>A field-secured column that a live rule tests needs its proof, or the pass is refused: a lookup, a status, a date, and the
+    /// match column of a reference table.</summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_mattertype", null)]
+    [InlineData("sprk_matter", "sprk_matterstatus", null)]
+    [InlineData("sprk_matter", "sprk_opendate", null)]
+    [InlineData("sprk_matter", "sprk_opendate", "not stated")]
+    [InlineData("sprk_matter", "sprk_opendate", "missing")]
+    [InlineData("sprk_mattertype_ref", "sprk_code", null)]
+    public async Task Baseline_ASecuredColumnOfALiveRule_NeedsItsProof(string table, string column, string? metadata)
+    {
+        var (h, batch, policy) = WithLookupMatter(EveryKind);
+        var guard = h.Sysadmin.Guard;
+        if (table == ReferenceTable.Name)
+        {
+            guard.Types!.Columns[column] = guard.Types.Columns[column] with { IsSecured = true };
+        }
+        else if (metadata == "missing")
+        {
+            guard.ColumnTypes.Remove((table, column));
+        }
+        else
+        {
+            var known = guard.Columns.GetValueOrDefault((table, column)) ?? new(column, guard.ColumnTypes[(table, column)], true, false, null);
+            guard.Columns[(table, column)] = known with { IsSecured = metadata is null ? true : null };
+        }
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.PolicyColumnNotProven);
+        guard.AdministratorReads.Should().Be(0);
+
+        guard.Granted.Add((table == "sprk_matter" ? "sprk_communication" : "sprk_matter", column));
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.PolicyColumnNotProven); // a grant on a column of that name elsewhere
+
+        guard.Granted.Add((table, column));
+        (await BatchPassAsync(h, policy, batch)).Outcome.Should().Be(SignalBaselineOutcome.Completed);
+    }
+
+    [Fact]
+    public async Task Baseline_AProofThatCannotBeRead_IsRefused()
+    {
+        var (h, batch, policy) = WithLookupMatter(EveryKind);
+        h.Sysadmin.Guard.Columns[("sprk_matter", "sprk_opendate")] = new("sprk_opendate", "DateTime", true, true, null);
+        h.Sysadmin.Guard.PermissionFault = new TimeoutException("Dataverse timed out.");
+
+        await IsRefusedAsync(h, policy, batch, SignalBaseline.PolicyColumnNotProven);
+    }
+
+    /// <summary>The pass reads what a live rule tests, so a secured column of another rule needs no proof.</summary>
+    [Fact]
+    public async Task Baseline_ASecuredColumnThatOnlyAStampRuleTests_NeedsNoProof()
+    {
+        var (h, batch, policy) = WithLookupMatter(ReferenceCodeCase.Policy("dontMonitorWhen", "in"));
+        h.Sysadmin.Guard.Columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column) with { IsSecured = true };
+
+        (await BatchPassAsync(h, policy, batch)).Outcome.Should().Be(SignalBaselineOutcome.Completed);
+    }
+
+    private static readonly (string Table, string Column) TypeLookup = (ReferenceCodeCase.Table, ReferenceCodeCase.Column);
+
+    private static readonly ImportTriggerPolicy EveryKind = ImportTriggerPolicy.Parse(
+        """
+        {"schemaVersion":1,"default":"baseline",
+         "codeColumns":{"sprk_matter":{"sprk_mattertype":{"column":"sprk_code","table":"sprk_mattertype_ref"}}},
+         "columns":{"sprk_matter":{"sprk_matterstatus":"status","sprk_mattertype":"code","sprk_opendate":"date"}},
+         "tables":{"sprk_matter":{"liveWhen":[{"name":"r","when":[{"statusIn":["1"]},{"code":"sprk_mattertype","in":["Patent"]},{"date":"sprk_opendate","onOrAfter":"2026-01-01"}]}]}}}
+        """);
+
+    private static async Task IsRefusedAsync(Harness h, ImportTriggerPolicy policy, Guid batch, string reason)
+    {
+        var evaluated = h.Sysadmin.Fetches.Count;
+
+        (await BatchPassAsync(h, policy, batch)).Should().BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Refused, reason));
+
+        ShouldHaveWrittenNothing(h);
+        h.Sysadmin.Fetches.Should().HaveCount(evaluated, "nothing is evaluated");
+        h.Sysadmin.FactReads.Should().BeEmpty();
+    }
+
+    /// <summary>A matter of the batch whose type is a lookup; without <paramref name="types"/> it is an active row, Patent.</summary>
+    private static (Harness H, Guid Batch, ImportTriggerPolicy Policy) WithLookupMatter(ImportTriggerPolicy policy, ReferenceTable? types = null, Guid? type = null)
+    {
+        if (types is null)
+        {
+            types = new ReferenceTable();
+            type = types.Add("Patent");
+        }
+
+        var h = new Harness().WithThresholdPolicy().WithMatterUtilization(MatterId, 95m, "MAT-1");
+        h.Sysadmin.Guard.Types = types;
+        h.Sysadmin.Guard.Columns[TypeLookup] = ReferenceTable.LookupTo(TypeLookup.Column);
+        var batch = BaseliningBatch(h, policy);
+        InBatch(SubjectOf(h, MatterId), batch, live: true);
+        if (type is { } id) SubjectOf(h, MatterId)[TypeLookup.Column] = new EntityReference(ReferenceTable.Name, id);
+        return (h, batch, policy);
     }
 
     /// <summary>A batch whose policy has the rules given for matters, and whose matter type column has the type given.</summary>
@@ -1073,10 +1273,10 @@ public partial class SignalReevaluationJobTests
         SubjectOf(h, OtherMatterId)[SignalGuardTerms.FlagColumn] = true;
 
         (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 });
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 });
         h.Clock.Advance(TimeSpan.FromMinutes(5));
         (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed));
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { StandsBaselined = 1 });
 
         h.Org.Rows.Values.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_dedupekey").Should().Be(Key(PolicyCode, "sprk_matter", MatterId, 1));
         h.Org.Updates.Should().BeEmpty();
@@ -1107,6 +1307,59 @@ public partial class SignalReevaluationJobTests
         h.Org.Rows.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task BaselineRecord_ABudgetRevisionBesideALiveOne_LeavesAnOlderBaselinedSignalUncounted(bool liveOne, int stands)
+    {
+        const string body = """{"type":"Existence","subject":"sprk_matter","when":{},"all":[{"exists":"sprk_budgetrevision","path":"sprk_matter","filter":{"sprk_revisedon":{">=":"now-30d"}}}]}""";
+        var h = new Harness().WithMatterHit(MatterId);
+        h.Sysadmin.AddPolicy(PolicyCode, SignalWriter.LaneDecide, true, body, "A budget was revised.");
+        Entity Revision(bool flagged) => new("sprk_budgetrevision", Guid.NewGuid())
+        {
+            ["sprk_matter"] = new EntityReference("sprk_matter", MatterId),
+            ["sprk_revisedon"] = Old,
+            [SignalGuardTerms.FlagColumn] = flagged,
+        };
+        var revision = Revision(flagged: true);
+        h.Sysadmin.Stub(revision);
+        h.Sysadmin.WitnessRows["sprk_budgetrevision"] = liveOne ? [revision, Revision(flagged: false)] : [revision];
+        h.Org.SeedSignal(Key(PolicyCode, "sprk_matter", MatterId, 1), SignalWriter.SignalStatusResolved, SignalWriter.ResolutionBaselined,
+            coreId: MatterId, policyId: h.Sysadmin.PolicyIdOf(PolicyCode), versionId: h.Sysadmin.CurrentVersionOf(PolicyCode));
+
+        var result = await BaselineOf(h).BaselineRecordAsync("sprk_budgetrevision", revision.Id);
+
+        (result.Outcome, result.Baselined, result.StandsBaselined).Should().Be((SignalBaselineOutcome.Completed, 0, stands));
+    }
+
+    [Fact]
+    public async Task BaselineRecord_RunTwiceAroundAConfirmation_ReportsTheSameNumberStanding()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+        h.Sysadmin.WitnessRows["sprk_communication"].Clear();
+        AddCommunication(h, MatterId, RunAt.UtcDateTime.AddDays(2), batch: null); // dated in the future: it can raise, so a person confirms
+        SubjectOf(h, MatterId)[SignalGuardTerms.FlagColumn] = true;
+
+        var first = await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId);
+        var second = await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId);
+
+        (first.Baselined, first.StandsBaselined, first.WillRaise).Should().Be((1, 1, 1));
+        (second.Baselined, second.StandsBaselined, second.WillRaise).Should().Be((0, 1, 1));
+    }
+
+    [Fact]
+    public async Task BaselineRecord_ABaselinedConditionThatNoLongerHolds_IsNotCounted()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+        SubjectOf(h, MatterId)[SignalGuardTerms.FlagColumn] = true;
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).StandsBaselined.Should().Be(1);
+
+        h.Sysadmin.WitnessRows["sprk_communication"].Clear();
+
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed));
+    }
+
     [Fact]
     public async Task BaselineRecord_LeavesTheSignalsOfOtherSubjectsAlone()
     {
@@ -1118,7 +1371,7 @@ public partial class SignalReevaluationJobTests
         h.WithMatterHit(third); // raises on its own
 
         (await BaselineOf(h).BaselineRecordAsync("sprk_matter", MatterId)).Should()
-            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1 }, "the pass is about the one record");
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Completed) { Baselined = 1, StandsBaselined = 1 }, "the pass is about the one record");
 
         h.Org.Updates.Should().BeEmpty();
         h.Org.ConditionalUpdates.Should().BeEmpty();
@@ -1163,6 +1416,18 @@ public partial class SignalReevaluationJobTests
 
         (await h.RunAsync()).Success.Should().BeTrue();
         h.Org.CreatedPayloads.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task BaselineRecord_ThatTheReadDoesNotReturn_IsFailed_AndWritesNothing()
+    {
+        var h = new Harness().WithPathBPolicy().WithMatterHit(MatterId);
+
+        (await BaselineOf(h).BaselineRecordAsync("sprk_matter", Guid.NewGuid())).Should()
+            .BeEquivalentTo(new SignalBaselineResult(SignalBaselineOutcome.Failed, "record_not_returned"));
+
+        ShouldHaveWrittenNothing(h);
+        h.Sysadmin.Fetches.Should().BeEmpty("no policy is evaluated");
     }
 
     [Fact]

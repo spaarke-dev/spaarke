@@ -157,7 +157,6 @@ public sealed class Issue2919_EnrichmentRoutingRowVersionTests
             entityService.Object,
             new ConfigurationBuilder().Build(),
             new Mock<ICommunicationAssessedProducer>(MockBehavior.Loose).Object,
-            new Mock<IActionSeam>(MockBehavior.Loose).Object,
             gate,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             routed.Object,

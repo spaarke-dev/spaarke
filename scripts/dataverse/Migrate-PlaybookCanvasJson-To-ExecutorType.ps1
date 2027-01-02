@@ -74,6 +74,7 @@ $ErrorActionPreference = 'Stop'
 $AZ = 'C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd'
 
 # Source: src/client/code-pages/PlaybookBuilder/src/config/executorMetadata.ts (33 entries)
+# 21 (sendEmail) is a removed step: its name and number are kept so old rows are recognised.
 $CanvasTypeMap = @{
     0   = 'aiAnalysis';            1   = 'aiCompletion';          2   = 'aiAnalysis'
     10  = 'aiAnalysis';            11  = 'aiAnalysis';            12  = 'aiAnalysis'

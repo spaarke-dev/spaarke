@@ -55,6 +55,7 @@ public sealed class RenewalFindingTasksTests
     public async Task TheJob_KeepsATask_OnlyInRaiseWithTheSwitchOn(string mode, bool on, bool made)
     {
         var job = await RenewalCheckJobWorld.CreateAsync();
+        job.ExpectRenewals(RenewalCheckReaderWorld.RightB, false);
         await AddOtherDateAsync(job.World);
         job.Options.Mode = mode;
         job.Finding.Renewals.Enabled = on;
@@ -195,6 +196,34 @@ public sealed class RenewalFindingTasksTests
 
         world.Sent.Should().BeEmpty();
         (await world.KeptAsync()).Should().BeNull();
+    }
+
+    /// <summary>The line has the pass, the right and the code of the answer, and no other id.</summary>
+    [Fact]
+    public async Task WithoutAnOwner_TheLineSaysWhichPassWhichRightAndWhy()
+    {
+        var world = await World.CreateAsync();
+        world.Ownership.AnswerFor = _ => RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUnresolved, $"the parent sprk_ipright {Guid.NewGuid():D} A name");
+
+        await world.KeepAsync(0, Far);
+
+        var line = world.Stored.Log.Text.Split('\n').Where(l => l.Contains("was not made", StringComparison.Ordinal)).Should().ContainSingle().Subject;
+        line.Should().Contain(RenewalCheckSweep.PassIdOf((await world.TickAsync()).PassStartedOn)).And.Contain(RightA.ToString("D")).And.Contain("record_owner_parent_unresolved").And.NotContain("A name");
+        System.Text.RegularExpressions.Regex.Count(line, "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").Should().Be(1);
+    }
+
+    /// <summary>A Task that is there stays as it is when no owner is given: nothing asks for one.</summary>
+    [Fact]
+    public async Task WithoutAnOwner_ATaskThatIsThereStays()
+    {
+        var world = await World.CreateAsync();
+        await world.KeepAsync(0, Far);
+        world.Ownership.TeamId = null;
+        var before = World.Bytes(world.TheTask);
+
+        (await world.KeepAsync(1, Far)).FindingTasksWithoutOwner.Should().Be(0);
+
+        World.Bytes(world.TheTask).Should().Be(before);
     }
 
     /// <summary>The owner is asked for as for every Task of the right: as a child of the right, with nobody named as the one who asks.</summary>
@@ -1041,6 +1070,59 @@ public sealed class RenewalFindingTasksTests
 
         (await world.KeepAsync(2, Far, Second)).Should().Be(new RenewalPassCounts { FindingAssigneesRefused = 1, FindingTasksUnassigned = 1 });
         world.AssignedTo.Should().BeNull();
+    }
+
+    /// <summary>A person is named for a right that names its family.</summary>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("stamp")]
+    [InlineData("fault")]
+    public async Task ARightWithNoFamilyOfItsOwn_IsNoAnswer(string what)
+    {
+        var world = await World.CreateAsync();
+        WithoutFamily(world, what);
+
+        (await world.KeepAsync(0, Far)).Should().Be(new RenewalPassCounts { FindingTasksMade = 1, FindingAssigneesNotAnswered = 1, FindingTasksUnassigned = 1 });
+        world.AssignedTo.Should().BeNull();
+
+        world.FamilyFault = null;
+        world.Right["sprk_familyid"] = new EntityReference("sprk_ipfamily", World.Family);
+        await world.KeepAsync(1, Far);
+        world.AssignedTo.Should().Be(MissWorld.ParalegalContact);
+    }
+
+    /// <summary>The Task keeps the person it has while there is no answer, and loses them at a definite no.</summary>
+    [Theory]
+    [InlineData("none")]
+    [InlineData("stamp")]
+    [InlineData("fault")]
+    public async Task ARightWithNoFamilyOfItsOwn_ADefiniteNoWins(string what)
+    {
+        var world = await World.CreateAsync();
+        await world.KeepAsync(0, Far);
+        WithoutFamily(world, what);
+
+        (await world.KeepAsync(1, Far, Second)).Should().Be(new RenewalPassCounts { FindingAssigneesNotAnswered = 1 });
+        world.AssignedTo.Should().Be(MissWorld.ParalegalContact);
+
+        Refuse(world, "refused");
+        (await world.KeepAsync(2, Far, Second)).Should().Be(new RenewalPassCounts { FindingAssigneesRefused = 1, FindingTasksUnassigned = 1 });
+        world.AssignedTo.Should().BeNull();
+    }
+
+    private static void WithoutFamily(World world, string what)
+    {
+        if (what == "fault")
+        {
+            world.FamilyFault = new TimeoutException("read");
+            return;
+        }
+
+        world.Right.Attributes.Remove("sprk_familyid");
+        if (what == "stamp")
+            world.Right["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", World.Family);
+        else
+            world.Right.Attributes.Remove("sprk_regardingipfamily");
     }
 
     [Fact]

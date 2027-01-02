@@ -24,11 +24,11 @@ Is the input: derived at runtime from a playbook graph (Start → Query → AI �
        │     - Direct request → LLM → response (no intermediate nodes)? Consider direct IOpenAiClient.
        └─ YES → next question
 
-Does the output need to land somewhere structured (Dataverse field, widget, email)?
+Does the output need to land somewhere structured (Dataverse field, widget, notification)?
   └─ YES → ✅ Use this pattern.
        │     - Widget (HTTP response): ReturnResponse terminal node.
        │     - Dataverse field write: UpdateRecord downstream node.
-       │     - Email: SendEmail downstream node.
+       │     - Email: not available from a playbook; it needs a new design first.
        │     - Notification: CreateNotification downstream node.
        │     - Multiple destinations: compose downstream nodes in playbook.
        └─ NO → reconsider the requirement; structured output without a destination is rare.
@@ -445,7 +445,7 @@ Then UpdateMatter writes `metricsSummary.summaryText` to `sprk_matter.sprk_perfo
 | Runtime data flowing into the LLM | Playbook node `inputBinding.<key>` (Handlebars templates against upstream node outputs) |
 | Order of execution | Playbook node `dependsOn` array |
 | Output variable name for downstream `{{X}}` references | Playbook node `outputVariable` |
-| Where the output lands | Downstream node (UpdateRecord / ReturnResponse / SendEmail / CreateNotification) |
+| Where the output lands | Downstream node (UpdateRecord / ReturnResponse / CreateNotification) |
 
 ---
 

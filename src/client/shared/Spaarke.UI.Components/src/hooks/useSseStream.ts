@@ -285,10 +285,12 @@ export function describeTooManyRequests(responseBody: string): string {
 
 /**
  * The error message for a failed streaming request: {@link describeTooManyRequests} for a 429, otherwise
- * `"{what} failed ({status}): {body}"` — for callers that pass their own `mapHttpError`.
+ * `"{what} failed ({status}): {reason}"` with {@link errorBodyReason} — for callers that pass their own `mapHttpError`.
  */
 export function requestFailedMessage(what: string, status: number, responseBody: string): string {
-  return status === 429 ? describeTooManyRequests(responseBody) : `${what} failed (${status}): ${responseBody}`;
+  return status === 429
+    ? describeTooManyRequests(responseBody)
+    : `${what} failed (${status}): ${errorBodyReason(responseBody)}`;
 }
 
 /**

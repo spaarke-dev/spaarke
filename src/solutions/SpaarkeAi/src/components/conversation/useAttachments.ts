@@ -241,6 +241,11 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
     };
   }, []);
 
+  // A ref, so that a switch to another chat does not give the callback below a new identity, which would take the
+  // chips already attached as new ones. The injector is taken when a confirmation is armed: it is said in that chat.
+  const injectRef = React.useRef(inject);
+  injectRef.current = inject;
+
   /** SprkChat `onAttachmentsChanged` — mirror + ready-transition side effects. */
   const handleAttachmentsChanged = React.useCallback(
     (chips: AttachmentChip[]) => {
@@ -294,6 +299,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
         if (readyConfirmationTimerRef.current !== null) {
           clearTimeout(readyConfirmationTimerRef.current);
         }
+        const sayInThisChat = injectRef.current;
         readyConfirmationTimerRef.current = setTimeout(() => {
           const filenames = pendingConfirmFilenamesRef.current;
           pendingConfirmFilenamesRef.current = [];
@@ -301,7 +307,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
           const body = buildFileConfirmationMessage(filenames);
           if (body !== null) {
             // P1-5: compact, collapsed-by-default file entry (was a full chat bubble).
-            inject(makeFileStatusMessage(body, filenames.length === 1 ? "File attached" : `${filenames.length} files attached`));
+            sayInThisChat(makeFileStatusMessage(body, filenames.length === 1 ? "File attached" : `${filenames.length} files attached`));
           }
         }, READY_CONFIRMATION_DEBOUNCE_MS);
       }
@@ -316,7 +322,7 @@ export function useAttachments(deps: AttachmentsDeps): AttachmentsController {
         dispatch("context", payload);
       }
     },
-    [dispatch, inject, noteChipsChanged, hasPriorMessages]
+    [dispatch, noteChipsChanged, hasPriorMessages]
   );
 
   /**

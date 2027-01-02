@@ -1418,16 +1418,47 @@ public sealed class ExistingRowReads
         return table;
     }
 
-    /// <summary>A subject's core ancestor stamps (read-only intent), once per subject. Requires <see cref="CoreAncestors"/>.</summary>
+    /// <summary>A subject's core ancestor stamps (read-only intent), once per subject. A budget revision has those of its budget
+    /// (<see cref="StampsOfBudgetRevisionAsync"/>). Requires <see cref="CoreAncestors"/>.</summary>
     internal async Task<CoreAncestorResult> StampsOfAsync(RecordOwnershipParent subject, CancellationToken ct)
     {
         if (_stamps.TryGetValue(subject, out var known))
             return known;
         StampDerivations++;
-        var stamps = await CoreAncestors!.ResolveStampsAsync(
-            subject.EntityLogicalName, subject.RecordId, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
+        var stamps = string.Equals(subject.EntityLogicalName, Sprk.Bff.Api.Services.Signals.BudgetRevisionFiling.RevisionTable, StringComparison.OrdinalIgnoreCase)
+            ? await StampsOfBudgetRevisionAsync(subject.RecordId, ct).ConfigureAwait(false)
+            : await CoreAncestors!.ResolveStampsAsync(
+                subject.EntityLogicalName, subject.RecordId, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
         _stamps[subject] = stamps;
         return stamps;
+    }
+
+    /// <summary>
+    /// The stamps of a budget revision: its budget's, then the matter that the revision names itself. No budget, or a budget without a core,
+    /// is a real answer. A fault, a revision that does not exist and a budget whose derivation failed are an error.
+    /// </summary>
+    private async Task<CoreAncestorResult> StampsOfBudgetRevisionAsync(Guid revisionId, CancellationToken ct)
+    {
+        Sprk.Bff.Api.Services.Signals.BudgetRevisionFiling? revision;
+        try
+        {
+            revision = await Sprk.Bff.Api.Services.Signals.BudgetRevisionFiling.ReadAsync(
+                (query, token) => Entities.RetrieveMultipleAsync(query, token), CoreAncestors!, revisionId, CoreAncestorIntent.ReadOnly, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return CoreAncestorResult.Failed($"The budget revision could not be read ({ex.GetType().Name}).");
+        }
+
+        if (revision is null)
+            return CoreAncestorResult.Refused("The budget revision does not exist.", CoreAncestorRefusalKind.NotFound);
+        if (revision.Derived is { Status: not (CoreAncestorStatus.Derived or CoreAncestorStatus.NoAncestor) } failed)
+            return failed;
+
+        var stamps = (revision.Derived?.Stamps ?? []).ToList();
+        if (revision.OwnMatterId is { } matter)
+            stamps.Add(new CoreAncestorStamp("sprk_matter", "sprk_regardingmatter", matter));
+        return new CoreAncestorResult(stamps.Count > 0 ? CoreAncestorStatus.Derived : CoreAncestorStatus.NoAncestor, stamps, null);
     }
 }
 
@@ -2411,6 +2442,10 @@ public sealed record RecordOwnerResolution(
     /// (<see cref="RecordOwnershipResolver.IsSecureOnlyParent"/>) that are not Secure. A reader checks its own question too.</para>
     /// </summary>
     internal bool NoParentAndNoActingUser { get; init; }
+
+    /// <summary>The parent whose business unit gave an ordinary answer over the parents; null on every other answer. Read by
+    /// <c>DecisionRecordWriter</c> (Don't Monitor) only; it decides no owner.</summary>
+    internal RecordOwnershipParent? OrdinaryParent { get; init; }
 
     /// <summary>
     /// True when the team is the Secure Record business unit's NAMED owner team — the row is a child of a secure record
@@ -5650,7 +5685,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         if (await DirectMessageParentAnswerAsync(facts[0], context, ct).ConfigureAwait(false) is { } direct)
             return direct;
 
-        return await OrdinaryAnswerAsync(facts[0].BusinessUnitId, context, context.LookupCache, ct).ConfigureAwait(false);
+        var ordinary = await OrdinaryAnswerAsync(facts[0].BusinessUnitId, context, context.LookupCache, ct).ConfigureAwait(false);
+        return ordinary.IsOwned ? ordinary with { OrdinaryParent = facts[0].Parent } : ordinary;
     }
 
     /// <summary>Information: an unfiled communication that is not an eligible Direct message keeps its former owner (#2722).</summary>

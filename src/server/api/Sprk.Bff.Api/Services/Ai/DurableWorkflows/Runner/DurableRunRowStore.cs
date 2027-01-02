@@ -178,15 +178,20 @@ public class DurableRunRowStore<TState>
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // A duplicate create (the caller retried) fails on the primary key: the run already exists. Anything else rethrows.
-            var existing = await ReadRunAsync(create.RunId, ct).ConfigureAwait(false);
-            if (existing is null)
+            if (await ExistingRunAsync(create.RunId, create.IsSameRun, ct).ConfigureAwait(false) is { } existing)
             {
-                throw;
+                return existing;
             }
 
-            return new(create.IsSameRun(existing) ? DurableRunCreateOutcome.AlreadyExists : DurableRunCreateOutcome.AnotherRun);
+            throw;
         }
     }
+
+    /// <summary>What a failed create of <paramref name="runId"/> comes to: the run is there already, or another row is; null when none is.</summary>
+    protected async Task<DurableRunCreation?> ExistingRunAsync(Guid runId, Func<DurableRunRow<TState>, bool> isSameRun, CancellationToken ct) =>
+        await ReadRunAsync(runId, ct).ConfigureAwait(false) is { } existing
+            ? new(isSameRun(existing) ? DurableRunCreateOutcome.AlreadyExists : DurableRunCreateOutcome.AnotherRun)
+            : null;
 
     /// <summary>Reads the run; null when it does not exist. A state column of another shape throws (the codec's exception).</summary>
     public virtual async Task<DurableRunRow<TState>?> ReadRunAsync(Guid runId, CancellationToken ct)
@@ -467,7 +472,12 @@ public class DurableRunRowStore<TState>
     /// version read, only while it is still held with <paramref name="code"/>, unclaimed and awaiting nothing. Anything else (a re-drive
     /// claimed it, a result was recorded, another hold) leaves the hold standing.
     /// </summary>
-    public virtual async Task<DurableRunFailHeldOutcome> FailHeldRunAsync(Guid runId, string code, CancellationToken ct)
+    /// <param name="runId">The run.</param>
+    /// <param name="code">The hold's code.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <param name="endedAt">The completed time to write, for a caller that also passes it on; now when null.</param>
+    public virtual async Task<DurableRunFailHeldOutcome> FailHeldRunAsync(
+        Guid runId, string code, CancellationToken ct, DateTimeOffset? endedAt = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         for (var attempt = 1; ; attempt++)
@@ -483,7 +493,7 @@ public class DurableRunRowStore<TState>
             var terminal = new Dictionary<string, object>
             {
                 [RunStatus] = new OptionSetValue((int)ProcessingJobStatus.Failed),
-                [RunCompleted] = _time.GetUtcNow().UtcDateTime,
+                [RunCompleted] = (endedAt ?? _time.GetUtcNow()).UtcDateTime,
                 [RunState] = _codec.Serialize(held.State, held.RunId),
             };
             try

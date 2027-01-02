@@ -116,6 +116,45 @@ public class ReviewMemoDocumentBuilderTests
         metadataText.Should().Contain("Medium");
     }
 
+    [Fact]
+    public void Build_SectionWithEmptyStandardRef_KeepsItsRowWithThePlaceholder()
+    {
+        var memo = ReviewMemoAssembler.Assemble(new GenerateReviewMemoRequest
+        {
+            OverallRisk = "High",
+            Sections = new[]
+            {
+                new ReviewMemoSectionInput
+                {
+                    SectionRef = "Section 3",
+                    QuotedText = "Either party may assign this agreement without consent.",
+                    Assessment = "Deviates from the firm standard.",
+                    StandardRef = "B5 - Assignment",
+                },
+                new ReviewMemoSectionInput
+                {
+                    SectionRef = "Section 4",
+                    QuotedText = "The parties will meet once a year.",
+                    Assessment = "An attorney should look at this text and decide whether to remove it.",
+                    StandardRef = "",
+                },
+            },
+        });
+
+        var model = ReviewMemoDocumentBuilder.Build(memo, documentName: null, analysisName: null);
+
+        var table = model.Blocks.Should().ContainSingle(b => b.Kind == ComposeBlockKind.Table).Subject.Table!;
+        table.Rows.Should().HaveCount(3); // header + 2 sections
+        CellText(table.Rows[1].Cells[4]).Should().Be("B5 - Assignment");
+        table.Rows[2].Cells.Select(CellText).Should().Equal(
+            "Section 4",
+            "The parties will meet once a year.",
+            "The parties will meet once a year.",
+            "An attorney should look at this text and decide whether to remove it.",
+            ReviewMemoAssembler.MissingValuePlaceholder);
+        model.Blocks.SelectMany(b => b.Runs).Should().Contain(r => r.Text.Contains("Sections: 2"));
+    }
+
     private static string CellText(ComposeTableCell cell) =>
         string.Join("", cell.Blocks.SelectMany(b => b.Runs).Select(r => r.Text));
 }

@@ -204,6 +204,8 @@ public partial class IpEndpointsContractTests
     [
         ("GET", $"/api/ip/renewals/{Renewal:D}/close-period", null),
         ("POST", $"/api/ip/renewals/{Renewal:D}/close-period", new { outcome = "PAID_OTHER_CHANNEL", reason = "why", rowVersion = "1" }),
+        ("GET", $"/api/ip/renewals/{Renewal:D}/decision", null),
+        ("POST", $"/api/ip/renewals/{Renewal:D}/decision", new { decision = "PAY", rowVersion = "1" }),
         ("GET", $"/api/ip/renewals/{Renewal:D}/closed-by-mistake", null),
         ("POST", $"/api/ip/renewals/{Renewal:D}/closed-by-mistake", new { reason = "why", rowVersion = "1" }),
         ("POST", $"/api/ip/renewals/{Renewal:D}/true-outcome", new { statementId = Right, outcome = "NOT_PAYABLE", reason = "why", rowVersion = "1" }),

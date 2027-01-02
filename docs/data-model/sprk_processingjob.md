@@ -66,7 +66,7 @@ Created by [`Add-ProcessingJobIntakeRunColumns.ps1`](../../scripts/Add-Processin
 
 ### Column added for onboarding stage runs (data-onboarding task 011)
 
-Created by [`Setup-OnboardingBatchSchema.ps1`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1). Written **only by the BFF and the onboarding job**.
+Created by [`Setup-OnboardingBatchSchema.ps1 -Apply`](../../scripts/dataverse/Setup-OnboardingBatchSchema.ps1). Written **only by the BFF and the onboarding job**.
 
 | Column | Type | Required | Length / values | Purpose |
 |---|---|---|---|---|

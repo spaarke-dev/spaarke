@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Spaarke.Dataverse.Bulk;
 
 /// <summary>
@@ -118,4 +120,12 @@ public static class LandingColumns
     {
         SourceSystem, SourceId, SourceEtag, SourceAsOf, ImportBatch, Source,
     };
+
+    /// <summary>
+    /// The tables whose rows a load may create with the Don't Monitor stamp (spaarke-data-onboarding-r1 task 044;
+    /// <see cref="DontMonitorStamp"/>). Equal to <c>$MonitoringStampTables</c> of
+    /// <c>scripts/dataverse/Setup-OnboardingLandingSchema.ps1</c>; enforced by <c>DontMonitorFlagColumnGuardTests</c>.
+    /// </summary>
+    public static IReadOnlySet<string> MonitoringStampTables { get; } =
+        new[] { "sprk_matter", "sprk_project", "sprk_communication", "sprk_event" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 }

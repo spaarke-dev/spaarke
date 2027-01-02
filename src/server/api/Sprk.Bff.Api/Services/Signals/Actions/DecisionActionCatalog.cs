@@ -785,13 +785,17 @@ public static class DecisionActionCatalog
 
     // ── spaarke-data-onboarding-r1 task 036c (FR-03): the onboarding batch decisions ─────────────────────────────────────────
 
+    /// <summary>The code of the one decision that states how many records an import batch created with monitoring off.</summary>
+    public const string ImportBatchDontMonitorCode = "onboarding.batch.dontmonitor";
+
     /// <summary>The gate of a batch approval: a person approves the load of an import batch into the record of truth; reversible only by a
     /// rollback (task 062), so recorded as a record-of-truth change.</summary>
     private static readonly DecisionGateFactors OnboardingBatchGate = new(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true);
 
     /// <summary>
-    /// spaarke-data-onboarding-r1 tasks 036c and 034: the onboarding batch decisions, a closed set of their own, recorded by
-    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c> and <c>WriteMatchConfirmationAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
+    /// spaarke-data-onboarding-r1 tasks 036c, 034 and 044: the onboarding batch decisions, a closed set of their own, recorded by
+    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c>, <c>WriteMatchConfirmationAsync</c> and
+    /// <c>WriteImportBatchDontMonitorDecisionAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
     /// <see cref="RecordProcedureActions"/>: no Signals plan, billing or Procedure entry accepts them. The approval's code is the one the
     /// batch store requires of an approval's Decision Record (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode"/>).
     /// </summary>
@@ -806,6 +810,12 @@ public static class DecisionActionCatalog
         new(Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, "Confirm import match", PlanLane: null, IsNextStep: false, WorkType: null,
             [],
             ["Confirms that two named sides of an import batch are the same, for one map run and as they were shown"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = OnboardingBatchGate },
+        new(ImportBatchDontMonitorCode, "Load rows with monitoring off", PlanLane: null, IsNextStep: false, WorkType: null,
+            [],
+            ["Leaves the rows that the import batch's trigger policy names out of every monitoring rule"],
             Excludes: [],
             DecisionRecordClass.Judgement)
         { Gate = OnboardingBatchGate },
@@ -843,6 +853,48 @@ public static class DecisionActionCatalog
 
         definition = null!;
         return false;
+    }
+
+    // ── spaarke-data-onboarding-r1 task 046: a person sets or clears Don't Monitor ───────────────────────────────────────────
+
+    /// <summary>The code of a decision that turns monitoring of a record off.</summary>
+    public const string SetDontMonitorCode = "monitoring.flag.set";
+
+    /// <summary>The code of a decision that turns monitoring of a record on.</summary>
+    public const string ClearDontMonitorCode = "monitoring.flag.clear";
+
+    private static DecisionActionDefinition Monitoring(string code, string label, string effect) =>
+        new(code, label, PlanLane: null, IsNextStep: false, WorkType: null, [], [effect], Excludes: [], DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: true) };
+
+    /// <summary>The two monitoring decisions, a closed set of their own, recorded by <c>DecisionRecordWriter.WriteDontMonitorDecisionAsync</c> only:
+    /// no Signals plan and no other entry accepts them. Their codes never overlap the Signals, billing, Procedure or onboarding sets (checked at static initialisation).</summary>
+    private static readonly DecisionActionDefinition[] MonitoringDefinitions = SeparateMonitoring(Mutualize(
+    [
+        Monitoring(SetDontMonitorCode, "Turn monitoring off", "Leaves the record out of every monitoring rule"),
+        Monitoring(ClearDontMonitorCode, "Turn monitoring on", "Lets the monitoring rules judge the record again"),
+    ]));
+
+    private static DecisionActionDefinition[] SeparateMonitoring(DecisionActionDefinition[] monitoring)
+    {
+        foreach (var clash in monitoring.Where(m =>
+                     Definitions.Any(s => s.Code == m.Code) || BillingDefinitions.Any(b => b.Code == m.Code)
+                     || RecordProcedureDefinitions.Any(p => p.Code == m.Code) || OnboardingDefinitions.Any(o => o.Code == m.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: monitoring code '{clash.Code}' is also in another action set.");
+        }
+
+        return monitoring;
+    }
+
+    /// <summary>The monitoring decisions, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> MonitoringActions => MonitoringDefinitions;
+
+    /// <summary>Resolves a monitoring decision code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetMonitoring(string? code, out DecisionActionDefinition definition)
+    {
+        definition = MonitoringDefinitions.FirstOrDefault(d => d.Code == code)!;
+        return definition is not null;
     }
 
     // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──
@@ -1089,6 +1141,9 @@ public static class DecisionActionCatalog
     /// <summary>A person records the true outcome of a renewal period that is stated as closed by mistake.</summary>
     public const string IpRenewalTrueOutcomeCode = "ip-renewal-true-outcome";
 
+    /// <summary>A person changes the decision on a renewal period without closing a Task.</summary>
+    public const string IpRenewalDecisionChangedCode = "ip-renewal-decision-changed";
+
     private static DecisionActionDefinition IpPeriodClose(string code, string label, string effect, params DecisionActionParameter[] parameters) =>
         new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
             [new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"), .. parameters],
@@ -1098,11 +1153,12 @@ public static class DecisionActionCatalog
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: false, RecordOfTruthImpact: true) };
 
     /// <summary>
-    /// What a person records about closing a renewal period by hand, a closed set of its own, recorded ONLY by
-    /// <c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c> (the two closes) and <c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c> (the statement of a
-    /// mistake and the true outcome). It is not part of <see cref="IpRenewalActions"/>, so the standing entry and the rules engine's user decisions accept none
-    /// of these codes; and it is in no other set, so no other entry does. Judgement: a person states what happened. Not reversible: a record stands, and a
-    /// mistake is stated in a record of its own. Each parameter code is the <c>Values</c> key the writer records.
+    /// What a person records about a renewal period by hand, a closed set of its own, recorded ONLY by
+    /// <c>DecisionRecordWriter.WriteIpPeriodCloseAsync</c> (the two closes), <c>DecisionRecordWriter.WriteIpPeriodCorrectionAsync</c> (the statement of a
+    /// mistake and the true outcome) and <c>DecisionRecordWriter.WriteIpPeriodDecisionChangeAsync</c> (a change of the decision). It is not part of
+    /// <see cref="IpRenewalActions"/>, so the standing entry and the rules engine's user decisions accept none of these codes; and it is in no other set, so no
+    /// other entry does. Judgement: a person states what happened, or decides. Not reversible: a record stands, and a mistake is stated in a record of its own.
+    /// Each parameter code is the <c>Values</c> key the writer records.
     /// </summary>
     private static readonly DecisionActionDefinition[] IpPeriodCloseDefinitions = SeparateIpPeriodClose(
     [
@@ -1118,6 +1174,10 @@ public static class DecisionActionCatalog
             new("outcome", "Outcome", DecisionParameterKind.Text, Required: true),
             new("paidOn", "Paid on", DecisionParameterKind.Date, Required: false),
             new("reference", "Reference", DecisionParameterKind.Text, Required: false)),
+        IpPeriodClose(IpRenewalDecisionChangedCode, "Change the decision on the period", "Replaces the decision on the renewal period",
+            new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+            new("lastPayableDate", "Last payable date", DecisionParameterKind.Date, Required: true),
+            new("decision", "Decision", DecisionParameterKind.Text, Required: true)),
     ]);
 
     /// <summary>Throws when a period-close code is also a code of another set.</summary>

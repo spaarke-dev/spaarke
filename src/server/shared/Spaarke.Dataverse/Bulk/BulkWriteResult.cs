@@ -58,6 +58,10 @@ public sealed record BulkWriteRowResult(
     /// same row is refused again whatever else changes. False for every other refusal and status: the row can be loaded once the cause is
     /// put right. A chunk with a refusal that is not lasting is not recorded, so the next run judges it again.</summary>
     public bool IsLasting { get; init; }
+
+    /// <summary>True when the record this batch created for the row is confirmed to carry the Don't Monitor stamp: Dataverse confirmed the
+    /// create that carried it, or the record was read back with it.</summary>
+    public bool IsDontMonitorStamped { get; init; }
 }
 
 /// <summary>
@@ -118,6 +122,21 @@ public sealed record BulkWriteResult
 
     /// <summary>Pacing and failure facts.</summary>
     public required BulkWriteMetrics Metrics { get; init; }
+
+    /// <summary>The hash of the trigger policy the rows were stamped under (<see cref="BulkWriteRequest.TriggerPolicy"/>); null without
+    /// one.</summary>
+    public string? TriggerPolicyHash { get; init; }
+
+    /// <summary>The part of <see cref="DontMonitorStampedCount"/> in chunks the ledger already held, as the run that wrote them recorded
+    /// it.</summary>
+    public int DontMonitorStampedInLedger { get; init; }
+
+    /// <summary>
+    /// Records of the request's table that are confirmed to carry the Don't Monitor stamp, for ALL rows of the request: those of this call
+    /// and those of chunks an earlier run completed. So the last result for a request holds its whole count, whatever earlier runs
+    /// did or returned; results of several runs of one request are never added up.
+    /// </summary>
+    public int DontMonitorStampedCount => DontMonitorStampedInLedger + Rows.Count(r => r.IsDontMonitorStamped);
 
     /// <summary>Rows Dataverse confirmed created.</summary>
     public int CreatedCount => Count(BulkWriteRowStatus.Created);
@@ -207,6 +226,30 @@ public static class BulkWriteCodes
     /// writer stamps on a create, or none: rejected, and nothing of the row is written; the stored origin is never filled in. Not
     /// lasting: the cause is the stored record. An origin the identity cannot read is <see cref="DerivationConflict"/> instead.</summary>
     public const string StoredOriginDiffers = "onboarding.stored_origin_differs";
+
+    /// <summary>The row's caller columns, or the invariant registry's derived values, name the Don't Monitor column, in any letter case and
+    /// with any value (a null or blank one too), on any table: only the writer sets it, so the row is rejected and never sent. Lasting when
+    /// the source row names it.</summary>
+    public const string DontMonitorWriterOwned = "dont-monitor-writer-owned";
+
+    /// <summary>The trigger policy has a Don't Monitor rule for a table whose rows never take the stamp
+    /// (<see cref="LandingColumns.MonitoringStampTables"/>); the whole request is refused before any I/O.</summary>
+    public const string DontMonitorTableRefused = "dont-monitor-table-refused";
+
+    /// <summary>A column the trigger policy tests holds a value the policy cannot be asked about: a type without a code, a lookup without an
+    /// id, a lookup that the policy's <c>codeColumns</c> does not name, or one whose reference row has no text. Whether the row is stamped is not
+    /// known, so the whole request is refused before any write.</summary>
+    public const string DontMonitorFactUnreadable = "dont-monitor-fact-unreadable";
+
+    /// <summary>A row that is created with the stamp has a record of this batch already, and that record does not carry the stamp, could not
+    /// be read for it, or was written from other source values. Nothing is sent and the record stays as it is; a person looks at it. Its
+    /// chunk is not recorded, because the stored record is the cause.</summary>
+    public const string DontMonitorStoredStateDiffers = "dont-monitor-stored-state-differs";
+
+    /// <summary>Field security refused the create of a row that carries the stamp: the identity may not set that column, or another
+    /// secured column of the row. The row is not written and is never sent without the stamp. Its chunk is not recorded, so the next run sends the row
+    /// again, with the stamp.</summary>
+    public const string DontMonitorFieldSecurityRefused = "dont-monitor-field-security-refused";
 
     /// <summary>The ledger holds a chunk whose hash differs from the one recomputed from this input; nothing is sent.</summary>
     public const string LedgerInputMismatch = "ledger-input-mismatch";

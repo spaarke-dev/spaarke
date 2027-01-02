@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 /// caller started. Read-only. Another caller's run and an unknown id give the same not-found.
 /// </summary>
 /// <remarks>
-/// <para><b>Timed out.</b> A run whose durable record still says running with no update for longer than <see cref="PlaybookRunLimits.StaleRunningAfter"/> can no longer be running (the cap ends every run): it was lost to a restart or a failed final write. The shared status read (the one the REST status route uses) reports it failed with <see cref="PlaybookRunReasonCodes.TimedOut"/>, and this tool reports outcome <c>timed_out</c> (#3178).</para>
+/// <para><b>Timed out.</b> A run whose record still says running with no update for longer than the limit of its trigger source was lost to a restart or a failed final write. The shared status read (the one the REST status route uses) decides what such a run reads as (<see cref="PlaybookRunRecordStore"/>, AsReportedAsync): as its durable run row says when it has one, else failed with <see cref="PlaybookRunReasonCodes.TimedOut"/>, and this tool reports outcome <c>timed_out</c> (#3178).</para>
 /// <para><b>Model-visible (ADR-015).</b> Run id, JPS playbook id, status, progress, node counts and a counts-only summary of at most
 /// <see cref="SummaryMaxChars"/> characters; never node output or document content.</para>
 /// </remarks>

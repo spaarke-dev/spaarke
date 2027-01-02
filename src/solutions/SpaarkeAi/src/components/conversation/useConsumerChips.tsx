@@ -42,6 +42,7 @@ import {
   createConsumerDispatcher,
   parseConsumerChips,
   launchSurface,
+  DISPATCH_TRY_AGAIN_CODE,
   type ConsumerChip,
   type DispatchWorkspaceEvent,
   type ResolvedLookup,
@@ -248,8 +249,14 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
   } = deps;
 
   const [consumerChips, setConsumerChips] = React.useState<ReadonlyArray<ConsumerChip>>([]);
+  /** The chips on show, for an action that may have to put them back. */
+  const shownChipsRef = React.useRef(consumerChips);
+  shownChipsRef.current = consumerChips;
   // R4-10: true while a chip capability is running (surfaced as a "Working…" spinner + input lock).
   const [dispatching, setDispatching] = React.useState(false);
+  /** The injector of the chat now open, for what is said there about an action started in another one. */
+  const openChatEnqueueRef = React.useRef(enqueueAssistantMessage);
+  openChatEnqueueRef.current = enqueueAssistantMessage;
   /** Raised by every session reset: a running action locks only the session it was started in. */
   const generationRef = React.useRef(0);
   /** Raised by every new upload: an action started before it does not put its next steps on the strip. */
@@ -300,6 +307,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
       }
     ): Promise<void> => {
       // Single dispatch decision per turn: consume the chip set on click.
+      const consumedChips = shownChipsRef.current;
       setConsumerChips([]);
       // R4-10 (UAT 2026-07-19): surface a "Working…" spinner while the capability runs (the
       // summarize chip in particular had no visible progress). Cleared in .finally().
@@ -327,7 +335,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
         .then((dispatched) => {
           // The result belongs to the session it was started in: not its text, tab, card or next steps are shown here.
           if (hasLeftSession()) {
-            enqueueAssistantMessage(makeLocalAssistantMessage(FINISHED_IN_ANOTHER_CHAT_MESSAGE));
+            openChatEnqueueRef.current(makeLocalAssistantMessage(FINISHED_IN_ANOTHER_CHAT_MESSAGE));
             return;
           }
           // nda-r1 follow-up: hand the terminal result to the host's advisory-comments bridge so the
@@ -346,7 +354,7 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           // The transcript gets a short confirmation instead of the raw draft.
           const isCorrespondence = !isSurfaceLaunch && isCorrespondenceDraft(dispatched.result);
           // R7-4 (UAT 2026-07-21): a `compose-draft-document` result (substantial output — a brief /
-          // memo / analysis) carries editor-ready `body_html`. Route it INTO a Compose tab (verbatim
+          // memo / analysis) carries editor-ready `body_html`. Route it INTO a Compose tab (draft
           // seed) and show only a short confirmation in the transcript — never dump the full document
           // into chat. Same `compose.draft.html` seed the correspondence route uses (no shared-lib change).
           const isDraftDocument =
@@ -488,7 +496,12 @@ export function useConsumerChips(deps: ConsumerChipsDeps): ConsumerChipsControll
           }
         })
         .catch((err: unknown) => {
-          if (!hasLeftSession()) inject(makeLocalAssistantMessage(actionFailureText(err)));
+          if (hasLeftSession()) return;
+          inject(makeLocalAssistantMessage(actionFailureText(err)));
+          // The same action can be sent again shortly: its chips come back, unless others have taken their place.
+          if ((err as { code?: unknown } | null)?.code === DISPATCH_TRY_AGAIN_CODE && uploadRef.current === upload) {
+            setConsumerChips((shown) => (shown.length > 0 ? shown : consumedChips));
+          }
         })
         .finally(() => {
           if (generationRef.current === generation) setDispatching(false);

@@ -523,3 +523,40 @@ describe('FIX #1b/#7a: "Add the document to the DMS" chip → editor Save → pe
     expect(savedMsg!.metadata?.savedPreview).toEqual({ documentId: 'doc-xyz', fileName: 'revise-me.docx' });
   });
 });
+
+describe('a whole-document revise that fails', () => {
+  it.each([
+    ['dispatch.text-refused', 'This text cannot be used.'],
+    ['dispatch.internal-error', "Sorry — I couldn't run that action. Please try again."],
+  ])('says one sentence in the conversation for %s', async (errorCode, sentence) => {
+    const usual = (global.fetch as jest.Mock).getMockImplementation() as typeof fetch;
+    const failed = async (): Promise<Response> => {
+      const chunk = new TextEncoder().encode(
+        `data: ${JSON.stringify({ type: 'error', done: true, errorCode, error: 'raw text of the server' })}\n\n`
+      );
+      let sent = false;
+      const read = async () => (sent ? { done: true, value: undefined } : ((sent = true), { done: false, value: chunk }));
+      return { ok: true, status: 200, body: { getReader: () => ({ read, releaseLock() {} }) } } as unknown as Response;
+    };
+    (global.fetch as jest.Mock).mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/dispatch') ? failed() : usual(input, init)
+    );
+    renderPane();
+    await driveChatUpload('revise-me.docx');
+
+    await act(async () => {
+      await captured.onDecorateOutboundBody!({ message: 'flag risks in this document' });
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+    });
+    injectedMessages.length = 0;
+    await simulateComposeMountRegistration();
+    await act(async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    });
+
+    (global.fetch as jest.Mock).mockImplementation(usual);
+    const said = injectedMessages.map((m) => m.content);
+    expect(said.filter((content) => content === sentence)).toHaveLength(1);
+    expect(said.join('\n')).not.toContain('raw text of the server');
+  });
+});

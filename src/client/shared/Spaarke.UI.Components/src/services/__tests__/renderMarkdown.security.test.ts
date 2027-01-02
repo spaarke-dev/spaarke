@@ -11,54 +11,49 @@
 
 import { renderMarkdown } from '../renderMarkdown';
 
+/** The rendered HTML as elements. */
+const show = (html: string): HTMLElement => {
+  const host = document.createElement('div');
+  host.innerHTML = html;
+  return host;
+};
+
 describe('renderMarkdown — XSS prevention (R2-066 security audit)', () => {
   // ─────────────────────────────────────────────────────────────────────
   // Script injection vectors
   // ─────────────────────────────────────────────────────────────────────
 
-  it('strips <script> tags from markdown input', () => {
+  it('shows <script> tags from markdown input as text', () => {
     const malicious = 'Hello <script>alert("xss")</script> world';
     const html = renderMarkdown(malicious);
 
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('</script>');
-    expect(html).not.toContain('alert');
-    expect(html).toContain('Hello');
-    expect(html).toContain('world');
+    expect(show(html).querySelector('script')).toBeNull();
+    expect(show(html).textContent).toContain('Hello <script>alert("xss")</script> world');
   });
 
-  it('strips <script> tags embedded in markdown formatting', () => {
+  it('shows <script> tags embedded in markdown formatting as text', () => {
     const malicious = '**Bold <script>document.cookie</script> text**';
     const html = renderMarkdown(malicious);
 
     expect(html).not.toContain('<script>');
-    expect(html).not.toContain('document.cookie');
-    expect(html).toContain('<strong>');
+    expect(show(html).querySelector('strong')?.textContent).toBe('Bold <script>document.cookie</script> text');
   });
 
   // ─────────────────────────────────────────────────────────────────────
   // Event handler injection vectors
   // ─────────────────────────────────────────────────────────────────────
 
-  it('strips onerror attribute from <img> tags', () => {
-    const malicious = '<img src="x" onerror="alert(1)" />';
-    const html = renderMarkdown(malicious);
+  it.each(['<img src="x" onerror="alert(1)" />', '<img src="valid.png" onload="alert(1)" />'])(
+    'shows %s as text',
+    malicious => {
+      const host = show(renderMarkdown(malicious));
 
-    expect(html).not.toContain('onerror');
-    expect(html).not.toContain('alert');
-    // img tag itself may be preserved (allowed tag) but without the handler
-    if (html.includes('<img')) {
-      expect(html).not.toMatch(/onerror\s*=/i);
+      expect(host.querySelector('img')).toBeNull();
+      expect(host.textContent).toBe(malicious);
     }
-  });
-
-  it('strips onload attribute from <img> tags', () => {
-    const malicious = '<img src="valid.png" onload="fetch(\'https://evil.com\')" />';
-    const html = renderMarkdown(malicious);
-
-    expect(html).not.toContain('onload');
-    expect(html).not.toContain('evil.com');
-  });
+  );
 
   it('strips onclick attribute from elements', () => {
     const malicious = '<div onclick="alert(1)">Click me</div>';
@@ -87,7 +82,7 @@ describe('renderMarkdown — XSS prevention (R2-066 security audit)', () => {
   // Iframe and object injection
   // ─────────────────────────────────────────────────────────────────────
 
-  it('strips <iframe> tags', () => {
+  it('does not render <iframe> elements', () => {
     const malicious = 'Text <iframe src="https://evil.com"></iframe> more text';
     const html = renderMarkdown(malicious);
 
@@ -95,7 +90,7 @@ describe('renderMarkdown — XSS prevention (R2-066 security audit)', () => {
     expect(html).not.toContain('</iframe>');
   });
 
-  it('strips <object> and <embed> tags', () => {
+  it('does not render <object> and <embed> elements', () => {
     const malicious = '<object data="evil.swf"></object><embed src="evil.swf">';
     const html = renderMarkdown(malicious);
 
@@ -127,7 +122,7 @@ describe('renderMarkdown — XSS prevention (R2-066 security audit)', () => {
   // Style-based attacks
   // ─────────────────────────────────────────────────────────────────────
 
-  it('strips <style> tags', () => {
+  it('does not render <style> elements', () => {
     const malicious = '<style>body { display: none; }</style>Content';
     const html = renderMarkdown(malicious);
 

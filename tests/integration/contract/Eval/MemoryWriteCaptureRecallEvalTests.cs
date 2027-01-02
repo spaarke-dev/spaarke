@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Sprk.Bff.Api.Tests.Integration.Seam.Ai.Memory;
 using Xunit;
+using Sprk.Bff.Api.Tests.TestSupport;
 
 namespace Sprk.Bff.Api.Tests.Contract.Eval;
 
@@ -231,6 +232,7 @@ public class MemoryWriteCaptureRecallEvalTests
         services.AddSingleton<Microsoft.Extensions.Logging.ILogger<PendingPlanManager>>(NullLogger<PendingPlanManager>.Instance);
         services.AddScoped<PendingPlanManager>();
         services.AddSingleton<IOptions<DataverseOptions>>(Options.Create(new DataverseOptions { EnvironmentUrl = EnvUrl }));
+        services.AddScoped(_ => FakeFileCheck.SentTextsUnchecked);
         var rootServices = services.BuildServiceProvider();
 
         var handler = new MemoryWriteHandler(

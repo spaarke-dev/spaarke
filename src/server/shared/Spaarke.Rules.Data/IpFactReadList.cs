@@ -38,5 +38,7 @@ internal static class IpFactReadList
         [RecordCreatorPersonColumn.TargetEntity] = [ApplicationUserRow.ApplicationIdAttribute],
         [IpSecureTeam.UnitTable] = IpSecureTeam.UnitColumns,
         [IpSecureTeam.TeamTable] = IpSecureTeam.TeamColumns,
+        [RulesEventColumns.Table] = [.. RulesEventColumns.RestrictionColumns.Union(RulesEventColumns.FactColumns)],
+        [RulesEventColumns.TypeTable] = RulesEventColumns.TypeColumns,
     };
 }

@@ -22,7 +22,8 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <see cref="IpBaseDateChange"/>). <c>GET /api/ip/rights/{id}/reinstatement</c> and <c>POST /api/ip/rights/{id}/reinstate</c>: the reinstatement of a
 /// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/close-period</c>: a person closes a renewal
 /// period, and what the form shows before that (<see cref="IpRenewalByHand"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/closed-by-mistake</c> and
-/// <c>POST /api/ip/renewals/{id}/true-outcome</c>: a person states that such a period was closed by mistake, and records its true outcome. Later IP tasks add their routes to this group.</para>
+/// <c>POST /api/ip/renewals/{id}/true-outcome</c>: a person states that such a period was closed by mistake, and records its true outcome. <c>GET</c> and
+/// <c>POST /api/ip/renewals/{id}/decision</c>: a user may change the decision on a renewal period until it is paid or the right has lapsed. Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
@@ -30,7 +31,8 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// write have no place for the office's date, the fee and the Decision Record they need; cost of doing nothing, a lapsed right goes back to an active
 /// stage with no record of the fee. The close of a renewal period: existing, the engine's close of a Task and the generic update; extension, the first knows no
 /// period that is closed without its Task, and the second refuses the outcome columns; cost of doing nothing, a fee that another channel paid stays an open
-/// period for good.</para>
+/// period for good. The decision on a renewal period: existing, the engine's close of a Task and the close of a period; extension, the first needs an open Task
+/// that asks for the decision, and the second ends the period; cost of doing nothing, a decision cannot be changed once its Task is closed.</para>
 /// </remarks>
 public static class IpEndpoints
 {
@@ -40,6 +42,11 @@ public static class IpEndpoints
         "period ended without payment), not_taken (the Tasks were not updated yet; send the same request again), not_confirmed (whether they were updated is not known; send " +
         "the same request again), switched_off (renewals are switched off, so no Task or next period was planned), task_closed (the Task for it has already been closed) or " +
         "unassigned (the Task was created for nobody). A word that is not known here means that something is left to do.";
+
+    /// <summary>What the two routes of a period's decision say of followUp.</summary>
+    private const string DecisionFollowUpDescription =
+        " followUp: null, missing_tasks_daily_check (the next daily check adds the missing Tasks) or open_tasks_stay_open (the period's open Tasks stay open and are " +
+        "cancelled by a person).";
 
     public static void MapIpEndpoints(this WebApplication app)
     {
@@ -262,11 +269,48 @@ public static class IpEndpoints
             .WithDescription("Internal users only, with Read and Write on the renewal's right and on the renewal, and Read on the right's other renewals (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
                 "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
                 "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
-                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
-                "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
+                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed, ip_renewal.dates_do_not_fit, " +
+                "ip_family_missing or ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
                 "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
                 "closed; send the same request again." + FollowUpDescription)
             .Produces<IpRenewalByHand.PeriodClosed>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapGet("/renewals/{id:guid}/decision", PreviewDecisionAsync)
+            .WithName("PreviewIpRenewalDecision")
+            .WithSummary("The decision on a renewal period, and what it can be changed to")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right and on the renewal, and Read on the right's other renewals (404 ip_record_not_found otherwise, one " +
+                "answer for a renewal that is not there, for one the caller may not change and for a check that was not answered). 503 ip_renewal_close_not_available when no decision is " +
+                "changed here now. Answers the period, its due date, the last day the fee can be paid, the decision (UNDECIDED, PAY, HOLD or ABANDON) and who made it (PERSON, " +
+                "INSTRUCTION or null), the outcome, the row version, whether a payment is under way, a sentence about the instruction (or null), each decision that can be " +
+                "chosen with whether it needs a reason, its followUp and what stands in the way, and what stands in the way of every decision (a code and a text; null when a " +
+                "decision can be made). Writes nothing. 503 ip_renewal_mistake_unreadable, ip_renewal.reinstatement_unavailable or ip_renewal_tasks_unreadable when one of these " +
+                "could not be read." + DecisionFollowUpDescription)
+            .Produces<IpRenewalByHand.PeriodDecisionPreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/decision", ChangeDecisionAsync)
+            .WithName("ChangeIpRenewalDecision")
+            .WithSummary("Change the decision on a renewal period")
+            .WithDescription("Internal users only, with the rights the GET asks for (the same 404 ip_record_not_found). A user may change the decision on a renewal period until it is paid or the " +
+                "right has lapsed. Body: decision (PAY, HOLD or ABANDON), rowVersion (the version the GET answered) and reason (1 to 2000 characters; required for ABANDON and for " +
+                "leaving it, else optional). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available. 409 ip_renewal_close_design_item, " +
+                "ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_mistake_already_stated, ip_renewal_decision_later_period, ip_renewal_decision_same, " +
+                "ip_renewal_payment_under_way, ip_renewal.dates_do_not_fit, ip_family_missing, ip_renewal_task_close_in_progress or ip_change_conflict. The decision is recorded first, then the period is changed. The same request " +
+                "sent again by the same person answers 200 and records nothing. 500 ip_check_failed: the decision was not changed. 500 ip_renewal_close_not_confirmed: it may " +
+                "already be changed; send the same request again." + DecisionFollowUpDescription)
+            .Produces<IpRenewalByHand.DecisionChanged>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -297,7 +341,7 @@ public static class IpEndpoints
             .WithSummary("State that a renewal period was closed by mistake")
             .WithDescription("Internal users only, with Read and Write on the renewal's right and Read on its renewals (404 ip_record_not_found otherwise). Body: reason (1 to 2000 characters) and " +
                 "rowVersion. Only a period closed by hand takes a statement (409 ip_renewal_mistake_not_applicable). From then on the period counts as not settled, until its " +
-                "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed) or ip_change_conflict. The same request " +
+                "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed), ip_family_missing or ip_change_conflict. The same request " +
                 "sent again by the same person answers 200 and records nothing. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the record of " +
                 "the mistake. 503 ip_renewal_mistake_unreadable and 500 ip_renewal_close_not_confirmed: send the same request again." + FollowUpDescription)
             .Produces<IpRenewalByHand.MistakeStated>(StatusCodes.Status200OK)
@@ -316,7 +360,7 @@ public static class IpEndpoints
                 "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, 1900-01-01 or later and not in the future) and reference (1 to 100 characters), both " +
                 "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
                 "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
-                "ip_renewal_period_not_open (the right is closed) or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
+                "ip_renewal_period_not_open (the right is closed), ip_family_missing or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
                 "record of the mistake. The same request sent again by the same person answers 200 and records nothing." + FollowUpDescription)
             .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -428,6 +472,21 @@ public static class IpEndpoints
         HttpContext httpContext,
         CancellationToken ct) =>
         renewals.CloseAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> PreviewDecisionAsync(
+        Guid id,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.PreviewDecisionAsync(id, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> ChangeDecisionAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.ChangeDecisionAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> PreviewMistakeAsync(
         Guid id,

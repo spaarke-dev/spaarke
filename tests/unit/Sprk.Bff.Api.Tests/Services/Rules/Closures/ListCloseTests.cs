@@ -537,6 +537,36 @@ public sealed class ListCloseTests
         listed.LeftOut.Should().BeFalse();
     }
 
+    [Theory(DisplayName = "405o: a listed record that somebody else gave another name is not shown, and the list says that something is missing in it; another run that somebody else changed is not missed")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AListedRecord_UnderAnotherName(bool isTheRecord)
+    {
+        var rig = await ListCloseRig.CreateAsync();
+        EndAfter(rig, "the claim");
+        await rig.CloseAsync(rig.TheFirst);
+        EndAfter(rig, "nothing");
+        rig.Rows.Claims.NotResumable = true;
+        await rig.CloseAsync(null);
+        rig.Records.Single().Listed.Should().BeTrue("the test's premise");
+        var row = rig.RowOf(rig.Records.Single());
+        if (!isTheRecord)
+        {
+            var run = new Entity(row.LogicalName, Guid.NewGuid());
+            foreach (var (column, value) in row.Attributes)
+                run[column] = value;
+            run[RunRecorder.CorrelationColumn] = Guid.NewGuid().ToString("N");
+            run[RunRecorder.ResultColumn] = "{}";
+            rig.Rows.ConfirmRuns[run.Id] = row = run;
+        }
+
+        (row[RunRecorder.NameColumn], row["modifiedby"]) = ("another name", new EntityReference("systemuser", Person));
+
+        var listed = await rig.Rows.Runs().CloseChoiceCasesAsync(default);
+
+        (listed.Closes.Count, listed.LeftOut).Should().Be(isTheRecord ? (0, true) : (1, false));
+    }
+
     [Fact(DisplayName = "408b-2 must-fire: every listed close is read, a page after the other")]
     public async Task ListedCloses_AreReadPageByPage()
     {

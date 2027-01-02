@@ -47,7 +47,7 @@ import * as React from 'react';
 import type { ComposeActionEnqueue } from '../widgets/ComposeAiToolbar';
 
 /**
- * A Compose-direct / transient mount registration (spaarkeai-compose-r2 task 113 / UAT defect 4).
+ * A Compose document to show as active in chat context (spaarkeai-compose-r2 task 113 / UAT defect 4).
  *
  * When the user Browse-mounts a local file directly in Compose, its bytes are CLIENT-ONLY —
  * invisible to the chat session, so "summarize this document" cannot see it. This handler lets the
@@ -57,7 +57,7 @@ import type { ComposeActionEnqueue } from '../widgets/ComposeAiToolbar';
  * above — bytes travel by a DIRECT function call (never a PaneEventBus payload; ADR-030 §MUST NOT /
  * ADR-015 keep the bus content-free). Fire-and-forget from the widget's perspective.
  */
-export type ComposeActiveDocumentRegistration = (info: {
+export type ComposeActiveDocument = {
   docxBytes: ArrayBuffer;
   fileName?: string;
   /**
@@ -74,16 +74,19 @@ export type ComposeActiveDocumentRegistration = (info: {
    * chat session keeps one entry for the document. Omitted for bytes with no stored document (Browse, upload).
    */
   sourceDocumentId?: string;
-  /**
-   * spaarkeai-compose-r2 R3 ("Visible to assistant" toggle) — whether this document should be
-   * PRESENT in the Assistant's chat context. Omitted / `true` = register it as visible (the default
-   * for every auto-register path: Browse, stored-doc DEF-10, upload). `false` = WITHDRAW it (the
-   * toggle turned OFF); the host threads it into the `POST /api/compose/active-document` body so the
-   * sibling server agent clears `ChatSession.ActiveDocument` for this session. Additive — existing
-   * callers omit it and keep the visible-by-default behaviour.
-   */
-  visible?: boolean;
-}) => void | Promise<void>;
+  visible?: true;
+};
+
+/**
+ * Nothing in view has a file to share: the Assistant's chat context should hold no Compose document. It names no file;
+ * the host knows which one the chat session points at.
+ */
+export type ComposeActiveDocumentWithdrawal = { visible: false };
+
+/** The host's handler for both: register a document as active, or withdraw the one that is. */
+export type ComposeActiveDocumentRegistration = (
+  info: ComposeActiveDocument | ComposeActiveDocumentWithdrawal
+) => void | Promise<void>;
 
 /**
  * ACCEPT a pending Compose redline (spaarkeai-compose-r2 DEF-12). The Accept control now lives on the
@@ -98,17 +101,16 @@ export type ComposeActiveDocumentRegistration = (info: {
 export type ComposeRedlineAccept = (ledgerRef: string) => void;
 
 /**
- * CHANGE the active Compose document's "Visible to assistant" state (spaarkeai-compose-r2 R3).
- * The toggle lives on the WORKSPACE tab strip (WorkspacePane.handleToggleVisibility), but the
- * document BYTES (needed to feed the doc into chat context) live in the WORKSPACE editor
- * (ComposeWorkspace). This conduit lets WorkspacePane's toggle drive the editor's active-document
- * register/withdraw WITHOUT a PaneEventBus discriminant — same non-bus, sibling-pane rationale as the
- * dispatcher / active-document / redline-accept conduits above. `true` = ON (register the doc's
- * identity + extracted text into chat context so the Assistant can answer "what file is loaded");
- * `false` = OFF (withdraw it). No-op when no editor handler is registered (no Compose tab open /
- * standalone mount).
+ * REGISTER the Compose document in view as active in chat context (spaarkeai-compose-r2 R3).
+ * WorkspacePane knows which tab is in view, but the document BYTES (needed to feed the doc into chat
+ * context) live in the WORKSPACE editor (ComposeWorkspace). This conduit lets the pane drive the
+ * editor's active-document register WITHOUT a PaneEventBus discriminant — same non-bus, sibling-pane
+ * rationale as the dispatcher / active-document / redline-accept conduits above. The editor registers the
+ * doc's identity + extracted text into chat context so the Assistant can answer "what file is loaded".
+ * No-op when no editor handler is registered (no Compose tab open / standalone mount). Withdrawal needs no
+ * editor: {@link ComposeActionBridgeValue.withdrawActiveDocument}.
  */
-export type ComposeVisibilityChange = (visible: boolean) => void;
+export type ComposeVisibilityChange = () => void;
 
 /**
  * INSERT an Assistant suggestion's text into the Compose editor as a tracked change at the user's
@@ -188,6 +190,11 @@ export interface ComposeActionBridgeValue {
   setActiveDocumentHandler: (handler: ComposeActiveDocumentRegistration | null) => void;
   /** True when a host active-document handler is currently registered. */
   hasActiveDocumentHandler: boolean;
+  /**
+   * Stable. Asks the host to withdraw the active document. Needs no editor and carries no file. No-op when no host
+   * handler is registered.
+   */
+  withdrawActiveDocument: () => void;
 
   /**
    * Stable delegate to the currently-registered editor redline-accept handler (DEF-12). No-op when
@@ -233,7 +240,7 @@ export interface ComposeActionBridgeValue {
   hasComposeSaveHandler: boolean;
 
   /**
-   * Stable delegate to the currently-registered host save-completed handler (FIX #7a). No-op when
+   * Delegate to the host save-completed handler registered now (FIX #7a). No-op when
    * none is registered — the editor gates on {@link hasComposeSaveCompletedHandler} via
    * {@link useComposeSaveCompleted}.
    */
@@ -297,8 +304,8 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
   const saveHandlerRef = React.useRef<ComposeSaveHandler | null>(null);
   const [hasComposeSaveHandler, setHasComposeSaveHandler] = React.useState<boolean>(false);
 
-  const saveCompletedHandlerRef = React.useRef<ComposeSaveCompleted | null>(null);
-  const [hasComposeSaveCompletedHandler, setHasComposeSaveCompletedHandler] = React.useState<boolean>(false);
+  const [saveCompletedHandler, setSaveCompletedHandler] = React.useState<ComposeSaveCompleted | null>(null);
+  const hasComposeSaveCompletedHandler = saveCompletedHandler !== null;
 
   const anchoredDocTextRef = React.useRef<ComposeAnchoredDocumentTextProvider | null>(null);
   const [hasComposeAnchoredDocumentTextProvider, setHasComposeAnchoredDocumentTextProvider] =
@@ -332,6 +339,10 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
     return Promise.resolve(handler(info));
   }, []);
 
+  const withdrawActiveDocument = React.useCallback((): void => {
+    void registerActiveDocument({ visible: false });
+  }, [registerActiveDocument]);
+
   const setRedlineAcceptHandler = React.useCallback((handler: ComposeRedlineAccept | null): void => {
     redlineAcceptRef.current = handler;
     setHasRedlineAcceptHandler(handler !== null);
@@ -348,10 +359,10 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
     setHasComposeVisibilityHandler(handler !== null);
   }, []);
 
-  const setComposeVisibility = React.useCallback<ComposeVisibilityChange>(visible => {
+  const setComposeVisibility = React.useCallback<ComposeVisibilityChange>(() => {
     // No editor handler (no Compose tab open / standalone mount) → inert no-op; WorkspacePane gates
     // on hasComposeVisibilityHandler before driving the toggle cross-pane.
-    visibilityHandlerRef.current?.(visible);
+    visibilityHandlerRef.current?.();
   }, []);
 
   const setComposeInsertSuggestionHandler = React.useCallback((handler: ComposeInsertSuggestion | null): void => {
@@ -377,15 +388,18 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
   }, []);
 
   const setComposeSaveCompletedHandler = React.useCallback((handler: ComposeSaveCompleted | null): void => {
-    saveCompletedHandlerRef.current = handler;
-    setHasComposeSaveCompletedHandler(handler !== null);
+    setSaveCompletedHandler(() => handler);
   }, []);
 
-  const notifyComposeSaveCompleted = React.useCallback<ComposeSaveCompleted>(info => {
-    // No host handler (standalone LegalWorkspace mount) → inert no-op; the editor's own Saved ✓
-    // banner remains the only confirmation surface there.
-    saveCompletedHandlerRef.current?.(info);
-  }, []);
+  // Bound to the handler registered now: an editor that takes this when a save starts reports to that handler.
+  const notifyComposeSaveCompleted = React.useCallback<ComposeSaveCompleted>(
+    info => {
+      // No host handler (standalone LegalWorkspace mount) → inert no-op; the editor's own Saved ✓
+      // banner remains the only confirmation surface there.
+      saveCompletedHandler?.(info);
+    },
+    [saveCompletedHandler]
+  );
 
   const setComposeAnchoredDocumentTextProvider = React.useCallback(
     (provider: ComposeAnchoredDocumentTextProvider | null): void => {
@@ -409,6 +423,7 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
       registerActiveDocument,
       setActiveDocumentHandler,
       hasActiveDocumentHandler,
+      withdrawActiveDocument,
       acceptRedline,
       setRedlineAcceptHandler,
       hasRedlineAcceptHandler,
@@ -435,6 +450,7 @@ export function ComposeActionBridgeProvider(props: ComposeActionBridgeProviderPr
       registerActiveDocument,
       setActiveDocumentHandler,
       hasActiveDocumentHandler,
+      withdrawActiveDocument,
       acceptRedline,
       setRedlineAcceptHandler,
       hasRedlineAcceptHandler,
@@ -503,6 +519,16 @@ export function useComposeActiveDocumentRegistration(): ComposeActiveDocumentReg
   return bridge && bridge.hasActiveDocumentHandler ? bridge.registerActiveDocument : null;
 }
 
+const inertWithdraw = (): void => {};
+
+/**
+ * Consumer hook for withdrawing the active document, for when what is in view has no file to share.
+ * Returns a stable function that does nothing without a provider or a host handler.
+ */
+export function useWithdrawComposeActiveDocument(): () => void {
+  return useComposeActionBridge()?.withdrawActiveDocument ?? inertWithdraw;
+}
+
 /**
  * Workspace-side registration hook (DEF-12). Call from the pane that owns the editor (ComposeWorkspace)
  * to publish its redline-accept handler — the one that commits the pending redline addressed by
@@ -547,9 +573,8 @@ export function useRegisterComposeVisibilityHandler(handler: ComposeVisibilityCh
 }
 
 /**
- * Toggle-side consumer hook (R3). Returns the stable {@link ComposeVisibilityChange} delegate when an
- * editor handler is registered (a Compose tab is open), else `null` — WorkspacePane's toggle handler
- * gates on the null so toggling a non-Compose tab (or with no Compose tab open) is a plain no-op.
+ * Pane-side consumer hook (R3). Returns the stable {@link ComposeVisibilityChange} delegate when an
+ * editor handler is registered (a Compose tab is open), else `null`.
  */
 export function useComposeVisibility(): ComposeVisibilityChange | null {
   const bridge = useComposeActionBridge();
@@ -626,8 +651,8 @@ export function useRegisterComposeSaveCompletedHandler(handler: ComposeSaveCompl
 }
 
 /**
- * Workspace-side consumer hook (FIX #7a). Returns the stable {@link ComposeSaveCompleted} delegate
- * when a host handler is registered, else `null` (standalone mount / isolated test) — ComposeWorkspace
+ * Workspace-side consumer hook (FIX #7a). Returns the {@link ComposeSaveCompleted} delegate of the
+ * handler registered now when there is one, else `null` (standalone mount / isolated test) — ComposeWorkspace
  * calls it on Save success so the Assistant posts the persistent confirmation, and skips it when null.
  */
 export function useComposeSaveCompleted(): ComposeSaveCompleted | null {

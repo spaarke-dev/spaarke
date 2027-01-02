@@ -40,6 +40,9 @@ public class IpFactReadListTests
             await IpFactReferenceTables.LoadAsync(proof, CancellationToken.None), _ => Task.FromResult(team), NullLogger<IpFactPageReader>.Instance);
         var page = await reader.ReadAsync([IpFactsScenario.Open, IpFactsScenario.ReadableTarget], Now, CancellationToken.None);
         var toStore = await reader.StillOrdinaryAsync(page, CancellationToken.None);
+        var events = new RulesEventPageReader(proof, InMemoryEntityWorld.ApplicationIdentity, new IpSecureTeamStatement.Team(Unit, "Unit", Team, "Team"));
+        AddEvent(world);
+        (await events.ReadAsync(page, CancellationToken.None)).Rows.Should().ContainSingle();
         AskById(world, asked);
 
         // Every reader had something to read, so none left a column out because it had no reason to ask.
@@ -75,7 +78,23 @@ public class IpFactReadListTests
         asked.Should().Contain(runColumns);
         asked.RemoveWhere(a => a.StartsWith(IpWizardRunWriter.Table + ".", StringComparison.Ordinal) && !runColumns.Contains(a));
 
-        TheList().Should().BeEquivalentTo(asked);
+        // The BFF reads Actions and Tasks with more columns, and its readers of them are not run here.
+        TheList().Where(c => !c.StartsWith(RulesEventColumns.Table + ".", StringComparison.Ordinal) && !c.StartsWith(RulesEventColumns.TypeTable + ".", StringComparison.Ordinal))
+            .Should().BeEquivalentTo(asked);
+    }
+
+    /// <summary>An empty one means "made for nobody", so a run that may not read it does not start (<see cref="IpFactReadProofTests"/>).</summary>
+    [Fact]
+    public void TheList_HoldsWhomARowWasMadeFor_AndItsAccessPermission() =>
+        IpFactReadList.ByTable["sprk_event"].Should().Contain(["sprk_createdbyperson", "sprk_accesspermission"]);
+
+    /// <summary>An ordinary Action about the open right, with a type.</summary>
+    private static void AddEvent(InMemoryEntityWorld world)
+    {
+        var type = Guid.NewGuid();
+        world.Add("sprk_eventtype_ref", type, ("sprk_eventtypecode", "ACTION"), ("sprk_catalogkind", InMemoryEntityWorld.Opt(100000000)));
+        world.Add("sprk_event", Guid.NewGuid(), ("sprk_regardingipright", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_eventtypecode", "ACTION"),
+            ("sprk_eventtype_ref", InMemoryEntityWorld.Ref("sprk_eventtype_ref", type)), ("owninguser", InMemoryEntityWorld.Ref("systemuser", BffUser)), ("versionnumber", 1L));
     }
 
     private static IEnumerable<string> TheList() => IpFactReadList.ByTable.SelectMany(t => t.Value.Select(c => $"{t.Key}.{c}"));

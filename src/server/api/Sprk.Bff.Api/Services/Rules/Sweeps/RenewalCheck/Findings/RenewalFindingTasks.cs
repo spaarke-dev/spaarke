@@ -257,7 +257,9 @@ internal sealed class RenewalFindingTasks
             if (!owner.IsOwned)
             {
                 Counts = Counts with { FindingTasksWithoutOwner = 1 };
-                keeper._logger.LogWarning(RenewalCheckEvents.FindingTaskNotDone, "[RENEWAL-CHECK] The finding Task of right {RightId} was not made: no owner was given.", _right);
+                keeper._logger.LogWarning(RenewalCheckEvents.FindingTaskNotDone,
+                    "[RENEWAL-CHECK] In the pass {PassId} the finding Task of right {RightId} was not made: no owner was given ({Reason}).",
+                    RenewalCheckSweep.PassIdOf(tick.PassStartedOn), _right, owner.RefusalCode ?? "none");
                 return;
             }
 

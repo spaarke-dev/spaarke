@@ -836,7 +836,7 @@ try {
         Write-Host "  NOTE: $Batch does not exist yet (task 011 is not applied). The dry run assumes it will; a live run refuses until it does." -ForegroundColor Yellow
         $script:Planned.Add($Batch)
     }
-    else { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: apply task 011 (scripts/dataverse/Setup-OnboardingBatchSchema.ps1) first. Nothing was changed.") }
+    else { throw [EscalationException]::new("$Batch does not exist in ${DataverseUrl}: apply task 011 (scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -Apply) first. Nothing was changed.") }
 
     foreach ($t in $Targets) {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=LogicalName,EntitySetName,PrimaryIdAttribute,OwnershipType" -Retries 2

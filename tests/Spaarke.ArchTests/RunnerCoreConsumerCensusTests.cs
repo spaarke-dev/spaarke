@@ -75,6 +75,9 @@ public sealed class RunnerCoreConsumerCensusTests
     internal static readonly IReadOnlyDictionary<string, string> ClaimWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [CoreRowStore] = CoreRowStoreReason,
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore"] =
+            "the runner core itself, over the workflow runs' state (task 063h, FR-25; owner decisions 2026-12-06, one BFF runner core, and "
+            + "2026-12-11, workflow runs on job type 7): it inherits the core row store's claim and adds no claim of its own",
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
         ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore"] =
@@ -88,6 +91,8 @@ public sealed class RunnerCoreConsumerCensusTests
         [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore"] =
+            "the core's own store of the workflow runs (task 063h, FR-25): the row store over their state, and the one create of a run over documents",
         ["Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator"] =
             "the onboarding stage run (job type 8, spaarke-data-onboarding-r1 task 036b): the only create of a stage run, one plain "
             + "IGenericEntityService create owned from its import batch; no row-version claim (adopt and complete are in Spaarke.Dataverse)",
@@ -105,7 +110,8 @@ public sealed class RunnerCoreConsumerCensusTests
     };
 
     /// <summary>
-    /// The types that create a durable run through the core (<c>DurableRunRowStore&lt;&gt;.TryCreateRunAsync</c>), exact (task 063e, agreed with
+    /// The types that create a durable run through the core (<c>DurableRunRowStore&lt;&gt;.TryCreateRunAsync</c>, or
+    /// <c>DurableRunStore.TryCreateDocumentRunAsync</c> for a run over documents, task 063h), exact (task 063e, agreed with
     /// unified-access-control-r2). A run is owned through the records it is filed under, so each new entry goes to that project first.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> RunCreators = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -163,6 +169,7 @@ public sealed class RunnerCoreConsumerCensusTests
         Assert.Equal(
             new[]
             {
+                typeof(RunnerCoreFixtures.JobTableCensus.PlantedDocumentRunCreator).FullName!,
                 typeof(RunnerCoreFixtures.JobTableCensus.PlantedRunCreator).FullName!,
                 typeof(RunnerCoreFixtures.JobTableCensus.PlantedRunCreatorInALambda).FullName!,
             },
@@ -272,7 +279,7 @@ public sealed class RunnerCoreConsumerCensusTests
         var creators = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var (caller, method, target) in IlCallScan.MethodReferences(types.ToList()))
         {
-            if (target.Name == CoreCreate && IsCoreRowStore(target.DeclaringType))
+            if (target.Name is CoreCreate or DocumentRunCreate && IsCoreRowStore(target.DeclaringType))
             {
                 creators.TryAdd(IlCallScan.Outermost(caller).FullName!, $"{IlCallScan.SourceMethodName(caller, method)} -> {target.Name}");
             }
@@ -283,6 +290,9 @@ public sealed class RunnerCoreConsumerCensusTests
 
     private const string CoreCreate =
         nameof(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore<Sprk.Bff.Api.Services.Intake.IntakeRunState>.TryCreateRunAsync);
+
+    private const string DocumentRunCreate =
+        nameof(Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunStore.TryCreateDocumentRunAsync);
 
     /// <summary>The core's row store or a type derived from it.</summary>
     private static bool IsCoreRowStore(Type? type)

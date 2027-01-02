@@ -305,7 +305,9 @@ public sealed class RenewalCheckReaderTests
 
         (await Of(_ => { })).Should().Be((null, false, false));
         (await Of(w => w.Resolves[World.RightA] = () => throw new TimeoutException())).Code.Should().Be(RenewalReadCodes.FactsUnavailable);
-        (await Of(w => w.Resolves[World.RightA] = () => throw new IpFamilyUnreadException())).Code.Should().Be(RenewalReadCodes.FactsUnavailable);
+        (await Of(w => w.FamilyUnread(cause: new TimeoutException()))).Code.Should().Be(RenewalReadCodes.FactsUnavailable);
+        (await Of(w => w.FamilyUnread())).Code.Should().Be(RenewalReadCodes.FamilyNotFound);
+        (await Of(w => w.WithoutFamily.Add(World.RightA))).Should().Be((null, false, false));
         (await Of(w => w.Resolves[World.RightA] = () => FactResolution.NotFound)).Code.Should().Be(RenewalReadCodes.FactsNotFound);
         (await Of(w => w.Resolves[World.RightA] = () => w.Found(World.RightA, FactSource.Fixture))).Code.Should().Be(RenewalReadCodes.FactsNotLive);
         (await Of(w => w.Unavailable("links", "dates.earliestPriority"))).Code.Should().Be(RenewalReadCodes.LinksPending);

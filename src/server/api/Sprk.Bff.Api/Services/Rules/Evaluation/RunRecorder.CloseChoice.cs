@@ -86,6 +86,17 @@ internal readonly record struct CloseChoiceOpened(TaskChoiceWriteOutcome Outcome
 /// <summary>The close records of one query. <paramref name="LeftOut"/>: there are others, or some that cannot be used.</summary>
 internal sealed record CloseChoicePage(IReadOnlyList<StoredCloseChoice> Closes, bool LeftOut);
 
+/// <summary>What is not usable among the close records that count for a start of the daily renewal check (task 405o). Ids and counts only.</summary>
+/// <param name="NotTrusted">The records that are not trusted, each with the right it names.</param>
+/// <param name="NotRead">The records that cannot be read, so that their right is not known.</param>
+/// <param name="Read">How many records were read.</param>
+/// <param name="More">There are more than that.</param>
+internal sealed record CloseChoiceLook(IReadOnlyList<(Guid RecordId, Guid RightId)> NotTrusted, IReadOnlyList<Guid> NotRead, int Read, bool More)
+{
+    /// <summary>Whether a person has to look at them.</summary>
+    internal bool IsNeeded => NotTrusted.Count > 0 || NotRead.Count > 0 || More;
+}
+
 /// <summary>
 /// The record of a close with a list (spaarke-rules-engine-r1 task 408b-2): one row of the rules run kind per close, opened before the Task is closed and completed in the close's own transaction.
 /// It keeps what the person left out until the completion Action has its own choice row (<see cref="RecordTaskChoiceOfActionAsync"/>).
@@ -354,7 +365,10 @@ public partial class RunRecorder
     {
         var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
         var (rows, more) = await ListedRowsAsync(most => CloseChoiceRowsIn(CloseChoiceListedCode, app, most), ct).ConfigureAwait(false);
-        return await CloseChoicesAsync(rows, more, app, ct).ConfigureAwait(false);
+
+        // One under another name may have been listed, so the answer says that there may be more.
+        var others = more || (await RenamedCloseChoiceRowsAsync(app, ct).ConfigureAwait(false)).Count > 0;
+        return await CloseChoicesAsync(rows, others, app, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -367,33 +381,59 @@ public partial class RunRecorder
     /// other: <see cref="TaskChoiceReadOutcome.NotTrusted"/>, whatever it says of itself, finished or not, and of whichever type.</para>
     /// <para>A record that cannot be read at all names no right. While there is one the answer is <see cref="TaskChoiceReadOutcome.Unavailable"/> for every right, as it is when there are more
     /// records than are read for one answer. Both are logged as errors.</para>
-    /// <para>All of them are found by one query, a page after the other by id, so a record that changes how it stands while they are read is not passed over.</para>
+    /// <para>All of them are found by one query, a page after the other by id, so a record that changes how it stands while they are read is not passed over. A record that somebody else gave
+    /// another name is found by a query of its own (<see cref="RenamedCloseChoiceRowsAsync"/>) and counts like any other that somebody else changed.</para>
     /// </remarks>
     internal virtual async Task<TaskChoiceReadOutcome> CloseChoiceToComeAsync(Guid rightId, string actionTypeCode, CancellationToken ct)
     {
-        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
-        var (rows, more) = await ListedRowsAsync(most => CloseChoiceRowsToCome(app, most), ct).ConfigureAwait(false);
-        var (found, notTrusted, notRead) = (false, 0, 0);
-        foreach (var row in rows)
-        {
-            if (CloseChoiceOf(row.Id, row, app).Found is { IsClosed: true } close)
-                found |= close.RightId == rightId && !close.Choice.Started && string.Equals(close.ActionTypeCode, actionTypeCode, StringComparison.Ordinal);
-            else if (RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn))?.RightId is not { } named || named == Guid.Empty)
-                notRead++;
-            else if (named == rightId)
-                notTrusted++;
-        }
-
-        if (notTrusted > 0 || notRead > 0 || more)
+        var (usable, look) = await CloseChoicesToComeAsync(ct).ConfigureAwait(false);
+        var notTrusted = look.NotTrusted.Count(record => record.RightId == rightId);
+        if (notTrusted > 0 || look.NotRead.Count > 0 || look.More)
         {
             _logger.LogError("[RULES-CHOICE] right {RightId}: {NotTrusted} close record(s) of it are not trusted; of all rights {NotRead} cannot be read, and there are more than were read: {More}.",
-                rightId, notTrusted, notRead, more);
+                rightId, notTrusted, look.NotRead.Count, look.More);
         }
 
         return notTrusted > 0 ? TaskChoiceReadOutcome.NotTrusted
-            : found ? TaskChoiceReadOutcome.Choice
-            : notRead > 0 || more ? TaskChoiceReadOutcome.Unavailable
+            : usable.Any(close => close.RightId == rightId && !close.Choice.Started && string.Equals(close.ActionTypeCode, actionTypeCode, StringComparison.Ordinal)) ? TaskChoiceReadOutcome.Choice
+            : look.NotRead.Count > 0 || look.More ? TaskChoiceReadOutcome.Unavailable
             : TaskChoiceReadOutcome.None;
+    }
+
+    /// <summary>
+    /// The close records that <see cref="CloseChoiceToComeAsync"/> cannot use, of all rights (task 405o): the same records, read and sorted in the same way, so what is shown to an administrator is
+    /// what holds a start. A fault is thrown.
+    /// </summary>
+    internal async Task<CloseChoiceLook> LookAtCloseChoicesAsync(CancellationToken ct) => (await CloseChoicesToComeAsync(ct).ConfigureAwait(false)).Look;
+
+    /// <summary>
+    /// The records that wait, are listed or were changed by somebody else: the usable ones, and what is not usable. At most <see cref="MaxListedCloses"/> of them, and every one that has another
+    /// name.
+    /// </summary>
+    private async Task<(IReadOnlyList<StoredCloseChoice> Usable, CloseChoiceLook Look)> CloseChoicesToComeAsync(CancellationToken ct)
+    {
+        var app = await OwnIdentityAsync(ct).ConfigureAwait(false);
+        var (rows, more) = await ListedRowsAsync(most => CloseChoiceRowsToCome(app, most), ct).ConfigureAwait(false);
+        if (more)
+        {
+            // As many as are read: whether there is one more is asked, because then nobody knows whose it is.
+            var next = CloseChoiceRowsToCome(app, 1);
+            next.Criteria.AddCondition(RunIdColumn, ConditionOperator.GreaterThan, rows[^1].Id);
+            more = (await RowsAsync(next, ct).ConfigureAwait(false)).Count > 0;
+        }
+
+        var (usable, notTrusted, notRead) = (new List<StoredCloseChoice>(), new List<(Guid, Guid)>(), new List<Guid>());
+        foreach (var row in rows.Concat(await RenamedCloseChoiceRowsAsync(app, ct).ConfigureAwait(false)))
+        {
+            if (CloseChoiceOf(row.Id, row, app).Found is { IsClosed: true } close)
+                usable.Add(close);
+            else if (RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn))?.RightId is { } named && named != Guid.Empty)
+                notTrusted.Add((row.Id, named));
+            else
+                notRead.Add(row.Id);
+        }
+
+        return (usable, new CloseChoiceLook(notTrusted, notRead, rows.Count, more));
     }
 
     /// <summary>The records that wait or are listed, and every one that somebody else changed, whatever it says.</summary>
@@ -406,6 +446,44 @@ public partial class RunRecorder
         which.AddCondition(ModifiedOnBehalfByColumn, ConditionOperator.NotNull);
         return query;
     }
+
+    /// <summary>
+    /// The close records that somebody else changed and whose name is not the one of a close record (task 405o), each known by what it is (<see cref="IsCloseChoiceRow"/>). Every run row that
+    /// somebody else changed is asked, a page after the other by id; the others among them are not kept and not counted. A fault is thrown.
+    /// </summary>
+    private async Task<IReadOnlyList<Entity>> RenamedCloseChoiceRowsAsync(Guid app, CancellationToken ct)
+    {
+        var found = new List<Entity>();
+        Guid? after = null;
+        do
+        {
+            var query = RunRowsCreatedBy(app, MaxCloseFinishRows);
+            query.ColumnSet.AddColumn(CorrelationColumn);
+            var name = query.Criteria.AddFilter(LogicalOperator.Or);
+            name.AddCondition(NameColumn, ConditionOperator.DoesNotBeginWith, CloseChoiceNamePrefix);
+            name.AddCondition(NameColumn, ConditionOperator.Null);
+            var changed = query.Criteria.AddFilter(LogicalOperator.Or);
+            changed.AddCondition(ModifiedByColumn, ConditionOperator.NotEqual, app);
+            changed.AddCondition(ModifiedOnBehalfByColumn, ConditionOperator.NotNull);
+            if (after is { } last)
+                query.Criteria.AddCondition(RunIdColumn, ConditionOperator.GreaterThan, last);
+            query.AddOrder(RunIdColumn, OrderType.Ascending);
+            var page = await RowsAsync(query, ct).ConfigureAwait(false);
+            found.AddRange(page.Where(IsCloseChoiceRow));
+            after = page.Count < MaxCloseFinishRows ? null : page[^1].Id;
+        }
+        while (after is not null);
+
+        return found;
+    }
+
+    /// <summary>
+    /// Whether a run row is a close record, whatever its name: its id is the one of the close in its correlation id column, or its document holds the choice of a close. No other run row has either.
+    /// scripts/rules/Save-CloseRecord.ps1 asks the same.
+    /// </summary>
+    private static bool IsCloseChoiceRow(Entity row) =>
+        Guid.TryParse(row.GetAttributeValue<string>(CorrelationColumn), out var closeId) && row.Id == CloseChoiceRunIdFor(closeId)
+        || RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn)) is { CloseChoice: not null };
 
     private static QueryExpression CloseChoiceRowsIn(string code, Guid app, int most)
     {
@@ -434,9 +512,15 @@ public partial class RunRecorder
 
     private static QueryExpression CloseChoiceRowsCreatedBy(Guid app, int most)
     {
+        var query = RunRowsCreatedBy(app, most);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, CloseChoiceNamePrefix);
+        return query;
+    }
+
+    private static QueryExpression RunRowsCreatedBy(Guid app, int most)
+    {
         var query = new QueryExpression(RunEntity) { ColumnSet = new ColumnSet(ReadColumns), TopCount = most };
         query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)ProcessingJobType.RulesEvaluation);
-        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, CloseChoiceNamePrefix);
         query.Criteria.AddCondition(CreatedByColumn, ConditionOperator.Equal, app);
         query.Criteria.AddCondition(CreatedOnBehalfByColumn, ConditionOperator.Null);
         return query;

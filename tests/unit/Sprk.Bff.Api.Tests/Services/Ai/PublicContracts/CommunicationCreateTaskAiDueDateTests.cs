@@ -13,8 +13,8 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.PublicContracts;
 /// <summary>
 /// Issue #2776: the CREATE-TASK-FROM-EMAIL output schema is strict, so <c>dueDate</c> is now a REQUIRED key that is
 /// <c>null</c> when the email states no deadline (it used to be omitted). A null <c>dueDate</c> must reach the enrichment
-/// step exactly like a missing one: a candidate with NO deadline, which is created immediately rather than held for
-/// human confirmation (NFR-06 / ADR-015: only a concretely stated date makes a candidate deadline-bearing).
+/// step exactly like a missing one: a candidate with NO deadline (NFR-06 / ADR-015: only a concretely stated date
+/// makes a candidate deadline-bearing).
 /// </summary>
 public class CommunicationCreateTaskAiDueDateTests
 {

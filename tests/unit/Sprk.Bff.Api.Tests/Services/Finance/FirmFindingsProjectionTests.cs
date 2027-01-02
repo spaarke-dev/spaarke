@@ -1192,6 +1192,23 @@ public sealed partial class FirmFindingsProjectionTests
         outcome!.Items.Select(i => i.Reason).Should().Equal(null, null, null, "Linked reason.");
     }
 
+    [Theory]
+    [InlineData("monitoring.flag.set", false)]
+    [InlineData("monitoring.flag.set", true)]
+    [InlineData("monitoring.flag.clear", false)]
+    [InlineData("monitoring.flag.clear", true)]
+    public async Task AMonitoringDecisionAboutTheInvoice_ChangesNothingInTheAnswer(string actionCode, bool lineLink)
+    {
+        var world = new World();
+        var line = world.AddLine(1, InvoiceLineStatus.Reduced, 100m, 60m);
+        world.AddReducedWithCitation(2, "Linked reason.", VersionA, "Shown to the firm.");
+        var before = JsonSerializer.Serialize(await world.Projection().GetForInvoiceAsync(InvoiceId, CancellationToken.None));
+
+        world.AddRecord(actionCode, lineLink ? line.Id : null, "Internal monitoring reason.", InvoiceId);
+
+        JsonSerializer.Serialize(await world.Projection().GetForInvoiceAsync(InvoiceId, CancellationToken.None)).Should().Be(before);
+    }
+
     // ── Decision Record authenticity: only the writer's records (EB-D-208, the rule 165b applies; 130b) ──
 
     [Fact(DisplayName = "130b must-fire: a linked record the writer did NOT create (a user's, or one created on the writer's behalf) is never projected; its line stays with no reason")]

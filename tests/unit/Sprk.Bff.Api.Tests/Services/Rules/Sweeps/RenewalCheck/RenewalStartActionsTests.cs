@@ -703,6 +703,23 @@ public class RenewalStartActionsTests
         world.Stored.RunReads.Count(q => q.Criteria.Conditions.Any(c => c.AttributeName == RunRecorder.RunEntity + "id")).Should().Be(1);
     }
 
+    [Theory(DisplayName = "405o: a check pass that failed because the right's family was not known is no real attempt; one that a person changed, or that failed for another reason, is one")]
+    [InlineData(IpRenewalPeriodRules.FamilyUnknownCode, false, true)]
+    [InlineData(EvaluateActionJobHandler.FamilyUnreadableCode, false, true)]
+    [InlineData(IpRenewalPeriodRules.FamilyUnknownCode, true, false)]
+    [InlineData(IpRenewalPeriodRules.UnavailableCode, false, false)]
+    public async Task APassThatEndedForTheFamily(string code, bool byAPerson, bool isNotReal)
+    {
+        var world = await PaidAsync();
+        var action = world.Stored.AddCompletion(1).Id;
+        var fingerprint = await FingerprintAsync(world);
+        world.Stored.AddRun(action: action, pass: RenewalCheckPassKey.Of(RenewalInputsFingerprint.PlannerNumber, 2, fingerprint, 2)!.ToString(), planned: false,
+            status: RulesRunStatus.Failed, error: code, by: byAPerson ? Rights.Person : null);
+
+        (await world.Stored.StartActions().ReadAttemptsAsync(action, Rights.RightA, 2, fingerprint, default))
+            .Should().ContainSingle().Which.Should().Be(new RenewalAttemptRun(2, IsTrusted: !byAPerson, isNotReal));
+    }
+
     [Theory(DisplayName = "405o: a run at an attempt's id without the code, or one that is not trusted, is not taken for one that applied nothing")]
     [InlineData(false, false, 1)]
     [InlineData(true, false, 0)]
@@ -718,7 +735,7 @@ public class RenewalStartActionsTests
 
         var found = await world.Stored.StartActions().ReadAttemptsAsync(action, Rights.RightA, 2, fingerprint, default);
 
-        found.Should().ContainSingle().Which.Should().Be(new RenewalAttemptRun(3, IsTrusted: !byAPerson, AppliedNothing: real == 0));
+        found.Should().ContainSingle().Which.Should().Be(new RenewalAttemptRun(3, IsTrusted: !byAPerson, IsNotReal: real == 0));
         if (byAPerson)
             (await DecisionAsync(world)).Should().Be(new RenewalStartDecision(Kind.Show, RunRecorder.TamperedCode));
     }
@@ -866,7 +883,8 @@ public class RenewalStartActionsTests
 
             right.Slots.Where(s => s.Slot == world.Slot).Should().ContainSingle().Which.Should().Match<RenewalSlotResult>(s =>
                 s.State == RenewalCheckCodes.NothingDue && s.Reason == reason && s.Period == null && !s.ToStart && s.Start == ItemNotNeeded);
-            right.Findings.Should().BeEmpty();
+            right.Findings.Select(f => (f.Row.Code, f.Row.Period, f.Row.Reason)).Should()
+                .BeEquivalentTo([(RenewalOwnCodes.StartNeedsPerson, (int?)1, RenewalItemCodes.NotNeeded), (RenewalOwnCodes.StartNeedsPerson, 2, RenewalItemCodes.NotNeeded)]);
         }
 
         (await world.RowsAsync()).Slot(World.Key(world.Slot)).Should().Match<RenewalSlotRow>(r =>
@@ -935,7 +953,7 @@ public class RenewalStartActionsTests
             .Should().Equal(without.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))).And.NotBeEmpty();
     }
 
-    [Theory(DisplayName = "405o: a Task in the slot of a held item is compared in that slot: the findings and counts are those without the item, and the slot has its own row")]
+    [Theory(DisplayName = "405o: a Task in the slot of a held item is compared in that slot: the findings and counts are those without the item, with one more that the item is not needed, and the slot has its own row")]
     [InlineData("asset.office.st3Code", "ZZ")]
     [InlineData("asset.ipType", "TRADEMARK")]
     public async Task AHeldItemBesideATask(string fact, string value)
@@ -954,9 +972,11 @@ public class RenewalStartActionsTests
         var without = await OfAsync(held: false);
         var with = await OfAsync(held: true);
 
-        with.Page.Counts.Should().Be(without.Page.Counts);
+        (string, string?, int?) item = (RenewalOwnCodes.StartNeedsPerson, with.Slot, 1);
+        with.Page.Counts.Should().Be(without.Page.Counts with { ToShow = without.Page.Counts.ToShow + 1 });
+        without.Page.Rights.Single().Findings.Should().NotBeEmpty();
         with.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))
-            .Should().Equal(without.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period))).And.NotBeEmpty();
+            .Should().BeEquivalentTo([.. without.Page.Rights.Single().Findings.Select(f => (f.Row.Code, f.Row.Key.Slot, f.Row.Period)), item]);
         without.Rows.Slot(World.Key(without.Slot)).Should().BeNull();
         with.Rows.Slot(World.Key(with.Slot)).Should().NotBeNull();
         (with.Rows.Slot(World.Key(null)) is not null).Should().Be(value == "ZZ", "with no answer about the right as a whole, no Task is left for a record of it");

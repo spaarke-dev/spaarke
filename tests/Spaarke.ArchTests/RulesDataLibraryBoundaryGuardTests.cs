@@ -55,6 +55,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpReinstatementReader.ReadAsync(mayCheck)"] = "the caller's own answer to which rights' records may be checked, asked before a record is read by its id",
         ["IpReinstatementRecord.ReadAsync(writerIdentity)"] = "the identity that writes Decision Records",
         ["IpFactPageReader..ctor(secureOwnerTeam)"] = "which team owns the restricted records, asked at the start of a page and again before its results are stored; it throws when that cannot be told",
+        ["OpenBlockGrouping.Group(baseDateOf)"] = "which base date a block of open Tasks has, asked by the block's rows",
         ["IpRenewalHistory.LastPaid(paidOn)"] = "which date of the caller's row says when it was paid",
     };
 
@@ -124,6 +125,7 @@ public sealed class RulesDataLibraryBoundaryGuardTests
         ["IpReinstatementRecord.ReadAsync(writerIdentity)"] = "a delegate (Delegates)",
         ["ApplicationDecisionRecord.ChangedByTheBffAsync(changer)"] = "the last writer a stored record names",
         ["IpFactPageReader..ctor(me)"] = "the BFF's application user, whose renewal rows count; stated by the caller, never the identity that reads",
+        ["RulesEventPageReader..ctor(me)"] = "the BFF's application user, whose rows are the engine's; stated by the caller, never the identity that reads",
         ["IpFactAssembly.JudgeHistories(me)"] = "the application's own identity, handed on to IpRenewalHistory.Judge",
         ["IpFactAssembly.JudgeHistories(creators)"] = "what each creator of the rows is, handed on to IpRenewalHistory.Judge",
         ["IpRenewalHistory.Judge(me)"] = "the application's own identity, which a row's creator is compared with",
@@ -311,8 +313,8 @@ public sealed class RulesDataLibraryBoundaryGuardTests
     /// <summary>What the compiled library references itself. Exact: a type of any other assembly cannot be used in it, and the guards about such a type rest on this.</summary>
     private static readonly string[] DirectReferences =
     [
-        "Microsoft.Extensions.Logging.Abstractions", "Microsoft.Xrm.Sdk", "NodaTime", "Spaarke.Dataverse", "Spaarke.Rules", "System.Collections", "System.Linq",
-        "System.Memory", "System.Runtime", "System.Security.Cryptography", "System.ServiceModel.Primitives", "System.Text.Json", "System.Xml.XDocument",
+        "Microsoft.Extensions.Logging.Abstractions", "Microsoft.Xrm.Sdk", "NodaTime", "Spaarke.Dataverse", "Spaarke.Rules", "System.Collections",
+        "System.Collections.Immutable", "System.Linq", "System.Memory", "System.Runtime", "System.Security.Cryptography", "System.ServiceModel.Primitives", "System.Text.Json", "System.Xml.XDocument",
     ];
 
     /// <summary>"file: count" for every use of the start proof with another source of the user's permissions.</summary>

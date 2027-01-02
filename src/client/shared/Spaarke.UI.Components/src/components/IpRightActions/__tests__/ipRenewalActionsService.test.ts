@@ -7,6 +7,7 @@
  *   2. A preview that is not the contract's shape is never a period, and never "not reported".
  *   3. The request is exactly the route's body, with the row version as it was shown.
  *   4. Which answers leave open whether the change was recorded, and which settle a request sent again.
+ *   5. The change of the decision on a period: its preview, its request, its words; and the sentence about a payment under way.
  *
  * ADR-038 class: MAINTAIN - the wire contract of the routes, and the words for each refusal.
  */
@@ -16,15 +17,18 @@ import * as path from 'path';
 import {
   EMPTY_RENEWAL_FORM,
   IP_RENEWAL_EARLIEST_PAID_ON,
+  IP_RENEWAL_PAY_UNDER_WAY,
   IP_RENEWAL_REASON_MAX,
   IP_RENEWAL_REFERENCE_MAX,
   IP_RENEWAL_TEXT_CODES,
   buildRenewalRequest,
   commandRefusal,
+  describeRenewal,
   offeredAnswers,
   paidOnProblem,
   parseRenewalView,
   readIpRenewalActionsLaunch,
+  readRenewalView,
   readIsIpAdministrator,
   renewalProblemText,
   sendRenewalRequest,
@@ -161,7 +165,7 @@ describe('a text for every code', () => {
 });
 
 describe('a promise', () => {
-  it('nothing here or in the routes says that a daily check does the rest', () => {
+  it('nothing here or in the routes says that a daily check does the rest, but one sentence after a changed decision', () => {
     const here = path.resolve(__dirname, '..');
     const files = [
       ...fs
@@ -175,7 +179,10 @@ describe('a promise', () => {
       path.join(IP, 'Engine/IpPeriodCloseRaise.cs'),
     ];
     expect(files.length).toBeGreaterThan(8);
-    expect(files.filter(f => /daily\s+check/i.test(read(f)))).toEqual([]);
+    const sentence = 'Missing Tasks are added by the next daily check.';
+    const said = (f: string) => read(f).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    expect(files.filter(f => said(f).includes(sentence)).map(f => path.basename(f))).toEqual(['IpRenewalActions.tsx']);
+    expect(files.filter(f => /daily\s+check/i.test(said(f).replace(sentence, '')))).toEqual([]);
   });
 
   it('a report that does not fit the period sends an administrator to support, and anyone else to an administrator', () => {
@@ -200,6 +207,16 @@ describe('what a refusal says of the change', () => {
     expect(byHand).not.toMatch(/nothing was changed/i);
     expect(byHand).toContain('"so the period was not changed."');
   });
+
+  it.each(['close', 'decision'] as const)(
+    'a right without one family, for %s: the words of the server, and no retry',
+    action => {
+      const text = renewalProblemText({ status: 409, code: 'ip_family_missing', detail: 'x' }, false, action);
+      expect(byHand).toContain(`"${text.title}."`);
+      expect(text.body).toBe('The period was not changed. Ask an administrator to look at it.');
+      expect(settlesRenewalRequest({ status: 409, code: 'ip_family_missing' } as never)).toBe(true);
+    }
+  );
 
   it.each(['ip_renewal.busy', 'ip_renewal.lease_lost'])('%s: the same request finishes it', code => {
     expect(renewalProblemText({ status: 503, code }).body).toBe(
@@ -444,6 +461,8 @@ describe('sending', () => {
       'switched_off',
       'task_closed',
       'unassigned',
+      'missing_tasks_daily_check',
+      'open_tasks_stay_open',
     ]);
   });
 
@@ -489,5 +508,238 @@ describe('sending', () => {
     await expect(readIsIpAdministrator(no, BASE)).resolves.toBe(false);
     await expect(readIsIpAdministrator(jest.fn().mockResolvedValue(response(500)), BASE)).rejects.toBeDefined();
     await expect(readIsIpAdministrator(jest.fn().mockResolvedValue(response(403)), BASE)).rejects.toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The change of the decision
+// ---------------------------------------------------------------------------
+
+const answer = (decision: string, over: Record<string, unknown> = {}) => ({
+  decision,
+  reasonRequired: false,
+  followUp: null,
+  refusal: null,
+  ...over,
+});
+const DECISION_BODY = {
+  period: 5,
+  dueDate: '2027-03-01',
+  lastPayableDate: '2027-09-01',
+  decision: 'UNDECIDED',
+  decidedBy: null,
+  outcome: 'NONE',
+  rowVersion: VERSION,
+  paymentUnderWay: false,
+  instructionNotice: null,
+  answers: [
+    answer('PAY'),
+    answer('HOLD'),
+    answer('ABANDON', { reasonRequired: true, followUp: 'open_tasks_stay_open' }),
+  ],
+  refusal: null,
+};
+const decisionView = (over: Record<string, unknown> = {}) =>
+  parseRenewalView('decision', { ...DECISION_BODY, ...over })!;
+
+describe('the change of a decision', () => {
+  it('is a command of the launch', () => {
+    expect(readIpRenewalActionsLaunch({ renewalId: ID, action: 'decision' })).toEqual({
+      renewalId: ID,
+      action: 'decision',
+    });
+  });
+
+  it('the members the page reads are the ones the server writes', () => {
+    const source = read(path.join(IP, 'IpRenewalByHand.Decision.cs'));
+    const membersOf = (record: string) =>
+      new RegExp(`record ${record}\\(([\\s\\S]*?)\\);`)
+        .exec(source)![1]
+        .split(',')
+        .map(p => p.trim().split(/\s+/).pop()!)
+        .map(n => n[0].toLowerCase() + n.slice(1));
+    expect(membersOf('PeriodDecisionPreview').sort()).toEqual(Object.keys(DECISION_BODY).sort());
+    expect(membersOf('DecisionOption').sort()).toEqual(Object.keys(answer('PAY')).sort());
+  });
+
+  it('is read from its own route, with the row version as text', async () => {
+    const fetch = jest.fn().mockResolvedValue(response(200, DECISION_BODY));
+    const view = await readRenewalView(fetch, BASE, ID, 'decision');
+    expect(fetch.mock.calls[0][0]).toBe(`https://bff.example.test/api/ip/renewals/${ID}/decision`);
+    expect(view.rowVersion).toBe(VERSION);
+    expect(view.answers.map(a => [a.outcome, a.reasonRequired])).toEqual([
+      ['PAY', false],
+      ['HOLD', false],
+      ['ABANDON', true],
+    ]);
+  });
+
+  it.each([
+    ['no decision', { decision: undefined }],
+    ['no word about a payment', { paymentUnderWay: undefined }],
+    ['no answers', { answers: undefined }],
+    ['an answer that does not say if it needs a reason', { answers: [{ decision: 'PAY', refusal: null }] }],
+    ['an answer without its refusal', { answers: [{ decision: 'PAY', reasonRequired: false }] }],
+    ['no word about a refusal', { refusal: undefined }],
+    ['a row version that is a number', { rowVersion: 12 }],
+  ])('%s is no period', (_, over) => {
+    expect(parseRenewalView('decision', { ...DECISION_BODY, ...over })).toBeNull();
+  });
+
+  it('a decision that is not known here is not offered, and nothing is said of it', () => {
+    const view = decisionView({
+      decision: 'LATER',
+      decidedBy: 'SOMETHING',
+      answers: [answer('PAY'), answer('LATER')],
+    });
+    expect(view.answers.map(a => a.outcome)).toEqual(['PAY']);
+    expect(describeRenewal(view).filter(l => /^Decision|^Decided/.test(l))).toEqual([]);
+  });
+
+  it.each([
+    ['UNDECIDED', null, ['Decision: Undecided']],
+    ['PAY', 'PERSON', ['Decision: Pay', 'Decided by a person']],
+    ['HOLD', 'INSTRUCTION', ['Decision: Hold', 'Decided by an instruction']],
+    ['ABANDON', 'PERSON', ['Decision: Do not pay', 'Decided by a person']],
+  ])('%s by %s is said in words', (decision, decidedBy, lines) => {
+    const said = describeRenewal(decisionView({ decision, decidedBy }));
+    expect(said.filter(l => /^Decision|^Decided/.test(l))).toEqual(lines);
+    expect(said).toContain('The fee can be paid until 1 September 2027');
+  });
+
+  const build = (over: Partial<IIpRenewalForm>, body: Record<string, unknown> = {}) =>
+    buildRenewalRequest('decision', decisionView(body), { ...EMPTY_RENEWAL_FORM, ...over }, TODAY, false)?.body ?? null;
+
+  it('sends the decision and the version, and a reason only when one is given', () => {
+    expect(build({ outcome: 'PAY', reason: '  ' })).toEqual({ decision: 'PAY', rowVersion: VERSION });
+    expect(build({ outcome: 'HOLD', reason: ' Wait ' })).toEqual({
+      decision: 'HOLD',
+      rowVersion: VERSION,
+      reason: 'Wait',
+    });
+    expect(build({ outcome: 'ABANDON', reason: 'Sold' })).toEqual({
+      decision: 'ABANDON',
+      rowVersion: VERSION,
+      reason: 'Sold',
+    });
+  });
+
+  it('is none without the reason that the chosen answer needs, or with one that is too long', () => {
+    expect(build({ outcome: 'ABANDON', reason: ' ' })).toBeNull();
+    expect(build({ outcome: 'PAY', reason: 'x'.repeat(IP_RENEWAL_REASON_MAX + 1) })).toBeNull();
+    expect(build({ outcome: '' })).toBeNull();
+  });
+
+  it('is none for an answer that is refused, and for a period that is refused', () => {
+    const answers = [answer('PAY'), answer('HOLD', { refusal: refusal('ip_renewal_payment_under_way') })];
+    expect(build({ outcome: 'HOLD' }, { answers })).toBeNull();
+    expect(build({ outcome: 'PAY' }, { answers })).not.toBeNull();
+    expect(build({ outcome: 'PAY' }, { refusal: refusal('ip_renewal_period_not_open') })).toBeNull();
+  });
+
+  it('says what a payment under way means only while "Pay" can be chosen', () => {
+    expect(decisionView({ paymentUnderWay: true }).paymentNotice).toBe(IP_RENEWAL_PAY_UNDER_WAY);
+    expect(IP_RENEWAL_PAY_UNDER_WAY).toBe(
+      'A payment for this period is under way. Choosing Pay records you as the person who decided; the payment goes on.'
+    );
+    expect(decisionView().paymentNotice).toBeNull();
+    expect(decisionView({ paymentUnderWay: true, answers: [answer('HOLD')] }).paymentNotice).toBeNull();
+    const refused = [answer('PAY', { refusal: refusal('ip_renewal_period_not_open') })];
+    expect(decisionView({ paymentUnderWay: true, answers: refused }).paymentNotice).toBeNull();
+    expect(
+      decisionView({ paymentUnderWay: true, refusal: refusal('ip_renewal_period_not_open') }).paymentNotice
+    ).toBeNull();
+  });
+
+  it("has its own words where a close's do not fit", () => {
+    const said = IP_RENEWAL_TEXT_CODES.map(code => {
+      const { title, body } = renewalProblemText({ status: 409, code }, false, 'decision');
+      return `${title} ${body}`;
+    });
+    expect(said.filter(t => /closed by hand|was not closed|ip_|rowVersion|Decision Record/.test(t))).toEqual([]);
+    for (const code of ['ip_renewal_close_design_item', 'ip_check_failed', 'ip_renewal_close_invalid']) {
+      expect(renewalProblemText({ status: 409, code }, false, 'decision')).not.toEqual(
+        renewalProblemText({ status: 409, code })
+      );
+    }
+  });
+
+  it('after a conflict it says to reload, and nothing of whether the change took place', () => {
+    const text = renewalProblemText({ status: 409, code: 'ip_change_conflict' }, false, 'decision');
+    expect(text).toEqual({
+      title: 'The period was changed in the meantime',
+      body: 'Reload it to see its decision.',
+    });
+    // The other commands keep theirs.
+    expect(renewalProblemText({ status: 409, code: 'ip_change_conflict' }).title).toBe(
+      'The renewal changed in the meantime'
+    );
+  });
+
+  const send = (given: Response) =>
+    sendRenewalRequest(jest.fn().mockResolvedValue(given), BASE, ID, {
+      action: 'decision',
+      asAdministrator: false,
+      body: { decision: 'PAY', rowVersion: VERSION },
+    });
+
+  it('posts to the route of the decision', async () => {
+    const fetch = jest.fn().mockResolvedValue(response(200, { alreadyRecorded: false, followUp: null }));
+    await sendRenewalRequest(fetch, BASE, ID, {
+      action: 'decision',
+      asAdministrator: false,
+      body: { decision: 'PAY', rowVersion: VERSION },
+    });
+    const [url, init] = fetch.mock.calls[0];
+    expect([url, init.method, init.body]).toEqual([
+      `https://bff.example.test/api/ip/renewals/${ID}/decision`,
+      'POST',
+      JSON.stringify({ decision: 'PAY', rowVersion: VERSION }),
+    ]);
+  });
+
+  it.each<[Record<string, unknown>, string | null]>([
+    [{ alreadyRecorded: false, followUp: 'missing_tasks_daily_check' }, 'missing_tasks_daily_check'],
+    [{ alreadyRecorded: false, followUp: 'open_tasks_stay_open' }, 'open_tasks_stay_open'],
+    [{ alreadyRecorded: true, followUp: null }, null],
+    [{ alreadyRecorded: false, followUp: 'something_new' }, null],
+  ])('%j is done', async (body, followUp) => {
+    await expect(send(response(200, body))).resolves.toEqual({ outcome: 'done', followUp });
+  });
+
+  it('an answer that is not confirmed leaves the request open', async () => {
+    const notConfirmed = response(500, { errorCode: 'ip_renewal_close_not_confirmed' });
+    await expect(send(notConfirmed)).resolves.toMatchObject({ outcome: 'unknown' });
+  });
+
+  it('a state that could not be read is a refusal, and settles no earlier request', async () => {
+    const unreadable = { status: 503, code: 'ip_renewal_mistake_unreadable' };
+    const answered = await send(response(503, { errorCode: unreadable.code }));
+    expect(answered).toMatchObject({ outcome: 'refused', problem: unreadable });
+    expect(settlesRenewalRequest({ ...unreadable, title: '' })).toBe(false);
+  });
+
+  it("dates that do not fit together: the server's words, and an administrator", () => {
+    const text = renewalProblemText({ status: 409, code: 'ip_renewal.dates_do_not_fit' }, false, 'decision');
+    expect(byHand).toContain(`$"${text.title}, {NotChanged}"`);
+    expect(text.body).toBe('The period was not changed. Ask an administrator to look at them.');
+  });
+});
+
+describe('a payment under way at a close', () => {
+  const said = 'A payment for this period is under way. Closing the period does not stop that payment.';
+
+  it('is said as the server sends it, and not at all by a server that does not send it', () => {
+    expect(parseRenewalView('close', { ...CLOSE_BODY, paymentNotice: said })!.paymentNotice).toBe(said);
+    expect(parseRenewalView('close', { ...CLOSE_BODY, paymentNotice: null })!.paymentNotice).toBeNull();
+    expect(parseRenewalView('close', CLOSE_BODY)!.paymentNotice).toBeNull();
+  });
+
+  it('is in the answer of the close', async () => {
+    const after = 'A payment for this period was under way. Closing the period did not stop it.';
+    const fetch = jest.fn().mockResolvedValue(response(200, { followUp: null, paymentNotice: after }));
+    await expect(
+      sendRenewalRequest(fetch, BASE, ID, { action: 'close', asAdministrator: false, body: {} })
+    ).resolves.toEqual({ outcome: 'done', followUp: null, paymentNotice: after });
   });
 });

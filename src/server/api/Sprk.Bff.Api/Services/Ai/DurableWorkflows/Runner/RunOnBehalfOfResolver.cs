@@ -32,7 +32,7 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// uac-r2's binding of 2026-12-10 in <c>notes/task-062-notes.md</c>): decides, at a run's START, whether a server-recorded principal may be
 /// named as the run's <c>sprk_onbehalfofuser</c>, and with which read scope. It writes nothing and assigns nothing: the producer that
 /// builds the run record (063g's recorder, 064's scheduler) copies <see cref="RunOnBehalfOfDecision.UserId"/> and
-/// <see cref="RunOnBehalfOfDecision.Scope"/> onto it. No producer calls it yet.
+/// <see cref="RunOnBehalfOfDecision.Scope"/> onto it.
 /// </summary>
 /// <remarks>
 /// <para><b>Source.</b> The caller passes a principal its own code path recorded (an intake row's server-stamped <c>sprk_initiatedby</c>, a
@@ -48,7 +48,7 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// <item>a fault or a read past <see cref="CheckBudget"/> names nobody (fail closed).</item>
 /// </list>
 /// <para><b>Scope</b> (uac-r2 §8 item 2, and its ruling of 2026-12-11: an app-only principal-access check alone is not enough). The
-/// BFF's per-person record evaluator, <see cref="NotificationRecipientAccess.CheckAsync"/>, is asked AS that user, as it is, over the subject
+/// BFF's per-person record evaluator, <see cref="NotificationRecipientAccess.CheckReadAsync"/>, is asked AS that user, as it is, over the subject
 /// record and every subject document. Its decision is the ruling's three conditions, on each of them:</para>
 /// <list type="number">
 /// <item>the app-only <c>RetrievePrincipalAccess</c> answer for the user
@@ -63,7 +63,8 @@ public sealed record RunOnBehalfOfSubject(PlaybookRunRegarding? Record, IReadOnl
 /// <para><see cref="RunOnBehalfOfScope.Full"/> needs <see cref="NotificationRecipientDecision.Allowed"/> on every subject. A refusal, an
 /// unverifiable answer, a fault, the shared <see cref="CheckBudget"/> passing, or a run with no subject at all, gives
 /// <see cref="RunOnBehalfOfScope.Status"/>. No access component is added: the evaluator is reused unchanged.</para>
-/// <para><b>Logs</b> carry an outcome code, the run id, a reason code and an error type only: never the user's id, oid or name (ADR-015).</para>
+/// <para><b>Logs</b> of this type carry an outcome code, the run id, a reason code and an error type only: never the user's id, oid or name
+/// (ADR-015). The access components it asks log their own answers with ids, as for every other check.</para>
 /// </remarks>
 public class RunOnBehalfOfResolver
 {
@@ -144,27 +145,13 @@ public class RunOnBehalfOfResolver
         bound.CancelAfter(CheckBudget);
         try
         {
-            var query = new QueryExpression(SystemUserEntity)
-            {
-                ColumnSet = new ColumnSet(EligibilityColumns),
-                TopCount = 1,
-            };
-            query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, userId);
-
-            var rows = await _dataverse.RetrieveMultipleAsync(query, bound.Token)
-                .WaitAsync(CheckBudget, cancellationToken).ConfigureAwait(false);
-            if (rows?.Entities?.FirstOrDefault() is not { } user)
+            if (await ClassifyPersonAsync(_dataverse, userId, bound.Token)
+                .WaitAsync(CheckBudget, cancellationToken).ConfigureAwait(false) is not { } eligibility)
             {
                 LogNone(runId, "user_not_found", errorType: null);
                 return null;
             }
 
-            var eligibility = InternalShareEndpoints.ClassifyEligibility(
-                user.GetAttributeValue<bool?>("isdisabled"),
-                user.GetAttributeValue<OptionSetValue>("accessmode")?.Value,
-                user.GetAttributeValue<Guid?>("applicationid") is { } applicationId && applicationId != Guid.Empty ? applicationId : null,
-                isExternal: null,
-                rootIsRestricted: false);
             if (eligibility != InternalShareEndpoints.ShareEligibility.Eligible)
             {
                 LogNone(runId, "ineligible_" + eligibility.ToString().ToLowerInvariant(), errorType: null);
@@ -177,6 +164,33 @@ public class RunOnBehalfOfResolver
             LogNone(runId, "user_read_failed", ex.GetType().Name);
             return null;
         }
+    }
+
+    /// <summary>
+    /// The one eligibility rule (the type remarks, "Who") over one app-only <c>systemuser</c> read; <see langword="null"/> when there is no such
+    /// user. Also asked by <see cref="DurableRunAccessCheck"/>. Unbounded: a fault is the caller's, and so is the time limit.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The read gave no answer, which is not the same as no such user.</exception>
+    internal static async Task<InternalShareEndpoints.ShareEligibility?> ClassifyPersonAsync(
+        IGenericEntityService dataverse, Guid userId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(SystemUserEntity)
+        {
+            ColumnSet = new ColumnSet(EligibilityColumns),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, userId);
+
+        var rows = await dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var found = rows?.Entities ?? throw new InvalidOperationException("The systemuser read gave no answer.");
+        return found.FirstOrDefault() is not { } user
+            ? null
+            : InternalShareEndpoints.ClassifyEligibility(
+                user.GetAttributeValue<bool?>("isdisabled"),
+                user.GetAttributeValue<OptionSetValue>("accessmode")?.Value,
+                user.GetAttributeValue<Guid?>("applicationid") is { } applicationId && applicationId != Guid.Empty ? applicationId : null,
+                isExternal: null,
+                rootIsRestricted: false);
     }
 
     /// <summary>
@@ -226,10 +240,10 @@ public class RunOnBehalfOfResolver
     {
         foreach (var (table, id) in targets)
         {
-            var decision = await _access.CheckAsync(userId, table, id, token).ConfigureAwait(false);
+            var (decision, reason) = await _access.CheckReadAsync(userId, table, id, token).ConfigureAwait(false);
             if (decision != NotificationRecipientDecision.Allowed)
             {
-                LogStatus(runId, decision == NotificationRecipientDecision.Refused ? "subject_refused" : "subject_unverified", errorType: null);
+                LogStatus(runId, (decision == NotificationRecipientDecision.Refused ? "subject_refused:" : "subject_unverified:") + reason, errorType: null);
                 return false;
             }
         }
