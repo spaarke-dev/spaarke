@@ -1285,7 +1285,8 @@ public static class DecisionActionCatalog
     private static DecisionActionDefinition[] SeparateIpLapse(DecisionActionDefinition[] lapse)
     {
         foreach (var clash in lapse.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
-                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Concat(IpPeriodCloseDefinitions).Concat(IpReinstateDefinitions).Any(s => s.Code == p.Code)))
+                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Concat(IpPeriodCloseDefinitions).Concat(IpReinstateDefinitions)
+                     .Concat(OnboardingDefinitions).Concat(MonitoringDefinitions).Any(s => s.Code == p.Code)))
         {
             throw new InvalidOperationException($"Action catalog: lapse code '{clash.Code}' is also a code of another set.");
         }

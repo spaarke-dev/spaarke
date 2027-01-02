@@ -91,7 +91,8 @@ internal static class IpUnfinishedList
     /// <summary>The right states that no priority is claimed, and a claimed link of it claims priority. Without a code and a time.</summary>
     internal const string PriorityStatement = "PRIORITY_STATEMENT";
 
-    /// <summary>A renewal period of the right has the outcome Not paid, and the right is not closed. Without a code and a time.</summary>
+    /// <summary>A renewal period of the right has the outcome Not paid, and the right is not closed. Without a code and a time. A period of a design item stays an entry after a
+    /// reinstatement too: what a reinstatement leaves behind is known for the right's own periods only.</summary>
     internal const string NotPaidNotClosed = "NOT_PAID_NOT_CLOSED";
 
     /// <summary>Every kind, in the order of the answer.</summary>

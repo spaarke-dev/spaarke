@@ -675,6 +675,17 @@ public sealed class IpUnfinishedListTests
         Exactly(await ReadAsync(), listed ? [Entry(IpUnfinishedList.NotPaidNotClosed, right)] : []);
     }
 
+    /// <summary>A reinstatement says which of the right's own periods it left behind, and nothing of a design item's: that period stays an entry.</summary>
+    [Fact]
+    public async Task APeriodOfADesignItem_StaysListedAfterAReinstatement()
+    {
+        var right = RightAt(N(1), DirectType);
+        NotPaid(right)["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", N(77));
+        Store(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(right, 4)));
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.NotPaidNotClosed, right));
+    }
+
     [Fact]
     public async Task WhenAReinstatementCannotBeChecked_TheKindIsSaidAsNotRead()
     {

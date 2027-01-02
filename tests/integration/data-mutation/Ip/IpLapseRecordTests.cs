@@ -196,6 +196,8 @@ public sealed class IpLapseRecordTests
         DecisionActionCatalog.TryGetIpRenewal(code, out _).Should().BeFalse();
         DecisionActionCatalog.TryGetIpPeriodClose(code, out _).Should().BeFalse();
         DecisionActionCatalog.TryGetIpReinstate(code, out _).Should().BeFalse();
+        DecisionActionCatalog.TryGetOnboarding(code, out _).Should().BeFalse();
+        DecisionActionCatalog.TryGetMonitoring(code, out _).Should().BeFalse();
     }
 
     /// <summary>A close by a person and a lapse by the system stay two kinds: each reader takes only its own.</summary>

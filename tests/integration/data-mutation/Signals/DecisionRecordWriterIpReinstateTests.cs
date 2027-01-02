@@ -322,7 +322,7 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
     public static TheoryData<string, string> EachWayWithEachCode()
     {
         var data = new TheoryData<string, string>();
-        foreach (var code in new[] { DecisionActionCatalog.IpReinstateCode, DecisionActionCatalog.IpRenewalLapsedCode })
+        foreach (var code in new[] { DecisionActionCatalog.IpReinstateCode, DecisionActionCatalog.IpRenewalLapsedCode, " IP-Reinstate ", "IP-Renewal-Lapsed" })
         {
             foreach (var way in new[]
                      {

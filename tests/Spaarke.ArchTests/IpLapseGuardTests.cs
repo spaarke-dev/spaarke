@@ -13,10 +13,10 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 (fact contract 1.15.0): the lapse of a right by a renewal period that was not paid is read in this build, and nothing makes one. Nobody asks IP's
 /// gateway for a period's last payable day (<see cref="IIpRulesEngineGateway.LastPayableDateAsync"/>), nobody asks for the check of a lapse record
-/// (<see cref="IpLapseRecord.CheckAsync"/>), only the catalog and that check have the record's action code, and nothing but a comparison has the outcome Not paid.
+/// (<see cref="IpLapseRecord.CheckAsync"/>), only the entry that refuses the record's action code asks the catalog for it, only the catalog and that check have the record's action code, and nothing but a comparison has the outcome Not paid.
 /// </summary>
 /// <remarks>
-/// <para><b>The lists are empty.</b> A caller is added here, by full signature, in the change that makes the call, under uac-r2's review.</para>
+/// <para><b>The lists are empty</b>, except for the entry that refuses the code. A caller is added here, by full signature, in the change that makes the call, under uac-r2's review.</para>
 /// <para><b>Enforced by this test</b> (compiled IL of <c>Sprk.Bff.Api</c>; for the outcome the server's sources), with must-fire controls (a call, a call in a lambda, a method
 /// group, the code in a method and in a lambda, the outcome in a write) and must-not-fire controls (the name alone, a comparison, a condition of a query).</para>
 /// <para><b>Not covered:</b> reflection, and the outcome's number without its name. The engine's sources are <see cref="RenewalOutcomeReadersGuardTests"/>'s.</para>
@@ -44,9 +44,21 @@ public sealed class IpLapseGuardTests
     /// <summary>The methods that may ask for the check of a lapse record.</summary>
     private static readonly IReadOnlySet<MemberSig> CheckCallers = new HashSet<MemberSig>();
 
-    private static IEnumerable<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> Pinned => DateQuestions.Select(q => (q, DateCallers)).Append((Check, CheckCallers));
+    /// <summary>The two ways to get the lapse's definition from the catalog.</summary>
+    private static readonly MemberSig CatalogList = Sig(Catalog, "get_IpLapseActions");
 
-    [Fact(DisplayName = "Lapse: nobody asks the gateway for a period's last payable day, and nobody asks for the check of a lapse record")]
+    private static readonly MemberSig CatalogLookup = Sig(Catalog, "TryGetIpLapse", "System.String", "Sprk.Bff.Api.Services.Signals.Actions.DecisionActionDefinition&");
+
+    /// <summary>The one method that looks the code up: it refuses a code that a person or a tool gives.</summary>
+    private static readonly IReadOnlySet<MemberSig> LookupCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", "ValidateGate", "Sprk.Bff.Api.Services.Signals.GateDecisionRecordRequest"),
+    };
+
+    private static IEnumerable<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> Pinned => DateQuestions.Select(q => (q, DateCallers))
+        .Append((Check, CheckCallers)).Append((CatalogList, new HashSet<MemberSig>())).Append((CatalogLookup, LookupCallers));
+
+    [Fact(DisplayName = "Lapse: nobody asks the gateway for a period's last payable day, nobody asks for the check of a lapse record, and only the refusing entry looks its code up")]
     public void NobodyAsks()
     {
         using var module = ModuleDefinition.ReadModule(typeof(IIpRulesEngineGateway).Assembly.Location);
@@ -55,7 +67,7 @@ public sealed class IpLapseGuardTests
         var problems = Pinned.SelectMany(p => IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, p.Target, p.Callers, module)
             .Concat(DeclarationProblems(module, p.Target, "pinned target"))).ToList();
 
-        Assert.True(problems.Count == 0, "These have a closed list of callers, empty today:\n  " + string.Join("\n  ", problems));
+        Assert.True(problems.Count == 0, "These have a closed list of callers:\n  " + string.Join("\n  ", problems));
     }
 
     [Fact(DisplayName = "Lapse: a caller that is not listed fires, as a call, in a lambda and as a method group; the name alone does not (controls)")]
@@ -70,6 +82,7 @@ public sealed class IpLapseGuardTests
                  {
                      nameof(IpLapseControl.AsksTheGateway), nameof(IpLapseControl.AsksInALambda), nameof(IpLapseControl.AsksAsAMethodGroup),
                      nameof(IpLapseControl.AsksOneGateway), nameof(IpLapseControl.ChecksARecord),
+                     nameof(IpLapseControl.TakesTheDefinition), nameof(IpLapseControl.LooksTheCodeUp),
                  })
         {
             Assert.Contains(name, problems);
@@ -158,6 +171,10 @@ internal static class IpLapseControl
 
     internal static Task<IpLapseRecordTrust> ChecksARecord(Entity record, IpRenewalDecisionRow row, ApplicationRecordIdentities identities) =>
         IpLapseRecord.CheckAsync(record, Guid.Empty, row, identities, CancellationToken.None);
+
+    internal static string TakesTheDefinition() => DecisionActionCatalog.IpLapseActions[0].Code;
+
+    internal static bool LooksTheCodeUp(string code) => DecisionActionCatalog.TryGetIpLapse(code, out _);
 
     internal static string NamesTheCode() => DecisionActionCatalog.IpRenewalLapsedCode;
 
