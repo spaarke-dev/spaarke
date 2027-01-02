@@ -305,6 +305,7 @@ const PolymorphicPicker = PolymorphicPickerRaw as unknown as React.ComponentType
 import { IInputs } from './generated/ManifestTypes';
 import {
   applyRegardingSelection,
+  regardingCatalogForHost,
   resolveAllowedCatalog,
   type IRegardingSelection,
   type IResolverWriteContext,
@@ -318,7 +319,7 @@ import type { ISecureFlagReader } from './handlers/bffWrites';
 // in index.ts and the manifest attributes on every release (SRFR-033).
 // ---------------------------------------------------------------------------
 
-const BUILD_DATE = '2027-01-01';
+const BUILD_DATE = '2027-01-02';
 
 /**
  * spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the warning shown when the BFF saved a re-file with some of the
@@ -960,8 +961,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
 
   // Allowed regarding targets (subset of TODO_REGARDING_CATALOG).
   const catalog = React.useMemo<readonly ITodoRegardingTargetCatalogEntry[]>(
-    () => resolveAllowedCatalog(context.parameters.regardingTargets?.raw),
-    [context.parameters.regardingTargets?.raw]
+    () => regardingCatalogForHost(hostEntity, resolveAllowedCatalog(context.parameters.regardingTargets?.raw)),
+    [hostEntity, context.parameters.regardingTargets?.raw]
   );
 
   const pickerCatalog = React.useMemo<RecordTypeCatalogEntry[]>(() => adaptCatalogForPicker(catalog), [catalog]);

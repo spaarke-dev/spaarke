@@ -52,7 +52,13 @@ jest.mock('@spaarke/ui-components', () => {
     getXrm: jest.requireActual('../../../shared/Spaarke.UI.Components/src/utils/xrmContext').getXrm,
     applyResolverFields: jest.fn().mockResolvedValue({ recordNumber: null, displayName: null }),
     // The confirm path's write handler (applyRegardingSelection) — stubbed so a confirm reaches applyResolverFields.
-    discoverNavProps: jest.fn().mockResolvedValue([]),
+    discoverNavProps: jest.fn().mockResolvedValue([
+      { columnName: 'sprk_regardingmatter', navPropName: 'sprk_RegardingMatter', referencedEntity: 'sprk_matter' },
+      { columnName: 'sprk_regardingperson', navPropName: 'sprk_RegardingPerson', referencedEntity: 'contact' },
+    ]),
+    findHostRegardingLookup: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/services/PolymorphicResolverService'
+    ).findHostRegardingLookup,
     findRegardingCatalogEntry: (catalog: { entityType: string }[], entityType: string) =>
       catalog.find(c => c.entityType === entityType),
     nullRecordNumberWhenTargetHasNone: jest.fn(),
@@ -857,7 +863,9 @@ describe('CommunicationConnectionsApp — RegardingResolver card parity (task 13
       refile.mockReset();
       refile.mockResolvedValue(undefined);
       navProps.mockReset();
-      navProps.mockResolvedValue([]);
+      navProps.mockResolvedValue([
+        { columnName: 'sprk_regardingmatter', navPropName: 'sprk_RegardingMatter', referencedEntity: 'sprk_matter' },
+      ]);
     });
 
     it("the Confirm's filing answered 409 refile_unfinished: the status is advanced and the slot stands confirmed, with the warning", async () => {

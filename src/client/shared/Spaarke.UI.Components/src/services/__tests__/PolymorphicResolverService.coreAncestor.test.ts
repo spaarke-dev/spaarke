@@ -66,6 +66,7 @@ function hostTodoNavProps(): INavPropEntry[] {
       referencedEntity: 'sprk_communication',
     },
     { columnName: 'sprk_regardingevent', navPropName: 'sprk_RegardingEvent', referencedEntity: 'sprk_event' },
+    { columnName: 'sprk_regardingdocument', navPropName: 'sprk_RegardingDocument', referencedEntity: 'sprk_document' },
     {
       columnName: 'sprk_regardingrecordtype',
       navPropName: 'sprk_RegardingRecordType',
