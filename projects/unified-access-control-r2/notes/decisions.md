@@ -4440,3 +4440,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: rules 405o S2c-2: four build questions answered (private notes); full SHA due after PR 5208 is on master.
 - 2027-01-02: rules 405o S2c-2: order of switch-on and kept decisions agreed with conditions (private notes).
 - 2027-01-02: rules engine: data list received; ruling due from uac-r2 before a rules release is used outside dev (private notes).
+- 2027-01-02: PR 5208 (IP, DEF-66): AGREE carried to 6d843f284cc68af2a934f07db85e207018d7c1f4 (two unreachable names removed plus clean master merge), same terms.
