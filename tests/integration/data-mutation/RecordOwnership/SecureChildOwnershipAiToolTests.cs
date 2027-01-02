@@ -461,11 +461,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     }
 
     [Fact]
-    public async Task CreateRecord_AnUnfiledCommunication_IsStillCreatedAsTheUser_E1()
+    public async Task CreateRecord_AnUnfiledThread_IsStillCreatedAsTheUser_E1()
     {
-        // The resolver keeps an unfiled communication's creator (escalation E1, pending the main session's reconciliation
-        // with owner round 5) — G5 follows the resolver, it does not override it.
-        var result = await CreateRecord("sprk_communication", ("sprk_name", JsonSerializer.SerializeToElement("Note")));
+        // The resolver keeps an unfiled thread's creator (escalation E1) — G5 follows the resolver, it does not override it.
+        var result = await CreateRecord("sprk_communicationthread", ("sprk_name", JsonSerializer.SerializeToElement("Note")));
 
         result.Success.Should().BeTrue(result.ErrorMessage);
         _user.Posts.Should().ContainSingle();

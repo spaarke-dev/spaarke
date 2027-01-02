@@ -36,7 +36,7 @@ namespace Sprk.Bff.Api.Services.Ai.Diagnostics;
 /// four words; Prompt Shield and groundedness are one text record each; Document
 /// Intelligence's resource-details read is free. Together a fraction of a cent per H13 run.</para>
 /// <para>Content Safety goes through <see cref="ContentSafetyProbeHttpClientName"/>: the production client's timeout
-/// is the Prompt Shield budget (~550 ms), short enough that a probe through it would report a timeout instead of the
+/// is the limit of a groundedness check, short enough that a probe through it would report a timeout instead of the
 /// identity's answer. The probe client carries the same base address and the same <see cref="ContentSafetyAuthHandler"/>.</para>
 /// </remarks>
 public sealed class AiKeylessProbe : IAiKeylessProbe

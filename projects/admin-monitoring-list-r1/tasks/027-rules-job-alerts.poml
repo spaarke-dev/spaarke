@@ -3,7 +3,7 @@
   <metadata>
     <title>Rules: job outside the BFF</title>
     <phase>3 More producers and e-mail</phase>
-    <gate>blocked: the completion message of the rules job in spaarke-rules-engine-r1</gate>
+    <gate>waits for 414e in spaarke-rules-engine-r1, which builds it</gate>
     <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>

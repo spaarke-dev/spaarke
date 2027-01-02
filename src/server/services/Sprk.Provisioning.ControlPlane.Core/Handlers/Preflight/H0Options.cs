@@ -35,7 +35,7 @@
 //   Mirror the SKILL.md Step 2 BAT-10 defaults (smb=700, enterprise=2500,
 //   dedicated=5000 USD/month). Task 229 (D-12): the shared-trial tier is
 //   retired — every tier is a budget class for ONE dedicated customer stamp
-//   (customer.bicep, about $360/month fixed before usage). The keys of the
+//   (customer.bicep, about $417/month fixed before usage). The keys of the
 //   built-in table are the accepted tiers (CostEnvelopeIntake.Tiers, the
 //   intake.schema.json `tier` enum). Operators can change a tier's ceiling:
 //       "H0": { "TierMonthlyCostCeilingsUsd": { "smb": 800, ... } }

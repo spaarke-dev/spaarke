@@ -105,7 +105,7 @@ public sealed class RefileWriterAfterRefileHookTests
         await Core().UpdateAsync(
             new UpdateRecordActionInput(
                 "sprk_communication", Communication, FieldMappings: null,
-                LegacyFields: new Dictionary<string, string?> { ["sprk_subject"] = "Re: invoice" }, Lookups: null),
+                LegacyFields: new Dictionary<string, string?> { ["sprk_name"] = "Invoice" }, Lookups: null),
             CancellationToken.None);
 
         _writes.Should().ContainSingle();
@@ -146,7 +146,7 @@ public sealed class RefileWriterAfterRefileHookTests
     {
         await Handler().UpdateAsync(
             "sprk_communication", Communication,
-            new Dictionary<string, object?> { ["sprk_subject"] = "Re: invoice" },
+            new Dictionary<string, object?> { ["sprk_name"] = "Invoice" },
             ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
 
         _writes.Should().ContainSingle();
@@ -288,7 +288,7 @@ public sealed class RefileWriterAfterRefileHookTests
     public async Task DataverseUpdateHandler_ANullTextColumn_RunsNoStep()
     {
         await Handler().UpdateAsync(
-            "sprk_communication", Communication, new Dictionary<string, object?> { ["sprk_subject"] = null },
+            "sprk_communication", Communication, new Dictionary<string, object?> { ["sprk_name"] = null },
             ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
 
         _writes.Should().ContainSingle();
@@ -301,7 +301,7 @@ public sealed class RefileWriterAfterRefileHookTests
         await Core().UpdateAsync(
             new UpdateRecordActionInput(
                 "sprk_communication", Communication, FieldMappings: null,
-                LegacyFields: new Dictionary<string, string?> { ["sprk_subject"] = null }, Lookups: null),
+                LegacyFields: new Dictionary<string, string?> { ["sprk_name"] = null }, Lookups: null),
             CancellationToken.None);
 
         _writes.Should().ContainSingle();

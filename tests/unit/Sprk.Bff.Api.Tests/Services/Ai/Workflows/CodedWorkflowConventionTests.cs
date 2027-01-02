@@ -137,6 +137,37 @@ public sealed class CodedWorkflowConventionTests
             "the Null-Object peer's fail-fast behavior must flow through class-ref invocation");
     }
 
+    // ─── Every registered workflow is classified ───
+
+    /// <summary>Every registered workflow, and whether it only reads. A new one fails the test below until it is listed with its reason.</summary>
+    private static readonly Dictionary<string, bool> OnlyReads = new()
+    {
+        [nameof(DailyBriefingCollector)] = true, // queries records as the caller and returns them
+        [nameof(DailyBriefingNarrator)] = true, // calls the model on its arguments and returns the text
+        [nameof(Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow)] = true, // returns the summary; the disposition of its Binding saves it
+        [nameof(Sprk.Bff.Api.Services.Ai.Workflows.SendUploadNotificationWorkflow)] = false, // its result is an email to be sent
+    };
+
+    [Fact]
+    public void EveryRegisteredWorkflow_IsClassified()
+    {
+        using var provider = BuildProviderWithScan();
+        using var scope = provider.CreateScope();
+        var registry = scope.ServiceProvider.GetRequiredService<ICodedWorkflowRegistry>();
+        var registered = registry.GetRegisteredWorkflowClassRefs();
+
+        NotClassified(registered).Should().BeEmpty();
+        registered.Should().HaveCount(OnlyReads.Count, "the list names only registered workflows");
+        foreach (var name in registered)
+        {
+            registry.GetWorkflow(name)!.OnlyReads.Should().Be(OnlyReads[name], $"{name} is listed so");
+        }
+
+        NotClassified([.. registered, "AnotherWorkflow"]).Should().Equal("AnotherWorkflow");
+
+        static IEnumerable<string> NotClassified(IEnumerable<string> names) => names.Where(n => !OnlyReads.ContainsKey(n));
+    }
+
     // ─── Arrange helpers ───
 
     /// <summary>
