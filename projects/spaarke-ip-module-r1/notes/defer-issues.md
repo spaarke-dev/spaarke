@@ -932,6 +932,8 @@ rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update th
 
 2026-12-29, with rules-engine-r1. Owner D-21a lets a person change the decision until the period is paid or the right has lapsed, away from "Do not pay" only until the lapse date. The decision writer (W5) has the rule; needed are a typed route and an action on the renewal period, with a preview, a reason for "Do not pay" and the line about a payment under way. Tell rules-engine-r1 when it lands: the text of `rules.exec.period_abandonment_kept` then points to it.
 
+2027-01-02: the routes, the record and the page are on master, switched off (PR #5208, 1cfb9b5319). Open: the button on the renewal period (ribbon and form; not offered where the route answers 503), a sentence of its own for a decision value the route does not know, a test of a take-over of "Do not pay" after the lapse date, one run in a real browser, and the switch-on in the order of `release-order.md`.
+
 ## DEF-67 (#4943): the renewal routes follow the caller's rights on the renewal rows
 
 Closing a period by hand, reporting one as closed by mistake and reinstating a right show details of renewal rows. These follow the caller's rights on the renewal rows, as the renewal facts do; a route that changes a row asks for Write on it, too. The routes of DEF-66 do so from the start. With a guard. After the renewal facts slice has landed.
