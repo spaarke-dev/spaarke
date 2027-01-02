@@ -54,7 +54,7 @@ Status: part A (scripts, write refusal) is merged; nothing live. C1 (evaluator) 
 
 ## C2: the baseline pass (`SignalBaseline`)
 
-Built 2026-12-31. Nothing calls it yet; 045 calls `BaselineBatchAsync`, 046 `BaselineRecordAsync`. No endpoint, no job, and no DI registration: a class without a caller needs none, so 045 adds it.
+Built 2026-12-31. Task 045 calls `BaselineBatchAsync` (`045-baseline-pass.md`, part 045b) and task 046 `BaselineRecordAsync`. Part 045b added that a batch call reads the batch again while it writes (`batch_changed`), the list of live hits that stand as Baselined, and the row version and time of the call.
 
 ### What it does
 
@@ -112,4 +112,5 @@ Agreed with the rules owner and built in task 045, part 045a. What is stored, wh
 - One start of `signal-reevaluation`: 22:40:43Z to 22:41:35Z, 50.9 s, succeeded. 8 policies, 196 hits, 3 written, 1 closed, 182 unchanged, 0 refused, 0 policy failures.
 - The unflagged To Do raised one `POL-TODO-OVERDUE` Signal; the flagged one raised none.
 - Afterwards the flag was cleared, and the Signal, both To Dos and the matter were deleted. Flagged rows on the ten tables before and after: 0. Signals with resolution Baselined: 0.
+- The first nightly run on that build, 2027-01-02 02:30:00Z to 02:30:53Z, succeeded: 8 policies, 195 hits, 2 written (`POL-TASK-OVERDUE`), 2 closed as ConditionCleared (`POL-TASK-DUESOON`), 0 refused, 0 policy failures. Flagged rows and Baselined Signals: 0.
 - Not measured: one evaluation started by an event, and the pass of one record (046).
