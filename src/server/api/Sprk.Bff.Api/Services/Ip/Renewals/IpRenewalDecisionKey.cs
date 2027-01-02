@@ -334,13 +334,11 @@ internal static class IpRenewalDecisionKey
         null => PaymentStepNotStated,
         IpRenewalDecisionRules.PipelineUnprocessed => "UNPROCESSED",
         IpRenewalDecisionRules.PipelineReminderSent => "REMINDER_SENT",
-        IpRenewalDecisionRules.PipelineInstructedToPay => "INSTRUCTED_TO_PAY",
         IpRenewalDecisionRules.PipelineInstructedToAbandon => "INSTRUCTED_TO_ABANDON",
         IpRenewalDecisionRules.PipelinePaidAwaitingReceipt => "PAID_AWAITING_RECEIPT",
         IpRenewalDecisionRules.PipelineReceiptReceived => "RECEIPT_RECEIVED",
         IpRenewalDecisionRules.PipelineClosed => "CLOSED",
         IpRenewalDecisionRules.PipelineAbandoned => "ABANDONED",
-        IpRenewalDecisionRules.PipelineLapsed => "LAPSED",
         { } other => "OPT" + other.ToString(CultureInfo.InvariantCulture),
     };
 
