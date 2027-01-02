@@ -332,7 +332,7 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
         with open(standard, encoding="utf-8") as f:
             topics = pp.parse(f.read(), pp.load_catalogue(self.topics))["topics"]
         term = E2E.term_position(next(t["preferred"] for t in topics if t["id"] == "nda.term"))
-        return E2E.golden_plan(template, topics, term)[0]
+        return E2E.golden_plan(template, topics, term)
 
     def run_cli(self, plan, standard=STANDARD):
         path = os.path.join(self.tmp, "plan.json")
@@ -353,7 +353,7 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
         """Review F3: the whole-clause edits are the standard's own model language, filled in for each mutual
         standard in positions/, and --check-plan holds them to it (warnings none: the wording is the standard's)."""
         positions = os.path.join(ACC, "practices", "nda", "positions")
-        known = {"Spaarke NDA – Mutual v1.3.md": 2}  # whole clauses checked
+        known = {"Spaarke NDA – Mutual v1.3.md": 1}  # whole clauses checked
         seen = 0
         for name in sorted(os.listdir(positions)):
             path = os.path.join(positions, name)
@@ -372,16 +372,28 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
                 self.assertEqual(len(reps), 1)
                 self.assertEqual(pp.whole_clause_text(reps[0]).strip(), topics["nda.representatives"]["model_language"])
                 law = [e for e in plan["edits"] if e.get("topic") == "nda.governing-law-venue"]
-                if topics["nda.governing-law-venue"].get("model_language"):
-                    self.assertEqual([e.get("replace") for e in law], [topics["nda.governing-law-venue"]["model_language"]])
-                else:
-                    self.assertTrue(law and all(pp.whole_clause_text(e) is None for e in law))
+                # The law is edited to a party's home state; the venue is asked about in a comment, never edited.
+                self.assertEqual([(e["find"], e.get("replace")) for e in law],
+                                 [("Travis County, Texas", None), ("State of Texas.", "Delaware")])
                 if name in known:
                     self.assertEqual(rep["checked"], known[name])
                 text = json.dumps(plan, ensure_ascii=False)
                 self.assertNotIn("{{", text)
                 self.assertNotIn("choose", plan["edits"][0])
         self.assertGreaterEqual(seen, 1)
+
+    def test_no_comment_says_that_we_would_accept_less(self):
+        """A comment can reach the other side, so none names our fallback (the plan and the skill's comment library)."""
+        names = re.compile(r"\b(our|standard) (standard )?fallback\b|accept any version|would accept", re.I)
+        self.assertRegex("30 days, our standard fallback.", names)  # must fire
+        for e in self.plan["edits"]:
+            self.assertNotRegex(e.get("comment") or "", names)
+        with open(os.path.join(ACC, "practices", "nda", "skills", "spaarke-nda-review", "references",
+                               "comment-library.md"), encoding="utf-8") as f:
+            examples = [ln for ln in f if ln.startswith("|")]
+        self.assertGreater(len(examples), 5)
+        for line in examples:
+            self.assertNotRegex(line, names)
 
     def test_the_representatives_sentence_is_not_said_twice(self):
         """Review F3: the plan appended the v1.2 responsibility sentence to the v1.3 clause, saying the point twice."""

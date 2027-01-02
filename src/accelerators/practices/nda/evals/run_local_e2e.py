@@ -15,12 +15,11 @@ standard:
     replaces the entry: "when_model_language" (the topic has model language) with an optional "containing" (the
     model language contains that text, for example a whole clause that defines its term); an alternative with no
     condition is the default. Representatives: the whole clause when the standard's model language is one,
-    else its sentence added to the clause. Governing law and venue: the standard's clause when it has one.
+    else its sentence added to the clause.
 What --check-plan holds to the standard's wording: whole clauses only (find "*", or an insertion that adds a full
-sentence), the Representatives edit and, with a standard that has governing-law model language, that clause.
+sentence): the Representatives edit.
 Mechanics only (not checked for wording): every surgical edit (a find/replace inside a clause, a phrase insertion),
-the governing-law edits of a standard with no governing-law model language (the default alternative, named in the
-report), and the non-solicitation edits, which no standard gives model language for (n/a or none: the fallback
+the governing-law edit (the state only; the venue is a comment, never an edit), and the non-solicitation edits, which no standard gives model language for (n/a or none: the fallback
 is reached by surgical changes).
 Runs the same scripts and flags as spaarke-nda-review's SKILL.md steps 3, 5, 6 and 7 (copied by hand; the
 build's cli-drift gate checks that every flag SKILL.md uses exists in the script), on:
@@ -102,9 +101,8 @@ def _holds(alternative, topics):
 
 def golden_plan(template, topics, term):
     """The golden plan for a standard: the template (parsed JSON) with each {"choose": [...]} entry replaced by the
-    edits of its first alternative that holds, and every token filled. Returns (plan, notes): notes name each
-    alternative taken whose wording is not checked ("wording_not_checked")."""
-    edits, notes = [], []
+    edits of its first alternative that holds, and every token filled."""
+    edits = []
     for entry in template["edits"]:
         if "choose" not in entry:
             edits.append(entry)
@@ -113,10 +111,7 @@ def golden_plan(template, topics, term):
         if alt is None:
             raise ValueError(f"no alternative of a choose entry holds for this standard: {entry['choose']!r:.200}")
         edits.extend(alt["edits"])
-        if alt.get("wording_not_checked"):
-            notes.append(alt["wording_not_checked"])
-    plan = _fill({**template, "edits": edits}, topics, term)
-    return plan, notes
+    return _fill({**template, "edits": edits}, topics, term)
 
 
 def shipped_baseline(engines, refs):
@@ -146,10 +141,8 @@ def main(argv):
         template = json.load(f)
     refs = os.path.join(os.path.dirname(os.path.abspath(engines)), "references")
     provenance, version, term, topics = shipped_baseline(engines, refs)
-    golden, notes = golden_plan(template, topics, term)
+    golden = golden_plan(template, topics, term)
     golden["provenance"], golden["review_basis"]["version"] = provenance, version
-    for note in notes:
-        print(f"wording not checked: {note}")
     failures, report = [], []
     for name, extra in CASES:
         stem = name[:-5]

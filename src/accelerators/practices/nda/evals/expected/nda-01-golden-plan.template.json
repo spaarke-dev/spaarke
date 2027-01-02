@@ -64,7 +64,7 @@
       "old": "ten",
       "replace": "thirty",
       "topic": "nda.oral-disclosure",
-      "comment": "Extended the written-summary window for oral disclosures to 30 days, our standard fallback.",
+      "comment": "Extended the written-summary window for oral disclosures to 30 days.",
       "summary": {
         "n": 2,
         "section": "§1 Oral disclosure",
@@ -204,7 +204,7 @@
       "find": "Nothing in this Agreement restricts either party from using any ideas, concepts or know-how retained in the unaided memory of its personnel.",
       "replace": "Intentionally Omitted.",
       "topic": "nda.residuals",
-      "comment": "Escalate: residuals clause lets either party use information retained in memory. Deleted; senior approval needed to accept any version.",
+      "comment": "Escalate: residuals clause lets either party use information retained in memory. Deleted; refer to senior counsel if the counterparty insists.",
       "summary": {
         "n": 9,
         "section": "§8 Residuals",
@@ -278,62 +278,34 @@
     },
 
     {
-      "choose": [
-        {
-          "when_model_language": "nda.governing-law-venue",
-          "edits": [
-            {
-              "para": "14. Governing Law",
-              "find": "*",
-              "replace": "{{model_language:nda.governing-law-venue}}",
-              "topic": "nda.governing-law-venue",
-              "comment": "Escalate: exclusive venue in Texas, where neither party is based. Replaced with the standard's governing law and venue clause; confirm the business preference.",
-              "summary": {
-                "n": 13,
-                "section": "§14 Governing Law",
-                "bookmark": "NDA_Sec14",
-                "issue": "Exclusive venue where neither party is based",
-                "revision": "The standard's clause",
-                "priority": "Medium"
-              }
-            }
-          ]
-        },
-        {
-          "wording_not_checked": "nda.governing-law-venue: the standard has no model language for it, so the plan reaches its Preferred position (Delaware law, non-exclusive Delaware courts) by surgical edits",
-          "edits": [
-            {
-              "para": "14. Governing Law",
-              "find": "exclusive jurisdiction",
-              "old": "exclusive",
-              "replace": "non-exclusive",
-              "topic": "nda.governing-law-venue"
-            },
-            {
-              "para": "14. Governing Law",
-              "find": "Travis County, Texas",
-              "replace": "the State of Delaware",
-              "topic": "nda.governing-law-venue"
-            },
-            {
-              "para": "14. Governing Law",
-              "find": "State of Texas.",
-              "old": "Texas",
-              "replace": "Delaware",
-              "topic": "nda.governing-law-venue",
-              "comment": "Escalate: exclusive venue in Texas, where neither party is based. Proposed Delaware law with non-exclusive Delaware courts; confirm the business preference.",
-              "summary": {
-                "n": 13,
-                "section": "§14 Governing Law",
-                "bookmark": "NDA_Sec14",
-                "issue": "Exclusive venue where neither party is based",
-                "revision": "Delaware; non-exclusive",
-                "priority": "Medium"
-              }
-            }
-          ]
-        }
-      ]
+      "para": "14. Governing Law",
+      "find": "Travis County, Texas",
+      "topic": "nda.governing-law-venue",
+      "comment": "Escalate: exclusive courts in Texas, where neither party is based. Left as drafted; please confirm which courts the business wants.",
+      "summary": {
+        "n": 13,
+        "section": "§14 Venue",
+        "bookmark": "NDA_Sec14",
+        "issue": "Exclusive venue where neither party is based",
+        "revision": "Confirm venue (comment only)",
+        "priority": "Medium"
+      }
+    },
+    {
+      "para": "14. Governing Law",
+      "find": "State of Texas.",
+      "old": "Texas",
+      "replace": "Delaware",
+      "topic": "nda.governing-law-venue",
+      "comment": "Changed the governing law to Delaware, where Bluefin Robotics is incorporated; neither party has a Texas connection.",
+      "summary": {
+        "n": 14,
+        "section": "§14 Governing Law",
+        "bookmark": "NDA_Sec14",
+        "issue": "Law of a state neither party is in",
+        "revision": "Delaware law",
+        "priority": "Medium"
+      }
     }
   ]
 }
