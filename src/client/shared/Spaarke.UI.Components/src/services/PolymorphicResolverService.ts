@@ -403,6 +403,47 @@ export function buildRecordUrl(entityLogicalName: string, recordId: string): str
 // ---------------------------------------------------------------------------
 
 /**
+ * True when a column name or Web API payload key is part of a row's FILING: a `sprk_regarding…` lookup (its
+ * `@odata.bind`) or one of the ADR-024 resolver fields (`sprk_regardingrecordtype`/`…id`/`…name`/`…url`/`…number`).
+ * Navigation properties carry the schema-name casing (`sprk_RegardingMatter@odata.bind`), so the comparison ignores case.
+ * The server applies the same rule (`ChildRecordEndpoints.IsFilingColumn`); both are held to
+ * `tests/fixtures/regarding-lookups/host-lookups.json`.
+ */
+export function isFilingKey(key: string): boolean {
+  const name = key.endsWith('@odata.bind') ? key.slice(0, -'@odata.bind'.length) : key;
+  const lower = name.toLowerCase();
+  return lower.startsWith('sprk_regarding') && lower.length > 'sprk_regarding'.length;
+}
+
+/** What a person sees when the host's lookups could not be read ({@link discoverNavProps} gave none). */
+export const REGARDING_LOOKUPS_UNREAD_MESSAGE =
+  'The fields of this record could not be read. Nothing was saved. Try again in a moment.';
+
+/** What a person sees when the host has no regarding lookup for the picked record's type. */
+export const NO_REGARDING_LOOKUP_MESSAGE =
+  'This record cannot be related to a record of that type. Select a record of another type. Nothing was saved.';
+
+/**
+ * The host's own regarding lookup to `referencedEntity`, or `undefined` when it has none (#5206).
+ *
+ * Only filing columns ({@link isFilingKey}) count, whatever other lookups to the same table the host has.
+ * `lookupAttribute` is preferred when the host has it. Otherwise the host's one regarding lookup to that table is taken,
+ * because its name can differ per host (a contact is `sprk_regardingperson` on `sprk_communication`). Two or more without
+ * an exact match give `undefined`: the choice is never a guess.
+ */
+export function findHostRegardingLookup(
+  hostNavProps: INavPropEntry[],
+  referencedEntity: string,
+  lookupAttribute?: string
+): INavPropEntry | undefined {
+  const regarding = hostNavProps.filter(n => n.referencedEntity === referencedEntity && isFilingKey(n.columnName));
+  const wanted = lookupAttribute?.toLowerCase();
+  return (
+    regarding.find(n => n.columnName.toLowerCase() === wanted) ?? (regarding.length === 1 ? regarding[0] : undefined)
+  );
+}
+
+/**
  * Find a navigation property by referenced entity and optional column hint.
  *
  * With several relationships to the same entity, the hint disambiguates in this order:
@@ -621,8 +662,9 @@ export function _resetNavPropCacheForTests(entityLogicalName?: string): void {
  *                                  returns the Primary Name; used as fallback
  *                                  for the resolved display-name write per
  *                                  SRFR-052)
- * @param entityLookupHint          Hint for finding the entity-specific
- *                                  nav-prop (e.g. "matter")
+ * @param entityLookupHint          Full column name of the regarding lookup, needed
+ *                                  only when the host has several to this entity
+ *                                  ({@link findHostRegardingLookup})
  * @param options                   Optional trailing options (introduced by
  *                                  FR-A4-01 for the record-number extension;
  *                                  extended by SRFR-052 for display-name
@@ -651,7 +693,7 @@ export async function applyResolverFields(
   const cleanRecordId = cleanGuid(parentRecordId);
 
   // 1. Bind entity-specific regarding lookup
-  const entityNavProp = findNavProp(navProps, parentEntityLogicalName, entityLookupHint);
+  const entityNavProp = findHostRegardingLookup(navProps, parentEntityLogicalName, entityLookupHint)?.navPropName;
   if (entityNavProp) {
     entity[`${entityNavProp}@odata.bind`] = `/${parentEntitySet}(${cleanRecordId})`;
   } else {
@@ -1411,6 +1453,13 @@ export async function buildRegardingSelectionPayload(
   options?: IApplyResolverFieldsOptions,
   fetchImpl: typeof fetch = globalThis.fetch
 ): Promise<IRegardingSelectionPayloadResult> {
+  // #5206: a record type the host has no regarding lookup for is refused; nothing is read or written.
+  const targetLookup = findHostRegardingLookup(hostNavProps, target.entityType, target.lookupAttribute);
+  if (!targetLookup) {
+    const error = hostNavProps.length === 0 ? REGARDING_LOOKUPS_UNREAD_MESSAGE : NO_REGARDING_LOOKUP_MESSAGE;
+    return { success: false, ancestor: { status: 'no-ancestor', stamps: [] }, unstampable: [], error };
+  }
+
   // --- 1. Derivation first. A failure here aborts before any payload exists.
   const ancestor = await deriveCoreAncestorStamps(webApi, target.entityType, recordId, fetchImpl);
   if (ancestor.status === 'error') {
@@ -1429,8 +1478,8 @@ export async function buildRegardingSelectionPayload(
   //        has. The union matters: a host whose catalog omits a core lookup
   //        (sprk_todo has no service-request entry) would otherwise never clear
   //        a stale stamp on reparent.
-  const clearTargets: Array<{ entityType: string; lookupAttribute: string; navPropHint?: string }> = [
-    ...catalog.map(c => ({ entityType: c.entityType, lookupAttribute: c.lookupAttribute, navPropHint: c.navPropHint })),
+  const clearTargets: Array<{ entityType: string; lookupAttribute: string }> = [
+    ...catalog.map(c => ({ entityType: c.entityType, lookupAttribute: c.lookupAttribute })),
     ...CORE_ANCESTOR_LOOKUPS.map(c => ({ entityType: c.entityType, lookupAttribute: c.lookupAttribute })),
   ];
   const seenClear = new Set<string>();
@@ -1438,7 +1487,7 @@ export async function buildRegardingSelectionPayload(
     if (other.entityType === target.entityType) continue;
     if (seenClear.has(other.lookupAttribute.toLowerCase())) continue;
     seenClear.add(other.lookupAttribute.toLowerCase());
-    const navProp = findHostNavPropForLookup(hostNavProps, other.entityType, other.lookupAttribute, other.navPropHint);
+    const navProp = findHostRegardingLookup(hostNavProps, other.entityType, other.lookupAttribute)?.navPropName;
     if (!navProp) continue; // Column absent on this host — writing it would 400.
     payload[`${navProp}@odata.bind`] = null;
   }
@@ -1452,7 +1501,7 @@ export async function buildRegardingSelectionPayload(
     target.entitySet,
     recordId,
     recordName,
-    target.navPropHint,
+    targetLookup.columnName,
     options
   );
 
@@ -1460,7 +1509,7 @@ export async function buildRegardingSelectionPayload(
   const unstampable: string[] = [];
   for (const stamp of ancestor.stamps) {
     if (stamp.entityType === target.entityType) continue; // Already bound by step 3.
-    const navProp = findHostNavPropForLookup(hostNavProps, stamp.entityType, stamp.lookupAttribute);
+    const navProp = findHostRegardingLookup(hostNavProps, stamp.entityType, stamp.lookupAttribute)?.navPropName;
     if (!navProp) {
       unstampable.push(stamp.lookupAttribute);
       console.warn(
@@ -1473,30 +1522,4 @@ export async function buildRegardingSelectionPayload(
   }
 
   return { success: true, payload, ancestor, resolverResult, unstampable };
-}
-
-/**
- * Resolve the host nav-prop name for a regarding lookup column, or `undefined`
- * when the host has no such column.
- *
- * Matches on the DISCOVERED column name first (exact, unambiguous) and falls
- * back to the historical `referencedEntity` + hint heuristic so existing
- * catalog-driven callers keep their current resolution behaviour.
- *
- * @internal — exported for the ancestor-derivation tests.
- */
-export function findHostNavPropForLookup(
-  hostNavProps: INavPropEntry[],
-  referencedEntity: string,
-  lookupAttribute: string,
-  navPropHint?: string
-): string | undefined {
-  const byColumn = hostNavProps.find(n => n.columnName.toLowerCase() === lookupAttribute.toLowerCase());
-  if (byColumn) return byColumn.navPropName;
-
-  const hint = navPropHint?.toLowerCase();
-  const byEntity = hostNavProps.find(
-    n => n.referencedEntity === referencedEntity && (!hint || n.columnName.toLowerCase().includes(hint))
-  );
-  return byEntity?.navPropName;
 }

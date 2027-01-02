@@ -195,6 +195,10 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
         "valid; open the Create Invoice wizard from the matter, project or work assignment and submit the invoice there.";
 
+    /// <summary>The rejection message for a create of a message (<see cref="RecordTableRules.RefuseMessageCreate"/>), with the code.</summary>
+    internal static string MessageCreateBlockedMessage(RecordOwnerResolution refused) =>
+        $"The record was NOT created: {refused.Reason} ({refused.RefusalCode}).";
+
     /// <summary>spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): the policy and its versions, written only by their typed writers (their own refusal words).</summary>
     internal const string PolicyTable = "sprk_policy";
 
@@ -398,6 +402,10 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         if (IsCreatedOnlyByItsWriter(tablename))
             return ToolValidationResult.Failure(CreatedOnlyByItsWriterCreateBlockedMessage(tablename));
 
+        // A message is created only by the services that own message rows, the same hard block; email.draft drafts one.
+        if (RecordTableRules.RefuseMessageCreate(tablename) is { } messageCreate)
+            return ToolValidationResult.Failure(MessageCreateBlockedMessage(messageCreate));
+
         // Task 017 review F-2 (AIR2-034): a column the service refuses at step 2 is refused before the dialog, not after the
         // user confirms it.
         if (BlockedColumnBeforeSuspend(tablename, item) is { } blocked)
@@ -557,6 +565,14 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         {
             return LogOutcome(context, tablename,
                 Error(tool, CreatedOnlyByItsWriterCreateBlockedMessage(tablename), ToolErrorCodes.ValidationFailed, startedAt),
+                stopwatch);
+        }
+
+        // Defense in depth (ValidateChat already rejects): a message is created only by the services that own message rows.
+        if (RecordTableRules.RefuseMessageCreate(tablename) is { } messageCreate)
+        {
+            return LogOutcome(context, tablename,
+                Error(tool, MessageCreateBlockedMessage(messageCreate), ToolErrorCodes.ValidationFailed, startedAt),
                 stopwatch);
         }
 

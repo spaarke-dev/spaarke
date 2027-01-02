@@ -35,6 +35,8 @@ Canonical text of the same policy (what `sprk_triggerpolicy` holds and `Hash` ha
 {"columns":{"sprk_matter":{"sprk_matterstatus":"status","sprk_mattertype":"code","sprk_opendate":"date"}},"default":"baseline","schemaVersion":1,"tables":{"sprk_matter":{"dontMonitorWhen":[{"name":"inactive-status","when":[{"statusIn":["2"]}]}],"liveWhen":[{"name":"active-from-cutoff","when":[{"statusIn":["1"]},{"date":"sprk_opendate","onOrAfter":"2026-01-01"}]}],"openFutureDoLaneLive":true}}}
 ```
 
+A policy with a rule on a code of a lookup has one more section, `codeColumns`, and codes of its own: `045-baseline-pass.md`.
+
 ## Decisions
 
 1. **One hash.** `ImportTriggerPolicy.HashOfCanonicalJson` (lowercase hex SHA-256 of the UTF-8 text) is the only definition. `ImportBatchStateMachine.PolicyHashOf` now delegates to it (it was the same algorithm, so stored hashes and the 036 tests are unchanged). The approval hashes the stored text as it is; a consumer calls `ParseApproved(stored, approvedHash)`, which re-canonicalises and compares. If the stored text were not canonical, the comparison fails, so a consumer only ever decides on exactly the approved text.

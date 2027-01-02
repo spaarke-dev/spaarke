@@ -18,6 +18,9 @@ namespace Spaarke.Dataverse.Onboarding;
 /// <para><b>The document</b> (schema version 1; shown indented here, stored canonical):</para>
 /// <code>
 /// {
+///   "codeColumns": {                              // only when a rule tests a lookup: table → column → where its codes are
+///     "sprk_matter": { "sprk_mattertype": { "column": "sprk_code", "table": "sprk_mattertype_ref" } }
+///   },
 ///   "columns": {                                  // the catalog the policy was validated against: table → column → kind
 ///     "sprk_matter": { "sprk_matterstatus": "status", "sprk_mattertype": "code", "sprk_opendate": "date" }
 ///   },
@@ -39,6 +42,9 @@ namespace Spaarke.Dataverse.Onboarding;
 /// <para><b>Predicates</b> (closed set, no free expressions): <c>{"statusIn":[codes]}</c> on the table's one status column;
 /// <c>{"code":column,"in":[codes]}</c>; <c>{"code":column,"notIn":[codes]}</c>; <c>{"date":column,"onOrAfter":"yyyy-MM-dd"}</c>. A
 /// rule is a named conjunction; an empty <c>when</c> always holds. Rule order is meaningful and kept.</para>
+/// <para><b>Codes on a lookup.</b> A rule tests a lookup to a reference table by the trimmed text of that table's match column, which
+/// <c>codeColumns</c> names. The section holds exactly the lookups that a rule tests, and a policy without one has no section. Validation
+/// makes it (<see cref="TriggerPolicyCodeColumns.BindAsync"/>); the parser cannot know that a column is a lookup.</para>
 /// <para><b>Canonical form</b>: object keys sorted ordinally at every level, no insignificant whitespace, arrays (rules, predicates,
 /// codes) in declared order, <c>openFutureDoLaneLive</c> always written, strings escaped by the default <see cref="System.Text.Encodings.Web.JavaScriptEncoder"/>
 /// (only printable ASCII is written as is).</para>
@@ -55,11 +61,24 @@ public sealed class ImportTriggerPolicy
     public const int MaxLength = 64_000;
 
     private readonly SortedDictionary<string, TriggerPolicyTable> _tables;
+    private readonly SortedDictionary<string, SortedDictionary<string, TriggerPolicyCodeColumn>> _codeColumns = new(StringComparer.Ordinal);
     private readonly string _canonicalJson;
 
-    internal ImportTriggerPolicy(TriggerPolicyColumns columns, IEnumerable<KeyValuePair<string, TriggerPolicyTable>> tables)
+    internal ImportTriggerPolicy(
+        TriggerPolicyColumns columns, IEnumerable<KeyValuePair<string, TriggerPolicyTable>> tables,
+        IEnumerable<(string Table, string Column, TriggerPolicyCodeColumn Source)>? codeColumns = null)
     {
         Columns = columns;
+        foreach (var (table, column, source) in codeColumns ?? [])
+        {
+            if (!_codeColumns.TryGetValue(table, out var ofTable))
+            {
+                _codeColumns[table] = ofTable = new SortedDictionary<string, TriggerPolicyCodeColumn>(StringComparer.Ordinal);
+            }
+
+            ofTable[column] = source;
+        }
+
         _tables = new SortedDictionary<string, TriggerPolicyTable>(StringComparer.Ordinal);
         foreach (var (table, entry) in tables)
         {
@@ -75,6 +94,24 @@ public sealed class ImportTriggerPolicy
 
     /// <summary>The policy's tables and their rules, keyed by logical name (ordinal).</summary>
     public IReadOnlyDictionary<string, TriggerPolicyTable> Tables => _tables;
+
+    /// <summary>The <c>codeColumns</c> section: each lookup whose codes a rule tests, with the place of its codes; empty without one.</summary>
+    public IEnumerable<(string Table, string Column, TriggerPolicyCodeColumn Source)> CodeColumns =>
+        _codeColumns.SelectMany(table => table.Value.Select(column => (table.Key, column.Key, column.Value)));
+
+    /// <summary>Where the codes of the lookup <paramref name="column"/> are, or null when <c>codeColumns</c> does not name it.</summary>
+    public TriggerPolicyCodeColumn? CodeColumnOf(string table, string column) => _codeColumns.GetValueOrDefault(table)?.GetValueOrDefault(column);
+
+    /// <summary>The columns of <paramref name="table"/> that <paramref name="rules"/> test, with their kinds; <c>statusIn</c> tests the
+    /// status column.</summary>
+    public IReadOnlyDictionary<string, TriggerPolicyColumnKind> ColumnsTestedBy(string table, IEnumerable<TriggerPolicyRule> rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        return rules.SelectMany(rule => rule.When)
+            .Select(predicate => predicate.Column ?? Columns.StatusColumnOf(table)!) // a valid policy has a status column where a rule tests one
+            .Distinct(StringComparer.Ordinal)
+            .ToDictionary(column => column, column => Columns.ColumnsOf(table)![column], StringComparer.Ordinal);
+    }
 
     /// <summary>Lowercase hex SHA-256 (64 characters) of <see cref="ToCanonicalJson"/>.</summary>
     public string Hash { get; }
@@ -265,6 +302,26 @@ public sealed class ImportTriggerPolicy
         {
             writer.WriteStartObject();
 
+            if (_codeColumns.Count > 0)
+            {
+                writer.WriteStartObject("codeColumns");
+                foreach (var (table, columns) in _codeColumns)
+                {
+                    writer.WriteStartObject(table);
+                    foreach (var (column, source) in columns)
+                    {
+                        writer.WriteStartObject(column);
+                        writer.WriteString("column", source.Column);
+                        writer.WriteString("table", source.Table);
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
             writer.WriteStartObject("columns");
             foreach (var table in Columns.Tables)
             {
@@ -361,6 +418,11 @@ public sealed record TriggerPolicyTable(
     IReadOnlyList<TriggerPolicyRule> LiveWhen,
     IReadOnlyList<TriggerPolicyRule> DontMonitorWhen,
     bool OpenFutureDoLaneLive);
+
+/// <summary>Where the codes of a lookup are: a reference table and its match column.</summary>
+/// <param name="Table">The table the lookup points at.</param>
+/// <param name="Column">The column of it whose trimmed text is the code.</param>
+public sealed record TriggerPolicyCodeColumn(string Table, string Column);
 
 /// <summary>A named conjunction of predicates; an empty <paramref name="When"/> always holds.</summary>
 public sealed record TriggerPolicyRule(string Name, IReadOnlyList<TriggerPolicyPredicate> When);

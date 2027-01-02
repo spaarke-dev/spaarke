@@ -266,6 +266,15 @@ internal sealed partial class RecordCreationService
                 refusedWrite.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode);
         }
 
+        // The message columns of a communication, over the mapped columns too: the per-rule ask skips such a rule first, so this
+        // only fires if the mapping ever lets one through, and then nothing is written.
+        if (RecordTableRules.RefuseMessageColumns(table, patch.Keys.Where(mapped.Contains)) is { } messageColumn)
+        {
+            _logger.LogError("[RECORD-REPAIR] {Table} {Id}: the repair write names a message column ({Code}); nothing was written",
+                table, id, messageColumn.RefusalCode);
+            return Outcome(RecordRepairStatus.Skipped, messageColumn.RefusalCode!);
+        }
+
         // fm task 056 (owner 2026-11-22, Q5): a private message is never filed. Repair maps into an existing communication, so its
         // one write asks the private-message guard on every column it sends (app-only read; a fault is a failed read, nothing
         // written; a private message is skipped with the code, nothing written).
@@ -1395,12 +1404,13 @@ internal sealed partial class RecordCreationService
     /// Why <paramref name="column"/> of a <paramref name="table"/> row is never written by Repair's mapping, or <c>null</c>:
     /// the app-only refusal every generic writer asks (<see cref="InheritedAccessPermission.RefuseAppOnlyWrite"/>, asked per
     /// rule as the field-mapping push asks it) — a document's Access Permission and own-narrowing record, and its D7 links
-    /// (#2170), and on every table the owner and the creator (#2247). Its code is the reason reported.
+    /// (#2170), and on every table the owner and the creator (#2247) — and the message columns of a communication
+    /// (<see cref="RecordTableRules.RefuseMessageColumns"/>). Its code is the reason reported.
     /// </summary>
     private static string? DocumentServerOwnedRefusal(string table, string column) =>
         InheritedAccessPermission.RefuseAppOnlyWrite(table, [column]) is { } refused
             ? refused.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode
-            : null;
+            : RecordTableRules.RefuseMessageColumns(table, [column])?.RefusalCode;
 
     /// <summary>The <paramref name="columns"/> <see cref="DocumentServerOwnedRefusal"/> refuses, each with its code.</summary>
     private static Dictionary<string, string> ServerOwnedRefusals(string table, IEnumerable<string> columns)

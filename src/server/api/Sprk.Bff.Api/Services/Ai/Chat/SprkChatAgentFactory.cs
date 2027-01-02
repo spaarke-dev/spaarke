@@ -335,10 +335,8 @@ public class SprkChatAgentFactory
     /// spaarkeai-assistant-enhancements-r2 FR-A3 (Active-tab awareness / focus-stamp): the
     /// <c>WorkspaceTab.Id</c> of the tab the user has explicitly focused, sourced from the client
     /// focus-stamp (<c>ChatSendMessageRequest.ActiveContext.TabId</c>). Forwarded to
-    /// <see cref="BuildWorkspaceStateBlock"/> so the "(active)" label prefers the explicit focus-stamp
-    /// over the legacy <c>UpdatedAt</c>-most-recent heuristic. The active tab then contributes its
-    /// COMPACT content shape while background tabs stay metadata-only (FR-A4, ADR-015 Path A). Default
-    /// <c>null</c> = no focus-stamp → the <c>UpdatedAt</c> fallback governs unchanged (backward compatible).
+    /// <see cref="BuildWorkspaceStateBlock"/>, which labels that tab "(active)". Default
+    /// <c>null</c> = no focus-stamp: no tab is labeled.
     /// </param>
     /// <param name="liveTabs">
     /// spaarkeai-assistant-enhancements-r3 task 011 (FR-03 re-point): the LIVE open workspace tabs,
@@ -360,6 +358,10 @@ public class SprkChatAgentFactory
     /// </param>
     /// <param name="turnScanInput">
     /// The parts of this turn's composed message, for the prompt check. Null = the message is scanned whole, as the prompt.
+    /// </param>
+    /// <param name="outerSafetyPerimeter">
+    /// For a nested turn: the answer of the message check of the turn that it runs in, which the nested turn takes over when there is
+    /// none (<see cref="SafetyPerimeterSignal"/>). Null for a turn of its own.
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
@@ -400,6 +402,7 @@ public class SprkChatAgentFactory
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
         ChatTurnScanInput? turnScanInput = null,
+        SafetyPerimeterSignal? outerSafetyPerimeter = null,
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
@@ -800,12 +803,11 @@ public class SprkChatAgentFactory
         // Its PRODUCER — PromptShieldChatMiddleware — is wired onto the live pipeline (below, outermost)
         // ONLY when AiSafety:PromptShield:ChatPipelineEnabled=true (default false = byte-identical to
         // pre-F-8). When enabled we create ONE per-turn signal holder shared between the gate wrap-sites
-        // (readers, via the overlay-2 probe) and the shield middleware (the writer). When disabled the
-        // holder stays null and the gate probe stays null exactly as before this task — no scan, no
-        // block, unfed overlay.
+        // (readers) and the shield middleware (the writer). When disabled the holder is null — no scan, no
+        // block, unfed overlay. The holder of a nested turn lies over the one of the turn that it runs in.
         var promptShieldChatEnabled =
             PromptShieldChatMiddleware.IsChatPipelineEnabled(_serviceProvider.GetService<IConfiguration>());
-        var safetyPerimeterSignal = promptShieldChatEnabled ? new SafetyPerimeterSignal() : null;
+        var safetyPerimeterSignal = promptShieldChatEnabled ? new SafetyPerimeterSignal(outerSafetyPerimeter) : null;
 
         for (var i = 0; i < tools.Count; i++)
         {
@@ -814,15 +816,19 @@ public class SprkChatAgentFactory
                 && PendingPlanManager.RequiresConfirmation(declaredClass))
             {
                 // dispatchUncertaintyProbe stays null (no live routing-confidence producer reaches this
-                // gate; ambiguity is covered by layer 1 — the agent asking). safetyPerimeterDegradedProbe
-                // now reads THIS turn's PromptShield fail-open verdict from the shared signal when the
-                // shield is enabled; otherwise it stays null (unfed overlay, byte-identical to pre-F-8).
-                // The value flows from the probe — never hardcoded (the anti-shim gate tests fail if it were).
+                // gate; ambiguity is covered by layer 1 — the agent asking). The gate reads THIS turn's
+                // PromptShield fail-open verdict from the shared signal when a tool is called; the signal is
+                // null when the shield is off.
                 tools[i] = new SideEffectGateAIFunction(
                     adapter, declaredClass, _serviceProvider, tenantId, sessionId, _logger, sseWriter,
-                    safetyPerimeterDegradedProbe: safetyPerimeterSignal is null
-                        ? null
-                        : () => safetyPerimeterSignal.Degraded);
+                    safetyPerimeter: safetyPerimeterSignal);
+            }
+            else if (safetyPerimeterSignal is not null
+                && tools[i] is ToolHandlerToAIFunctionAdapter ungated
+                && !ChatToolHandlerReads.OnlyReads(ungated.Tool))
+            {
+                // Its row asks for no confirmation, and its handler does more than read.
+                tools[i] = new UnansweredCheckAIFunction(ungated, safetyPerimeterSignal, sessionId, _logger);
             }
         }
 
@@ -884,8 +890,9 @@ public class SprkChatAgentFactory
                     // (elicitation_modal event); null on non-chat surfaces (degrades to
                     // loop elicitation inside the tool). modelTierOverride (task 011) rides
                     // along the same way — captured once per turn, forwarded verbatim.
+                    // safetyPerimeterSignal is the holder that the gate above reads; null when the shield is off.
                     tools.Add(new BindingCapabilityTool(
-                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride));
+                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride, safetyPerimeterSignal));
                 }
 
                 _logger.LogInformation(
@@ -1557,12 +1564,9 @@ public class SprkChatAgentFactory
     /// </para>
     /// <para>
     /// <b>Active tab convention</b> (spaarkeai-assistant-enhancements-r2 FR-A3/A4): when a
-    /// client focus-stamp is supplied (<paramref name="activeContextTabId"/> matching a visible
-    /// tab's <c>Id</c>), THAT tab is labeled "(active)" — preferred over the legacy
-    /// <c>UpdatedAt</c>-most-recent heuristic. When no focus-stamp is present (or it matches no
-    /// visible tab), the <c>UpdatedAt</c>-max tab is labeled active (backward-compatible fallback,
-    /// preserved from task 053). The active tab contributes its COMPACT content shape; background
-    /// tabs contribute metadata-only fields (FR-A4, ADR-015 Path A exception).
+    /// client focus-stamp names a listed tab (<paramref name="activeContextTabId"/> matching its
+    /// <c>Id</c>), that tab is listed first and labeled "(active)". Otherwise no tab is labeled.
+    /// The other tabs are listed by <c>UpdatedAt</c>, most recent first.
     /// </para>
     /// </remarks>
     internal const int WorkspaceStateBlockMaxChars = 500;
@@ -1610,26 +1614,20 @@ public class SprkChatAgentFactory
 
         if (visible.Count == 0 && activeItem is null) return string.Empty;
 
-        // Default ordering: most-recent UpdatedAt first (preserved from task 053 v1).
+        // Most recent UpdatedAt first.
         var ordered = visible.OrderByDescending(p => p.Tab.UpdatedAt).ToList();
 
-        // spaarkeai-assistant-enhancements-r2 FR-A3: prefer the explicit client focus-stamp over
-        // the UpdatedAt-most-recent heuristic. When the stamp's tabId matches a visible tab, hoist
-        // it to the front so it becomes "Tab 1 (active)". When there is no stamp — or the stamp
-        // matches no visible tab (stale/closed tab) — the UpdatedAt-max tab stays active (backward-
-        // compatible fallback). Deterministic labeling only; no intent classification (ADR-039).
-        // After this hoist, the active tab is ALWAYS at index 0.
-        if (!string.IsNullOrWhiteSpace(activeContextTabId))
+        // The active tab is the listed one that the client focus-stamp names; it goes first. A missing, blank or
+        // unmatched stamp leaves no tab active. Deterministic labeling only; no intent classification (ADR-039).
+        var stampIndex = string.IsNullOrWhiteSpace(activeContextTabId)
+            ? -1
+            : ordered.FindIndex(p => string.Equals(p.Tab.Id, activeContextTabId, StringComparison.Ordinal));
+        var hasActiveTab = stampIndex >= 0;
+        if (stampIndex > 0)
         {
-            var stampIndex = ordered.FindIndex(p =>
-                string.Equals(p.Tab.Id, activeContextTabId, StringComparison.Ordinal));
-            if (stampIndex > 0)
-            {
-                var active = ordered[stampIndex];
-                ordered.RemoveAt(stampIndex);
-                ordered.Insert(0, active);
-            }
-            // stampIndex == 0 → already active; stampIndex < 0 → no match → UpdatedAt fallback.
+            var active = ordered[stampIndex];
+            ordered.RemoveAt(stampIndex);
+            ordered.Insert(0, active);
         }
 
         var sb = new System.Text.StringBuilder();
@@ -1637,13 +1635,17 @@ public class SprkChatAgentFactory
         if (ordered.Count > 0)
         {
             sb.Append("\n\n## Workspace State\n");
-            sb.Append("The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            sb.Append(hasActiveTab
+                ? "The tab the user is currently focused on, plus any tabs they have marked visible to the assistant. Each tab is IDENTITY ONLY — type + label + which one is active (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n"
+                : "The tabs the user has marked visible to the assistant. Each tab is IDENTITY ONLY — type + label (ADR-015: no raw user text, no widget bodies, no ambient content). To act on a tab's content, fetch it by id via the appropriate tool.\n");
+            if (!hasActiveTab && activeItem is null)
+                sb.Append("None of them is marked as the active one: when the user means one of these tabs without naming it, ask which one.\n");
 
             var truncatedAt = -1;
             for (var i = 0; i < ordered.Count; i++)
             {
                 var (tab, state) = ordered[i];
-                var isActive = i == 0;
+                var isActive = hasActiveTab && i == 0;
                 var activeMarker = isActive ? " (active)" : "";
 
                 // R3 task 011 (FR-03): the per-tab emission is TRIMMED to EXACTLY

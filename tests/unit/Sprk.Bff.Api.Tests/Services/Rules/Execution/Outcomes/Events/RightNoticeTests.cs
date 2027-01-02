@@ -423,6 +423,60 @@ public sealed class RightNoticeTests
         NothingMade();
     }
 
+    [Theory(DisplayName = "a right that names no family is a retry")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoFamilyNamed_IsARetry(bool stamped)
+    {
+        _world.RightRow = () => RightWithoutFamily(stamped);
+
+        (await MakeAsync()).Should().Be(new RightNoticeResult(RightNoticeOutcome.Retry, Code: RightNotice.PeopleUnreadableCode));
+        NothingMade();
+        _world.AccessAsked.Should().Equal((MissWorld.UserA, EngineEventColumns.EngineRightTable, MissWorld.Right));
+
+        _world.RightRow = new MissWorld().RightRow;
+        (await MakeAsync()).Outcome.Should().Be(RightNoticeOutcome.Made);
+        Assigned.Should().Equal(MissWorld.ContactA);
+    }
+
+    [Fact(DisplayName = "a person who cannot read the right is left out, also when the right names no family")]
+    public async Task NoFamilyNamed_ADefiniteNoStays()
+    {
+        _world.RightRow = () => RightWithoutFamily(stamped: false);
+        _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Refused;
+
+        (await MakeAsync()).Should().Match<RightNoticeResult>(r => r.Outcome == RightNoticeOutcome.Made && r.IsUnassigned);
+    }
+
+    [Theory(DisplayName = "a right that could not be read is a retry, and a person who cannot read it is left out")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheRightCouldNotBeRead(bool refused)
+    {
+        _world.RightRow = () => throw new TimeoutException("read");
+        if (refused)
+            _world.AccessOf[MissWorld.UserA] = NotificationRecipientDecision.Refused;
+
+        (await MakeAsync()).Outcome.Should().Be(refused ? RightNoticeOutcome.Made : RightNoticeOutcome.Retry);
+        _world.AccessAsked.Should().HaveCount(1);
+    }
+
+    [Fact(DisplayName = "the right is read once for a contact, after the contact's user and before the access check")]
+    public async Task TheRightIsReadOnce_BeforeTheAccess()
+    {
+        await MakeAsync();
+
+        _world.Journal.Where(step => step is "right" or "access").Should().Equal("right", "access");
+    }
+
+    private static Entity RightWithoutFamily(bool stamped)
+    {
+        var row = new Entity("sprk_ipright", MissWorld.Right);
+        if (stamped)
+            row["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", MissWorld.Family);
+        return row;
+    }
+
     [Theory(DisplayName = "405d: with no people of the caller's it goes to the engine's normal order for the Action, under the same access check")]
     [InlineData(true)]
     [InlineData(false)]

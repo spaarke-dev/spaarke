@@ -48,7 +48,7 @@ public sealed class ArmCostEnvelopeCheckerTests
     private const string RunId = "run-abcdef";
 
     // Envelope default from H13AcceptanceOptions (task 229: one envelope for every tenancy model).
-    private const decimal DedicatedStampEnvelope = 400m;
+    private const decimal DedicatedStampEnvelope = 455m;
     private const decimal DriftAdvisoryThreshold = 0.20m;
 
     // ---------- Silent-fail defense (a): missing SubscriptionId ----------
@@ -87,14 +87,14 @@ public sealed class ArmCostEnvelopeCheckerTests
     [Fact]
     public async Task CheckAsync_UnderThreshold_IssuesGenuineArmPostAndReturnsPass()
     {
-        // Extrapolate to 380 USD monthly (drift = -5% vs 400 USD envelope; well
+        // Extrapolate to 432 USD monthly (drift = -5% vs 455 USD envelope; well
         // within the 20% advisory band -- both directions count per abs(drift)>threshold).
         // Reverse the extrapolation to derive the MTD figure the ARM response should
         // report so the test is deterministic regardless of what day-of-month it runs.
         var now = DateTime.UtcNow;
         var daysInMonth = DateTime.DaysInMonth(now.Year, now.Month);
         var daysElapsed = Math.Max(1, now.Day);
-        var mtdForTargetMonthly380 = 380m * daysElapsed / daysInMonth;
+        var mtdForTargetMonthly432 = 432m * daysElapsed / daysInMonth;
 
         var handler = ArmSdkTestFakes.NewHandler(request =>
         {
@@ -103,7 +103,7 @@ public sealed class ArmCostEnvelopeCheckerTests
             request.RequestUri!.AbsolutePath.Should().Contain(
                 $"/subscriptions/{SubscriptionId}/providers/Microsoft.CostManagement/query",
                 "must issue the real CostManagement subscription-scoped query endpoint");
-            return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, CostBodies.QueryResultBody(mtdForTargetMonthly380));
+            return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, CostBodies.QueryResultBody(mtdForTargetMonthly432));
         });
 
         var checker = NewChecker(handler);
@@ -112,7 +112,7 @@ public sealed class ArmCostEnvelopeCheckerTests
         result.ExpectedMonthlyUsd.Should().Be(DedicatedStampEnvelope);
         result.ExceedsAdvisoryThreshold.Should().BeFalse();
         Math.Abs(result.DriftFraction).Should().BeLessThan(DriftAdvisoryThreshold,
-            "380 USD is 5% below the 400 USD envelope; well within the 20% advisory band");
+            "432 USD is 5% below the 455 USD envelope; well within the 20% advisory band");
         handler.RequestedUris.Should().Contain(
             uri => uri.AbsolutePath.Contains("Microsoft.CostManagement/query"),
             "asserts the CostManagement query endpoint was invoked over HTTP");
@@ -123,7 +123,7 @@ public sealed class ArmCostEnvelopeCheckerTests
     [Fact]
     public async Task CheckAsync_OverThreshold_ReturnsExceedsTrue()
     {
-        // Model2Dedicated envelope = 400 USD. Massive per-day cost extrapolates way over.
+        // Model2Dedicated envelope = 455 USD. Massive per-day cost extrapolates way over.
         var handler = ArmSdkTestFakes.NewHandler(_ =>
             ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, CostBodies.QueryResultBody(10_000m)));
 
@@ -132,7 +132,7 @@ public sealed class ArmCostEnvelopeCheckerTests
 
         result.ExceedsAdvisoryThreshold.Should().BeTrue();
         result.DriftFraction.Should().BeGreaterThan(DriftAdvisoryThreshold,
-            "10000+ mtd is well beyond the 20% drift band around the 400 USD envelope");
+            "10000+ mtd is well beyond the 20% drift band around the 455 USD envelope");
         result.Summary.Should().Contain("exceeds=True");
         result.Summary.Should().Contain("tenancyModel=Model2");
     }

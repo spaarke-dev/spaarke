@@ -39,7 +39,7 @@ internal sealed class RenewalFindingAssignee
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _readers = new RightReaderCheck(people, scopes, _logger, Producer, identities ?? throw new ArgumentNullException(nameof(identities)));
+        _readers = new RightReaderCheck(_dataverse, people, scopes, _logger, Producer, identities ?? throw new ArgumentNullException(nameof(identities)));
     }
 
     /// <summary>The paralegal named for the right now. No matter, a matter that does not exist and one with no paralegal are all nobody.</summary>

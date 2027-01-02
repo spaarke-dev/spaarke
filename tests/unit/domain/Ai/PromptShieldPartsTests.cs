@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
@@ -27,8 +29,10 @@ public sealed class PromptShieldPartsTests
 
     private readonly CapturingLogger _log = new();
 
-    /// <summary>One for the process: it keeps whether a scan has completed.</summary>
-    private readonly PromptShieldTelemetry _process = new();
+    private readonly FakeTimeProvider _time = new();
+
+    /// <summary>The measurements of other classes arrive too; those of a test arrive in its own flow.</summary>
+    private static readonly AsyncLocal<object?> Recorder = new();
 
     // ── dividing the text ───────────────────────────────────────────────────────────────
 
@@ -243,75 +247,209 @@ public sealed class PromptShieldPartsTests
         service.Calls.Should().HaveCountLessThanOrEqualTo(PromptShieldService.MaxCallsAtOnce);
     }
 
-    [Theory]
-    [InlineData(false, 50, 1_000, true)] // typed message alone, after a completed scan: the configured limit
-    [InlineData(true, 50, 300, false)] // with a document: longer than the configured limit
-    [InlineData(true, 50, 30_000, true)] // with a document: still a limit
-    [InlineData(true, 10_000, 2_500, false)] // a longer configured limit counts for documents too
-    public async Task Scan_OneCall_EndsAtItsLimit(bool withDocument, int configuredMs, int answerAfterMs, bool timesOut)
-    {
-        await FirstScan();
-        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(answerAfterMs) };
-        var request = new PromptShieldRequest("hello", withDocument ? ["name.txt\ntext"] : null);
-
-        var result = await Shield(service, configuredMs).ScanAsync(request).WaitAsync(TimeSpan.FromSeconds(20));
-
-        service.Calls.Should().ContainSingle();
-        result.FailedOpen.Should().Be(timesOut);
-        result.InputNotAccepted.Should().BeFalse();
-    }
+    // ── the time limits ─────────────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(50, 300, false)] // longer than the configured limit
-    [InlineData(50, 30_000, true)] // still a limit
-    [InlineData(10_000, 2_500, false)] // a longer configured limit stays
-    public async Task FirstScan_OfATypedMessage_HasALongerLimit(int configuredMs, int answerAfterMs, bool timesOut)
+    [InlineData("hello", false, false)]
+    [InlineData("hello", true, false)]
+    [InlineData(Marker, false, true)]
+    [InlineData(Marker, true, true)]
+    public async Task Scan_OneCall_AnAnswerJustBeforeTheLimit_Counts(string text, bool inDocument, bool refused)
     {
-        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(answerAfterMs) };
+        var request = inDocument ? new PromptShieldRequest("hello", [text]) : new PromptShieldRequest(text);
 
-        var result = await Shield(service, configuredMs).ScanAsync(new PromptShieldRequest("hello")).WaitAsync(TimeSpan.FromSeconds(20));
-
-        result.FailedOpen.Should().Be(timesOut);
-    }
-
-    [Fact]
-    public async Task AScan_WhileTheFirstOneRuns_HasTheLongerLimitToo()
-    {
-        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(300) };
-
-        var results = await Task.WhenAll(
-            Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("one")),
-            Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("two")));
-
-        results.Should().OnlyContain(r => !r.FailedOpen);
-    }
-
-    [Theory]
-    [InlineData("none")]
-    [InlineData("error")]
-    public async Task AfterAScanWithoutAnAnswer_TheLongerLimitStays(string firstAnswer)
-    {
-        var service = new ContentSafety
-        {
-            StatusFor = body => body.Contains("error") ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK,
-            DelayFor = body => body.Contains("none") ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(300),
-        };
-
-        var first = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest(firstAnswer)).WaitAsync(TimeSpan.FromSeconds(20));
-        var second = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("hello"));
-
-        first.FailedOpen.Should().BeTrue();
-        second.FailedOpen.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task Scan_InParts_HasItsOwnLimit()
-    {
-        var service = new ContentSafety { DelayFor = _ => TimeSpan.FromMilliseconds(300) };
-
-        var result = await Shield(service, timeoutMs: 50).ScanAsync(new PromptShieldRequest("hello", [Numbered(20_000)]));
+        var result = await ScanOnFakeTime(request, answerAfterMs: 1_900, waitMs: 1_900);
 
         result.FailedOpen.Should().BeFalse();
+        result.IsBlocked.Should().Be(refused);
+        result.LatencyMs.Should().Be(1_900);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Scan_OneCall_WithoutAnAnswerAtTwoSeconds_HasNoAnswer(bool withDocument)
+    {
+        var result = await ScanOnFakeTime(
+            new PromptShieldRequest("hello", withDocument ? ["name.txt\ntext"] : null), answerAfterMs: null, waitMs: 2_000);
+
+        result.Should().BeEquivalentTo(PromptShieldResult.FailOpen(2_000));
+    }
+
+    [Fact]
+    public async Task Scan_InParts_AnAnswerJustBeforeTenSeconds_Counts()
+    {
+        var result = await ScanOnFakeTime(
+            new PromptShieldRequest("hello", [Numbered(20_000)]), answerAfterMs: 9_900, waitMs: 9_900, calls: 3);
+
+        result.FailedOpen.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Scan_InParts_WithoutAnAnswerAtTenSeconds_HasNoAnswer()
+    {
+        var result = await ScanOnFakeTime(
+            new PromptShieldRequest("hello", [Numbered(20_000)]), answerAfterMs: null, waitMs: 10_000, calls: 3);
+
+        result.Should().BeEquivalentTo(PromptShieldResult.FailOpen(10_000));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("abc")]
+    [InlineData("1e3")]
+    [InlineData("99999999999")]
+    [InlineData("10001")]
+    [InlineData("1999")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    public async Task WithoutAUsableSetting_TheLimitOfOneCallIsTwoSeconds(string? configured)
+    {
+        var justBefore = await ScanOnFakeTime(new PromptShieldRequest("hello"), answerAfterMs: 1_999.5, waitMs: 1_999.5, configured);
+        var atTheLimit = await ScanOnFakeTime(new PromptShieldRequest("hello"), answerAfterMs: null, waitMs: 2_000, configured);
+
+        justBefore.FailedOpen.Should().BeFalse();
+        atTheLimit.FailedOpen.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("2000", 2_000)]
+    [InlineData("3000", 3_000)]
+    [InlineData("10000", 10_000)]
+    public async Task AUsableSetting_IsTheLimitOfOneCall(string configured, int limitMs)
+    {
+        var justBefore = await ScanOnFakeTime(new PromptShieldRequest("hello"), limitMs - 0.5, limitMs - 0.5, configured);
+        var atTheLimit = await ScanOnFakeTime(new PromptShieldRequest("hello"), answerAfterMs: null, waitMs: limitMs, configured);
+
+        justBefore.FailedOpen.Should().BeFalse();
+        atTheLimit.FailedOpen.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(20, 1, 2_000)]
+    [InlineData(20_000, 3, 10_000)]
+    public async Task AScanOverItsLimit_IsRecordedWithTheLimit_AndNotAsALatency(int documentChars, int calls, int limitMs)
+    {
+        using var listener = Listen(out var measurements);
+
+        await ScanOnFakeTime(new PromptShieldRequest("hello", [Numbered(documentChars)]), answerAfterMs: null, waitMs: limitMs, calls: calls);
+
+        measurements.Should().Equal(
+            $"ai_safety_prompt_shield_over_limit_total limit_ms={limitMs}", "ai.safety.shield_evaluations outcome=failed_open_timeout");
+        var line = _log.Lines.Should().ContainSingle().Which;
+        line.Should().Contain($"over the limit: no answer in full within limitMs={limitMs}.").And.NotContainEquivalentOf("latency");
+    }
+
+    [Fact]
+    public async Task AnAnsweredScan_IsRecordedAsALatency_AndNotAsOverItsLimit()
+    {
+        using var listener = Listen(out var measurements);
+
+        await ScanOnFakeTime(new PromptShieldRequest("hello"), answerAfterMs: 1_900, waitMs: 1_900);
+
+        measurements.Should().Equal(
+            "ai_safety_prompt_shield_latency_ms outcome=safe,fail_open_cause=-", "ai.safety.shield_evaluations outcome=completed");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "failed_open_input")]
+    [InlineData(HttpStatusCode.Forbidden, "failed_open_auth")]
+    public async Task AScanOverItsLimit_WithARefusedPart_KeepsItsCause_AndIsRecordedWithTheLimit(HttpStatusCode status, string outcome)
+    {
+        using var listener = Listen(out var measurements);
+        var service = new ContentSafety
+        {
+            Time = _time,
+            StatusFor = body => body.Contains("FIRSTPART") ? status : HttpStatusCode.OK,
+            DelayFor = body => body.Contains("FIRSTPART") ? TimeSpan.Zero : Timeout.InfiniteTimeSpan,
+        };
+
+        // One part more than are sent at once: the last one starts when the answer to the refused one has been read.
+        const int calls = PromptShieldService.MaxCallsAtOnce + 1;
+        var file = "FIRSTPART" + Numbered(Max + (calls - 2) * (Max - Overlap));
+        var scan = Shield(service, time: _time).ScanAsync(new PromptShieldRequest("hello", [file]));
+        for (var i = 0; i < calls; i++)
+        {
+            (await service.Waiting.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+        }
+
+        _time.Advance(TimeSpan.FromSeconds(10));
+        await scan.WaitAsync(TimeSpan.FromSeconds(30));
+
+        measurements.Should().Equal(
+            "ai_safety_prompt_shield_over_limit_total limit_ms=10000", $"ai.safety.shield_evaluations outcome={outcome}");
+        _log.Lines.Should().ContainSingle().Which.Should().Contain("limitMs=10000").And.NotContainEquivalentOf("latency");
+    }
+
+    [Fact]
+    public async Task ATextOfTooManyParts_WhoseCallsAreAllAnswered_IsRecordedAsALatency()
+    {
+        using var listener = Listen(out var measurements);
+        var tooLong = Max + PromptShieldService.MaxCalls * (Max - Overlap);
+
+        await Shield(new ContentSafety()).ScanAsync(new PromptShieldRequest("hello", [Numbered(tooLong)]));
+
+        measurements.Should().Equal(
+            "ai_safety_prompt_shield_latency_ms outcome=fail_open,fail_open_cause=input", "ai.safety.shield_evaluations outcome=failed_open_input");
+        _log.Lines.Should().ContainSingle().Which.Should().Contain("latencyMs=").And.NotContain("limitMs");
+    }
+
+    [Theory]
+    [InlineData("closed", "connection")]
+    [InlineData("broken off", "connection")]
+    [InlineData("refused", "error")]
+    [InlineData("no secure connection", "error")]
+    [InlineData("unreadable answer", "error")]
+    public async Task AConnectionThatEnds_HasACodeOfItsOwn(string failure, string cause)
+    {
+        using var listener = Listen(out var measurements);
+        Exception exception = failure switch
+        {
+            "closed" => new HttpRequestException(HttpRequestError.ResponseEnded, failure, new HttpIOException(HttpRequestError.ResponseEnded)),
+            "broken off" => new HttpRequestException(failure, new IOException(failure, new SocketException((int)SocketError.ConnectionReset))),
+            "refused" => new HttpRequestException(HttpRequestError.ConnectionError, failure, new SocketException((int)SocketError.ConnectionRefused)),
+            "no secure connection" => new HttpRequestException(HttpRequestError.SecureConnectionError, failure, new IOException(failure)),
+            _ => new HttpRequestException(HttpRequestError.InvalidResponse, failure, new HttpIOException(HttpRequestError.InvalidResponse)),
+        };
+        var service = new ContentSafety { FailWith = exception };
+
+        var result = await Shield(service).ScanAsync(new PromptShieldRequest("hello"));
+
+        result.Should().BeEquivalentTo(PromptShieldResult.FailOpen(result.LatencyMs));
+        service.Calls.Should().ContainSingle();
+        measurements.Should().Equal(
+            $"ai_safety_prompt_shield_latency_ms outcome=fail_open,fail_open_cause={cause}",
+            $"ai.safety.shield_evaluations outcome=failed_open_{cause}");
+        _log.Lines.Should().ContainSingle().Which.Contains("the connection ended while a request was on its way").Should().Be(cause == "connection");
+    }
+
+    [Theory]
+    [InlineData(20, "ai_safety_prompt_shield_over_limit_total limit_ms=2000", "timeout")]
+    [InlineData(20_000, "ai_safety_prompt_shield_latency_ms outcome=fail_open,fail_open_cause=error", "error")]
+    public async Task AConnectWithoutAnAnswer_IsOverTheLimitOfASingleCheckOnly(int documentChars, string measurement, string outcome)
+    {
+        using var listener = Listen(out var measurements);
+        var service = new ContentSafety { FailWith = new TaskCanceledException("connect", new TimeoutException()) };
+
+        var result = await Shield(service).ScanAsync(new PromptShieldRequest("hello", [Numbered(documentChars)]));
+
+        result.FailedOpen.Should().BeTrue();
+        measurements.Should().Equal(measurement, $"ai.safety.shield_evaluations outcome=failed_open_{outcome}");
+    }
+
+    [Fact]
+    public async Task WhenTheCallerCancelsOneCall_NothingIsRecorded()
+    {
+        using var listener = Listen(out var measurements);
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(1), _time);
+
+        var scan = () => ScanOnFakeTime(new PromptShieldRequest("hello"), answerAfterMs: null, waitMs: 1_000, ct: caller.Token);
+
+        await scan.Should().ThrowAsync<OperationCanceledException>();
+        measurements.Should().BeEmpty();
+        _log.Lines.Should().BeEmpty();
     }
 
     [Theory]
@@ -430,16 +568,67 @@ public sealed class PromptShieldPartsTests
     private static string Rejoin(IReadOnlyList<string> pieces) =>
         pieces[0] + string.Concat(pieces.Skip(1).Select(p => p[Overlap..]));
 
-    private Task FirstScan() => Shield(new ContentSafety()).ScanAsync(new PromptShieldRequest("first"));
-
-    private PromptShieldService Shield(ContentSafety service, int timeoutMs = 10_000) => new(
+    private PromptShieldService Shield(ContentSafety service, string? configured = null, TimeProvider? time = null) => new(
         new ClientFactory(service),
-        _process,
+        new PromptShieldTelemetry(),
         new AiTelemetry(),
         _log,
         new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = $"{timeoutMs}" })
-            .Build());
+            .AddInMemoryCollection(new Dictionary<string, string?> { [PromptShieldService.TimeoutMsConfigKey] = configured })
+            .Build(),
+        time);
+
+    /// <summary>Scans with a service that answers every call after the given time, or never, and moves the clock once all calls wait.</summary>
+    private async Task<PromptShieldResult> ScanOnFakeTime(
+        PromptShieldRequest request, double? answerAfterMs, double waitMs, string? configured = null, int calls = 1, CancellationToken ct = default)
+    {
+        var service = new ContentSafety
+        {
+            Time = _time,
+            DelayFor = _ => answerAfterMs is { } ms ? TimeSpan.FromMilliseconds(ms) : Timeout.InfiniteTimeSpan,
+        };
+
+        var scan = Shield(service, configured, _time).ScanAsync(request, ct);
+        for (var i = 0; i < calls; i++)
+        {
+            (await service.Waiting.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+        }
+
+        _time.Advance(TimeSpan.FromMilliseconds(waitMs));
+        var result = await scan.WaitAsync(TimeSpan.FromSeconds(30));
+        service.Calls.Should().HaveCount(calls);
+        return result;
+    }
+
+    private static MeterListener Listen(out ConcurrentQueue<string> measurements)
+    {
+        var own = new ConcurrentQueue<string>();
+        var recorder = new object();
+        Recorder.Value = recorder;
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Meter.Name == PromptShieldTelemetry.MeterName || instrument.Name == "ai.safety.shield_evaluations")
+                {
+                    l.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((i, _, tags, _) => Add(i, tags));
+        listener.SetMeasurementEventCallback<double>((i, _, tags, _) => Add(i, tags));
+        listener.Start();
+        measurements = own;
+        return listener;
+
+        void Add(Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            if (Recorder.Value == recorder)
+            {
+                own.Enqueue($"{instrument.Name} {string.Join(',', tags.ToArray().Select(t => $"{t.Key}={t.Value}"))}");
+            }
+        }
+    }
 
     private sealed class ClientFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
@@ -456,7 +645,10 @@ public sealed class PromptShieldPartsTests
         public ConcurrentBag<string> Calls { get; } = [];
         public Func<string, HttpStatusCode> StatusFor { get; init; } = _ => HttpStatusCode.OK;
         public string? Answer { get; init; }
+        public Exception? FailWith { get; init; }
         public Func<string, TimeSpan> DelayFor { get; init; } = _ => TimeSpan.Zero;
+        public TimeProvider Time { get; init; } = TimeProvider.System;
+        public SemaphoreSlim Waiting { get; } = new(0);
         public int MostAtOnce => _most;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -467,7 +659,13 @@ public sealed class PromptShieldPartsTests
             {
                 var body = await request.Content!.ReadAsStringAsync(ct);
                 Calls.Add(body);
-                await Task.Delay(DelayFor(body), ct);
+                var answer = Task.Delay(DelayFor(body), Time, ct);
+                Waiting.Release();
+                await answer;
+                if (FailWith is not null)
+                {
+                    throw FailWith;
+                }
 
                 var status = StatusFor(body);
                 using var json = JsonDocument.Parse(body);

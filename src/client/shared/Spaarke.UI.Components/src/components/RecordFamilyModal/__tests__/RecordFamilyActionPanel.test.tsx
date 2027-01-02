@@ -21,6 +21,7 @@ import {
   buildPushRequest,
   emailDocumentLinkSkipText,
   groupRowsByTable,
+  isMessageServicesOnlyRefusal,
   isNoProfileRefusal,
   parsePushResponse,
   PUSH_FAILED_TEXT,
@@ -818,6 +819,123 @@ describe('RecordFamilyActionPanel', () => {
     expect(sent.filter(b => !b.preview)).toHaveLength(0);
   });
 
+  // A push that would change a message itself is a 400 carrying `record_write.message_services_only`.
+  const MESSAGES_ONLY = { title: 'Bad Request', status: 400, reasonCode: 'record_write.message_services_only' };
+  const MESSAGES_TEXT = "Messages can't be updated here.";
+  const TODO = { table: 'sprk_todo', id: 'bbbbbbbb-0000-0000-0000-00000000000a' };
+  const MESSAGE = { table: 'sprk_communication', id: 'cccccccc-0000-0000-0000-00000000000a' };
+  const TODO_CHANGE = { ...CHANGE_A, recordId: TODO.id, name: 'Call the client' };
+  const MESSAGE_CHANGE = { ...CHANGE_A, recordId: MESSAGE.id, name: 'Re: hearing' };
+  const isMessage = (b: Body) => b.targetEntity === MESSAGE.table;
+
+  it('a To Do and a message: says messages are not updated here (a thrown 400 + reasonCode), and previews and applies the To Do', async () => {
+    const onApplied = jest.fn();
+    const { fetchFn, sent } = pushServer({
+      previewStatus: b => (isMessage(b) ? 400 : 200),
+      preview: b => (isMessage(b) ? { ...MESSAGES_ONLY, detail: 'SECRET-CAUSE-DETAIL' } : previewBody([TODO_CHANGE])),
+      apply: () => ({ success: true, updatedCount: 1, failedCount: 0, errors: [] }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn, onApplied, rows: [MESSAGE, TODO] });
+
+    expect(await screen.findByText(MESSAGES_TEXT)).toBeTruthy();
+    expect(screen.getByText('Call the client')).toBeTruthy();
+    expect(screen.queryByText(PUSH_FAILED_TEXT)).toBeNull();
+    expect(document.body.textContent).not.toContain('SECRET-CAUSE-DETAIL');
+    fireEvent.click(screen.getByRole('button', { name: 'Update 1 record' }));
+    await screen.findByText('1 record was updated.');
+
+    expect(sent.filter(b => !b.preview).map(b => b.targetEntity)).toEqual(['sprk_todo']);
+    expect(onApplied).toHaveBeenCalledWith({ updatedCount: 1, failedCount: 0, failedTables: [] });
+  });
+
+  it('a To Do and a message: says the same for a RETURNED 400 + reasonCode (a fetch that returns failures)', async () => {
+    const { fetchFn } = returningFetch(b =>
+      isMessage(b) ? json(400, MESSAGES_ONLY) : json(200, previewBody([TODO_CHANGE]))
+    );
+    renderPanel({ authenticatedFetch: fetchFn, rows: [TODO, MESSAGE] });
+
+    expect(await screen.findByText(MESSAGES_TEXT)).toBeTruthy();
+    expect(screen.getByText('Call the client')).toBeTruthy();
+    expect(screen.queryByText(PUSH_FAILED_TEXT)).toBeNull();
+  });
+
+  it('only messages: says so, with nothing to apply and not "already have the current values"', async () => {
+    const { fetchFn } = pushServer({ previewStatus: 400, preview: () => MESSAGES_ONLY });
+    renderPanel({ authenticatedFetch: fetchFn, rows: [MESSAGE] });
+
+    expect(await screen.findByText(MESSAGES_TEXT)).toBeTruthy();
+    expect(screen.getByText('Nothing to update among the records that can be updated.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Update 0 records' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([
+    ['no reason code', { title: 'Bad Request', status: 400 }],
+    ['another reason code', { title: 'Bad Request', status: 400, reasonCode: 'something_else' }],
+  ])('a 400 with %s fails the whole preview, thrown or returned', async (_label, problem) => {
+    const thrown = pushServer({
+      previewStatus: b => (isMessage(b) ? 400 : 200),
+      preview: b => (isMessage(b) ? problem : previewBody([TODO_CHANGE])),
+    });
+    const returned = returningFetch(b => (isMessage(b) ? json(400, problem) : json(200, previewBody([TODO_CHANGE]))));
+    for (const { fetchFn } of [thrown, returned]) {
+      const { unmount } = renderPanel({ authenticatedFetch: fetchFn, rows: [TODO, MESSAGE] });
+      expect(await screen.findByText(PUSH_FAILED_TEXT)).toBeTruthy();
+      expect(screen.queryByText(MESSAGES_TEXT)).toBeNull();
+      unmount();
+    }
+  });
+
+  it('an apply refused for the messages says so, and still applies and reports the To Do', async () => {
+    const onApplied = jest.fn();
+    const { fetchFn } = pushServer({
+      preview: b => previewBody([isMessage(b) ? MESSAGE_CHANGE : TODO_CHANGE]),
+      applyStatus: b => (isMessage(b) ? 400 : 200),
+      apply: b => (isMessage(b) ? MESSAGES_ONLY : { success: true, updatedCount: 1, failedCount: 0, errors: [] }),
+    });
+    renderPanel({ authenticatedFetch: fetchFn, onApplied, rows: [MESSAGE, TODO] });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Update 2 records' }));
+
+    expect(await screen.findByText('1 record was updated.')).toBeTruthy();
+    expect(screen.getByText(MESSAGES_TEXT)).toBeTruthy();
+    expect(screen.queryByText(/Not completed/)).toBeNull();
+    expect(onApplied).toHaveBeenCalledWith({ updatedCount: 1, failedCount: 0, failedTables: [] });
+  });
+
+  it('an apply of messages only that is refused says so, not the generic failure, and reports nothing applied', async () => {
+    const onApplied = jest.fn();
+    const { fetchFn } = pushServer({
+      preview: () => previewBody([MESSAGE_CHANGE]),
+      applyStatus: 400,
+      apply: () => MESSAGES_ONLY,
+    });
+    renderPanel({ authenticatedFetch: fetchFn, onApplied, rows: [MESSAGE] });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Update 1 record' }));
+
+    expect(await screen.findByText(MESSAGES_TEXT)).toBeTruthy();
+    expect(screen.getByText('0 records were updated.')).toBeTruthy();
+    expect(screen.queryByText(PUSH_FAILED_TEXT)).toBeNull();
+    expect(onApplied).not.toHaveBeenCalled();
+  });
+
+  it('an apply that answers another 400 for a table names that table as not completed', async () => {
+    const { fetchFn } = pushServer({
+      preview: b => previewBody([isMessage(b) ? MESSAGE_CHANGE : TODO_CHANGE]),
+      applyStatus: b => (isMessage(b) ? 400 : 200),
+      apply: b =>
+        isMessage(b)
+          ? { title: 'Bad Request', status: 400, reasonCode: 'something_else' }
+          : { success: true, updatedCount: 1, failedCount: 0, errors: [] },
+    });
+    renderPanel({ authenticatedFetch: fetchFn, rows: [MESSAGE, TODO] });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Update 2 records' }));
+
+    expect(await screen.findByText(/Not completed: sprk_communication\./)).toBeTruthy();
+    expect(screen.queryByText(MESSAGES_TEXT)).toBeNull();
+  });
+
   it('does not re-run the preview when the host passes an equal source as a new object', async () => {
     const { fetchFn, sent } = pushServer({ preview: () => previewBody([CHANGE_A]) });
     const onClose = jest.fn();
@@ -900,6 +1018,26 @@ describe('isNoProfileRefusal', () => {
     expect(plain).toBeInstanceOf(PushRequestError);
     expect(plain.reasonCode).toBeUndefined();
     expect(isNoProfileRefusal(plain)).toBe(false);
+  });
+});
+
+describe('isMessageServicesOnlyRefusal', () => {
+  const CODE = 'record_write.message_services_only';
+
+  it('fires for a 400 carrying the code, thrown or returned', () => {
+    expect(isMessageServicesOnlyRefusal(apiErrorFor(400, { title: 'x', status: 400, reasonCode: CODE }))).toBe(true);
+    expect(isMessageServicesOnlyRefusal(new PushRequestError(400, CODE))).toBe(true);
+  });
+
+  it.each([
+    ['a thrown 400 without a code', apiErrorFor(400, { title: 'x', status: 400 })],
+    ['a thrown 400 with another code', apiErrorFor(400, { title: 'x', status: 400, reasonCode: 'other' })],
+    ['a thrown 404 carrying the code', apiErrorFor(404, { title: 'x', status: 404, reasonCode: CODE })],
+    ['a returned 400 without a code', new PushRequestError(400)],
+    ['a returned 409 carrying the code', new PushRequestError(409, CODE)],
+    ['an ordinary Error', new Error(CODE)],
+  ])('does not fire for %s', (_label, err) => {
+    expect(isMessageServicesOnlyRefusal(err)).toBe(false);
   });
 });
 

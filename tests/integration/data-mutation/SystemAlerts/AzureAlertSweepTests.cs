@@ -113,6 +113,19 @@ public sealed class AzureAlertSweepTests
         _logs.AllText().Should().Contain("Kestrel-rule").And.Contain("Kestrel-second");
     }
 
+    [Fact]
+    public async Task Run_FiredAlertOfAnUnknownRuleWithLineBreaksAndALongName_LogsOneShortLine()
+    {
+        var start = "Kestrel\r\nSecond\u2028Third";
+        _azure.Answer(Page([Alert(start + new string('x', 500) + "END")]));
+
+        await RunAsync();
+
+        var text = _logs.AllText();
+        text.Should().Contain("Kestrel  Second Third" + new string('x', AzureAlertReader.MaxRuleNameLength - start.Length));
+        text.Should().NotContain(new string('x', AzureAlertReader.MaxRuleNameLength - start.Length + 1)).And.NotContain("END");
+    }
+
     [Theory]
     [InlineData(true, Closed)]
     [InlineData(false, Open)] // an answer without an alert of this kind says nothing about it

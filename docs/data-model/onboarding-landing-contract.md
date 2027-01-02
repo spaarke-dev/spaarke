@@ -18,7 +18,7 @@ Every table that receives migrated (or later fed) rows carries the same five col
 | `sprk_sourceid` | Text (100) | The row's id in that system: its internal key or a hash of it, URL-safe. Never an official number or a name (ADR-015). |
 | `sprk_sourceetag` | Text (100) | Hash of the source row's mapped content, for delta detection. |
 | `sprk_sourceasof` | Date and time, **DateTimeBehavior UserLocal set explicitly** | When the source row was extracted. |
-| `sprk_importbatch` | Lookup to [`sprk_importbatch`](sprk_importbatch.md), delete behaviour **RemoveLink**, no Related-menu entry | The batch that last wrote the row. Rollback and suppression find a batch's rows through it. |
+| `sprk_importbatch` | Lookup to [`sprk_importbatch`](sprk_importbatch.md), delete behaviour **RemoveLink**, no Related-menu entry | The batch that created the row; an update never writes it. Rollback and suppression find a batch's rows through it. |
 | alternate key `sprk_{table}_sourcekey` | Key on `sprk_sourcesystem` + `sprk_sourceid` | Idempotent upsert and lookup binding. For `contact` the key is `sprk_contact_sourcekey`. |
 
 `sprk_sourceasof` sets `DateTimeBehavior` explicitly because omitting it broke filtered-view generation and every later relationship on the table in ontology-r1's experience (coordination, 2026-12-07). The script creates it as UserLocal, refuses (exit 2) an existing column with another behaviour, and its Verify step reads the behaviour back on all seven source-key tables.

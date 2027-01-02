@@ -1997,6 +1997,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog::IpFamilyWizardDefinitions"] = new(
                 ["sprk_ipright"],
                 "Task 037a: the family wizard's Decision Record action names its basis right as a Lookup parameter (server-written only); a catalog parameter, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog::IpLapseDefinitions"] = new(
+                ["sprk_iprenewal"],
+                "spaarke-ip-module-r1: the lapse's Decision Record action names its renewal period as a Lookup parameter; a catalog parameter, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::SourceOnlyTables"] = new(
                 ["sprk_ipright"],
                 "Task 046 (022b, uac-r2 approved 2026-12-11): the tables whose sprk_accesspermission is read only as a field-mapping source; an access-column list for the Restricted-source check, not an external-visibility map."),

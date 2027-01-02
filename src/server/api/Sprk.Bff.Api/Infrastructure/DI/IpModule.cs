@@ -86,7 +86,9 @@ public static class IpModule
                 ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(
                     entry,
                     sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
-                    sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway>>())
+                    sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway>>(),
+                    // Registered beside IpActionEntry (RulesModule.IpIntegration): the last payable day of a renewal period.
+                    sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineLapseDate>())
                 : sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>());
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
@@ -125,7 +127,8 @@ public static class IpModule
         // Slice S5: what the routes under /api/ip/renewals/{id} do for a person. Scoped, as the W5 that it asks. Justification in the type's remarks.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpRenewalByHand>();
         // The standing path (uac-r2 ruling on the 064a stop point, option (b)) writes its keyed record FIRST, as the Decision Record writer,
-        // through WriteIpRenewalDecisionAsync; this factory is that entry's ONE caller (IL-pinned), and W5 reads the record back and checks it.
+        // through WriteIpRenewalDecisionAsync; this factory is that entry's ONE caller (IL-pinned), and W5 reads the record back and checks it. The same holds
+        // for a person's change of the decision and WriteIpPeriodDecisionChangeAsync.
         services.AddScoped(sp =>
         {
             var records = sp.GetRequiredService<Sprk.Bff.Api.Services.Signals.DecisionRecordWriter>();
@@ -135,6 +138,7 @@ public static class IpModule
                 sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalTaskConfirmation>(),
                 records.WriterUserIdAsync,
                 (request, ct) => records.WriteIpRenewalDecisionAsync(request, ct),
+                records.WriteIpPeriodDecisionChangeAsync,
                 sp.GetService<TimeProvider>() ?? TimeProvider.System,
                 sp.GetRequiredService<IpReinstatementReader>(),
                 sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>(),

@@ -26,7 +26,7 @@
 
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../fetchTypes';
-import { resolveRecordType, type IPolymorphicWebApi } from '../../services/PolymorphicResolverService';
+import { isFilingKey, resolveRecordType, type IPolymorphicWebApi } from '../../services/PolymorphicResolverService';
 import { isApiError, problemOf } from '../thrownFetchError';
 
 /**
@@ -113,17 +113,8 @@ const REFILE_ROUTES: Readonly<Record<string, (id: string) => string>> = {
  */
 export const FILING_ONLY_REFILE_TABLES: ReadonlySet<string> = new Set(['sprk_event', 'sprk_communication']);
 
-/**
- * True when a Web API payload key is part of a row's FILING: a `sprk_regarding…` lookup (its `@odata.bind`) or one of the
- * ADR-024 resolver fields (`sprk_regardingrecordtype`/`…id`/`…name`/`…url`/`…number`). Navigation properties carry the
- * schema-name casing (`sprk_RegardingMatter@odata.bind`), so the comparison ignores case. The server applies the same
- * rule (`ChildRecordEndpoints.IsFilingColumn`).
- */
-export function isFilingKey(key: string): boolean {
-  const name = (key ?? '').endsWith('@odata.bind') ? key.slice(0, -'@odata.bind'.length) : (key ?? '');
-  const lower = name.toLowerCase();
-  return lower.startsWith('sprk_regarding') && lower.length > 'sprk_regarding'.length;
-}
+// The one definition lives beside the code that builds a filing payload.
+export { isFilingKey };
 
 /** Splits a Web API payload into its filing keys ({@link isFilingKey}) and everything else. */
 export function splitFilingPayload(payload: Record<string, unknown>): {

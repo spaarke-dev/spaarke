@@ -60,6 +60,7 @@ public class ShieldCoverageTelemetryTests : IDisposable
     [InlineData(AiTelemetry.ShieldOutcomeBlocked, "blocked")]
     [InlineData(AiTelemetry.ShieldOutcomeFailedOpenTimeout, "failed_open_timeout")]
     [InlineData(AiTelemetry.ShieldOutcomeFailedOpenError, "failed_open_error")]
+    [InlineData(AiTelemetry.ShieldOutcomeFailedOpenConnection, "failed_open_connection")]
     public void RecordShieldEvaluation_EmitsOneIncrementWithTheOutcomeDimension(string outcome, string expectedWireValue)
     {
         var tenantId = Guid.NewGuid().ToString();

@@ -4,7 +4,7 @@
     <title>Rules: daily check not finished, rights without a paralegal</title>
     <phase>3 More producers and e-mail</phase>
     <gate>blocked: rules-engine tasks 405l, 405m and 405o; uac-r2 reviews the producer</gate>
-    <status>blocked</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>
     <model-tier>opus</model-tier>
@@ -86,6 +86,8 @@
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Built by spaarke-rules-engine-r1 in its task 405m, PR 5145 (01d7b51afb), with its tests, review and publish size there. The second code counts finding tasks assigned to nobody, not rights. A third code, rules:renewal-check-look, was added. Nothing raises them before the daily renewal check is switched on.
+rework: none task 025</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

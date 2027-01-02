@@ -115,6 +115,7 @@ public class TestShardFilterSyncGuardTests
     private static readonly IReadOnlyDictionary<string, string[]> MergedShards = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         ["api-integration"] = ["api-office", "api-insights-integration", "office-version-save", "api-seam"],
+        ["rest"] = ["access-data", "remainder"],
     };
 
     /// <summary>

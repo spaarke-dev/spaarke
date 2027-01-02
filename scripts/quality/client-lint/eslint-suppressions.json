@@ -1780,7 +1780,7 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 14
+      "count": 12
     },
     "no-restricted-syntax": {
       "count": 1

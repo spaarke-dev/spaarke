@@ -170,7 +170,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                         Error(at, $"The column '{column}' takes the function 'source_key' only, which gives a value that works as a key.");
                     }
                 }
-                else if (LandingColumns.WriterOwned.Contains(column))
+                else if (LandingColumns.WriterOwned.Contains(column) || DontMonitorStamp.Names(column))
                 {
                     Error(at, $"The column '{column}' is set by the load itself, never by a mapping.");
                 }
@@ -189,6 +189,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                     CheckCodeList(at, rule, descriptor, column, codeLists);
                 }
 
+                CheckDeferred(at, descriptor, column);
                 if (rule is not null && functions.Find(rule.Function) is UserRefFunction)
                 {
                     CheckUserRef(at, descriptor, column, hasUsers);
@@ -202,6 +203,27 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 {
                     Error(at, $"The column '{column}' of the table '{descriptor.Table}' points at a user or a team, and no mapping fills one. {UseTheUsersMap}");
                 }
+            }
+        }
+
+        /// <summary>A lookup that the descriptor leaves to the second pass must be one that pass may fill: not one that files the row, and not one a
+        /// trigger policy may test, for both decide from the row as it is created. The writer asks the same again.</summary>
+        private void CheckDeferred(MarkedNode at, TableDescriptor? table, string column)
+        {
+            if (table?.ParentLookups.Any(lookup => lookup.Deferred && lookup.Column == column) != true)
+            {
+                return;
+            }
+
+            if (DeferredColumnRule.Refuses(table.Table, column))
+            {
+                Error(at, $"The lookup '{column}' of the table '{table.Table}' waits for the second pass, and only the first pass may fill it: it says what the record is filed under.",
+                    BulkWriteCodes.DeferredColumnRefused);
+            }
+            else if (table.TriggerPolicy?.PolicyColumns.Contains(column, StringComparer.Ordinal) == true)
+            {
+                Error(at, $"The lookup '{column}' of the table '{table.Table}' waits for the second pass, and a trigger policy may test it.",
+                    BulkWriteCodes.DeferredPolicyColumnRefused);
             }
         }
 
@@ -278,6 +300,11 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                         ? $"The table '{child.Table}' has no lookup '{lookup}' that a mapping may fill."
                         : $"The lookup '{lookup}' points at the reference table '{target.TargetTable}'; a code list fills it.");
                     target = null;
+                }
+
+                if (target is not null)
+                {
+                    CheckDeferred(relationship, tables.Find(child!.Table), lookup);
                 }
 
                 if (child?.Fields.Any(field => field.Column == lookup) == true)
@@ -587,6 +614,13 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
                 Column(column, descriptor!, Text(column));
             }
 
+            foreach (var onMatch in node.Get("dedupe").MembersOrNone.Select(key => key.Value.Get("againstDataverse"))
+                .Where(onMatch => onMatch.Text == "update" && descriptor is not null && RecordInvariants.NeverUpdatedByAMatch.Contains(descriptor.Table)))
+            {
+                Error(onMatch, $"A load never updates a record of the table '{descriptor!.Table}' because a row matches it: 'againstDataverse' is 'skip' or 'flag' here.",
+                    BulkWriteCodes.MatchUpdateRefused);
+            }
+
             return new(
                 node.Get("allOrNothing").Value is true,
                 [.. checks.OrderBy(check => check.Name, StringComparer.Ordinal)],
@@ -630,7 +664,7 @@ public sealed class MappingDefinitionLoader(TableDescriptorRegistry tables, Tran
             return entity;
         }
 
-        private void Error(MarkedNode at, string reason) => errors.Add(new(at.Line, reason));
+        private void Error(MarkedNode at, string reason, string? code = null) => errors.Add(new(at.Line, reason, code));
 
         private static string Text(MarkedNode node) => node.Text ?? string.Empty;
 

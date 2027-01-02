@@ -33,6 +33,11 @@ jest.mock('@spaarke/ui-components', () => {
     _resetNavPropCacheForTests: jest.requireActual(
       '../../../shared/Spaarke.UI.Components/src/services/PolymorphicResolverService'
     )._resetNavPropCacheForTests,
+    findHostRegardingLookup: jest.requireActual(
+      '../../../shared/Spaarke.UI.Components/src/services/PolymorphicResolverService'
+    ).findHostRegardingLookup,
+    NO_REGARDING_LOOKUP_MESSAGE: 'No field for that type.',
+    REGARDING_LOOKUPS_UNREAD_MESSAGE: 'Fields not read.',
     findRegardingCatalogEntry: jest.requireActual(
       '../../../shared/Spaarke.UI.Components/src/services/TodoRegardingUpdateBuilder'
     ).findRegardingCatalogEntry,
@@ -107,6 +112,43 @@ beforeEach(() => {
 });
 
 describe('applyRegardingSelection', () => {
+  // #5206
+  const contactLookups = (...columns: string[]) =>
+    jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        value: columns.map(c => ({
+          ReferencingAttribute: c,
+          ReferencingEntityNavigationPropertyName: c,
+          ReferencedEntity: 'contact',
+        })),
+      }),
+    }) as unknown as typeof fetch;
+  const contact = { entityType: 'contact', recordId: 'con-1', recordName: 'Jane Doe' };
+
+  it('files a contact in the person field of the message', async () => {
+    const ctx = mkCtx();
+    const lookups = contactLookups('sprk_createdbycontact', 'sprk_regardingperson');
+    const result = await applyRegardingSelection(ctx, contact, undefined, lookups);
+    expect(result.success).toBe(true);
+    expect((applyResolverFields as jest.Mock).mock.calls[0][7]).toBe('sprk_regardingperson');
+  });
+
+  it('writes nothing when the host has no regarding lookup for the record type', async () => {
+    const ctx = mkCtx();
+    const result = await applyRegardingSelection(ctx, contact, undefined, contactLookups('sprk_createdbycontact'));
+    expect(result).toMatchObject({ success: false, error: 'No field for that type.' });
+    expect(applyResolverFields).not.toHaveBeenCalled();
+    expect(ctx.refileThroughBff).not.toHaveBeenCalled();
+  });
+
+  it('says so when the fields of the message could not be read', async () => {
+    const ctx = mkCtx();
+    const result = await applyRegardingSelection(ctx, contact, undefined, contactLookups());
+    expect(result).toMatchObject({ success: false, error: 'Fields not read.' });
+    expect(ctx.refileThroughBff).not.toHaveBeenCalled();
+  });
+
   it('delegates the SET path to the shared applyResolverFields and persists through the BFF re-file', async () => {
     const ctx = mkCtx();
     const fetchMock = jest.fn().mockResolvedValue(NAV_PROPS_RESPONSE);
@@ -125,7 +167,7 @@ describe('applyRegardingSelection', () => {
     expect(args[3]).toBe('sprk_matter'); // entityType
     expect(args[4]).toBe('sprk_matters'); // entitySet
     expect(args[5]).toBe('mtr-1'); // recordId
-    expect(args[7]).toBe('matter'); // navPropHint
+    expect(args[7]).toBe('sprk_regardingmatter'); // the host's own lookup
     // Host record persisted — through the BFF re-file, never webApi.updateRecord (UAC-r2 task 147 r1).
     expect(ctx.refileThroughBff).toHaveBeenCalledWith(
       'sprk_communication',

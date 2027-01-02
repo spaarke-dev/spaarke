@@ -682,10 +682,10 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
           });
           const picked = Array.isArray(results) ? results[0] : undefined;
           if (!picked?.id || !picked?.entityType) return;
-          // Use the catalog's canonical lookup attribute as the confirmed-fields key
-          // (e.g. contact → sprk_regardingcontact) so status-advance tracking matches
-          // the engine's slot fields.
+          // Use the message's own lookup as the confirmed-fields key (a contact is its
+          // sprk_regardingperson) so status-advance tracking matches the engine's slot fields.
           const field =
+            COMMUNICATION_REGARDING_FIELDS.find(f => f.entityType === picked.entityType)?.field ??
             TODO_REGARDING_CATALOG.find(c => c.entityType === picked.entityType)?.lookupAttribute ??
             `sprk_regarding_${picked.entityType}`;
           await fileSelection(field, {

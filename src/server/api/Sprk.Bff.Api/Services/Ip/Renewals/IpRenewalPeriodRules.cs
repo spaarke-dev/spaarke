@@ -17,6 +17,11 @@ internal sealed record IpRenewalRow : IIpRenewalHistoryRow
     public Guid? DesignItemId { get; init; }
     public int? PeriodNumber { get; init; }
     public int? PeriodsCovered { get; init; }
+
+    /// <summary>The stored <c>sprk_name</c>: compared with the writer's own title when the period number or periods covered change
+    /// (<see cref="IpRenewalPeriodRules.NameFollowing"/>). Never logged.</summary>
+    public string? Name { get; init; }
+
     public long? Outcome { get; init; }
 
     /// <summary>The stored <c>sprk_decision</c> (W5's; read only): the period's CURRENT decision (task 064g, after_abandon).</summary>
@@ -166,8 +171,8 @@ internal static class IpRenewalPeriodRules
     /// <summary>Final (task 064a, owner 2026-12-19): a period after a period whose CURRENT decision is an Abandon (ABANDON or DO_NOT_RENEW) is
     /// never written. The engine plans nothing after it; this is the backstop. Task 064g (D-21a): judged on the prior period's current decision,
     /// not on any past Abandon: a reversed Abandon (now Pay or Hold) no longer blocks the next period. A row with no decision falls back to its
-    /// outcome Abandoned (fail closed). An abandoned period that a reinstatement left behind (<see cref="IpRenewalHistory.IsSkipped"/>) blocks
-    /// nothing.</summary>
+    /// outcome Abandoned (fail closed). Nor does a period follow one whose outcome is Not paid, whatever its decision. An abandoned or
+    /// not paid period that a reinstatement left behind (<see cref="IpRenewalHistory.IsSkipped"/>) blocks nothing.</summary>
     internal const string AfterAbandonCode = "ip_renewal.after_abandon";
 
     /// <summary>Warning on an Update: the row had been touched by someone other than the application, and W3 restored the engine's values.</summary>
@@ -175,7 +180,7 @@ internal static class IpRenewalPeriodRules
 
     /// <summary>
     /// Warning on an AlreadyWritten: the engine re-planned a period whose row at the id is not payable or cancelled. Contract 1.3.0 counts only
-    /// paid, paid by another channel and abandoned as recorded (§3.4 step 5; §2.4 raises nothing for not payable or cancelled), so the dead row
+    /// paid, paid by another channel, abandoned and not paid as recorded (§3.4 step 5; §2.4 raises nothing for not payable or cancelled), so the dead row
     /// is not history and W3 does not reopen it: without this Warning the engine would get AlreadyWritten for it forever, silently. The same for a row
     /// with an open outcome that a reinstatement left behind.
     /// </summary>
@@ -342,9 +347,9 @@ internal static class IpRenewalPeriodRules
         if (IpRenewalHistory.LastRecordedPeriod(history, period.DesignItemId) is { } last && period.PeriodNumber <= last)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodRecordedCode);
 
-        // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period. Judged on the rows that count and (task
-        // 064g, D-21a) on each one's CURRENT decision. A period a reinstatement left behind is closed history and blocks nothing.
-        if (series.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)
+        // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period, or one that was not paid. Judged on the rows that count
+        // and (task 064g, D-21a) on each one's CURRENT decision. A period a reinstatement left behind is closed history and blocks nothing.
+        if (series.Any(t => t.Period < period.PeriodNumber && (IsCurrentlyAbandoned(t.Row) || t.Row.Outcome == IpFactCodes.OutcomeNotPaid)
                             && !IpRenewalHistory.IsSkipped(t.Row, history.SkippedThroughPeriod)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, AfterAbandonCode);
 
@@ -377,19 +382,40 @@ internal static class IpRenewalPeriodRules
         atId is not null && IpFactCodes.IsOpenOutcome(atId.Outcome) && !IpRenewalHistory.IsSkipped(atId, skippedThroughPeriod)
         && !period.PaidOtherChannel && period.NextRenewalDate is { } next && storedNextRenewalDate != next;
 
-    /// <summary>The readable title W3 gives a new row (<c>sprk_name</c>): "Year 4", "Term 2", "Maintenance 3", "Period 5".</summary>
-    internal static string NameOf(IpRenewalPeriod period)
+    /// <summary>
+    /// The title an update of the OPEN <paramref name="row"/> writes with <paramref name="period"/> (issue #4860), or null when the title is not
+    /// written. It follows only a change of the period number or the periods covered, and only while the stored title is exactly (ordinal, nothing
+    /// trimmed) the one W3 gives for the row's STORED number and count: a title a person changed stays. The table has no column for the period
+    /// kind, so the stored title is compared with <paramref name="period"/>'s kind; after a change of kind it does not match and stays.
+    /// </summary>
+    internal static string? NameFollowing(IpRenewalRow row, IpRenewalPeriod period)
     {
-        var word = period.PeriodKind switch
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(period);
+        if (row.PeriodNumber is not { } number || row.PeriodsCovered is not { } covered
+            || (number == period.PeriodNumber && covered == period.PeriodsCovered))
+        {
+            return null;
+        }
+
+        return string.Equals(row.Name, NameOf(period.PeriodKind, number, covered), StringComparison.Ordinal) ? NameOf(period) : null;
+    }
+
+    /// <summary>The readable title W3 gives a row (<c>sprk_name</c>): "Year 4", "Year 4-6", "Term 2", "Maintenance 3", "Period 5".</summary>
+    internal static string NameOf(IpRenewalPeriod period) => NameOf(period.PeriodKind, period.PeriodNumber, period.PeriodsCovered);
+
+    private static string NameOf(ParametersCyclePeriodKind? kind, int periodNumber, int periodsCovered)
+    {
+        var word = kind switch
         {
             ParametersCyclePeriodKind.Annuity => "Year",
             ParametersCyclePeriodKind.RenewalTerm => "Term",
             ParametersCyclePeriodKind.Maintenance => "Maintenance",
             _ => "Period",
         };
-        var number = period.PeriodsCovered > 1
-            ? $"{period.PeriodNumber.ToString(CultureInfo.InvariantCulture)}-{period.ThroughPeriodNumber!.Value.ToString(CultureInfo.InvariantCulture)}"
-            : period.PeriodNumber.ToString(CultureInfo.InvariantCulture);
+        var number = periodsCovered > 1
+            ? $"{periodNumber.ToString(CultureInfo.InvariantCulture)}-{(periodNumber + periodsCovered - 1).ToString(CultureInfo.InvariantCulture)}"
+            : periodNumber.ToString(CultureInfo.InvariantCulture);
         return $"{word} {number}";
     }
 }

@@ -121,6 +121,14 @@ public sealed class IpUnfinishedListTests
         ("sprk_outcome", new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel)), ("sprk_decidedon", decidedOn ?? ClosedAt),
         ("sprk_duedate", InMemoryEntityWorld.Day("2026-06-01")));
 
+    /// <summary>A renewal period of <paramref name="right"/> that was not paid, or with <paramref name="outcome"/>.</summary>
+    private Entity NotPaid(Guid right, long outcome = IpFactCodes.OutcomeNotPaid)
+    {
+        var row = Renewal(right);
+        row["sprk_outcome"] = new OptionSetValue((int)outcome);
+        return row;
+    }
+
     private Entity Store(Entity record) => IpReinstatementSamples.Store(_world, record);
 
     private static Entity ChangedForAPerson(Entity record)
@@ -404,7 +412,7 @@ public sealed class IpUnfinishedListTests
         Linked(1, right, RightAt(N(2), DirectType), linkType == "PRIORITY" ? PriorityLink : ProvisionalLink);
 
         Exactly(await ReadAsync(), Entry(IpUnfinishedList.PriorityStatement, right));
-        IpUnfinishedList.Kinds[^1].Should().Be(IpUnfinishedList.PriorityStatement);
+        IpUnfinishedList.Kinds.Should().EndWith([IpUnfinishedList.PriorityStatement, IpUnfinishedList.NotPaidNotClosed]);
     }
 
     [Theory]
@@ -625,6 +633,109 @@ public sealed class IpUnfinishedListTests
             _log.Entries.Should().NotContain(l => l.Message.Contains(id.ToString("D"), StringComparison.Ordinal));
     }
 
+    // ── Renewal periods that were not paid ────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The right is listed as long as it is not closed, also when it states no lifecycle.</summary>
+    [Fact]
+    public async Task ARightWithAPeriodThatWasNotPaid_IsListed_UntilItIsClosed()
+    {
+        var (right, noLifecycle) = (RightAt(N(1), DirectType), RightAt(N(2), DirectType));
+        _world.Row(RightTable, noLifecycle).Attributes.Remove("sprk_lifecycle");
+        NotPaid(right);
+        NotPaid(noLifecycle);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.NotPaidNotClosed, right), Entry(IpUnfinishedList.NotPaidNotClosed, noLifecycle));
+
+        _world.Row(RightTable, right)["sprk_lifecycle"] = new OptionSetValue((int)IpStatusRules.ClosedLifecycle);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.NotPaidNotClosed, noLifecycle));
+    }
+
+    [Theory]
+    [InlineData(IpFactCodes.OutcomePaid)]
+    [InlineData(IpFactCodes.OutcomeAbandoned)]
+    [InlineData(IpFactCodes.OutcomeCancelled)]
+    [InlineData(IpFactCodes.OutcomeOnHold)]
+    [InlineData(100000007)]
+    public async Task APeriodWithAnotherOutcome_IsNotListed(long outcome)
+    {
+        NotPaid(RightAt(N(1), DirectType), outcome);
+
+        Exactly(await ReadAsync());
+    }
+
+    /// <summary>The right was reinstated after period 4: that period is behind it. After period 3 it is not.</summary>
+    [Theory]
+    [InlineData(4, false)]
+    [InlineData(3, true)]
+    public async Task APeriodThatAReinstatementLeftBehind_IsNotListed(int lapsedPeriod, bool listed)
+    {
+        var right = RightAt(N(1), DirectType);
+        NotPaid(right);
+        Store(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(right, lapsedPeriod)));
+
+        Exactly(await ReadAsync(), listed ? [Entry(IpUnfinishedList.NotPaidNotClosed, right)] : []);
+    }
+
+    /// <summary>A reinstatement says which of the right's own periods it left behind, and nothing of a design item's: that period stays an entry.</summary>
+    [Fact]
+    public async Task APeriodOfADesignItem_StaysListedAfterAReinstatement()
+    {
+        var right = RightAt(N(1), DirectType);
+        NotPaid(right)["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", N(77));
+        Store(IpReinstatementSamples.Record(IpReinstatementSamples.Facts(right, 4)));
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.NotPaidNotClosed, right));
+    }
+
+    [Fact]
+    public async Task WhenAReinstatementCannotBeChecked_TheKindIsSaidAsNotRead()
+    {
+        var right = RightAt(N(1), DirectType);
+        NotPaid(right);
+        IpReinstatementSamples.StoreUndecidable(_world, IpReinstatementSamples.Facts(right, 4), lookupFault: true);
+
+        var answer = await ReadAsync();
+
+        answer.NotRead.Should().Equal(IpUnfinishedList.NotPaidNotClosed);
+        answer.Entries.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("the table")]
+    [InlineData("an answer about the table")]
+    [InlineData("a row")]
+    [InlineData("an answer about a row")]
+    [InlineData("a field-secured column")]
+    [InlineData("an answer about the columns")]
+    public async Task APeriodThatWasNotPaid_IsListed_OnlyWithTheCallersRightsOnTheRenewalRows_AndElseAsForARightTheyCannotRead(string what)
+    {
+        var right = RightAt(N(1), DirectType, hidden: true);
+        var row = NotPaid(right);
+        var hidden = JsonSerializer.Serialize(await ReadAsync());
+        _caller.Readable[right] = NameOf(right);
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.NotPaidNotClosed, right));
+
+        _access.OnRenewals.Without(what, row.Id);
+        var answer = await ReadAsync();
+
+        (answer.Entries.Count, answer.OthersExist, answer.NotRead.Count, answer.NotComplete).Should().Be((0, true, 0, false));
+        JsonSerializer.Serialize(answer).Should().Be(hidden);
+    }
+
+    [Fact]
+    public async Task MorePeriodsThatWereNotPaidThanAreLookedAt_IsSaid()
+    {
+        for (var n = 0; n < IpUnfinishedList.MaxNotPaidPeriods; n++)
+            NotPaid(RightAt(N(0x1000 + n), DirectType, hidden: true));
+        (await ReadAsync()).NotComplete.Should().Be(IpUnfinishedList.MaxNotPaidPeriods > IpUnfinishedList.MaxEntriesPerKind);
+
+        foreach (var n in Enumerable.Range(0, IpUnfinishedList.MaxNotPaidPeriods))
+            _world.Row("sprk_iprenewal", RenewalOf(N(0x1000 + n)))["sprk_rightid"] = new EntityReference(RightTable, N(0x1000));
+        (await ReadAsync()).NotComplete.Should().BeFalse("the limit itself is complete, and the periods of one right are one entry");
+
+        NotPaid(RightAt(N(1), DirectType));
+        (await ReadAsync()).NotComplete.Should().BeTrue();
+    }
+
     // ── What the caller sees ─────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>One entry of every kind for rights the caller can't read.</summary>
@@ -637,6 +748,7 @@ public sealed class IpUnfinishedListTests
         ChangedForAPerson(Store(Record(Mistake(N(0x54)))));
         Action(RightAt(N(0x55), NationalType, hidden: true), IpBaseDateMap.FilingCode);
         Linked(0x56, Stating(N(0x56), DirectType, hidden: true), null);
+        NotPaid(RightAt(N(0x57), DirectType, hidden: true));
     }
 
     [Fact]
@@ -655,7 +767,7 @@ public sealed class IpUnfinishedListTests
         one.Entries.Should().Equal(Entry(IpUnfinishedList.ChangeOpen, shown, since: Now.AddHours(-2)));
         var text = JsonSerializer.Serialize(many);
         text.Should().Be(JsonSerializer.Serialize(one), "neither a number nor a kind of them is told");
-        foreach (var hidden in new[] { 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56 }.Select(N))
+        foreach (var hidden in new[] { 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57 }.Select(N))
             text.Should().NotContain(hidden.ToString("D")).And.NotContain(NameOf(hidden));
     }
 
@@ -909,10 +1021,10 @@ public sealed class IpUnfinishedListTests
     public static TheoryData<string, string[]> Sources => new()
     {
         { "sprk_processingjob", ChangeKinds },
-        { "sprk_decisionrecord", MistakeKinds },
+        { "sprk_decisionrecord", [.. MistakeKinds, IpUnfinishedList.NotPaidNotClosed] },
         { "sprk_event", [IpUnfinishedList.FilingTypeAction] },
         { "sprk_ipfilingtype_ref", [IpUnfinishedList.OtherFilingDate, IpUnfinishedList.FilingTypeAction, IpUnfinishedList.PriorityStatement] },
-        { "sprk_iprenewal", MistakeKinds },
+        { "sprk_iprenewal", [.. MistakeKinds, IpUnfinishedList.NotPaidNotClosed] },
         { "sprk_iprightlink", [IpUnfinishedList.PriorityStatement] },
         { "sprk_iplinktype_ref", [IpUnfinishedList.PriorityStatement] },
     };
@@ -929,7 +1041,12 @@ public sealed class IpUnfinishedListTests
         ChangedForAPerson(Store(Record(Mistake(N(3)))));
         Action(RightAt(N(4), NationalType, pct, New), IpBaseDateMap.FilingCode);
         Linked(1, Stating(N(5), DirectType), null);
-        string[] all = [IpUnfinishedList.ChangeOpen, IpUnfinishedList.OtherFilingDate, IpUnfinishedList.MistakeNotTrusted, IpUnfinishedList.FilingTypeAction, IpUnfinishedList.PriorityStatement];
+        NotPaid(RightAt(N(6), DirectType));
+        string[] all =
+        [
+            IpUnfinishedList.ChangeOpen, IpUnfinishedList.OtherFilingDate, IpUnfinishedList.MistakeNotTrusted, IpUnfinishedList.FilingTypeAction,
+            IpUnfinishedList.PriorityStatement, IpUnfinishedList.NotPaidNotClosed,
+        ];
         (await ReadAsync()).Entries.Select(e => e.Kind).Should().Equal(all);
 
         _world.QueryFault = query =>

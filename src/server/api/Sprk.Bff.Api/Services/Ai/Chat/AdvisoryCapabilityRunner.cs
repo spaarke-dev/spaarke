@@ -127,7 +127,8 @@ public sealed class AdvisoryCapabilityRunner : IAdvisoryCapabilityRunner
         // (Reasoning) via modelTierOverride. documentId / playbookId mirror the session (the same
         // catalog the top-level turn projected these grounded tools from — a null-playbook empty-document
         // assistant turn is the shipped no-doc path). OBO flows ambiently (IHttpContextAccessor) — no
-        // token threading needed.
+        // token threading needed. The nested turn has a message check of its own; when the turn that it runs in has no answer
+        // (request.SafetyPerimeter), it has none either.
         var agent = await _agentFactory
             .CreateAgentAsync(
                 sessionId: request.SessionId,
@@ -138,6 +139,7 @@ public sealed class AdvisoryCapabilityRunner : IAdvisoryCapabilityRunner
                 modelTierOverride: action.ModelTier,
                 advisoryToolAllowList: allowList,
                 advisorySystemPrompt: action.SystemPrompt,
+                outerSafetyPerimeter: request.SafetyPerimeter,
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
