@@ -33,7 +33,8 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
     private const string Version = "1234567";
     private const int Planned = 659490000, Active = 659490002, Closed = 659490003;
 
-    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(CoreAncestorAfterWriteRestamp? restamp = null)
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World(
+        CoreAncestorAfterWriteRestamp? restamp = null, TimeProvider? clock = null)
     {
         var h = new DecisionRecordWriterTests.Harness();
         // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
@@ -63,7 +64,7 @@ public sealed partial class DecisionRecordWriterIpReinstateTests(Xunit.Abstracti
         var writer = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing,
+            clock ?? new FakeTimeProvider(Now), h.Log, new GateSharingWorld().Sharing,
             restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
         return (h, writer);
     }

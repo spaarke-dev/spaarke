@@ -165,7 +165,7 @@ public sealed partial class IpReinstatementTests
         };
 
     /// <summary>The real writer over the harness's doubles, with a record-type catalog that has the two IP tables.</summary>
-    internal static DecisionRecordWriter WriterOver(DecisionRecordWriterTests.Harness harness)
+    internal static DecisionRecordWriter WriterOver(DecisionRecordWriterTests.Harness harness, CoreAncestorAfterWriteRestamp? restamp = null)
     {
         var catalog = new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1, StringComparer.Ordinal)
         {
@@ -182,7 +182,8 @@ public sealed partial class IpReinstatementTests
         return new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => harness.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             harness.Ownership.Object, coreAncestors, harness.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
+            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing,
+            restamp ?? new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp);
     }
 
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
