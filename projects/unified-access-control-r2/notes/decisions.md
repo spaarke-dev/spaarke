@@ -4488,3 +4488,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: #5206: the look at the old behaviour on a saved Message is dropped (seen on an Event; Message by code, field list and test). The looks after the release stay and come before any environment other than dev.
 - 2027-01-02: System alerts task 032: the owner answered yes in the release session (dev only); enough for the agreed conditions.
 - 2027-01-02: PR 5198: texts approved by the owner (in rre-408b); AGREE at ce2e68a46322dbdf698362309b1b079aab5be259; landed SHA due.
+- 2027-01-02: PR 5224 LANDED as df573957e030ce98cacb42cabee1c095c2187f40; tree checked against the agreed head 3eacd06b8d.
