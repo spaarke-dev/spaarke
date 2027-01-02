@@ -67,8 +67,8 @@ Replan: "Only party role names may change, to the terms the draft itself defines
 ## rule: nda.review.governing-law-state
 Rule: Replace the model language's state only with a party's home state, and only where the topic's Preferred or If missing line calls for it.
 Skill: SKILL.md "only to the home state that the topic's Preferred or "If missing" line names"
-Plan: "may be replaced only by a party's home state"
-Replan: "may be replaced only by a party's home state"
+Plan: "may be replaced only by a party's home state, as the draft shows it, and only where the position's Preferred or If missing line calls for it"
+Replan: "may be replaced only by a party's home state, as the draft shows it, and only where the position's Preferred or If missing line calls for it"
 
 ## rule: nda.review.deleted-clause
 Rule: Delete a clause body by replacing it with "Intentionally Omitted.", so the numbering stays.
@@ -157,7 +157,7 @@ Replan: "says that the wording was drafted"
 ## rule: nda.review.business-confirmations
 Rule: Business facts get a comment that asks for confirmation, never an edit: effective date, legal names, notice details and signatory authority under nda.housekeeping, venue under nda.governing-law-venue.
 Skill: SKILL.md "comment-only entries (omit `replace`) for business confirmations, never an edit"
-Plan: "Business facts are confirmed, never edited."
+Plan: "asks for confirmation, and never change the venue"
 Replan: n/a: a replacement adds no new finding
 
 ## one side only
