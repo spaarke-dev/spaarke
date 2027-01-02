@@ -79,9 +79,9 @@ Describe 'sprk_iprenewal specification: the closed set of columns (design 9.2, R
 }
 
 Describe 'R-07 renewal fields (design 9.2 v0.4.3)' {
-    It 'outcome is a choice of exactly Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold' {
+    It 'outcome is a choice of exactly Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold, Not paid' {
         $script:Cols['sprk_outcome'].K | Should -Be 'Local'
-        $script:Cols['sprk_outcome'].Labels | Should -Be @('Paid', 'Paid by another channel', 'Not payable', 'Abandoned', 'Cancelled', 'On hold')
+        $script:Cols['sprk_outcome'].Labels | Should -Be @('Paid', 'Paid by another channel', 'Not payable', 'Abandoned', 'Cancelled', 'On hold', 'Not paid')
     }
     It 'periods covered is a whole number, original due date a date, manually pinned and due with grant fee are yes/no' {
         $script:Cols['sprk_periodscovered'].K | Should -Be 'Int'

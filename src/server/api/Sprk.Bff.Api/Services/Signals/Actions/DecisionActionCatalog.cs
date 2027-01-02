@@ -1259,6 +1259,52 @@ public static class DecisionActionCatalog
         return definition is not null;
     }
 
+    // ── spaarke-ip-module-r1: the lapse of an IP right by a renewal period that was not paid, a Decision of the system ──
+
+    /// <summary>The one lapse code: a right lapsed because a renewal period's last payable day passed without a payment.</summary>
+    public const string IpRenewalLapsedCode = "ip-renewal-lapsed";
+
+    /// <summary>
+    /// The lapse, a closed set of its own: in no other set, so no entry that takes an action code from a person or a tool accepts it. Nothing writes a record
+    /// of it yet. Routine: the system records it, and no person decides. Its parameters are facts of the record
+    /// (<c>IpLapseRecordFacts</c>): "renewal" is the fact renewalId, "finalDate" has the same name there.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpLapseDefinitions = SeparateIpLapse(
+    [
+        new(IpRenewalLapsedCode, "Lapse: renewal period not paid", PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"),
+                new("finalDate", "Last payable date", DecisionParameterKind.Date, Required: true),
+            ],
+            ["Records that the right lapsed by a renewal period that was not paid"],
+            Excludes: [],
+            DecisionRecordClass.Routine)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: false, RecordOfTruthImpact: true) },
+    ]);
+
+    /// <summary>Throws when the lapse code is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpLapse(DecisionActionDefinition[] lapse)
+    {
+        foreach (var clash in lapse.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Concat(IpPeriodCloseDefinitions).Concat(IpReinstateDefinitions)
+                     .Concat(OnboardingDefinitions).Concat(MonitoringDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: lapse code '{clash.Code}' is also a code of another set.");
+        }
+
+        return lapse;
+    }
+
+    /// <summary>The lapse action.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpLapseActions => IpLapseDefinitions;
+
+    /// <summary>Resolves the lapse code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpLapse(string? code, out DecisionActionDefinition definition)
+    {
+        definition = IpLapseDefinitions.FirstOrDefault(d => string.Equals(d.Code, code, StringComparison.Ordinal))!;
+        return definition is not null;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

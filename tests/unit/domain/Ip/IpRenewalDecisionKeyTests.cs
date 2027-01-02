@@ -47,6 +47,15 @@ public sealed class IpRenewalDecisionKeyTests
         IpRenewalDecisionKey.ToStoredSecond(PriorOn.AddMilliseconds(999)).Should().Be(PriorOn);
     }
 
+    /// <summary>The text of an outcome in the facts of a record. An option that is not known is named as the number it is.</summary>
+    [Theory]
+    [InlineData(null, "NONE")]
+    [InlineData(100000000L, "PAID")]
+    [InlineData(100000003L, "ABANDONED")]
+    [InlineData(100000006L, "NOT_PAID")]
+    [InlineData(100000007L, "OPT100000007")]
+    public void TheTextOfAnOutcome_IsItsCode(long? outcome, string text) => IpRenewalDecisionKey.OutcomeText(outcome).Should().Be(text);
+
     public static TheoryData<long?, DateTime?> Priors() => new()
     {
         { null, null },

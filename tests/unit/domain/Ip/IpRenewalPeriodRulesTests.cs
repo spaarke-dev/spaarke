@@ -169,6 +169,33 @@ public class IpRenewalPeriodRulesTests
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PeriodNotOpenCode), "a cancelled period is not open");
     }
 
+    /// <summary>A period that ended as not paid is recorded as an abandoned one is: the same values again change nothing, others are refused, no zone is
+    /// written to it, and no period is written after it.</summary>
+    [Theory]
+    [InlineData(IpFactCodes.OutcomeAbandoned)]
+    [InlineData(IpFactCodes.OutcomeNotPaid)]
+    public void AnAbandonedOrNotPaidPeriod_IsRecorded_AndNoPeriodFollowsIt(long outcome)
+    {
+        var p = IpRenewalSamples.Period(4);
+        var ended = IpRenewalSamples.RowFor(p) with { Outcome = outcome };
+
+        IpRenewalSamples.Decide(p, Me, ended, []).Should().Be(
+            new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, IpRenewalPeriodRules.AlreadyWrittenCode), "not a closed period that was planned again");
+        // An abandoned period can be opened again and takes the values then; one that was not paid is never opened again.
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, due: new LocalDate(2026, 8, 1)), Me, ended, []).Should().Be(
+            new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PeriodRecordedCode) { UpdatedOnceOpen = outcome == IpFactCodes.OutcomeAbandoned });
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, zone: "Europe/London"), Me, ended with { OfficeZoneId = null }, []).Kind
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "no zone is written to it");
+
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(3), Me, null, [ended]).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
+        foreach (var later in new[] { 5, 9 })
+            IpRenewalSamples.Decide(IpRenewalSamples.Period(later), Me, null, [ended])
+                .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.AfterAbandonCode), $"period {later}");
+
+        var history = IpRenewalSamples.Judge([ended], p.RightId, Me).Should().BeOfType<IpRenewalJudgedHistory<IpRenewalRow>.Readable>().Subject;
+        IpRenewalHistory.LastRecordedPeriod(history, null).Should().Be(4);
+    }
+
     // =====================================================================================
     // Task 064h: provider scope Off
     // =====================================================================================
@@ -420,6 +447,20 @@ public class IpRenewalPeriodRulesPass1Tests
         row = byOutcome ? row with { Outcome = IpFactCodes.OutcomeAbandoned } : row with { Decision = IpRenewalDecisionRules.DecisionAbandon };
 
         IpRenewalSamples.Decide(IpRenewalSamples.Period(6), Me, null, [row], lapsedPeriod).Code.Should().Be(code);
+    }
+
+    /// <summary>After a reinstatement a right whose period ended as not paid goes on as one whose period was abandoned.</summary>
+    [Theory]
+    [InlineData(IpFactCodes.OutcomeAbandoned, 5, IpRenewalPeriodRules.WrittenCode)]
+    [InlineData(IpFactCodes.OutcomeNotPaid, 5, IpRenewalPeriodRules.WrittenCode)]
+    [InlineData(IpFactCodes.OutcomeAbandoned, 4, IpRenewalPeriodRules.AfterAbandonCode)]
+    [InlineData(IpFactCodes.OutcomeNotPaid, 4, IpRenewalPeriodRules.AfterAbandonCode)]
+    public void AfterAReinstatement_TheNextPeriodIsWritten_AlsoAfterANotPaidOne(long outcome, int lapsedPeriod, string code)
+    {
+        var row = IpRenewalSamples.RowFor(IpRenewalSamples.Period(5)) with { Outcome = outcome };
+
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(6), Me, null, [row], lapsedPeriod).Code.Should().Be(code);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, row, [], lapsedPeriod).Code.Should().Be(IpRenewalPeriodRules.AlreadyWrittenCode, "the period itself is never written again");
     }
 
     /// <summary>A block is left behind by its LAST covered period, and one abandoned period above the limit still refuses.</summary>

@@ -212,7 +212,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     public static TheoryData<string> ClosedRows => new()
     {
-        "outcome Paid", "outcome Paid by another channel", "outcome Cancelled", "pipeline Lapsed", "right Closed, reason LAPSED",
+        "outcome Paid", "outcome Paid by another channel", "outcome Cancelled", "outcome Not paid", "pipeline Lapsed", "right Closed, reason LAPSED",
         "right Closed, reason unreadable", "right Closed, no reason",
     };
 
@@ -225,6 +225,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "outcome Paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
             case "outcome Paid by another channel": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel); break;
             case "outcome Cancelled": Row["sprk_outcome"] = new OptionSetValue(100000004); break;
+            case "outcome Not paid": Row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeNotPaid); break;
             case "pipeline Lapsed": Row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed); break;
             case "right Closed, reason LAPSED": CloseRight(LapsedReason, IpRenewalDecisionWriter.LapsedClosedReasonCode); break;
             case "right Closed, reason unreadable": CloseRight(Guid.NewGuid(), code: null); break;

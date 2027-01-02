@@ -189,6 +189,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its one row, by the judge's per-row check",
         ["Services/Ip/Renewals/IpRenewalRules.cs"] = "column classification",
         ["Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = "whether W5's columns are secured and readable; it reads no row (IpRenewalW5ColumnGuardTests)",
+        ["Services/Ip/IpUnfinishedList.cs"] = "the administrators' list: which rights that are not closed have a period that was not paid; it judges no history",
         ["Services/RecordCreation/RecordTableRules.Ip.cs"] = "table registry",
         ["Services/RecordCreation/RecordCreationService.Repair.cs"] = "table registry",
         ["Services/Dataverse/RecordCreatorPerson.cs"] = "table registry",
