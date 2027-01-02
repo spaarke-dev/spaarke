@@ -252,6 +252,10 @@ const TEXTS: Readonly<Record<string, IText>> = {
     title: 'The dates of this renewal do not fit together',
     body: `${NOTHING} Ask an administrator to look at them.`,
   },
+  'ip_renewal.decision_unknown': {
+    title: 'The decision on this period is not one that is known here',
+    body: `${NOTHING} ${ASK_ADMIN}`,
+  },
   'ip_renewal.record_of_earlier_row': {
     title: 'This renewal was deleted and created again in the meantime',
     body: `${NOTHING} Close this dialog, reload the renewal and look at it before you try again.`,

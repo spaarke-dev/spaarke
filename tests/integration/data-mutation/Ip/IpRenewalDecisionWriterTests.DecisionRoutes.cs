@@ -383,6 +383,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         { "left behind by a reinstatement", 409, IpErrorCodes.RenewalPeriodNotOpen, null },
         { "no due date", 409, IpErrorCodes.RenewalCloseNoDueDate, null },
         { "a grace end before the due date", 409, IpRenewalDecisionRules.DatesDoNotFitCode, DatesText },
+        { "a decision that is not known", 409, IpRenewalDecisionRules.DecisionUnknownCode,
+            "The decision on this period is not one that is known here, so the period was not changed. Ask an administrator to look at it." },
         { "a later period", 409, IpErrorCodes.RenewalDecisionLaterPeriod, "This right has a later renewal period, so the period was not changed." },
         { "a reinstatement that is not trusted", 409, IpRenewalPeriodRules.ReinstatementNotTrustedCode, null },
         { "stated as wrong", 409, IpErrorCodes.RenewalMistakeAlreadyStated, null },
@@ -407,6 +409,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "left behind by a reinstatement": OfThisWriter(Reinstated(4)); break;
             case "no due date": Row.Attributes.Remove("sprk_duedate"); break;
             case "a grace end before the due date": Row["sprk_graceperiodend"] = new DateTime(2026, 5, 31); break;
+            case "a decision that is not known": Row["sprk_decision"] = new OptionSetValue(7); break;
             case "a later period": APeriodAfterIt(); break;
             case "a reinstatement that is not trusted": IpReinstatementSamples.ChangedForAPerson(Reinstated(4)); break;
             case "stated as wrong": await AStatedMistake(); break;

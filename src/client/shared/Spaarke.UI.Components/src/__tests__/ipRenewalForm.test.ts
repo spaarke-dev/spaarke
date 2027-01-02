@@ -24,6 +24,7 @@ const ID = '10000000-0000-4000-8000-000000000001';
 const BASE = 'https://bff.example.test';
 const CLOSE = `${BASE}/api/ip/renewals/${ID}/close-period`;
 const MISTAKE = `${BASE}/api/ip/renewals/${ID}/closed-by-mistake`;
+const DECISION = `${BASE}/api/ip/renewals/${ID}/decision`;
 const NOTICE = 'sprk_ip_renewal_mistake';
 const CONFIRM = ['sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon'];
 const OTHER_CHANNEL = 100000001;
@@ -71,16 +72,36 @@ const statedBody = (over: Record<string, unknown> = {}) =>
     ],
     ...over,
   });
+const decisionBody = (over: Record<string, unknown> = {}) => ({
+  period: 5,
+  decision: 'PAY',
+  decidedBy: 'PERSON',
+  rowVersion: '1',
+  paymentUnderWay: false,
+  answers: [
+    { decision: 'HOLD', reasonRequired: false, refusal: null },
+    { decision: 'ABANDON', reasonRequired: true, refusal: null },
+  ],
+  refusal: null,
+  ...over,
+});
 const ok = (body: unknown): Answer => ({ status: 200, body });
 
 /** Loads the script with one answer per route; a list gives one answer per call, and its last one stays. */
-function load(answers: { close?: Answer | Answer[]; mistake?: Answer | Answer[] } = {}) {
+function load(answers: { close?: Answer | Answer[]; mistake?: Answer | Answer[]; decision?: Answer | Answer[] } = {}) {
   win.Spaarke = undefined;
   const calls: string[] = [];
   const fetch = jest.fn((url: string, options: RequestInit, base: string) => {
     expect(options.method).toBe('GET');
     expect(base).toBe(BASE);
-    const given = url === CLOSE ? answers.close : url === MISTAKE ? answers.mistake : undefined;
+    const given =
+      url === CLOSE
+        ? answers.close
+        : url === MISTAKE
+          ? answers.mistake
+          : url === DECISION
+            ? answers.decision
+            : undefined;
     const list = Array.isArray(given) ? given : [given === undefined ? NOT_AVAILABLE : given];
     const answer = list[Math.min(calls.filter(c => c === url).length, list.length - 1)];
     calls.push(url);
@@ -277,18 +298,48 @@ describe('the commands are offered by what the routes say', () => {
     await expect(ns.canRecordTrueOutcome(renewalForm().formContext)).resolves.toBe(offered);
   });
 
+  it.each<[string, Answer, boolean]>([
+    ['the period takes a decision', ok(decisionBody()), true],
+    [
+      'only one decision can be made',
+      ok(
+        decisionBody({
+          answers: [
+            { decision: 'HOLD', refusal: refusal('x') },
+            { decision: 'PAY', refusal: null },
+          ],
+        })
+      ),
+      true,
+    ],
+    [
+      'every decision is refused',
+      ok(decisionBody({ answers: [{ decision: 'HOLD', refusal: refusal('ip_renewal.lapse_date_passed') }] })),
+      false,
+    ],
+    ['the period takes none', ok(decisionBody({ refusal: refusal('ip_renewal_period_not_open') })), false],
+    ['the answer names no state', ok({ answers: [{ decision: 'HOLD', refusal: null }] }), false],
+    ['the route is not available', NOT_AVAILABLE, false],
+    ['the server is older and has no such route', { status: 404 }, false],
+  ])('Change decision, when %s', async (_, answer, offered) => {
+    const { ns, calls } = load({ decision: answer });
+    await expect(ns.canChangeDecision(renewalForm().formContext)).resolves.toBe(offered);
+    expect(calls).toEqual([DECISION]);
+  });
+
   it.each(FAILURES)('none is offered on %s', async (_, answer) => {
-    const { ns } = load({ close: answer, mistake: answer });
+    const { ns } = load({ close: answer, mistake: answer, decision: answer });
     const { formContext } = renewalForm();
     await expect(ns.canClosePeriod(formContext)).resolves.toBe(false);
     await expect(ns.canReportMistake(formContext)).resolves.toBe(false);
     await expect(ns.canRecordTrueOutcome(formContext)).resolves.toBe(false);
+    await expect(ns.canChangeDecision(formContext)).resolves.toBe(false);
   });
 
   it('asks nothing for a record that is not saved, and offers nothing', async () => {
     const { ns, calls } = load({ close: ok(closeBody()), mistake: ok(statedBody()) });
     const { formContext } = renewalForm({ id: '' });
-    for (const rule of ['canClosePeriod', 'canReportMistake', 'canRecordTrueOutcome']) {
+    for (const rule of ['canClosePeriod', 'canReportMistake', 'canRecordTrueOutcome', 'canChangeDecision']) {
       await expect(ns[rule](formContext)).resolves.toBe(false);
     }
     expect(calls).toEqual([]);
@@ -412,6 +463,7 @@ describe('the launchers', () => {
     ['openClosePeriod', 'close', 'Close period'],
     ['openReportMistake', 'mistake', 'Closed by mistake'],
     ['openRecordTrueOutcome', 'outcome', 'Record true outcome'],
+    ['openChangeDecision', 'decision', 'Change decision'],
   ])(
     '%s opens the page for this renewal, and the form shows the state again afterwards',
     async (name, action, title) => {
@@ -461,6 +513,7 @@ describe('the ribbon of sprk_iprenewal', () => {
     ['Close', 'Close period', 'canClosePeriod', 'openClosePeriod'],
     ['Mistake', 'Closed by mistake', 'canReportMistake', 'openReportMistake'],
     ['Outcome', 'Record true outcome', 'canRecordTrueOutcome', 'openRecordTrueOutcome'],
+    ['Decision', 'Change decision', 'canChangeDecision', 'openChangeDecision'],
   ])('%s: the button "%s" has the rule %s and the command %s of the script', (key, label, rule, command) => {
     const { ns } = load();
     const id = `sprk.IpRenewalActions.sprk_iprenewal.${key}`;

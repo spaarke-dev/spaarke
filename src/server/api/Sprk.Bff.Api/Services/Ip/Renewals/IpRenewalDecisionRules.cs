@@ -358,6 +358,9 @@ internal static class IpRenewalDecisionRules
     /// (<see cref="DatesFit"/>).</summary>
     internal const string DatesDoNotFitCode = "ip_renewal.dates_do_not_fit";
 
+    /// <summary>Final (change of the decision): the row holds a decision that this code does not know.</summary>
+    internal const string DecisionUnknownCode = "ip_renewal.decision_unknown";
+
     /// <summary>Final (change of the decision): the right is not under exactly one family, so the change cannot be recorded. Not
     /// <see cref="IpRenewalPeriodRules.FamilyUnknownCode"/>, which a retry can answer.</summary>
     internal const string FamilyMissingCode = "ip_renewal.family_missing";
@@ -1219,7 +1222,8 @@ internal static class IpRenewalDecisionRules
     /// null when one can.</summary>
     private static string? RecordingProblem(IpRenewalDecisionRow row) =>
         !DatesFit(row) ? DatesDoNotFitCode
-        : row.CreatedOn is not null && row.DueDate is not null && (row.Decision is null or DecisionUndecided || IsDecided(row.Decision)) ? null
+        : !(row.Decision is null or DecisionUndecided || IsDecided(row.Decision)) ? DecisionUnknownCode
+        : row.CreatedOn is not null && row.DueDate is not null ? null
         : DecisionRecordInvalidCode;
 
     /// <summary>Whether the last day the fee can be paid is not before the due date. A row without one of the two dates has none that do not fit.</summary>
