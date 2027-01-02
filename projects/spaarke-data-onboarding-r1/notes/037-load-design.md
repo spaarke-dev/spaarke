@@ -1,6 +1,6 @@
 # 037 Load stage: slices and design
 
-Status 2027-01-02: slices and the shape of slice 1 agreed with uac-r2, with the rules below. Slice 1 is being built.
+Status 2027-01-02: slices and the shape of slice 1 agreed with uac-r2, with the rules below. Slice 1 merged: PR #5216, dc1053e66b. Slice 2 is being built.
 
 ## What exists
 
