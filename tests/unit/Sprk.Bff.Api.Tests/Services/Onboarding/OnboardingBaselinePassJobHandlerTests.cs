@@ -254,6 +254,84 @@ public sealed class OnboardingBaselinePassJobHandlerTests
         (progress.DonePage, progress.WrittenIsMinimum, progress.MayHaveWrittenMore).Should().Be((1, false, true));
     }
 
+    /// <summary>A copy that could not ask for the lease leaves the first delivery's call open, and the nightly run that call skips is made up for.</summary>
+    [Fact]
+    public async Task ACopyThatCannotAskForTheLease_LeavesTheRunningCallOpen()
+    {
+        var world = BeforeTheNightly();
+        var during = Array.Empty<DateTime>();
+        world.Answer(() =>
+        {
+            world.Clock.Advance(TimeSpan.FromMinutes(5));
+            world.Lease.IsUnavailable = true;
+            world.DeliverAsync(world.First, delivery: 2).GetAwaiter().GetResult();
+            world.Lease.IsUnavailable = false;
+            during = [.. world.ProgressAsync().GetAwaiter().GetResult().Calls.Select(c => c.Since)];
+            world.Clock.Advance(TimeSpan.FromHours(1));
+            return More("POL-1");
+        });
+        var start = world.Now;
+
+        await world.DeliverAsync(world.First);
+
+        during.Should().Equal(start);
+        await world.Nightly.ShouldRunAsync();
+        world.Nightly.Runs.Should().Be(1);
+        (await world.ProgressAsync()).WrittenIsMinimum.Should().BeFalse();
+    }
+
+    /// <summary>A copy notes its call before the first call ends and gets the lease after it: the first delivery leaves that call open.</summary>
+    [Fact]
+    public async Task ACallNotedBeforeThisOneEnded_StaysOpen_AndItsSkippedNightlyRunIsMadeUpFor()
+    {
+        var world = BeforeTheNightly();
+        var gate = new TaskCompletionSource();
+        Task? copy = null;
+        world.Answer(() =>
+        {
+            world.Clock.Advance(TimeSpan.FromMinutes(5));
+            world.BeforeLease = () => gate.Task;
+            copy = world.DeliverAsync(world.First, delivery: 2);
+            return More("POL-1");
+        }, () =>
+        {
+            world.Clock.Advance(TimeSpan.FromHours(1));
+            return More("POL-1", 0);
+        });
+        var start = world.Now;
+
+        await world.DeliverAsync(world.First);
+        (await world.ProgressAsync()).Calls.Should().ContainSingle().Which.Since.Should().Be(start.AddMinutes(5));
+        gate.SetResult();
+        await copy!;
+
+        await world.Nightly.ShouldRunAsync();
+        world.Nightly.Runs.Should().Be(1);
+        (await world.ProgressAsync()).Calls.Should().BeEmpty();
+    }
+
+    /// <summary>The call of a process that stopped is closed by the next message that has the lease, and the pass may have written more.</summary>
+    [Fact]
+    public async Task ACallWhoseProcessStopped_IsClosedByTheNextThatHasTheLease()
+    {
+        var world = new BaselinePassWorld();
+        using var stopping = new CancellationTokenSource();
+        world.Answer(() =>
+        {
+            stopping.Cancel();
+            throw new OperationCanceledException(stopping.Token);
+        }, () => More("POL-1"));
+        await world.DeliverAsync(world.First, ct: stopping.Token);
+        (await world.ProgressAsync()).Calls.Should().ContainSingle();
+        world.Clock.Advance(TimeSpan.FromMinutes(1));
+
+        await world.DeliverAsync(world.First, delivery: 2);
+
+        var progress = await world.ProgressAsync();
+        progress.Calls.Should().BeEmpty();
+        progress.WrittenIsMinimum.Should().BeTrue();
+    }
+
     [Fact]
     public async Task ALowerAttemptOfAPage_DoesNothing_AndTheNextPageStartsAtItsFirst()
     {

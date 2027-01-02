@@ -184,6 +184,7 @@ internal sealed class BaselinePassWorld
         for (var i = 0; Queue.Count > 0; i++)
         {
             i.Should().BeLessThan(400, "a pass ends");
+            await Lease.ShouldBeReleasedAsync(); // the nightly run is beside its caller, in real time
             (await DeliverNextAsync()).Status.Should().Be(JobStatus.Completed);
         }
     }
@@ -216,12 +217,30 @@ internal sealed class BaselinePassWorld
     /// <summary>A call that went on from a cursor and came to the end: it counts nothing.</summary>
     public static SignalBaselineResult Through(int written = 10) => new(SignalBaselineOutcome.Completed) { Cursor = "POL-1", Baselined = written };
 
+    /// <summary>What happens between the note of the next call and its question for the lease; once.</summary>
+    public Func<Task>? BeforeLease { get; set; }
+
     private async Task<SignalBaselineResult> BaselineAsync(ImportTriggerPolicy policy, string hash, Guid batch, string? cursor, int cap, CancellationToken ct)
     {
         batch.Should().Be(Batch);
         policy.Hash.Should().Be(Policy.Hash);
         ct.ThrowIfCancellationRequested();
-        var grant = await Lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, occurrenceUtc: null, TimeSpan.FromMinutes(5), ct);
+        if (BeforeLease is { } before)
+        {
+            BeforeLease = null;
+            await before();
+        }
+
+        ScheduledJobLeaseGrant grant;
+        try
+        {
+            grant = await Lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, occurrenceUtc: null, TimeSpan.FromMinutes(5), ct);
+        }
+        catch (ScheduledJobLeaseUnavailableException)
+        {
+            return new SignalBaselineResult(SignalBaselineOutcome.Failed, SignalBaseline.LeaseUnavailable) { Cursor = cursor };
+        }
+
         if (grant.Token is not { } token) return new SignalBaselineResult(SignalBaselineOutcome.Busy) { Cursor = cursor };
         try
         {
@@ -282,12 +301,22 @@ internal sealed class BaselinePassWorld
     /// <summary>The lease of the nightly job: free, held by another, or not to be reached.</summary>
     internal sealed class FakeLease : IScheduledJobLease
     {
-        private string? _holder;
+        private volatile string? _holder;
 
         /// <summary>Whether somebody else has it, whoever asks.</summary>
         public bool IsHeld { get; set; }
         public bool IsUnavailable { get; set; }
         public bool IsDistributed => true;
+
+        /// <summary>Waits until the one that was granted the lease gave it back.</summary>
+        public async Task ShouldBeReleasedAsync()
+        {
+            for (var i = 0; _holder is not null; i++)
+            {
+                i.Should().BeLessThan(3000, "the lease is released");
+                await Task.Delay(10);
+            }
+        }
 
         public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken) =>
             IsUnavailable ? throw new ScheduledJobLeaseUnavailableException("not reached")

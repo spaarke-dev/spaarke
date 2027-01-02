@@ -161,8 +161,14 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
 
         public ImportBatchBaselineRun Run { get; set; } = run;
 
-        /// <summary>When the call of this message that held the lease ended; null without one. Every call that began before is over too.</summary>
-        public DateTime? HeldUntil { get; set; }
+        /// <summary>The call of this message, once it is noted; null without one, and when another evaluation had the lease.</summary>
+        public ImportBatchBaselineCall? Call { get; set; }
+
+        /// <summary>Whether it is certain that <see cref="Call"/> had the lease. Every call that began before it is over then.</summary>
+        public bool HadLease { get; set; }
+
+        /// <summary>Whether a call is over as far as this message knows. Another message's call may still run.</summary>
+        public bool IsOver(ImportBatchBaselineCall call) => Call is { } own && (call.Id == own.Id || (HadLease && call.Since < own.Since));
     }
 
     /// <summary>The run is open and its row could not be written. No attempt of the page is used: the queue delivers the message again.</summary>
@@ -303,6 +309,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
             return;
         }
 
+        delivery.Call = call;
         SignalBaselineResult result;
         try
         {
@@ -310,7 +317,6 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         }
         catch (SignalEvaluationRefusedException ex)
         {
-            delivery.HeldUntil = Now;
             if (!await NoteWrittenAsync(delivery, call, written: 0, ct).ConfigureAwait(false))
             {
                 return;
@@ -327,10 +333,6 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
             await AgainAsync(delivery, page.Cursor, ct, SignalEvaluationRefusedException.Code, ex.Reason).ConfigureAwait(false);
             return;
         }
-        finally
-        {
-            delivery.HeldUntil ??= Now;
-        }
 
         _logger.LogInformation(
             "Baseline run {RunId} of batch {BatchId}: page {Page} {Outcome} {Reason} {PolicyCode}; written={Written} (pass {WrittenInPass}, " +
@@ -342,7 +344,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         // Busy before its first policy: another evaluation has the lease and this call never had it.
         if (result is { Outcome: SignalBaselineOutcome.Busy, PolicyCode: null })
         {
-            delivery.HeldUntil = null;
+            delivery.Call = null;
             if (await NoteAsync(delivery, progress => progress with { Calls = [.. progress.Calls.Where(c => c.Id != call.Id)] }, ct).ConfigureAwait(false))
             {
                 await WaitAsync(delivery, result.Cursor, Now + RetryDelay, ct).ConfigureAwait(false);
@@ -351,6 +353,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
             return;
         }
 
+        delivery.HadLease = result.Reason != SignalBaseline.LeaseUnavailable;
         if (!await NoteWrittenAsync(delivery, call, result.Baselined, ct).ConfigureAwait(false))
         {
             return;
@@ -608,7 +611,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false);
         var last = delivery.Run.Progress;
         if (!await _runs.EndBaselineAsync(page.RunId, page.BatchId, code, progress =>
-            last = CloseCalls(change is null ? progress : change(progress), DateTime.MaxValue) with { StopReason = reason }, ct).ConfigureAwait(false))
+            last = CloseCalls(change is null ? progress : change(progress), _ => true) with { StopReason = reason }, ct).ConfigureAwait(false))
         {
             await ShouldHaveEndedAsync(page, ct).ConfigureAwait(false);
             return;
@@ -630,12 +633,11 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         }
     }
 
-    /// <summary>The progress without the calls that began up to <paramref name="until"/>. What one of them wrote is not known when it was not
-    /// noted.</summary>
-    private static ImportBatchBaselineProgress CloseCalls(ImportBatchBaselineProgress progress, DateTime until) => progress with
+    /// <summary>The progress without the calls that are over. What one of them wrote is not known when it was not noted.</summary>
+    private static ImportBatchBaselineProgress CloseCalls(ImportBatchBaselineProgress progress, Func<ImportBatchBaselineCall, bool> isOver) => progress with
     {
-        WrittenIsMinimum = progress.WrittenIsMinimum || progress.Calls.Any(call => call.Since <= until && !call.IsNoted),
-        Calls = [.. progress.Calls.Where(call => call.Since > until)],
+        WrittenIsMinimum = progress.WrittenIsMinimum || progress.Calls.Any(call => isOver(call) && !call.IsNoted),
+        Calls = [.. progress.Calls.Where(call => !isOver(call))],
     };
 
     /// <summary>The run must not stay open when its message is given up. A fault here leaves it to <see cref="ImportBatchStageRuns.HasNoProgress"/>.</summary>
@@ -694,14 +696,14 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
     /// is sent, and this one delivered again would send it twice.</summary>
     private async Task SendAsync(Delivery delivery, OnboardingBaselinePage next, DateTime? at, CancellationToken ct, string? reason = null)
     {
-        if (delivery.HeldUntil is not null && await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false) && !(at > Now + CatchUpHeadStart))
+        if (delivery.Call is not null && await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false) && !(at > Now + CatchUpHeadStart))
         {
             at = Now + CatchUpHeadStart;
         }
 
         await (at is { } time ? _queue.ScheduleJobAsync(JobFor(next), time, ct) : _queue.SubmitJobAsync(JobFor(next), ct)).ConfigureAwait(false);
         var isPageDone = next.Page > delivery.Page.Page;
-        if (delivery.HeldUntil is null && next.Attempt == delivery.Page.Attempt)
+        if (delivery.Call is null && next.Attempt == delivery.Page.Attempt)
         {
             return;
         }
@@ -711,7 +713,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
             await NoteAsync(delivery, progress =>
             {
                 var isNewer = (next.Page, next.Attempt).CompareTo((progress.AttemptPage, progress.Attempt)) > 0;
-                progress = delivery.HeldUntil is { } until ? CloseCalls(progress, until) : progress;
+                progress = CloseCalls(progress, delivery.IsOver);
                 return progress with
                 {
                     DonePage = isPageDone ? Math.Max(progress.DonePage, delivery.Page.Page) : progress.DonePage,

@@ -178,7 +178,7 @@ The file is JSON: `schemaVersion`, `batchId`, `runId`, `policyHash`, `batchVersi
 
 The reason of the call is in `StopReason` of the progress, and in the log; after a failed attempt too, until the next one goes through. A release needs the newest run Completed and its counts on the batch (task 062; `ImportBatchStateMachine.BaselineConfirmed` checks the counts). The counts alone do not say it: `_STOPPED`, `_FAILED`, `_MESSAGE_FAILED`, `_NO_PERSON` and `_NO_PROGRESS` can follow after they were stored. Signals that were written stay; a new pass does not write them again.
 
-"Has written nothing" is said only when it is known. A call is noted on the run before it begins, and what it wrote after it ended. A call whose number never came (the process stopped, the call threw, the note failed) may have written: `WrittenIsMinimum` stays true from then on, and `Written` is a minimum.
+"Has written nothing" is said only when it is known. A call is noted on the run before it begins, and what it wrote after it ended. A call whose number never came (the process stopped, the call threw, the note failed) may have written: `Written` is a minimum then. `WrittenIsMinimum` says so once the call is closed; `MayHaveWrittenMore` says it also while the call is open, and for a run that was ended without its progress. Readers use `MayHaveWrittenMore`.
 
 A run can always end. What the messages do not end, a person can: `ImportBatchStageRuns.HasNoProgress` is true after 13 hours without a sign of life (the limit of waiting plus one hour), and `CloseOpenAsync` closes such a run, with that code only. Waiting for the nightly run and for another evaluation count toward the same 12 hours. A message that arrives later does nothing.
 
@@ -197,7 +197,8 @@ Who else can touch a batch in Baselining:
 
 ### The nightly run
 
-- A start is skipped when it lies within a call of the pass that held the lease. That is every call whose answer is not Busy before the first policy. The start of the call is on the run before the call, its end after it. A call without an end counts up to the next message.
+- A start is skipped when it lies within a call of the pass that held the lease. That is every call whose answer is not Busy before the first policy. The start of the call is on the run before the call, its end after it. A call without an end counts up to the next message that had the lease.
+- A message closes its own call. It closes another one only when it had the lease itself and the other call began before its own; otherwise that call may still run.
 - The schedule and the switch are those of the job's definition. Switched off: logged, not started.
 - The run is started through `ScheduledJobHost.TriggerNowAsync`, once for each skipped time, before the next page is sent and before the run ends. `CaughtUpTo` is noted when it was started, and after that nothing throws, so no message starts it again.
 - It cannot start now: `CatchUpWaitsFor` is noted, and a delayed message (`OnboardingBaselineCatchUp`) tries every 5 minutes, for 12 hours, and then logs an error. Meanwhile each page is followed by 10 minutes without a call, so that the message finds the lease free.
@@ -231,6 +232,7 @@ Otherwise it stays hidden, also after the release. Tests: `Baseline_ALeftoverTha
 - Rules that are changed, or flags that are cleared, after the count and before the release are not in N and M (041).
 - A message that is lost during a call over the start of the nightly run, in a run that a person then ends: that nightly run is not made up for. The next night evaluates the same records.
 - The history of runs is of one process. A started run that a restart ended is logged as unknown, and so is one that another instance started: with several instances, unknown can also mean that it still runs.
+- `Numbers.RecordedVersion` is the version that is read back after the counts are stored. A change of another column of the batch between the two is part of it; status, policy and person are checked on that read.
 - The start of a catch-up run that waited is noted on the baseline run, and counts once as a sign of life of it.
 - The copies of a page use its attempts too: five failures of any of them end the pass, also while another delivery's call still runs.
 - The log line of a page has N, M, the refused ones and how many were written. It has no number of the hits judged: the result has none, and N and M can hold the same hit, so they do not add up to it.
@@ -303,7 +305,9 @@ Each line is a change that was made, tested and taken back.
 | Waiting ends the pass during the own call | 2 | `APageDoesNotEndAsBusy_WhileItsOwnCallRuns`, `APageWhoseOwnCallStopped_EndsAsBusy_WhenThatCallCannotRunAnyMore` |
 | A call that was opened counts as running for ever | 1 | `APageWhoseOwnCallStopped_EndsAsBusy_WhenThatCallCannotRunAnyMore` |
 | A busy copy leaves its call open | 4 | `TwoDeliveriesOfOneLongPage_GiveOneNextPage`, `WithoutASkippedNightlyRun_NoneIsStarted` and 2 more |
-| A page closes calls that began after its own | 1 | `ACallThatBeganAfterThisOneEnded_StaysOpen` |
+| A page closes calls that began after its own | 2 | `ACallThatBeganAfterThisOneEnded_StaysOpen`, `ACallNotedBeforeThisOneEnded_StaysOpen_AndItsSkippedNightlyRunIsMadeUpFor` |
+| A page closes only its own call | 1 | `ACallWhoseProcessStopped_IsClosedByTheNextThatHasTheLease` |
+| A page closes other calls without having had the lease | 1 | `ACopyThatCannotAskForTheLease_LeavesTheRunningCallOpen` |
 | `WrittenIsMinimum` is not kept | 8 | `ABatchThatChangesAfterACallWithoutANumber_StopsThePass`, `ACallWithoutANumber_MakesTheNumberOfThePassAMinimum` and 1 more |
 | Only a noted number counts as written | 5 | `ABatchThatChangesAfterACallWithoutANumber_StopsThePass`, `ACallWithoutANumber_MakesTheNumberOfThePassAMinimum` |
 | `batch_changed` ends the run without a look at the counts | 1 | `ACopyThatMeetsTheStoredCounts_CompletesTheRun` |
