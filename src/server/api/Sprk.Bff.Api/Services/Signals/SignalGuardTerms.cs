@@ -38,7 +38,7 @@ internal static class SignalGuardTerms
     /// <summary>The Don't Monitor flag.</summary>
     internal const string FlagColumn = RecordColumnSets.MonitoringFlagColumn;
 
-    /// <summary>The lookup to the import batch that last wrote the row.</summary>
+    /// <summary>The lookup to the import batch that created the row.</summary>
     internal const string BatchColumn = LandingColumns.ImportBatch;
 
     /// <summary>What tells a migrated history event apart, on <see cref="MigrationGuard.EventTable"/>.</summary>

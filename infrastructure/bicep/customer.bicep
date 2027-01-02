@@ -116,9 +116,9 @@ param signalrSku string = 'Free_F1'
 
 // --- App Service options (Phase C — customer-provisioning-orchestration-r1, task 127) ---
 
-@description('SKU for the BFF App Service Plan. Default S1 (Standard) per design.md §7.2 Resource Catalog row 7.')
+@description('SKU for the BFF App Service Plan. Default P1v3 (2 vCPU, 8 GB) for every customer: the production app and its staging slot share the plan, and S1 (1.75 GB) is too small for both.')
 @allowed(['B1', 'B2', 'B3', 'S1', 'S2', 'S3', 'P1v3', 'P2v3', 'P3v3'])
-param appServiceSku string = 'S1'
+param appServiceSku string = 'P1v3'
 
 // --- Azure Managed Redis options (task 242, owner D12) ---
 
@@ -840,7 +840,7 @@ module bffApi 'modules/app-service.bicep' = {
       APPLICATIONINSIGHTS_CONNECTION_STRING: monitoring.outputs.connectionString
       ApplicationInsightsAgent_EXTENSION_VERSION: '~3'
 
-      // T186 L48: on the stamp's S1 plan the BFF needs ~220 s from container start to listening (live, ACME);
+      // T186 L48: on an S1 plan (the default before P1v3) the BFF needed ~220 s from container start to listening (live, ACME);
       // App Service's default startup limit is 230 s, so a slot deploy failed the startup probe. Non-sticky, so H9
       // gives the staging slot the same value (L46).
       WEBSITES_CONTAINER_START_TIME_LIMIT: '600'

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using Azure;
 using Azure.Core;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
@@ -219,17 +220,14 @@ public class BlobStagingStoreTests : StagingStoreContractTests, IAsyncLifetime
     }
 
     [SkippableFact]
-    public async Task Blob_AStrayBlobUnderAPrefix_IsIgnoredByReadsAndListings()
+    public async Task Blob_AStrayBlobUnderARowsPrefix_IsIgnoredByReadsAndListings()
     {
         await Store.WriteRowsAsync(BatchA, StagingArea.Raw, "t", 1, Rows(0, 2));
-        await Store.AppendLedgerEntryAsync(BatchA, "t", "chunk-1", Json("{}"));
         await _container!.GetBlobClient($"{BatchA:D}/raw/t/notes.txt").UploadAsync(BinaryData.FromString("stray"));
         await _container.GetBlobClient($"{BatchA:D}/raw/Bad_Table/00001.ndjson.gz").UploadAsync(BinaryData.FromString("stray"));
-        await _container.GetBlobClient($"{BatchA:D}/ledger/t/Bad Chunk.json").UploadAsync(BinaryData.FromString("stray"));
 
         (await ToListAsync(Store.ReadRowsAsync(BatchA, StagingArea.Raw, "t"))).Should().HaveCount(2);
         (await Store.ListTablesAsync(BatchA, StagingArea.Raw)).Should().Equal("t");
-        (await ToListAsync(Store.ReadLedgerAsync(BatchA, "t"))).Should().ContainSingle();
     }
 
     [SkippableFact]
@@ -311,6 +309,95 @@ public class BlobStagingStoreTests : StagingStoreContractTests, IAsyncLifetime
 
         results.Count(won => won).Should().Be(1);
         (await ToListAsync(Store.ReadLedgerAsync(BatchA, "t"))).Should().ContainSingle();
+    }
+}
+
+/// <summary>Needs no emulator: what a listing of the ledger area and the downloads after it say together.</summary>
+public class BlobStagingStoreLedgerListingTests
+{
+    private static readonly Guid Batch = Guid.Parse("aaaaaaaa-0000-4000-8000-000000000001");
+
+    [Fact]
+    public async Task AListedEntryThatIsNotFound_StopsTheReadOfTheTable_AndASingleOneIsNone()
+    {
+        var store = Store(listed: ["c-1.json", "c-2.json", "c-3.json"], stored: ["c-1.json", "c-3.json"]);
+
+        var read = () => ReadAsync(store);
+
+        (await read.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.LedgerUnreadable);
+        (await ReadAsync(store, "c-2")).Should().BeEmpty();
+        (await ReadAsync(store, "c-1")).Should().Equal("c-1");
+    }
+
+    [Fact]
+    public async Task AListedNameThatIsNoChunkId_StopsTheReadOfTheTable_BeforeAnEntryIsGiven()
+    {
+        var store = Store(listed: ["c-1.json", "Odd Name.json"], stored: ["c-1.json", "Odd Name.json"]);
+        var given = new List<string>();
+
+        var read = () => ReadAsync(store, given: given);
+
+        (await read.Should().ThrowAsync<StagingException>()).Which.Code.Should().Be(StagingErrorCodes.LedgerUnreadable);
+        given.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AWholeTable_IsReadInTheOrderOfTheListing()
+    {
+        var store = Store(listed: ["c-1.json", "c-2.json"], stored: ["c-1.json", "c-2.json"]);
+
+        (await ReadAsync(store)).Should().Equal("c-1", "c-2");
+    }
+
+    private static BlobStagingStore Store(string[] listed, string[] stored)
+    {
+        var prefix = StagingPaths.LedgerPrefix(Batch, "t");
+        return new(new FakeContainer([.. listed.Select(name => prefix + name)], [.. stored.Select(name => prefix + name)]), new TestLogs().For<BlobStagingStore>());
+    }
+
+    private static async Task<List<string>> ReadAsync(BlobStagingStore store, string? chunkId = null, List<string>? given = null)
+    {
+        given ??= [];
+        await foreach (var entry in store.ReadLedgerAsync(Batch, "t", chunkId))
+        {
+            given.Add(entry.ChunkId);
+        }
+
+        return given;
+    }
+
+    private sealed class FakeContainer(string[] listed, string[] stored) : BlobContainerClient
+    {
+        public override AsyncPageable<BlobItem> GetBlobsAsync(
+            BlobTraits traits = BlobTraits.None, BlobStates states = BlobStates.None, string? prefix = null, CancellationToken cancellationToken = default) =>
+            AsyncPageable<BlobItem>.FromPages(
+            [
+                Page<BlobItem>.FromValues(
+                    [.. listed.Where(name => name.StartsWith(prefix ?? string.Empty, StringComparison.Ordinal)).Select(name => BlobsModelFactory.BlobItem(name: name))],
+                    null, new FakeResponse()),
+            ]);
+
+        public override BlobClient GetBlobClient(string blobName) => new FakeBlob(stored.Contains(blobName));
+    }
+
+    private sealed class FakeBlob(bool isThere) : BlobClient
+    {
+        public override Task<Response<BlobDownloadResult>> DownloadContentAsync(CancellationToken cancellationToken) => isThere
+            ? Task.FromResult(Response.FromValue(BlobsModelFactory.BlobDownloadResult(BinaryData.FromString("{}")), new FakeResponse()))
+            : throw new RequestFailedException(404, "Test.", BlobErrorCode.BlobNotFound.ToString(), null);
+    }
+
+    private sealed class FakeResponse : Response
+    {
+        public override int Status => 200;
+        public override string ReasonPhrase => "OK";
+        public override Stream? ContentStream { get; set; }
+        public override string ClientRequestId { get; set; } = string.Empty;
+        public override void Dispose() { }
+        protected override bool ContainsHeader(string name) => false;
+        protected override IEnumerable<HttpHeader> EnumerateHeaders() => [];
+        protected override bool TryGetHeader(string name, out string value) { value = string.Empty; return false; }
+        protected override bool TryGetHeaderValues(string name, out IEnumerable<string> values) { values = []; return false; }
     }
 }
 

@@ -902,6 +902,8 @@ internal sealed class BindingRunWorld : IAsyncDisposable
 
         public string WorkflowClassRef => ClassRef;
 
+        public bool OnlyReads => true;
+
         public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool RunsUntilCancelled { get; set; }

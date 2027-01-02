@@ -75,7 +75,7 @@ public class BulkRecordWriterPassTests
             (BulkWriteRowStatus.Updated, null), (BulkWriteRowStatus.Skipped, BulkWriteCodes.NothingToWrite));
         result.Rows[1].Id.Should().Be(fake.IdOf("FULL"));
         fake.Calls.Single().Targets.Single().Attributes.Keys.Should().Equal(Firm2);
-        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.Later, 0)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
+        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.Later, 0, 0)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
     }
 
     /// <summary>One column that holds another value refuses the whole row, so its empty column is not filled either.</summary>
@@ -93,7 +93,7 @@ public class BulkRecordWriterPassTests
             0, "A", BulkWriteRowStatus.Rejected, Id: fake.IdOf("A"), Code: "onboarding.stored_value_differs", Column: Firm));
         fake.Calls.Should().BeEmpty();
         fake.StoredValue("A", Firm).Should().Be(held);
-        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.Later, 0)).Should().BeEmpty("a person may put the record right");
+        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.Later, 0, 0)).Should().BeEmpty("a person may put the record right");
     }
 
     public static TheoryData<string, string> Conflicts => new()
@@ -301,7 +301,7 @@ public class BulkRecordWriterPassTests
         fake.WriteCounts.Should().BeEquivalentTo(new Dictionary<string, int> { ["A"] = 2, ["B"] = 2 });
         var hashes = new List<string>();
         foreach (var call in load)
-            hashes.Add((await ledger.ReadAsync(Batch, Matter, call.Pass, call.Level)).Should().ContainSingle().Which.ChunkHash);
+            hashes.Add((await ledger.ReadAsync(Batch, Matter, call.Pass, call.Level, call.Round)).Should().ContainSingle().Which.ChunkHash);
         hashes.Should().OnlyHaveUniqueItems();
     }
 
@@ -314,7 +314,7 @@ public class BulkRecordWriterPassTests
         {
             var ledger = new InMemoryBulkWriteLedger();
             await WriteAsync(Dataverse(), First(Matter, New("A")) with { Level = level }, ledger: ledger);
-            hashes.Add((await ledger.ReadAsync(Batch, Matter, BulkWritePass.First, level)).Single().ChunkHash);
+            hashes.Add((await ledger.ReadAsync(Batch, Matter, BulkWritePass.First, level, 0)).Single().ChunkHash);
         }
 
         hashes.Should().OnlyHaveUniqueItems();
@@ -336,7 +336,7 @@ public class BulkRecordWriterPassTests
         new[] { first, later }.Should().OnlyContain(r => r.Rows.Single().Code == BulkWriteCodes.NothingToWrite && r.Rows.Single().Id == fake.IdOf("B"));
         first.CreatedCount.Should().Be(0);
         first.UpdatedCount.Should().Be(0);
-        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.First, 1)).Should().ContainSingle("the row is settled, so its chunk is");
+        (await ledger.ReadAsync(Batch, Matter, BulkWritePass.First, 1, 0)).Should().ContainSingle("the row is settled, so its chunk is");
 
         var left = () => WriteAsync(fake, First(Matter, New("A")), ledger: ledger);
         (await left.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(
@@ -734,12 +734,15 @@ public class BulkRecordWriterPassTests
         Mode = BulkWriteMode.Upsert,
         Pass = BulkWritePass.First,
         Level = 0,
+        Round = 0,
+        ChecksVersion = "checks-1",
         NoTriggerPolicyApplies = true,
         BatchId = Batch,
         SourceSystem = Source,
         SourceAsOf = new(2026, 12, 1, 8, 30, 0, TimeSpan.Zero),
         IdentityProfile = "migration",
         ApproverSystemUserId = Guid.Parse("0a000000-0000-0000-0000-000000000001"),
+        LoadingIdentityId = FakeDataverse.Loader,
         CorrelationId = "corr-037",
     };
 

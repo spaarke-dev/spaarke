@@ -45,6 +45,12 @@ public sealed class GroundednessCheckService : IGroundednessCheckService
     internal const string GroundednessPath =
         "contentsafety/text:detectGroundedness?api-version=2024-09-15-preview";
 
+    /// <summary>
+    /// Time limit of one groundedness check. <see cref="Infrastructure.DI.AiSafetyModule"/> sets it on the shared client; the prompt
+    /// check sets its own limit per scan.
+    /// </summary>
+    internal static readonly TimeSpan CallTimeout = TimeSpan.FromMilliseconds(550);
+
     // -------------------------------------------------------------------------
     // Fields
     // -------------------------------------------------------------------------

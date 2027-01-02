@@ -570,7 +570,7 @@ public class ActionSeamTests
     public static TheoryData<string, string, string, string> AccessSetWrites => new()
     {
         { "sprk_communicationaccount", "sprk_name", "x", InheritedAccessPermission.AppOnlyAccessTableWriteReasonCode },
-        { "sprk_communication", "sprk_isinternalonly", "false", InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode },
+        { "team", "name", "x", InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode },
         { "sprk_matter", "sprk_containerid", "b!confirmed", InheritedAccessPermission.AppOnlySecureRootWriteReasonCode },
     };
 
@@ -602,6 +602,29 @@ public class ActionSeamTests
         _fieldMappingMock.Verify(s => s.UpdateExistingRecordFieldsAsync(
             It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), null, It.IsAny<CancellationToken>()),
             Times.Never, "a confirmed proposal is written AS its person, never app-only");
+    }
+
+    /// <summary>A communication's internal-only flag is a message column too, so a proposal written AS its person is refused it as
+    /// well; with no person, the access-column refusal answers first.</summary>
+    [Fact]
+    public async Task UpdateRecordAsync_OntoACommunicationsInternalOnlyFlag_IsRefused_WithAPersonAndWithout()
+    {
+        foreach (var (user, code) in new (Guid?, string)[]
+                 {
+                     (ConfirmingUser, Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.MessageServicesOnlyReasonCode),
+                     (null, InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode),
+                 })
+        {
+            var result = await CreateSeam().UpdateRecordAsync(
+                ConfirmedProposal("sprk_communication", Guid.NewGuid(), "sprk_isinternalonly", "false", user), CancellationToken.None);
+
+            result.Success.Should().BeFalse();
+            result.Error.Should().Contain($"({code})");
+        }
+
+        _fieldMappingMock.Verify(s => s.UpdateExistingRecordFieldsAsync(
+            It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Theory]

@@ -78,7 +78,7 @@ public sealed class SentTextCheck(IConfiguration configuration, IPromptShieldSer
             return SentTextUse.NoAnswer;
         }
 
-        // Sent as a document, not as a typed message: it gets the time limit of a stored text.
+        // Sent as a document, not as a typed message.
         var result = await shield.ScanAsync(new PromptShieldRequest(string.Empty, [text]), cancellationToken).ConfigureAwait(false);
         return result switch
         {

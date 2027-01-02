@@ -866,6 +866,8 @@ public sealed class ConsumerRoutingService : IConsumerRoutingService
             Disposition = MapChoice(
                 entity.GetAttributeValue<OptionSetValue>("sprk_disposition"),
                 BindingDisposition.Informational),
+            HasKnownDisposition = MapNullableChoice<BindingDisposition>(
+                entity.GetAttributeValue<OptionSetValue>("sprk_disposition")) is not null,
             ChipTransitions = ParseJsonList<ChipTransition>(
                 entity.GetAttributeValue<string>("sprk_chiptransitions")),
             Risk = MapChoice(

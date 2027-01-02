@@ -188,6 +188,7 @@ jobs:
           file: ${{ env.DOCKERFILE }}
           push: false
           load: true
+          build-args: SOURCE_REVISION=${{ github.sha }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}
 
@@ -300,6 +301,7 @@ jobs:
           context: ${{ env.BUILD_CONTEXT }}
           file: ${{ env.DOCKERFILE }}
           push: true
+          build-args: SOURCE_REVISION=${{ github.sha }}
           tags: |
             ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.sha_tag }}
             ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.tags.outputs.semver_tag }}

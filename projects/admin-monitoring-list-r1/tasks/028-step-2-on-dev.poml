@@ -4,7 +4,7 @@
     <title>Step 2 on dev</title>
     <phase>3 More producers and e-mail</phase>
     <gate>release coordinator; 023 to 027 follow when they are ready</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -72,6 +72,8 @@
     <criterion testable="true">The job shows one heartbeat per run.</criterion>
     <criterion testable="true">No message that belongs to others was changed, and no other environment was touched.</criterion>
   </acceptance-criteria>
+  <notes>Result in notes/028-step-2-on-dev.md. Checked before task 018 was finished, because it needs neither the group nor the role; bell and e-mail are checked in 018.
+rework: none task 028</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

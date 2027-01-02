@@ -54,6 +54,12 @@ public interface ICodedWorkflow
     bool PutsArgumentsInPrompt => true;
 
     /// <summary>
+    /// Whether the workflow only reads: it stores nothing, sends nothing, creates no notification, and starts nothing that does. A cached
+    /// read and the calls of the model do not count. Each workflow states it, with the reason; there is no default.
+    /// </summary>
+    bool OnlyReads { get; }
+
+    /// <summary>
     /// Execute the workflow. <paramref name="context"/> carries the typed arguments
     /// (JSON per the Action row's <c>sprk_inputschema</c>) plus the acting-user identity
     /// for workflows that query Dataverse on the user's behalf.
