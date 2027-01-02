@@ -16,7 +16,7 @@
 - Done: 001 to 005, 010 to 017, 020 to 025 with 023b and 023c (without 023d), 028, 030, 031.
 - 018: open, each a separate yes: name the administrator group, give the role to people.
 - 023d: needs the group on dev and the two commands tried on own, marked test messages.
-- 026 and 027: spaarke-rules-engine-r1 builds them with its tasks 405ah and 414e, as it did 025 (agreed 2027-01-02); this project starts nothing and agrees codes and texts before the merge. 032: waits for the owner's yes, after uac-r2 agrees to role and scope.
+- 026 and 027: spaarke-rules-engine-r1 builds them with its tasks 405ah and 414e, as it did 025 (agreed 2027-01-02); this project starts nothing and agrees codes and texts before the merge. 032: uac-r2 agreed on 2027-01-02 to the one-action custom role on dev's one resource group (conditions by message); waits for the owner's yes. The call accepts a resource group as scope (checked read-only).
 - The form with the note's warning and the full "what to do" text is on dev since 2026-12-31 and equals the solution source.
 - The owner chose the commands and a clickable list for held e-mail (2026-12-28): tasks 023, 023b, 023c, 023d.
 - Later, each its own yes: reading Azure alerts on dev (032). A code on the list of shown rules codes needs spaarke-rules-engine-r1 and uac-r2.

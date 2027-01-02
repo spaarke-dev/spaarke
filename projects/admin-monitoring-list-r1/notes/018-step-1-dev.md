@@ -13,3 +13,4 @@ State on 2027-01-02: partly checked, read-only. The rest waits for two decisions
 
 - **Jobs that already failed (step 5):** two, one open row each.
 - **Writes given up:** in three days 19 closings and 6 raises were given up, after 10 seconds or for a fault, and logged. The next run of the job tries again, as designed (FR-07); no row was open on 2027-01-02 because of it.
+- **Known limit:** a job has one row. While it is open, a second cause in the same job changes only the counter; the log shows the difference. A change of the number of findings or of the verdict is not shown. Proposed by uac-r2 as a later addition: show that a number or verdict changed, without names.
