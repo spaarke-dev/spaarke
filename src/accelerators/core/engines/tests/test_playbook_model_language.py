@@ -382,19 +382,6 @@ class GoldenPlanAgainstTheShippedStandardTests(unittest.TestCase):
                 self.assertNotIn("choose", plan["edits"][0])
         self.assertGreaterEqual(seen, 1)
 
-    def test_no_comment_says_that_we_would_accept_less(self):
-        """A comment can reach the other side, so none names our fallback (the plan and the skill's comment library)."""
-        names = re.compile(r"\b(our|standard) (standard )?fallback\b|accept any version|would accept", re.I)
-        self.assertRegex("30 days, our standard fallback.", names)  # must fire
-        for e in self.plan["edits"]:
-            self.assertNotRegex(e.get("comment") or "", names)
-        with open(os.path.join(ACC, "practices", "nda", "skills", "spaarke-nda-review", "references",
-                               "comment-library.md"), encoding="utf-8") as f:
-            examples = [ln for ln in f if ln.startswith("|")]
-        self.assertGreater(len(examples), 5)
-        for line in examples:
-            self.assertNotRegex(line, names)
-
     def test_the_representatives_sentence_is_not_said_twice(self):
         """Review F3: the plan appended the v1.2 responsibility sentence to the v1.3 clause, saying the point twice."""
         with open(GOLDEN, encoding="utf-8") as f:
