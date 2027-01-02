@@ -30,8 +30,8 @@
 | 023d | Held e-mail: remove the bells the row replaces | 3 | 🔲 [open] | 023, 023b, 023c, 028 | — | opus | FULL | FR-23 | shown to work on dev |
 | 024 | Rules: runs that failed for good | 3 | ✅ [done] | 017, 020 | G | sonnet | FULL | FR-24 | after 020 (same code list); agree with spaarke-rules-engine-r1 before starting |
 | 025 | Rules: daily check not finished, rights without a paralegal | 3 | ✅ [done] | 020 | — | opus | FULL | FR-24 | built by spaarke-rules-engine-r1 in PR 5145 |
-| 026 | Rules: Tasks nobody could be given, run stopped at its limit | 3 | 🔲 [open] | 017 | — | opus | FULL | FR-24 | blocked: lapse of rights in spaarke-rules-engine-r1; uac-r2 reviews the producer |
-| 027 | Rules: job outside the BFF | 3 | 🔲 [open] | 020 | — | sonnet | FULL | FR-24 | blocked: the completion message of the rules job in spaarke-rules-engine-r1 |
+| 026 | Rules: Tasks nobody could be given, run stopped at its limit | 3 | 🔲 [open] | 017 | — | opus | FULL | FR-24 | waits for 405ah and the lapse of rights in spaarke-rules-engine-r1, which builds it; uac-r2 reviews the producer |
+| 027 | Rules: job outside the BFF | 3 | 🔲 [open] | 020 | — | sonnet | FULL | FR-24 | waits for 414e in spaarke-rules-engine-r1, which builds it |
 | 028 | Step 2 on dev | 3 | ✅ [done] | 018, 020, 021 | — | sonnet | STANDARD | FR-21 to FR-25 | release coordinator; 023 to 027 follow when they are ready |
 | 030 | Azure alerts: names, codes and permission | 4 | ✅ [done] | 017 | F | sonnet | STANDARD | FR-26 | after 017 |
 | 031 | Read fired Azure alerts in the sweep | 4 | ✅ [done] | 020, 030 | — | sonnet | FULL | FR-26 | after 020, 030 |
