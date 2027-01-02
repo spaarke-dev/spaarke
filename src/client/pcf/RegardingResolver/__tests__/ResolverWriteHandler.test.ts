@@ -1320,3 +1320,159 @@ describe('re-regarding a saved host: no previous number outlives the pair (045c 
     expect(NUMBER_COLUMN in (result.payload as Record<string, unknown>)).toBe(false);
   });
 });
+
+describe('#5206: a saved Event or Message takes another related record', () => {
+  beforeEach(() => _resetNavPropCacheForTests());
+
+  /** Each host's real lookups (tests/fixtures/regarding-lookups), the navigation property named as the column. */
+  const LOOKUPS: Record<string, Array<{ column: string; table: string }>> = JSON.parse(
+    fs.readFileSync(
+      path.resolve(__dirname, '../../../../../tests/fixtures/regarding-lookups/host-lookups.json'),
+      'utf8'
+    )
+  ).hosts;
+  const rowsOf = (host: string): NavPropRow[] =>
+    LOOKUPS[host].map(l => ({
+      ReferencingAttribute: l.column,
+      ReferencingEntityNavigationPropertyName: l.column,
+      ReferencedEntity: l.table,
+    }));
+  const EVENT_HOST = rowsOf('sprk_event');
+  const MESSAGE_HOST = rowsOf('sprk_communication');
+  /** The tables whose forms have the control. */
+  const HOSTS = ['sprk_analysis', 'sprk_communication', 'sprk_event', 'sprk_reportcard', 'sprk_todo'];
+  const boundColumns = (payload: Record<string, unknown> | undefined) =>
+    Object.keys(payload ?? {})
+      .filter(k => k.endsWith('@odata.bind'))
+      .map(k => k.replace('@odata.bind', ''));
+  /** Answers as the filing route does: any key that is not a filing column is refused. */
+  const filingRoute = () =>
+    jest.fn(async (_entity: string, _id: string, payload: Record<string, unknown>): Promise<void> => {
+      const other = Object.keys(payload).find(k => !/^sprk_regarding./i.test(k));
+      if (other) throw new Error(`'${other}' is not a filing column`);
+    });
+  const pick = (hostEntity: string, rows: NavPropRow[], entityType: string, refile?: jest.Mock) =>
+    applyRegardingSelection(
+      {
+        // What is picked is under a matter.
+        webApi: makeWebApi({
+          ancestors: { [MATTER_2]: { _sprk_regardingmatter_value: MATTER_1, _sprk_matter_value: MATTER_1 } },
+        }),
+        refileThroughBff: refile,
+        isSecureRoot: async () => false,
+        hostEntity,
+        hostRecordId: refile ? HOST_TODO : undefined,
+      },
+      { entityType, recordId: MATTER_2, recordName: 'N' },
+      undefined,
+      makeFetch({
+        [entityType]: [...NARROW_NAV_PROPS, ...BUDGET_NAV_PROPS],
+        [hostEntity]: rows,
+      }) as unknown as typeof fetch
+    );
+
+  test.each([
+    ['sprk_event', EVENT_HOST, 'sprk_invoice'],
+    ['sprk_communication', MESSAGE_HOST, 'sprk_matter'],
+  ])('%s: the request names filing columns only', async (host, rows, target) => {
+    const refile = filingRoute();
+    const result = await pick(host, rows, target, refile);
+    expect(result.error).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(refile).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(HOSTS)('%s: a first pick, a re-pick and a clear with its real lookups', async host => {
+    const rows = rowsOf(host);
+    const filing = rows.map(r => r.ReferencingAttribute).filter(c => /^sprk_regarding./.test(c));
+    const targets = resolveAllowedCatalog(undefined).filter(t =>
+      rows.some(r => r.ReferencedEntity === t.entityType && filing.includes(r.ReferencingAttribute))
+    );
+    expect(targets.length).toBeGreaterThan(0);
+    const wired = { webApi: makeWebApi(), refileThroughBff: filingRoute(), hostEntity: host, hostRecordId: HOST_TODO };
+    for (const { entityType, entitySet } of targets) {
+      const own = rows.find(r => r.ReferencedEntity === entityType && filing.includes(r.ReferencingAttribute))!;
+      const first = await pick(host, rows, entityType);
+      const again = await pick(host, rows, entityType, filingRoute());
+      for (const result of [first, again]) {
+        expect(result.error).toBeUndefined();
+        expect(result.payload?.[`${own.ReferencingAttribute}@odata.bind`]).toBe(`/${entitySet}(${MATTER_2})`);
+        expect(boundColumns(result.payload).filter(c => !filing.includes(c))).toEqual([]);
+      }
+    }
+    const cleared = await clearRegarding(wired, makeFetch({ [host]: rows }) as unknown as typeof fetch);
+    expect(cleared.error).toBeUndefined();
+    const emptied = boundColumns(cleared.payload);
+    expect(emptied.filter(c => !filing.includes(c))).toEqual([]);
+    expect(
+      targets
+        .map(
+          t =>
+            rows.find(r => r.ReferencedEntity === t.entityType && filing.includes(r.ReferencingAttribute))!
+              .ReferencingAttribute
+        )
+        .filter(c => !emptied.includes(c))
+    ).toEqual([]);
+  });
+
+  test('a contact on a saved Message is filed as its person, and the matter is emptied', async () => {
+    const refile = filingRoute();
+    const result = await pick('sprk_communication', MESSAGE_HOST, 'contact', refile);
+    expect(result.success).toBe(true);
+    expect(result.catalogEntry?.lookupAttribute).toBe('sprk_regardingperson');
+    expect(refile.mock.calls[0][2]).toMatchObject({
+      'sprk_regardingperson@odata.bind': `/contacts(${MATTER_2})`,
+      'sprk_regardingmatter@odata.bind': null,
+    });
+  });
+
+  test('a refusal of the route is shown as it is', async () => {
+    const refile = jest.fn().mockRejectedValue(new Error('You may not move this message.'));
+    const result = await pick('sprk_communication', MESSAGE_HOST, 'contact', refile);
+    expect(result).toMatchObject({ success: false, error: 'You may not move this message.' });
+  });
+
+  test('a record type the host has no regarding lookup for is refused before any request', async () => {
+    const refile = filingRoute();
+    const result = await pick('sprk_event', EVENT_HOST, 'sprk_document', refile);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('cannot be related to a record of that type');
+    expect(refile).not.toHaveBeenCalled();
+  });
+
+  test('when the fields of the record cannot be read, a pick and a clear say so and send nothing', async () => {
+    const refile = filingRoute();
+    const picked = await pick('sprk_event', [], 'sprk_matter', refile);
+    const cleared = await clearRegarding(
+      { webApi: makeWebApi(), refileThroughBff: refile, hostEntity: 'sprk_event', hostRecordId: HOST_TODO },
+      makeFetch({ sprk_event: [] }) as unknown as typeof fetch
+    );
+    for (const result of [picked, cleared]) {
+      expect(result.success).toBe(false);
+      expect(result.error).toContain('could not be read');
+    }
+    expect(refile).not.toHaveBeenCalled();
+  });
+
+  test('a new Event: the source document is not among the fields to empty', async () => {
+    const result = await pick('sprk_event', EVENT_HOST, 'sprk_matter');
+    expect(result.success).toBe(true);
+    expect(result.clearLookups).toContain('sprk_regardingproject');
+    expect(result.clearLookups).not.toContain('sprk_sourcedocument');
+  });
+
+  test('clearing a saved Event or Message names filing columns only', async () => {
+    for (const [hostEntity, rows] of [
+      ['sprk_event', EVENT_HOST],
+      ['sprk_communication', MESSAGE_HOST],
+    ] as const) {
+      const refile = filingRoute();
+      const result = await clearRegarding(
+        { webApi: makeWebApi(), refileThroughBff: refile, hostEntity, hostRecordId: HOST_TODO },
+        makeFetch({ [hostEntity]: rows }) as unknown as typeof fetch
+      );
+      expect(result.success).toBe(true);
+      expect(refile).toHaveBeenCalledTimes(1);
+    }
+  });
+});

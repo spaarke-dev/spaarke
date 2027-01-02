@@ -127,7 +127,7 @@ jest.mock('@spaarke/ui-components/dist/services/PolymorphicResolverService', () 
   // Consumed by `clearRegarding`. The real helper resolves a lookup column to
   // its nav-prop name; with an empty nav-prop table (jest.setup's fetch returns
   // no relationships) the honest answer is "the host has no such column".
-  findHostNavPropForLookup: () => undefined,
+  findHostRegardingLookup: () => undefined,
   // Pattern D (#2803 / #2804): the handler calls the shared nav-prop discovery (and its cache). The real implementation
   // runs here, against jest.setup's fetch (an empty nav-prop table) — the same answer the handler's old private copy got.
   discoverNavProps: jest.requireActual('@spaarke/ui-components/dist/services/PolymorphicResolverService')
@@ -2551,6 +2551,33 @@ describe('RegardingResolverApp v1.3 — 2-row layout', () => {
         expect(seam.recordId).toBe('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
         expect(seam.recordName).toBe('Smith v. Jones');
         expect(seam.lookupAttribute).toBe('sprk_regardingmatter');
+      } finally {
+        restore();
+      }
+    });
+
+    test('a new message with a person: the contact is found and kept in sprk_regardingperson (#5206)', async () => {
+      const { attrCalls, restore } = buildCreateModeXrmWithPrePopulated({
+        sprk_regardingperson: { id: '{cccccccc-cccc-cccc-cccc-cccccccccccc}', name: 'Jane Doe', entityType: 'contact' },
+      });
+      try {
+        const { context } = buildContext({ entity: 'sprk_communication' });
+        renderWithProvider(
+          <RegardingResolverApp
+            context={context as unknown as Parameters<typeof RegardingResolverApp>[0]['context']}
+            readOnly={false}
+            onRecordTypeChanged={jest.fn()}
+            version="1.6.18"
+          />
+        );
+        await waitFor(() => {
+          expect(attrCalls.sprk_regardingrecordid?.[0]).toBe('cccccccc-cccc-cccc-cccc-cccccccccccc');
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        expect((window as any).__sprk_regarding_pending__).toMatchObject({
+          entityType: 'contact',
+          lookupAttribute: 'sprk_regardingperson',
+        });
       } finally {
         restore();
       }

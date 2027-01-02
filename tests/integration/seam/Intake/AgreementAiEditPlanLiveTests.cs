@@ -30,6 +30,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Intake;
 /// <remarks>
 /// <para>
 /// Runs only when <c>AGREEMENT_EDIT_PLAN_LIVE_OPENAI_ENDPOINT</c> is set; otherwise every test reports Skipped (CI does not set it).
+/// Also set <c>SPAARKE_TESTS_ALLOW_OUTBOUND=1</c> for that run only: without it <c>AzureSdkOutboundGuard</c> refuses the model call.
 /// Authenticates with <see cref="DefaultAzureCredential"/>: run locally with <c>AZURE_TOKEN_CREDENTIALS=AzureCliCredential</c> after
 /// <c>az login</c> (ADR-028 E-2). Optional: <c>AGREEMENT_EDIT_PLAN_LIVE_STANDARD_MODEL</c> and <c>AGREEMENT_EDIT_PLAN_LIVE_REASONING_MODEL</c>
 /// override the deployment names the Actions' tier maps to (default: the platform's Standard default, and the dev stamp's Reasoning

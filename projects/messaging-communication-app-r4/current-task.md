@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2027-01-01 21:55Z (form checks on dev done, except the Message main form)
+> **Last Updated**: 2027-01-02 (#5206 in work)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | RegardingResolver 1.6.17 with script 1.5.1 is live on dev and checked as Test User 1. The dev slot is returned. #5080, #5193 and #5200 are closed |
-| **Next action** | #5206 (D48): a saved Event refuses another related record. Start it on the owner's word; uac-r2 was asked about the direction and the review. Then the Message main form check by an account that gets that form (the owner's), at a time the coordinator gives |
+| **Current step** | #5206 (D48), branch `work/messaging-communication-app-r4-5206` (owner: "Fix it", 2027-01-02). `findHostRegardingLookup` in PolymorphicResolverService replaces the loose match for pick, clear and stamps; `regardingCatalogForHost` names a Message contact `sprk_regardingperson`; the email connections writer uses it too. Shared list `tests/fixtures/regarding-lookups/host-lookups.json`, tests `regardingHostLookups.test.ts`, `RegardingLookupListAgreementTests.cs`, new cases in `ResolverWriteHandler.test.ts` |
+| **Next action** | PR 5231: a clean online run, the word of uac-r2 at the head, merge; then the landed SHA to uac-r2 and the release request to the coordinator (RegardingResolver 1.6.18 and CommunicationConnections 1.8.3 together). On dev after the release, own marked records, read from the server: a saved Message from matter to contact, a saved Event with `sprk_sourcedocument` filled (it stays), one clear; results to uac-r2. With the owner signed in: the refusal seen once on an own test Message before the release, and the Message main form. Then #5232 (D49), shape first |
 
 ## #5200 in short
 - Control 1.6.17: getOutputs reports only the record type. Script 1.5.1: finds the payload in its own window or one above, takes it only for its own table and record id, writes only what differs, forces no column, removes the payload after a successful save (PostSave).
@@ -19,7 +19,7 @@
 ## Checks on dev with 1.6.17 and 1.5.1 (2027-01-01)
 Passed, read from the server: a pick on a blank To Do and a new Event; a stopped save, then saved; on an Event, pick A, then another lookup by script; a saved To Do picked again, then saved again; a waiting pick of another new form and a leftover pick (both simulated by script); a saved To Do and Event opened, versions unchanged; a pick on a new Report Card.
 Failed: another pick on a saved Event (#5206).
-Not done: the Message main form (the pair does not count as checked for outside dev before that); another lookup first, then a pick; a quick create over an open form; a saved email opened after this release; a save by a user who may not write one of the columns.
+Not done: the Message main form (the pair does not count as checked for outside dev before that); another lookup first, then a pick; a quick create over an open form; a save by a user who may not write one of the columns.
 Report Card: the record url stays empty, noted on #5194.
 Seen once with 1.6.16, cause unknown: a new To Do from a matter right after saving another had only its matter lookup; six later tries were fine.
 

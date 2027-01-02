@@ -62,7 +62,8 @@
 import {
   buildRegardingSelectionPayload,
   discoverNavProps,
-  findHostNavPropForLookup,
+  findHostRegardingLookup,
+  REGARDING_LOOKUPS_UNREAD_MESSAGE,
   nullRecordNumberWhenTargetHasNone,
   CORE_ANCESTOR_LOOKUPS,
   _resetNavPropCacheForTests as _resetSharedNavPropCacheForTests,
@@ -75,6 +76,7 @@ import {
 import {
   TODO_REGARDING_CATALOG,
   findRegardingCatalogEntry,
+  regardingCatalogForHost,
   resolveAllowedCatalog,
   type IRegardingSelection,
   type ITodoRegardingTargetCatalogEntry,
@@ -91,7 +93,7 @@ import {
 // The selection shape and the allow-list parser are shared with the CommunicationConnections handler
 // (one definition each, in ui-components); re-exported so this module's importers are unchanged.
 export type { IRegardingSelection };
-export { resolveAllowedCatalog };
+export { regardingCatalogForHost, resolveAllowedCatalog };
 
 export interface IResolverWriteContext {
   /** WebApi instance (Xrm.WebApi-compatible — context.webAPI from PCF). */
@@ -385,7 +387,10 @@ export async function applyRegardingSelection(
   catalog: readonly ITodoRegardingTargetCatalogEntry[] = TODO_REGARDING_CATALOG,
   fetchImpl: typeof fetch = globalThis.fetch
 ): Promise<IResolverWriteResult> {
-  const catalogEntry = findRegardingCatalogEntry(catalog, selection.entityType);
+  const catalogEntry = findRegardingCatalogEntry(
+    regardingCatalogForHost(ctx.hostEntity, catalog),
+    selection.entityType
+  );
   if (!catalogEntry) {
     return {
       success: false,
@@ -533,18 +538,22 @@ export async function clearRegarding(
   fetchImpl: typeof fetch = globalThis.fetch
 ): Promise<IResolverWriteResult> {
   const navProps = await discoverHostNavProps(ctx.hostEntity, fetchImpl);
+  const hasHostGuid = Boolean(ctx.hostRecordId && cleanGuid(ctx.hostRecordId).length === 36);
+
+  // #5206: without the host's lookups a saved record would keep its lookup and lose only the texts beside it.
+  if (hasHostGuid && navProps.length === 0) return { success: false, error: REGARDING_LOOKUPS_UNREAD_MESSAGE };
 
   const payload: Record<string, unknown> = {};
 
   // 1. Null every catalog lookup that ACTUALLY EXISTS on this host (SRFR-048).
-  //    Nav-prop resolution goes through the shared `findHostNavPropForLookup` so
+  //    Nav-prop resolution goes through the shared `findHostRegardingLookup` so
   //    the CLEAR path names columns exactly the way the SET path does — if the
   //    two resolved differently, a reparent could null one key while setting
   //    another for the same underlying column.
   const seen = new Set<string>();
   for (const target of TODO_REGARDING_CATALOG) {
     seen.add(target.lookupAttribute.toLowerCase());
-    const navProp = findHostNavPropForLookup(navProps, target.entityType, target.lookupAttribute, target.navPropHint);
+    const navProp = findHostRegardingLookup(navProps, target.entityType, target.lookupAttribute)?.navPropName;
     if (!navProp) continue; // Lookup doesn't exist on this host entity — skip.
     payload[`${navProp}@odata.bind`] = null;
   }
@@ -555,7 +564,7 @@ export async function clearRegarding(
   //    picked up automatically.
   for (const core of CORE_ANCESTOR_LOOKUPS) {
     if (seen.has(core.lookupAttribute.toLowerCase())) continue;
-    const navProp = findHostNavPropForLookup(navProps, core.entityType, core.lookupAttribute);
+    const navProp = findHostRegardingLookup(navProps, core.entityType, core.lookupAttribute)?.navPropName;
     if (!navProp) continue;
     payload[`${navProp}@odata.bind`] = null;
   }
@@ -572,7 +581,6 @@ export async function clearRegarding(
 
   const clearLookups = nulledLookupColumns(payload, navProps);
 
-  const hasHostGuid = Boolean(ctx.hostRecordId && cleanGuid(ctx.hostRecordId).length === 36);
   let written: { documentsStillFiling?: true } = {};
   if (hasHostGuid) {
     try {
