@@ -108,11 +108,20 @@ public sealed class IpRenewalStandingRulesTests
         verdict.Columns[IpRenewalDecisionRules.PipelineColumn].Should().Be(new OptionSetValue((int)IpRenewalDecisionRules.PipelineAbandoned));
     }
 
+    private static IpRenewalDecisionRow OwnPay(long? pipeline) =>
+        Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding) with { Pipeline = pipeline };
+
     private static readonly Dictionary<string, (IpRenewalDecisionRow Row, string Decision, IpRenewalDecisionVerdictKind Kind, string Code)> VerdictCases = new()
     {
         ["its own pay again"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode),
         ["its own abandon again"] = (Row(IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding, IpFactCodes.OutcomeAbandoned), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode),
-        ["its own pay, now do-not-renew"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.Write, IpRenewalDecisionRules.WrittenCode),
+        ["its own pay, now do-not-renew"] = (OwnPay(IpRenewalDecisionRules.PipelineInstructedToPay), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.Write, IpRenewalDecisionRules.WrittenCode),
+        ["its own pay, paid and awaiting the receipt, now do-not-renew"] = (OwnPay(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingPayKeptCode),
+        ["its own pay with a reminder sent, now do-not-renew"] = (OwnPay(IpRenewalDecisionRules.PipelineReminderSent), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingPayKeptCode),
+        ["its own pay that names no step, now do-not-renew"] = (OwnPay(null), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingPayKeptCode),
+        ["its own pay at a step that is not known, now do-not-renew"] = (OwnPay(987654321), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingPayKeptCode),
+        ["its own pay, paid, now do-not-renew"] = (OwnPay(IpRenewalDecisionRules.PipelineReceiptReceived) with { Outcome = IpFactCodes.OutcomePaid }, IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
+        ["its own pay under way, again"] = (OwnPay(IpRenewalDecisionRules.PipelinePaidAwaitingReceipt), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.AlreadyWritten, IpRenewalDecisionRules.AlreadyWrittenCode),
         ["a closed period"] = (Row(outcome: IpFactCodes.OutcomePaid), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.Refuse, IpRenewalDecisionRules.DecisionClosedCode),
         ["a user's hold stands"] = (Row(IpRenewalDecisionRules.DecisionHold, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.PayAuto, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingSkipUserDecidedCode),
         ["a user's pay stands"] = (Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser), IpRenewalDecisionKey.DoNotRenew, IpRenewalDecisionVerdictKind.NothingToDecide, IpRenewalDecisionRules.StandingSkipUserDecidedCode),
@@ -259,8 +268,8 @@ public sealed class IpRenewalStandingRulesTests
             verdict.Code.Should().Be(IpRenewalDecisionRules.StandingSkipUserDecidedCode, $"decision {decision}, actor {actor}");
         }
 
-        IpRenewalDecisionRules.DecideStanding(Row(IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorStanding), IpRenewalDecisionKey.DoNotRenew, Now)
-            .Code.Should().NotBe(IpRenewalDecisionRules.StandingSkipUserDecidedCode, "must not fire: a standing instruction's own decision may change");
+        IpRenewalDecisionRules.DecideStanding(OwnPay(IpRenewalDecisionRules.PipelineInstructedToPay), IpRenewalDecisionKey.DoNotRenew, Now)
+            .Code.Should().Be(IpRenewalDecisionRules.WrittenCode, "must not fire: a standing instruction's own decision may change");
         IpRenewalDecisionRules.DecideStanding(Row(IpRenewalDecisionRules.DecisionUndecided, null), IpRenewalDecisionKey.DoNotRenew, Now)
             .Code.Should().Be(IpRenewalDecisionRules.WrittenCode, "must not fire: undecided");
     }
