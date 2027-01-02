@@ -4458,3 +4458,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: onboarding 037, order of tables for slice 6: agreed with conditions (private notes). Rules S2c-2: two more questions answered (private notes).
 - 2027-01-02: PR 5216 (onboarding 037 slice 1, the bulk writer in more than one pass): AGREE at 4dfef6772dd4a2c051fd0a32b5350da05c7e1103, by reading. Terms: complete run with three ArchTests parts 0/0, size, landed SHA; one addition due with the first product caller (private notes).
 - 2027-01-02: PR 5216 (onboarding 037 slice 1) landed as dc1053e66b7f971d9b27fac032f4cfc102c7c143; tree checked against the agreed head.
+- 2027-01-02: PR 5215 (IP: the renewal outcome Not paid is known to every reader) landed as 9393f5759b49efa6205308c4ce08ece9dd775a52; tree checked against the agreed head.
