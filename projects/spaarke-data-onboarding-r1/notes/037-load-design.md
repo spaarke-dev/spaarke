@@ -66,3 +66,11 @@ Before code to uac-r2: slices 5, 7, 8, 9, who settles a listed row (with 062), a
 9. A row that one release wrote stays written: when a chunk has entries of several releases, only a row that is unwritten in every one of them is replayed as unwritten. A written row that a newer rule refuses is listed with a code of its own, not as unwritten.
 10. Known limit: a create that landed, was not recorded, and whose record was deleted before the next run is created again.
 11. `onboarding.written_row_refused` is known only to the run that saw it, so the load stage (slice 6) keeps it in its own run's report. The validation's tie by batch id and key (`DedupeDecisions`) asks for the loading identity too (slice 4).
+
+### For later slices, from the agreement on slice 2
+
+- The first product caller takes `LoadingIdentityId` from `WhoAmI` on the connection the writer sends on, at each start and resume, never from a setting.
+- 061 and 062 read each record of the ledger fresh before they act on it: it still carries the batch's id and the row's source key, otherwise it is listed and left alone; unreadable stops.
+- Slice 5, in its shape: for each reader that recognises an import by the batch's id, what happens to a matched record, and how the load's report names it.
+- Slice 8: a staged pass names only creates that Dataverse confirmed to it, with the same checks on a found record.
+- To uac-r2 before a change: `OwnCreateFound`, `CreatorRefusal`, `CreatedRecordGone`, the place that states `CreatedByBatchId`, `WrittenRecordOf`, `WrittenRowRefused`, the choice of a ledger entry per release, the guard `OnlyACreateCarriesTheBatchId` with its list, and a second writer of the ledger.
