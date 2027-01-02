@@ -299,6 +299,8 @@ public sealed class DispatchSentTextSeamTests
 
         public bool PutsArgumentsInPrompt => inPrompt;
 
+        public bool OnlyReads => true;
+
         public Task<object?> ExecuteAsync(CodedWorkflowContext context, CancellationToken cancellationToken)
         {
             Runs++;

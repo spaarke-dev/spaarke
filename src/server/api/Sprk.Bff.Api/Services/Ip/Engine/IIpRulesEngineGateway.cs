@@ -234,8 +234,8 @@ internal interface IIpRulesEngineGateway
 
     /// <summary>
     /// The last day period <paramref name="period"/> of right <paramref name="rightId"/> could be paid, for its row <paramref name="renewalId"/>. A read: it raises and
-    /// writes nothing. An implementation reads as the application and checks no access. A fault throws: it is never an answer. Neither implementation gives a date
-    /// yet, and nothing in the product asks (<c>IpLapseGuardTests</c>).
+    /// writes nothing. An implementation reads as the application and checks no access. A fault throws: it is never an answer. <see cref="RulesEngineIpGateway"/> asks
+    /// the engine; <see cref="NoEngineGateway"/> has no date to give. Nothing in the product asks (<c>IpLapseGuardTests</c>).
     /// </summary>
     Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct);
 }

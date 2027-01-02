@@ -86,7 +86,9 @@ public static class IpModule
                 ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(
                     entry,
                     sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
-                    sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway>>())
+                    sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway>>(),
+                    // Registered beside IpActionEntry (RulesModule.IpIntegration): the last payable day of a renewal period.
+                    sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineLapseDate>())
                 : sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>());
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
