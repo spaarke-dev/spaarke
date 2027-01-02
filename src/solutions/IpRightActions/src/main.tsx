@@ -1,7 +1,8 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { IpRightActionsDialog } from "@spaarke/ui-components/components/IpRightActions/IpRightActionsDialog";
 import { readIpRightActionsLaunch } from "@spaarke/ui-components/components/IpRightActions/ipRightActionsService";
 import { IpRenewalActions } from "@spaarke/ui-components/components/IpRightActions/IpRenewalActions";
@@ -45,4 +46,4 @@ function App() {
   );
 }
 
-mountWizardPage("IpRightActions", App);
+mountPageWithSignIn("IpRightActions", App);

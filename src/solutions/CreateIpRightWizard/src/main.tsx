@@ -1,7 +1,8 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { CreateIpRightWizard } from "@spaarke/ui-components/components/CreateIpRightWizard";
 import { readIpLaunchSeed } from "@spaarke/ui-components/components/CreateIpRightWizard/ipRightRules";
 
@@ -30,4 +31,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateIpRightWizard", App);
+mountPageWithSignIn("CreateIpRightWizard", App);

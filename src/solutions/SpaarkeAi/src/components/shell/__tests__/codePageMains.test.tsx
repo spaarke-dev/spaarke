@@ -31,7 +31,10 @@ jest.mock("@spaarke/auth", () => ({
     msalAuthority: "",
   }),
   initAuth: jest.fn().mockResolvedValue(undefined),
-  getAuthProvider: () => ({ getTenantId: jest.fn().mockResolvedValue("tenant-1") }),
+  getAuthProvider: () => ({
+    getTenantId: jest.fn().mockResolvedValue("tenant-1"),
+    getAccessToken: jest.fn().mockResolvedValue("tok"), // signed in: the page mounts without the sign-in screen
+  }),
   authenticatedFetch: jest.fn(),
 }));
 // The barrel pulls in the whole component library on every isolated import; the pages only need the theme helpers.

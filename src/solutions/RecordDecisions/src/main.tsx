@@ -14,7 +14,7 @@
  * the Record Family dialog; docking an app-level side pane from inside a modal dialog is wrong (see notes/018-record-decisions.md).
  */
 import * as React from 'react';
-import { createRoot } from 'react-dom/client';
+import { mountPageWithSignIn } from '@spaarke/ui-components/components/SignIn/SignInGate';
 import { useWizardPageBootstrap } from '@spaarke/ui-components/utils/useWizardPageBootstrap';
 import { RecordDecisionsPage } from './RecordDecisionsPage';
 
@@ -23,13 +23,4 @@ function App() {
   return <RecordDecisionsPage b={b} />;
 }
 
-const rootElement = document.getElementById('root');
-if (rootElement) {
-  createRoot(rootElement).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>
-  );
-} else {
-  console.error('[RecordDecisions] Root element not found');
-}
+mountPageWithSignIn('RecordDecisions', App);

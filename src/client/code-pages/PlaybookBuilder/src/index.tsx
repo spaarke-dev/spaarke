@@ -30,7 +30,8 @@ import { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { FluentProvider } from '@fluentui/react-components';
 import { resolveRuntimeConfig } from '@spaarke/auth';
-import { setAuthRuntimeConfig } from './services/authInit';
+import { SignInGate } from '@spaarke/ui-components/components/SignIn/SignInGate';
+import { initializeAuth, setAuthRuntimeConfig } from './services/authInit';
 import { resolveCodePageTheme, setupCodePageThemeListener } from '@spaarke/ui-components';
 import { App } from './App';
 
@@ -83,7 +84,11 @@ async function bootstrap(): Promise<void> {
   // The scope and tenant have no reliable global: hand them to the auth bridge explicitly.
   setAuthRuntimeConfig(runtimeConfig);
 
-  createRoot(container).render(<ThemeRoot />);
+  createRoot(container).render(
+    <SignInGate label="PlaybookBuilder" pageName="the Playbook Builder" initialise={initializeAuth}>
+      <ThemeRoot />
+    </SignInGate>
+  );
 }
 
 bootstrap();

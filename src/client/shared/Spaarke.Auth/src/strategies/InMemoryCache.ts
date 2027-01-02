@@ -122,6 +122,20 @@ export class InMemoryCache implements AuthStrategy {
     return this._inner.holdAutomaticPopups?.(options) ?? (() => undefined);
   }
 
+  /**
+   * Answer everyone who waits for an open sign-in popup now, without a token, and let the next `acquire()` start its
+   * own silent steps. For a user who chose to go on without signing in: msal-browser 5 does not notice a closed popup,
+   * so later requests would otherwise wait for a window that is gone, up to its 5-minute limit. The popup itself stays open. A sign-in completed there is in the inner strategy's cache for
+   * the next `acquire()`. Does nothing when no popup is open.
+   */
+  stopWaitingForPopup(): void {
+    if (this.popupInProgress() === null) return;
+    // Resolves the newest run; the runs it replaced were handed over to it, so they are answered too.
+    this._handOver?.(Promise.resolve({ accessToken: '', expiresOn: 0 }));
+    this._inFlight = null; // not `_drop()`: a token that is still valid stays
+    this._generation++;
+  }
+
   private async _acquireInteractive(
     interactive: () => Promise<InteractiveTokenResult>
   ): Promise<InteractiveTokenResult> {
@@ -137,6 +151,9 @@ export class InMemoryCache implements AuthStrategy {
       return { accessToken: '', expiresOn: 0, failure: 'busy' };
     }
     if (this._cached && this._isFresh(this._cached)) return this._cached;
+    // Nothing is in flight, yet a popup is open that MSAL lets no other replace (msal-browser 3/4, after
+    // `stopWaitingForPopup`). Asking anyway would only make its sign-in count as superseded.
+    if (this._inner.popupInProgress?.() === 'blocking') return { accessToken: '', expiresOn: 0, failure: 'busy' };
 
     const generation = this._generation;
     const handOver = this._inFlight ? this._handOver : null;

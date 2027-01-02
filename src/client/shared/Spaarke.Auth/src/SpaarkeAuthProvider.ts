@@ -137,6 +137,16 @@ export class SpaarkeAuthProvider {
   }
 
   /**
+   * The user goes on without signing in: requests that wait for an open sign-in popup get no token now instead of when
+   * MSAL gives up on it (up to 5 minutes on msal-browser 5, which does not notice a closed window). Later requests try
+   * silently again, and find a sign-in the user still completes in that window.
+   */
+  stopWaitingForPopup(): void {
+    if (this._successor) return this._successor.stopWaitingForPopup();
+    this._cache.stopWaitingForPopup();
+  }
+
+  /**
    * Until the returned function is called, `getAccessToken()` tries silently and opens no popup of its own. A page that
    * shows a Sign in button calls it with `{ allowFirst: true }`: one popup may then still open by itself if none has yet,
    * which saves the user the click where the browser allows pop-ups; later ones would only get in the way of the click.
