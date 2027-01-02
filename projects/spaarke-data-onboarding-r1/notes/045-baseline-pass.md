@@ -308,6 +308,7 @@ Each line is a change that was made, tested and taken back.
 | A call that was opened counts as running for ever | 1 | `APageWhoseOwnCallStopped_EndsAsBusy_WhenThatCallCannotRunAnyMore` |
 | A busy copy leaves its call open | 4 | `TwoDeliveriesOfOneLongPage_GiveOneNextPage`, `WithoutASkippedNightlyRun_NoneIsStarted` and 2 more |
 | A page closes calls that began after its own | 2 | `ACallThatBeganAfterThisOneEnded_StaysOpen`, `ACallNotedBeforeThisOneEnded_StaysOpen_AndItsSkippedNightlyRunIsMadeUpFor` |
+| A note that is made again adds its number again | 1 | `ANoteThatLandedAndAnswersWithAConflict_CountsWhatWasWrittenOnce` |
 | A page closes only its own call | 1 | `ACallWhoseProcessStopped_IsClosedByTheNextThatHasTheLease` |
 | A page closes other calls without having had the lease | 1 | `ACopyThatCannotAskForTheLease_LeavesTheRunningCallOpen` |
 | `WrittenIsMinimum` is not kept | 8 | `ABatchThatChangesAfterACallWithoutANumber_StopsThePass`, `ACallWithoutANumber_MakesTheNumberOfThePassAMinimum` and 1 more |

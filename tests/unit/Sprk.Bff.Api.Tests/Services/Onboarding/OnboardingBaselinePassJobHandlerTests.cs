@@ -332,6 +332,29 @@ public sealed class OnboardingBaselinePassJobHandlerTests
         progress.WrittenIsMinimum.Should().BeTrue();
     }
 
+    /// <summary>The update that notes what a call wrote lands, and its answer is a conflict: the number is counted once.</summary>
+    [Fact]
+    public async Task ANoteThatLandedAndAnswersWithAConflict_CountsWhatWasWrittenOnce()
+    {
+        var world = new BaselinePassWorld().Answer(() => More("POL-1", 250));
+        var conflicts = 0;
+        world.Data.After = (call, table) =>
+        {
+            if (conflicts == 0 && (call, table) == ("update", StageStartWorld.Runs)
+                && world.Data.Row(StageStartWorld.Runs, world.Run).GetAttributeValue<string>("sprk_result")?.Contains("\"written\":250", StringComparison.Ordinal) == true)
+            {
+                conflicts++;
+                throw new System.Data.DBConcurrencyException("the repeated update");
+            }
+        };
+
+        (await world.DeliverAsync(world.First)).Status.Should().Be(JobStatus.Completed);
+
+        conflicts.Should().Be(1);
+        var progress = await world.ProgressAsync();
+        (progress.Written, progress.DonePage, progress.WrittenIsMinimum).Should().Be((250, 1, false));
+    }
+
     [Fact]
     public async Task ALowerAttemptOfAPage_DoesNothing_AndTheNextPageStartsAtItsFirst()
     {

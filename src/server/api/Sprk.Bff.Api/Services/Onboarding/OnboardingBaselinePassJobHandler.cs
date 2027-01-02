@@ -397,7 +397,8 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
     {
         if (await NoteAsync(delivery, progress => progress with
         {
-            Written = progress.Written + written,
+            // Once: the update can have landed although its answer was a conflict, and the change is then made again on what it wrote.
+            Written = progress.Written + (progress.Calls.Any(c => c.Id == call.Id && c.IsNoted) ? 0 : written),
             Calls = [.. progress.Calls.Select(c => c.Id == call.Id ? c with { IsNoted = true } : c)],
         }, ct).ConfigureAwait(false))
         {
