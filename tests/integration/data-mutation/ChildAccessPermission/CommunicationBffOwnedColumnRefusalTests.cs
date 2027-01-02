@@ -244,7 +244,7 @@ public class CommunicationBffOwnedColumnRefusalTests
     }
 
     [Theory]
-    [InlineData("sprk_communication", "sprk_subject")]
+    [InlineData("sprk_communication", "sprk_name")]
     [InlineData("sprk_communicationthread", "sprk_name")]
     public async Task AConfirmedProposalWrittenAsItsUser_OfAnotherColumn_IsWritten(string table, string column)
     {

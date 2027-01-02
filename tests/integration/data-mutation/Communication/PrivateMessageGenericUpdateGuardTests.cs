@@ -158,11 +158,11 @@ public class PrivateMessageGenericUpdateGuardTests
     }
 
     [Fact]
-    public async Task OutputMapping_ASubjectOnlyChange_DoesNoGuardRead()
+    public async Task OutputMapping_ANameOnlyChange_DoesNoGuardRead()
     {
         APrivateMessage();
 
-        await HandlerUpdate(new Dictionary<string, object?> { ["sprk_subject"] = "Re: hello" });
+        await HandlerUpdate(new Dictionary<string, object?> { ["sprk_name"] = "Hello" });
 
         Written.Should().BeTrue();
         _guardReads.Should().Be(0);
@@ -240,11 +240,11 @@ public class PrivateMessageGenericUpdateGuardTests
     }
 
     [Fact]
-    public async Task UpdateRecord_ASubjectOnlyChange_DoesNoGuardRead()
+    public async Task UpdateRecord_ANameOnlyChange_DoesNoGuardRead()
     {
         APrivateMessage();
 
-        await CoreUpdate(new Dictionary<string, object?> { ["sprk_subject"] = "Re: hello" });
+        await CoreUpdate(new Dictionary<string, object?> { ["sprk_name"] = "Hello" });
 
         Written.Should().BeTrue();
         _guardReads.Should().Be(0);
@@ -266,10 +266,10 @@ public class PrivateMessageGenericUpdateGuardTests
     // Field-mapping push: a refused child is not written, carries the code, and the push goes on
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-    private static readonly FieldMappingRuleDto SubjectRule = new()
+    private static readonly FieldMappingRuleDto NameRule = new()
     {
         SourceField = "sprk_name",
-        TargetField = "sprk_subject",
+        TargetField = "sprk_name",
         SourceFieldType = "Text",
         TargetFieldType = "Text",
     };
@@ -381,11 +381,11 @@ public class PrivateMessageGenericUpdateGuardTests
     }
 
     [Fact]
-    public async Task Push_ASubjectOnlyChange_DoesNoGuardRead()
+    public async Task Push_ANameOnlyChange_DoesNoGuardRead()
     {
         APrivateMessage();
 
-        var (updated, failed, _, _, _) = await Push(SubjectRule);
+        var (updated, failed, _, _, _) = await Push(NameRule);
 
         (updated, failed).Should().Be((1, 0));
         _guardReads.Should().Be(0);
