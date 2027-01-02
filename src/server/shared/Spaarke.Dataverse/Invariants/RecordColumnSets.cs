@@ -300,6 +300,44 @@ public static class RecordColumnSets
     /// </summary>
     public static readonly FrozenSet<string> CommunicationAccessColumns = Of("sprk_isinternalonly");
 
+    // ── the message columns of a communication ─────────────────────────────────────────────────────────────────
+
+    /// <summary>The table that holds a message (<see cref="MessageColumns"/>).</summary>
+    public const string MessageTable = "sprk_communication";
+
+    /// <summary>
+    /// The message columns of <see cref="MessageTable"/>: who sent the message to whom, its content, its times, its identifiers,
+    /// its attachments and its state. Only the services that own message rows write them (the send, the capture and the draft);
+    /// every general record writer refuses a write that names one (<c>RecordTableRules.RefuseMessageColumns</c>, in any key form
+    /// and on every row), and create-time field mapping leaves them alone.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Left out, with the reason:</b> <c>sprk_name</c> is a label of the record, and <c>sprk_privilegeclassification</c>
+    /// is an assessment about the message; neither is the message. <c>sprk_sentby</c>, <c>sprk_directrecipient</c> and
+    /// <c>sprk_communicationthread</c> are in <see cref="BffOwnedCommunicationColumns"/>, which every general writer refuses
+    /// too.</para>
+    /// <para><b>The onboarding load of history</b> writes these columns from a file, through its own writer
+    /// (<c>BulkRecordWriter</c>). Its field mapping from the filing parent fills none of them
+    /// (<see cref="FieldMappingFromFilingParentJudgment"/>).</para>
+    /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="BffOwnedCommunicationColumns"/> and the
+    /// communication rule's <c>WriterOnlyColumns</c>. Extension: a script field-secures exactly the first, and the create path
+    /// that the draft writers use and the rule selection both read the second, so neither can hold these columns. Cost of doing
+    /// nothing: the general writers and the create-time mapping would each need a list of their own.</para>
+    /// <para><b>Enforced by:</b> ArchTest <c>MessageColumnsGuardTests</c> (the columns of
+    /// <c>docs/data-model/sprk_communication.md</c>, and the writers that ask).</para>
+    /// </remarks>
+    public static readonly FrozenSet<string> MessageColumns = Of(
+        "sprk_from", "sprk_to", "sprk_cc", "sprk_bcc",
+        "sprk_subject", "sprk_body", "sprk_bodyformat",
+        "sprk_sentat", "sprk_receiveddate", "overriddencreatedon",
+        "sprk_direction", "sprk_communicationtype",
+        "sprk_graphmessageid", "sprk_internetmessageid", "sprk_inreplyto", "sprk_acsmessageid", "sprk_acsthreadid", "sprk_correlationid",
+        "sprk_hasattachments", "sprk_attachmentcount",
+        "sprk_deliveredmailboxes", "sprk_savedbyusers",
+        "sprk_errormessage", "sprk_retrycount",
+        "sprk_isprivate", "sprk_isinternalonly",
+        "statuscode", "statecode");
+
     /// <summary>
     /// The R1 tables that are secure roots (the BFF's <c>InheritedAccessPermission.SecureRootColumns</c> keys, which are the
     /// <c>RecordTableKind.Root</c> tables, restricted to <see cref="R1TableColumnPolicies"/>): matter and project. Contract row 2

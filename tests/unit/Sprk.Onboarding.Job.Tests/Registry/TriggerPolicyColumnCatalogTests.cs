@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Registry;
@@ -72,9 +73,9 @@ public class TriggerPolicyColumnCatalogTests
     [Fact]
     public void InitialImport_StampsDontMonitor_OnlyOnTheLoadedTablesThatHoldTheColumn()
     {
-        // Written out on purpose: task 012's list for sprk_dontmonitor, less the tables no descriptor loads. The shared column policies
-        // state it too, and the two are equal.
-        string[] holdTheColumn = ["sprk_matter", "sprk_project", "sprk_communication", "sprk_event"];
+        // The bulk writer's list (DontMonitorFlagColumnGuardTests compares it with the setup script's). The shared column policies state it
+        // too, and the two are equal.
+        var holdTheColumn = LandingColumns.MonitoringStampTables;
 
         RecordColumnSets.R1TableColumnPolicies
             .Where(p => p.Value.WriterOnlyColumns.Contains(RecordColumnSets.MonitoringFlagColumn)).Select(p => p.Key)

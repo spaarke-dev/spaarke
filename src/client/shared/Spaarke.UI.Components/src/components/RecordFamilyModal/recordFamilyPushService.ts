@@ -215,13 +215,22 @@ export interface IPushResponse {
 export const PROFILE_MISSING_REASON_CODE = 'field_mapping_profile_missing';
 
 /**
+ * The stable code on the push route's 400 when a rule to apply targets a message column of a communication: only Spaarke's message
+ * services write those (`RecordTableRules.MessageServicesOnlyReasonCode`).
+ */
+export const MESSAGE_SERVICES_ONLY_REASON_CODE = 'record_write.message_services_only';
+
+/** The line shown for a push refused with {@link MESSAGE_SERVICES_ONLY_REASON_CODE}, on the preview and after the apply. */
+export const MESSAGES_NOT_UPDATED_TEXT = "Messages can't be updated here.";
+
+/**
  * A push the server answered with a non-2xx status (a fetch that RETURNS failures). The server's text is never read or shown;
- * only the stable `reasonCode` of a 404 is carried, so a missing profile can be told from a source that was not found.
+ * only the stable `reasonCode` of a 400 or a 404 is carried, so a refusal of one table can be told from a failed request.
  */
 export class PushRequestError extends Error {
   constructor(
     public readonly status: number,
-    /** The problem body's `reasonCode`, read for a 404 only; `undefined` when the body had none or was not JSON. */
+    /** The problem body's `reasonCode`, read for a 400 or a 404 only; `undefined` when the body had none or was not JSON. */
     public readonly reasonCode?: string
   ) {
     super(`The push request failed (${status}).`);
@@ -245,6 +254,17 @@ export function isNoFilingEdgeRefusal(err: unknown): boolean {
 export function isNoProfileRefusal(err: unknown): boolean {
   if (err instanceof PushRequestError) return err.status === 404 && err.reasonCode === PROFILE_MISSING_REASON_CODE;
   return isApiError(err, 404) && problemOf(err)?.reasonCode === PROFILE_MISSING_REASON_CODE;
+}
+
+/**
+ * True when the server answered 400 with the `record_write.message_services_only` code: the push would change a message itself, so
+ * it is reported for that table only. Any other 400 is not this. Reached from either fetch shape: a returned 400
+ * ({@link PushRequestError}) or a thrown `ApiError`.
+ */
+export function isMessageServicesOnlyRefusal(err: unknown): boolean {
+  if (err instanceof PushRequestError)
+    return err.status === 400 && err.reasonCode === MESSAGE_SERVICES_ONLY_REASON_CODE;
+  return isApiError(err, 400) && problemOf(err)?.reasonCode === MESSAGE_SERVICES_ONLY_REASON_CODE;
 }
 
 /** The `reasonCode` of a failed response's problem body, or `undefined` (no body, not JSON, not a string). Never throws. */
@@ -372,7 +392,10 @@ export async function pushFieldMappings(fetchFn: ResponseFetchFn, request: IPush
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   });
-  if (!res.ok) throw new PushRequestError(res.status, res.status === 404 ? await readReasonCode(res) : undefined);
+  if (!res.ok) {
+    const carriesCode = res.status === 400 || res.status === 404;
+    throw new PushRequestError(res.status, carriesCode ? await readReasonCode(res) : undefined);
+  }
   return parsePushResponse(await res.json());
 }
 

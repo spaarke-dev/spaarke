@@ -73,11 +73,19 @@ describe('UnfinishedPanel', () => {
   });
 
   it('a statement about priority says what is stated and that there is a link, and the part has its own name', async () => {
-    expect(UNFINISHED_KINDS[UNFINISHED_KINDS.length - 1]).toBe('PRIORITY_STATEMENT');
+    expect(UNFINISHED_KINDS[UNFINISHED_KINDS.length - 2]).toBe('PRIORITY_STATEMENT');
     renderList({ entries: [entry({ kind: 'PRIORITY_STATEMENT', since: null })], notRead: ['PRIORITY_STATEMENT'] });
     const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
     expect(cells.map(cell => cell.textContent)).toEqual(['A widget', 'This right says that no priority is claimed, and it has a link that claims priority.', '']);
     expect(screen.getByTestId('unfinished-not-read')).toHaveTextContent('entries can be missing: statements about priority. Refresh the list.');
+  });
+
+  it('a renewal that is not paid says that the right is not closed, and the part has its own name', async () => {
+    expect(UNFINISHED_KINDS[UNFINISHED_KINDS.length - 1]).toBe('NOT_PAID_NOT_CLOSED');
+    renderList({ entries: [entry({ kind: 'NOT_PAID_NOT_CLOSED', since: null })], notRead: ['NOT_PAID_NOT_CLOSED'] });
+    const cells = within(await screen.findByTestId('unfinished-list')).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toEqual(['A widget', 'A renewal of this right is recorded as not paid, and the right is not closed.', '']);
+    expect(screen.getByTestId('unfinished-not-read')).toHaveTextContent('entries can be missing: renewals that are not paid, of rights that are not closed. Refresh the list.');
   });
 
   it('loading is neither empty nor a failure', () => {

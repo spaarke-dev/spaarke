@@ -198,7 +198,7 @@ public sealed record ImportBatchSnapshot
 /// job at validate); the approved mapping version, the approved report hash, the approval link, the approved policy hash and the approved
 /// fallback team only on Validated to Approved and its repeat (the BFF at approve); the confirmed counts only on a release. Every other column — the status,
 /// its time, the failure code, <c>ownerid</c>, the policy request (written by its own route, task 048), the chosen fallback team
-/// (<see cref="SetFallbackTeamAsync"/>) and every person column — is
+/// (<see cref="SetFallbackTeamAsync"/>), what a baseline pass counted (<see cref="RecordBaselinePassAsync"/>) and every person column — is
 /// refused before any I/O. A column supplied on a move it does not belong to throws, and nothing is written. No content: only ids,
 /// codes, hashes and counts reach a column (ADR-015).</para>
 /// <para><b>Approval (uac-r2 gate review).</b> Validated to Approved is written only when the row as written carries the approval link and
@@ -1438,6 +1438,60 @@ public class ImportBatchStore
 
         _logger.LogInformation("Import batch {BatchId}: fallback team {Change}", snapshot.Id, teamId is null ? "cleared" : "stored");
         return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, from, ImportBatchStatus.Staged);
+    }
+
+    /// <summary>
+    /// Stores what a baseline pass counted: N, M and the time, in ONE update on the row version <paramref name="snapshot"/> was read at, which
+    /// must be the version the pass counted for. Besides the move into Baselining, which clears them, the one writer of the three columns. The
+    /// batch stays in Baselining.
+    /// </summary>
+    /// <param name="snapshot">The batch as read.</param>
+    /// <param name="baselined">N (<see cref="BaselinedCountColumn"/>).</param>
+    /// <param name="willRaise">M (<see cref="WillRaiseCountColumn"/>).</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns><see cref="ImportBatchTransitionOutcome.WrongState"/> unless the batch is Baselining;
+    /// <see cref="ImportBatchTransitionOutcome.Changed"/> for a lost race. Nothing is stored then.</returns>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing: <see cref="SetFallbackTeamAsync"/>. Extension: it writes other columns under
+    /// another status rule, and no status move takes these. Cost of doing nothing: a release has no counts to confirm.</remarks>
+    public virtual async Task<ImportBatchTransitionResult> RecordBaselinePassAsync(
+        ImportBatchSnapshot snapshot, int baselined, int willRaise, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentOutOfRangeException.ThrowIfNegative(baselined);
+        ArgumentOutOfRangeException.ThrowIfNegative(willRaise);
+
+        var from = snapshot.Status;
+        if (from != ImportBatchStatus.Baselining)
+        {
+            _logger.LogInformation("Import batch {BatchId}: a baseline pass is not recorded in status {Status}", snapshot.Id, from);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, ImportBatchStatus.Baselining);
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.RowVersion))
+        {
+            throw new InvalidOperationException(
+                $"Import batch {snapshot.Id}: no row version was read; a baseline pass is never recorded unconditionally.");
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [BaselinedCountColumn] = baselined,
+            [WillRaiseCountColumn] = willRaise,
+            [BaselinePassCompletedOnColumn] = WholeSeconds(_time.GetUtcNow().UtcDateTime)!.Value,
+        };
+
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(EntityName, snapshot.Id, snapshot.RowVersion, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation("Import batch {BatchId}: changed since it was counted; the baseline pass was not recorded", snapshot.Id);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Changed, from, ImportBatchStatus.Baselining);
+        }
+
+        _logger.LogInformation("Import batch {BatchId}: baseline pass recorded (N={Baselined}, M={WillRaise})", snapshot.Id, baselined, willRaise);
+        return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, from, ImportBatchStatus.Baselining);
     }
 
     /// <summary>

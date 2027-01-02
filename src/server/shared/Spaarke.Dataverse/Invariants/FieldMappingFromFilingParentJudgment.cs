@@ -458,6 +458,12 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return reason;
         }
 
+        // The message columns of a communication are the message itself: they come from the source's own row, and no rule fills them.
+        if (_table == RecordColumnSets.MessageTable && RecordColumnSets.MessageColumns.Contains(target))
+        {
+            return LoadedMappingReason.SetBySpaarke;
+        }
+
         // The registry's own judgment of a derived column, so a rule onto one it refuses costs that column and not the row.
         if (_refusals.GetOrAdd(target, column => RecordInvariantRegistry.RefusalOfProposing(_proposer.Value, _table, column)) is { } refused)
         {

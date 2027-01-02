@@ -1,3 +1,6 @@
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+
 namespace Spaarke.Dataverse.Onboarding;
 
 /// <summary>
@@ -52,6 +55,85 @@ public sealed record RowFacts(
 
         ThrowIfUnknown(table, columns, facts);
         return facts;
+    }
+
+    /// <summary>
+    /// Builds the facts of a row from its values: the one conversion for validation, the bulk writer and the baseline pass. A choice is its
+    /// number, a text is trimmed (a blank one is missing), a date is the day of the value as it is stored. A lookup that the policy's
+    /// <c>codeColumns</c> names is the trimmed text of the row it points to, active or not; any other lookup is its id. The row counts as not
+    /// flagged Don't Monitor.
+    /// </summary>
+    /// <param name="policy">The policy the facts are for; its <see cref="ImportTriggerPolicy.Columns"/> check them as in <see cref="Create"/>.</param>
+    /// <param name="table">The table's logical name.</param>
+    /// <param name="columns">The columns to read, with their kinds.</param>
+    /// <param name="valueOf">The row's value of a column: an SDK value or a text. Null means that the record holds nothing, which is
+    /// missing: a caller that cannot read a column, or did not ask for it, refuses before it calls.</param>
+    /// <param name="texts">The texts the caller read for the lookups of <c>codeColumns</c>.</param>
+    /// <param name="unreadable">The caller's exception for a column whose value is no fact: a type that has none, a lookup without an id, or a
+    /// lookup of <c>codeColumns</c> whose row has no text.</param>
+    /// <exception cref="TriggerPolicyException">As <see cref="Create"/>.</exception>
+    public static RowFacts FromValues(
+        ImportTriggerPolicy policy,
+        string table,
+        IReadOnlyDictionary<string, TriggerPolicyColumnKind> columns,
+        Func<string, object?> valueOf,
+        ReferenceTexts texts,
+        Func<string, Exception> unreadable)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(columns);
+        ArgumentNullException.ThrowIfNull(valueOf);
+        ArgumentNullException.ThrowIfNull(texts);
+        ArgumentNullException.ThrowIfNull(unreadable);
+
+        string? status = null;
+        var codes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var dates = new Dictionary<string, DateOnly?>(StringComparer.Ordinal);
+        foreach (var (column, kind) in columns)
+        {
+            var value = valueOf(column);
+            switch (kind)
+            {
+                case TriggerPolicyColumnKind.Status:
+                    status = CodeOf(value, column);
+                    break;
+                case TriggerPolicyColumnKind.Code:
+                    codes[column] = CodeOf(value, column);
+                    break;
+                default:
+                    dates[column] = value switch
+                    {
+                        null => null,
+                        DateTime date => DateOnly.FromDateTime(date),
+                        _ => throw unreadable(column),
+                    };
+                    break;
+            }
+        }
+
+        return Create(table, policy.Columns, status, codes, dates, dontMonitor: false);
+
+        string? CodeOf(object? value, string column) => policy.CodeColumnOf(table, column) is { } source
+            ? value switch
+            {
+                null => null,
+                EntityReference reference => texts.Of(source, reference.Id) ?? throw unreadable(column),
+                _ => throw unreadable(column),
+            }
+            : OwnCodeOf(value, column);
+
+        string? OwnCodeOf(object? value, string column) => value switch
+        {
+            null => null,
+            string text => text.Trim() is { Length: > 0 } code ? code : null,
+            OptionSetValue option => option.Value.ToString(CultureInfo.InvariantCulture),
+            EntityReference reference when reference.Id != Guid.Empty => reference.Id.ToString("D"),
+            Guid id => id.ToString("D"),
+            bool flag => flag ? "true" : "false",
+            decimal number => number.ToString("0.############################", CultureInfo.InvariantCulture),
+            int or long or short => ((IFormattable)value).ToString(null, CultureInfo.InvariantCulture),
+            _ => throw unreadable(column),
+        };
     }
 
     /// <summary>The codes, never null (a record built by hand may pass null).</summary>

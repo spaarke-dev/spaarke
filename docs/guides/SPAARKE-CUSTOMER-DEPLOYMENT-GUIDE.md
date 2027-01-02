@@ -241,11 +241,11 @@ pass anyway.**
 **Content Safety (T246, Entra only)** · App Insights + Log Analytics · UAMI. The full list, with what is left out: §6.0.
 
 **Cost (T229)**: one envelope per stamp in both models — Model 1 paid by Spaarke, Model 2 by the customer. An empty
-stamp's fixed cost at 2026-10-06 list prices (westus2, 730 h): App Service S1 Linux $58.40 + AI Search Standard S1 $245.28 +
-Managed Redis Balanced_B0 with high availability $23.36 + Service Bus Standard $10.00 = **$337.04/month**, plus about
-$25 for the alert e-mails (2026-12-29; Model 1 only) = **about $362/month**; Cosmos DB
+stamp's fixed cost at 2027-01-02 list prices (westus2, 730 h): App Service P1v3 Linux $113.15 + AI Search Standard S1 $245.28 +
+Managed Redis Balanced_B0 with high availability $23.36 + Service Bus Standard $10.00 = **$391.79/month**, plus about
+$25 for the alert e-mails (2026-12-29; Model 1 only) = **about $417/month**; Cosmos DB
 (serverless), Storage, Key Vault, Log Analytics / App Insights, Azure OpenAI, Document Intelligence and Content Safety are
-consumption-billed. H13 compares the subscription's cost with **$400/month** (`H13AcceptanceOptions.DedicatedStampEnvelopeUsd`,
+consumption-billed. H13 compares the subscription's cost with **$455/month** (`H13AcceptanceOptions.DedicatedStampEnvelopeUsd`,
 > 20 % drift flagged). Re-derive both numbers when `customer.bicep`'s SKUs change.
 
 #### 3.2a Cost envelope at intake (T229)
@@ -2773,7 +2773,7 @@ Run intake no longer takes `communicationGraphResource` / `emailGraphResource`. 
   T230a), with I3 checking the Cosmos account holds exactly `cosmos-db.bicep`'s containers and partition keys
 - (Naming conformance is a blocking CI gate — `scripts/naming-conformance-check.ps1`, the Tier 1 `naming-conformance` job in `ci-tier1-blocking.yml` — not a per-run
   H13 check: it lints the repository's own files, T230a.)
-- Cost envelope: the subscription's month-to-date cost, extrapolated, within 20 % of $400/month (one envelope for both models — §3.2, T229)
+- Cost envelope: the subscription's month-to-date cost, extrapolated, within 20 % of $455/month (one envelope for both models — §3.2, T229)
 - **Secure-record isolation (T260, ISS-014)**: H13 calls the stamp BFF's `POST /api/platform/secure-record-isolation-census`
   as the L2 Worker identity — the keyless proof's token (`api://{BFF app id}`) and application role
   (`Provisioning.KeylessProof`); no other role opens it. The BFF runs, read-only, the census its 15-minute
@@ -4036,6 +4036,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-27 | §6.5 and §6.5.6 (new): `RecordRepair__Pass__GoLive`, the start of the repair pass for records created outside Spaarke. Off by default; turning it on needs the owner's go. | `field-mapping-server-write-path-r1` |
 | 2026-12-28 | §2.5, §3 (spend limit), §12.2, §12.3 and §13.1: the App Service name is `sprk-{customerId}-{env}-api` as in `customer.bicep`, and `Deploy-BffApi.ps1` and `Validate-DeployedEnvironment.ps1` are called with the parameters they have. §12.2 says that its phases 2 and 3 are out of date. | `customer-provisioning-orchestration-r1` |
 | 2026-12-30 | §5 H7c row, §7.6 (release order), §7.11 and §12.2 Phase 7a: the IP owner team `Spaarke IP Record Owners` and its role `IP Record Owner` are the fourth declared role file (H7c procedure 4). | `spaarke-ip-module-r1` task 038b |
+| 2027-01-02 | §3.2 and §7: the standard server size of every customer is P1v3 (was S1). An empty stamp costs about $417/month fixed; H13 compares with $455/month. A stamp already on S1 must be moved to P1v3 (`az appservice plan update --sku P1V3`) before its next H2a run, which otherwise stops on the changed plan. | owner decision 2027-01-02 |
 
 ---
 

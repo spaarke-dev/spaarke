@@ -899,7 +899,7 @@ try {
         Set-EbEntity $t
         foreach ($spec in (Get-ColumnSpecs $t)) { Add-Spec $t $spec }
         Add-Lookup -Column $Batch -SchemaName 'sprk_ImportBatch' -RelSchema (Get-LookupRelName $t) -Target $Batch -Display 'Import Batch' `
-            -Description 'The onboarding batch that last wrote this row (landing contract). REMOVELINK: a batch deleted outside the BFF leaves the row. Written only by the onboarding writer and later Connect feeds through the server write path.' `
+            -Description 'The onboarding batch that created this row (landing contract). REMOVELINK: a batch deleted outside the BFF leaves the row. Written only by the onboarding writer and later Connect feeds through the server write path.' `
             -DeleteBehavior 'RemoveLink' -MenuBehavior 'DoNotDisplay'
         if ($t -eq $EventTable) {
             if ($sourceDecision -eq 'Skip') { $script:Skipped.Add("$EventTable.$SourceColumn=$SourceValue"); Write-Host "  skipped  option $SourceValue '$SourceLabel' (present)" -ForegroundColor Yellow }

@@ -855,24 +855,34 @@ function stagePickOnNewForm(pending: IPendingRegarding): void {
 }
 
 /**
- * v1.6.16 (#5193) — The choice already made on this new form, when the form redraws the control. `null` when there is
- * none, or when the form does not confirm it: `sprk_regardingrecordid` must hold its record. Only this control fills
- * that column on a new form, so a fresh form never takes over another form's choice. The lookup alone is not enough
- * (a fresh form under the same parent holds it too) and is not asked for (it can be changed by hand after a pick).
+ * v1.6.16 (#5193) — The choice already made on this new form, when the form redraws the control: `null` when
+ * `sprk_regardingrecordid` is empty. Only this control fills that column on a new form, so a fresh form never takes
+ * over another form's choice. The lookup alone is not enough (a fresh form under the same parent holds it too).
+ * v1.6.17 (#5200): the record id alone says that a choice was made here. `selection` comes from the pending value, or,
+ * when another open form replaced that, from the lookup that holds the record; `null` when neither names it.
  */
-function readOwnPendingChoice(hostEntity: string): IRegardingSelection | null {
+function readOwnChoice(
+  hostEntity: string,
+  catalog: readonly ITodoRegardingTargetCatalogEntry[]
+): { selection: IRegardingSelection | null } | null {
   const pending = (window as unknown as { __sprk_regarding_pending__?: Partial<IPendingRegarding> })
     .__sprk_regarding_pending__;
-  if (!pending?.recordId || !pending.entityType || pending.hostEntity !== hostEntity) return null;
   const xrm = getXrm('page') as unknown as HostXrm | undefined;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const page = xrm?.Page as any;
   try {
     const held = page?.getAttribute?.('sprk_regardingrecordid')?.getValue?.();
-    if (typeof held !== 'string' || cleanGuid(held).toLowerCase() !== cleanGuid(pending.recordId).toLowerCase()) {
-      return null;
+    if (typeof held !== 'string' || !held) return null;
+    const isHeld = (id: unknown): boolean =>
+      cleanGuid(String(id ?? '')).toLowerCase() === cleanGuid(held).toLowerCase();
+    if (pending?.entityType && pending.hostEntity === hostEntity && isHeld(pending.recordId)) {
+      return { selection: { entityType: pending.entityType, recordId: held, recordName: pending.recordName ?? '' } };
     }
-    return { entityType: pending.entityType, recordId: pending.recordId, recordName: pending.recordName ?? '' };
+    const entry = catalog.find(e => isHeld(page.getAttribute(e.lookupAttribute)?.getValue?.()?.[0]?.id));
+    const name = page.getAttribute('sprk_regardingrecordname')?.getValue?.();
+    return {
+      selection: entry ? { entityType: entry.entityType, recordId: held, recordName: String(name ?? '') } : null,
+    };
   } catch {
     return null;
   }
@@ -1044,10 +1054,10 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
     }
 
     // #5193 — the form redrew the control: the choice made on it stands, and is not detected anew from its lookups.
-    const ownChoice = readOwnPendingChoice(hostEntity);
+    const ownChoice = readOwnChoice(hostEntity, catalog);
     if (ownChoice) {
       autoDetectFiredRef.current = true;
-      setSelectedTarget(ownChoice);
+      if (ownChoice.selection) setSelectedTarget(ownChoice.selection);
       return;
     }
 

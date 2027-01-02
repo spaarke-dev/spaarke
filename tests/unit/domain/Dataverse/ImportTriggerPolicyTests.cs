@@ -315,6 +315,24 @@ public class ImportTriggerPolicyTests
         result.Errors.Select(e => e.Code).Should().Contain(code, because);
     }
 
+    /// <summary>Only the four tables whose rows a load may stamp take a Don't Monitor rule. A stored policy is read as it was approved; the
+    /// bulk writer refuses such a request itself.</summary>
+    [Theory]
+    [InlineData(Matter, "'sprk_mattertype':'code'", true)]
+    [InlineData(Event, "'sprk_eventstatus':'status'", true)]
+    [InlineData(Memo, "'sprk_memodate':'date'", false)]
+    public void Validate_ADontMonitorRule_NeedsATableThatTakesTheStamp(string table, string columns, bool valid)
+    {
+        var json = Doc($"'{table}':{{'dontMonitorWhen':[{{'name':'r','when':[]}}]}}", columns: $"'{table}':{{{columns}}}");
+
+        var errors = TriggerPolicyValidator.Validate(json, Catalog).Errors;
+
+        errors.Select(e => (e.Code, e.Table)).Should().Equal(valid ? [] : [(TriggerPolicyValidator.UnknownFlagTableCode, table)]);
+        TriggerPolicyValidator.UnknownFlagTableCode.Should().Be("trigger-policy-unknown-flag-table");
+        TriggerPolicyValidator.Validate(Doc($"'{table}':{{'dontMonitorWhen':[]}}", columns: $"'{table}':{{{columns}}}"), Catalog).IsValid.Should().BeTrue();
+        ImportTriggerPolicy.Parse(json).Tables[table].DontMonitorWhen.Should().ContainSingle();
+    }
+
     [Fact]
     public void Validate_ReportsEveryErrorTogether_NamingTablesRulesAndColumnsButNoValues()
     {
@@ -474,6 +492,28 @@ public class ImportTriggerPolicyTests
     }
 
     [Fact]
+    public void InitialImport_StampsNoRowOfATableThatNeverTakesTheStamp()
+    {
+        var policy = TriggerPolicyPresets.InitialImport(D("2026-01-01"), new InvoiceCatalog());
+
+        policy.Tables["sprk_invoice"].DontMonitorWhen.Should().BeEmpty();
+        policy.Tables["sprk_invoice"].LiveWhen.Should().ContainSingle("its inactive rows are baselined");
+    }
+
+    private sealed class InvoiceCatalog : ITriggerPolicyColumnCatalog
+    {
+        public IEnumerable<string> Tables => ["sprk_invoice"];
+
+        public IReadOnlyDictionary<string, TriggerPolicyColumnKind>? ColumnsOf(string table) => new Dictionary<string, TriggerPolicyColumnKind>
+        {
+            ["statuscode"] = TriggerPolicyColumnKind.Status,
+            ["sprk_invoicedate"] = TriggerPolicyColumnKind.Date,
+        };
+
+        public TriggerPolicyPresetDefaults? PresetDefaults(string table) => new(["1"], ["2"], "sprk_invoicedate");
+    }
+
+    [Fact]
     public void InitialImport_GivesATableWithoutDefaultsNoRule_SoItsRowsAreBaselined()
     {
         var policy = TriggerPolicyPresets.InitialImport(D("2026-01-01"), Catalog);
@@ -568,5 +608,83 @@ public class ImportTriggerPolicyTests
             "\"default\":\"baseline\",\"schemaVersion\":1,\"tables\":{\"sprk_matter\":{\"dontMonitorWhen\":[],\"liveWhen\":[{\"name\":\"r\"," +
             "\"when\":[{\"code\":\"sprk_mattertype\",\"in\":[\"\\u00E9\\u002B\\u003C\"]}]}],\"openFutureDoLaneLive\":true}}}");
         policy.Hash.Should().Be("2e83cd701885cf5e7adfc3af7050cb33a46da4156469e68a3ec5ac6d1b852761");
+    }
+
+    // ── codeColumns (task 045) ───────────────────────────────────────────────────────────────────────────────────
+
+    private const string TypeSection = "'codeColumns':{'sprk_matter':{'sprk_mattertype':{'table':'sprk_mattertype_ref','column':'sprk_code'}}}";
+
+    [Fact]
+    public void CodeColumns_AreInTheCanonicalTextAndTheHash_WhichArePinned()
+    {
+        var without = ImportTriggerPolicy.Parse(Doc(MatterLive(NotWatch)));
+
+        var policy = ImportTriggerPolicy.Parse(Doc(MatterLive(NotWatch), extraRoot: "," + TypeSection));
+
+        policy.ToCanonicalJson().Should().Be(
+            "{\"codeColumns\":{\"sprk_matter\":{\"sprk_mattertype\":{\"column\":\"sprk_code\",\"table\":\"sprk_mattertype_ref\"}}}," + without.ToCanonicalJson()[1..]);
+        policy.Hash.Should().Be("3d4ffdfaa155373f6b24d1d5b7673fd800d39611caf63d37e652b6db34718044");
+        ImportTriggerPolicy.ParseApproved(policy.ToCanonicalJson(), policy.Hash).ToCanonicalJson().Should().Be(policy.ToCanonicalJson());
+        policy.CodeColumns.Should().Equal(("sprk_matter", "sprk_mattertype", new TriggerPolicyCodeColumn("sprk_mattertype_ref", "sprk_code")));
+        policy.CodeColumnOf("sprk_matter", "sprk_mattertype").Should().Be(new TriggerPolicyCodeColumn("sprk_mattertype_ref", "sprk_code"));
+        policy.CodeColumnOf("sprk_matter", "SPRK_MATTERTYPE").Should().BeNull();
+        policy.CodeColumnOf("sprk_event", "sprk_mattertype").Should().BeNull();
+    }
+
+    /// <summary>Another place of the codes is another policy.</summary>
+    [Theory]
+    [InlineData("sprk_code", "sprk_name")]
+    [InlineData("sprk_mattertype_ref", "sprk_othertype_ref")]
+    public void CodeColumns_ChangeTheHash(string from, string to) =>
+        ImportTriggerPolicy.Parse(Doc(MatterLive(NotWatch), extraRoot: "," + TypeSection.Replace(from, to, StringComparison.Ordinal))).Hash
+            .Should().NotBe(ImportTriggerPolicy.Parse(Doc(MatterLive(NotWatch), extraRoot: "," + TypeSection)).Hash);
+
+    [Theory]
+    [InlineData("'sprk_event':{'sprk_mattertype':SOURCE}", TriggerPolicyValidator.UnknownColumnCode)] // a table that columns does not declare
+    [InlineData("'sprk_matter':{'sprk_office':SOURCE}", TriggerPolicyValidator.UnknownColumnCode)]
+    [InlineData("'sprk_matter':{'SPRK_MATTERTYPE':SOURCE}", TriggerPolicyValidator.UnknownColumnCode)]
+    [InlineData("'sprk_matter':{'sprk_opendate':SOURCE}", TriggerPolicyValidator.WrongKindCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':SOURCE,'sprk_matterstatus':SOURCE}", TriggerPolicyValidator.CodeColumnNotTestedCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':SOURCE,'sprk_mattertype':SOURCE}", TriggerPolicyValidator.DuplicatePropertyCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'column':'sprk_code'}}", TriggerPolicyValidator.MissingPropertyCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'table':'sprk_mattertype_ref'}}", TriggerPolicyValidator.MissingPropertyCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'column':'sprk_code','table':'sprk_mattertype_ref','id':'x'}}", TriggerPolicyValidator.UnknownPropertyCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'column':'','table':'sprk_mattertype_ref'}}", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'column':'Sprk_Code','table':'sprk_mattertype_ref'}}", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'column':'sprk_code\\n','table':'sprk_mattertype_ref'}}", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':{'column':'sprk_code','table':5}}", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("'sprk_matter':{'sprk_mattertype':'sprk_code'}", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("'sprk_matter':{}", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("'sprk_matter':[]", TriggerPolicyValidator.InvalidValueCode)]
+    [InlineData("", TriggerPolicyValidator.InvalidValueCode)] // a policy that needs no section has none
+    public void CodeColumns_ThatAreNotAsTheyShouldBe_AreRefused(string section, string code)
+    {
+        var json = Doc(MatterLive(NotWatch), extraRoot: ",'codeColumns':{"
+            + section.Replace("SOURCE", "{'column':'sprk_code','table':'sprk_mattertype_ref'}", StringComparison.Ordinal).Replace('\'', '"') + "}");
+
+        TriggerPolicyValidator.Validate(json, Catalog).Errors.Select(e => e.Code).Should().Equal(code);
+        ((Action)(() => ImportTriggerPolicy.Parse(json))).Should().Throw<TriggerPolicyException>().Which.Code.Should().Be(code);
+    }
+
+    /// <summary><c>statusIn</c> tests the status column, and a Don't Monitor rule tests as a live rule does.</summary>
+    [Fact]
+    public void CodeColumns_MayNameTheStatusColumn_AndAColumnOfAStampRule()
+    {
+        var json = Doc(
+            "'sprk_matter':{'liveWhen':[{'name':'s','when':[{'statusIn':['1']}]}],'dontMonitorWhen':[{'name':'t','when':[{'code':'sprk_mattertype','in':['A']}]}]}",
+            extraRoot: ",'codeColumns':{'sprk_matter':{'sprk_mattertype':{'column':'a','table':'b'},'sprk_matterstatus':{'column':'c','table':'d'}}}");
+
+        TriggerPolicyValidator.Validate(json, Catalog).Policy!.CodeColumns.Select(entry => entry.Column).Should().Equal("sprk_matterstatus", "sprk_mattertype");
+    }
+
+    /// <summary>The presets test no lookup, so what they give has no section.</summary>
+    [Fact]
+    public void ThePresets_HaveNoCodeColumns()
+    {
+        foreach (var policy in new[] { TriggerPolicyPresets.InitialImport(D("2026-01-01"), Catalog), TriggerPolicyPresets.Delta(Catalog) })
+        {
+            policy.CodeColumns.Should().BeEmpty();
+            policy.ToCanonicalJson().Should().StartWith("{\"columns\":");
+        }
     }
 }

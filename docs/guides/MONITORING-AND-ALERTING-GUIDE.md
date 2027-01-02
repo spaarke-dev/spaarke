@@ -365,7 +365,7 @@ Alerts in the code today:
 | `rules:run-failed` | Warning | A run of the rules job `rules.evaluate` ended without success and is not tried again: after its last delivery, or at once when a retry cannot help. One row per reason code; "Reason Code" shows it | A person closes it |
 | `rules:run-stopped-other` | Warning | The same, for every reason code that is not on the list in `SystemAlertReason`. One row for all of them; the code is in the application log only | A person closes it |
 | `rules:renewal-check-not-finished` | Critical | The job `system-alert-sweep` finds that the daily renewal check is late. Asked only while `Rules:IpRenewals:Enabled` is `true`. Late: `Rules:RenewalCheck:Mode` is not `Raise`, or the check's record of its last run cannot be used, or no check ended in the last 26 hours and either the first try since then is older than that, or there was no try within an hour. That hour begins at the first run of the job `rules-renewal-check` after the BFF started, or at `Rules:RenewalCheck:DailyStartUtc` of that day when that run comes before it | The same job finds that a check ended in the last 26 hours, or that the renewals are off. A new try does not close it: the row stays as it is while the first try is 26 hours old or younger, or while that hour runs. When the record cannot be read, the row stays as it is and the run of the job fails |
-| `rules:renewal-check-look` | Warning | A complete renewal check in mode `Raise` found something for an administrator. No number; the log line with the correlation id has what was found. For close records: [the steps](#close-records-that-the-renewal-check-cant-use) | A person closes it. The next check opens it again while there is something |
+| `rules:renewal-check-look` | Warning | A complete renewal check in mode `Raise` found something for an administrator. No number; the log line with the correlation id has what was found. For close records: [the steps](#close-records-that-the-renewal-check-cant-use). For finding tasks without an owner: [the steps](#finding-tasks-that-the-renewal-check-cant-make) | A person closes it. The next check opens it again while there is something |
 | `rules:renewal-findings-unassigned` | Warning | A complete renewal check in mode `Raise` ends with open tasks "Check the renewals of this IP right" that are assigned to nobody. "Affected" is their number | A complete check finds none, could check every right, and could bring the task of each right up to date. Also when the renewals are off or the mode is not `Raise` |
 
 The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
@@ -409,6 +409,18 @@ The application log has one line for every `rules.evaluate` run that ended witho
 - A run that will be tried again, one that another delivery completed, and one whose Action was deleted raise no alert.
 - Correcting the cause does not close the row, because a later success of another run says nothing about the failed one.
 - Not covered: the jobs `rules.recalculate` and `rules.reminder`, which have handlers of their own, and messages that Service Bus moves to the dead-letter queue itself. `queues:failed` counts the failed messages of all of them.
+
+#### Finding tasks that the renewal check can't make
+
+The renewal check makes the task "Check the renewals of this IP right" only when the ownership rules give it an owner. Without one it makes no task and gives it to no other team; a task that is there already stays as it is. The line with the correlation id of the alert says how many there were (`Finding Tasks not made, without an owner`). For each right there is a line with the same id and event 50579 (`FindingTaskNotDone`): `the finding Task of right {right id} was not made: no owner was given ({code})`. Correct what the code says; the next check asks for an owner again and makes the task.
+
+| Code | What to correct |
+|---|---|
+| `record_owner_parent_unresolved` | The right, or a record it is filed under, doesn't exist or has no owning business unit: correct the owner of that record |
+| `record_owner_no_default_team` | The business unit that owns the right has no single default Owner team |
+| `record_owner_secure_parent_not_isolated` | The right, or a record it is filed under, is marked as a Secure Record but isn't owned in the Secure Record business unit |
+| `record_owner_secure_team_unresolved` | The owner team of the Secure Record business unit is missing, or there is more than one |
+| `record_owner_secure_bu_ambiguous` | More than one business unit has the name of the Secure Record business unit |
 
 #### Close records that the renewal check can't use
 

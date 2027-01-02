@@ -27,12 +27,15 @@ public class SignalGuardTermsGuardTests
     private static readonly Regex Terms = new(@"\bSignalGuardTerms\b", RegexOptions.Compiled);
 
     /// <summary>The declaration, the write refusals, field mapping's list of source columns it never reads past the caller, the one
-    /// reader of the Signal evaluation, and the service that sets and clears the flag.</summary>
+    /// reader of the Signal evaluation, the service that sets and clears the flag, and the bulk writer with its helper, which creates rows with
+    /// it (<see cref="BulkRecordWriterSendGuardTests"/> holds where).</summary>
     private static readonly string[] NamesTheFlag =
     [
         "src/server/api/Sprk.Bff.Api/Services/Monitoring/DontMonitorService.cs",
         "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs",
         Signals + "SignalGuardTerms.cs",
+        "src/server/shared/Spaarke.Dataverse/Bulk/BulkRecordWriter.cs",
+        "src/server/shared/Spaarke.Dataverse/Bulk/DontMonitorStamp.cs",
         "src/server/shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs",
         "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs",
     ];

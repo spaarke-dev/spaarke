@@ -130,6 +130,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
     private const int MaxRecipients = 20;
     private const int MaxSourceRefs = 20;
     private const int MaxSubjectLength = 400;
+    private const string BodyRequired = "A non-empty 'body' string is required.";
     private const int NameTruncateLength = 200;
 
     /// <summary>
@@ -515,6 +516,8 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                 ? DataverseRecordCitations.RecordPath(CommunicationTable, communicationId.Value)
                 : null;
 
+            var reducedNote = args.BodyReduced ? " Some formatting was left out of the draft." : string.Empty;
+
             var result = ToolResult.Ok(
                 HandlerId, tool.Id, tool.Name,
                 data: new
@@ -529,12 +532,12 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                     regardingRecordId = args.RegardingRecordId?.ToString("D"),
                     sourceRefs = args.SourceRefs
                 },
-                summary: communicationId.HasValue
+                summary: (communicationId.HasValue
                     ? $"Created DRAFT communication {communicationId:D} ({args.To.Count} recipient(s)) in the Spaarke " +
                       "Communication service. NO email was sent — tell the user the draft is ready for their review, " +
                       "and that they can edit and send it from Communications."
                     : $"Created a DRAFT communication ({args.To.Count} recipient(s)); id not echoed. NO email was sent — " +
-                      "the user reviews and sends from the Communication service.",
+                      "the user reviews and sends from the Communication service.") + reducedNote,
                 confidence: 1.0,
                 execution: Timed(startedAt),
                 warnings: warnings);
@@ -556,7 +559,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                         // reference for the clickable MDA link.
                         [ToolResultMetadataKeys.UserSummary] =
                             $"Draft email created ({args.To.Count} recipient(s)) — ready for your review in " +
-                            "Communications. No email was sent.",
+                            "Communications. No email was sent." + reducedNote,
                         [ToolResultMetadataKeys.CreatedRecord] = new ToolCreatedRecord(CommunicationTable, communicationId.Value)
                     }
                 };
@@ -924,6 +927,9 @@ internal sealed class EmailDraftToolHandler : IToolHandler
         }
     }
 
+    /// <summary>Whether the tool of this row reads an email and returns a text; the one that is left writes a draft record.</summary>
+    internal static bool OnlyReads(AnalysisTool tool) => ResolveMethod(tool.Configuration) != MethodDraft;
+
     /// <summary>
     /// Resolves the method discriminator from the row's <c>sprk_configuration</c>. The legacy
     /// email.draft row carries none → defaults to <see cref="MethodDraft"/> (task-041 behaviour
@@ -1096,7 +1102,8 @@ internal sealed class EmailDraftToolHandler : IToolHandler
         string? RegardingTable,
         Guid? RegardingRecordId,
         string? RegardingName,
-        IReadOnlyList<string> SourceRefs);
+        IReadOnlyList<string> SourceRefs,
+        bool BodyReduced);
 
     internal static bool TryParseArgs(string? argsJson, out EmailDraftArgs args, out string? error)
     {
@@ -1134,7 +1141,7 @@ internal sealed class EmailDraftToolHandler : IToolHandler
             var bodyText = ReadString(root, "body");
             if (string.IsNullOrWhiteSpace(bodyText))
             {
-                error = "A non-empty 'body' string is required.";
+                error = BodyRequired;
                 return false;
             }
 
@@ -1152,6 +1159,25 @@ internal sealed class EmailDraftToolHandler : IToolHandler
             {
                 error = "'body_format' must be 'text' or 'html'.";
                 return false;
+            }
+
+            // The formatting of an HTML body is limited to text here, so nothing after this has the body as it came in.
+            var bodyReduced = false;
+            if (format == "html")
+            {
+                var reduced = DraftedEmailHtml.ReduceWithAddresses(bodyText!);
+                if (reduced.Html is null)
+                {
+                    error = "The 'body' could not be used as HTML. Send it as plain text (body_format 'text'), or make it shorter.";
+                    return false;
+                }
+                if (!reduced.HasText)
+                {
+                    error = BodyRequired;
+                    return false;
+                }
+                bodyText = reduced.Html;
+                bodyReduced = reduced.HasRemovals;
             }
 
             string? regardingTable = null;
@@ -1208,7 +1234,8 @@ internal sealed class EmailDraftToolHandler : IToolHandler
                 regardingTable,
                 regardingRecordId,
                 regardingName,
-                sourceRefs);
+                sourceRefs,
+                bodyReduced);
             return true;
         }
         catch (JsonException ex)

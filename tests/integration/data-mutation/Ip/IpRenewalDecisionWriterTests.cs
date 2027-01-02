@@ -86,7 +86,8 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private IpRenewalDecisionWriter Writer(IIpRenewalTaskConfirmation? confirmation = null) =>
         new(_entities.Object, _lease, confirmation ?? _confirmation,
-            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync, _time,
+            _ => _identityFault is { } fault ? Task.FromException<Guid>(fault) : Task.FromResult(RecordWriter), _standingRecords.WriteAsync,
+            Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, _time,
             Shared.Ip.IpReinstatementSamples.Reader(_entities.Object, logger: _readerLog), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _log, _bffApplications);
 
     /// <summary>The engine's keyed record of <paramref name="decision"/> on <paramref name="renewal"/>, as rules task 410 writes it.</summary>
@@ -357,7 +358,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "it names no right": Row.Attributes.Remove("sprk_rightid"); break;
             case "it names a design item": Row["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", Guid.NewGuid()); break;
             case "it names another period": Row["sprk_periodnumber"] = 9; break;
-            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000006); break;
+            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000007); break;
             case "its creator is not found": Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.MissingUser); break;
             case "it names another right":
                 Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);

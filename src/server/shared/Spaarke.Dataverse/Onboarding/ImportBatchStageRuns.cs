@@ -60,7 +60,11 @@ public sealed record ImportBatchStageRunHistory(ImportBatchLastStageRun? Run, st
 /// <summary>A stage run of a batch that has not ended, as <see cref="ImportBatchStageRuns.ReadBatchRunsAsync"/> read it. A value the row did not
 /// give is null.</summary>
 public sealed record ImportBatchOpenRun(
-    Guid RunId, Guid BatchId, string? Stage, int? Status, DateTime? CreatedOn, DateTime? StartedOn, string? RowVersion);
+    Guid RunId, Guid BatchId, string? Stage, int? Status, DateTime? CreatedOn, DateTime? StartedOn, string? RowVersion)
+{
+    /// <summary>When a baseline run last gave a sign of life (<see cref="ImportBatchStageRuns.HasNoProgress"/>); null for every other stage.</summary>
+    public DateTime? LastSignOn { get; init; }
+}
 
 /// <summary>The runs of a batch (<see cref="ImportBatchStageRuns.ReadBatchRunsAsync"/>).</summary>
 /// <param name="Code"><see cref="ImportBatchStageRuns.RunsUnclearCode"/> when they cannot be told; everything else is then empty.</param>
@@ -139,6 +143,7 @@ public sealed record ImportBatchPairsFile(Guid MapRunId, string Sha256);
 /// <see cref="NotQueuedCode"/>; nothing is created or changed.</para>
 /// <para><b>No person.</b> Adoption and completion write the status, its dates and a failure code, never a person column: the job acts for
 /// nobody (census <c>PersonLessWriters</c>). The person is the BFF's, stamped when the run was created.</para>
+/// <para><b>Baseline.</b> The run of a baseline pass is the BFF's from begin to end (<see cref="ReadBaselineAsync"/> and its siblings).</para>
 /// <para><b>Status.</b> Queued is <c>sprk_status</c> Pending (0) and Running is In progress (1), the processing-job choice the other job
 /// types use; no new choice value is created.</para>
 /// </remarks>
@@ -216,7 +221,7 @@ public partial class ImportBatchStageRuns
     public const string SignalClaimKeyPrefix = "onb-sig:";
 
     /// <summary><c>sprk_result</c>: on a run of <see cref="ValidateStage"/>, the hash of the pairs file it wrote and, when it blocked, of its
-    /// report.</summary>
+    /// report; on a run of <see cref="BaselineStage"/>, its <see cref="ImportBatchBaselineProgress"/>.</summary>
     public const string ResultColumn = "sprk_result";
 
     /// <summary>The code of a run whose write to the batch was answered as lost, so nothing was started. The answer can follow a write that
@@ -249,6 +254,9 @@ public partial class ImportBatchStageRuns
 
     /// <summary>The stage that validates the mapped rows.</summary>
     public const string ValidateStage = "validate";
+
+    /// <summary>The baseline pass. It is no stage of <see cref="ImportBatchStageStarts.Stages"/>: no start route takes it.</summary>
+    public const string BaselineStage = "baseline";
 
     private const string PairsProperty = "pairs";
     private const string BlockedReportProperty = "blockedReport";
@@ -428,7 +436,7 @@ public partial class ImportBatchStageRuns
 
         var query = new QueryExpression(RunEntity)
         {
-            ColumnSet = new ColumnSet(StatusColumn, IdempotencyKeyColumn, StageColumn, StartedColumn, CreatedOnColumn, RowVersionColumn),
+            ColumnSet = new ColumnSet(StatusColumn, IdempotencyKeyColumn, StageColumn, StartedColumn, CreatedOnColumn, ResultColumn, RowVersionColumn),
             TopCount = MaxRunsPerStage + 1, // one more, to notice an overflow
         };
         query.Criteria.AddCondition(BatchColumn, ConditionOperator.Equal, batchId);
@@ -466,7 +474,8 @@ public partial class ImportBatchStageRuns
             .Where(row => row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value is not (StatusCompleted or StatusFailed))
             .Select(row => new ImportBatchOpenRun(
                 row.Id, batchId, row.GetAttributeValue<string>(StageColumn), row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value,
-                row.GetAttributeValue<DateTime?>(CreatedOnColumn), row.GetAttributeValue<DateTime?>(StartedColumn), RowVersionOf(row)))
+                row.GetAttributeValue<DateTime?>(CreatedOnColumn), row.GetAttributeValue<DateTime?>(StartedColumn), RowVersionOf(row))
+            { LastSignOn = LastSignOf(row) })
             .ToList();
         return new ImportBatchRuns(null, rows.Count, open, latest);
     }
@@ -477,7 +486,8 @@ public partial class ImportBatchStageRuns
     /// Queued never starts work. That a Running one has no execution left is for the caller to know.
     /// </summary>
     /// <returns>False, and nothing is changed, for a run of a stage that <see cref="ImportBatchStageStarts.Stages"/> does not name, for every
-    /// other state, and when the row changed since it was read.</returns>
+    /// other state, and when the row changed since it was read. A run of <see cref="BaselineStage"/> is closed only when
+    /// <see cref="HasNoProgress"/> says so, and with <see cref="BaselineNoProgressCode"/>.</returns>
     /// <remarks>
     /// <para>The onboarding job never calls it. Enforced by: <c>StageStartCallerGuardTests</c>.</para>
     /// <para>Component justification (CLAUDE.md §11): Existing: <see cref="CompleteAsync"/>. Extension: it is the job's, for a run it adopted
@@ -488,7 +498,10 @@ public partial class ImportBatchStageRuns
     {
         ArgumentNullException.ThrowIfNull(run);
         ValidateFailureCode(failureCode);
-        if (run.Stage is null || !ImportBatchStageStarts.Stages.Contains(run.Stage, StringComparer.Ordinal)
+        var isItsStageClosable = string.Equals(run.Stage, BaselineStage, StringComparison.Ordinal)
+            ? failureCode == BaselineNoProgressCode && HasNoProgress(run, _time.GetUtcNow().UtcDateTime)
+            : run.Stage is not null && ImportBatchStageStarts.Stages.Contains(run.Stage, StringComparer.Ordinal);
+        if (!isItsStageClosable
             || !(run is { Status: StatusQueued, StartedOn: null } or { Status: StatusRunning })
             || string.IsNullOrWhiteSpace(run.RowVersion))
         {

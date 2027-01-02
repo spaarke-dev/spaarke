@@ -201,6 +201,7 @@ public class TableDescriptorRegistryTests
         new RecordInvariantRegistry(entries, []).GetTableAdmission("sprk_testtable").Should().Be(RecordTableAdmission.Admitted);
         var policy = TriggerPolicyPresets.InitialImport(new DateOnly(2026, 1, 1), new TriggerPolicyColumnCatalog(registry));
         policy.Tables["sprk_testtable"].LiveWhen.Should().ContainSingle();
+        policy.Tables["sprk_testtable"].DontMonitorWhen.Should().BeEmpty("its rows never take the stamp");
     }
 
     [Fact]
@@ -236,6 +237,8 @@ public class TableDescriptorRegistryTests
         { "'sprk_name' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_name") },
         { "'sprk_matter' is listed more than once", json => json["columns"]!.AsArray().Add("sprk_matter") },
         { "'sprk_sourceid' is set by the bulk writer", json => json["columns"]!.AsArray().Add("sprk_sourceid") },
+        { "'sprk_dontmonitor' is set by the bulk writer", json => json["columns"]!.AsArray().Add("sprk_dontmonitor") },
+        { "is not a lower-case logical name: 'Sprk_DontMonitor'", json => json["columns"]!.AsArray().Add("Sprk_DontMonitor") },
         { "names the column 'sprk_statusx', which the descriptor does not hold", json => json["triggerPolicy"]!["statusColumn"] = "sprk_statusx" },
         { "names the column 'sprk_codex', which the descriptor does not hold", json => json["triggerPolicy"]!["codeColumns"]!.AsArray().Add("sprk_codex") },
         { "names the column 'sprk_datex', which the descriptor does not hold", json => json["triggerPolicy"]!["dateColumns"]!.AsArray().Add("sprk_datex") },

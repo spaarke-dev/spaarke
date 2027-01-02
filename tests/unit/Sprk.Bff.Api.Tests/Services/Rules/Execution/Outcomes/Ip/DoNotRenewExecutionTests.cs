@@ -1079,6 +1079,12 @@ public sealed partial class DoNotRenewExecutionTests
             };
         }
 
+        /// <summary>The row of the family is there.</summary>
+        public bool FamilyIsThere { get; set; } = true;
+
+        /// <summary>Whether the right names its family.</summary>
+        public void NameFamily(bool named) => _right[IpRenewalPeriodWriter.RightFamilyColumn] = named ? new EntityReference("sprk_ipfamily", Family) : null;
+
         /// <summary>Neither the right nor its parent or family has an instruction.</summary>
         public void RemoveInstructions()
         {
@@ -1120,7 +1126,7 @@ public sealed partial class DoNotRenewExecutionTests
         public IpRenewalPeriodWriter Writer() => new(
             Entities.Object, new RecordOwnershipResolverDouble(), _lease,
             new IpRenewalDecisionWriter(Entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriterIs),
-                Standing.WriteAsync, Clock, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
+                Standing.WriteAsync, Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, Clock, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
             Shared.Ip.IpReinstatementSamples.NoneReader(), new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
             NullLogger<IpRenewalPeriodWriter>.Instance);
 
@@ -1176,7 +1182,7 @@ public sealed partial class DoNotRenewExecutionTests
             IpRenewalPeriodWriter.Table => _renewals.Values,
             IpRenewalDecisionWriter.RecordTable => Records.Values,
             IpStatusRules.ClosedReasonTable => [_lapsed],
-            "sprk_ipfamily" => [_family ?? new Entity("sprk_ipfamily", Family)],
+            "sprk_ipfamily" => FamilyIsThere ? [_family ?? new Entity("sprk_ipfamily", Family)] : [],
             _ => throw new InvalidOperationException($"Unexpected query of {name}"),
         };
 

@@ -78,13 +78,14 @@ public class BulkRecordWriterTests
             ((string)entity[LandingColumns.SourceId]).Should().StartWith("SRC-");
             ((string)entity[LandingColumns.SourceEtag]).Should().MatchRegex("^[0-9a-f]{64}$");
             entity[LandingColumns.SourceAsOf].Should().Be(AsOf.UtcDateTime);
-            entity[LandingColumns.ImportBatch].Should().BeEquivalentTo(new EntityReference(LandingColumns.ImportBatchTable, BatchId));
             if ((string)entity[LandingColumns.SourceId] == "SRC-00007")
             {
                 entity.Contains(LandingColumns.Source).Should().BeFalse("an update never writes the origin");
+                entity.Contains(LandingColumns.ImportBatch).Should().BeFalse("only a create puts the batch's id on a record");
             }
             else
             {
+                entity[LandingColumns.ImportBatch].Should().BeEquivalentTo(new EntityReference(LandingColumns.ImportBatchTable, BatchId));
                 entity[LandingColumns.Source].Should().BeEquivalentTo(new OptionSetValue(LandingColumns.SourceMigrationValue));
             }
         }
@@ -538,14 +539,17 @@ public class BulkRecordWriterTests
         var fake = new FakeDataverse { PermissionReadFails = true };
         fake.Columns["sprk_pair"] = new("sprk_pair", "String", true, true, 100);
         var ledger = new Mock<IBulkWriteLedger>();
-        ledger.Setup(l => l.ReadAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        ledger.Setup(l => l.ReadAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<BulkWritePass>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        ledger.Setup(l => l.ReadCreatedAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
         var act = () => NewWriter(fake, ledger: ledger.Object).WriteAsync(Request(Rows(1)));
 
         (await act.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.SecuredColumnReadUnknown);
         fake.Calls.Should().BeEmpty();
         fake.KeyedReads.Should().BeEmpty();
-        ledger.Verify(l => l.MarkStartedAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        ledger.Verify(
+            l => l.MarkStartedAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<BulkWritePass>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -598,7 +602,8 @@ public class BulkRecordWriterTests
         fake.DeleteByUser("SRC-00001");
         var second = await NewWriter(fake, ledger: ledger).WriteAsync(Request(rows));
 
-        second.Rows.Select(r => r.Status).Should().Equal(BulkWriteRowStatus.Created, BulkWriteRowStatus.Created, BulkWriteRowStatus.Updated);
+        second.Rows.Select(r => (r.Status, r.Code)).Should().Equal(
+            (BulkWriteRowStatus.Created, null), (BulkWriteRowStatus.Created, null), (BulkWriteRowStatus.Skipped, BulkWriteCodes.NothingToWrite));
         (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle();
     }
 
@@ -641,7 +646,7 @@ public class BulkRecordWriterTests
         var second = await writer.WriteAsync(request);
 
         second.Rows[1].Status.Should().Be(BulkWriteRowStatus.Updated, "the next run reads the fresh row version");
-        second.Rows[0].Status.Should().Be(BulkWriteRowStatus.Updated, "the row the first run created is this batch's now");
+        second.Rows[0].Code.Should().Be(BulkWriteCodes.NothingToWrite, "the row the first run created holds what the source gives");
         (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle();
     }
 
@@ -734,7 +739,7 @@ public class BulkRecordWriterTests
     {
         var fake = new FakeDataverse();
         var ledger = new InMemoryBulkWriteLedger();
-        await ledger.RecordAsync(new BulkWriteLedgerEntry(BatchId, Table, "c000000", new string('0', 64), 100, 100, 0, []));
+        await ledger.RecordAsync(new BulkWriteLedgerEntry(BatchId, Table, BulkWritePass.First, 0, 0, "c000000", new string('0', 64), "checks-1", 100, 100, 0, []) { DontMonitorStamped = 0 });
 
         var act = () => NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(300), chunkSize: 100));
 
@@ -862,7 +867,8 @@ public class BulkRecordWriterTests
         var second = await writer.WriteAsync(request);
 
         second.Rows[2].Status.Should().Be(BulkWriteRowStatus.Created, "the re-run retries the row instead of replaying Failed");
-        second.Rows.Where(r => r.InputIndex != 2).Should().OnlyContain(r => r.Status == BulkWriteRowStatus.Updated);
+        second.Rows.Where(r => r.InputIndex != 2).Should().OnlyContain(r => r.Code == BulkWriteCodes.NothingToWrite && r.Id != null);
+        fake.WriteCounts.Values.Should().OnlyContain(writes => writes == 1);
         (await ledger.ReadAsync(BatchId, Table)).Should().ContainSingle().Which.Unwritten.Should().BeEmpty();
     }
 
@@ -1992,11 +1998,17 @@ public class BulkRecordWriterTests
             Table = Table,
             Rows = rows,
             Mode = mode,
+            Pass = BulkWritePass.First,
+            Level = 0,
+            Round = 0,
+            ChecksVersion = "checks-1",
+            NoTriggerPolicyApplies = true,
             BatchId = BatchId,
             SourceSystem = SourceSystem,
             SourceAsOf = AsOf,
             IdentityProfile = "migration",
             ApproverSystemUserId = Approver,
+            LoadingIdentityId = FakeDataverse.Loader,
             CorrelationId = "corr-014",
             Options = new BulkWriterOptions { ChunkSize = chunkSize },
         };
@@ -2059,8 +2071,12 @@ public class BulkRecordWriterTests
         public const int DuplicateKeyErrorCode = -2147088238;
         public const string PoisonMessage = "Fault text quoting COLVALUE-SECRET";
 
+        /// <summary>The identity the writer's calls run as: Dataverse names it as the creator of every row they create.</summary>
+        public static readonly Guid Loader = Invariants.OwnerFixture.LoadingIdentity;
+
         private readonly object _sync = new();
         private readonly Dictionary<string, List<Stored>> _rows = new(SourceKey.Comparer);
+        private readonly Dictionary<string, List<Stored>> _deleted = new(SourceKey.Comparer);
         private readonly Channel<Arrival> _arrivals = Channel.CreateUnbounded<Arrival>();
         private int _inFlight;
         private int _callNumber;
@@ -2075,6 +2091,9 @@ public class BulkRecordWriterTests
 
         /// <summary>The table the rows are of.</summary>
         public string EntityName { get; init; } = Table;
+
+        /// <summary>A reference table that a lookup of the rows points to.</summary>
+        public ReferenceTable? Types { get; init; }
 
         /// <summary>What Dataverse itself puts on a row with every write.</summary>
         public Dictionary<string, object?> SetByDataverse { get; } = new(StringComparer.Ordinal);
@@ -2110,6 +2129,9 @@ public class BulkRecordWriterTests
 
         /// <summary>How many bulk requests answer "outcome unknown" with nothing written.</summary>
         public int UnknownOutcomesWithoutApply { get; set; }
+
+        /// <summary>A create is confirmed, and the answer names no record.</summary>
+        public bool AnswersWithoutIds { get; set; }
         public int? StopOnCall { get; set; }
         public string? FaultOnKey { get; init; }
         public Action? Stop { get; set; }
@@ -2121,9 +2143,27 @@ public class BulkRecordWriterTests
         public string? SecuredGrant { get; init; }
         public bool PermissionReadFails { get; init; }
 
+        /// <summary>Columns this identity cannot read: they come back absent, and a query by one finds nothing.</summary>
+        public HashSet<string> Masked { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Rows whose next update lands and is answered with a version conflict all the same.</summary>
+        public HashSet<string> ConflictAfterApply { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The source system a stored row holds, when it is not spelled as the query asks for it.</summary>
+        public Dictionary<string, string> StoredSystem { get; } = new(SourceKey.Comparer);
+
+        /// <summary>What the import batch row holds besides its status, and the metadata of its trigger policy columns.</summary>
+        public Dictionary<string, object?> BatchValues { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, ColumnMetadata> BatchColumns { get; } = new(StringComparer.Ordinal)
+        {
+            ["sprk_triggerpolicy"] = new("sprk_triggerpolicy", "Memo", true, false, null),
+            ["sprk_triggerpolicyhash"] = new("sprk_triggerpolicyhash", "String", true, false, 64),
+        };
+        public int BatchReads { get; private set; }
+
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by this test's batch.</summary>
-        /// <remarks>Like every row the writer creates, it holds the Migration origin unless <paramref name="values"/> says otherwise
-        /// (a null origin: the row holds none).</remarks>
+        /// <remarks>Like every row the writer creates, it holds the Migration origin and the <see cref="Loader"/> as its creator, unless
+        /// <paramref name="values"/> says otherwise (null: the row holds none).</remarks>
         public void Existing(string sourceId, IReadOnlyDictionary<string, object?>? values = null) => Store(sourceId, values, BatchId);
 
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by <paramref name="batch"/> (null: by no batch).</summary>
@@ -2135,10 +2175,11 @@ public class BulkRecordWriterTests
             {
                 var stored = new Stored { Id = Guid.NewGuid(), Batch = batch };
                 stored.Values[LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue);
+                stored.Values["createdby"] = new EntityReference("systemuser", Loader);
                 foreach (var (name, value) in values ?? new Dictionary<string, object?>())
                 {
                     stored.Values[name] = value;
-                    if (value is null && name == LandingColumns.Source)
+                    if (value is null && name is (LandingColumns.Source or "createdby"))
                     {
                         stored.Values.Remove(name); // Dataverse returns no attribute for an empty column
                     }
@@ -2152,8 +2193,19 @@ public class BulkRecordWriterTests
         {
             lock (_sync)
             {
-                _rows[sourceId] = [new Stored { Id = Guid.NewGuid(), Batch = BatchId }, new Stored { Id = Guid.NewGuid(), Batch = BatchId }];
+                _rows[sourceId] = [Landed(), Landed()];
             }
+
+            Stored Landed() => new()
+            {
+                Id = Guid.NewGuid(),
+                Batch = BatchId,
+                Values =
+                {
+                    [LandingColumns.Source] = new OptionSetValue(LandingColumns.SourceMigrationValue),
+                    ["createdby"] = new EntityReference("systemuser", Loader),
+                },
+            };
         }
 
         /// <summary>Someone else edits the stored row: its value and its row version change.</summary>
@@ -2172,7 +2224,17 @@ public class BulkRecordWriterTests
         {
             lock (_sync)
             {
-                _rows.Remove(sourceId).Should().BeTrue();
+                _rows.Remove(sourceId, out var deleted).Should().BeTrue();
+                _deleted[sourceId] = deleted!;
+            }
+        }
+
+        /// <summary>Someone brings the deleted row back, as it was.</summary>
+        public void RestoreByUser(string sourceId)
+        {
+            lock (_sync)
+            {
+                _rows[sourceId] = _deleted[sourceId];
             }
         }
 
@@ -2217,6 +2279,7 @@ public class BulkRecordWriterTests
         {
             if (query.EntityName == LandingColumns.ImportBatchTable)
             {
+                BatchReads++;
                 var batches = new EntityCollection();
                 if (ImportBatchExists)
                 {
@@ -2224,6 +2287,11 @@ public class BulkRecordWriterTests
                     if (ImportBatchStatus is { } status)
                     {
                         batch[Spaarke.Dataverse.Onboarding.ImportBatchStore.StatusColumn] = new OptionSetValue(status);
+                    }
+
+                    foreach (var (name, value) in BatchValues.Where(v => query.ColumnSet.Columns.Contains(v.Key)))
+                    {
+                        batch[name] = value;
                     }
 
                     batches.Entities.Add(batch);
@@ -2235,6 +2303,11 @@ public class BulkRecordWriterTests
             if (query.EntityName is "systemuser" or "fieldpermission")
             {
                 return Task.FromResult(PermissionRows(query));
+            }
+
+            if (Types is not null && query.EntityName == ReferenceTable.Name)
+            {
+                return Task.FromResult(Types.Answer(query));
             }
 
             query.EntityName.Should().Be(EntityName);
@@ -2255,7 +2328,7 @@ public class BulkRecordWriterTests
             var found = new EntityCollection();
             lock (_sync)
             {
-                foreach (var id in ids)
+                foreach (var id in Masked.Contains(LandingColumns.SourceId) || Masked.Contains(LandingColumns.SourceSystem) ? [] : ids)
                 {
                     if (!_rows.TryGetValue(id, out var stored))
                     {
@@ -2270,11 +2343,16 @@ public class BulkRecordWriterTests
                             entity[name] = value;
                         }
 
-                        entity[LandingColumns.SourceSystem] = system;
+                        entity[LandingColumns.SourceSystem] = StoredSystem.GetValueOrDefault(id, system);
                         entity[LandingColumns.SourceId] = id;
                         entity[LandingColumns.ImportBatch] = row.Batch is { } batch
                             ? new EntityReference(LandingColumns.ImportBatchTable, batch)
                             : null;
+                        foreach (var hidden in Masked)
+                        {
+                            entity.Attributes.Remove(hidden);
+                        }
+
                         found.Entities.Add(entity);
                     }
                 }
@@ -2365,6 +2443,11 @@ public class BulkRecordWriterTests
 
         public Task<IReadOnlyDictionary<string, ColumnMetadata>> GetColumnMetadataAsync(string entityLogicalName, CancellationToken ct = default)
         {
+            if (entityLogicalName == LandingColumns.ImportBatchTable)
+            {
+                return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(BatchColumns);
+            }
+
             MetadataCalls++;
             return Task.FromResult<IReadOnlyDictionary<string, ColumnMetadata>>(new Dictionary<string, ColumnMetadata>(Columns));
         }
@@ -2480,8 +2563,9 @@ public class BulkRecordWriterTests
                 WriteCounts.AddOrUpdate(key, 1, (_, n) => n + 1);
                 var stored = new Stored { Id = Guid.NewGuid(), Batch = ((EntityReference)target[LandingColumns.ImportBatch]).Id };
                 Copy(target, stored);
+                stored.Values["createdby"] = new EntityReference("systemuser", Loader);
                 _rows[key] = [stored];
-                return new BulkRowOutcome(index, BulkRowOutcomeKind.Created, stored.Id);
+                return new BulkRowOutcome(index, BulkRowOutcomeKind.Created, AnswersWithoutIds ? null : stored.Id);
             }
         }
 
@@ -2502,6 +2586,12 @@ public class BulkRecordWriterTests
                 WriteCounts.AddOrUpdate(key, 1, (_, n) => n + 1);
                 Copy(target, stored);
                 stored.Version++;
+                if (ConflictAfterApply.Remove(key))
+                {
+                    return new BulkRowOutcome(index, BulkRowOutcomeKind.Failed, FaultCode: BulkFaultCodes.RowFaulted,
+                        ErrorCode: BulkRecordWriter.ConcurrencyVersionMismatchErrorCode, Message: PoisonMessage);
+                }
+
                 return new BulkRowOutcome(index, BulkRowOutcomeKind.Updated, stored.Id);
             }
         }
@@ -2525,7 +2615,19 @@ public class BulkRecordWriterTests
             }
         }
 
-        private static string KeyOf(Entity entity) => (string)entity[LandingColumns.SourceId];
+        /// <summary>The source id of a target. An update of a later pass carries none, so its record says it.</summary>
+        private string KeyOf(Entity entity)
+        {
+            if (entity.Attributes.TryGetValue(LandingColumns.SourceId, out var key))
+            {
+                return (string)key;
+            }
+
+            lock (_sync)
+            {
+                return _rows.Single(row => row.Value.Any(stored => stored.Id == entity.Id)).Key;
+            }
+        }
 
         private static List<BulkRowOutcome> Fail(
             int count, string code, BulkRowOutcomeKind kind = BulkRowOutcomeKind.Failed, int? errorCode = null) =>
@@ -2644,8 +2746,9 @@ public class BulkRecordWriterTests
     {
         private readonly InMemoryBulkWriteLedger _inner = new();
 
-        public Task<IReadOnlyList<BulkWriteLedgerEntry>> ReadAsync(Guid batchId, string table, CancellationToken ct = default) =>
-            _inner.ReadAsync(batchId, table, ct);
+        public Task<IReadOnlyList<BulkWriteLedgerEntry>> ReadAsync(
+            Guid batchId, string table, BulkWritePass pass, int level, int round, CancellationToken ct = default) =>
+            _inner.ReadAsync(batchId, table, pass, level, round, ct);
 
         public Task RecordAsync(BulkWriteLedgerEntry entry, CancellationToken ct = default)
         {
@@ -2653,8 +2756,18 @@ public class BulkRecordWriterTests
             return _inner.RecordAsync(entry, ct);
         }
 
-        public Task<bool> MarkStartedAsync(Guid batchId, string table, CancellationToken ct = default) =>
-            _inner.MarkStartedAsync(batchId, table, ct);
+        public Task<bool> MarkStartedAsync(Guid batchId, string table, BulkWritePass pass, int level, int round, CancellationToken ct = default) =>
+            _inner.MarkStartedAsync(batchId, table, pass, level, round, ct);
+
+        public Task<IReadOnlyList<BulkWriteCreatedRecord>> ReadCreatedAsync(Guid batchId, string table, CancellationToken ct = default) =>
+            _inner.ReadCreatedAsync(batchId, table, ct);
+
+        public Task RecordCreatedAsync(
+            Guid batchId, string table, IReadOnlyList<BulkWriteCreatedRecord> records, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return _inner.RecordCreatedAsync(batchId, table, records, ct);
+        }
     }
 
     private static Task WhenCancelled(CancellationToken token)
@@ -2664,7 +2777,7 @@ public class BulkRecordWriterTests
         return cancelled.Task;
     }
 
-    private sealed class CapturingLogger : ILogger<BulkRecordWriter>
+    internal sealed class CapturingLogger : ILogger<BulkRecordWriter>
     {
         private readonly ConcurrentQueue<string> _lines = new();
 

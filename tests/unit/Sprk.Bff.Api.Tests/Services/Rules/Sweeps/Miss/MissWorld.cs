@@ -64,6 +64,9 @@ internal sealed class MissWorld
     /// <summary>Task 411c-2: the right every Task of this world is stamped with (<c>sprk_engineright</c>), unless a test says otherwise.</summary>
     internal static readonly Guid Right = Guid.Parse("41100000-0000-4000-8000-0000000f0000");
 
+    /// <summary>The family the right names, unless a test says otherwise.</summary>
+    internal static readonly Guid Family = Guid.Parse("41100000-0000-4000-8000-0000000f0100");
+
     private int _nextTask;
 
     public MissWorld()
@@ -191,6 +194,9 @@ internal sealed class MissWorld
     /// <summary>When set, the fallback's role read (the source Action, then its matter) throws a fault.</summary>
     public bool FailRoleRead { get; set; }
 
+    /// <summary>The right as <c>sprk_ipright</c> answers it; what it throws is the read's fault. With a family unless a test says otherwise.</summary>
+    public Func<Entity> RightRow { get; set; } = () => new Entity("sprk_ipright", Right) { ["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family) };
+
     /// <summary>The fallback's role reads (table and id), in order.</summary>
     public List<(string Table, Guid Id)> RoleReads { get; } = [];
 
@@ -218,6 +224,13 @@ internal sealed class MissWorld
             return Rows.TryGetValue(id, out var run)
                 ? System.Threading.Tasks.Task.FromResult(Project(Clone(run), new ColumnSet(columns)))
                 : Execution.SourceDeletedTestData.NotFound();
+        }
+
+        // Not a role read: what the right itself names.
+        if (table == "sprk_ipright")
+        {
+            Journal.Add("right");
+            return System.Threading.Tasks.Task.Run(() => Project(RightRow(), new ColumnSet(columns)));
         }
 
         RoleReads.Add((table, id));

@@ -28,7 +28,7 @@
 #
 # Build context: the REPO ROOT (the job references src/server/shared/Spaarke.Dataverse and compiles a file of
 # src/server/shared/Contracts):
-#   docker build -f src/server/services/Sprk.Onboarding.Job/Dockerfile .
+#   docker build -f src/server/services/Sprk.Onboarding.Job/Dockerfile --build-arg SOURCE_REVISION=$(git rev-parse HEAD) .
 # A file the project needs from outside its folder stands in three places: the .csproj, a COPY here, and
 # Dockerfile.dockerignore. Enforced by tests/Spaarke.ArchTests/OnboardingJobImageContextGuardTests.cs.
 # -----------------------------------------------------------------------------
@@ -49,8 +49,12 @@ COPY src/server/shared/Contracts/ImportBatchSignalContract.cs src/server/shared/
 COPY config/onboarding-migration-role.json config/
 COPY src/server/shared/Spaarke.Dataverse/ src/server/shared/Spaarke.Dataverse/
 COPY src/server/services/Sprk.Onboarding.Job/ src/server/services/Sprk.Onboarding.Job/
+
+# The commit, for the assembly's informational version: the build context holds no .git. A load refuses without it (Stages/Load/ChecksVersion.cs).
+ARG SOURCE_REVISION=
 RUN dotnet publish src/server/services/Sprk.Onboarding.Job/Sprk.Onboarding.Job.csproj \
-        -c Release -r linux-x64 --self-contained false --no-restore -p:UseAppHost=false -o /out
+        -c Release -r linux-x64 --self-contained false --no-restore -p:UseAppHost=false \
+        -p:SourceRevisionId="${SOURCE_REVISION}" -o /out
 
 # Stage 2: runtime. ASP.NET 10.0.16 (Azure Linux 3.0); multi-arch index digest, verified 2026-12-25. Same bump rule.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-azurelinux3.0@sha256:1d1cc18e4952d44d45a89efb21b4f70bc8a1a9b64eccea575dcf5c1b2c99b2ea
