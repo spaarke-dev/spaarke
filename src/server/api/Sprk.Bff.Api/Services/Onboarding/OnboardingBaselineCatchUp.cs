@@ -25,7 +25,8 @@ public sealed record OnboardingBaselineCatchUpPayload(Guid RunId, Guid BatchId, 
 /// job's definition. In doubt a run is started: an extra one does no harm.</para>
 /// <para><b>Making up.</b> <see cref="ScheduledJobHost.TriggerNowAsync"/>, as the admin route does. While the lease is taken a delayed message tries
 /// again, and another reads the result of the run; each gives up after <see cref="Limit"/> with an error in the log. The history of runs is of
-/// this process: a run that is not in it any more is logged as unknown.</para>
+/// this process: a run that is not in it is logged as unknown.</para>
+/// <para><b>Once.</b> The start is noted on the baseline run, and after it nothing throws: a message that came again would start another.</para>
 /// <para>§11: <i>Existing</i> - <see cref="ScheduledJobHost"/> skips a start whose lease is taken and does not repeat it. <i>Extension</i> - only the
 /// holder of the lease knows that it was a pass; a job may not depend on the host (ADR-036). <i>Cost of doing nothing</i> - a pass over
 /// midnight leaves the Signals of every record a day late.</para>
@@ -50,15 +51,18 @@ public sealed class OnboardingBaselineCatchUp : IJobHandler
     private readonly IBackgroundJobStore _jobs;
     private readonly ScheduledJobHost _host;
     private readonly JobSubmissionService _queue;
+    private readonly ImportBatchStageRuns _runs;
     private readonly TimeProvider _time;
     private readonly ILogger<OnboardingBaselineCatchUp> _logger;
 
     public OnboardingBaselineCatchUp(
-        IBackgroundJobStore jobs, ScheduledJobHost host, JobSubmissionService queue, TimeProvider time, ILogger<OnboardingBaselineCatchUp> logger)
+        IBackgroundJobStore jobs, ScheduledJobHost host, JobSubmissionService queue, ImportBatchStageRuns runs, TimeProvider time,
+        ILogger<OnboardingBaselineCatchUp> logger)
     {
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -72,23 +76,20 @@ public sealed class OnboardingBaselineCatchUp : IJobHandler
             ? ScheduleOf(nightly)?.GetNextOccurrence(Now, TimeZoneInfo.Utc)
             : null;
 
-    /// <summary>Starts a run when a start of the nightly was skipped for a call that has held the lease since <paramref name="heldSince"/>.</summary>
-    /// <param name="caughtUpTo">The last skipped start that is made up for already.</param>
-    /// <returns>The last skipped start that is made up for now.</returns>
-    public async Task<DateTime?> LookAsync(Guid runId, Guid batchId, DateTime heldSince, DateTime? caughtUpTo, CancellationToken ct)
+    /// <summary>Starts a run when a start of the nightly was skipped for a call of the baseline run, and notes it there.</summary>
+    /// <param name="progress">The progress of the baseline run, with the calls that are still open on it.</param>
+    /// <returns>The progress with what became of it. While <see cref="ImportBatchBaselineProgress.CatchUpWaitsFor"/> is set, the pass leaves the lease
+    /// free for a while after each page.</returns>
+    public async Task<ImportBatchBaselineProgress> LookAsync(Guid runId, Guid batchId, ImportBatchBaselineProgress progress, CancellationToken ct)
     {
-        var nightly = await DefinitionAsync(ct).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(progress);
         var now = Now;
-        var skipped = nightly is null ? [] : ScheduleOf(nightly)
+        var skipped = progress.CallSince is not { } heldSince || await DefinitionAsync(ct).ConfigureAwait(false) is not { } nightly ? [] : ScheduleOf(nightly)
             ?.GetOccurrences(heldSince.ToUniversalTime() - StartSlack, now, TimeZoneInfo.Utc, fromInclusive: true, toInclusive: true)
-            .Where(start => caughtUpTo is null || start > caughtUpTo).ToList() ?? [];
-        if (skipped.Count == 0)
-        {
-            return caughtUpTo;
-        }
-
-        await StartAsync(new OnboardingBaselineCatchUpPayload(runId, batchId, skipped[^1], now, StartedRunId: null), ct).ConfigureAwait(false);
-        return skipped[^1];
+            .Where(start => !(start <= progress.CaughtUpTo) && !(start <= progress.CatchUpWaitsFor)).ToList() ?? [];
+        return skipped.Count == 0
+            ? progress
+            : (await StartAsync(new OnboardingBaselineCatchUpPayload(runId, batchId, skipped[^1], now, StartedRunId: null), ct).ConfigureAwait(false))(progress);
     }
 
     /// <inheritdoc />
@@ -114,7 +115,15 @@ public sealed class OnboardingBaselineCatchUp : IJobHandler
 
         try
         {
-            await (payload.StartedRunId is { } started ? ReadResultAsync(payload, started, ct) : StartAsync(payload, ct)).ConfigureAwait(false);
+            if (payload.StartedRunId is { } started)
+            {
+                await ReadResultAsync(payload, started, ct).ConfigureAwait(false);
+            }
+            else if (!await IsStartedAsync(payload, ct).ConfigureAwait(false))
+            {
+                await StartAsync(payload, ct).ConfigureAwait(false);
+            }
+
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
         catch (Exception ex)
@@ -126,22 +135,36 @@ public sealed class OnboardingBaselineCatchUp : IJobHandler
         }
     }
 
-    private async Task StartAsync(OnboardingBaselineCatchUpPayload payload, CancellationToken ct)
+    /// <summary>Whether an earlier delivery started the run. In doubt it did not: an extra run does no harm.</summary>
+    private async Task<bool> IsStartedAsync(OnboardingBaselineCatchUpPayload payload, CancellationToken ct)
+    {
+        try
+        {
+            return await _runs.ReadBaselineAsync(payload.RunId, payload.BatchId, ct).ConfigureAwait(false) is { } run
+                && payload.SkippedOn <= run.Progress.CaughtUpTo;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Baseline run {RunId} of batch {BatchId}: whether the nightly run is made up for is not known ({ExceptionType}).",
+                payload.RunId, payload.BatchId, ex.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <returns>What changes in the progress of the baseline run; it is noted there already.</returns>
+    private async Task<Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress>> StartAsync(OnboardingBaselineCatchUpPayload payload, CancellationToken ct)
     {
         if (await DefinitionAsync(ct).ConfigureAwait(false) is not { Enabled: true })
         {
             _logger.LogInformation("Baseline run {RunId} of batch {BatchId}: the nightly run is switched off; the start at {SkippedOn:O} is not made up for.",
                 payload.RunId, payload.BatchId, payload.SkippedOn);
-            return;
+            return await NoteAsync(payload, NoLongerWaits).ConfigureAwait(false);
         }
 
+        Guid startedRunId;
         try
         {
-            var started = await _host.TriggerNowAsync(SignalReevaluationJob.JobIdConstant, parameters: null, ct).ConfigureAwait(false);
-            _logger.LogInformation(
-                "Baseline run {RunId} of batch {BatchId}: the nightly run was skipped at {SkippedOn:O} while the pass held its lease; run {StartedRunId} makes up for it.",
-                payload.RunId, payload.BatchId, payload.SkippedOn, started.RunId);
-            await LaterAsync(payload with { StartedRunId = started.RunId, Since = Now }, ct).ConfigureAwait(false);
+            startedRunId = (await _host.TriggerNowAsync(SignalReevaluationJob.JobIdConstant, parameters: null, ct).ConfigureAwait(false)).RunId;
         }
         catch (Exception ex) when (ex is ScheduledJobBusyException or ScheduledJobLeaseUnavailableException)
         {
@@ -150,11 +173,49 @@ public sealed class OnboardingBaselineCatchUp : IJobHandler
                 _logger.LogError(ex,
                     "Baseline run {RunId} of batch {BatchId}: the nightly run skipped at {SkippedOn:O} could not be started in {Hours} hours; it is given up.",
                     payload.RunId, payload.BatchId, payload.SkippedOn, Limit.TotalHours);
-                return;
+                return await NoteAsync(payload, NoLongerWaits).ConfigureAwait(false);
             }
 
             await LaterAsync(payload, ct).ConfigureAwait(false);
+            return Now - payload.Since < Delay
+                ? await NoteAsync(payload, progress => progress with { CatchUpWaitsFor = payload.SkippedOn }).ConfigureAwait(false)
+                : progress => progress; // a later try: it waits already
         }
+
+        _logger.LogInformation(
+            "Baseline run {RunId} of batch {BatchId}: the nightly run was skipped at {SkippedOn:O} while the pass held its lease; run {StartedRunId} makes up for it.",
+            payload.RunId, payload.BatchId, payload.SkippedOn, startedRunId);
+        var change = await NoteAsync(payload, progress => NoLongerWaits(progress) with { CaughtUpTo = payload.SkippedOn }).ConfigureAwait(false);
+        try
+        {
+            await LaterAsync(payload with { StartedRunId = startedRunId, Since = Now }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Baseline run {RunId} of batch {BatchId}: the result of run {StartedRunId}, which makes up for the nightly run, will not be read ({ExceptionType}).",
+                payload.RunId, payload.BatchId, startedRunId, ex.GetType().Name);
+        }
+
+        return change;
+    }
+
+    private static ImportBatchBaselineProgress NoLongerWaits(ImportBatchBaselineProgress progress) => progress with { CatchUpWaitsFor = null };
+
+    /// <summary>Notes a change on the baseline run, unless that has ended. It never throws, and a process that stops does not cancel it.</summary>
+    private async Task<Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress>> NoteAsync(
+        OnboardingBaselineCatchUpPayload payload, Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress> change)
+    {
+        try
+        {
+            await _runs.NoteBaselineAsync(payload.RunId, payload.BatchId, change, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Baseline run {RunId} of batch {BatchId}: what became of the nightly run skipped at {SkippedOn:O} could not be noted ({ExceptionType}).",
+                payload.RunId, payload.BatchId, payload.SkippedOn, ex.GetType().Name);
+        }
+
+        return change;
     }
 
     private async Task ReadResultAsync(OnboardingBaselineCatchUpPayload payload, Guid startedRunId, CancellationToken ct)

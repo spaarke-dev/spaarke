@@ -118,14 +118,14 @@ Task 062 starts a pass and confirms its result. This part builds what runs betwe
 ### The run
 
 - A pass is one stage run of the stage `baseline` on `sprk_processingjob`. It is no stage of `ImportBatchStageStarts.Stages`, so no start route takes it. Statuses: Queued, Running, Completed or Failed.
-- Its state is the progress in `sprk_result` (`ImportBatchBaselineProgress`): the last page that is done, how many Signals were written, the times, the open call and, at the end, the numbers and their file. Ids, codes, numbers and times only.
-- Every write to the run is conditional on its row version. A message that loses reads again and decides again.
+- Its state is the progress in `sprk_result` (`ImportBatchBaselineProgress`): the last page that is done, the attempt of the page that was sent again, how many Signals were written, the times, the open calls and, at the end, the numbers and their file. Ids, codes, numbers and times only.
+- Every write to the run is conditional on its row version. A message that loses reads again and decides again. A run that was not written is read again: it has ended, or the message fails and the queue delivers it again.
 - Payload of a page (`OnboardingBaselinePage`): `RunId`, `BatchId`, `PolicyHash`, `Page`, `Cursor`, `Attempt`, `WaitingSince`. Key: the run and the page. A copy has the same key; the page's mark on the run ends it, not the queue.
 
 ### One message
 
-1. Read the run. It has ended, or the page is done: nothing to do.
-2. The numbers of an earlier delivery are on the batch already: complete the run.
+1. Read the run. It has ended, the page is done, or the page was sent again with a higher attempt: nothing to do.
+2. The numbers of an earlier delivery are on the batch already (the finish, step 4): complete the run.
 3. The cap is set.
 4. The batch is in Baselining, and the hash of its policy, its stored hash and the hash in the message are the same.
 5. `sprk_releasedby` is set, is the person of the run, and is an enabled person, never an application user. Asked again just before the file.
@@ -137,19 +137,20 @@ Task 062 starts a pass and confirms its result. This part builds what runs betwe
 | Completed, from the first policy on | the finish |
 | Completed, from a cursor | the next page, from the first policy, only to count; at most 5 of these |
 | More | the next page, from the cursor |
-| Busy | the same page in 5 minutes; it uses no attempt |
+| Busy | the same page in 5 minutes; it uses no attempt. While another delivery's call of the page can still run (2 hours and 15 minutes from its start), the limit of 12 hours does not end the pass |
 | Failed, `ran_too_long`, something written | the next page, from the cursor |
 | Failed otherwise, or an exception | the same page in 5 minutes, as its next attempt; 5 attempts |
-| Refused | the end |
+| The proof of the reads could not be read | as a failure; after 5 attempts the end, with `SIGNALS_DONTMONITOR_UNREADABLE` |
+| Refused | the end; for `batch_changed` the finish's step 4 is asked first, because the change can be the counts that another copy of the page stored |
 
-At the end of a page the nightly run is looked after first, then the next page is sent, and only then the page is marked done. A process that stops in between repeats a step and leaves none out.
+At the end of a page the nightly run is looked after first, then the next page is sent, and only then the page is marked done. A process that stops in between repeats a step and leaves none out. When only the note after the send fails, the message ends all the same: delivered again, it would send the next one twice.
 
 ### The finish
 
 1. The numbers and the id and hash of the file are noted on the run.
 2. The file is stored under the batch (`ImportReport`, for the person who releases).
 3. N, M and the time are stored on the batch, on the row version that was counted (`ImportBatchStore.RecordBaselinePassAsync`).
-4. The batch is read back. It holds these numbers: the run is Completed, with the new row version (`Numbers.RecordedVersion`). Otherwise it ends as stopped.
+4. The batch is read back. The run is Completed, with the new row version (`Numbers.RecordedVersion`), when the batch holds these numbers, they were stored after they were counted, and its version is not the counted one. Otherwise it ends as stopped. When the person who releases is not the run's any more, it ends as `ONBOARDING_BASELINE_NO_PERSON`.
 
 The batch stays in Baselining. A page that is repeated after step 3 does step 4 only. A page that is repeated between step 2 and 3 counts again: equal numbers give the same file, with the time of the first call; other numbers give a new file, and the run names only that one.
 
@@ -161,21 +162,23 @@ The file is JSON: `schemaVersion`, `batchId`, `runId`, `policyHash`, `batchVersi
 |---|---|
 | none (Completed) | the counts are on the batch |
 | `ONBOARDING_BASELINE_NOT_CONFIGURED` | `OnboardingAdmin:BaselineCap` is not set |
-| `ONBOARDING_BATCH_WRONG_STATE` | no such batch, or it is not in Baselining; nothing was written |
-| `ONBOARDING_TRIGGER_POLICY_CHANGED` | the policy is not the one of the pass; nothing was written |
-| `ONBOARDING_BATCH_CHANGED` | the batch changed during a call that had written nothing |
-| `ONBOARDING_BASELINE_STOPPED` | one of these three after Signals were written, or between the count and its storage |
-| `ONBOARDING_BASELINE_NO_PERSON` | step 5 |
+| `ONBOARDING_BATCH_WRONG_STATE` | no such batch, or it is not in Baselining; the pass has written nothing |
+| `ONBOARDING_TRIGGER_POLICY_CHANGED` | the policy is not the one of the pass; the pass has written nothing |
+| `ONBOARDING_BATCH_CHANGED` | the batch changed during a call; the pass has written nothing |
+| `ONBOARDING_BASELINE_STOPPED` | one of these three when the pass has written Signals or may have, or between the count and its storage |
+| `ONBOARDING_BASELINE_NO_PERSON` | step 5, or the person changed after the counts were stored |
 | `ONBOARDING_BASELINE_COUNT_LIMIT` | 5 calls only to count were not enough |
 | `ONBOARDING_BASELINE_BUSY` | a page waited for 12 hours |
-| `ONBOARDING_BASELINE_TOO_LONG` | a call ran as long as it may and wrote nothing |
+| `ONBOARDING_BASELINE_TOO_LONG` | a call ran as long as it may, and that call wrote nothing |
 | `ONBOARDING_BASELINE_FAILED` | 5 attempts of a page failed |
 | `ONBOARDING_BASELINE_MESSAGE_FAILED` | the message came to its last delivery |
 | `ONBOARDING_BASELINE_NO_PROGRESS` | a person ended a silent run |
 | `ONBOARDING_BASELINE_CODE_COLUMN_NOT_COMPARABLE`, `_CODE_COLUMN_MISMATCH`, `_POLICY_COLUMN_NOT_PROVEN`, `_CODE_NOT_RESOLVED` | the refusals of part 045a |
-| `SIGNALS_DONTMONITOR_UNREADABLE` | the proof of the evaluation's reads was refused or failed |
+| `SIGNALS_DONTMONITOR_UNREADABLE` | the proof of the evaluation's reads was refused, or failed in 5 attempts; those calls wrote nothing |
 
-The reason of the call is in `StopReason` of the progress. A release needs the newest run Completed and its counts on the batch (task 062; `ImportBatchStateMachine.BaselineConfirmed` checks the counts). The counts alone do not say it: `_STOPPED` and `_MESSAGE_FAILED` can follow after they were stored. Signals that were written stay; a new pass does not write them again.
+The reason of the call is in `StopReason` of the progress, and in the log; after a failed attempt too, until the next one goes through. A release needs the newest run Completed and its counts on the batch (task 062; `ImportBatchStateMachine.BaselineConfirmed` checks the counts). The counts alone do not say it: `_STOPPED`, `_FAILED`, `_MESSAGE_FAILED`, `_NO_PERSON` and `_NO_PROGRESS` can follow after they were stored. Signals that were written stay; a new pass does not write them again.
+
+"Has written nothing" is said only when it is known. A call is noted on the run before it begins, and what it wrote after it ended. A call whose number never came (the process stopped, the call threw, the note failed) may have written: `WrittenIsMinimum` stays true from then on, and `Written` is a minimum.
 
 A run can always end. What the messages do not end, a person can: `ImportBatchStageRuns.HasNoProgress` is true after 13 hours without a sign of life (the limit of waiting plus one hour), and `CloseOpenAsync` closes such a run, with that code only. Waiting for the nightly run and for another evaluation count toward the same 12 hours. A message that arrives later does nothing.
 
@@ -196,9 +199,9 @@ Who else can touch a batch in Baselining:
 
 - A start is skipped when it lies within a call of the pass that held the lease. That is every call whose answer is not Busy before the first policy. The start of the call is on the run before the call, its end after it. A call without an end counts up to the next message.
 - The schedule and the switch are those of the job's definition. Switched off: logged, not started.
-- The run is started through `ScheduledJobHost.TriggerNowAsync`, once for each skipped time (`CaughtUpTo`), before the next page is sent and before the run ends.
-- It cannot start now: a delayed message (`OnboardingBaselineCatchUp`) tries every 5 minutes, for 12 hours, and then logs an error.
-- Its result is read later: failed is an error in the log, still running is looked at again, and not found is a warning.
+- The run is started through `ScheduledJobHost.TriggerNowAsync`, once for each skipped time, before the next page is sent and before the run ends. `CaughtUpTo` is noted when it was started, and after that nothing throws, so no message starts it again.
+- It cannot start now: `CatchUpWaitsFor` is noted, and a delayed message (`OnboardingBaselineCatchUp`) tries every 5 minutes, for 12 hours, and then logs an error. Meanwhile each page is followed by 10 minutes without a call, so that the message finds the lease free.
+- Its result is read later: failed is an error in the log, still running is looked at again, and not found is a warning that the result is unknown.
 
 ### Leftovers
 
@@ -227,11 +230,14 @@ Otherwise it stays hidden, also after the release. Tests: `Baseline_ALeftoverTha
 
 - Rules that are changed, or flags that are cleared, after the count and before the release are not in N and M (041).
 - A message that is lost during a call over the start of the nightly run, in a run that a person then ends: that nightly run is not made up for. The next night evaluates the same records.
-- The result of a started run is known only to the process that ran it. After a restart it is logged as unknown.
+- The history of runs is of one process. A started run that a restart ended is logged as unknown, and so is one that another instance started: with several instances, unknown can also mean that it still runs.
+- The start of a catch-up run that waited is noted on the baseline run, and counts once as a sign of life of it.
+- The copies of a page use its attempts too: five failures of any of them end the pass, also while another delivery's call still runs.
+- The log line of a page has N, M, the refused ones and how many were written. It has no number of the hits judged: the result has none, and N and M can hold the same hit, so they do not add up to it.
+- A fault of a service is logged as it is, as `SignalEvaluationTriggerHandler` does. The handler's own exceptions hold codes only.
 - The run that makes up for a nightly one takes the lease, so the pages wait for it.
 - A schedule that starts the nightly job more often than every 30 minutes leaves no time for a page. The pass then ends as busy.
 - A file that an earlier delivery stored, and that the run does not name, stays under the batch.
-- Two deliveries of one page at the same time can leave the noted start of a call open for longer. At most one more nightly run is started for it.
 
 ### Guards
 
@@ -255,7 +261,7 @@ The pass runs in the BFF as an ADR-004 queue handler: the Signal rules, their wr
 
 ### Tests and proofs (part 045b)
 
-`BaselinePassWorld` holds the batch, the run, the queue and the nightly job in memory, with the real handlers, stores, stored files and scheduler host. Only the call of the Signal baseline is a stand-in; `SignalBaselineTests` tests that one.
+`BaselinePassWorld` holds the batch, the run, the queue and the nightly job in memory, with the real handlers, stores, stored files and scheduler host. Only the call of the Signal baseline is a stand-in, which holds the lease of the nightly job while it runs; `SignalBaselineTests` tests the real one.
 
 Each line is a change that was made, tested and taken back.
 
@@ -269,7 +275,7 @@ Each line is a change that was made, tested and taken back.
 | No person check before the file | 1 | `APersonWhoIsDisabledDuringTheCall_GetsNoFile` |
 | The person need not be the one of the run | 2 | `WithoutItsEnabledPerson_ThePassDoesNotRun` |
 | No margin before the nightly run | 2 | `NoCallStartsShortlyBeforeTheNightlyRun` |
-| The call is not noted before it runs | 11 | `ANightlyRunThatACallMadeBeSkipped_IsStartedWhenThePassEnds`, `ANightlyRunThatCannotStartNow_IsTriedAgain_AndDoesNotHoldThePass` and 4 more |
+| The call is not noted before it runs | 26 | `ANightlyRunThatACallMadeBeSkipped_IsStartedWhenThePassEnds`, `ABatchThatChangesAfterACallWithoutANumber_StopsThePass` and 13 more |
 | The batch is not read before a policy | 5 | `Baseline_ABatchThatChangesDuringTheCall_StopsIt_BeforeAnythingIsWritten`, `Baseline_ABatchThatCannotBeReadDuringTheCall_IsAFailure_AndNoChange` and 1 more |
 | The batch is not read before the writes | 5 | `Baseline_ABatchThatChangesDuringTheCall_StopsIt_BeforeAnythingIsWritten`, `Baseline_ABatchThatCannotBeReadDuringTheCall_IsAFailure_AndNoChange` and 1 more |
 | The batch is read before the first write only | 1 | `Baseline_ABatchThatChangesBetweenTwoGroupsOfWrites_StopsTheCall_WhichSaysHowManyItWrote` |
@@ -280,7 +286,7 @@ Each line is a change that was made, tested and taken back.
 | One file id for a run | 1 | `AStopBetweenTheFileAndTheCounts_LeavesFileHashAndCountsInAgreement` |
 | The page is marked done before the next is sent | 13 | `NoCallStartsShortlyBeforeTheNightlyRun`, `AMessageThatCannotBeFinished_EndsTheRunAtItsLastDelivery` and 8 more |
 | No look at the nightly run at the end | 9 | `ANightlyRunThatACallMadeBeSkipped_IsStartedWhenThePassEnds`, `ANightlyRunThatCannotStartNow_IsTriedAgain_AndDoesNotHoldThePass` and 3 more |
-| A skipped start is made up for more than once | 1 | `ASkippedStartThatIsMadeUpFor_IsNotMadeUpForAgainByTheNextPage` |
+| A skipped start is made up for more than once | 2 | `AStartWhoseResultMessageIsNotSent_IsNotRepeated`, `ASkippedStartThatIsMadeUpFor_IsNotMadeUpForAgainByTheNextPage` |
 | A nightly run that is switched off is started | 1 | `WithoutASkippedNightlyRun_NoneIsStarted` |
 | The last delivery does not end the run | 3 | `AMessageThatCannotBeFinished_EndsTheRunAtItsLastDelivery`, `ARunWhoseProgressCannotBeRead_IsEndedAtTheLastDelivery` and 1 more |
 | Waiting lasts a day | 1 | `APageThatWaitsTwelveHours_EndsThePass` |
@@ -290,3 +296,26 @@ Each line is a change that was made, tested and taken back.
 | Any code closes a silent run | 1 | `ARunWithoutProgress_IsEndedWithItsOwnCodeOnly` |
 | Leftovers that raise anyway are listed | 1 | `Baseline_ALiveHitThatRaisesAllTheSame_IsNotListed` |
 | Leftovers of other batches are listed | 1 | `Baseline_ALiveHitThatStandsAsBaselined_IsListed_WhenARowOfItIsOfTheBatch` |
+| A copy with a lower attempt runs | 3 | `APageThatFailsForLongerThanItsLock_IsEvaluatedFiveTimes`, `ALowerAttemptOfAPage_DoesNothing_AndTheNextPageStartsAtItsFirst` |
+| The attempt is compared without its page | 1 | `TheAttemptOfAPage_DoesNotEndTheNextOne` |
+| A failed note after the send fails the message | 1 | `ASentPageThatCannotBeNoted_IsNotSentAgain` |
+| An open run that was not written counts as ended | 3 | `ARunThatCouldNotBeAdopted_IsAdoptedByTheNextDelivery`, `ARunThatIsReadWithoutItsVersion_IsNotTakenForAnEndedOne` and 1 more |
+| Waiting ends the pass during the own call | 2 | `APageDoesNotEndAsBusy_WhileItsOwnCallRuns`, `APageWhoseOwnCallStopped_EndsAsBusy_WhenThatCallCannotRunAnyMore` |
+| A call that was opened counts as running for ever | 1 | `APageWhoseOwnCallStopped_EndsAsBusy_WhenThatCallCannotRunAnyMore` |
+| A busy copy leaves its call open | 4 | `TwoDeliveriesOfOneLongPage_GiveOneNextPage`, `WithoutASkippedNightlyRun_NoneIsStarted` and 2 more |
+| A page closes calls that began after its own | 1 | `ACallThatBeganAfterThisOneEnded_StaysOpen` |
+| `WrittenIsMinimum` is not kept | 8 | `ABatchThatChangesAfterACallWithoutANumber_StopsThePass`, `ACallWithoutANumber_MakesTheNumberOfThePassAMinimum` and 1 more |
+| Only a noted number counts as written | 5 | `ABatchThatChangesAfterACallWithoutANumber_StopsThePass`, `ACallWithoutANumber_MakesTheNumberOfThePassAMinimum` |
+| `batch_changed` ends the run without a look at the counts | 1 | `ACopyThatMeetsTheStoredCounts_CompletesTheRun` |
+| Counts from before the count are accepted | 1 | `EqualCountsOfAnEarlierPass_DoNotCompleteTheRun_WhenItsFileIsNotStored` |
+| Counts on the counted version are accepted | 1 | `EqualCountsOfAnEarlierPass_DoNotCompleteTheRun_WhenItsFileIsNotStored` |
+| The person is not compared after the counts | 1 | `APersonWhoChangesAfterTheCountsWereStored_EndsTheRunWithoutOne` |
+| A result message that is not sent fails the delivery | 2 | `AStartWhoseResultMessageIsNotSent_IsNotRepeated` |
+| A start is not noted | 5 | `AStartWhoseResultMessageIsNotSent_IsNotRepeated`, `WhileANightlyRunWaits_TheNextPageLeavesItTime` and 2 more |
+| A start that waits is noted as made | 5 | `ANightlyRunThatCannotStartNow_IsTriedAgain_AndDoesNotHoldThePass`, `WhileANightlyRunWaits_TheNextPageLeavesItTime` and 2 more |
+| The delayed message does not ask whether the run was started | 1 | `AStartWhoseResultMessageIsNotSent_IsNotRepeated` |
+| The next page follows at once while a start waits | 1 | `WhileANightlyRunWaits_TheNextPageLeavesItTime` |
+| An end that another made is logged as its own | 1 | `AnEndThatSomebodyElseMade_IsNotLoggedAsOnesOwn` |
+| A proof that could not be read ends the pass at once | 2 | `AReadOfTheProofThatFailsOnce_IsTriedAgain`, `AnEvaluationWhoseReadsAreNotProven_EndsThePass` |
+| The reason of a failed attempt is not noted | 1 | `AReadOfTheProofThatFailsOnce_IsTriedAgain` |
+| An open baseline run hides the validation report | 2 | `ABaselineRun_DoesNotHideTheReport_AndAnotherOpenRunBesideItDoes` |

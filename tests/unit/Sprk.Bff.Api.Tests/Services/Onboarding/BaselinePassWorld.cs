@@ -19,7 +19,8 @@ namespace Sprk.Bff.Api.Tests.Services.Onboarding;
 
 /// <summary>
 /// A batch in Baselining with its run, a queue and the nightly job, all in memory, and the real handlers, stores, stored files and scheduler host
-/// over them (spaarke-data-onboarding-r1 task 045). Only the call of the Signal baseline is a stand-in: a test says what each call answers.
+/// over them (spaarke-data-onboarding-r1 task 045). Only the call of the Signal baseline is a stand-in: a test says what each call answers. It
+/// holds the lease of the nightly job while it runs, as the real one does.
 /// </summary>
 internal sealed class BaselinePassWorld
 {
@@ -67,7 +68,7 @@ internal sealed class BaselinePassWorld
             .Returns((JobContract job, DateTimeOffset at, CancellationToken ct) => SendAsync(job, at.UtcDateTime, ct));
 
         Runs = new ImportBatchStageRuns(Data.Entities, Clock, NullLogger<ImportBatchStageRuns>.Instance);
-        CatchUp = new OnboardingBaselineCatchUp(Jobs, Host, queue.Object, Clock, CatchUpLog);
+        CatchUp = new OnboardingBaselineCatchUp(Jobs, Host, queue.Object, Runs, Clock, CatchUpLog);
         Handler = new OnboardingBaselinePassJobHandler(
             Runs, new ImportBatchStore(Data.Entities, Clock, NullLogger<ImportBatchStore>.Instance), BaselineAsync, CatchUp, Files.Service,
             Data.Entities, queue.Object, Microsoft.Extensions.Options.Options.Create(Options), Clock, PassLog);
@@ -126,18 +127,55 @@ internal sealed class BaselinePassWorld
     }
 
     /// <summary>Delivers the next message of the queue at its time.</summary>
-    public async Task<JobOutcome> DeliverNextAsync()
+    public Task<JobOutcome> DeliverNextAsync()
     {
-        var (job, at) = Queue[0];
-        Queue.RemoveAt(0);
-        if (at is { } time && time > Now) Clock.SetUtcNow(new DateTimeOffset(time));
-        return await (job.JobType == OnboardingBaselinePassJobHandler.JobTypeName ? Handler.ProcessAsync(job, default) : CatchUp.ProcessAsync(job, default));
+        var next = Queue.MinBy(message => message.At ?? DateTime.MinValue);
+        Queue.Remove(next);
+        if (next.At is { } time && time > Now) Clock.SetUtcNow(new DateTimeOffset(time));
+        return DeliverAsync(next.Job);
     }
+
+    private JobContract? _delivered;
+
+    private Task<JobOutcome> DeliverAsync(JobContract job, int delivery = 1)
+    {
+        job.DeliveryCount = delivery;
+        if (job.JobType != OnboardingBaselinePassJobHandler.JobTypeName) return CatchUp.ProcessAsync(job, default);
+        _delivered = job;
+        return Handler.ProcessAsync(job, default);
+    }
+
+    /// <summary>The evaluations that <see cref="Long"/> gave, and the most messages that waited at once.</summary>
+    public (int Evaluations, int MostWaiting) Seen { get; private set; }
+
+    /// <summary>A call that takes this long. Its message is delivered once more when its lock has run out, and what comes due in the queue is
+    /// delivered too.</summary>
+    public Func<SignalBaselineResult> Long(int minutes, Func<SignalBaselineResult> answer) => () =>
+    {
+        var (mine, began, isAgain) = (_delivered!, Now, false);
+        Seen = Seen with { Evaluations = Seen.Evaluations + 1 };
+        while (Now < began.AddMinutes(minutes))
+        {
+            Clock.Advance(TimeSpan.FromMinutes(1));
+            if (!isAgain && Now >= began + LockTime)
+            {
+                isAgain = true;
+                DeliverAsync(mine, delivery: 2).GetAwaiter().GetResult().Status.Should().Be(JobStatus.Completed);
+            }
+
+            while (Queue.Any(message => (message.At ?? DateTime.MinValue) <= Now)) DeliverNextAsync().GetAwaiter().GetResult();
+            Seen = Seen with { MostWaiting = Math.Max(Seen.MostWaiting, Queue.Count) };
+        }
+
+        return answer();
+    };
+
+    private static readonly TimeSpan LockTime = TimeSpan.FromMinutes(15);
 
     /// <summary>The whole pass, from its first message until the queue is empty.</summary>
     public async Task RunPassAsync()
     {
-        (await DeliverAsync(First)).Status.Should().Be(JobStatus.Completed);
+        (await DeliverAsync(OnboardingBaselinePassJobHandler.JobFor(First))).Status.Should().Be(JobStatus.Completed);
         await DrainAsync();
     }
 
@@ -178,13 +216,22 @@ internal sealed class BaselinePassWorld
     /// <summary>A call that went on from a cursor and came to the end: it counts nothing.</summary>
     public static SignalBaselineResult Through(int written = 10) => new(SignalBaselineOutcome.Completed) { Cursor = "POL-1", Baselined = written };
 
-    private Task<SignalBaselineResult> BaselineAsync(ImportTriggerPolicy policy, string hash, Guid batch, string? cursor, int cap, CancellationToken ct)
+    private async Task<SignalBaselineResult> BaselineAsync(ImportTriggerPolicy policy, string hash, Guid batch, string? cursor, int cap, CancellationToken ct)
     {
         batch.Should().Be(Batch);
         policy.Hash.Should().Be(Policy.Hash);
-        Calls.Add((cursor, cap, hash));
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(Answers[Math.Min(Calls.Count, Answers.Count) - 1]());
+        var grant = await Lease.TryAcquireAsync(SignalReevaluationJob.JobIdConstant, occurrenceUtc: null, TimeSpan.FromMinutes(5), ct);
+        if (grant.Token is not { } token) return new SignalBaselineResult(SignalBaselineOutcome.Busy) { Cursor = cursor };
+        try
+        {
+            Calls.Add((cursor, cap, hash));
+            return Answers[Math.Min(Calls.Count, Answers.Count) - 1]();
+        }
+        finally
+        {
+            await Lease.ReleaseAsync(SignalReevaluationJob.JobIdConstant, token, default);
+        }
     }
 
     // ── What is stored ────────────────────────────────────────────────────────────────────────────────
@@ -235,16 +282,23 @@ internal sealed class BaselinePassWorld
     /// <summary>The lease of the nightly job: free, held by another, or not to be reached.</summary>
     internal sealed class FakeLease : IScheduledJobLease
     {
+        private string? _holder;
+
+        /// <summary>Whether somebody else has it, whoever asks.</summary>
         public bool IsHeld { get; set; }
         public bool IsUnavailable { get; set; }
         public bool IsDistributed => true;
 
         public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken) =>
             IsUnavailable ? throw new ScheduledJobLeaseUnavailableException("not reached")
-            : Task.FromResult(IsHeld ? ScheduledJobLeaseGrant.Held : ScheduledJobLeaseGrant.Granted(Guid.NewGuid().ToString("N")));
+            : Task.FromResult(IsHeld || _holder is not null ? ScheduledJobLeaseGrant.Held : ScheduledJobLeaseGrant.Granted(_holder = Guid.NewGuid().ToString("N")));
 
         public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken) => Task.FromResult(true);
 
-        public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken)
+        {
+            if (_holder == token) _holder = null;
+            return Task.CompletedTask;
+        }
     }
 }

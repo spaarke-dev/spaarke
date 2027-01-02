@@ -159,7 +159,7 @@ public class ImportBatchBaselinePassTests
 
         (noted is not null).Should().Be(written);
         var stored = (await RunsOf(world).ReadBaselineAsync(run, Batch, default))!;
-        stored.Progress.Should().Be(written
+        stored.Progress.Should().BeEquivalentTo(written
             ? new ImportBatchBaselineProgress { DonePage = 2, Written = 40, BeganOn = StageStartWorld.Now, LastSignOn = StageStartWorld.Now }
             : new ImportBatchBaselineProgress());
         world.Run(run).Should().Be((status, null));

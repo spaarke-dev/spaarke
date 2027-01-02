@@ -50,7 +50,8 @@ internal sealed record OnboardingBaselineFile(
 /// <remarks>
 /// <para><b>State.</b> The run's row (<see cref="ImportBatchBaselineProgress"/>). An ended run ends every later message, and a page that is done
 /// ends every copy of it. At the end of a page the nightly run is looked after, the next page is sent, and only then the page is marked done: a
-/// process that stops in between repeats a step and leaves none out.</para>
+/// process that stops in between repeats a step and leaves none out. A page that is sent again has a higher attempt, and that ends the copies of
+/// the earlier ones.</para>
 /// <para><b>Repeating a call</b> writes no Signal twice (<see cref="SignalBaseline"/>), and the counts are of one call, never a sum.</para>
 /// <para><b>The batch.</b> Nothing locks it. Each message compares its status and the hash of its policy, the call compares its row version, and
 /// the counts are stored on the version they were counted for. The handler writes the batch's row nowhere else.</para>
@@ -72,7 +73,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
     /// <summary>The batch's policy is not the one the pass was started for.</summary>
     public const string PolicyChangedCode = "ONBOARDING_TRIGGER_POLICY_CHANGED";
 
-    /// <summary>The batch changed after the pass had written Signals, or before its counts were stored.</summary>
+    /// <summary>The batch changed after the pass had written Signals, or may have, or before its counts were stored.</summary>
     public const string StoppedCode = "ONBOARDING_BASELINE_STOPPED";
 
     /// <summary>The person who releases is not set, is not the person of the run, or is no enabled person.</summary>
@@ -117,6 +118,12 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
     /// <summary>No call starts this shortly before the nightly run.</summary>
     internal static readonly TimeSpan NightlyMargin = TimeSpan.FromMinutes(30);
 
+    /// <summary>How long the lease is left free after a page while a skipped nightly run waits for it: longer than its message waits.</summary>
+    internal static readonly TimeSpan CatchUpHeadStart = OnboardingBaselineCatchUp.Delay * 2;
+
+    /// <summary>For how long a call that was opened may still run.</summary>
+    internal static readonly TimeSpan CallLimit = SignalBaseline.MaxDuration + TimeSpan.FromMinutes(15);
+
     private static readonly JsonSerializerOptions FileJson = new(JsonSerializerDefaults.Web);
 
     private readonly ImportBatchStageRuns _runs;
@@ -154,9 +161,12 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
 
         public ImportBatchBaselineRun Run { get; set; } = run;
 
-        /// <summary>The call of this message that held the lease; null without one.</summary>
-        public Guid? CallId { get; set; }
+        /// <summary>When the call of this message that held the lease ended; null without one. Every call that began before is over too.</summary>
+        public DateTime? HeldUntil { get; set; }
     }
+
+    /// <summary>The run is open and its row could not be written. No attempt of the page is used: the queue delivers the message again.</summary>
+    private sealed class RunNotWrittenException() : Exception("The baseline run is open, and its row was not written.");
 
     /// <inheritdoc />
     public string JobType => JobTypeName;
@@ -223,7 +233,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
     private async Task HandleAsync(OnboardingBaselinePage page, CancellationToken ct)
     {
         var run = await _runs.ReadBaselineAsync(page.RunId, page.BatchId, ct).ConfigureAwait(false);
-        if (run is null || run.HasEnded || run.Progress.DonePage >= page.Page)
+        if (run is null || IsOver(run, page))
         {
             _logger.LogInformation("Baseline run {RunId} of batch {BatchId}: nothing to do for page {Page} (status {Status}, page {DonePage} done).",
                 page.RunId, page.BatchId, page.Page, run?.Status, run?.Progress.DonePage);
@@ -232,7 +242,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
 
         if (run.Status == ImportBatchStageRuns.StatusQueued)
         {
-            // Lost to another delivery of the page: the first note says whether the run is Running.
+            // When it is not adopted, the note before the call tells: another delivery did it, or the run is still Queued and NoteAsync throws.
             await _runs.AdoptAsync(page.RunId, page.BatchId, ImportBatchStageRuns.BaselineStage, ct).ConfigureAwait(false);
         }
 
@@ -241,13 +251,17 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         {
             await CallAsync(delivery, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (ex is not RunNotWrittenException && !ct.IsCancellationRequested)
         {
             _logger.LogError(ex, "Baseline run {RunId} of batch {BatchId}: page {Page} failed ({ExceptionType}, attempt {Attempt} of {MaxAttempts}).",
                 page.RunId, page.BatchId, page.Page, ex.GetType().Name, page.Attempt, MaxAttempts);
             await AgainAsync(delivery, page.Cursor, ct).ConfigureAwait(false);
         }
     }
+
+    /// <summary>Whether a message has nothing to do any more: the run has ended, its page is done, or the page was sent again after it.</summary>
+    private static bool IsOver(ImportBatchBaselineRun run, OnboardingBaselinePage page) =>
+        run.HasEnded || run.Progress.DonePage >= page.Page || (run.Progress.AttemptPage == page.Page && run.Progress.Attempt > page.Attempt);
 
     private async Task CallAsync(Delivery delivery, CancellationToken ct)
     {
@@ -266,7 +280,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         var (batch, policy, refusal) = await ReadBatchAsync(page, ct).ConfigureAwait(false);
         if (refusal is not null)
         {
-            await EndAsync(delivery, delivery.Run.Progress.Written > 0 ? StoppedCode : refusal, refusal, ct).ConfigureAwait(false);
+            await EndAsync(delivery, MayHaveWritten(delivery) ? StoppedCode : refusal, refusal, ct).ConfigureAwait(false);
             return;
         }
 
@@ -282,18 +296,13 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
             return;
         }
 
-        // Noted before the call, so that a start of the nightly run is not forgotten when this process stops.
-        var (callId, startedOn, isOpenedHere) = (Guid.NewGuid(), Now, false);
-        if (!await NoteAsync(delivery, progress =>
-            {
-                isOpenedHere = progress.CallSince is null;
-                return progress with { CallSince = progress.CallSince ?? startedOn, CallId = callId };
-            }, ct).ConfigureAwait(false))
+        // Noted before the call, so that neither a start of the nightly run nor what the call wrote is forgotten when this process stops.
+        var call = new ImportBatchBaselineCall(Guid.NewGuid(), Now);
+        if (!await NoteAsync(delivery, progress => progress with { Calls = [.. progress.Calls, call] }, ct).ConfigureAwait(false))
         {
             return;
         }
 
-        delivery.CallId = callId;
         SignalBaselineResult result;
         try
         {
@@ -301,33 +310,49 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         }
         catch (SignalEvaluationRefusedException ex)
         {
-            await EndAsync(delivery, SignalEvaluationRefusedException.Code, ex.Reason, ct).ConfigureAwait(false);
+            delivery.HeldUntil = Now;
+            if (!await NoteWrittenAsync(delivery, call, written: 0, ct).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            if (!ex.CanRetry)
+            {
+                await EndAsync(delivery, SignalEvaluationRefusedException.Code, ex.Reason, ct).ConfigureAwait(false);
+                return;
+            }
+
+            _logger.LogWarning("Baseline run {RunId} of batch {BatchId}: page {Page} was refused ({Code} {Reason}, attempt {Attempt} of {MaxAttempts}).",
+                page.RunId, page.BatchId, page.Page, SignalEvaluationRefusedException.Code, ex.Reason, page.Attempt, MaxAttempts);
+            await AgainAsync(delivery, page.Cursor, ct, SignalEvaluationRefusedException.Code, ex.Reason).ConfigureAwait(false);
             return;
+        }
+        finally
+        {
+            delivery.HeldUntil ??= Now;
         }
 
         _logger.LogInformation(
-            "Baseline run {RunId} of batch {BatchId}: page {Page} {Outcome} {Reason} {PolicyCode}; written={Written} (pass {WrittenInPass}) N={N} M={M} " +
-            "refused={Refused} passedOver={PassedOver} pastDue={PastDue} liveButBaselined={LiveButBaselined}.",
+            "Baseline run {RunId} of batch {BatchId}: page {Page} {Outcome} {Reason} {PolicyCode}; written={Written} (pass {WrittenInPass}, " +
+            "a minimum: {IsMinimum}) N={N} M={M} refused={Refused} passedOver={PassedOver} pastDue={PastDue} liveButBaselined={LiveButBaselined}.",
             page.RunId, page.BatchId, page.Page, result.Outcome, result.Reason, result.PolicyCode, result.Baselined,
-            delivery.Run.Progress.Written + result.Baselined, result.StandsBaselined, result.WillRaise, result.Refused, result.PassedOver.Count,
+            delivery.Run.Progress.Written + result.Baselined, delivery.Run.Progress.WrittenIsMinimum, result.StandsBaselined, result.WillRaise, result.Refused, result.PassedOver.Count,
             result.PastDue.Count, result.LiveButBaselined.Count);
 
         // Busy before its first policy: another evaluation has the lease and this call never had it.
         if (result is { Outcome: SignalBaselineOutcome.Busy, PolicyCode: null })
         {
-            if (isOpenedHere)
+            delivery.HeldUntil = null;
+            if (await NoteAsync(delivery, progress => progress with { Calls = [.. progress.Calls.Where(c => c.Id != call.Id)] }, ct).ConfigureAwait(false))
             {
-                await NoteAsync(delivery, progress => progress.CallId == callId ? progress with { CallSince = null } : progress, ct).ConfigureAwait(false);
+                await WaitAsync(delivery, result.Cursor, Now + RetryDelay, ct).ConfigureAwait(false);
             }
 
-            delivery.CallId = null;
-            await WaitAsync(delivery, result.Cursor, Now + RetryDelay, ct).ConfigureAwait(false);
             return;
         }
 
-        if (!await NoteAsync(delivery, progress => progress with { Written = progress.Written + result.Baselined }, ct).ConfigureAwait(false))
+        if (!await NoteWrittenAsync(delivery, call, result.Baselined, ct).ConfigureAwait(false))
         {
-            await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false); // the run was ended meanwhile; the lease was held all the same
             return;
         }
 
@@ -352,20 +377,42 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
             case SignalBaselineOutcome.Busy:
                 await WaitAsync(delivery, result.Cursor, Now + RetryDelay, ct).ConfigureAwait(false);
                 break;
+            case SignalBaselineOutcome.Refused when result.Reason == SignalBaseline.BatchChanged && await IsRecordedAsync(delivery, ct).ConfigureAwait(false):
+                break; // what changed it was another copy of the page, which stored the counts
             case SignalBaselineOutcome.Refused:
-                await EndAsync(delivery, CodeOf(result.Reason, delivery.Run.Progress.Written), result.Reason, ct).ConfigureAwait(false);
+                await EndAsync(delivery, CodeOf(result.Reason, MayHaveWritten(delivery)), result.Reason, ct).ConfigureAwait(false);
                 break;
             default:
-                await AgainAsync(delivery, result.Cursor, ct).ConfigureAwait(false);
+                await AgainAsync(delivery, result.Cursor, ct, reason: result.Reason).ConfigureAwait(false);
                 break;
         }
     }
 
+    /// <summary>Notes what a call wrote; false when the run was ended meanwhile. The lease was held all the same, so the nightly run is looked
+    /// after then.</summary>
+    private async Task<bool> NoteWrittenAsync(Delivery delivery, ImportBatchBaselineCall call, int written, CancellationToken ct)
+    {
+        if (await NoteAsync(delivery, progress => progress with
+        {
+            Written = progress.Written + written,
+            Calls = [.. progress.Calls.Select(c => c.Id == call.Id ? c with { IsNoted = true } : c)],
+        }, ct).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false);
+        return false;
+    }
+
+    /// <summary>Whether the pass has written Signals, or a call may have that did not come to say so.</summary>
+    private static bool MayHaveWritten(Delivery delivery) => delivery.Run.Progress is { } progress && (progress.Written > 0 || progress.MayHaveWrittenMore);
+
     /// <summary>The code of a refused call.</summary>
-    private static string CodeOf(string? reason, int written) => reason switch
+    private static string CodeOf(string? reason, bool mayHaveWritten) => reason switch
     {
         SignalBaseline.BatchNotFound or SignalBaseline.BatchNotBaselining or SignalBaseline.TriggerPolicyChanged or SignalBaseline.BatchChanged
-            when written > 0 => StoppedCode,
+            when mayHaveWritten => StoppedCode,
         SignalBaseline.BatchNotFound or SignalBaseline.BatchNotBaselining => ImportBatchStateMachine.WrongStateCode,
         SignalBaseline.TriggerPolicyChanged => PolicyChangedCode,
         SignalBaseline.BatchChanged => ImportBatchStore.ChangedCode,
@@ -518,8 +565,8 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         return new Guid(bytes);
     }
 
-    /// <summary>Completes the run when the batch holds the numbers that the run notes; true when the run has ended, by this or another message.
-    /// A message that follows a stop after the counts ends here and counts nothing again.</summary>
+    /// <summary>Completes the run when the batch holds the numbers that the run notes, stored after they were counted; true when the run has
+    /// ended, by this or another message. A message that follows a stop after the counts ends here and counts nothing again.</summary>
     private async Task<bool> IsRecordedAsync(Delivery delivery, CancellationToken ct)
     {
         var page = delivery.Page;
@@ -531,12 +578,19 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
 
         var (batch, _, refusal) = await ReadBatchAsync(page, ct).ConfigureAwait(false);
         if (refusal is not null || run.Progress.Numbers is not { } numbers || batch!.BaselinePassCompletedOn is null
-            || batch.BaselinedCount != numbers.BaselinedCount || batch.WillRaiseCount != numbers.WillRaiseCount || batch.RowVersion == numbers.CountedVersion)
+            || batch.BaselinedCount != numbers.BaselinedCount || batch.WillRaiseCount != numbers.WillRaiseCount || batch.RowVersion == numbers.CountedVersion
+            || batch.BaselinePassCompletedOn < numbers.CountedOn.AddTicks(-(numbers.CountedOn.Ticks % TimeSpan.TicksPerSecond))) // stored in whole seconds
         {
             return false;
         }
 
         delivery.Run = run;
+        if (batch.ReleasedById is null || batch.ReleasedById != run.PersonId)
+        {
+            await EndAsync(delivery, NoPersonCode, reason: null, ct).ConfigureAwait(false);
+            return true;
+        }
+
         await EndAsync(delivery, code: null, reason: null, ct, progress => progress with
         {
             DonePage = page.Page,
@@ -545,23 +599,44 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         return true;
     }
 
-    /// <summary>Ends the run, after the nightly run is looked after. Completed without a <paramref name="code"/>.</summary>
+    /// <summary>Ends the run, after the nightly run is looked after. Completed without a <paramref name="code"/>. Nothing happens when it has
+    /// ended already.</summary>
     private async Task EndAsync(
         Delivery delivery, string? code, string? reason, CancellationToken ct, Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress>? change = null)
     {
         var page = delivery.Page;
-        var caughtUpTo = await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false);
-        await _runs.EndBaselineAsync(page.RunId, page.BatchId, code, progress =>
+        await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false);
+        var last = delivery.Run.Progress;
+        if (!await _runs.EndBaselineAsync(page.RunId, page.BatchId, code, progress =>
+            last = CloseCalls(change is null ? progress : change(progress), DateTime.MaxValue) with { StopReason = reason }, ct).ConfigureAwait(false))
         {
-            progress = change is null ? progress : change(progress);
-            return progress with { StopReason = reason, CaughtUpTo = caughtUpTo, CallSince = null };
-        }, ct).ConfigureAwait(false);
+            await ShouldHaveEndedAsync(page, ct).ConfigureAwait(false);
+            return;
+        }
+
         if (code is not null)
         {
-            _logger.LogWarning("Baseline run {RunId} of batch {BatchId} ended at page {Page}: {Code} {Reason}; {Written} Signal(s) were written.",
-                page.RunId, page.BatchId, page.Page, code, reason, delivery.Run.Progress.Written);
+            _logger.LogWarning("Baseline run {RunId} of batch {BatchId} ended at page {Page}: {Code} {Reason}; {Written} Signal(s) were written (a minimum: {IsMinimum}).",
+                page.RunId, page.BatchId, page.Page, code, reason, last.Written, last.WrittenIsMinimum);
         }
     }
+
+    /// <summary>After a write that the run did not take: returns when it has ended, and throws when it is open.</summary>
+    private async Task ShouldHaveEndedAsync(OnboardingBaselinePage page, CancellationToken ct)
+    {
+        if (await _runs.ReadBaselineAsync(page.RunId, page.BatchId, ct).ConfigureAwait(false) is { HasEnded: false })
+        {
+            throw new RunNotWrittenException();
+        }
+    }
+
+    /// <summary>The progress without the calls that began up to <paramref name="until"/>. What one of them wrote is not known when it was not
+    /// noted.</summary>
+    private static ImportBatchBaselineProgress CloseCalls(ImportBatchBaselineProgress progress, DateTime until) => progress with
+    {
+        WrittenIsMinimum = progress.WrittenIsMinimum || progress.Calls.Any(call => call.Since <= until && !call.IsNoted),
+        Calls = [.. progress.Calls.Where(call => call.Since > until)],
+    };
 
     /// <summary>The run must not stay open when its message is given up. A fault here leaves it to <see cref="ImportBatchStageRuns.HasNoProgress"/>.</summary>
     private async Task EndAfterTheLastDeliveryAsync(OnboardingBaselinePage page)
@@ -569,7 +644,7 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
         try
         {
             if (await _runs.ReadBaselineAsync(page.RunId, page.BatchId, CancellationToken.None).ConfigureAwait(false) is { } run
-                && !run.HasEnded && run.Progress.DonePage < page.Page)
+                && !IsOver(run, page))
             {
                 await EndAsync(new Delivery(page, run), MessageFailedCode, reason: null, CancellationToken.None).ConfigureAwait(false);
             }
@@ -584,7 +659,10 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
 
         try
         {
-            await _runs.EndBaselineAsync(page.RunId, page.BatchId, MessageFailedCode, change: null, CancellationToken.None).ConfigureAwait(false);
+            if (!await _runs.EndBaselineAsync(page.RunId, page.BatchId, MessageFailedCode, change: null, CancellationToken.None).ConfigureAwait(false))
+            {
+                await ShouldHaveEndedAsync(page, CancellationToken.None).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
@@ -596,53 +674,77 @@ public sealed class OnboardingBaselinePassJobHandler : IJobHandler
     private Task NextAsync(Delivery delivery, string? cursor, CancellationToken ct) => SendAsync(
         delivery, new OnboardingBaselinePage(delivery.Page.RunId, delivery.Page.BatchId, delivery.Page.PolicyHash, delivery.Page.Page + 1, cursor), at: null, ct);
 
-    /// <summary>The same page once more, as its next attempt.</summary>
-    private Task AgainAsync(Delivery delivery, string? cursor, CancellationToken ct) => delivery.Page.Attempt >= MaxAttempts
-        ? EndAsync(delivery, FailedCode, reason: null, ct)
-        : SendAsync(delivery, delivery.Page with { Cursor = cursor, Attempt = delivery.Page.Attempt + 1 }, Now + RetryDelay, ct);
+    /// <summary>The same page once more, as its next attempt. After the last one the run ends, with the code of this failure.</summary>
+    private Task AgainAsync(Delivery delivery, string? cursor, CancellationToken ct, string code = FailedCode, string? reason = null) =>
+        delivery.Page.Attempt < MaxAttempts
+            ? SendAsync(delivery, delivery.Page with { Cursor = cursor, Attempt = delivery.Page.Attempt + 1 }, Now + RetryDelay, ct, reason)
+            : EndAsync(delivery, code, reason, ct);
 
-    /// <summary>The same page later, which uses no attempt. Every wait of a page counts toward one limit.</summary>
+    /// <summary>The same page later, which uses no attempt. Every wait of a page counts toward one limit. While another delivery's call may still
+    /// run, the wait is for that one, and it does not end the pass.</summary>
     private Task WaitAsync(Delivery delivery, string? cursor, DateTime until, CancellationToken ct)
     {
         var since = delivery.Page.WaitingSince ?? Now;
-        return Now - since >= ImportBatchStageRuns.BaselineBusyLimit
+        return Now - since >= ImportBatchStageRuns.BaselineBusyLimit && !delivery.Run.Progress.Calls.Any(call => !call.IsNoted && Now - call.Since < CallLimit)
             ? EndAsync(delivery, BusyCode, reason: null, ct)
             : SendAsync(delivery, delivery.Page with { Cursor = cursor, WaitingSince = since }, until, ct);
     }
 
-    /// <summary>Looks after the nightly run, sends the message, and then notes both. Nothing is to be noted when this message held no lease and the
-    /// page is not done.</summary>
-    private async Task SendAsync(Delivery delivery, OnboardingBaselinePage next, DateTime? at, CancellationToken ct)
+    /// <summary>Looks after the nightly run, sends the message, and then notes what became of this one. A note that fails is only logged: the message
+    /// is sent, and this one delivered again would send it twice.</summary>
+    private async Task SendAsync(Delivery delivery, OnboardingBaselinePage next, DateTime? at, CancellationToken ct, string? reason = null)
     {
-        var caughtUpTo = delivery.CallId is null ? null : await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false);
+        if (delivery.HeldUntil is not null && await LookAfterTheNightlyAsync(delivery, ct).ConfigureAwait(false) && !(at > Now + CatchUpHeadStart))
+        {
+            at = Now + CatchUpHeadStart;
+        }
+
         await (at is { } time ? _queue.ScheduleJobAsync(JobFor(next), time, ct) : _queue.SubmitJobAsync(JobFor(next), ct)).ConfigureAwait(false);
         var isPageDone = next.Page > delivery.Page.Page;
-        if (delivery.CallId is null && !isPageDone)
+        if (delivery.HeldUntil is null && next.Attempt == delivery.Page.Attempt)
         {
             return;
         }
 
-        await NoteAsync(delivery, progress => progress with
+        try
         {
-            DonePage = isPageDone ? Math.Max(progress.DonePage, delivery.Page.Page) : progress.DonePage,
-            CountingCalls = progress.CountingCalls + (isPageDone && progress.DonePage < delivery.Page.Page && next.Cursor is null ? 1 : 0),
-            CaughtUpTo = caughtUpTo ?? progress.CaughtUpTo,
-            CallSince = progress.CallId == delivery.CallId ? null : progress.CallSince,
-        }, ct).ConfigureAwait(false);
+            await NoteAsync(delivery, progress =>
+            {
+                var isNewer = (next.Page, next.Attempt).CompareTo((progress.AttemptPage, progress.Attempt)) > 0;
+                progress = delivery.HeldUntil is { } until ? CloseCalls(progress, until) : progress;
+                return progress with
+                {
+                    DonePage = isPageDone ? Math.Max(progress.DonePage, delivery.Page.Page) : progress.DonePage,
+                    CountingCalls = progress.CountingCalls + (isPageDone && progress.DonePage < delivery.Page.Page && next.Cursor is null ? 1 : 0),
+                    AttemptPage = isNewer ? next.Page : progress.AttemptPage,
+                    Attempt = isNewer ? next.Attempt : progress.Attempt,
+                    StopReason = reason,
+                };
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Baseline run {RunId} of batch {BatchId}: page {NextPage} (attempt {Attempt}) was sent, and that could not be noted ({ExceptionType}).",
+                next.RunId, next.BatchId, next.Page, next.Attempt, ex.GetType().Name);
+        }
     }
 
     /// <summary>Starts the nightly run when a call of the pass made it be skipped (<see cref="OnboardingBaselineCatchUp"/>).</summary>
-    private async Task<DateTime?> LookAfterTheNightlyAsync(Delivery delivery, CancellationToken ct) =>
-        delivery.Run.Progress is { CallSince: { } since } progress
-            ? await _nightly.LookAsync(delivery.Page.RunId, delivery.Page.BatchId, since, progress.CaughtUpTo, ct).ConfigureAwait(false)
-            : delivery.Run.Progress.CaughtUpTo;
+    /// <returns>Whether a skipped one still waits for the lease.</returns>
+    private async Task<bool> LookAfterTheNightlyAsync(Delivery delivery, CancellationToken ct)
+    {
+        var progress = await _nightly.LookAsync(delivery.Page.RunId, delivery.Page.BatchId, delivery.Run.Progress, ct).ConfigureAwait(false);
+        delivery.Run = delivery.Run with { Progress = progress };
+        return progress.CatchUpWaitsFor is not null;
+    }
 
-    /// <summary>Notes a change on the run; false when the run is not Running any more.</summary>
+    /// <summary>Notes a change on the run; false when the run has ended. It throws when the run is open and was not written.</summary>
     private async Task<bool> NoteAsync(
         Delivery delivery, Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress> change, CancellationToken ct)
     {
         if (await _runs.NoteBaselineAsync(delivery.Page.RunId, delivery.Page.BatchId, change, ct).ConfigureAwait(false) is not { } run)
         {
+            await ShouldHaveEndedAsync(delivery.Page, ct).ConfigureAwait(false);
             return false;
         }
 

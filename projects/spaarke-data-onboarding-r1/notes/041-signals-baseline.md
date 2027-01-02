@@ -112,4 +112,5 @@ Agreed with the rules owner and built in task 045, part 045a. What is stored, wh
 - One start of `signal-reevaluation`: 22:40:43Z to 22:41:35Z, 50.9 s, succeeded. 8 policies, 196 hits, 3 written, 1 closed, 182 unchanged, 0 refused, 0 policy failures.
 - The unflagged To Do raised one `POL-TODO-OVERDUE` Signal; the flagged one raised none.
 - Afterwards the flag was cleared, and the Signal, both To Dos and the matter were deleted. Flagged rows on the ten tables before and after: 0. Signals with resolution Baselined: 0.
+- The first nightly run on that build, 2027-01-02 02:30:00Z to 02:30:53Z, succeeded: 8 policies, 195 hits, 2 written (`POL-TASK-OVERDUE`), 2 closed as ConditionCleared (`POL-TASK-DUESOON`), 0 refused, 0 policy failures. Flagged rows and Baselined Signals: 0.
 - Not measured: one evaluation started by an event, and the pass of one record (046).

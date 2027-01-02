@@ -12,8 +12,17 @@ public sealed record ImportBatchBaselineProgress
     /// <summary>The last page that is done. A later message for it, or for an earlier one, does nothing.</summary>
     public int DonePage { get; init; }
 
+    /// <summary>The page that was sent again last, and its attempt. A message of that page with a lower attempt does nothing.</summary>
+    public int AttemptPage { get; init; }
+
+    /// <inheritdoc cref="AttemptPage"/>
+    public int Attempt { get; init; }
+
     /// <summary>How many Signals the pass has written so far.</summary>
     public int Written { get; init; }
+
+    /// <summary>Whether <see cref="Written"/> is only a minimum: a call ended without saying how many it wrote.</summary>
+    public bool WrittenIsMinimum { get; init; }
 
     /// <summary>How many calls were started after the first page only to count.</summary>
     public int CountingCalls { get; init; }
@@ -24,21 +33,34 @@ public sealed record ImportBatchBaselineProgress
     /// <summary>When a message last wrote here.</summary>
     public DateTime? LastSignOn { get; init; }
 
-    /// <summary>Since when a call may hold the lease of the Signal evaluation; empty when none does. It stays after a process that stopped.</summary>
-    public DateTime? CallSince { get; init; }
+    /// <summary>The calls that were opened and not closed. Each is noted before it begins, so one stays after a process that stopped.</summary>
+    public IReadOnlyList<ImportBatchBaselineCall> Calls { get; init; } = [];
 
-    /// <summary>The message that made the last call.</summary>
-    public Guid? CallId { get; init; }
+    /// <summary>Since when a call may have held the lease of the Signal evaluation; null when none is open.</summary>
+    [JsonIgnore]
+    public DateTime? CallSince => Calls.Count == 0 ? null : Calls.Min(call => call.Since);
 
-    /// <summary>The last start of the nightly run that was skipped for a call of this pass and has been made up for.</summary>
+    /// <summary>Whether the pass may have written more than <see cref="Written"/>.</summary>
+    [JsonIgnore]
+    public bool MayHaveWrittenMore => WrittenIsMinimum || Calls.Any(call => !call.IsNoted);
+
+    /// <summary>The last start of the nightly run that was skipped for a call of this pass and for which a run was started.</summary>
     public DateTime? CaughtUpTo { get; init; }
 
-    /// <summary>Why the pass ended, where the failure code alone does not say it: a code.</summary>
+    /// <summary>A skipped start for which no run could be started yet; null when none waits.</summary>
+    public DateTime? CatchUpWaitsFor { get; init; }
+
+    /// <summary>Why the pass ended, or why the last attempt of its page failed, where the failure code alone does not say it: a code.</summary>
     public string? StopReason { get; init; }
 
     /// <summary>The numbers and their file, from just before the file is stored.</summary>
     public ImportBatchBaselineNumbers? Numbers { get; init; }
 }
+
+/// <summary>A call of a baseline pass.</summary>
+/// <param name="Since">When it began (UTC).</param>
+/// <param name="IsNoted">Whether what it wrote is in <see cref="ImportBatchBaselineProgress.Written"/>.</param>
+public sealed record ImportBatchBaselineCall(Guid Id, DateTime Since, bool IsNoted = false);
 
 /// <summary>The numbers of a baseline pass, all from the same call, and the file that holds them with the ids.</summary>
 public sealed record ImportBatchBaselineNumbers
@@ -125,7 +147,7 @@ public partial class ImportBatchStageRuns
 
     /// <summary>Changes the progress of a Running baseline run, and stamps its times. <paramref name="change"/> is given the stored
     /// progress, again when another message wrote first.</summary>
-    /// <returns>The run as written, or null when it is not Running: nothing was written then.</returns>
+    /// <returns>The run as written, or null when it is not Running, or was read without its row version: nothing was written then.</returns>
     public virtual Task<ImportBatchBaselineRun?> NoteBaselineAsync(
         Guid runId, Guid batchId, Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress> change, CancellationToken ct)
     {
@@ -136,7 +158,7 @@ public partial class ImportBatchStageRuns
     /// <summary>Ends a baseline run that is Queued or Running: Completed without a <paramref name="failureCode"/>, otherwise Failed with it. The
     /// status and the last progress are one write.</summary>
     /// <param name="change">The last change of the progress; null leaves the progress as it is, also one that cannot be read.</param>
-    /// <returns>False when the run had ended already: nothing was written then.</returns>
+    /// <returns>False when the run had ended already, or was read without its row version: nothing was written then.</returns>
     public virtual async Task<bool> EndBaselineAsync(
         Guid runId, Guid batchId, string? failureCode, Func<ImportBatchBaselineProgress, ImportBatchBaselineProgress>? change, CancellationToken ct)
     {
