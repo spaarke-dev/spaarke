@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
@@ -17,8 +18,6 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// </summary>
 public sealed partial class SecureChildOwnershipAiToolTests
 {
-    public static TheoryData<string> CommunicationBffColumns => new() { "sprk_sentby", "sprk_directrecipient", "sprk_communicationthread" };
-
     public static TheoryData<string, string> EveryBffOwnedCommunicationColumn => new()
     {
         { "sprk_communication", "sprk_sentby" },
@@ -41,27 +40,37 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     // ── dataverse.create_record ───────────────────────────────────────────────────────────────────────────────────
 
-    [Theory(DisplayName = "fm 054b (must fire): a chat create of an UNFILED communication naming a BFF-owned column is refused, and nothing is created")]
-    [MemberData(nameof(CommunicationBffColumns))]
-    public async Task CreateRecord_AnUnfiledCommunicationNamingABffOwnedColumn_IsRefused_054b(string column)
+    [Theory(DisplayName = "fm 054b (must fire): a chat create of an UNFILED communication is refused, whatever it names, and nothing is created")]
+    [InlineData(null)]
+    [InlineData("sprk_sentby")]
+    [InlineData("sprk_directrecipient")]
+    [InlineData("sprk_communicationthread")]
+    public async Task CreateRecord_AnUnfiledCommunication_IsRefused_054b(string? column)
     {
-        var result = await CreateRecord("sprk_communication", ("sprk_name", Text("Note")), BffColumnItem(column));
+        var result = column is null
+            ? await CreateRecord("sprk_communication", ("sprk_name", Text("Note")))
+            : await CreateRecord("sprk_communication", ("sprk_name", Text("Note")), BffColumnItem(column));
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Contain($"'{column}'");
+        result.ErrorMessage.Should().Contain(RecordTableRules.MessageServicesOnlyReasonCode);
         _user.Posts.Should().BeEmpty("the run-as-user create is never sent");
         _appCreates.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "fm 054b (must fire): a chat create of a FILED communication naming a BFF-owned column is refused by the one server create, and nothing is created")]
-    [MemberData(nameof(CommunicationBffColumns))]
-    public async Task CreateRecord_AFiledCommunicationNamingABffOwnedColumn_IsRefused_054b(string column)
+    [Theory(DisplayName = "fm 054b (must fire): a chat create of a FILED communication is refused, whatever it names, and nothing is created")]
+    [InlineData(null)]
+    [InlineData("sprk_sentby")]
+    [InlineData("sprk_directrecipient")]
+    [InlineData("sprk_communicationthread")]
+    public async Task CreateRecord_AFiledCommunication_IsRefused_054b(string? column)
     {
-        var result = await CreateRecord(
-            "sprk_communication", Lookup("sprk_regardingmatter", "sprk_matter", OrdinaryMatter), BffColumnItem(column));
+        var filing = Lookup("sprk_regardingmatter", "sprk_matter", OrdinaryMatter);
+        var result = column is null
+            ? await CreateRecord("sprk_communication", filing)
+            : await CreateRecord("sprk_communication", filing, BffColumnItem(column));
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Contain($"'{column}'");
+        result.ErrorMessage.Should().Contain(RecordTableRules.MessageServicesOnlyReasonCode);
         _user.Posts.Should().BeEmpty();
         _appCreates.Should().BeEmpty();
     }
@@ -77,18 +86,6 @@ public sealed partial class SecureChildOwnershipAiToolTests
         result.ErrorMessage.Should().Contain($"'{column}'");
         _user.Posts.Should().BeEmpty();
         _appCreates.Should().BeEmpty();
-    }
-
-    [Fact(DisplayName = "fm 054b (must not fire): a filed chat-created communication still gets the server-stamped 'for' person")]
-    public async Task CreateRecord_AFiledCommunication_StillGetsTheServerStampedSender_054b()
-    {
-        var result = await CreateRecord("sprk_communication", Lookup("sprk_regardingmatter", "sprk_matter", OrdinaryMatter));
-
-        result.Success.Should().BeTrue(result.ErrorMessage);
-        var fields = _appCreates.Should().ContainSingle(c => c.Table == "sprk_communication").Subject.Fields;
-        Bind(fields, "sprk_SentBy@odata.bind").Should().Be($"/systemusers({Caller:D})");
-        fields.Keys.Should().NotContain(k => k.StartsWith("sprk_DirectRecipient", StringComparison.OrdinalIgnoreCase)
-            || k.StartsWith("sprk_CommunicationThread", StringComparison.OrdinalIgnoreCase));
     }
 
     // ── dataverse.update_record and the one re-file core ──────────────────────────────────────────────────────────
@@ -115,7 +112,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
     }
 
     [Theory(DisplayName = "fm 054b (must fire): the one re-file core refuses an item naming a BFF-owned column of a communication, before any read or write")]
-    [MemberData(nameof(CommunicationBffColumns))]
+    [InlineData("sprk_sentby")]
+    [InlineData("sprk_directrecipient")]
+    [InlineData("sprk_communicationthread")]
     public async Task RefileCore_NamingABffOwnedColumn_IsRefused_AndNothingIsReadOrWritten_054b(string column)
     {
         var reads = new List<string>();

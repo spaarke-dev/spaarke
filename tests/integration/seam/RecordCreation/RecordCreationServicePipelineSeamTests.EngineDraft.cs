@@ -294,7 +294,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await handler.ApplyAsync(context, OutcomeApplyMode.Draft, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
 
         _createOnlyAttempts.Should().ContainSingle("the retry is a no-op: the app's own row for this recipient");
-        _creates.Should().ContainSingle();
+        _creates.Should().ContainSingle().Which.Fields.Keys.Should().Contain(
+            ["sprk_subject", "sprk_body", "statuscode"], "the draft writes its own message columns");
         _draftRows.Should().ContainSingle();
         _createAttempts.Should().BeEmpty();
     }

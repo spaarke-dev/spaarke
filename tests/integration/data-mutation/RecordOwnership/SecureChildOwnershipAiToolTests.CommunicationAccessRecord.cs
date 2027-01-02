@@ -63,7 +63,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
     [Fact(DisplayName = "#4311 must not fire: a person's update of a communication's Access Permission, and the record's name on a To Do, pass the column check")]
     public async Task ACommunicationsAccessPermission_AndTheRecordNameOnAToDo_AreNotRefusedByTheColumnCheck()
     {
-        var communication = await RefileOf("sprk_communication", "sprk_subject", InheritedAccessPermission.Column);
+        var communication = await RefileOf("sprk_communication", "sprk_name", InheritedAccessPermission.Column);
         var todo = await RefileOf("sprk_todo", "sprk_name", AccessInheritance.Column);
 
         communication.Invalid.Should().BeNull("a person sets a communication's Access Permission by hand");

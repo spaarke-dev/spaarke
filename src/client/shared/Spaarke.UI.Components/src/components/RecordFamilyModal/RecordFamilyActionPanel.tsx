@@ -45,9 +45,11 @@ import {
   buildPushRequest,
   emailDocumentLinkSkipText,
   groupRowsByTable,
+  isMessageServicesOnlyRefusal,
   isNoFilingEdgeRefusal,
   isNoProfileRefusal,
   isSourceRuleSkip,
+  MESSAGES_NOT_UPDATED_TEXT,
   PUSH_FAILED_TEXT,
   pushErrorText,
   pushFieldMappings,
@@ -73,7 +75,8 @@ export interface RecordFamilyActionPanelProps {
   /**
    * Called once after an apply that wrote or attempted something, with the totals over the tables whose push completed. A
    * table whose request failed is not counted in either total (nothing is known of it); `failedTables` names those tables.
-   * Not called when every request failed.
+   * Messages the server refused are in none of the three: nothing was written there. Not called when every request failed or was
+   * refused.
    */
   onApplied?: (result: { updatedCount: number; failedCount: number; failedTables: string[] }) => void;
   /** The `--sprk-ui-scale` factor, forwarded to the shell. */
@@ -103,6 +106,8 @@ interface IReview {
   unsupportedTables: string[];
   /** Tables with no field mapping profile from the source (404 `field_mapping_profile_missing`): nothing is set up to push there. */
   noProfileTables: string[];
+  /** The push would change a message itself (400 `record_write.message_services_only`): the ticked messages are not updated here. */
+  messagesRefused: boolean;
   /**
    * Rules the push does not apply, summed over the tables (`skippedRuleCount`): One-time rules, rules that are not a Copy, and
    * (task 032b-1) a display copy such as an invoice's attorney columns, whose fields are set only when a record is created; a rule
@@ -163,6 +168,8 @@ type Phase =
       failedTables: string[];
       /** Tables where at least one record was updated. */
       updatedTables: string[];
+      /** The server refused the apply to the messages (400 `record_write.message_services_only`): nothing was written there. */
+      messagesRefused: boolean;
     };
 
 /** The changes one target table's preview listed. */
@@ -231,6 +238,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
           refusedCount: 0,
           unsupportedTables: [],
           noProfileTables: [],
+          messagesRefused: false,
           skippedRuleCount: 0,
           oneTimeRuleColumns: [],
           emailDocumentLinkSkips: [],
@@ -244,15 +252,19 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
               buildPushRequest(from, table, { preview: true, includeAssignedTo, childIds: ids })
             );
           } catch (error) {
-            // No Filing edge joins this table to the source, or no mapping profile maps the source to it: reported for this
-            // table; the other tables still preview. Any other failure (including a 404 without the profile code, i.e. the
-            // source itself was not found) fails the whole preview.
+            // No Filing edge joins this table to the source, no mapping profile maps the source to it, or the push would change a
+            // message itself: reported for this table; the other tables still preview. Any other failure (including a 404 without
+            // the profile code, i.e. the source itself was not found, and a 400 with another code) fails the whole preview.
             if (isNoFilingEdgeRefusal(error)) {
               review.unsupportedTables.push(table);
               continue;
             }
             if (isNoProfileRefusal(error)) {
               review.noProfileTables.push(table);
+              continue;
+            }
+            if (isMessageServicesOnlyRefusal(error)) {
+              review.messagesRefused = true;
               continue;
             }
             throw error;
@@ -296,6 +308,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
       refusedCount: phase.refusedCount,
       unsupportedTables: phase.unsupportedTables,
       noProfileTables: phase.noProfileTables,
+      messagesRefused: phase.messagesRefused,
       skippedRuleCount: phase.skippedRuleCount,
       oneTimeRuleColumns: phase.oneTimeRuleColumns,
       emailDocumentLinkSkips: phase.emailDocumentLinkSkips,
@@ -311,6 +324,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
     const errors: IPushError[] = [];
     const failedTables: string[] = [];
     const updatedTables: string[] = [];
+    let refusedTableCount = 0;
     // DI-045 (#2098): one request writes only as many children as its time budget allows; the rest are sent again, per table.
     const totalIds = review.groups.reduce((n, g) => n + changedIds(g).length, 0);
     let idsBefore = 0;
@@ -331,7 +345,9 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
         if (response.updatedCount > 0) updatedTables.push(group.table);
       } catch (error) {
         console.warn('[RecordFamilyActionPanel] apply failed for a table', error);
-        failedTables.push(group.table);
+        // A refusal of the messages is said as such, as on the preview: trying again does not help.
+        if (isMessageServicesOnlyRefusal(error)) refusedTableCount += 1;
+        else failedTables.push(group.table);
       }
       idsBefore += ids.length;
     }
@@ -354,8 +370,9 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
       names,
       failedTables,
       updatedTables,
+      messagesRefused: refusedTableCount > 0,
     });
-    onApplied?.({ updatedCount, failedCount, failedTables });
+    if (failedTables.length + refusedTableCount < attempted) onApplied?.({ updatedCount, failedCount, failedTables });
   }, [phase, authenticatedFetch, source, includeAssignedTo, onApplied]);
 
   const reviewing = phase.kind === 'review' || phase.kind === 'applying';
@@ -457,6 +474,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                 {`No field push is set up from this record to ${table}.`}
               </Text>
             ))}
+            {phase.messagesRefused && <Text className={styles.muted}>{MESSAGES_NOT_UPDATED_TEXT}</Text>}
             {phase.skippedRuleCount > 0 && <Text className={styles.muted}>{SKIPPED_RULES_TEXT}</Text>}
             {phase.oneTimeRuleColumns.length > 0 && (
               <Text className={styles.muted}>{oneTimeRulesText(phase.oneTimeRuleColumns)}</Text>
@@ -478,6 +496,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                   : phase.refusedCount > 0 ||
                       phase.unsupportedTables.length > 0 ||
                       phase.noProfileTables.length > 0 ||
+                      phase.messagesRefused ||
                       phase.skippedNoWriteCount > 0 ||
                       phase.sourceRuleSkips.length > 0
                     ? 'Nothing to update among the records that can be updated.'
@@ -540,7 +559,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                 phase.failedCount > 0 ||
                 phase.failedTables.length > 0 ||
                 phase.notPushedCount > 0 ||
-                phase.unconfirmedCount > 0
+                phase.unconfirmedCount > 0 ||
+                phase.messagesRefused
                   ? 'warning'
                   : 'success'
               }
@@ -568,6 +588,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                 </MessageBarBody>
               </MessageBar>
             )}
+            {phase.messagesRefused && <Text className={styles.muted}>{MESSAGES_NOT_UPDATED_TEXT}</Text>}
             {phase.errors.length > 0 && (
               <Table aria-label="Records that were not updated" size="small">
                 <TableHeader>
