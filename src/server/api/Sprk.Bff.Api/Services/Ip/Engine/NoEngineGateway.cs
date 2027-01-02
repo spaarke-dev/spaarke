@@ -53,4 +53,7 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
     public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
         Task.FromResult<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>>(actionIds.Distinct().ToDictionary(
             id => id, id => id == Guid.Empty ? IpActionDeletedAnswer.CannotTell : IpActionDeletedAnswer.NotDeleted));
+
+    /// <inheritdoc />
+    public Task<IpLapseDateAnswer> LastPayableDateAsync(Guid rightId, Guid renewalId, int period, CancellationToken ct) => Task.FromResult(IpLapseDateAnswer.NoEngine);
 }

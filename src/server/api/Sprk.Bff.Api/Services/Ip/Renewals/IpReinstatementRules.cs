@@ -18,7 +18,7 @@ internal sealed record IpLapsedPeriod(int? Period, DateOnly? DueDate, bool? Stil
 internal static class IpReinstatementRules
 {
     /// <summary>
-    /// THE lapsed period, from the rows without a design item: the highest of (a) a row whose pipeline is Lapsed and (b) an abandoned row, each only
+    /// THE lapsed period, from the rows without a design item: the highest of (a) a row whose pipeline is Lapsed and (b) an abandoned or a not paid row, each only
     /// when neither its period nor a later one is paid, and (c) an open row whose due date is before <paramref name="reinstatedOn"/>. A row that covers
     /// several periods counts through its last one, for the period and for what is paid. The due date and <see cref="IpLapsedPeriod.StillOpen"/> are
     /// those of the row chosen.
@@ -58,7 +58,7 @@ internal static class IpReinstatementRules
     }
 
     /// <summary>
-    /// Whether any row, with or without a design item, shows that the right lapsed: its pipeline is Lapsed, or it is abandoned and its last payable
+    /// Whether any row, with or without a design item, shows that the right lapsed: its pipeline is Lapsed, its outcome is Not paid, or it is abandoned and its last payable
     /// date (the grace end, else the due date) has passed at <paramref name="nowUtc"/>. No usable zone, or no date, counts as passed: the stage
     /// route then asks for a reinstatement.
     /// </summary>
@@ -70,6 +70,7 @@ internal static class IpReinstatementRules
         ArgumentNullException.ThrowIfNull(history);
         return history.DesignItemIds.Select(id => (Guid?)id).Prepend(null).SelectMany(history.Series).Any(r =>
             r.Row.Pipeline == IpRenewalDecisionRules.PipelineLapsed
+            || r.Row.Outcome == IpFactCodes.OutcomeNotPaid
             || (IsAbandoned(r.Row) && (!IpOfficeLocalDate.HasZone(r.Row.OfficeZoneId) || IpRenewalDecisionRules.LapseDatePassed(r.Row, nowUtc))));
     }
 

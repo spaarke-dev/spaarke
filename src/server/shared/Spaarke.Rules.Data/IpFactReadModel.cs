@@ -8,7 +8,7 @@ using Spaarke.Rules.Evaluation.Cycles;
 namespace Spaarke.Rules.Data;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.14.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.15.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<c>IpFactSource</c>) and <c>GET /api/ip/rights/{id}/facts</c> (<c>IpFactEndpoints</c>).
 /// </summary>
@@ -54,7 +54,7 @@ namespace Spaarke.Rules.Data;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.14.0";
+    internal const string ContractVersion = "1.15.0";
 
     /// <summary>What <c>unavailableFacts</c> holds when the right's latest reinstatement record is not one to be used.</summary>
     internal const string ReinstatementPath = "renewal.reinstatement";
@@ -1086,7 +1086,7 @@ internal static class IpFactCodes
         _ => RenewalScopeUnknownCode,
     };
 
-    // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold.
+    // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold, Not paid.
     internal const long OutcomePaid = 100000000;
     internal const long OutcomePaidOtherChannel = 100000001;
     internal const long OutcomeNotPayable = 100000002;
@@ -1094,19 +1094,19 @@ internal static class IpFactCodes
     internal const long OutcomeCancelled = 100000004;
     internal const long OutcomeOnHold = 100000005;
 
-    /// <summary>Contract code NOT_PAID: not in the schema yet, and <see cref="IsKnownOutcome"/> does not know it until every reader does.</summary>
+    /// <summary>Contract code NOT_PAID: the period's last payable day passed without a payment, and the right lapsed by it.</summary>
     internal const long OutcomeNotPaid = 100000006;
 
     /// <summary>Paid or paid by another channel.</summary>
     internal static bool IsPaidOutcome(long? v) => v is OutcomePaid or OutcomePaidOtherChannel;
 
-    /// <summary>A terminal outcome: the period is recorded (paid, paid by another channel, abandoned).</summary>
-    internal static bool IsRecordedOutcome(long? v) => IsPaidOutcome(v) || v == OutcomeAbandoned;
+    /// <summary>A terminal outcome: the period is recorded (paid, paid by another channel, abandoned, not paid).</summary>
+    internal static bool IsRecordedOutcome(long? v) => IsPaidOutcome(v) || v is OutcomeAbandoned or OutcomeNotPaid;
 
     /// <summary>An open period: no outcome yet, or on hold. Not payable and cancelled periods are dead, not open.</summary>
     internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
 
-    /// <summary>No outcome yet, or one of the six option values above that the schema holds (not Not paid). A row that holds any other value makes its right's renewal history
+    /// <summary>No outcome yet, or one of the seven option values above. A row that holds any other value makes its right's renewal history
     /// unreadable (<see cref="IpRenewalHistory"/>).</summary>
     internal static bool IsKnownOutcome(long? v) => IsOpenOutcome(v) || IsRecordedOutcome(v) || v is OutcomeNotPayable or OutcomeCancelled;
 

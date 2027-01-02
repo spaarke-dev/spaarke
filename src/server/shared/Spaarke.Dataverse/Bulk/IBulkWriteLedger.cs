@@ -19,9 +19,11 @@ public sealed record BulkWriteLedgerRow(string SourceId, BulkWriteRowStatus Stat
 /// </summary>
 /// <param name="BatchId">The import batch.</param>
 /// <param name="Table">The table logical name.</param>
+/// <param name="Pass">The pass the chunk was written in.</param>
+/// <param name="Level">The level of its rows among the rows of their table.</param>
 /// <param name="ChunkId">The chunk's id: <c>c</c> plus its six-digit index over the deduplicated, key-sorted rows (matches the
 /// staging store's chunk-id rule <c>^[a-z0-9][a-z0-9_-]{0,79}$</c>).</param>
-/// <param name="ChunkHash">SHA-256 (hex) over the source system, the trigger policy's hash when there is one, and each row's landing key
+/// <param name="ChunkHash">SHA-256 (hex) over the pass, the level, the source system, the trigger policy's hash when there is one, and each row's landing key
 /// and etag, in order.</param>
 /// <param name="RowCount">Rows in the chunk.</param>
 /// <param name="Created">Rows Dataverse confirmed created.</param>
@@ -31,6 +33,8 @@ public sealed record BulkWriteLedgerRow(string SourceId, BulkWriteRowStatus Stat
 public sealed record BulkWriteLedgerEntry(
     Guid BatchId,
     string Table,
+    BulkWritePass Pass,
+    int Level,
     string ChunkId,
     string ChunkHash,
     int RowCount,
@@ -47,6 +51,8 @@ public sealed record BulkWriteLedgerEntry(
         other is not null &&
         BatchId == other.BatchId &&
         string.Equals(Table, other.Table, StringComparison.Ordinal) &&
+        Pass == other.Pass &&
+        Level == other.Level &&
         string.Equals(ChunkId, other.ChunkId, StringComparison.Ordinal) &&
         string.Equals(ChunkHash, other.ChunkHash, StringComparison.Ordinal) &&
         RowCount == other.RowCount &&
@@ -66,18 +72,20 @@ public sealed record BulkWriteLedgerEntry(
 /// </remarks>
 public interface IBulkWriteLedger
 {
-    /// <summary>The completed chunks of (<paramref name="batchId"/>, <paramref name="table"/>), in any order.</summary>
-    Task<IReadOnlyList<BulkWriteLedgerEntry>> ReadAsync(Guid batchId, string table, CancellationToken ct = default);
+    /// <summary>The completed chunks of (<paramref name="batchId"/>, <paramref name="table"/>, <paramref name="pass"/>,
+    /// <paramref name="level"/>), in any order. Those of another pass or level are never among them.</summary>
+    Task<IReadOnlyList<BulkWriteLedgerEntry>> ReadAsync(
+        Guid batchId, string table, BulkWritePass pass, int level, CancellationToken ct = default);
 
     /// <summary>Records a completed chunk (create-only).</summary>
     Task RecordAsync(BulkWriteLedgerEntry entry, CancellationToken ct = default);
 
     /// <summary>
-    /// Records, before the writer's first request for (<paramref name="batchId"/>, <paramref name="table"/>), that a send has
-    /// started (create-only). Returns true when this call created the marker, false when it already existed: then an earlier
+    /// Records, before the writer's first request for (<paramref name="batchId"/>, <paramref name="table"/>, <paramref name="pass"/>,
+    /// <paramref name="level"/>), that a send has started (create-only). Returns true when this call created the marker, false when it already existed: then an earlier
     /// run may have reached Dataverse with a chunk it never recorded, and the writer re-sends by key (K4).
     /// </summary>
-    Task<bool> MarkStartedAsync(Guid batchId, string table, CancellationToken ct = default);
+    Task<bool> MarkStartedAsync(Guid batchId, string table, BulkWritePass pass, int level, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -86,14 +94,16 @@ public interface IBulkWriteLedger
 /// </summary>
 public sealed class InMemoryBulkWriteLedger : IBulkWriteLedger
 {
-    private readonly ConcurrentDictionary<(Guid BatchId, string Table, string ChunkId), BulkWriteLedgerEntry> _entries = new();
-    private readonly ConcurrentDictionary<(Guid BatchId, string Table), bool> _started = new();
+    private readonly ConcurrentDictionary<(Guid BatchId, string Table, BulkWritePass Pass, int Level, string ChunkId), BulkWriteLedgerEntry> _entries = new();
+    private readonly ConcurrentDictionary<(Guid BatchId, string Table, BulkWritePass Pass, int Level), bool> _started = new();
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<BulkWriteLedgerEntry>> ReadAsync(Guid batchId, string table, CancellationToken ct = default)
+    public Task<IReadOnlyList<BulkWriteLedgerEntry>> ReadAsync(
+        Guid batchId, string table, BulkWritePass pass, int level, CancellationToken ct = default)
     {
         IReadOnlyList<BulkWriteLedgerEntry> entries = _entries
-            .Where(e => e.Key.BatchId == batchId && string.Equals(e.Key.Table, table, StringComparison.Ordinal))
+            .Where(e => e.Key.BatchId == batchId && string.Equals(e.Key.Table, table, StringComparison.Ordinal)
+                        && e.Key.Pass == pass && e.Key.Level == level)
             .Select(e => e.Value)
             .OrderBy(e => e.ChunkId, StringComparer.Ordinal)
             .ToList();
@@ -104,18 +114,18 @@ public sealed class InMemoryBulkWriteLedger : IBulkWriteLedger
     public Task RecordAsync(BulkWriteLedgerEntry entry, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        var stored = _entries.GetOrAdd((entry.BatchId, entry.Table, entry.ChunkId), entry);
+        var stored = _entries.GetOrAdd((entry.BatchId, entry.Table, entry.Pass, entry.Level, entry.ChunkId), entry);
         if (!ReferenceEquals(stored, entry) && !stored.SameContentAs(entry))
         {
             throw new InvalidOperationException(
                 $"A ledger entry with different content is already stored. BatchId={entry.BatchId:D} Table={entry.Table} " +
-                $"ChunkId={entry.ChunkId}");
+                $"Pass={entry.Pass} Level={entry.Level} ChunkId={entry.ChunkId}");
         }
 
         return Task.CompletedTask;
     }
 
     /// <inheritdoc />
-    public Task<bool> MarkStartedAsync(Guid batchId, string table, CancellationToken ct = default) =>
-        Task.FromResult(_started.TryAdd((batchId, table), true));
+    public Task<bool> MarkStartedAsync(Guid batchId, string table, BulkWritePass pass, int level, CancellationToken ct = default) =>
+        Task.FromResult(_started.TryAdd((batchId, table, pass, level), true));
 }

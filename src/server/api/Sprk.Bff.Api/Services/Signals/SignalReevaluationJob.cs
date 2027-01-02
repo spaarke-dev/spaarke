@@ -618,6 +618,9 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
+    /// <summary>How many Signals a baseline pass writes before it asks again whether it may (<see cref="ISignalBaselineScope.MayWriteAsync"/>).</summary>
+    internal const int BaselineWritesPerCheck = 200;
+
     /// <summary>
     /// Data-onboarding task 041: one policy's part of a baseline pass (<see cref="SignalBaseline"/>). Evaluates it as every pass does, asks
     /// <paramref name="scope"/> which hits are not live, and writes a Baselined Signal for each of those that <see cref="SignalEpisodePlanner"/>
@@ -635,6 +638,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// nothing</i> - releasing a batch, or clearing a record's flag, raises a Signal for every old condition.</para>
     /// </remarks>
     /// <param name="cap">The most Signals to write. When more are left the answer is <see cref="PolicyBaselineState.More"/>.</param>
+    /// <param name="scope">What the pass is about. Whether it may still write is asked at the start and before every
+    /// <see cref="BaselineWritesPerCheck"/> writes.</param>
     internal async Task<PolicyBaseline> BaselinePolicyAsync(
         PolicyRow policy, SignalEvaluationRun run, ISignalBaselineScope scope, int cap, CancellationToken ct)
     {
@@ -647,6 +652,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
         try
         {
             ct.ThrowIfCancellationRequested();
+            if (!await scope.MayWriteAsync(ct).ConfigureAwait(false))
+            {
+                return new PolicyBaseline(PolicyBaselineState.MayNotWrite);
+            }
+
             var counts = new RunCounts();
             if (await PrepareAsync(policy, counts, ct).ConfigureAwait(false) is not var (spec, matterScope))
             {
@@ -718,11 +728,21 @@ public sealed class SignalReevaluationJob : IScheduledJob
             var baselinedSubjects = alreadyBaselined.Intersect(notLive)
                 .Except(creates.Select(c => c.Hit.SubjectId)).Except(plan.RefusedHits.Select(h => h.SubjectId)).ToHashSet();
 
+            // They stand as Baselined although they are live, and nothing raises them now.
+            var raised = live.Creates.Select(c => c.Hit.SubjectId).ToHashSet();
+            var leftovers = hits.Where(h => alreadyBaselined.Contains(h.SubjectId) && !notLive.Contains(h.SubjectId) && !raised.Contains(h.SubjectId)).ToList();
+            var liveButBaselined = leftovers.Count == 0 ? [] : await scope.OfScopeAsync(leftovers, ct).ConfigureAwait(false);
+
             // The cap counts what is written, so refused hits never use it up. A batch is never larger than what may still be written.
             var next = 0;
             while (next < creates.Count && baselined < cap)
             {
-                var batch = creates.GetRange(next, Math.Min(creates.Count - next, cap - baselined));
+                if (!await scope.MayWriteAsync(ct).ConfigureAwait(false))
+                {
+                    return new PolicyBaseline(PolicyBaselineState.MayNotWrite, baselined);
+                }
+
+                var batch = creates.GetRange(next, Math.Min(Math.Min(creates.Count - next, cap - baselined), BaselineWritesPerCheck));
                 next += batch.Count;
                 // Task 145 (D-123): the same filter as every other create.
                 var evidence = await _suppression.EvidenceWithinPartitionAsync(policy.Code, batch.Select(c => c.Hit).ToList(), ct).ConfigureAwait(false);
@@ -770,7 +790,11 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
             return next < creates.Count
                 ? new PolicyBaseline(PolicyBaselineState.More, baselined)
-                : new PolicyBaseline(PolicyBaselineState.Done, baselined, willRaise, refused) { BaselinedSubjects = baselinedSubjects };
+                : new PolicyBaseline(PolicyBaselineState.Done, baselined, willRaise, refused)
+                {
+                    BaselinedSubjects = baselinedSubjects,
+                    LiveButBaselined = liveButBaselined,
+                };
         }
         catch (Exception ex) when (scope.IsLeaseLost && ex is not SignalEvaluationRefusedException)
         {
@@ -2481,6 +2505,13 @@ internal interface ISignalBaselineScope
     /// <summary>The subjects of <paramref name="hits"/> that are not live. A fact that cannot be determined throws, and nothing is planned.</summary>
     Task<IReadOnlySet<Guid>> NotLiveAsync(SignalEvaluationPolicy policy, IReadOnlyList<SignalHit> hits, CancellationToken ct);
 
+    /// <summary>Those of <paramref name="hits"/> whose subject or a witness belongs to what the pass is about.</summary>
+    Task<IReadOnlyList<SignalHit>> OfScopeAsync(IReadOnlyList<SignalHit> hits, CancellationToken ct);
+
+    /// <summary>Whether what the pass is about still is as it was when the call began. False: nothing more is written. A read that fails
+    /// throws.</summary>
+    Task<bool> MayWriteAsync(CancellationToken ct);
+
     /// <summary>True once the pass no longer holds its lease; its token is cancelled then, so nothing more is written.</summary>
     bool IsLeaseLost { get; }
 }
@@ -2497,6 +2528,9 @@ internal enum PolicyBaselineState
     /// <summary>No pass evaluates the policy (its scope, or this environment's schema), so it raises nothing.</summary>
     NotEvaluated,
 
+    /// <summary>What the pass is about changed (<see cref="ISignalBaselineScope.MayWriteAsync"/>); what was written before it stands.</summary>
+    MayNotWrite,
+
     /// <summary>Something failed; what was written before it stands.</summary>
     Failed,
 }
@@ -2511,6 +2545,10 @@ internal sealed record PolicyBaseline(PolicyBaselineState State, int Baselined =
     /// <summary>The hits that are not live whose latest Signal is Baselined now, written by this pass or before it; filled only when
     /// <see cref="PolicyBaselineState.Done"/>.</summary>
     public IReadOnlySet<Guid> BaselinedSubjects { get; init; } = new HashSet<Guid>();
+
+    /// <summary>The live hits of the scope whose latest Signal is Baselined and which the planner does not raise; filled only when
+    /// <see cref="PolicyBaselineState.Done"/>.</summary>
+    public IReadOnlyList<SignalHit> LiveButBaselined { get; init; } = [];
 }
 
 /// <summary>One existing <c>sprk_signal</c> of a policy, as the planner needs it (task 031). <c>Partition</c> (#1661, D-123): the Signal's

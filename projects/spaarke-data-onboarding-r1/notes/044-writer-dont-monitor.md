@@ -10,7 +10,7 @@ The rules as the code enforces them. Scripts and the field security profile are 
 4. Only `BulkRecordWriter.CreateTargetOf` sets the column. It builds the target of every create, every resend and every split. The send guard checks this, and that only a create sends what it builds.
 5. A stamped row goes out by `CreateMultiple` or `CreateRequest`. Both fail when the record exists. The writer sends no upsert.
 6. The registry judges the row without the stamp. Its rule for the column is unchanged: it refuses the column on every create and update it judges.
-7. Facts: a choice is its number, a lookup its id, a text is trimmed, a date is the day of the value that is written. `RowFacts.FromValues` is the one conversion; validation, the writer and the baseline pass call it.
+7. Facts: a choice is its number, a text is trimmed, a lookup that the policy's `codeColumns` names is the trimmed text of the row it points to and any other lookup is its id, a date is the day of the value that is written. `RowFacts.FromValues` is the one conversion; validation, the writer and the baseline pass call it.
 
 ## The day of a date
 
@@ -41,7 +41,7 @@ Only the call that creates the rows gives the policy. A later pass without the p
 |---|---|---|
 | `dont-monitor-writer-owned` | the row's columns, or a derived value, name the column: any letter case, any value, any table | the row |
 | `dont-monitor-table-refused` | the policy has a Don't Monitor rule for the request's table, which is not one of the four | the whole request, before any I/O |
-| `dont-monitor-fact-unreadable` | a policy column holds a value of a type the policy cannot be asked about, or a rule for the stamp tests a column that holds a lookup (open until task 045 settles one code for validation, load and baseline) | the whole request, before any I/O |
+| `dont-monitor-fact-unreadable` | a policy column holds a value the policy cannot be asked about, or a rule for the stamp tests a lookup that the policy's `codeColumns` does not name, or one whose reference row has no text (`045-baseline-pass.md`) | the whole request, before any write |
 | `trigger-policy-unknown-fact` | a policy column is named in another letter case or form | the whole request, before any I/O |
 | `dont-monitor-field-security-refused` | field security refuses the create of a stamped row | the row; it is never sent without the stamp |
 | `trigger-policy-unknown-flag-table` | a custom policy has a Don't Monitor rule for another table | the batch's validation |

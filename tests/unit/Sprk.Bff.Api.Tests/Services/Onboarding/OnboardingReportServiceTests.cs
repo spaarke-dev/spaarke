@@ -635,6 +635,22 @@ public sealed class OnboardingReportServiceTests
         world.Log.Lines.Should().NotContain(line => line.Contains("Quill"));
     }
 
+    /// <summary>The person who confirms the release reads the report while, and after, the baseline pass runs.</summary>
+    [Theory]
+    [InlineData(ImportBatchStageRuns.StatusQueued, false, OnboardingReportOutcome.Ok)]
+    [InlineData(ImportBatchStageRuns.StatusRunning, false, OnboardingReportOutcome.Ok)]
+    [InlineData(ImportBatchStageRuns.StatusFailed, false, OnboardingReportOutcome.Ok)]
+    [InlineData(ImportBatchStageRuns.StatusRunning, true, OnboardingReportOutcome.RunOpen)]
+    public async Task ABaselineRun_DoesNotHideTheReport_AndAnotherOpenRunBesideItDoes(int status, bool another, OnboardingReportOutcome expected)
+    {
+        var (world, _) = Validated(blocks: false);
+        world.BatchRow["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Baselining);
+        world.AddRun(ImportBatchStageRuns.BaselineStage, status);
+        if (another) world.AddRun("profile", ImportBatchStageRuns.StatusRunning);
+
+        (await world.ReadReportAsync()).Outcome.Should().Be(expected);
+    }
+
     [Theory]
     [InlineData(true, "batchId")]
     [InlineData(true, "blocked")]

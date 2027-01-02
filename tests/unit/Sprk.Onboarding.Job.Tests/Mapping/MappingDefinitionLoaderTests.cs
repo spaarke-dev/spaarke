@@ -1,5 +1,6 @@
 using System.Globalization;
 using FluentAssertions;
+using Spaarke.Dataverse.Bulk;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Registry;
 using Xunit;
@@ -240,7 +241,7 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     public void Load_MatchOn_IsRefusedOnEveryPersonAndEveryAccessGivingColumn_AndOnNoOther()
     {
         var tables = _fixture.Get<TableDescriptorRegistry>();
-        var (refused, taken) = (new List<string>(), new List<string>());
+        var (refused, taken, late) = (new List<string>(), new List<string>(), new List<string>());
         foreach (var (table, lookup) in tables.All.SelectMany(table => table.ParentLookups.Where(l => !l.Reference).Select(l => (table, l))))
         {
             var result = _fixture.Loader.Load($$"""
@@ -254,7 +255,13 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
                     children:
                       {{lookup.Column}}: { parent: parents, matchOn: {{tables.Find(lookup.TargetTable)!.Columns[0]}}, fn: trim, args: [NAME] }
                 """);
-            (result.Errors.Count == 0 ? taken : refused).Add($"{table.Table}.{lookup.Column}");
+            var errors = result.Errors.Where(error => error.Code != BulkWriteCodes.DeferredColumnRefused).ToList();
+            if (errors.Count < result.Errors.Count)
+            {
+                late.Add($"{table.Table}.{lookup.Column}");
+            }
+
+            (errors.Count == 0 ? taken : refused).Add($"{table.Table}.{lookup.Column}");
             result.Errors.Where(error => error.Line != 9).Should().BeEmpty();
         }
 
@@ -264,6 +271,94 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
             .Where(column => tables.Find(column.Key)?.Holds(column.Column) == true).Select(column => $"{column.Key}.{column.Column}");
         refused.Should().BeEquivalentTo(people.Union(access)).And.Contain("sprk_matter.sprk_assignedlawfirm1");
         taken.Should().Contain(["sprk_matter.sprk_billingfirm", "sprk_event.sprk_regardingmatter"]);
+        late.Should().BeEquivalentTo(
+            ["sprk_event.sprk_regardingevent", "sprk_event.sprk_regardingcommunication"],
+            "every shipped lookup of the second pass that files its row is refused, and the organisation's contacts are not");
+    }
+
+    // ── Rules of the load ────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A lookup of the second pass that files the row: refused whichever way the mapping fills it.</summary>
+    [Theory]
+    [InlineData("sprk_regardingevent", "sprk_event")]
+    [InlineData("sprk_regardingcommunication", "sprk_communication")]
+    public void Load_ADeferredLookupThatFilesTheRow_IsRefusedWithItsCode(string lookup, string target)
+    {
+        var yaml = $$"""
+            mapping:
+              name: Sample parents
+              source: { system: legacy-ipms, format: csv }
+              entities:
+                children: { table: sprk_event, source: C, fields: { sprk_sourceid: { fn: source_key, args: [ID] } } }
+                parents: { table: {{target}}, source: P, order: 1, fields: { sprk_sourceid: { fn: source_key, args: [ID] } } }
+              relationships:
+                children:
+                  {{lookup}}: { parent: parents, fn: parent_key, args: [PARENT] }
+            """;
+
+        ErrorsOf(yaml).Should().Equal(new MappingLoadError(
+            9, $"The lookup '{lookup}' of the table 'sprk_event' waits for the second pass, and only the first pass may fill it: it says what the record is filed under.",
+            "onboarding.deferred_column_refused"));
+    }
+
+    /// <summary>No shipped descriptor leaves a column to the second pass that a trigger policy may test, so the test has one of its own. Both
+    /// ways to fill it: a relationship, and a person by <c>user_ref</c>.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Load_ADeferredLookupThatATriggerPolicyMayTest_IsRefusedWithItsCode(bool isAField)
+    {
+        TableDescriptorFile[] files = [.. TableDescriptorFile.Embedded().Select(file => file.Name != "sprk_organization.json" ? file : file with
+        {
+            Json = file.Json.Replace("\"codeColumns\": [", "\"codeColumns\": [\"sprk_billingcontact\",", StringComparison.Ordinal),
+        })];
+        var loader = new MappingDefinitionLoader(
+            new TableDescriptorRegistry(files, Spaarke.Dataverse.Invariants.RecordInvariants.Entries), _fixture.Functions, _fixture.Get<QualityRuleRegistry>());
+        string Yaml(string column) => $$"""
+            mapping:
+              name: Sample parents
+              source: { system: legacy-ipms, format: csv }
+              entities:
+                firms: { table: sprk_organization, source: F, fields: { sprk_sourceid: { fn: source_key, args: [ID] }{{(isAField ? $", {column}: {{ fn: user_ref, args: [CONTACT] }}" : "")}} } }
+                people: { table: contact, source: P, fields: { sprk_sourceid: { fn: source_key, args: [ID] } } }
+            {{(isAField
+                ? "  users: { departedPolicy: { kind: placeholder, upn: departed@example.test }, map: { AOLD: { kind: contact, sourceKey: P-100 } } }"
+                : $"  relationships: {{ firms: {{ {column}: {{ parent: people, fn: parent_key, args: [CONTACT] }} }} }}")}}
+            """;
+
+        var (tested, other) = (loader.Load(Yaml("sprk_billingcontact")).Errors, loader.Load(Yaml("sprk_primarycontact1")).Errors);
+
+        tested.Should().ContainSingle().Which.Should().Match<MappingLoadError>(error =>
+            error.Code == "onboarding.deferred_policy_column_refused" && error.Line == (isAField ? 5 : 7) && error.Reason.Contains("'sprk_billingcontact'"));
+        other.Should().BeEmpty();
+    }
+
+    /// <summary>A captured message is never updated because a row matches it. Leaving it as it is, or asking a person, stays possible, and
+    /// so does an update of another table.</summary>
+    [Theory]
+    [InlineData("sprk_communication", "update", true)]
+    [InlineData("sprk_communication", "skip", false)]
+    [InlineData("sprk_communication", "flag", false)]
+    [InlineData("sprk_matter", "update", false)]
+    public void Load_AnUpdateByAMatch_IsRefusedOnTheTablesThatNeverTakeOne(string table, string onMatch, bool isRefused)
+    {
+        var name = _fixture.Get<TableDescriptorRegistry>().Find(table)!.NameColumns[0];
+        var yaml = $$"""
+            mapping:
+              name: Sample match
+              source: { system: legacy-ipms, format: csv }
+              entities:
+                rows: { table: {{table}}, source: R, fields: { sprk_sourceid: { fn: source_key, args: [ID] }, {{name}}: { fn: trim, args: [NAME] } } }
+              qualityRules:
+                rows:
+                  dedupe:
+                    by_name: { key: [{{name}}], withinSource: flag, againstDataverse: {{onMatch}} }
+            """;
+
+        var errors = _fixture.Loader.Load(yaml).Errors;
+
+        errors.Select(error => (error.Line, error.Code)).Should().Equal(isRefused ? [(9, "onboarding.match_update_refused")] : Array.Empty<(int, string?)>());
+        Spaarke.Dataverse.Invariants.RecordInvariants.NeverUpdatedByAMatch.Should().Equal("sprk_communication");
     }
 
     /// <summary>A lookup to a user or a team, which no shipped descriptor has: whatever rule names it, the mapping is refused.</summary>

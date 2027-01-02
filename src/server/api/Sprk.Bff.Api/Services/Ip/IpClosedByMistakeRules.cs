@@ -119,7 +119,7 @@ internal enum IpLapseAnswer
     /// <summary>Nothing says that the right lapsed for this period: it is paid, not payable, cancelled, or still open and not abandoned.</summary>
     DoNotLapse,
 
-    /// <summary>The period is abandoned, or already recorded as lapsed.</summary>
+    /// <summary>The period is abandoned or not paid, or already recorded as lapsed.</summary>
     Lapse,
 
     /// <summary>The period is stated as closed by mistake, so nobody has said yet how it ended; or its outcome is one that this code does not know. It is told to a
@@ -184,7 +184,7 @@ internal static class IpClosedByMistakeRules
         ArgumentNullException.ThrowIfNull(row);
         ArgumentNullException.ThrowIfNull(inForce);
         return inForce.Any(s => IsAbout(s, row)) || !IpFactCodes.IsKnownOutcome(row.Outcome) ? IpLapseAnswer.NotKnownYet
-            : row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IpReinstatementRules.IsAbandoned(row) ? IpLapseAnswer.Lapse
+            : row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || row.Outcome == IpFactCodes.OutcomeNotPaid || IpReinstatementRules.IsAbandoned(row) ? IpLapseAnswer.Lapse
             : IpLapseAnswer.DoNotLapse;
     }
 

@@ -466,6 +466,38 @@ public sealed partial class DecisionRecordWriterIpCloseTests
         }
     }
 
+    /// <summary>The reason of a lapse after an unanswered office letter is a reason of its own, with the data of the fee's lapse: it is never read as that one.</summary>
+    [Fact]
+    public void TheLapseOfAnAnswer_IsASeedReasonOfItsOwn_WithTheDataOfTheLapseOfAFee()
+    {
+        using var seed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "seed-data", "reference",
+            "sprk_ipclosedreason_ref.json")));
+        var rows = seed.RootElement.GetProperty("rows").EnumerateArray().ToList();
+        System.Text.Json.JsonElement Row(string code) => rows.Single(r => r.GetProperty("sprk_code").GetString() == code);
+        var (answer, fee) = (Row("LAPSED_ANSWER"), Row("LAPSED"));
+
+        answer.GetProperty("sprk_name").GetString().Should().Be("Lapsed (answer to the office missed)");
+        answer.GetProperty("sprk_nonroutine").GetBoolean().Should().BeFalse();
+        string[] own = ["sprk_ipclosedreason_refid", "sprk_code", "sprk_name", "sprk_sourcenote"];
+        IEnumerable<(string, string)> Rest(System.Text.Json.JsonElement row) =>
+            row.EnumerateObject().Where(p => !own.Contains(p.Name)).Select(p => (p.Name, p.Value.GetRawText()));
+        Rest(answer).Should().Equal(Rest(fee));
+        rows.Select(r => r.GetProperty("sprk_ipclosedreason_refid").GetString()).Should().OnlyHaveUniqueItems();
+        DecisionActionCatalog.IpCloseActionCodeByClosedReason.Should().NotContainKey("LAPSED_ANSWER");
+    }
+
+    /// <summary>The seeder of a new environment does not take the closed reasons, so this row reaches none by itself (release-order.md).</summary>
+    [Fact]
+    public void TheSeederOfANewEnvironment_DoesNotTakeTheClosedReasons()
+    {
+        var folder = Path.Combine(RepoRoot(), "src", "server", "services", "Sprk.Provisioning.ControlPlane.Core");
+        var files = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(folder, "*.csproj"))
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)).Select(File.ReadAllText).ToList();
+
+        files.Should().Contain(text => text.Contains("sprk_eventtype_ref", StringComparison.Ordinal), "the files that name the tables are looked at");
+        files.Should().NotContain(text => text.Contains("sprk_ipclosedreason_ref", StringComparison.Ordinal));
+    }
+
     private static string RepoRoot()
     {
         var dir = AppContext.BaseDirectory;

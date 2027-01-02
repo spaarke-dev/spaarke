@@ -21,7 +21,8 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         var noLease = new Mock<IScheduledJobLease>(MockBehavior.Strict).Object;
         var decisions = new IpRenewalDecisionWriter(
-            _entities.Object, noLease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync, TimeProvider.System,
+            _entities.Object, noLease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,
+            Shared.Ip.IpPeriodCloseSamples.NoDecisionChange, TimeProvider.System,
             Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), Shared.Ip.IpPeriodCloseSamples.MistakeReader(_entities.Object), _decisionLog);
         return new IpRenewalPeriodWriter(_entities.Object, _resolver, noLease, decisions, Shared.Ip.IpReinstatementSamples.Reader(_entities.Object), _restamper, _log).WouldCreateAsync(period, ct);
     }
