@@ -4450,3 +4450,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5214 (IP): AGREE at 6f0e0b895e7d92fdc63123a54412d5c590542996, by reading; must be live before `Rules:IpRenewals:Enabled`.
 - 2027-01-02: IP lapse slice A: contract text agreed with points before code (private notes); one review pass, full SHA to uac-r2.
 - 2027-01-02: PR 5214 landed as 71096bde96db86a3732f1edf73c1af31035d42a4; tree checked against the agreed head.
+- 2027-01-02: PR 5212 (onboarding 045b) landed as 5799b047d168e7583dcf90d633851dad1aa2ed4c; tree checked against the agreed head.
