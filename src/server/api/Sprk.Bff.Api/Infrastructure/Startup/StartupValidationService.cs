@@ -19,7 +19,8 @@ public class StartupValidationService : IHostedService
     private readonly IConfiguration? _configuration;
 
     /// <param name="configuration">uac-r2 task 197b: the raw settings, read only to report a retired key that still carries a
-    /// value (<c>ExternalTeamShareSynchronizer.ReportRetiredSettings</c>). Optional; the container always supplies it.</param>
+    /// value (<c>ExternalTeamShareSynchronizer.ReportRetiredSettings</c>) and a key whose value has no effect
+    /// (<c>PromptShieldService.ReportIgnoredSetting</c>). Optional; the container always supplies it.</param>
     public StartupValidationService(
         ILogger<StartupValidationService> logger,
         IOptions<GraphOptions> graphOptions,
@@ -66,7 +67,10 @@ public class StartupValidationService : IHostedService
 
             // uac-r2 task 197b: a retired setting that still has a value is reported (key only), never silently ignored.
             if (_configuration is not null)
+            {
                 Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer.ReportRetiredSettings(_configuration, _logger);
+                Sprk.Bff.Api.Services.Ai.Safety.PromptShieldService.ReportIgnoredSetting(_configuration, _logger);
+            }
 
             return Task.CompletedTask;
         }

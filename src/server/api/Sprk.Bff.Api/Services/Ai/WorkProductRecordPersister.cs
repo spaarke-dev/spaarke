@@ -223,6 +223,17 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
                 $"{mapping.HostEntity}.{mapping.TargetField}, which is not written: {writerOnly.Reason} Fix the registry row.");
         }
 
+        // The message columns of a communication are written only by the services that own message rows: a registry row that
+        // targets one is refused as a bad mapping, as above, before anything is written.
+        if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseMessageColumns(
+                mapping.HostEntity, [mapping.TargetField]) is { } messageColumn)
+        {
+            throw new InvalidOperationException(
+                $"Work-product persistence for output '{entry.Key}': registry row for topic '{topic}' targets " +
+                $"{mapping.HostEntity}.{mapping.TargetField}, which is not written: {messageColumn.Reason} ({messageColumn.RefusalCode}). " +
+                "Fix the registry row.");
+        }
+
         // ── 2. Derive the envelope VERBATIM from the stored ledger entry (ADR-040: the
         // ledger SessionOutput is the source the persisted envelope derives from).
         var envelopeJson = JsonSerializer.Serialize(

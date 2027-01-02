@@ -1288,6 +1288,14 @@ internal sealed partial class RecordCreationService
         // Task 018b-K2: a rule aimed at a column an app-only write is refused (InheritedAccessPermission.RefuseAppOnlyWrite) is
         // dropped with a warning that names the column and the refusal code. Mapping never refuses (FR-08).
         rules = DropAppOnlyRefusedRules(table, rules, warnings);
+        // The message columns of a communication are not filled at create, empty or not. The rule itself is valid, so the person is
+        // not warned and one log line counts them: a send applies a rule from an analysis to an empty subject or body
+        // (SendTimeFieldMapping).
+        var messageRules = rules.RemoveAll(r =>
+            r.TargetField is { } target && RecordTableRules.RefuseMessageColumns(table, [target]) is not null);
+        if (messageRules > 0)
+            _logger.LogInformation("[RECORD-CREATE] {Count} field-mapping rule(s) of profile {ProfileId} target a message column of {Table}; " +
+                                   "not applied at create", messageRules, profile.Id, table);
         // spaarke-ip-module-r1: a rule that reads a right's value record is dropped with a warning, before a source column is collected.
         warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => new RecordCreationWarning(
             RecordCreationWarning.MappingRuleSkippedCode, r.TargetField, IpFamilyValues.RuleSkippedWarning(r.TargetField))));

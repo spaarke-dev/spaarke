@@ -194,6 +194,13 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     public bool PutsArgumentsInPrompt => false;
 
     /// <inheritdoc />
+    /// <remarks>
+    /// True: it reads the matter as the caller, calls the model and returns the summary. What saves the summary is the disposition of its
+    /// Binding (<see cref="BindingDisposition.WorkProduct"/>), which <see cref="DispositionRoutability"/> lists as writing.
+    /// </remarks>
+    public bool OnlyReads => true;
+
+    /// <inheritdoc />
     /// <returns>The normalized <c>sum-chat-v1</c> output as a <see cref="JsonElement"/>.</returns>
     public virtual async Task<object?> ExecuteAsync(CodedWorkflowContext context, CancellationToken cancellationToken)
     {
