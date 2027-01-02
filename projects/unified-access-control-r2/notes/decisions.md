@@ -4438,3 +4438,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: consolidation-r1 second email PR: AGREE at a2438bb53c41db5efc3a56bb816bb6ed3bb0bc40, by reading, valid once its complete run is green; lands after message columns; a merge conflict with the writes PR comes back.
 - 2027-01-02: onboarding 041 live check on dev closed: first scheduled nightly run on build 129 succeeded (numbers from onboarding, accepted).
 - 2027-01-02: rules 405o S2c-2: four build questions answered (private notes); full SHA due after PR 5208 is on master.
+- 2027-01-02: rules 405o S2c-2: order of switch-on and kept decisions agreed with conditions (private notes).
