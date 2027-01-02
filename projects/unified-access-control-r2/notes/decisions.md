@@ -4478,3 +4478,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5230 (consolidation-r1, time limit) LANDED as ef6440ebeea261721cdb575a550b8884d5ebf187; tree checked against the agreed head 6c2ddb201d.
 - 2027-01-02: PR 5223 (onboarding 037 slice 2) LANDED as 855295b525f10fe3014799e35a8479f4eda055c4; tree checked against the agreed head 0ddf7391ae. One local time-out test outside the change: issue 5234, accepted (passed online at the same commit).
 - 2027-01-02: PR 5231: AGREE moved to 332a14c0c482bfd5f1418ca8db64a78241047361 (lint and type fixes, clean master merge). The tests of both controls must have passed on this head.
+- 2027-01-02: PR 5233 (second email PR): AGREE moved to a059d55b22b8a95a1aedc33281fc6f326c8d72cd (one client commit: the quoted email is also found as lines of a paragraph).
