@@ -231,6 +231,15 @@ public sealed partial class DoNotRenewExecutionTests
 
         private bool ReadsTheFamily() => ++FamilyReads == _familyLost || (_familyStaysLost && FamilyReads > _familyLost);
 
+        /// <summary>Whether the right names its family, and whether that family's row is there, from now on.</summary>
+        public void SetFamily(bool named, bool found)
+        {
+            _rows.Row("sprk_ipright", Right)["sprk_familyid"] = named ? InMemoryEntityWorld.Ref("sprk_ipfamily", Family) : null;
+            _rows.Remove("sprk_ipfamily", Family);
+            if (found)
+                _rows.Add("sprk_ipfamily", Family, ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)));
+        }
+
         /// <summary>The right is in another family from now on.</summary>
         public void MoveTheRight()
         {

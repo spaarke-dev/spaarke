@@ -38,6 +38,9 @@ internal static class RenewalReadCodes
     /// <summary>The facts and the renewal rows are not of one moment.</summary>
     internal const string RowsDiffer = "renewal_check.facts_and_rows_differ";
 
+    /// <summary>The row of the family the right names is not found (<see cref="RenewalRightRead.WithoutFamily"/>).</summary>
+    internal const string FamilyNotFound = "renewal_check.family_not_found";
+
     /// <summary>The attempts of the right could not be read.</summary>
     internal const string AttemptsUnavailable = "renewal_check.attempts_unavailable";
 
@@ -77,7 +80,38 @@ internal static class RenewalCompletionReasons
 /// <param name="RightId">The right.</param>
 /// <param name="Code">"Could not check": one of <see cref="RenewalReadCodes"/>.</param>
 /// <param name="Right">What was read.</param>
-internal sealed record RenewalRightRead(Guid RightId, string? Code, RenewalCheckRight? Right);
+internal sealed record RenewalRightRead(Guid RightId, string? Code, RenewalCheckRight? Right)
+{
+    /// <summary>With <see cref="RenewalReadCodes.FamilyNotFound"/>: what was read of the right beside its facts; null with any other code.</summary>
+    public RenewalRightWithoutFamily? WithoutFamily { get; init; }
+}
+
+/// <summary>A right whose family's row is not found, so that it has no facts and the rules were not asked.</summary>
+/// <param name="Right">Its Tasks, rows, claims and Actions. It has no slots, and nothing that only facts say.</param>
+/// <param name="IsManaged">It is not closed, and its own renewal scope is not off.</param>
+internal sealed record RenewalRightWithoutFamily(RenewalCheckRight Right, bool IsManaged)
+{
+    /// <summary>
+    /// The due date, where one is known, of each sign that a period of the right is not settled: a slot's expected period as the last check remembers it, an open row, an open Task, and an
+    /// evaluation that ended because the family was not known and that nothing followed. Without facts the rules cannot say what is expected. Empty when the engine does not manage the right.
+    /// </summary>
+    internal IReadOnlyList<LocalDate?> Unsettled(RenewalCheckRows stored, RenewalCheckRuns runs)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        ArgumentNullException.ThrowIfNull(runs);
+        if (!IsManaged)
+            return [];
+        var remembered = stored.SlotsOf(Right.RightId).Select(slot => stored.Slot(new RenewalCheckKey(Right.RightId, slot))).OfType<RenewalSlotRow>();
+        var ended = runs.Known.GroupBy(r => r.ActionId).Select(r => r.Last()).Where(r => RenewalAttemptRules.IsOfTheFamily(r.FailedWith));
+        return
+        [
+            .. remembered.Where(s => s.ExpectedPeriod is { } period && !Right.IsEnded(period)).Select(s => s.DueDate),
+            .. Right.Rows.Where(r => r is { Trusted: true, Outcome: { } outcome } && RenewalCheckRight.EndOf(outcome) == RenewalPeriodEnd.None && !Right.IsEnded(r.Period)).Select(r => r.DueDate),
+            .. Right.Tasks.Where(t => t.Row.Counts && !t.IsUnverified && t.Row.State == RenewalTaskState.Open && !Right.IsEnded(t.Row.Period)).Select(t => t.Row.DueDate),
+            .. ended.Where(r => !Right.StandsAfter(Right.Completions.FirstOrDefault(a => a.Id == r.ActionId)?.Period ?? 0)).Select(_ => (LocalDate?)null),
+        ];
+    }
+}
 
 /// <summary>What became of the inputs of a stored fingerprint.</summary>
 internal enum RenewalStoredInputs
@@ -169,6 +203,9 @@ internal sealed record RenewalCheckRight
 
     /// <summary>The right is closed, by its facts' lifecycle.</summary>
     public required bool Closed { get; init; }
+
+    /// <summary>The right names no family, or that family's row is not found. A renewal decision needs the right's family, so nothing is started.</summary>
+    public bool FamilyIsUnknown { get; init; }
 
     /// <summary>One entry for each slot, never empty. A right no slot covers has one entry whose slot is null.</summary>
     public required IReadOnlyList<RenewalCheckSlot> Slots { get; init; }

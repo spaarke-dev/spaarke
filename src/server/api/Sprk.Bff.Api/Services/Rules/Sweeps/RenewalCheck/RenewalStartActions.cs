@@ -151,6 +151,7 @@ internal sealed class RenewalStartActions
         NotChecked = record.NotChecked,
         PlannedAgain = record.Period is { } period && planned?.NewestAttempts.ContainsKey(period) == true,
         HeldPeriods = [.. right.HeldItems.Where(h => h.Slot == record.Key.Slot).Select(h => h.Period)],
+        FamilyIsUnknown = right.FamilyIsUnknown,
     };
 
     private async Task<bool> IsActiveAsync(Guid rightId, CancellationToken ct)
@@ -276,6 +277,7 @@ internal sealed class RenewalStartActions
             .ToDictionary(k => RunRecorder.RunIdFor(actionId, rightId, k.ToString()));
         return [.. (await _runs.ReadRunsAsync(keys.Keys, ct).ConfigureAwait(false)).Select(r => (r.Run, Key: keys[r.RowId])).OrderBy(r => r.Key.Attempt)
             .Select(r => new RenewalAttemptRun(
-                r.Key.Attempt, RunRecorder.IsTrustedRunOf(r.Run, actionId, rightId, r.Key.ToString()), RenewalAttemptRules.AppliedNothing(r.Run, actionId, rightId, r.Key)))];
+                r.Key.Attempt, RunRecorder.IsTrustedRunOf(r.Run, actionId, rightId, r.Key.ToString()),
+                RenewalAttemptRules.AppliedNothing(r.Run, actionId, rightId, r.Key) || RenewalAttemptRules.EndedForTheFamily(r.Run, actionId, rightId, r.Key)))];
     }
 }
