@@ -167,6 +167,7 @@ public sealed class EventReaderInventoryGuardTests
         ["services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/DataverseWebApiRecordTypeSeeder.cs"] = (EventReading.NamesOnly, 1, "seed data"),
         ["services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/ExternalRecordEventsGridConfiguration.cs"] = (EventReading.NamesOnly, 6, "seed data: a grid by its record, as ExternalDataService"),
         ["services/Sprk.Provisioning.ControlPlane.Core/Handlers/GuestExternalFlag/ExternalAccessSwitches.cs"] = (EventReading.NamesOnly, 2, "column switches"),
+        ["services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/MonitoringFlagProfilesSetup.cs"] = (EventReading.NamesOnly, 2, "the tables whose column permissions a provisioning run sets"),
         ["shared/Spaarke.Dataverse/Bulk/SourceKey.cs"] = (EventReading.NamesOnly, 1, "the tables whose rows a load may create with the Don't Monitor stamp"),
         ["shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs"] = (EventReading.NamesOnly, 9, "the stamp's topology"),
         ["shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] = (EventReading.NamesOnly, 1, "a document's link to an event"),

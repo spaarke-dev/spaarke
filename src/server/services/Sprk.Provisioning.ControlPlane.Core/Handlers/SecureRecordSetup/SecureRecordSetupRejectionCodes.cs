@@ -415,11 +415,38 @@ public static class SecureRecordSetupRejectionCodes
     public const string OntologyWriterTeamAccess = "secure_setup.ontology_writer_team_access";
 
     /// <summary>
-    /// S24: the ontology writer is a direct member of a field-security profile other than the three ontology-writer profiles,
+    /// S24: the ontology writer is a direct member of a field-security profile other than the three ontology-writer profiles
+    /// and (S32) the monitoring-flag Reader,
     /// or (task 267) its unit's default team is a member of ANY field-security profile (QuarantineRequired: nothing is
     /// removed here).
     /// </summary>
     public const string OntologyWriterHoldsOtherProfile = "secure_setup.ontology_writer_holds_other_profile";
+
+    // ---- S32 (spaarke-data-onboarding-r1 task 041): the monitoring-flag profiles ----
+
+    /// <summary>
+    /// S32: a monitoring-flag profile is missing or ambiguous, a table lacks the secured column, or a profile lacks a right
+    /// (Resumable: import the SpaarkeMaster release that ships them, H6).
+    /// </summary>
+    public const string MonitoringFlagProfilesIncomplete = "secure_setup.monitoring_flag_profiles_incomplete";
+
+    /// <summary>
+    /// S32: a monitoring-flag profile grants more than its codified rights, or another profile may create or update the column
+    /// (QuarantineRequired: nothing is removed here).
+    /// </summary>
+    public const string MonitoringFlagProfileGrantsMore = "secure_setup.monitoring_flag_profile_grants_more";
+
+    /// <summary>S32: an expected application user is missing, found twice, or not the one H10 recorded (Resumable).</summary>
+    public const string MonitoringFlagUserUnresolved = "secure_setup.monitoring_flag_user_unresolved";
+
+    /// <summary>S32: the Reader or Writer profile has a member that is not expected (QuarantineRequired: nothing is removed here).</summary>
+    public const string MonitoringFlagProfileHasOtherMember = "secure_setup.monitoring_flag_profile_has_other_member";
+
+    /// <summary>S32: the Stamp profile has a member: an import window seems to be open (Resumable: its closing step ends it).</summary>
+    public const string MonitoringFlagStampHasMember = "secure_setup.monitoring_flag_stamp_has_member";
+
+    /// <summary>S32: a membership is not visible after it was added (Resumable).</summary>
+    public const string MonitoringFlagNotConfigured = "secure_setup.monitoring_flag_not_configured";
 
     // ---- S24 (#3780, owner decision OQ-1 (a), 2026-12-06): the External Collaborators unit's default team ----
 

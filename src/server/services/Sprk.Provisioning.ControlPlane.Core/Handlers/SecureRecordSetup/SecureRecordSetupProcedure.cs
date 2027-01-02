@@ -25,7 +25,8 @@
 // one privilege and its holders are verified only, and only the user-to-role association is written — plus S30 (the External
 // Collaborators unit and role; ExternalCollaboratorsSetup) and S31 (rules-engine-r1 Q-700-1): the memberless product content
 // owner team and its role in the ROOT unit from config/product-content-owner-role.json (ProductContentOwnerTeamSetup; deferred,
-// nothing written, where metadata lacks a declared table).
+// nothing written, where metadata lacks a declared table) — plus S32 (spaarke-data-onboarding-r1 task 041): the memberships of
+// the three monitoring-flag profiles (MonitoringFlagProfilesSetup).
 // Every step READS first and writes only what is missing, so a second run against a configured environment performs no
 // write at all.
 //
@@ -40,7 +41,7 @@
 //      S11 reader profile ↔ every default team but the ontology writer unit's → S12 writer profile ↔ the BFF's
 //      application users → S16 identity-link reader profile ↔ every default team but the ontology writer unit's → S17
 //      identity-link writer profile ↔ the BFF's application users → S20 standing-grant profile → S23 runtime role → S24
-//      ontology writer role (its unit's copy) and profiles → S25 "Spaarke Basic User" on the customer unit's default team
+//      ontology writer role (its unit's copy) and profiles → S32 monitoring-flag profiles → S25 "Spaarke Basic User" on the customer unit's default team
 //      → S29 "Spaarke Decision Record Reader" on the BFF's application users → S13 NULL flags → S31 product content owner
 //      team, role and privileges, and LAST the root role on that team (the last write of H7b).
 //   3. Verify (S9): re-read the end state; anything but the codified state is a refusal.
@@ -89,6 +90,9 @@ public sealed record SecureRecordSetupRequest(
     Guid OntologyWriterBusinessUnitId,
     bool DryRun)
 {
+    /// <summary>S32: the application (client) id of each expected application user (user id to application id), from the run.</summary>
+    public IReadOnlyDictionary<Guid, Guid> ApplicationIds { get; init; } = new Dictionary<Guid, Guid>();
+
     /// <summary>S30: the External Collaborators unit and role (embedded <c>config/external-collaborator-role.json</c>).</summary>
     public ExternalCollaboratorRoleDefinition ExternalCollaboratorRole { get; init; } = ExternalCollaboratorRoleDefinition.Embedded;
 
@@ -837,10 +841,20 @@ public sealed class SecureRecordSetupProcedure
             }
             writerProfiles.Add((found[0], profileName, members));
         }
+        // S32 (read half) - the monitoring-flag profiles: expected members only, before any write. Its Reader profile is the one
+        // profile beside the three above that S24 allows the writer in.
+        var bffApplicationUsers = request.BffApplicationUserIds.Append(runtimeUser).Distinct().ToArray();
+        var monitoringFlag = await MonitoringFlagProfilesSetup.ReadAsync(dv, t, bffApplicationUsers, writerUser,
+            request.ApplicationIds, ct).ConfigureAwait(false);
+        if (monitoringFlag.Refusal is { } monitoringFlagRefusal)
+        {
+            return Refuse(monitoringFlagRefusal.Class, monitoringFlagRefusal.Code, monitoringFlagRefusal.Diagnostic + " Nothing was written.");
+        }
+        var writerAllowedProfiles = writerProfiles.Select(p => p.Id).Append(monitoringFlag.ReaderProfileId).ToArray();
         // A user holds every role of every team it is in (its unit's default team included) and every profile it or one of
         // its teams is a member of, so "exactly this role and these profiles" is checked through all of them (FR-21).
         var (writerTeamAccess, writerOtherProfiles) = await OntologyWriterExtraAccessAsync(dv, t, writerUser, writerDefaultTeam,
-            writerProfiles.Select(p => p.Id).ToArray(), ct).ConfigureAwait(false);
+            writerAllowedProfiles, ct).ConfigureAwait(false);
         if (writerTeamAccess is not null)
         {
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.OntologyWriterTeamAccess,
@@ -851,7 +865,8 @@ public sealed class SecureRecordSetupProcedure
         if (writerOtherProfiles is not null)
         {
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.OntologyWriterHoldsOtherProfile,
-                $"The {writerOtherProfiles}. The writer belongs to the three ontology-writer profiles only (FR-21). Removing a " +
+                $"The {writerOtherProfiles}. The writer belongs to the three ontology-writer profiles and " +
+                $"'{MonitoringFlagProfilesSetup.ReaderProfileName}' only (FR-21). Removing a " +
                 "membership is an operator decision; nothing is removed here. Nothing was written.");
         }
 
@@ -869,7 +884,8 @@ public sealed class SecureRecordSetupProcedure
         var externalUnit = external.Unit;
         var externalDefaultTeam = external.DefaultTeam;
         // A finding names the profiles H7b knows by name (display names only), the ontology-writer ones resolved above included.
-        var resolvedProfileNames = writerProfiles.Select(p => (p.Id, p.Name)).ToArray();
+        var resolvedProfileNames = writerProfiles.Select(p => (p.Id, p.Name))
+            .Append((monitoringFlag.ReaderProfileId, MonitoringFlagProfilesSetup.ReaderProfileName)).ToArray();
         if (externalDefaultTeam is not null
             && await ExternalCollaboratorsTeamProfilesAsync(dv, t, externalDefaultTeam, resolvedProfileNames, ct).ConfigureAwait(false)
                 is { } externalTeamAccess)
@@ -1913,6 +1929,9 @@ public sealed class SecureRecordSetupProcedure
                 () => dv.AssociateProfileUserAsync(t, profile.Id, writerUser, ct)).ConfigureAwait(false);
         }
 
+        // S32 - the monitoring-flag profiles' missing memberships (the ones the read half found).
+        await MonitoringFlagProfilesSetup.WriteAsync(dv, t, monitoringFlag, Write, ct).ConfigureAwait(false);
+
         // S25 - the customer unit's default team holds the customer-unit copy of "Spaarke Basic User". Only the missing
         // association is written; no role is ever removed from the team.
         if (customerDefaultTeamRoles.All(r => r.Id != basicUserRole.Id))
@@ -1993,6 +2012,15 @@ public sealed class SecureRecordSetupProcedure
         {
             problems.Add($"BFF runtime user {runtimeUser} does not hold '{OntologyServiceRoleName}' ({ontologyRoleId}) after it was assigned");
         }
+        // S32 verify: the read half again. What it refuses now appeared during the run; a membership still missing is a write
+        // not yet visible (Resumable), returned below, after the checks that quarantine.
+        var monitoringFlagAfter = await MonitoringFlagProfilesSetup.ReadAsync(dv, t, bffApplicationUsers, writerUser,
+            request.ApplicationIds, ct).ConfigureAwait(false);
+        if (monitoringFlagAfter.Refusal is { } monitoringFlagAfterRefusal)
+        {
+            return Refuse(monitoringFlagAfterRefusal.Class, monitoringFlagAfterRefusal.Code,
+                monitoringFlagAfterRefusal.Diagnostic + " (Re-read after the writes.)");
+        }
         // S24 verify. A missing role or membership is a write not yet visible (Resumable). Anything MORE than that appeared
         // between the read and now, and nothing here removes it (QuarantineRequired, like the read half).
         var writerProblems = new List<string>();
@@ -2022,7 +2050,7 @@ public sealed class SecureRecordSetupProcedure
             }
         }
         var (verifyTeamAccess, verifyOtherProfiles) = await OntologyWriterExtraAccessAsync(dv, t, writerUser, writerDefaultTeam,
-            writerProfiles.Select(p => p.Id).ToArray(), ct).ConfigureAwait(false);
+            writerAllowedProfiles, ct).ConfigureAwait(false);
         if (verifyTeamAccess is not null)
         {
             writerExtras.Add(verifyTeamAccess);
@@ -2034,7 +2062,7 @@ public sealed class SecureRecordSetupProcedure
         if (writerExtras.Count > 0)
         {
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.OntologyWriterNotConfigured,
-                "The ontology writer holds more than its role and its three profiles after the writes: " +
+                "The ontology writer holds more than its role and its allowed profiles after the writes: " +
                 string.Join("; ", writerExtras.Concat(writerProblems).Concat(problems)) +
                 ". Something changed the writer between the read and the re-read; nothing is removed here - an operator decides.");
         }
@@ -2055,6 +2083,12 @@ public sealed class SecureRecordSetupProcedure
                 : "Something added it between the read and the re-read (H7b never adds this unit's team to a profile).";
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
                 $"The {externalVerifyAccess} after the writes. {cause} {ExternalCollaboratorsTeamRemedy} Nothing is removed here.");
+        }
+        if (monitoringFlagAfter.Missing.Count > 0)
+        {
+            return Refuse(FailureClass.Resumable, SecureRecordSetupRejectionCodes.MonitoringFlagNotConfigured,
+                string.Join("; ", monitoringFlagAfter.Missing.Select(m => $"application user {m.UserId} is not a member of '{m.ProfileName}'")) +
+                " after the writes.");
         }
         // S30 verify: the unit H7b read or created is the one Dataverse finds by name, and its team and role have the codified
         // shape. Declared privileges not yet visible are a write still applying (Resumable); any other gap appeared between the
@@ -2516,7 +2550,7 @@ public sealed class SecureRecordSetupProcedure
         return new(unit, defaultTeams[0], null);
     }
 
-    private static string Ids(IEnumerable<Guid> ids)
+    internal static string Ids(IEnumerable<Guid> ids)
     {
         var list = ids.ToArray();
         var shown = string.Join(", ", list.Take(NamedPrincipalLimit));

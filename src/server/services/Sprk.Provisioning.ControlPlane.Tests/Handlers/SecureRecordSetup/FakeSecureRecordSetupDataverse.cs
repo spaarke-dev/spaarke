@@ -128,6 +128,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     /// <summary>Optional fault: thrown by every member whose name the predicate accepts.</summary>
     internal Func<string, Exception?>? Fault { get; set; }
 
+    /// <summary>Optional fault for ONE profile's member list: ("users" or "teams", profile id).</summary>
+    internal Func<string, Guid, Exception?>? ProfileMembersFault { get; set; }
+
     /// <summary>Optional: runs after each recorded write - a change another actor makes between the read and the re-read.</summary>
     internal Action<string>? OnWrite { get; set; }
 
@@ -295,6 +298,7 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         dv.OntologyWriterFieldWritersProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterFieldWritersProfileName);
         dv.OntologyWriterFirmReasonProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterFirmReasonProfileName);
         dv.OntologyWriterIpRightProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterIpRightProfileName);
+        dv.SeedMonitoringFlagProfiles();
         dv.OntologyRoleId = dv.AddRole(dv.CustomerUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName, parentRootRoleId: dv.RootOntologyRoleId);
         dv.WriterOntologyRoleId = dv.AddRole(dv.WriterUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName, parentRootRoleId: dv.RootOntologyRoleId);
 
@@ -318,6 +322,64 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         dv.RolePrivileges[dv.RootDecisionReaderRoleId][Guid.NewGuid()] = ("prvReadsprk_DecisionRecord", "Global");
         dv.SeedExternalCollaboratorMetadata(ExternalCollaboratorRoleDefinition.Embedded);
         return dv;
+    }
+
+    // ---- S32: the monitoring-flag profiles, by the names, tables and rights SpaarkeMaster ships (literals; the column is the constant, which the package pins) ----
+
+    internal static readonly string[] MonitoringFlagTables =
+    [
+        "sprk_budget", "sprk_budgetrevision", "sprk_servicerequest", "sprk_todo", "sprk_workassignment",
+        "sprk_project", "sprk_matter", "sprk_event", "sprk_communication", "sprk_invoice",
+    ];
+
+    internal Guid MonitoringReaderProfileId { get; private set; }
+    internal Guid MonitoringWriterProfileId { get; private set; }
+    internal Guid MonitoringStampProfileId { get; private set; }
+
+    /// <summary>S32: permissions on other columns, and "read unmasked" grants, by profile (added to the ones on the column).</summary>
+    internal List<(Guid ProfileId, SecureSetupProfileFieldPermission Permission)> ExtraProfilePermissions { get; } = [];
+
+    /// <summary>S32: a second systemuser with the application id of the key.</summary>
+    internal Dictionary<Guid, Guid> SecondUserWithApplicationId { get; } = [];
+
+    /// <summary>S32: what H7b hands the procedure (user id to application id).</summary>
+    internal Dictionary<Guid, Guid> ApplicationIds => new[] { BffAppUser, MiAppUser, WriterAppUser }.ToDictionary(u => u, u => UserApplicationId[u]!.Value);
+
+    private void SeedMonitoringFlagProfiles()
+    {
+        MonitoringReaderProfileId = AddProfile("Spaarke Monitoring Flag Reader");
+        MonitoringWriterProfileId = AddProfile("Spaarke Monitoring Flag Writer");
+        MonitoringStampProfileId = AddProfile("Spaarke Onboarding Monitoring Flag Stamp");
+        var permissions = ColumnPermissions(MonitoringFlagProfilesSetup.Column);
+        foreach (var table in MonitoringFlagTables)
+        {
+            SecuredColumns[ColumnKey(table, MonitoringFlagProfilesSetup.Column)] = true;
+            permissions.Add(new SecureSetupFieldPermission(MonitoringReaderProfileId, table, 4, 0, 0));
+            permissions.Add(new SecureSetupFieldPermission(MonitoringWriterProfileId, table, 4, 4, 4));
+            permissions.Add(new SecureSetupFieldPermission(SystemAdministratorProfileId, table, 4, 4, 4));
+        }
+        foreach (var table in new[] { "sprk_matter", "sprk_project", "sprk_communication", "sprk_event" })
+        {
+            permissions.Add(new SecureSetupFieldPermission(MonitoringStampProfileId, table, 4, 4, 0));
+        }
+    }
+
+    public Task<IReadOnlyList<SecureSetupProfileFieldPermission>> ListProfileFieldPermissionsAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListProfileFieldPermissionsAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupProfileFieldPermission>>(FieldPermissionsByColumn
+            .SelectMany(column => column.Value.Where(p => p.ProfileId == profileId)
+                .Select(p => new SecureSetupProfileFieldPermission(p.EntityName, column.Key, p.CanRead, p.CanCreate, p.CanUpdate, 0)))
+            .Concat(ExtraProfilePermissions.Where(p => p.ProfileId == profileId).Select(p => p.Permission))
+            .ToArray());
+    }
+
+    public Task<IReadOnlyList<Guid>> FindApplicationUsersAsync(SecureRecordSetupTarget target, Guid applicationId, CancellationToken cancellationToken)
+    {
+        Read(nameof(FindApplicationUsersAsync));
+        var users = UserApplicationId.Where(kv => kv.Value == applicationId).Select(kv => kv.Key);
+        return Task.FromResult<IReadOnlyList<Guid>>(
+            (SecondUserWithApplicationId.TryGetValue(applicationId, out var second) ? users.Append(second) : users).Take(2).ToArray());
     }
 
     // ---- S30: the External Collaborators metadata (every table of config/external-collaborator-role.json) ----
@@ -782,12 +844,20 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     public Task<IReadOnlyList<Guid>> ListProfileTeamsAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken)
     {
         Read(nameof(ListProfileTeamsAsync));
+        if (ProfileMembersFault?.Invoke("teams", profileId) is { } ex)
+        {
+            throw ex;
+        }
         return Task.FromResult<IReadOnlyList<Guid>>(ProfileTeams[profileId].ToArray());
     }
 
     public Task<IReadOnlyList<SecureSetupProfileUser>> ListProfileUsersAsync(SecureRecordSetupTarget target, Guid profileId, CancellationToken cancellationToken)
     {
         Read(nameof(ListProfileUsersAsync));
+        if (ProfileMembersFault?.Invoke("users", profileId) is { } ex)
+        {
+            throw ex;
+        }
         return Task.FromResult<IReadOnlyList<SecureSetupProfileUser>>(ProfileUsers[profileId]
             .Select(u => new SecureSetupProfileUser(u, UserApplicationId.GetValueOrDefault(u))).ToArray());
     }

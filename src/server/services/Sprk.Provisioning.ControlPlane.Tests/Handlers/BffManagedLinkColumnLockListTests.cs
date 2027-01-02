@@ -13,6 +13,9 @@
 //     Readers 4/0/0, Writers 4/4/4, no other profile (the first four from 1.3.1.0; the direct recipient and the three
 //     private-context references from 1.3.6.0, #3729; the document-filing retry marker from 1.3.7.0). H7b S28 requires every one of them.
 //
+//   - S32 MonitoringFlagProfilesSetup.Tables / StampTables = scripts/dataverse/Setup-OnboardingLandingSchema.ps1, and the three
+//     profiles' rows, the secured column and "no members" as SpaarkeMaster ships them.
+//
 // Maintenance: a column joins or leaves a lock → change the owning list (psd1 / the thread-flag script / the package) and
 // H7b's list together; these tests fail until they agree. A new profile granting one of the columns is a change to the
 // owning project's decision: ask it.
@@ -67,7 +70,66 @@ public sealed class BffManagedLinkColumnLockListTests
         }
     }
 
+    [Fact]
+    public void MonitoringFlagTables_EqualTheOnboardingScriptsLists()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "scripts/dataverse/Setup-OnboardingLandingSchema.ps1"));
+
+        ScriptArray(script, "MonitoringFlagTables").Should().BeEquivalentTo(MonitoringFlagProfilesSetup.Tables, "H7b S32 checks exactly these tables");
+        ScriptArray(script, "MonitoringStampTables").Should().BeEquivalentTo(MonitoringFlagProfilesSetup.StampTables);
+    }
+
+    [Theory]
+    [InlineData(MonitoringFlagProfilesSetup.ReaderProfileName, 10, 0, 0)]
+    [InlineData(MonitoringFlagProfilesSetup.WriterProfileName, 10, 4, 4)]
+    [InlineData(MonitoringFlagProfilesSetup.StampProfileName, 4, 4, 0)]
+    public void MonitoringFlagProfiles_ShipExactlyTheRightsS32Requires_AndNoMembers(string name, int tables, int create, int update)
+    {
+        var profile = XDocument.Load(PackagePath("Other", "FieldSecurityProfiles.xml")).Descendants("FieldSecurityProfile")
+            .Single(p => (string?)p.Attribute("name") == name);
+        var expected = name == MonitoringFlagProfilesSetup.StampProfileName ? MonitoringFlagProfilesSetup.StampTables : MonitoringFlagProfilesSetup.Tables;
+        expected.Should().HaveCount(tables);
+
+        // Every row of the profile, on any column: a row more or less is a refusal at S32.
+        profile.Descendants("FieldPermission").Select(f => (
+                ((string?)f.Element("EntityName"))?.ToLowerInvariant(), (string?)f.Element("AttributeName"),
+                Level(f, "CanRead"), Level(f, "CanCreate"), Level(f, "CanUpdate"), Level(f, "CanReadUnmasked")))
+            .Should().BeEquivalentTo(expected.Select(t => ((string?)t, (string?)MonitoringFlagProfilesSetup.Column, 4, create, update, 0)));
+        profile.Elements().Select(e => e.Name.LocalName).Should().Equal(["FieldPermissions"], "the package brings no members");
+    }
+
+    [Fact]
+    public void MonitoringFlagColumn_IsSecuredOnItsTables_AndNoOtherProfileGrantsIt()
+    {
+        var profiles = XDocument.Load(PackagePath("Other", "FieldSecurityProfiles.xml"));
+
+        foreach (var table in MonitoringFlagProfilesSetup.Tables)
+        {
+            IsSecured(Entity(table), MonitoringFlagProfilesSetup.Column).Should().BeTrue($"S32 refuses a stamp where {table} lacks the secured column");
+        }
+        profiles.Descendants("FieldSecurityProfile")
+            .Where(p => p.Descendants("AttributeName").Any(a => a.Value == MonitoringFlagProfilesSetup.Column))
+            .Select(p => (string?)p.Attribute("name"))
+            .Should().BeEquivalentTo(MonitoringFlagProfilesSetup.ReaderProfileName, MonitoringFlagProfilesSetup.WriterProfileName,
+                MonitoringFlagProfilesSetup.StampProfileName);
+    }
+
     // ---------- controls: the scans on seeded text ----------
+
+    [Fact]
+    public void ScriptArrayScan_ReadsTheNamedArrayOnly()
+    {
+        const string seeded = "$A = @('x', 'y')\r\n$B = @('z')\r\n# $C = @('no')\r\n";
+
+        ScriptArray(seeded, "A").Should().Equal("x", "y");
+        ScriptArray(seeded, "B").Should().Equal("z");
+        ScriptArray(seeded, "C").Should().BeEmpty();
+    }
+
+    /// <summary>The strings of a single-line, top-level <c>$name = @('a', 'b')</c>.</summary>
+    private static string[] ScriptArray(string script, string name)
+        => Regex.Matches(Regex.Match(script, @"^\$" + name + @"\s*=\s*@\(([^)\r\n]*)\)", RegexOptions.Multiline).Groups[1].Value, "'([^']+)'")
+            .Select(m => m.Groups[1].Value).ToArray();
 
     [Fact]
     public void Psd1Scan_ReadsEveryTablesColumns_AndNothingElse()

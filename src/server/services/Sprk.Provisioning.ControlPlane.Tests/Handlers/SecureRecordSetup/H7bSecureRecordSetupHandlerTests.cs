@@ -687,7 +687,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile);
         dv.Writes.Should().BeEmpty();
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=19");
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=20");
     }
 
     [Fact]
@@ -758,6 +758,115 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.OntologyWriterUnresolved);
         failure.Diagnostic.Should().Contain("start a new run");
         dv.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("miClientId", null)]
+    [InlineData("miClientId", "not-a-guid")]
+    [InlineData("ontologyWriterClientId", null)]
+    [InlineData("ontologyWriterClientId", "00000000-0000-0000-0000-000000000000")]
+    public async Task S32_ARunWithoutAnExpectedApplicationId_IsResumable_AndWritesNothing(string field, string? value)
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var run = BuildRun(dv);
+        if (field == "miClientId")
+        {
+            run.InterStepState.MiClientId = value;
+        }
+        else
+        {
+            run.InterStepState.OntologyWriterClientId = value;
+        }
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MonitoringFlagUserUnresolved);
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("users", "Spaarke Monitoring Flag Reader")]
+    [InlineData("users", "Spaarke Monitoring Flag Writer")]
+    [InlineData("users", "Spaarke Onboarding Monitoring Flag Stamp")]
+    [InlineData("teams", "Spaarke Monitoring Flag Reader")]
+    [InlineData("teams", "Spaarke Monitoring Flag Writer")]
+    [InlineData("teams", "Spaarke Onboarding Monitoring Flag Stamp")]
+    public async Task S32_AMemberListThatCannotBeRead_StopsTheStep_AndWritesNothing(string kind, string profileName)
+    {
+        // Only this profile's list fails, so S24's reads of the same kind before it succeed.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var profile = dv.Profiles[profileName].Single();
+        dv.ProfileMembersFault = (k, id) => k == kind && id == profile
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "partial read") : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.Diagnostic.Should().Contain("partial read");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("ListProfileFieldPermissionsAsync")]
+    [InlineData("FindApplicationUsersAsync")]
+    public async Task S32_ARightOrApplicationUserThatCannotBeRead_StopsTheStep_AndWritesNothing(string member)
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        dv.Fault = m => m == member
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "partial read") : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.Class.Should().Be(FailureClass.Resumable);
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion19_DoesNotShortCircuit_AndAddsTheMonitoringFlagMembers()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.ProfileUsers[dv.MonitoringReaderProfileId].Clear();
+        dv.ProfileUsers[dv.MonitoringWriterProfileId].Clear();
+        dv.Writes.Clear();
+        var v19Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=19\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash() +
+            "\n" + ExternalCollaboratorRoleDefinition.Embedded.SetHash() +
+            "\n" + ProductContentOwnerRoleDefinition.Embedded.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v19Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        (await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+
+        dv.Writes.Should().HaveCount(5);
+    }
+
+    [Fact]
+    public async Task S32_AnEnvironmentConfiguredBeforeIt_GetsOnlyItsFiveMemberships()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.ProfileUsers[dv.MonitoringReaderProfileId].Clear();
+        dv.ProfileUsers[dv.MonitoringWriterProfileId].Clear();
+        dv.Writes.Clear();
+
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+
+        dv.Writes.Should().HaveCount(5).And.OnlyContain(w => w.StartsWith("AssociateProfileUser", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1130,6 +1239,10 @@ public sealed class H7bSecureRecordSetupHandlerTests
         run.Parameters.NonSecret["tenantId"] = TenantId;
         run.InterStepState.DataverseEnvUrl = EnvUrl;
         run.InterStepState.BffAppRegId = BffAppRegId;
+        // S32: the application ids H2a and H3 recorded are the ones Dataverse holds for H10's three users.
+        dv.UserApplicationId[dv.BffAppUser] = Guid.Parse(BffAppRegId);
+        run.InterStepState.MiClientId = dv.UserApplicationId[dv.MiAppUser].ToString();
+        run.InterStepState.OntologyWriterClientId = dv.UserApplicationId[dv.WriterAppUser].ToString();
         run.InterStepState.BffAppRegSystemUserId = dv.BffAppUser.ToString();
         run.InterStepState.SystemUserId = dv.MiAppUser.ToString();
         run.InterStepState.CustomerBusinessUnitId = dv.CustomerUnitId.ToString();   // T259 (H10)

@@ -16,6 +16,8 @@
 //   W10 a role read selects and carries its role template id (S8/S9 match System Administrator by it).
 //   W36/W37 (S30) a table's ownership and privileges (absent table = null; only JSON true is a grantable depth), and
 //   privileges by name through the In filter. Shaped after scripts/Set-ExternalCollaboratorRole.ps1, not verified live here.
+//   W39 (S32) a profile's field permissions: every page, every column; a row without a grant value is a fault.
+//   W40 (S32) the systemusers of an application id, disabled ones included, two at most.
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -190,6 +192,84 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         teams.Select(t => t.Name).Should().Equal("a", "b");
         http.Requests.Should().HaveCount(2);
         Uri.UnescapeDataString(http.Requests[0].Uri).Should().Contain("$filter=isdefault eq true");
+    }
+
+    [Fact]
+    public async Task W39_AProfilesFieldPermissions_AreReadToTheLastPage_OnEveryColumn()
+    {
+        var second = $"{EnvUri}api/data/v9.2/fieldpermissions?$skiptoken=2";
+        static object Row(string column) => new { entityname = "sprk_matter", attributelogicalname = column, canread = 4, cancreate = 0, canupdate = 0, canreadunmasked = 3 };
+        var http = new Recorder().Respond(request => request.RequestUri!.ToString().Contains("skiptoken", StringComparison.Ordinal)
+            ? Json(new { value = new[] { Row("b") } })
+            : Json(new Dictionary<string, object> { ["value"] = new[] { Row("a") }, ["@odata.nextLink"] = second }));
+
+        var permissions = await Api(http).ListProfileFieldPermissionsAsync(Role, CancellationToken.None);
+
+        permissions.Should().Equal(
+            new SecureSetupProfileFieldPermission("sprk_matter", "a", 4, 0, 0, 3),
+            new SecureSetupProfileFieldPermission("sprk_matter", "b", 4, 0, 0, 3));
+        Uri.UnescapeDataString(http.Requests[0].Uri).Should().Contain($"$filter=_fieldsecurityprofileid_value eq {Role}")
+            .And.Contain("canreadunmasked").And.NotContain("attributelogicalname eq");
+    }
+
+    [Theory]
+    [InlineData("canread")]
+    [InlineData("cancreate")]
+    [InlineData("canupdate")]
+    [InlineData("canreadunmasked")]
+    public async Task W39b_AFieldPermissionWithoutAGrantValue_IsAFault_NeverNotAllowed(string missing)
+    {
+        var row = new Dictionary<string, object?>
+        {
+            ["entityname"] = "sprk_matter",
+            ["attributelogicalname"] = "a",
+            ["canread"] = 4,
+            ["cancreate"] = 0,
+            ["canupdate"] = 0,
+            ["canreadunmasked"] = 0,
+        };
+        row[missing] = null;
+        var http = new Recorder().Respond(_ => Json(new { value = new[] { row } }));
+
+        var read = () => Api(http).ListProfileFieldPermissionsAsync(Role, CancellationToken.None);
+
+        (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain(missing);
+    }
+
+    [Theory]
+    [InlineData("canread")]
+    [InlineData("cancreate")]
+    [InlineData("canupdate")]
+    public async Task W39c_AColumnsFieldPermissionWithoutAGrantValue_IsAFault_NeverNotAllowed(string missing)
+    {
+        var row = new Dictionary<string, object?>
+        {
+            ["_fieldsecurityprofileid_value"] = Role,
+            ["entityname"] = "sprk_matter",
+            ["canread"] = 4,
+            ["cancreate"] = 0,
+            ["canupdate"] = 0,
+        };
+        (await Api(new Recorder().Respond(_ => Json(new { value = new[] { row } }))).ListFieldPermissionsAsync("sprk_a", CancellationToken.None))
+            .Should().Equal(new SecureSetupFieldPermission(Role, "sprk_matter", 4, 0, 0));
+        row[missing] = null;
+
+        var read = () => Api(new Recorder().Respond(_ => Json(new { value = new[] { row } }))).ListFieldPermissionsAsync("sprk_a", CancellationToken.None);
+
+        (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain(missing);
+    }
+
+    [Fact]
+    public async Task W40_ApplicationUsers_AreFoundByApplicationId_AndTwoAreReturned()
+    {
+        var applicationId = Guid.NewGuid();
+        var users = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var http = new Recorder().Respond(_ => Json(new { value = users.Select(u => new { systemuserid = u }).ToArray() }));
+
+        (await Api(http).FindApplicationUsersAsync(applicationId, CancellationToken.None)).Should().Equal(users);
+
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain($"systemusers?$filter=applicationid eq {applicationId}")
+            .And.Contain("$top=2").And.NotContain("isdisabled");
     }
 
     [Theory]
