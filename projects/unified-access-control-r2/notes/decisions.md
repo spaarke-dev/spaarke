@@ -4443,3 +4443,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5208 (IP, DEF-66): AGREE carried to 6d843f284cc68af2a934f07db85e207018d7c1f4 (two unreachable names removed plus clean master merge), same terms.
 - 2027-01-02: PR 5212 (onboarding 045b): AGREE at a83b5d0a1dc1e17aae8846f8583b73b8eede6161, by reading, with one small fix before the merge (new SHA to uac-r2); guard list entries agreed.
 - 2027-01-02: PR 5212 (onboarding 045b): AGREE at 93c64c846d386dcbca02da5d9fe26b6a872d8c16 (the fix read), same terms.
+- 2027-01-02: PR 5208 (IP, DEF-66) landed as 1cfb9b531936f7357805412fd5fb88e0b3c5440c; tree checked against the agreed head 6d843f284c.
