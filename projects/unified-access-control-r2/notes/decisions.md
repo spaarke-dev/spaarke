@@ -4452,3 +4452,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2027-01-02: PR 5214 landed as 71096bde96db86a3732f1edf73c1af31035d42a4; tree checked against the agreed head.
 - 2027-01-02: PR 5212 (onboarding 045b) landed as 5799b047d168e7583dcf90d633851dad1aa2ed4c; tree checked against the agreed head.
 - 2027-01-02: onboarding 037 (load): cut into nine slices and the shape of slice 1 agreed with conditions (private notes).
+- 2027-01-02: PR 5118 (provisioning H7b): AGREE carried to 2211fa018d155aa07c7d4ef8fd4fa98529e38f0a (merge of master, one guard entry), same terms.
