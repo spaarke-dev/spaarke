@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 018 - Step 1 on dev. 24 of 30 done; the last merges are PR 5038 and, for 025, PR 5145 of spaarke-rules-engine-r1 |
+| **Task** | 018 - Step 1 on dev. 24 of 30 done; last merge PR 5228. No uncommitted code |
 | **Step** | The read-only checks are done (`notes/018-step-1-dev.md`, `notes/028-step-2-on-dev.md`) |
-| **Status** | waits for the owner. The alerts are on for dev since 2026-12-30; no group is named, so no bell and no e-mail |
-| **Next Action** | With the owner's answer: group and role on dev, then the bell, the e-mail and a test user without the role |
+| **Status** | waits for the owner, asked 2027-01-02, two separate answers for dev: (1) an alert group with the owner as its only member, set as `SystemAlerts__AdministratorTeamId`; (2) task 032, role "Spaarke Alert Reader" (only `Microsoft.AlertsManagement/alerts/read`) for the BFF's identity on one resource group, and `SystemAlerts__AzureResourceGroupId` |
+| **Next Action** | On a yes: send the request with the owner's words to the release coordinator. For (1) check the team with `scripts/Test-NoticeGroups.ps1 -TeamId`, then watch the next new alert for bell and e-mail, then a test user without the role. For (2) send uac-r2 the owner's words and the output: roles before and after differ by one line; the identity's own read gives the same number of alerts; an empty answer or 403 goes to uac-r2 first |
 
 ## State
 
