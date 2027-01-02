@@ -1,6 +1,6 @@
 # Production Release Procedure
 
-> **Last Updated**: 2026-12-28 (examples no longer name the deleted shared production app). 2026-12-25 (Phase 0.4: full unit tests on the exact commit)
+> **Last Updated**: 2027-01-01 (Phase 0.7: the top-level domain list). 2026-12-28 (examples no longer name the deleted shared production app). 2026-12-25 (Phase 0.4: full unit tests on the exact commit)
 > **Last Reviewed**: 2026-12-28
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
@@ -320,6 +320,10 @@ git diff v1.0.0..HEAD --name-only -- src/server/api/     # BFF API changes
 git diff v1.0.0..HEAD --name-only -- src/client/          # Client changes
 git diff v1.0.0..HEAD --name-only -- src/solutions/        # Solution changes
 ```
+
+### 0.7 Top-Level Domain List
+
+`src/server/api/Sprk.Bff.Api/Services/Communication/TopLevelDomains.cs` holds IANA's list of top-level domains with its version and date. If its version is older than six months, renew it in a normal pull request before the next release; the file says how. This is a notice: it does not stop a release.
 
 ---
 

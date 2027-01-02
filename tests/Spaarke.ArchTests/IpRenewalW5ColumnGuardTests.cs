@@ -36,6 +36,7 @@ namespace Spaarke.ArchTests;
 /// Task 405ad: also <c>sprk_decidedbyid</c>, beside <c>sprk_decidedon</c>, to tell a period a person closed as paid by another channel from one created that way.
 /// Held to that (<see cref="ReadOnlyFiles"/>): a column may stand only in a <c>ColumnSet</c> or a <c>GetAttributeValue</c>. Who may call the reader, and who
 /// may take more than the state and the outcome from it, is pinned below from the compiled IL.</item>
+/// <item><c>IpUnfinishedList.cs</c> (the administrators' list): <c>sprk_outcome</c>, only as the column of a query's condition, to find the periods that were not paid.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
 /// W5 column; the engine's reader naming an eighth column, or one of its seven in anything but a read; a type outside its listed callers that reads the row, or takes
@@ -46,6 +47,8 @@ namespace Spaarke.ArchTests;
 public sealed class IpRenewalW5ColumnGuardTests
 {
     private const string AllColumns = "*";
+
+    private const string UnfinishedList = "src/server/api/Sprk.Bff.Api/Services/Ip/IpUnfinishedList.cs";
 
     /// <summary>File (repo-relative, forward slashes) → the W5 columns it may name (<see cref="AllColumns"/>: all eight).</summary>
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> Allowed = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
@@ -68,6 +71,8 @@ public sealed class IpRenewalW5ColumnGuardTests
         // Close a renewal period by hand, slice S4: asks the metadata whether each of the eight is field-secured and readable, and reads and writes no row
         // (TheAvailabilityCheck_TouchesNoRow).
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalCloseAvailability.cs"] = All(),
+        // The administrators' list finds the periods with the outcome Not paid. A condition of a query, and nothing else (ReadOnlyFiles).
+        [UnfinishedList] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
         // The history of a right is judged by the outcome of its rows: the library declares that column and asks for it, and names no other.
         [RulesDataLibrary.Folder + "IpRenewalRowColumns.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
         // The renewal fact: the outcome and the paid date of a row that was read, and the list a reader asks for them with.
@@ -88,14 +93,19 @@ public sealed class IpRenewalW5ColumnGuardTests
             r => r.Target.DeclaringType == typeof(IGenericEntityService));
     }
 
-    /// <summary>The allowed files that only read: each may name its column in a <see cref="ReadForm"/> and nowhere else (uac-r2, 2026-12-22).</summary>
+    /// <summary>The allowed files that only read: each may name its column in a <see cref="ReadForm"/> (<see cref="UnfinishedList"/>: in a
+    /// <see cref="ConditionForm"/>) and nowhere else (uac-r2, 2026-12-22).</summary>
     internal static readonly IReadOnlySet<string> ReadOnlyFiles = new HashSet<string>(StringComparer.Ordinal)
     {
         "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs",
+        UnfinishedList,
     };
 
     /// <summary>The two forms a read takes: a column asked for, and its value taken from a row.</summary>
     private static readonly Regex ReadForm = new(@"new ColumnSet\([^()]*\)|\.GetAttributeValue<[^()>]*>\([^()]*\)", RegexOptions.CultureInvariant);
+
+    /// <summary>The column a query's condition is about: its first argument.</summary>
+    private static readonly Regex ConditionForm = new(@"\.AddCondition\([^(),]*,", RegexOptions.CultureInvariant);
 
     private static IReadOnlySet<string> All() => new HashSet<string>(StringComparer.Ordinal) { AllColumns };
 
@@ -145,7 +155,8 @@ public sealed class IpRenewalW5ColumnGuardTests
 
             if (ReadOnlyFiles.Any(f => relative.EndsWith(f, StringComparison.Ordinal)))
             {
-                problems.AddRange(ColumnsNamed(ReadForm.Replace(text, string.Empty)).Where(allowed.Contains)
+                var read = relative.EndsWith(UnfinishedList, StringComparison.Ordinal) ? ConditionForm : ReadForm;
+                problems.AddRange(ColumnsNamed(read.Replace(text, string.Empty)).Where(allowed.Contains)
                     .Select(column => $"{relative} may only read the W5-only column {column}"));
             }
         }
@@ -262,6 +273,19 @@ public sealed class IpRenewalW5ColumnGuardTests
         var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal) { [Reader] = "var t = IpRenewalPeriodWriter.Table; " + code });
 
         Assert.Equal(fires ? [$"{Reader} may only read the W5-only column {column}"] : [], problems);
+    }
+
+    [Theory(DisplayName = "IP renewal W5 guard controls, the administrators' list: the outcome as the column of a condition does not fire; a write, a read of its value or another column does")]
+    [InlineData("query.Criteria.AddCondition(IpRenewalDecisionRules.OutcomeColumn, ConditionOperator.Equal, 1);", null)]
+    [InlineData("row[IpRenewalDecisionRules.OutcomeColumn] = lapsed;", "may only read the W5-only column sprk_outcome")]
+    [InlineData("var set = new ColumnSet(IpRenewalDecisionRules.OutcomeColumn);", "may only read the W5-only column sprk_outcome")]
+    [InlineData("query.Criteria.AddCondition(other, ConditionOperator.Equal, IpRenewalDecisionRules.OutcomeColumn);", "may only read the W5-only column sprk_outcome")]
+    [InlineData("query.Criteria.AddCondition(IpRenewalDecisionRules.PipelineColumn, ConditionOperator.Equal, 1);", "names the W5-only column sprk_pipeline")]
+    public void TheListOnlyAsksForTheOutcome(string code, string? problem)
+    {
+        var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal) { [UnfinishedList] = "var t = IpRenewalPeriodWriter.Table; " + code });
+
+        Assert.Equal(problem is null ? [] : [$"{UnfinishedList} {problem}"], problems);
     }
 
     /// <summary>

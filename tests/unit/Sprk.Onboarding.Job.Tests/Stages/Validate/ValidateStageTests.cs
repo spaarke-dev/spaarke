@@ -847,6 +847,75 @@ public class ValidateStageTests
         (matters.ContainsKey("live"), matters["live"], matters["baselined"], matters["dontMonitor"]).Should().Be((true, null, null, null));
     }
 
+    private const string TypeRequest =
+        """{"preset":"custom","document":{"schemaVersion":1,"default":"baseline","columns":{"sprk_matter":{"sprk_mattertype":"code"}},"tables":{"sprk_matter":{"dontMonitorWhen":[{"name":"marks","when":[{"code":"sprk_mattertype","in":["TM"]}]}],"liveWhen":[{"name":"patents","when":[{"code":"sprk_mattertype","in":["pat"]}]}]}}}}""";
+
+    /// <summary>A rule that tests a lookup: the codes are those of the rows that the mapping's code list gives, inactive ones too.</summary>
+    [Fact]
+    public async Task Validate_ARuleOnALookup_CountsByTheTextOfTheRow_AndStoresThePlaceOfTheCodes()
+    {
+        using var sample = await WithTypesAsync();
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var table = sample.Report()!.Value.Json["tables"]![Matters]!;
+        (table["live"]!.GetValue<int>(), table["baselined"]!.GetValue<int>(), table["dontMonitor"]!.GetValue<int>()).Should().Be((1, 1, 1));
+        ((string)sample.Batch["sprk_triggerpolicy"]).Should().StartWith(
+            """{"codeColumns":{"sprk_matter":{"sprk_mattertype":{"column":"sprk_code","table":"sprk_mattertype_ref"}}},""").And.Contain("\"Pat\"").And.NotContain("\"pat\"");
+    }
+
+    /// <summary>The code of a reference row is cleared after the map stage has given its id to a row.</summary>
+    [Fact]
+    public async Task Validate_ARowWhoseReferenceRowHasNoText_BlocksAndGivesNoCount()
+    {
+        using var sample = await WithTypesAsync();
+        sample.Stored.Find("sprk_mattertype_ref", "sprk_code", "OLD")["sprk_code"] = "  ";
+
+        var report = await BlocksAsync(sample, "triggerPolicy");
+
+        report["sections"]!["triggerPolicy"]!["undecided"]!.ToJsonString().Should().Be("""{"sprk_matter":1}""");
+        report["tables"]![Matters]!["live"].Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Validate_ACodeOfARowThatIsSwitchedOff_Blocks()
+    {
+        using var sample = await WithTypesAsync();
+        sample.Stored.Find("sprk_mattertype_ref", "sprk_code", "TM")["statecode"] = new OptionSetValue(1);
+
+        var report = await BlocksAsync(sample, "triggerPolicy");
+
+        report["sections"]!["triggerPolicy"]!["errors"]!["entries"]!.AsArray().Should().ContainSingle().Which!["code"]!.GetValue<string>()
+            .Should().Be("trigger-policy-code-not-found");
+    }
+
+    /// <summary>Three matters whose types are an active, another active and an inactive row, and a policy that tests the type.</summary>
+    private static async Task<ValidateSample> WithTypesAsync()
+    {
+        var definition = Definition
+            .Replace("        statuscode: {", "        sprk_mattertype: { fn: code_list, args: [STYLE, { const: types }] }\n        statuscode: {", StringComparison.Ordinal)
+            .Replace("  codeLists:", "  codeLists:\n    types: { target: { kind: reference, table: sprk_mattertype_ref, matchColumn: sprk_code }, values: { P: Pat, T: TM, O: OLD }, unmapped: reject }", StringComparison.Ordinal);
+        const string cases = """
+            CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,STYLE
+            1,PAT,Zebra-Title,2026-02-01,10,OPEN,P
+            2,PAT,Walrus-Title,2019-01-02,10,OPEN,T
+            3,PAT,Lynx-Title,2026-03-01,11,SHUT,O
+            """;
+        var sample = await ValidateSample.ExtractedAsync(cases, definition: definition);
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_mattertype", "Lookup", true, false, null, Targets: ["sprk_mattertype_ref"], IsValidForCreate: true));
+        sample.Schema.Column("sprk_mattertype_ref", new ColumnMetadata("sprk_code", "String", true, false, 100));
+        sample.Schema.Column("sprk_mattertype_ref", new ColumnMetadata("statecode", "State", true, false, null));
+        foreach (var code in new[] { "Pat", "TM", "OLD" })
+        {
+            sample.Stored.Add("sprk_mattertype_ref", null, columns: ("sprk_code", code));
+        }
+
+        sample.Stored.Find("sprk_mattertype_ref", "sprk_code", "OLD")["statecode"] = new OptionSetValue(1);
+        sample.Change("sprk_triggerpolicyrequest", TypeRequest);
+        (await sample.MapAsync()).Should().BeNull();
+        return sample;
+    }
+
     // ---- the owner route ----
 
     [Fact]

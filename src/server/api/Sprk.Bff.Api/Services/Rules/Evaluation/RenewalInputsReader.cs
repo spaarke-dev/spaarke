@@ -494,7 +494,8 @@ internal class RenewalInputsReader
     /// <param name="release">The release to ask, one for a whole pass.</param>
     /// <param name="caller">The background run to read the facts as; a user is refused.</param>
     /// <param name="ct">The caller's cancellation.</param>
-    /// <exception cref="InvalidOperationException">The caller is no background run. Any fault of the fact read is thrown too.</exception>
+    /// <exception cref="InvalidOperationException">The caller is no background run. Any fault of the fact read is thrown too, but not that the family's row is not found
+    /// (<see cref="RenewalRightPlanState.FamilyNotFound"/>).</exception>
     internal async Task<RenewalRightPlan> PlanRightAsync(
         Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows, CompiledRuleIndex release, FactCaller caller, CancellationToken ct)
     {
@@ -505,8 +506,17 @@ internal class RenewalInputsReader
             throw new InvalidOperationException("The facts of a right's renewal are read as a background run.");
 
         var now = Instant.FromDateTimeOffset(_time.GetUtcNow());
-        var resolved = await _services.GetRequiredService<IFactResolver>()
-            .ResolveAsync(new FactRequest { RightId = rightId, AsOf = now, Caller = caller }, ct).ConfigureAwait(false);
+        FactResolution resolved;
+        try
+        {
+            resolved = await _services.GetRequiredService<IFactResolver>()
+                .ResolveAsync(new FactRequest { RightId = rightId, AsOf = now, Caller = caller }, ct).ConfigureAwait(false);
+        }
+        catch (IpFamilyUnreadException ex) when (ex.RowNotFound)
+        {
+            return RenewalRightPlan.NotAsked(RenewalRightPlanState.FamilyNotFound);
+        }
+
         if (resolved.Snapshot is not { } snapshot)
             return RenewalRightPlan.NotAsked(RenewalRightPlanState.FactsNotFound);
         if (snapshot.Source != FactSource.Ip)
@@ -533,6 +543,7 @@ internal class RenewalInputsReader
         return new RenewalRightPlan(RenewalRightPlanState.Planned, snapshot.Facts, [.. ExpectedRenewal.For(context).Select(slot => new RenewalSlotPlan(slot, FingerprintNow(slot)))])
         {
             AskedWith = context,
+            FamilyIsKnown = snapshot.FamilyId is not null,
         };
 
         string? FingerprintNow(ExpectedRenewalResult slot) =>

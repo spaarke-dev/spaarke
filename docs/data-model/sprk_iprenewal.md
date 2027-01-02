@@ -14,7 +14,7 @@ One row is **one renewal or annuity period of one right that the rules engine ha
 This is the rule that shapes the table (FR-21, design 9.3, rules engine 8.8):
 
 - **Only the next period exists as a row.** The rules engine computes the schedule from the right's facts and writes the next period through one BFF operation (fact contract 3.3, W3). Later periods are **projected**: the engine computes them on read, with no row, no task and no placeholder column here.
-- A period is **recorded** when its row has a terminal outcome (Paid, Paid by another channel, Abandoned). Recording raises the period's completion Action, and that Action starts the next period (fact contract 2.4 and 3.4). The next period is anchored on the asset date (term expiry), not on the completion date.
+- A period is **recorded** when its row has a terminal outcome (Paid, Paid by another channel, Abandoned, Not paid). Recording raises the period's completion Action, and that Action starts the next period (fact contract 2.4 and 3.4). The next period is anchored on the asset date (term expiry), not on the completion date.
 - Whether a later period will exist, and when it falls due, is the engine's computation. This table therefore has **no column for a later or projected period**, and an instruction about future periods sits on the family and the right (the standing renewal instruction, design 9.4), never on a renewal row.
 
 ### No renewal or annuity rules here
@@ -91,7 +91,7 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | Decided By | `sprk_decidedbyid` | Lookup to `systemuser` | Who made the last recorded decision or outcome (below). Empty when the standing instruction decided. RemoveLink |
 | Decided On | `sprk_decidedon` | Date and time | When, with Decided By. Written only by W5; W3's create leaves both empty |
 | Decision Reason | `sprk_decisionreason` | Multiline text (2,000) | Required for an abandon (BFF); the Decision Record holds the entry |
-| Outcome | `sprk_outcome` | Choice (6, local) | R-07: Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold. A period is recorded when it has a terminal outcome |
+| Outcome | `sprk_outcome` | Choice (7, local) | R-07: Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold, Not paid (100000006: the period's last payable day passed without a payment, and the right lapsed by it). A period is recorded when it is Paid, Paid by another channel, Abandoned or Not paid. Nothing writes Not paid yet, and no person can choose it |
 
 **Decided By and Decided On belong to the last W5 write**, not to the column Decision. When a person closes a period on which Pay or Hold was recorded, the pair names that person and time, and the decision stays as it was. A screen or list that shows who decided Pay reads the Decision Record.
 

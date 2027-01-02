@@ -359,6 +359,10 @@ public class SprkChatAgentFactory
     /// <param name="turnScanInput">
     /// The parts of this turn's composed message, for the prompt check. Null = the message is scanned whole, as the prompt.
     /// </param>
+    /// <param name="outerSafetyPerimeter">
+    /// For a nested turn: the answer of the message check of the turn that it runs in, which the nested turn takes over when there is
+    /// none (<see cref="SafetyPerimeterSignal"/>). Null for a turn of its own.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// A fully configured <see cref="ISprkChatAgent"/> ready to receive messages.
@@ -398,6 +402,7 @@ public class SprkChatAgentFactory
         IReadOnlyCollection<string>? advisoryToolAllowList = null,
         string? advisorySystemPrompt = null,
         ChatTurnScanInput? turnScanInput = null,
+        SafetyPerimeterSignal? outerSafetyPerimeter = null,
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
@@ -798,12 +803,11 @@ public class SprkChatAgentFactory
         // Its PRODUCER — PromptShieldChatMiddleware — is wired onto the live pipeline (below, outermost)
         // ONLY when AiSafety:PromptShield:ChatPipelineEnabled=true (default false = byte-identical to
         // pre-F-8). When enabled we create ONE per-turn signal holder shared between the gate wrap-sites
-        // (readers, via the overlay-2 probe) and the shield middleware (the writer). When disabled the
-        // holder stays null and the gate probe stays null exactly as before this task — no scan, no
-        // block, unfed overlay.
+        // (readers) and the shield middleware (the writer). When disabled the holder is null — no scan, no
+        // block, unfed overlay. The holder of a nested turn lies over the one of the turn that it runs in.
         var promptShieldChatEnabled =
             PromptShieldChatMiddleware.IsChatPipelineEnabled(_serviceProvider.GetService<IConfiguration>());
-        var safetyPerimeterSignal = promptShieldChatEnabled ? new SafetyPerimeterSignal() : null;
+        var safetyPerimeterSignal = promptShieldChatEnabled ? new SafetyPerimeterSignal(outerSafetyPerimeter) : null;
 
         for (var i = 0; i < tools.Count; i++)
         {
@@ -812,15 +816,19 @@ public class SprkChatAgentFactory
                 && PendingPlanManager.RequiresConfirmation(declaredClass))
             {
                 // dispatchUncertaintyProbe stays null (no live routing-confidence producer reaches this
-                // gate; ambiguity is covered by layer 1 — the agent asking). safetyPerimeterDegradedProbe
-                // now reads THIS turn's PromptShield fail-open verdict from the shared signal when the
-                // shield is enabled; otherwise it stays null (unfed overlay, byte-identical to pre-F-8).
-                // The value flows from the probe — never hardcoded (the anti-shim gate tests fail if it were).
+                // gate; ambiguity is covered by layer 1 — the agent asking). The gate reads THIS turn's
+                // PromptShield fail-open verdict from the shared signal when a tool is called; the signal is
+                // null when the shield is off.
                 tools[i] = new SideEffectGateAIFunction(
                     adapter, declaredClass, _serviceProvider, tenantId, sessionId, _logger, sseWriter,
-                    safetyPerimeterDegradedProbe: safetyPerimeterSignal is null
-                        ? null
-                        : () => safetyPerimeterSignal.Degraded);
+                    safetyPerimeter: safetyPerimeterSignal);
+            }
+            else if (safetyPerimeterSignal is not null
+                && tools[i] is ToolHandlerToAIFunctionAdapter ungated
+                && !ChatToolHandlerReads.OnlyReads(ungated.Tool))
+            {
+                // Its row asks for no confirmation, and its handler does more than read.
+                tools[i] = new UnansweredCheckAIFunction(ungated, safetyPerimeterSignal, sessionId, _logger);
             }
         }
 
@@ -882,8 +890,9 @@ public class SprkChatAgentFactory
                     // (elicitation_modal event); null on non-chat surfaces (degrades to
                     // loop elicitation inside the tool). modelTierOverride (task 011) rides
                     // along the same way — captured once per turn, forwarded verbatim.
+                    // safetyPerimeterSignal is the holder that the gate above reads; null when the shield is off.
                     tools.Add(new BindingCapabilityTool(
-                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride));
+                        binding, _serviceProvider, tenantId, sessionId, _logger, sseWriter, modelTierOverride, safetyPerimeterSignal));
                 }
 
                 _logger.LogInformation(

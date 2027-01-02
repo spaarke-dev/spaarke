@@ -41,16 +41,22 @@ public static class DontMonitorStamp
 
     /// <summary>
     /// Whether <paramref name="policy"/> stamps a created row of <paramref name="table"/> with these mapped columns. The facts are the
-    /// row's values of the policy's columns (<see cref="RowFacts.FromValues"/>): a date is the day of the value that is written.
+    /// row's values of the policy's columns (<see cref="RowFacts.FromValues"/>): a date is the day of the value that is written. A lookup of
+    /// the policy's <c>codeColumns</c> that no stamp rule tests is not asked about.
     /// </summary>
+    /// <param name="texts">What <see cref="ReadTextsAsync"/> read for the request's rows.</param>
     /// <exception cref="TriggerPolicyException">The row names a policy column in another form (another letter case, a bind form), which
     /// is an unknown fact.</exception>
     /// <exception cref="BulkWriteRefusedException">A policy column holds a value that the policy cannot be asked about, or a rule for the
-    /// stamp tests a column that holds a lookup: its codes are not compared until validation, load and baseline read them alike (task 045).</exception>
-    internal static bool IsDecidedFor(ImportTriggerPolicy policy, string table, IReadOnlyDictionary<string, object?> attributes)
+    /// stamp tests a lookup that <c>codeColumns</c> does not name or whose row has no text.</exception>
+    internal static bool IsDecidedFor(
+        ImportTriggerPolicy policy, string table, IReadOnlyDictionary<string, object?> attributes, ReferenceTexts texts)
     {
         var columns = policy.Columns.ColumnsOf(table) ?? new Dictionary<string, TriggerPolicyColumnKind>();
-        var facts = RowFacts.FromValues(table, policy.Columns, columns, attributes.GetValueOrDefault, column => Unreadable(table, column));
+        var tested = TestedColumns(policy, table);
+        var asked = columns.Where(column => policy.CodeColumnOf(table, column.Key) is null || tested.Contains(column.Key))
+            .ToDictionary(StringComparer.Ordinal);
+        var facts = RowFacts.FromValues(policy, table, asked, attributes.GetValueOrDefault, texts, column => Unreadable(table, column));
 
         var codes = new Dictionary<string, string?>(facts.Codes, StringComparer.Ordinal);
         foreach (var name in attributes.Keys.Where(name => !columns.ContainsKey(name)))
@@ -61,17 +67,39 @@ public static class DontMonitorStamp
             }
         }
 
-        if (policy.Tables.TryGetValue(table, out var rules)
-            && rules.DontMonitorWhen.SelectMany(rule => rule.When).FirstOrDefault(predicate =>
-                predicate.Column is { } tested && attributes.GetValueOrDefault(tested) is EntityReference) is { } onLookup)
+        if (tested.FirstOrDefault(column => policy.CodeColumnOf(table, column) is null && attributes.GetValueOrDefault(column) is EntityReference)
+            is { } onLookup)
         {
-            throw Unreadable(table, onLookup.Column!);
+            throw Unreadable(table, onLookup);
         }
 
         return policy.DecideDontMonitorStamp(table, facts with { Codes = codes }).Stamp;
     }
 
+    /// <summary>The texts of the reference rows that <paramref name="rows"/> name in the lookups a rule for the stamp tests. Without such a
+    /// lookup nothing is read.</summary>
+    internal static async Task<ReferenceTexts> ReadTextsAsync(
+        IGenericEntityService dataverse, ImportTriggerPolicy? policy, string table, IReadOnlyList<BulkWriteRow> rows, CancellationToken ct)
+    {
+        var texts = new ReferenceTexts();
+        foreach (var column in policy is null ? [] : TestedColumns(policy, table))
+        {
+            if (policy!.CodeColumnOf(table, column) is { } source)
+            {
+                var ids = rows.Select(row => row.Attributes.GetValueOrDefault(column)).OfType<EntityReference>().Select(reference => reference.Id);
+                await texts.ReadAsync(dataverse, source, ids, ct).ConfigureAwait(false);
+            }
+        }
+
+        return texts;
+    }
+
+    /// <summary>The columns that a rule for the stamp tests.</summary>
+    private static HashSet<string> TestedColumns(ImportTriggerPolicy policy, string table) => policy.Tables.TryGetValue(table, out var rules)
+        ? policy.ColumnsTestedBy(table, rules.DontMonitorWhen).Keys.ToHashSet(StringComparer.Ordinal)
+        : [];
+
     private static BulkWriteRefusedException Unreadable(string table, string column) => new(
         BulkWriteCodes.DontMonitorFactUnreadable,
-        $"'{table}.{column}' holds a value of a type the trigger policy cannot be asked about; nothing was sent.");
+        $"'{table}.{column}' holds a value the trigger policy cannot be asked about; nothing was sent.");
 }

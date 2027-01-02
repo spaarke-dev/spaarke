@@ -151,6 +151,11 @@ internal sealed class ValidateSample : IDisposable
             schema.Column(table, Text("sprk_sourceid", 100));
         }
 
+        foreach (var table in new[] { Clients, "sprk_communication", "sprk_document", "sprk_event", "sprk_project" })
+        {
+            schema.Column(table, "statuscode", 1, 2); // the preset tests the status of these tables too
+        }
+
         schema.Column(People, Text("lastname", 50));
         schema.Column(Matters, Text("sprk_mattername", 20));
         schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "TimeZoneIndependent"));

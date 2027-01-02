@@ -144,7 +144,7 @@ internal static class RenewalFindingControlOutsider
             await tasks.KeepAsync(work, tick with { FindingTasks = null }, CancellationToken.None),
             await store.RecordFindingTaskAsync(Guid.NewGuid(), new RenewalFindingTaskRow(Guid.NewGuid(), 1, "made"), [], rows, identity, CancellationToken.None),
             await assignee.ParalegalAsync(Guid.NewGuid(), CancellationToken.None),
-            new RightReaderCheck(null!, null!, null!, "control"),
+            new RightReaderCheck(null!, null!, null!, null!, "control"),
         ];
     }
 

@@ -189,7 +189,7 @@ public sealed partial class DoNotRenewExecutionTests
 
     [Theory(DisplayName = "Row 135: an Action entered by hand on a right whose latest recorded period is abandoned or not paid plans nothing")]
     [InlineData(IpFactCodes.OutcomeAbandoned, RulesRunStatus.Completed, "Abandoned")]
-    [InlineData(IpFactCodes.OutcomeNotPaid, RulesRunStatus.CompletedWithDiagnostics, "MissingFact")] // IP's fact reader does not give a history that holds Not paid
+    [InlineData(IpFactCodes.OutcomeNotPaid, RulesRunStatus.Completed, "Abandoned")]
     public async Task AnActionOnARightWhoseLatestRecordedPeriodWasNotPaid_PlansNothing(long second, RulesRunStatus status, string kind)
     {
         await StoredBeforeAsync(1, IpFactCodes.OutcomePaid);
