@@ -394,6 +394,12 @@ public class FeatureRolePrivilegeGuardTests
         .. For("Communication re-file (Basic User)", [Basic], "Deep", CommRefileRegarding, CommunicationRegardingAppendTo),
         .. For("Communication re-file (Basic User)", [Basic], "Deep", CommRefileAppend, "prvAppendsprk_Communication"),
 
+        // The Needs Review list (PR #5205): its query reads the email review log as the signed-in user, beside the email itself. Dataverse refuses
+        // the whole query without Read on a table it names. Deep, as the email itself. Owner 2027-01-02.
+        .. For("Needs Review list", [Core], "Deep",
+            "src/client/shared/Spaarke.Communication.Components/src/components/ReconciliationGrid/needs-review.gridconfiguration.json:5",
+            "prvReadsprk_EmailReviewLog", "prvReadsprk_Communication"),
+
         // Communication create-task (POST /api/communications/{id}/create-task and .../proposals/{reviewLogId}/create-task/apply):
         // the filter asks Read AND AppendTo on the regarding record as the caller (#3317, the owner's D-3181 rule: the create copies
         // the record's name onto the task app-only), then Create on sprk_event. Regarding records are team-owned (I-6): Deep.

@@ -233,6 +233,15 @@
       "depth": "Basic",
       "from": "None",
       "feature": "Notices to a Basic User (#4177, uac-r2 ruling 1): each outbox row is owned by its recipient, and Dataverse refuses an owner with no Read on the table (0x80040299), so every role that receives notices holds Read on the table (Basic is enough for the recipient to own the row). Basic User receives them from all three producers: the Daily Briefing suggestion (DailyBriefingSuggestionProducer, the briefing's caller), communication-arrived (CommunicationArrivedProducer, each internal participant the fan-out returns) and the comms RI action (CommunicationRiActionService, the communication's owner). Spaarke Core User holds Read at Deep by the owner's decision of 2026-12-17 (NOTIFICATIONOUTBOX-4168): core users read their unit's notices. Basic User stays at Basic: it reads only its own notices, and stays read-only on Spaarke tables."
+    },
+    {
+      "gap": "NEEDSREVIEW-5205",
+      "role": "Spaarke Core User",
+      "table": "sprk_emailreviewlog",
+      "privilege": "prvReadsprk_EmailReviewLog",
+      "depth": "Deep",
+      "from": "None",
+      "feature": "Needs Review list (model-driven app and Console): the list's query reads the review log to show emails with a waiting task (owner 2027-01-02, unified-access-control-r2, PR #5205). Read only."
     }
   ],
   "removals": [
