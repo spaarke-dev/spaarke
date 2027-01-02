@@ -70,7 +70,7 @@ public static class CostEnvelopeIntake
         {
             return new CostEnvelopeIntakeOutcome.Invalid(MissingRejectionCode,
                 $"'{EstimatedMonthlyUsdParameterKey}' is required — the projected monthly Azure spend of the stamp in USD " +
-                "(an empty stamp costs about $360/month before usage; see the deployment guide).");
+                "(an empty stamp costs about $417/month before usage; see the deployment guide).");
         }
         // Digits with an optional decimal point between digits only — no sign (so never negative), no thousands
         // separator, no exponent, no whitespace, no bare leading/trailing '.': exactly the skill's
